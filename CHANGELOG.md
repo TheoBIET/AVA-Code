@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.35 (2026-12-09)
+
+### New
+
+- Your own app icon background, drawn by Codex: in Settings → Appearance, describe a background and Codex generates it
+  with its image generation (your Codex account, about a minute); AVA's mark goes on top and it shows in the Dock.
+  The last twelve are kept, a cross deletes one.
+
 ## 0.3.0-exp.34 (2026-12-09)
 
 ### New
