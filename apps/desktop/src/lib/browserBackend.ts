@@ -807,6 +807,7 @@ export const browserBackend: Backend = {
   },
   sttTranscribe: async () => 'Sample dictated text.',
   lspStart: async () => ({ kind: 'none' }),
+  workspaceSettings: async () => ({}),
   editorConfig: async () => ({
     indentStyle: null,
     indentSize: null,

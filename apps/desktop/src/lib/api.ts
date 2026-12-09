@@ -844,6 +844,8 @@ export type Backend = {
   formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
   /** The language server for a file, started if needed (`lsp.rs`). */
   lspStart: (projectId: string, path: string) => Promise<LspSession>;
+  /** The open folder's `.vscode/settings.json`, under the project's own settings. */
+  workspaceSettings: (projectId: string) => Promise<Record<string, unknown>>;
   /** What `.editorconfig` says for a file. */
   editorConfig: (projectId: string, path: string) => Promise<EditorConfig>;
   /** Source control: staged, unstaged and conflicted changes, the branch and its upstream; null outside a repository. */
@@ -1034,6 +1036,7 @@ const tauriBackend: Backend = {
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
+  workspaceSettings: (projectId) => invoke('workspace_settings', { projectId }),
   editorConfig: (projectId, path) => invoke('editor_config', { projectId, path }),
   scmStatus: (projectId) => invoke('scm_status', { projectId }),
   scmStage: (projectId, paths) => invoke('scm_stage', { projectId, paths }),

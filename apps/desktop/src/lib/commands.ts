@@ -53,6 +53,12 @@ export type CommandId =
   | 'toggleWordWrap'
   | 'reopenClosedEditor'
   | 'navigateBack'
+  | 'gitFetch'
+  | 'gitPull'
+  | 'gitPush'
+  | 'gitSync'
+  | 'gitSwitchBranch'
+  | 'gitCommit'
   | 'openChanges'
   | 'navigateForward'
   | 'goToSymbol'
@@ -126,6 +132,12 @@ export const COMMANDS: Command[] = [
   { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
+  { id: 'gitCommit', label: 'Git: commit', group: 'Files', keys: [] },
+  { id: 'gitSwitchBranch', label: 'Git: switch or create a branch', group: 'Files', keys: [] },
+  { id: 'gitSync', label: 'Git: sync (pull, then push)', group: 'Files', keys: [] },
+  { id: 'gitPull', label: 'Git: pull', group: 'Files', keys: [] },
+  { id: 'gitPush', label: 'Git: push', group: 'Files', keys: [] },
+  { id: 'gitFetch', label: 'Git: fetch', group: 'Files', keys: [] },
   { id: 'showFiles', label: 'Show files', group: 'Files', keys: ['mod+shift+e'] },
   { id: 'showChanges', label: 'Show changes', group: 'Files', keys: ['mod+shift+g', 'ctrl+shift+g'] },
   { id: 'search', label: 'Search in files', group: 'Files', keys: ['mod+shift+f'] },
@@ -254,6 +266,12 @@ export function commandFor(event: KeyboardEvent): CommandId | null {
     if (id) return id;
   }
   return null;
+}
+
+/** A command's first shortcut as the Mac writes it, or nothing when it has none. */
+export function commandShortcut(id: CommandId): string | undefined {
+  const keys = COMMANDS.find((c) => c.id === id)?.keys[0];
+  return keys ? shortcutLabel(keys) : undefined;
 }
 
 /** `mod+shift+k` as the Mac writes it: ⇧⌘K. */

@@ -16,11 +16,12 @@ import {
   SquareKanban,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState, type RefObject } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
-import { ActiveProject, shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { setBranchStatus } from '@/lib/branchStatus';
+import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
 import { reportActivity } from '@/lib/presence';
 import {
@@ -51,6 +52,7 @@ import { MarkdownEditor } from './MarkdownEditor';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
 import { MonorepoSplit } from './MonorepoSplit';
+import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import {
@@ -212,6 +214,63 @@ export function ProjectView({
     return () => window.clearInterval(timer);
   }, [autofetch, project.id, project.path]);
 
+  // The branch in the status bar, for the project on screen: read again when git's state moves.
+  const [gitRead, setGitRead] = useState(0);
+  useEffect(() => {
+    if (!active || !project.path) return undefined;
+    let live = true;
+    void api.scmStatus(project.id).then(
+      (scm) =>
+        live &&
+        setBranchStatus(scm && { branch: scm.branch, upstream: scm.upstream, ahead: scm.ahead, behind: scm.behind }),
+      () => live && setBranchStatus(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [active, project.id, project.path, project.workspace, gitRead]);
+  useEffect(() => {
+    if (!active || !project.path) return undefined;
+    const again = () => setGitRead((n) => n + 1);
+    window.addEventListener('focus', again);
+    const stop = watchFolder(project.id, (change) => change.git && again());
+    return () => {
+      window.removeEventListener('focus', again);
+      stop();
+    };
+  }, [active, project.id, project.path]);
+  const { choose } = useOverlay();
+  async function gitSync(action: ScmAction) {
+    try {
+      await api.scmSync(project.id, action);
+    } catch (e) {
+      await choose({ title: `Git ${action} failed`, body: errorMessage(e), choices: [{ id: 'ok', label: 'OK' }] });
+    }
+    setGitRead((n) => n + 1);
+  }
+
+  // .vscode/settings.json, under the project's own settings: the open folder's (a session's worktree has its own).
+  const [folderSettings, setFolderSettings] = useState<Record<string, unknown>>({});
+  useEffect(() => {
+    if (!project.path) return undefined;
+    let live = true;
+    const read = () =>
+      void api.workspaceSettings(project.id).then(
+        (values) => live && setFolderSettings((old) => (JSON.stringify(old) === JSON.stringify(values) ? old : values)),
+        () => {},
+      );
+    read();
+    window.addEventListener('focus', read);
+    return () => {
+      live = false;
+      window.removeEventListener('focus', read);
+    };
+  }, [project.id, project.path, project.workspace]);
+  const settings = useMemo(
+    () => ({ ...folderSettings, ...(project.settings ?? {}) }),
+    [folderSettings, project.settings],
+  );
+
   // Arriving on a session opens its agent (settings: sessions.agent), unless one already runs there.
   // This view is outside its own ProjectSettings: the project's values are read here.
   const own = (key: string, user: unknown) =>
@@ -304,6 +363,12 @@ export function ProjectView({
       'search',
       'findInExplorer',
       'revealInExplorer',
+      'gitFetch',
+      'gitPull',
+      'gitPush',
+      'gitSync',
+      'gitSwitchBranch',
+      'gitCommit',
       'nextView',
       'previousView',
       'view.overview',
@@ -329,8 +394,15 @@ export function ProjectView({
         onTab('code');
       } else if (id === 'toggleExplorer') setExplorer(!explorer);
       else if (id === 'showFiles') showExplorer('files', false);
-      else if (id === 'showChanges') showExplorer('changes', false);
-      else if (id === 'revealInExplorer' && editorState.active && isFilePath(editorState.active)) {
+      else if (id === 'showChanges' || id === 'gitCommit') showExplorer('changes', false);
+      else if (id === 'gitFetch') void gitSync('fetch');
+      else if (id === 'gitPull') void gitSync('pull');
+      else if (id === 'gitPush') void gitSync('push');
+      else if (id === 'gitSync') void gitSync('sync');
+      else if (id === 'gitSwitchBranch') {
+        setExplorer(true);
+        setExplorerRequest({ view: 'changes', focus: false, at: Date.now(), branches: true });
+      } else if (id === 'revealInExplorer' && editorState.active && isFilePath(editorState.active)) {
         setExplorer(true);
         setExplorerRequest({ view: 'files', focus: false, at: Date.now(), reveal: editorState.active });
       } else if (id === 'search') showExplorer('search', true);
@@ -375,7 +447,7 @@ export function ProjectView({
 
   return (
     <ActiveProject value={active}>
-      <ProjectSettings value={project.settings ?? null}>
+      <ProjectSettings value={settings}>
         {/* Only the project on screen fills the title bar: the others stay mounted, hidden, for their terminals. */}
         {active && (
           <TitleBarSlot>
@@ -389,7 +461,7 @@ export function ProjectView({
               </IconButton>
               <span className="mx-1 h-4 w-px bg-border" />
               <IconButton
-                label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
+                label={`${rail ? 'Hide' : 'Show'} sessions (${commandShortcut('toggleSessions')})`}
                 aria-pressed={rail}
                 className={rail ? 'text-foreground' : ''}
                 onClick={toggleRail}

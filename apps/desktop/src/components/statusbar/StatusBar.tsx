@@ -1,10 +1,11 @@
 import { PanelLeft, PanelLeftClose } from 'lucide-react';
 
 import type { Project } from '@/lib/api';
-import { shortcutLabel } from '@/lib/commands';
+import { commandShortcut } from '@/lib/commands';
 import type { Agents } from '@/lib/useAgents';
 
 import { AppUpdateSegment } from './AppUpdateSegment';
+import { BranchSegment } from './BranchSegment';
 import { KeepAwakeSegment } from './KeepAwakeSegment';
 import { PortsSegment } from './PortsSegment';
 import { ProblemsSegment } from './ProblemsSegment';
@@ -34,11 +35,12 @@ export function StatusBar({
         type="button"
         onClick={onToggleSidebar}
         aria-pressed={!sidebar}
-        title={`${sidebar ? 'Hide' : 'Show'} the projects (${shortcutLabel('toggleProjects')})`}
+        title={`${sidebar ? 'Hide' : 'Show'} the projects (${commandShortcut('toggleProjects')})`}
         className="flex size-6 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-foreground"
       >
         <Toggle className="size-4" />
       </button>
+      <BranchSegment />
       <QuotaSegments agents={agents} onOpenAgents={onOpenAgents} />
       <ProblemsSegment />
       <div className="flex-1" />

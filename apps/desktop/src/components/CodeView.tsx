@@ -1,3 +1,4 @@
+import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import {
   ChevronRight,
@@ -32,9 +33,9 @@ import {
 
 import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
-import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
+import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
-import { WORD_WRAP_KEY, editorConfigOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
+import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
@@ -112,6 +113,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   }, [visible, root, tabs, active, buffers]);
   // Go to definition in another file: it opens here, when it is the project's.
   const [servers, setServers] = useState<Map<string, LspSession>>(new Map());
+  const [indents, setIndents] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     if (!visible || !root) return undefined;
     setLspOpener((path, line) => {
@@ -339,13 +341,13 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       {
         label: 'New terminal',
         icon: SquareTerminal,
-        shortcut: shortcutLabel('newTerminal'),
+        shortcut: commandShortcut('newTerminal'),
         onSelect: () => editor.openTerminal(),
       },
       {
         label: 'New browser tab',
         icon: Globe,
-        shortcut: shortcutLabel('newBrowser'),
+        shortcut: commandShortcut('newBrowser'),
         onSelect: () => editor.openBrowser('https://duckduckgo.com', 'New tab'),
       },
     ]);
@@ -358,14 +360,14 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       {
         label: 'Split right',
         icon: Columns2,
-        shortcut: shortcutLabel('splitRight'),
+        shortcut: commandShortcut('splitRight'),
         disabled: full,
         onSelect: () => editor.split('columns'),
       },
       {
         label: 'Split down',
         icon: Rows2,
-        shortcut: shortcutLabel('splitDown'),
+        shortcut: commandShortcut('splitDown'),
         disabled: full,
         onSelect: () => editor.split('rows'),
       },
@@ -705,6 +707,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               )}
               {file !== null && (
                 <FileBody
+                  onIndent={(label) => setIndents((m) => (m.get(file) === label ? m : new Map(m).set(file, label)))}
                   onOpenChanges={openChangesOf}
                   onLsp={(session) =>
                     setServers((m) => (m.get(file)?.kind === session.kind ? m : new Map(m).set(file, session)))
@@ -807,6 +810,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
           )}
           {many && <span className="text-faint">Group {focus + 1}</span>}
           <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
+          {indents.get(active) && (
+            <span title="Indentation: .editorconfig, else the file's, else settings.json">{indents.get(active)}</span>
+          )}
           <ServerStatus
             session={servers.get(active)}
             onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
@@ -1176,8 +1182,11 @@ function FileBody({
   projectId,
   onLsp,
   onOpenChanges,
+  onIndent,
 }: {
   projectId: string;
+  /** The file's indentation, as the status bar writes it: "Spaces: 2", "Tab size: 4". */
+  onIndent: (label: string) => void;
   onLsp: (session: LspSession) => void;
   onOpenChanges: (path: string) => void;
   path: string;
@@ -1228,6 +1237,16 @@ function FileBody({
   );
   const options = useEditorOptions();
   const editorConfig = useEditorConfig(projectId, path);
+  const savedText = buffer?.saved ?? null;
+  const indentLabel = useMemo(() => {
+    if (savedText === null) return null;
+    const indent = indentationOf(options, editorConfig, Text.of(savedText.split('\n')));
+    return indent.tabs ? `Tab size: ${indent.size || options.tabSize}` : `Spaces: ${indent.size}`;
+  }, [savedText, options, editorConfig]);
+  useEffect(() => {
+    if (indentLabel) onIndent(indentLabel);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
+  }, [indentLabel]);
   const parts = path.split('/');
   return (
     <>

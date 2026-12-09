@@ -357,6 +357,7 @@ pub fn run() {
             scm::scm_discard,
             scm::scm_show,
             scm::scm_base,
+            user_settings::workspace_settings,
             scm::scm_blame,
             scm::scm_commit,
             scm::scm_sync,

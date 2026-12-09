@@ -92,8 +92,8 @@ const MAX_WIDTH = 520;
 export type ExplorerView = 'files' | 'changes' | 'search' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
-/** `reveal`: a file to show in the tree, its folders opened. */
-export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number; reveal?: string };
+/** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
+export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number; reveal?: string; branches?: boolean };
 
 export function FileExplorer({
   project,
@@ -586,6 +586,7 @@ export function FileExplorer({
           project={project}
           refreshKey={status}
           onChanged={refresh}
+          pickBranch={request?.branches ? request.at : null}
           onOpenChanges={onOpenChanges}
           onOpenFile={(path) => onOpenFile(path, { pin: true })}
           onMenu={(event, path) => menu(event, { name: baseName(path), path, dir: false, symlink: false })}

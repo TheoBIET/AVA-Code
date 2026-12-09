@@ -50,6 +50,7 @@ type Section = 'conflicts' | 'staged' | 'changes';
 export function SourceControl({
   project,
   refreshKey,
+  pickBranch,
   onChanged,
   onOpenChanges,
   onOpenFile,
@@ -58,6 +59,8 @@ export function SourceControl({
   project: Project;
   /** Changes whenever the folder or its git state may have moved: the view reads git again. */
   refreshKey: unknown;
+  /** Changes when the branch picker is asked for (the status bar's branch). */
+  pickBranch: number | null;
   /** After an action here: the explorer reads git again too. */
   onChanged: () => void;
   onOpenChanges: (path: string, staged: boolean) => void;
@@ -70,6 +73,9 @@ export function SourceControl({
   const [error, setError] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<Section>>(new Set());
   const [branching, setBranching] = useState(false);
+  useEffect(() => {
+    if (pickBranch !== null) setBranching(true);
+  }, [pickBranch]);
 
   const load = useCallback(() => {
     api.scmStatus(project.id).then(setScm, () => setScm(null));

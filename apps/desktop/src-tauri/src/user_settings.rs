@@ -232,8 +232,55 @@ pub async fn list_fonts() -> Result<Vec<Font>> {
     .await
 }
 
+/// The open folder's `.vscode/settings.json` (comments and trailing commas allowed), under the project's own settings.
+#[tauri::command]
+pub async fn workspace_settings(
+    store: State<'_, crate::store::Store>,
+    project_id: String,
+) -> Result<Map<String, Value>> {
+    let root = crate::files::root(&store, &project_id)?;
+    crate::github::blocking(move || {
+        let Ok(text) = fs::read_to_string(root.join(".vscode/settings.json")) else {
+            return Ok(Map::new());
+        };
+        match serde_json::from_str::<Value>(&strip_jsonc(&text)) {
+            Ok(Value::Object(values)) => Ok(values),
+            _ => Ok(Map::new()),
+        }
+    })
+    .await
+}
+
+/// JSON with comments, as VS Code writes its settings, made plain JSON: no comments, no trailing commas.
+fn strip_jsonc(text: &str) -> String {
+    let text = strip_comments(text);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if in_string {
+            in_string = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ',' && matches!(chars[i + 1..].iter().find(|c| !c.is_whitespace()), Some('}' | ']')) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reads_vs_code_settings_with_comments() {
+        let text = "{\n  // the width\n  \"editor.tabSize\": 4, /* inline */\n  \"a\": \"http://x//y\",\n  \"b\": [1, 2,],\n}\n";
+        let value: Value = serde_json::from_str(&strip_jsonc(text)).unwrap();
+        assert_eq!(value, json!({ "editor.tabSize": 4, "a": "http://x//y", "b": [1, 2] }));
+    }
     use super::*;
 
     #[test]
