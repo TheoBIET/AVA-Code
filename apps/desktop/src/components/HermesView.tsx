@@ -1,5 +1,4 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { Bot, Copy, ExternalLink, Wrench } from 'lucide-react';
+import { Bot, Wrench } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
@@ -15,7 +14,6 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { formatAgo, formatCost } from '@/lib/format';
 
-import { BrowserPane } from './BrowserPane';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, Input } from './ui';
@@ -218,70 +216,6 @@ export function HermesConfiguration() {
             </aside>
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Hermes's Webapp (Hermes Desktop in a browser), full screen in AVA's own browser. It asks for a sign-in: the account
- * is in the container's environment, read when asked, so the password is one click away and AVA keeps no copy.
- */
-export function Webapp({ install, url }: { install: string; url: string }) {
-  const [copied, setCopied] = useState(false);
-  const [username, setUsername] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    void api.hermesSignIn(install).then(
-      (s) => setUsername(s?.username ?? null),
-      () => setUsername(null),
-    );
-  }, [install]);
-  async function copy() {
-    try {
-      const signIn = await api.hermesSignIn(install);
-      if (!signIn) return setError('No sign-in in the container: set Hermes up for AVA (Configuration).');
-      await navigator.clipboard.writeText(signIn.password);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border">
-      <div className="flex h-9 shrink-0 items-center gap-3 border-b border-border px-3 text-[13px] text-muted">
-        {username && (
-          <span>
-            Sign in as <span className="font-mono text-foreground">{username}</span>
-          </span>
-        )}
-        {username && (
-          <button
-            type="button"
-            onClick={() => void copy()}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-hover hover:text-foreground"
-          >
-            <Copy className="size-3.5" /> {copied ? 'Copied' : 'Copy password'}
-          </button>
-        )}
-        {error && <span className="text-danger">{error}</span>}
-        <button
-          type="button"
-          onClick={() => void openUrl(url)}
-          className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-hover hover:text-foreground"
-        >
-          <ExternalLink className="size-3.5" /> Open in browser
-        </button>
-      </div>
-      <div className="flex min-h-0 flex-1">
-        <BrowserPane
-          label="browser-hermes-webapp"
-          url={url}
-          visible
-          onDescribe={() => {}}
-          onNewTab={(next) => void openUrl(next)}
-        />
       </div>
     </div>
   );

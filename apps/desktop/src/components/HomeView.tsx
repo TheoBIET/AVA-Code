@@ -5,6 +5,7 @@ import {
   Globe,
   LayoutGrid,
   MessageSquare,
+  Plug,
   Plus,
   ScrollText,
   Settings2,
@@ -17,7 +18,15 @@ import { keep, peek } from '@/lib/cache';
 import { baseName, formatDuration } from '@/lib/format';
 import { isStarted, shownServices } from '@/lib/tasks';
 
-import { HermesAutomations, HermesChat, HermesDashboard, HermesLogs } from './HermesTabs';
+import {
+  HermesAutomations,
+  HermesChat,
+  HermesDashboard,
+  HermesIntegrations,
+  HermesLogs,
+  HermesStarting,
+  useHermesState,
+} from './HermesTabs';
 import { HermesConfiguration } from './HermesView';
 import { HomeStats } from './HomeStats';
 import { ProjectLogo } from './ProjectLogo';
@@ -45,13 +54,23 @@ type HomeProps = {
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
+type HomeTab =
+  | 'overview'
+  | 'team'
+  | 'chat'
+  | 'dashboard'
+  | 'automations'
+  | 'integrations'
+  | 'logs'
+  | 'memory'
+  | 'configuration';
 const HOME_TABS: TabOption<HomeTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'dashboard', label: 'Dashboard', icon: Globe },
   { id: 'automations', label: 'Automations', icon: CalendarClock },
+  { id: 'integrations', label: 'Integrations', icon: Plug },
   { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'configuration', label: 'Configuration', icon: Settings2 },
@@ -59,6 +78,8 @@ const HOME_TABS: TabOption<HomeTab>[] = [
 /** Tabs saved before Hermes's tabs were split. */
 const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
 const HOME_TAB_KEY = 'ava.home.tab';
+/** The tabs that show a running Hermes: hidden without one, closed while it starts. */
+const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'integrations', 'logs']);
 
 /**
  * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
@@ -73,19 +94,28 @@ export function HomeView(props: HomeProps) {
     localStorage.setItem(HOME_TAB_KEY, next);
     setTab(next);
   };
+  const hermes = useHermesState();
+  const options = HOME_TABS.filter((t) => hermes.present || !HERMES_TABS.has(t.id)).map((t) =>
+    HERMES_TABS.has(t.id) && hermes.state !== 'ready' ? { ...t, disabled: true } : t,
+  );
+  // A Hermes tab saved while Hermes was there, now gone: the overview.
+  const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
+  const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
   return (
     <>
       <TitleBarSlot>
-        <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} compact className="ml-1" />
+        <Tabs label="Home views" value={shown} options={options} onChange={choose} compact className="ml-1" />
       </TitleBarSlot>
-      {tab === 'overview' && <HomeOverview {...props} />}
-      {tab === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
-      {tab === 'chat' && <HermesChat />}
-      {tab === 'dashboard' && <HermesDashboard />}
-      {tab === 'automations' && <HermesAutomations />}
-      {tab === 'logs' && <HermesLogs />}
-      {tab === 'memory' && <VaultView project={props.currentProject} />}
-      {tab === 'configuration' && <HermesConfiguration />}
+      {shown === 'overview' && <HomeOverview {...props} />}
+      {shown === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
+      {waiting && <HermesStarting state={hermes.state} onStarted={hermes.reload} />}
+      {!waiting && shown === 'chat' && <HermesChat />}
+      {!waiting && shown === 'dashboard' && <HermesDashboard />}
+      {!waiting && shown === 'automations' && <HermesAutomations />}
+      {!waiting && shown === 'integrations' && <HermesIntegrations projects={props.projects} />}
+      {!waiting && shown === 'logs' && <HermesLogs />}
+      {shown === 'memory' && <VaultView project={props.currentProject} />}
+      {shown === 'configuration' && <HermesConfiguration />}
     </>
   );
 }

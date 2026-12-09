@@ -1,7 +1,8 @@
 import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-export type TabOption<T extends string> = { id: T; label: string; icon?: LucideIcon };
+/** `disabled`: shown, but not yet open (what it shows is still starting). */
+export type TabOption<T extends string> = { id: T; label: string; icon?: LucideIcon; disabled?: boolean };
 
 /**
  * A segmented row of tabs whose highlight slides from the old tab to the new one, a beat behind the click, as
@@ -50,11 +51,12 @@ export function Tabs<T extends string>({
   }, [pill, placed]);
 
   function onKeyDown(event: React.KeyboardEvent) {
-    const at = options.findIndex((o) => o.id === value);
+    const open = options.filter((o) => !o.disabled);
+    const at = open.findIndex((o) => o.id === value);
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     if (!step) return;
     event.preventDefault();
-    const next = options[(at + step + options.length) % options.length];
+    const next = open[(at + step + open.length) % open.length];
     if (!next) return;
     onChange(next.id);
     list.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus();
@@ -92,8 +94,9 @@ export function Tabs<T extends string>({
               aria-selected={selected}
               tabIndex={selected ? 0 : -1}
               aria-label={option.label}
+              disabled={option.disabled}
               onClick={() => onChange(option.id)}
-              className={`group/tab relative z-10 flex h-6 items-center rounded-md px-1.5 text-[13px] transition-colors duration-150 ${
+              className={`group/tab relative z-10 flex h-6 items-center rounded-md px-1.5 text-[13px] transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
                 selected ? 'text-foreground' : 'text-muted hover:text-foreground'
               }`}
             >
@@ -122,8 +125,9 @@ export function Tabs<T extends string>({
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             aria-label={option.label}
+            disabled={option.disabled}
             onClick={() => onChange(option.id)}
-            className={`group/tab relative z-10 flex h-6 items-center gap-1.5 rounded-md text-[13px] transition-colors duration-150 ${
+            className={`group/tab relative z-10 flex h-6 items-center gap-1.5 rounded-md text-[13px] transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
               iconOnly ? 'w-7 justify-center' : 'px-2.5'
             } ${selected ? 'text-foreground' : 'text-muted hover:text-foreground'}`}
           >

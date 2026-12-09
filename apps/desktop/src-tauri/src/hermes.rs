@@ -61,7 +61,13 @@ pub struct PendingSkill {
 pub async fn hermes_installs() -> Result<Vec<Install>> {
     crate::github::blocking(|| {
         let mut installs = Vec::new();
-        let rows = crate::docker::docker(&["ps", "-a", "--format", "{{json .}}"]).unwrap_or_default();
+        let folder = crate::agents::home().join(".hermes");
+        // Docker stopped: say so, rather than show no Hermes and offer to install one.
+        let rows = match crate::docker::docker(&["ps", "-a", "--format", "{{json .}}"]) {
+            Ok(rows) => rows,
+            Err(error) if !folder.is_dir() && !error.starts_with("Docker is not installed") => return Err(error),
+            Err(_) => String::new(),
+        };
         for row in rows.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
             let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
             if !text("Image").starts_with(IMAGE) {
@@ -78,7 +84,6 @@ pub async fn hermes_installs() -> Result<Vec<Install>> {
                 name,
             });
         }
-        let folder = crate::agents::home().join(".hermes");
         if folder.is_dir() {
             installs.push(Install {
                 id: format!("folder:{}", folder.display()),
@@ -427,14 +432,7 @@ fn set_up(container: &str) -> Result<()> {
     wait_ready(container);
     as_hermes(container, &set_up_script())?;
     if let Ok(token) = crate::github::gh_token() {
-        let script = format!(
-            "f={DATA}/.env; touch $f; chmod 600 $f; read t; {{ grep -v '^GH_TOKEN=' $f || true; echo \"GH_TOKEN=$t\"; }} \
-             > $f.ava && mv $f.ava $f"
-        );
-        pipe(
-            &["exec", "-i", "-u", "hermes", container, "sh", "-c", &script],
-            &format!("{token}\n"),
-        )?;
+        sign_in_gh(container, &token)?;
     }
     let install = format!("docker:{container}");
     if read(&install, "SOUL.md").is_none_or(|soul| is_stock_soul(&soul)) {
@@ -445,6 +443,39 @@ fn set_up(container: &str) -> Result<()> {
         write_as_hermes(container, ".ava-bootstrap", "BOOTSTRAP.md written by AVA Code once.\n")?;
     }
     crate::docker::docker(&["restart", container]).map(drop)
+}
+
+/// Signs the GitHub CLI in with this Mac's account, in Hermes's home and in the home its terminal uses
+/// (`HERMES_HOME/home` in a container): Hermes keeps secrets such as `GH_TOKEN` out of its tools' environment, so only
+/// a signed-in `gh` reaches private repositories. The token goes through stdin, and is refreshed at each set-up.
+fn sign_in_gh(container: &str, token: &str) -> Result<()> {
+    let path = format!("PATH={DATA}/home/bin:{DATA}/.local/bin:/usr/local/bin:/usr/bin:/bin");
+    for home in [format!("{DATA}/home"), DATA.to_owned()] {
+        let home = format!("HOME={home}");
+        pipe(
+            &[
+                "exec",
+                "-i",
+                "-u",
+                "hermes",
+                "-e",
+                &home,
+                "-e",
+                &path,
+                container,
+                "sh",
+                "-c",
+                "mkdir -p \"$HOME\" && gh auth login --hostname github.com --with-token && gh auth setup-git",
+            ],
+            &format!("{token}\n"),
+        )?;
+    }
+    // An older set-up wrote the token to `.env`, where it did nothing.
+    as_hermes(
+        container,
+        &format!("sed -i '/^GH_TOKEN=/d' {DATA}/.env 2>/dev/null || true"),
+    )
+    .map(drop)
 }
 
 /// Hermes's stock persona (an empty file, its seeded text or an old scaffold), which nobody chose: AVA's replaces it.
@@ -512,7 +543,12 @@ pub struct SignIn {
 
 #[tauri::command]
 pub async fn hermes_sign_in(install: String) -> Result<Option<SignIn>> {
-    crate::github::blocking(move || {
+    crate::github::blocking(move || sign_in(&install)).await
+}
+
+/// The Webapp's sign-in, from the container's environment.
+fn sign_in(install: &str) -> Result<Option<SignIn>> {
+    {
         let Some(container) = install.strip_prefix("docker:") else {
             return Ok(None);
         };
@@ -533,8 +569,63 @@ pub async fn hermes_sign_in(install: String) -> Result<Option<SignIn>> {
         Ok(value(SIGN_IN_USER)
             .zip(value(SIGN_IN_PASSWORD))
             .map(|(username, password)| SignIn { username, password }))
-    })
-    .await
+    }
+}
+
+/// Whether the Webapp answers: `ready`, `starting` (its gateway is not ready yet, or nothing listens yet) or `down`
+/// (the container is stopped). The Home's Hermes tabs wait for `ready`.
+#[tauri::command]
+pub async fn hermes_state(install: String, url: Option<String>) -> Result<String> {
+    let running = {
+        let install = install.clone();
+        crate::github::blocking(move || {
+            let Some(container) = install.strip_prefix("docker:") else {
+                return Ok(true);
+            };
+            Ok(crate::docker::docker(&["inspect", "-f", "{{.State.Running}}", container])?.trim() == "true")
+        })
+        .await?
+    };
+    if !running {
+        return Ok("down".into());
+    }
+    let Some(url) = url.filter(|u| u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:")) else {
+        return Ok("ready".into());
+    };
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(
+        match client.get(format!("{}/login", url.trim_end_matches('/'))).send().await {
+            Ok(r) if r.status().as_u16() < 500 => "ready",
+            _ => "starting",
+        }
+        .into(),
+    )
+}
+
+/// Signs the Dashboard tab's webview in to the Webapp, on its sign-in page: the form is filled and sent in the page,
+/// so the password goes from the container's environment to the webview, never through AVA's page.
+#[tauri::command]
+pub async fn hermes_dashboard_sign_in(app: tauri::AppHandle, install: String, label: String) -> Result<()> {
+    use tauri::Manager;
+    if !label.starts_with("browser-") {
+        return Err("Not a browser tab.".into());
+    }
+    let Some(SignIn { username, password }) = crate::github::blocking(move || sign_in(&install)).await? else {
+        return Err("No sign-in in the container: set Hermes up for AVA (Configuration).".into());
+    };
+    let view = app.get_webview(&label).ok_or("The dashboard has closed.")?;
+    let script = format!(
+        "(function(){{var f=document.querySelector('form.provider-form');if(!f)return;\
+         var u=f.querySelector('input[name=username]'),p=f.querySelector('input[name=password]');if(!u||!p)return;\
+         u.value={};p.value={};f.requestSubmit();}})()",
+        Value::from(username),
+        Value::from(password)
+    );
+    view.eval(&script).map_err(|e| e.to_string())
 }
 
 /// Moves a Hermes container to another version: pulls the image, then recreates the container with the same name,
@@ -1457,9 +1548,239 @@ fn pending(install: &str) -> Vec<PendingSkill> {
         .collect()
 }
 
+/// An MCP server Hermes connects to (`mcp_servers` in its config.yaml). Header and variable values stay in Hermes.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesMcp {
+    pub name: String,
+    pub url: Option<String>,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub env: Vec<String>,
+    pub headers: Vec<String>,
+    pub enabled: bool,
+}
+
+/// Prints `mcp_servers` of Hermes's config.yaml as JSON, with the YAML library of Hermes's own Python.
+const MCP_READ: &str = r#"
+import json
+from ruamel.yaml import YAML
+config = YAML(typ="safe").load(open("/opt/data/config.yaml")) or {}
+print(json.dumps(config.get("mcp_servers") or {}))
+"#;
+
+fn mcp_servers(json: &str) -> Vec<HermesMcp> {
+    let Ok(Value::Object(servers)) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    let keys = |v: Option<&Value>| -> Vec<String> {
+        v.and_then(Value::as_object)
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    servers
+        .into_iter()
+        .map(|(name, server)| HermesMcp {
+            url: server.get("url").and_then(Value::as_str).map(str::to_owned),
+            command: server.get("command").and_then(Value::as_str).map(str::to_owned),
+            args: server
+                .get("args")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.as_str().map(str::to_owned))
+                .collect(),
+            env: keys(server.get("env")),
+            headers: keys(server.get("headers")),
+            enabled: server.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            name,
+        })
+        .collect()
+}
+
+fn docker_container(install: &str) -> Result<String> {
+    install
+        .strip_prefix("docker:")
+        .map(str::to_owned)
+        .ok_or_else(|| "Only a Docker install is supported here.".into())
+}
+
+/// Hermes's MCP servers.
+#[tauri::command]
+pub async fn hermes_mcp(install: String) -> Result<Vec<HermesMcp>> {
+    let container = docker_container(&install)?;
+    crate::github::blocking(move || {
+        let json = crate::docker::docker(&[
+            "exec",
+            "-u",
+            "hermes",
+            &container,
+            "/opt/hermes/.venv/bin/python",
+            "-c",
+            MCP_READ,
+        ])?;
+        Ok(mcp_servers(&json))
+    })
+    .await
+}
+
+/// An address on this Mac as the container reaches it, and back.
+fn to_container(url: &str) -> String {
+    url.replace("://127.0.0.1:", "://host.docker.internal:")
+        .replace("://localhost:", "://host.docker.internal:")
+}
+
+fn to_mac(url: &str) -> String {
+    url.replace("://host.docker.internal:", "://127.0.0.1:")
+}
+
+/// Gives Hermes an MCP server of a project (its `.mcp.json` entry), then restarts it so its gateway connects. Values
+/// written as `${NAME}` are taken from Hermes's `.env`; set them there.
+#[tauri::command]
+pub async fn hermes_mcp_add(install: String, name: String, config: Value) -> Result<()> {
+    let container = docker_container(&install)?;
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("An MCP server's name is letters, digits, - and _.".into());
+    }
+    let mut sets: Vec<(String, String)> = Vec::new();
+    if let Some(url) = config.get("url").and_then(Value::as_str) {
+        sets.push(("url".into(), to_container(url)));
+    } else if let Some(command) = config.get("command").and_then(Value::as_str) {
+        sets.push(("command".into(), command.into()));
+        if let Some(args) = config.get("args").filter(|a| a.is_array()) {
+            sets.push(("args".into(), args.to_string()));
+        }
+    } else {
+        return Err("This server has neither a url nor a command.".into());
+    }
+    for field in ["env", "headers"] {
+        for (key, value) in config.get(field).and_then(Value::as_object).into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                sets.push((format!("{field}.{key}"), value.into()));
+            }
+        }
+    }
+    crate::github::blocking(move || {
+        for (key, value) in &sets {
+            hermes_cli(
+                &container,
+                &["config", "set", &format!("mcp_servers.{name}.{key}"), value],
+            )?;
+        }
+        crate::docker::docker(&["restart", &container]).map(drop)
+    })
+    .await
+}
+
+/// Takes an MCP server away from Hermes, then restarts it.
+#[tauri::command]
+pub async fn hermes_mcp_remove(install: String, name: String) -> Result<()> {
+    let container = docker_container(&install)?;
+    crate::github::blocking(move || {
+        hermes_cli(&container, &["config", "unset", &format!("mcp_servers.{name}")])?;
+        crate::docker::docker(&["restart", &container]).map(drop)
+    })
+    .await
+}
+
+/// Hermes's MCP server as a project's `.mcp.json` entry, to share it with the project's agents: addresses of the
+/// container's host become this Mac's, and header and variable values are left as `${NAME}`, to set on this Mac.
+#[tauri::command]
+pub async fn hermes_mcp_entry(install: String, name: String) -> Result<Value> {
+    let server = hermes_mcp(install)
+        .await?
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or("Hermes has no such MCP server.")?;
+    Ok(mcp_entry(&server))
+}
+
+fn mcp_entry(server: &HermesMcp) -> Value {
+    let placeholders = |keys: &[String]| -> Value {
+        keys.iter()
+            .map(|k| (k.clone(), Value::from(format!("${{{k}}}"))))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let mut entry = serde_json::Map::new();
+    if let Some(url) = &server.url {
+        entry.insert("type".into(), "http".into());
+        entry.insert("url".into(), to_mac(url).into());
+    } else {
+        entry.insert("command".into(), server.command.clone().unwrap_or_default().into());
+        entry.insert("args".into(), server.args.clone().into());
+    }
+    if !server.env.is_empty() {
+        entry.insert("env".into(), placeholders(&server.env));
+    }
+    if !server.headers.is_empty() {
+        entry.insert("headers".into(), placeholders(&server.headers));
+    }
+    entry.into()
+}
+
+/// An app Hermes reaches through Nous Portal (Gmail, Linear, Notion…), and whether an account of it is connected.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesApp {
+    pub id: String,
+    pub connected: bool,
+    /// What Hermes says of it: `connected`, `not connected`, `2 accounts`…
+    pub status: String,
+}
+
+fn apps(text: &str) -> Vec<HermesApp> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let (id, status) = line.split_once(char::is_whitespace)?;
+            let status = status.trim();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                return None;
+            }
+            Some(HermesApp {
+                id: id.to_owned(),
+                connected: !status.starts_with("not ") && !status.is_empty(),
+                status: status.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The apps Hermes can use through Nous Portal, and which are connected.
+#[tauri::command]
+pub async fn hermes_apps(install: String) -> Result<Vec<HermesApp>> {
+    let container = docker_container(&install)?;
+    crate::github::blocking(move || Ok(apps(&hermes_cli(&container, &["connectors", "list"])?))).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_apps_and_mcp_servers() {
+        let list = apps("gmail                      not connected\nlinear                     connected (work)\n\n");
+        assert_eq!(list.len(), 2);
+        assert!(!list[0].connected && list[1].connected);
+        assert_eq!(list[1].status, "connected (work)");
+        let servers = mcp_servers(
+            r#"{"ava-boards":{"url":"http://host.docker.internal:9130/mcp","headers":{"X-Ava-Member":"hermes"}},
+                "fs":{"command":"npx","args":["-y","@x/fs"],"env":{"TOKEN":"secret"},"enabled":false}}"#,
+        );
+        assert_eq!(servers.len(), 2);
+        let boards = servers.iter().find(|s| s.name == "ava-boards").unwrap();
+        let entry = mcp_entry(boards);
+        assert_eq!(entry["url"], "http://127.0.0.1:9130/mcp");
+        assert_eq!(entry["headers"]["X-Ava-Member"], "${X-Ava-Member}");
+        let fs = servers.iter().find(|s| s.name == "fs").unwrap();
+        assert!(!fs.enabled);
+        assert_eq!(mcp_entry(fs)["env"]["TOKEN"], "${TOKEN}");
+        assert_eq!(
+            to_container("http://localhost:3000/mcp"),
+            "http://host.docker.internal:3000/mcp"
+        );
+    }
 
     /// Against a throwaway container: `docker run -d --name ava-hermes-probe nousresearch/hermes-agent:v1.0.0 gateway
     /// run`, then `cargo test -- --ignored links_a_vault`.

@@ -20,6 +20,23 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.17 (2026-12-09)
+
+### New
+
+- **Hermes's integrations.** A new Integrations tab in Home: Hermes's MCP servers, to share with a project's agents in
+  a click, and your projects' servers to give to Hermes; and the apps Hermes reaches through Nous Portal (Gmail,
+  Linear, Notion…), to connect or disconnect.
+- **Hermes starting.** While Hermes starts, its tabs wait, greyed out, and show it getting ready; they open as soon as
+  it answers. Stopped, a button starts it. Without a Hermes, its tabs are hidden.
+
+### Fixes
+
+- Hermes's dashboard fills its tab, with no bar, and signs itself in.
+- Hermes can use the GitHub CLI with your account, private repositories included.
+- Installing Hermes no longer fails on Docker's credential helper, and a stopped Docker (Docker Desktop, OrbStack)
+  says so instead of offering to install Hermes again.
+
 ## 0.4.0-exp.16 (2026-12-09)
 
 - **A companion**: a petdex.dev pet in the corner of the window whose mood follows your agents (Settings › Companion: browse petdex.dev, install and star pets, pick yours). Each agent and session gets a pet of its own from your favourites, and Home shows the time spent together.

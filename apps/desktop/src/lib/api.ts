@@ -272,6 +272,20 @@ export type HermesCronJob = {
 };
 
 /** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
+/** An MCP server Hermes connects to; header and variable values stay in Hermes. */
+export type HermesMcp = {
+  name: string;
+  url: string | null;
+  command: string | null;
+  args: string[];
+  env: string[];
+  headers: string[];
+  enabled: boolean;
+};
+
+/** An app Hermes reaches through Nous Portal, and whether an account of it is connected. */
+export type HermesApp = { id: string; connected: boolean; status: string };
+
 export type HermesSignIn = { username: string; password: string };
 
 /** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
@@ -1233,6 +1247,15 @@ export type Backend = {
   /** Sets a Docker Hermes up as AVA's orchestrator: Webapp, persona, first meeting, clutter off, GitHub CLI. */
   hermesSetUp: (install: string) => Promise<void>;
   hermesSignIn: (install: string) => Promise<HermesSignIn | null>;
+  /** `ready`, `starting` or `down`. */
+  hermesState: (install: string, url: string | null) => Promise<'ready' | 'starting' | 'down'>;
+  hermesDashboardSignIn: (install: string, label: string) => Promise<void>;
+  hermesMcp: (install: string) => Promise<HermesMcp[]>;
+  hermesMcpAdd: (install: string, name: string, config: unknown) => Promise<void>;
+  hermesMcpRemove: (install: string, name: string) => Promise<void>;
+  /** Hermes's MCP server as a project's `.mcp.json` entry. */
+  hermesMcpEntry: (install: string, name: string) => Promise<unknown>;
+  hermesApps: (install: string) => Promise<HermesApp[]>;
   /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
   localModelServers: () => Promise<LocalServer[]>;
   hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
@@ -1557,6 +1580,13 @@ const tauriBackend: Backend = {
   hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
   hermesSetUp: (install) => invoke('hermes_set_up', { install }),
   hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
+  hermesState: (install, url) => invoke('hermes_state', { install, url }),
+  hermesDashboardSignIn: (install, label) => invoke('hermes_dashboard_sign_in', { install, label }),
+  hermesMcp: (install) => invoke('hermes_mcp', { install }),
+  hermesMcpAdd: (install, name, config) => invoke('hermes_mcp_add', { install, name, config }),
+  hermesMcpRemove: (install, name) => invoke('hermes_mcp_remove', { install, name }),
+  hermesMcpEntry: (install, name) => invoke('hermes_mcp_entry', { install, name }),
+  hermesApps: (install) => invoke('hermes_apps', { install }),
   localModelServers: () => invoke('local_model_servers'),
   hermesModel: (install) => invoke('hermes_model', { install }),
   hermesProviders: (install) => invoke('hermes_providers', { install }),

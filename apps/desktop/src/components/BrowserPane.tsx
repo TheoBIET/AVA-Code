@@ -22,10 +22,13 @@ export function BrowserPane({
   visible,
   onDescribe,
   onNewTab,
+  bare = false,
 }: {
   label: string;
   url: string;
   visible: boolean;
+  /** The page alone, without the address bar: an app shown in a tab of its own. */
+  bare?: boolean;
   onDescribe: (info: { title?: string; url?: string }) => void;
   onNewTab: (url: string) => void;
 }) {
@@ -121,7 +124,10 @@ export function BrowserPane({
 
   return (
     <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex' : 'hidden'}`}>
-      <form onSubmit={go} className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+      <form
+        onSubmit={go}
+        className={`h-9 shrink-0 items-center gap-1 border-b border-border px-2 ${bare ? 'hidden' : 'flex'}`}
+      >
         <IconButton label="Back" onClick={() => void browserGo(label, 'back')} disabled={!native}>
           <ArrowLeft className="size-4" />
         </IconButton>
@@ -170,7 +176,7 @@ export function BrowserPane({
         </IconButton>
       </form>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
-      <div ref={host} className="relative min-h-0 flex-1 bg-white">
+      <div ref={host} className={`relative min-h-0 flex-1 ${bare ? '' : 'bg-white'}`}>
         {!native && <iframe title={label} src={url} className="size-full border-0" />}
       </div>
     </div>

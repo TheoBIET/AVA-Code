@@ -723,3 +723,35 @@ textarea {
   font-size: inherit;
   line-height: inherit;
 }
+
+/* Hermes starting: its portrait breathes and two rings spread from it, one after the other. */
+@keyframes hermes-breathe {
+  50% {
+    transform: scale(1.035);
+  }
+}
+@keyframes hermes-ring {
+  from {
+    transform: scale(0.92);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+.hermes-breathe {
+  animation: hermes-breathe 2.4s ease-in-out infinite;
+}
+.hermes-ring {
+  animation: hermes-ring 2.4s var(--ease-out-soft) infinite;
+}
+.hermes-ring.late {
+  animation-delay: 1.2s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hermes-breathe,
+  .hermes-ring {
+    animation: none;
+  }
+}

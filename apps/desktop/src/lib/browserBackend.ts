@@ -36,6 +36,7 @@ import {
   type RailEntry,
   type Scm,
   type HermesConnector,
+  type HermesMcp,
   type Bot,
   type BotInput,
   type TeamMessage,
@@ -577,7 +578,28 @@ function sessionsOf(project: Project): Session[] {
   return sampleSessions[folder];
 }
 
-const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
+const delay = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const sampleHermesMcp: HermesMcp[] = [
+  {
+    name: 'ava-boards',
+    url: 'http://host.docker.internal:9130/mcp',
+    command: null,
+    args: [],
+    env: [],
+    headers: [],
+    enabled: true,
+  },
+  {
+    name: 'context7',
+    url: null,
+    command: 'npx',
+    args: ['-y', '@upstash/context7-mcp'],
+    env: [],
+    headers: [],
+    enabled: true,
+  },
+];
 
 let boardAccess: BoardAccess = { links: [], outside: true };
 let hermesBoards = false;
@@ -976,6 +998,48 @@ export const browserBackend: Backend = {
     await delay();
   },
   hermesSignIn: async () => ({ username: 'ava', password: 'sample-password' }),
+  hermesState: async () => {
+    // Hermes takes a moment to start, as the real one does.
+    await delay(1200);
+    return 'ready';
+  },
+  hermesDashboardSignIn: async () => {},
+  hermesMcp: async () => sampleHermesMcp.map((m) => ({ ...m })),
+  hermesMcpAdd: async (_install, name, config) => {
+    await delay();
+    const c: { url?: string; command?: string; args?: string[] } =
+      typeof config === 'object' && config !== null ? config : {};
+    sampleHermesMcp.push({
+      name,
+      url: c.url ?? null,
+      command: c.command ?? null,
+      args: c.args ?? [],
+      env: [],
+      headers: [],
+      enabled: true,
+    });
+  },
+  hermesMcpRemove: async (_install, name) => {
+    await delay();
+    sampleHermesMcp.splice(
+      sampleHermesMcp.findIndex((m) => m.name === name),
+      1,
+    );
+  },
+  hermesMcpEntry: async (_install, name) => {
+    const m = sampleHermesMcp.find((s) => s.name === name);
+    return m?.url
+      ? { type: 'http', url: m.url.replace('host.docker.internal', '127.0.0.1') }
+      : { command: m?.command, args: m?.args };
+  },
+  hermesApps: async () =>
+    ['gmail', 'googlecalendar', 'linear', 'notion', 'slack', 'github', 'sentry_mcp', 'vercel_mcp', 'stripe_mcp'].map(
+      (id) => ({
+        id,
+        connected: id === 'linear' || id === 'gmail',
+        status: id === 'linear' || id === 'gmail' ? 'connected' : 'not connected',
+      }),
+    ),
   hermesWriteSoul: async () => {
     await delay();
   },

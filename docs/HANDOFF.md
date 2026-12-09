@@ -62,8 +62,12 @@
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
   and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
 - Hermes has Home tabs of its own (`HermesTabs.tsx`): Chat (`hermes chat` in a PTY through `docker exec -it`, past
-  conversations to resume), Dashboard (its Webapp; browser webviews' labels must start with `browser-`, `browser_open`
-  refuses others), Automations (its cron jobs: pause, resume, run now, remove, new), Logs, Memory and Configuration.
+  conversations to resume), Dashboard (its Webapp edge to edge, no bar: `hermes_dashboard_sign_in` fills and sends its
+  sign-in form in the webview, the password going from the container's environment to the page only; browser
+  webviews' labels must start with `browser-`), Automations (its cron jobs), Integrations (its MCP servers, shared both
+  ways with the projects' `.mcp.json`, host addresses translated, values left as `${NAME}`; its Nous Portal apps,
+  connected in a terminal), Logs, Memory and Configuration. Without a Hermes in Docker its tabs are hidden; while it
+  starts (`hermes_state`: the Webapp answers 503 `gateway_not_ready`) they are greyed out and show it starting.
 - Home → Configuration: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
   conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
   its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same
@@ -71,7 +75,8 @@
   with an empty project id opens in the home folder). The set-up (`hermes_set_up`, also at install) writes AVA's
   orchestrator SOUL.md over Hermes's stock one only, and BOOTSTRAP.md once (the first meeting: Hermes asks the user
   about themselves, saves USER.md entries, deletes the file; Hermes's own profile offer is off), disables unrelated
-  skills, default plugins, kanban and computer use, installs `gh` in the volume and refreshes `GH_TOKEN` in its `.env`.
+  skills, default plugins, kanban and computer use, installs `gh` in the volume and signs it in (`gh auth login --with-token`, in its home and in its terminal's
+  `HERMES_HOME/home`): Hermes keeps secrets such as `GH_TOKEN` out of its tools' environment.
 - Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
   (`sessions.resume.*`).
 - Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.

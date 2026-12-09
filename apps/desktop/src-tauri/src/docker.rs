@@ -108,19 +108,32 @@ pub struct Network {
 
 pub(crate) fn docker(args: &[&str]) -> Result<String> {
     let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
+    // The PATH of a terminal, not of an app: docker runs helpers of its own, such as docker-credential-osxkeychain for
+    // a pull, and fails without them.
     let output = Command::new(program)
         .args(args)
+        .env("PATH", crate::agents::program_path())
         .output()
         .map_err(|e| format!("docker did not run: {e}"))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if error.contains("Cannot connect to the Docker daemon") || error.contains("docker daemon is not running") {
-            Err("Docker is not running.".into())
-        } else {
-            Err(error)
-        }
+        Err(explain(String::from_utf8_lossy(&output.stderr).trim()))
+    }
+}
+
+/// Docker's error, or what to do when its engine is not running (Docker Desktop, OrbStack, Colima stopped).
+fn explain(error: &str) -> String {
+    let stopped = [
+        "Cannot connect to the Docker daemon",
+        "docker daemon is not running",
+        "failed to connect to the docker API",
+        "Is the docker daemon running",
+    ];
+    if stopped.iter().any(|s| error.contains(s)) {
+        "Docker is not running: start Docker Desktop, OrbStack or Colima.".into()
+    } else {
+        error.to_owned()
     }
 }
 
@@ -564,6 +577,14 @@ pub async fn docker_action(kind: String, target: String, action: String) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_when_docker_is_stopped() {
+        let orbstack = "failed to connect to the docker API at unix:///Users/a/.orbstack/run/docker.sock; check if the \
+                        path is correct and if the daemon is running";
+        assert!(explain(orbstack).starts_with("Docker is not running"));
+        assert_eq!(explain("No such image"), "No such image");
+    }
 
     #[test]
     fn reads_ports_and_labels() {
