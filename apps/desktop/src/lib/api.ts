@@ -903,6 +903,9 @@ export type Backend = {
   /** Sets the Dock icon from a base64 PNG while AVA runs; `null` puts back the app's own. */
   setAppIcon: (png: string | null) => Promise<void>;
   openSettingsFile: () => Promise<void>;
+  /** keybindings.json, beside settings.json: the user's shortcuts. */
+  keybindingsFile: () => Promise<{ path: string; entries: unknown[]; error: string | null; modified: number }>;
+  openKeybindingsFile: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
@@ -1086,6 +1089,8 @@ const tauriBackend: Backend = {
   setSetting: (key, value) => invoke('set_setting', { key, value }),
   setAppIcon: (png) => invoke('set_app_icon', { png }),
   openSettingsFile: () => invoke('open_settings_file'),
+  keybindingsFile: () => invoke('keybindings_file'),
+  openKeybindingsFile: () => invoke('open_keybindings_file'),
   listFonts: () => invoke('list_fonts'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),

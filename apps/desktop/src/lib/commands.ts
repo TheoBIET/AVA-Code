@@ -57,6 +57,7 @@ export type CommandId =
   | 'toggleWordWrap'
   | 'reopenClosedEditor'
   | 'navigateBack'
+  | 'openKeybindings'
   | 'gitFetch'
   | 'runTask'
   | 'gitPull'
@@ -119,6 +120,7 @@ export const COMMANDS: Command[] = [
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
   { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
+  { id: 'openKeybindings', label: 'Open keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
   { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
@@ -237,6 +239,71 @@ const KEYS: Record<string, string> = {
 
 const byChord = new Map<string, CommandId>();
 for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
+const DEFAULT_KEYS = new Map(COMMANDS.map((c) => [c.id, [...c.keys]]));
+
+/** A key as keybindings.json may write it (`Cmd+Shift+T`, `option+z`) in this table's form, or null. */
+export function normalizeKey(key: string): string | null {
+  const parts = key.toLowerCase().replace(/\s+/g, '').split('+');
+  const last = parts.pop();
+  if (!last || parts.some((p) => !p)) return null;
+  const aliases: Record<string, string> = {
+    cmd: 'mod',
+    command: 'mod',
+    meta: 'mod',
+    option: 'alt',
+    opt: 'alt',
+    control: 'ctrl',
+  };
+  const mods = new Set(parts.map((p) => aliases[p] ?? p));
+  if ([...mods].some((m) => !['mod', 'ctrl', 'alt', 'shift'].includes(m))) return null;
+  // As chords() and commandFor() build them; with ⌥, Ctrl reads as `mod`.
+  const ctrlAlone = mods.has('ctrl') && !mods.has('mod') && !mods.has('alt');
+  let head = '';
+  if (ctrlAlone) head = 'ctrl+';
+  else if (mods.has('mod') || mods.has('ctrl')) head = 'mod+';
+  return `${head}${mods.has('alt') ? 'alt+' : ''}${mods.has('shift') ? 'shift+' : ''}${last}`;
+}
+
+/**
+ * keybindings.json applied over the defaults: `{ key, command }` gives the command that key (first, so menus show it)
+ * and takes it from any other; `-command` takes a key away (every key without one). Returns what could not be read.
+ */
+export function applyKeybindings(entries: unknown[]): string[] {
+  for (const command of COMMANDS) command.keys = [...(DEFAULT_KEYS.get(command.id) ?? [])];
+  const problems: string[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || !('command' in entry) || typeof entry.command !== 'string') {
+      problems.push('An entry without "command".');
+      continue;
+    }
+    const remove = entry.command.startsWith('-');
+    const id = remove ? entry.command.slice(1) : entry.command;
+    const command = COMMANDS.find((c) => c.id === id);
+    if (!command) {
+      problems.push(`No command "${id}".`);
+      continue;
+    }
+    const raw = 'key' in entry && typeof entry.key === 'string' ? entry.key : null;
+    const key = raw === null ? null : normalizeKey(raw);
+    if (raw !== null && key === null) {
+      problems.push(`"${raw}" is not a key: write it like "mod+shift+t".`);
+      continue;
+    }
+    if (remove) {
+      command.keys = key ? command.keys.filter((k) => k !== key) : [];
+      continue;
+    }
+    if (!key) {
+      problems.push(`${id}: a "key" is missing.`);
+      continue;
+    }
+    for (const other of COMMANDS) other.keys = other.keys.filter((k) => k !== key);
+    command.keys = [key, ...command.keys];
+  }
+  byChord.clear();
+  for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
+  return problems;
+}
 
 /**
  * Runs the command of each key press, in the whole window. In rich text ⌘B stays bold; elsewhere fields keep their

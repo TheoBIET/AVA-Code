@@ -194,6 +194,63 @@ pub fn open_settings_file(path: State<'_, SettingsPath>) -> Result<()> {
     crate::files::open_path(file).map_err(|e| e.to_string())
 }
 
+/// `keybindings.json`, beside settings.json: the user's shortcuts, as VS Code's file
+/// (`[{ "key": "mod+shift+t", "command": "reopenClosedEditor" }]`, comments allowed).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeybindingsFile {
+    path: String,
+    /// The entries, when the file parses; empty without a file.
+    entries: Vec<Value>,
+    error: Option<String>,
+    modified: u64,
+}
+
+fn keybindings_path(settings: &SettingsPath) -> PathBuf {
+    settings.0.with_file_name("keybindings.json")
+}
+
+const KEYBINDINGS_TEMPLATE: &str = r#"// AVA's keyboard shortcuts, read as you save. Each entry gives a command a key; the key leaves any other command.
+// Keys: mod (⌘, Ctrl works too), ctrl, alt (⌥), shift, then the key: "mod+shift+t", "ctrl+`", "alt+z".
+// "-command" takes a command's key away: { "key": "mod+t", "command": "-goToWorkspaceSymbol" }.
+// The command ids are in AVA's palette (⇧⌘P): hover a command, or see lib/commands.ts.
+[
+  // { "key": "mod+shift+t", "command": "reopenClosedEditor" },
+]
+"#;
+
+#[tauri::command]
+pub fn keybindings_file(path: State<'_, SettingsPath>) -> KeybindingsFile {
+    let file = keybindings_path(&path);
+    let (entries, error) = match fs::read_to_string(&file) {
+        Err(_) => (vec![], None),
+        Ok(text) => match serde_json::from_str::<Value>(&strip_jsonc(&text)) {
+            Ok(Value::Array(entries)) => (entries, None),
+            Ok(_) => (vec![], Some("keybindings.json should hold a list: [ … ].".to_owned())),
+            Err(e) => (vec![], Some(format!("keybindings.json: {e}"))),
+        },
+    };
+    KeybindingsFile {
+        path: file.display().to_string(),
+        entries,
+        error,
+        modified: modified(&file),
+    }
+}
+
+/// Opens keybindings.json in the editor, writing a commented template first when there is none.
+#[tauri::command]
+pub fn open_keybindings_file(path: State<'_, SettingsPath>) -> Result<()> {
+    let file = keybindings_path(&path);
+    if !file.exists() {
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        fs::write(&file, KEYBINDINGS_TEMPLATE).map_err(|e| e.to_string())?;
+    }
+    crate::files::open_path(&file).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 pub struct Font {
     name: String,
@@ -280,6 +337,12 @@ pub(crate) fn strip_jsonc(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_keybindings_template_parses() {
+        let value: Value = serde_json::from_str(&strip_jsonc(KEYBINDINGS_TEMPLATE)).unwrap();
+        assert_eq!(value, json!([]));
+    }
 
     #[test]
     fn reads_vs_code_settings_with_comments() {

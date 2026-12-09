@@ -528,6 +528,8 @@ export const browserBackend: Backend = {
     return sampleSettings();
   },
   openSettingsFile: async () => {},
+  keybindingsFile: async () => ({ path: '~/keybindings.json', entries: [], error: null, modified: 0 }),
+  openKeybindingsFile: async () => {},
   listFonts: async () =>
     ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({
       name,

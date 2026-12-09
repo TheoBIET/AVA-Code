@@ -16,7 +16,7 @@ import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
-import type { Project } from './lib/api';
+import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
@@ -185,6 +185,7 @@ export function App() {
     [
       'home',
       'settings',
+      'openKeybindings',
       'profile',
       'newProject',
       'nextProject',
@@ -205,6 +206,7 @@ export function App() {
         setProfile(true);
         setSettings(null);
       } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
+      else if (id === 'openKeybindings') void api.openKeybindingsFile();
       else if (id === 'newProject') setCreating(true);
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);

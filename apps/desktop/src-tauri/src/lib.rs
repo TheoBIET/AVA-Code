@@ -362,6 +362,8 @@ pub fn run() {
             scm::scm_show,
             scm::scm_base,
             user_settings::workspace_settings,
+            user_settings::keybindings_file,
+            user_settings::open_keybindings_file,
             scm::scm_blame,
             scm::scm_commit,
             scm::scm_sync,

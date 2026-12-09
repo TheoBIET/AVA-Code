@@ -2,6 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { type SettingsFile, api } from './api';
 import { APP_ICONS, type AppIconId, applyAppIcon } from './appIcon';
+import { loadKeybindings } from './keybindings';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
 export const THEMES = [
@@ -236,9 +237,15 @@ export async function loadSettings() {
 /** Follows settings.json: read at launch, when AVA comes to the front, and every few seconds while it is. */
 export function watchSettings() {
   void loadSettings();
-  window.addEventListener('focus', () => void loadSettings());
+  void loadKeybindings();
+  window.addEventListener('focus', () => {
+    void loadSettings();
+    void loadKeybindings();
+  });
   setInterval(() => {
-    if (document.hasFocus()) void loadSettings();
+    if (!document.hasFocus()) return;
+    void loadSettings();
+    void loadKeybindings();
   }, 2000);
 }
 

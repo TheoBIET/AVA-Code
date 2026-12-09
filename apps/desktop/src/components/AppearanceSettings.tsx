@@ -187,7 +187,12 @@ export function SettingsFileBanner({ path, error }: { path: string | null; error
           {error ?? 'Edit it by hand: AVA follows the changes as you save.'}
         </span>
       </div>
-      <Button onClick={() => void api.openSettingsFile()}>Open settings.json</Button>
+      <div className="flex shrink-0 gap-1.5">
+        <Button onClick={() => void api.openKeybindingsFile()} title="Change keyboard shortcuts">
+          Open keybindings.json
+        </Button>
+        <Button onClick={() => void api.openSettingsFile()}>Open settings.json</Button>
+      </div>
     </div>
   );
 }
