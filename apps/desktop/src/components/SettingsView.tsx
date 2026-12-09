@@ -48,7 +48,7 @@ import {
   CODEX_MODES,
   sessionAgent,
 } from '@/lib/sessionAgent';
-import { CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
+import { CHANNEL_KEY, ON_LAUNCH_KEY, type UpdateChannel, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 
@@ -64,6 +64,7 @@ import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
+import { Tabs } from './Tabs';
 import { Button, IconButton, Input, Select } from './ui';
 import { UsageStats } from './UsageStats';
 
@@ -665,9 +666,23 @@ function PatchNotes() {
     void api.appReleases().then(setReleases, (e: unknown) => setError(errorMessage(e)));
     void getVersion().then(setInstalled, () => setInstalled(null));
   }, []);
+  // The channel AVA updates on picks the list shown first.
+  const [kind, setKind] = useState<UpdateChannel>(updateChannel(useSettingValue(CHANNEL_KEY)));
   const latest = releases?.find((r) => !r.prerelease)?.tag;
+  const shown = releases?.filter((r) => r.prerelease === (kind === 'experimental'));
+  const count = (experimental: boolean) => releases?.filter((r) => r.prerelease === experimental).length;
   return (
     <Group title="Patch notes" detail="What changed in each version of AVA Code, as published on GitHub.">
+      <Tabs
+        label="Releases"
+        className="self-start"
+        value={kind}
+        onChange={setKind}
+        options={[
+          { id: 'stable', label: releases ? `Stable · ${count(false)}` : 'Stable' },
+          { id: 'experimental', label: releases ? `Experimental · ${count(true)}` : 'Experimental' },
+        ]}
+      />
       {error && <p className="text-[13px] text-warning">Could not load the releases: {error}</p>}
       {!releases && !error && (
         <div className="flex flex-col gap-3">
@@ -676,7 +691,12 @@ function PatchNotes() {
         </div>
       )}
       <div className="flex flex-col gap-3">
-        {releases?.map((release) => {
+        {shown?.length === 0 && (
+          <p className="text-[13px] text-muted">
+            {kind === 'stable' ? 'No stable release yet.' : 'No experimental release yet.'}
+          </p>
+        )}
+        {shown?.map((release) => {
           const version = release.tag.replace(/^v/, '');
           const html = DOMPurify.sanitize(
             marked.parse(release.body || 'Bug fixes and improvements.', { async: false }),
