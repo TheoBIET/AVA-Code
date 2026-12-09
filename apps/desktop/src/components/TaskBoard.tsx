@@ -35,7 +35,7 @@ import {
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { AssigneesProvider, AvatarStack, useAssignees } from './Assignees';
+import { AssigneesProvider, AvatarStack, useTaskAssignees } from './Assignees';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -646,7 +646,7 @@ type CardProps = {
 function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEnd, onContextMenu }: CardProps) {
   const services = servicesOf(project, task);
   const service = services[0];
-  const people = useAssignees(task.pullRequest);
+  const people = useTaskAssignees(project.tasks, task);
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
 

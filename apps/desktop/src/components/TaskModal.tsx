@@ -33,7 +33,7 @@ import {
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { AvatarStack, useAssignees } from './Assignees';
+import { AvatarStack, useTaskAssignees } from './Assignees';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -56,7 +56,7 @@ type Props = {
 export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { openMenu } = useOverlay();
-  const people = useAssignees(task.pullRequest);
+  const people = useTaskAssignees(project.tasks, task);
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);

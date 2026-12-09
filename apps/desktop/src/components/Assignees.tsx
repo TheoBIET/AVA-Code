@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 
-import { type Person, type Project, api } from '@/lib/api';
+import { type Person, type Project, type Task, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 
 type People = Record<string, Person[]>;
@@ -40,6 +40,27 @@ export function AssigneesProvider({ project, children }: { project: Project; chi
 export function useAssignees(pullRequest: string | null): Person[] {
   const people = useContext(AssigneesContext);
   return pullRequest ? (people[pullRequest] ?? []) : [];
+}
+
+/**
+ * The task's assignees: the people of its pull request, then those of its sub-tasks' (two levels down), each once. A
+ * sub-task's assignee shows on its parent.
+ */
+export function useTaskAssignees(tasks: Task[], task: Task): Person[] {
+  const people = useContext(AssigneesContext);
+  const out: Person[] = [];
+  const seen = new Set<string>();
+  const walk = (t: Task, depth: number) => {
+    for (const person of t.pullRequest ? (people[t.pullRequest] ?? []) : []) {
+      if (seen.has(person.login)) continue;
+      seen.add(person.login);
+      out.push(person);
+    }
+    if (depth >= 2) return;
+    for (const sub of tasks) if (sub.parentId === t.id && !sub.archived) walk(sub, depth + 1);
+  };
+  walk(task, 0);
+  return out;
 }
 
 /** GitHub serves an avatar at the size asked. */
