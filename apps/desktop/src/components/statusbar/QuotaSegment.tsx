@@ -1,7 +1,7 @@
 import { RotateCw } from 'lucide-react';
 import { useState } from 'react';
 
-import { type Agent, type AgentAccount, type QuotaWindow, tracksUsage } from '@/lib/api';
+import { type Agent, type AgentAccount, type QuotaWindow } from '@/lib/api';
 import { formatDuration } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 import type { Agents } from '@/lib/useAgents';
@@ -15,7 +15,7 @@ import { PanelHeader, Segment } from './Segment';
  * the panel lists every account of every agent.
  */
 export function QuotaSegments({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
-  const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
+  const installed = agents.overview?.agents.filter((a) => a.path !== null) ?? [];
   if (installed.length === 0) return null;
 
   return (
@@ -49,7 +49,7 @@ export function QuotaPanel({
   today?: { claude: number; codex: number } | null;
 }) {
   const [refreshing, setRefreshing] = useState(false);
-  const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
+  const installed = agents.overview?.agents.filter((a) => a.path !== null) ?? [];
 
   async function refresh() {
     setRefreshing(true);
@@ -77,15 +77,13 @@ export function QuotaPanel({
               <ProviderIcon kind={agent.kind} className="size-3.5" />
               <span className="font-medium text-foreground">{agent.name}</span>
               {agent.version && <span className="tabular-nums">{agent.version}</span>}
-              {today && (
-                <span className="ml-auto tabular-nums">
-                  ${today[agent.kind === 'claude' ? 'claude' : 'codex'].toFixed(2)} today
-                </span>
+              {today && (agent.kind === 'claude' || agent.kind === 'codex') && (
+                <span className="ml-auto tabular-nums">${today[agent.kind].toFixed(2)} today</span>
               )}
             </h3>
             <div className="flex flex-col divide-y divide-border">
               {agent.accounts.map((a) => (
-                <AccountQuota key={a.id} account={a} />
+                <AccountQuota key={a.id} account={a} balance={agent.balance} />
               ))}
             </div>
           </section>
@@ -113,6 +111,9 @@ function Tightest({ agent }: { agent: Agent }) {
   return (
     <span className="flex items-center gap-1.5">
       <ProviderIcon kind={agent.kind} />
+      {agent.kind === 'kilo' && agent.balance != null && (
+        <span className="tabular-nums">${agent.balance.toFixed(2)}</span>
+      )}
       {tightest ? (
         <>
           <Meter percent={tightest.usedPercent} className="w-8" />
@@ -122,13 +123,16 @@ function Tightest({ agent }: { agent: Agent }) {
           {tightest.resetsAt !== null && <span className="text-faint tabular-nums">{until(tightest.resetsAt)}</span>}
         </>
       ) : (
-        <span className="text-faint">–</span>
+        agent.balance == null && <span className="text-faint">–</span>
       )}
     </span>
   );
 }
 
-function AccountQuota({ account }: { account: AgentAccount }) {
+function AccountQuota({ account, balance }: { account: AgentAccount; balance?: number | null }) {
+  let unavailable = account.signedIn ? 'No limits reported yet: they show after the next run.' : 'Not signed in.';
+  if (account.kind === 'kilo') unavailable = 'Balance not available.';
+  if (account.kind === 'cursor' || account.kind === 'antigravity') unavailable = 'Usage not available.';
   return (
     <section className="flex flex-col gap-2 px-3 py-3">
       <div className="flex items-baseline gap-2">
@@ -136,6 +140,9 @@ function AccountQuota({ account }: { account: AgentAccount }) {
         {account.active && <span className="text-xs text-muted">In use</span>}
         <span className="ml-auto truncate text-xs text-muted">{account.email ?? account.plan}</span>
       </div>
+      {account.kind === 'kilo' && balance != null && (
+        <span className="text-xs text-muted">Credit balance: ${balance.toFixed(2)}</span>
+      )}
       {account.quota ? (
         <>
           {account.quota.windows.map((w) => (
@@ -155,9 +162,7 @@ function AccountQuota({ account }: { account: AgentAccount }) {
           </span>
         </>
       ) : (
-        <span className="text-xs text-muted">
-          {account.signedIn ? 'No limits reported yet: they show after the next run.' : 'Not signed in.'}
-        </span>
+        balance == null && <span className="text-xs text-muted">{unavailable}</span>
       )}
     </section>
   );

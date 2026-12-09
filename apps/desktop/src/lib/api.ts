@@ -1016,6 +1016,8 @@ export type Agent = {
   path: string | null;
   version: string | null;
   accounts: AgentAccount[];
+  /** Kilo Gateway personal credit balance in USD, when available. */
+  balance?: number | null;
 };
 
 export type AgentsOverview = {

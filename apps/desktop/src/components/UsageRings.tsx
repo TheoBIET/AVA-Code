@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { type Agent, api, type QuotaWindow, tracksUsage } from '@/lib/api';
+import { type Agent, api, type QuotaWindow } from '@/lib/api';
 import { formatDuration } from '@/lib/format';
 import type { Agents } from '@/lib/useAgents';
 
@@ -35,7 +35,7 @@ function useTodayCost() {
 /** One ring per installed agent in the title bar: its tightest usage limit, and today's estimated API cost. */
 export function UsageRings({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
   const cost = useTodayCost();
-  const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
+  const installed = agents.overview?.agents.filter((a) => a.path !== null) ?? [];
   if (installed.length === 0) return null;
   return (
     <div className="text-xs">
@@ -49,7 +49,7 @@ export function UsageRings({ agents, onOpenAgents }: { agents: Agents; onOpenAge
           <Counter
             key={agent.kind}
             agent={agent}
-            today={cost?.[agent.kind === 'claude' ? 'claude' : 'codex'] ?? null}
+            today={agent.kind === 'claude' || agent.kind === 'codex' ? (cost?.[agent.kind] ?? null) : null}
           />
         ))}
       >
@@ -64,20 +64,26 @@ function Counter({ agent, today }: { agent: Agent; today: number | null }) {
   const windows = account?.quota?.windows ?? [];
   const tightest = windows.reduce<QuotaWindow | null>((m, w) => (m && m.usedPercent >= w.usedPercent ? m : w), null);
   const percent = tightest ? Math.min(100, Math.max(0, tightest.usedPercent)) : null;
+  let unavailable = 'No limits reported yet';
+  if (agent.kind === 'kilo') unavailable = 'Balance not available';
+  if (agent.kind === 'cursor' || agent.kind === 'antigravity') unavailable = 'Usage not available';
+  let value = percent !== null ? `${Math.round(percent)}%` : '–';
+  if (agent.kind === 'kilo' && agent.balance != null) value = money(agent.balance);
   const tip = [
     agent.name,
     ...windows.map(
       (w) =>
         `${w.label}: ${Math.round(w.usedPercent)}% used${w.resetsAt !== null ? `, resets in ${until(w.resetsAt)}` : ''}`,
     ),
-    ...(windows.length === 0 ? ['No limits reported yet'] : []),
+    ...(agent.kind === 'kilo' && agent.balance != null ? [`Balance: ${money(agent.balance)}`] : []),
+    ...(windows.length === 0 && agent.balance == null ? [unavailable] : []),
     ...(today !== null ? [`Today: ${money(today)} estimated API cost`] : []),
   ].join('\n');
   return (
     <span title={tip} className="flex items-center gap-1.5">
       <Ring percent={percent} kind={agent.kind} />
       <span className={`tabular-nums ${percent !== null && percent >= 90 ? 'text-danger' : 'text-foreground'}`}>
-        {percent !== null ? `${Math.round(percent)}%` : '–'}
+        {value}
       </span>
       {today !== null && <span className="text-muted tabular-nums">{money(today)}</span>}
     </span>

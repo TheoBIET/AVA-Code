@@ -207,6 +207,8 @@ pub struct AgentInfo {
     pub path: Option<String>,
     pub version: Option<String>,
     pub accounts: Vec<AccountView>,
+    #[serde(default)]
+    pub balance: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -240,9 +242,17 @@ pub async fn agents_overview(store: State<'_, Store>, usage: State<'_, UsageStat
     let (accounts, active) = store.read(|d| (d.settings.agent_accounts.clone(), d.settings.active_agents.clone()));
     let data_dir = store.dir();
     let usage = usage.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || overview(&accounts, &active, &data_dir, &usage))
+    let mut result = tauri::async_runtime::spawn_blocking(move || overview(&accounts, &active, &data_dir, &usage))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(kilo) = result
+        .agents
+        .iter_mut()
+        .find(|a| a.kind == AgentKind::Kilo && a.path.is_some())
+    {
+        kilo.balance = kilo_balance().await;
+    }
+    Ok(result)
 }
 
 /// Adds an account and opens Terminal on its sign-in.
@@ -397,6 +407,7 @@ fn overview(accounts: &[AgentAccount], active: &ActiveAccounts, data_dir: &Path,
                 path: path.map(|p| p.display().to_string()),
                 version,
                 accounts,
+                balance: None,
             }
         })
         .collect();
@@ -442,6 +453,43 @@ fn find_account(store: &Store, id: &str) -> Result<Account> {
         .flat_map(|&kind| all_accounts(kind, &added))
         .find(|a| a.id == id)
         .ok_or_else(not_found)
+}
+
+/// Read the CLI's credential at request time; never return it to the frontend.
+fn kilo_token(text: &str) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(text).ok()?;
+    let login = data.get("kilo")?;
+    let token = match login.get("type")?.as_str()? {
+        "oauth" => login.get("access")?,
+        "api" => login.get("key")?,
+        _ => return None,
+    }
+    .as_str()?;
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
+async fn kilo_balance() -> Option<f64> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/share"));
+    let token = kilo_token(&fs::read_to_string(data.join("kilo/auth.json")).ok()?)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let response: serde_json::Value = client
+        .get("https://api.kilo.ai/api/profile/balance")
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    response.get("balance")?.as_f64().filter(|n| n.is_finite())
 }
 
 /// Kilo keeps its logins in `$XDG_DATA_HOME/kilo/auth.json` (`~/.local/share/kilo`), one entry per provider: signed in
@@ -950,5 +998,20 @@ mod tests {
             let path = find_command(kind).expect("installed");
             assert!(version_of(&path).is_some(), "{}", path.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod kilo_balance_tests {
+    use super::*;
+
+    #[test]
+    fn kilo_login_uses_only_kilo_credentials() {
+        assert_eq!(
+            kilo_token(r#"{"kilo":{"type":"oauth","access":"test-token"}}"#).as_deref(),
+            Some("test-token")
+        );
+        assert_eq!(kilo_token(r#"{"other":{"type":"api","key":"secret"}}"#), None);
+        assert_eq!(kilo_token(r#"{"kilo":{"type":"oauth","access":""}}"#), None);
     }
 }

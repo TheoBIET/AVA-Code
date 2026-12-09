@@ -378,6 +378,7 @@ let agents: AgentsOverview = {
     {
       kind: 'kilo',
       name: 'Kilo',
+      balance: 12.48,
       path: '/Users/jules/.nvm/versions/node/v24.13.0/bin/kilo',
       version: '7.0.46',
       accounts: [
@@ -388,7 +389,7 @@ let agents: AgentsOverview = {
           home: '/Users/jules/.config/kilo',
           isDefault: true,
           active: true,
-          signedIn: false,
+          signedIn: true,
           email: null,
           plan: null,
           organization: null,
