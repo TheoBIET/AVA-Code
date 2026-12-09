@@ -1177,6 +1177,27 @@ export const browserBackend: Backend = {
     );
     return save({ ...project, tasks });
   },
+  addTaskComment: async (projectId, taskId, body) => {
+    const project = find(projectId);
+    const comment = { id: crypto.randomUUID(), author: 'you', body: required(body, 'comment'), createdAt: Date.now() };
+    const tasks = project.tasks.map((t) =>
+      t.id === taskId
+        ? {
+            ...t,
+            comments: [...(t.comments ?? []), comment],
+            activity: [...(t.activity ?? []), { at: Date.now(), actor: 'you', action: 'commented' }],
+          }
+        : t,
+    );
+    return save({ ...project, tasks });
+  },
+  deleteTaskComment: async (projectId, taskId, commentId) => {
+    const project = find(projectId);
+    const tasks = project.tasks.map((t) =>
+      t.id === taskId ? { ...t, comments: (t.comments ?? []).filter((c) => c.id !== commentId) } : t,
+    );
+    return save({ ...project, tasks });
+  },
   moveTask: async (projectId, taskId, status, beforeId) => {
     const project = find(projectId);
     const moved = project.tasks.find((t) => t.id === taskId);

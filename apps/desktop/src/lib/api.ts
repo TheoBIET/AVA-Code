@@ -187,6 +187,25 @@ export type Task = {
   due: string | null;
   /** Off the board and the lists; its sub-tasks go with it. */
   archived?: boolean;
+  /** Free labels: `bug`, `design`… */
+  tags?: string[];
+  comments?: TaskComment[];
+  /** What happened to the task, oldest first. */
+  activity?: TaskActivity[];
+};
+
+/** Who acted: the user in AVA, or an agent through the boards MCP server. */
+export type TaskActor = 'you' | 'agent' | (string & {});
+
+export type TaskComment = { id: string; author: TaskActor; body: string; createdAt: number };
+
+export type TaskActivity = {
+  at: number;
+  actor: TaskActor;
+  /** created, status, priority, title, version, due, pullRequest, issue, tags, archived, restored, commented. */
+  action: string;
+  from?: string | null;
+  to?: string | null;
 };
 
 /** A saved way to look at the board: its layout, filters and, for the list, what it groups by. */
@@ -254,6 +273,7 @@ export type TaskFields = Pick<
   | 'version'
   | 'due'
   | 'archived'
+  | 'tags'
 >;
 
 export type Project = {
@@ -989,6 +1009,8 @@ export type Backend = {
   moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
+  addTaskComment: (projectId: string, taskId: string, body: string) => Promise<Project>;
+  deleteTaskComment: (projectId: string, taskId: string, commentId: string) => Promise<Project>;
   saveTaskView: (projectId: string, view: TaskView) => Promise<Project>;
   deleteTaskView: (projectId: string, viewId: string) => Promise<Project>;
   agentsOverview: () => Promise<AgentsOverview>;
@@ -1176,6 +1198,8 @@ const tauriBackend: Backend = {
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
   moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
+  addTaskComment: (projectId, taskId, body) => invoke('add_task_comment', { projectId, taskId, body }),
+  deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),
   saveTaskView: (projectId, view) => invoke('save_task_view', { projectId, view }),
   deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
   agentsOverview: () => invoke('agents_overview'),

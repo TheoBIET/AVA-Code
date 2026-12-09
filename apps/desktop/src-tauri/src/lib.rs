@@ -232,6 +232,8 @@ pub fn run() {
             tasks::update_task,
             tasks::move_task,
             tasks::delete_task,
+            tasks::add_task_comment,
+            tasks::delete_task_comment,
             agents::agents_overview,
             agents::agent_add_account,
             agents::agent_sign_in,

@@ -298,6 +298,11 @@ fn tools() -> Vec<Value> {
         "items": { "type": "string" },
         "description": "The project's services the task is about, by id or name (list_projects gives them); empty for none.",
     });
+    let tags = json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Free labels (bug, design…); the whole list, empty for none.",
+    });
     vec![
         json!({
             "name": "list_projects",
@@ -307,8 +312,8 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_tasks",
-            "description": "A project's board: every task with its id, status, priority, version, parent, links and \
-                description. Archived tasks are left out unless `archived` is true, which lists only them.",
+            "description": "A project's board: every task with its id, status, priority, version, parent, links, tags, \
+                description and comments. Archived tasks are left out unless `archived` is true, which lists only them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -331,6 +336,7 @@ fn tools() -> Vec<Value> {
                     "priority": priority,
                     "version": { "type": "string", "description": "The version that ships it, e.g. 0.2.0." },
                     "services": services,
+                    "tags": tags,
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -354,8 +360,23 @@ fn tools() -> Vec<Value> {
                     "version": { "type": "string", "description": "The version that ships it, or empty to remove it." },
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
                     "services": services,
+                    "tags": tags,
                 },
                 "required": ["project", "task_id"],
+            },
+        }),
+        json!({
+            "name": "add_comment",
+            "description": "Comments on a task (Markdown), as a teammate would: what you found, what is left, a question \
+                for the user. It shows in the task's activity in AVA.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "task_id": { "type": "string" },
+                    "body": { "type": "string", "description": "Markdown." },
+                },
+                "required": ["project", "task_id", "body"],
             },
         }),
         json!({
@@ -428,7 +449,19 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
             let archived = args.get("archived").and_then(Value::as_bool).unwrap_or(false);
             store.read(|d| {
                 let p = resolve(&d.projects, &project)?;
-                let tasks: Vec<_> = p.tasks.iter().filter(|t| t.archived == archived).collect();
+                // The activity log stays in AVA: long, and the comments say what matters.
+                let tasks: Vec<Value> = p
+                    .tasks
+                    .iter()
+                    .filter(|t| t.archived == archived)
+                    .map(|t| {
+                        let mut task = json!(t);
+                        if let Some(task) = task.as_object_mut() {
+                            task.remove("activity");
+                        }
+                        task
+                    })
+                    .collect();
                 Ok(json!(tasks).to_string())
             })
         }
@@ -446,13 +479,19 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                     priority: None,
                     version: None,
                 };
-                tasks::create(p, task, crate::projects::now())?;
+                tasks::create(p, task, crate::projects::now(), tasks::AGENT)?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
                 let description = text("description");
                 let priority = priority(text("priority"))?;
                 let version = text("version");
                 let services = services_of(p, args.get("services"))?;
-                if description.is_some() || priority.is_some() || version.is_some() || services.is_some() {
+                let tags = tags_of(args.get("tags"));
+                if description.is_some()
+                    || priority.is_some()
+                    || version.is_some()
+                    || services.is_some()
+                    || tags.is_some()
+                {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
                     fields.description = description.unwrap_or_default();
@@ -461,7 +500,10 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                     if services.is_some() {
                         fields.service_ids = services;
                     }
-                    tasks::update(p, &created, fields)?;
+                    if tags.is_some() {
+                        fields.tags = tags;
+                    }
+                    tasks::update(p, &created, fields, tasks::AGENT)?;
                 }
                 Ok((p.clone(), created))
             })?;
@@ -505,11 +547,28 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 if let Some(services) = services_of(p, args.get("services"))? {
                     fields.service_ids = Some(services);
                 }
-                tasks::update(p, &id, fields)?;
+                if let Some(tags) = tags_of(args.get("tags")) {
+                    fields.tags = Some(tags);
+                }
+                tasks::update(p, &id, fields, tasks::AGENT)?;
                 Ok(p.clone())
             })?;
             changed(project);
             Ok(format!("Updated task {id}."))
+        }
+        "add_comment" => {
+            let project = text("project").unwrap_or_default();
+            let id = text("task_id").unwrap_or_default();
+            let body = text("body").unwrap_or_default();
+            let project = store.write(|d| {
+                let index = position(&d.projects, &project)?;
+                guard(d, caller, index)?;
+                let p = &mut d.projects[index];
+                tasks::comment(p, &id, &body, tasks::AGENT)?;
+                Ok(p.clone())
+            })?;
+            changed(project);
+            Ok(format!("Commented on task {id}."))
         }
         "archive_task" => {
             let project = text("project").unwrap_or_default();
@@ -522,7 +581,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
                 fields.archived = archived;
-                tasks::update(p, &id, fields)?;
+                tasks::update(p, &id, fields, tasks::AGENT)?;
                 Ok(p.clone())
             })?;
             changed(project);
@@ -543,6 +602,13 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
         }
         _ => Err(format!("{name} is not a tool of AVA Code's boards.")),
     }
+}
+
+/// A `tags` argument: strings, or nothing when left out.
+fn tags_of(value: Option<&Value>) -> Option<Vec<String>> {
+    value?
+        .as_array()
+        .map(|tags| tags.iter().filter_map(Value::as_str).map(str::to_owned).collect())
 }
 
 /// Which boards agents may write to. An agent launched by AVA in a project writes to that project's board and the

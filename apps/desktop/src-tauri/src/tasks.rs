@@ -67,6 +67,82 @@ pub struct Task {
     /// Off the board and the lists, kept to read again; its sub-tasks go with it.
     #[serde(default)]
     pub archived: bool,
+    /// Free labels, as written: `bug`, `design`…
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub comments: Vec<Comment>,
+    /// What happened to the task, oldest first: who changed what, from what to what.
+    #[serde(default)]
+    pub activity: Vec<Activity>,
+}
+
+/// Who acts on a task: the user in AVA, or an agent through the boards MCP server.
+pub const YOU: &str = "you";
+pub const AGENT: &str = "agent";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comment {
+    pub id: String,
+    /// `you` or `agent`.
+    pub author: String,
+    /// Markdown.
+    pub body: String,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub at: u64,
+    /// `you` or `agent`.
+    pub actor: String,
+    /// `created`, `status`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `archived`,
+    /// `restored`, `commented`.
+    pub action: String,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// A task keeps its last changes, not all of them.
+const ACTIVITY_KEPT: usize = 200;
+
+fn log(task: &mut Task, actor: &str, action: &str, from: Option<String>, to: Option<String>) {
+    task.activity.push(Activity {
+        at: now(),
+        actor: actor.to_owned(),
+        action: action.to_owned(),
+        from,
+        to,
+    });
+    if task.activity.len() > ACTIVITY_KEPT {
+        let extra = task.activity.len() - ACTIVITY_KEPT;
+        task.activity.drain(..extra);
+    }
+}
+
+/// A value as the activity log writes it: its serde name (`inProgress`, `high`).
+fn named<T: Serialize>(value: &T) -> Option<String> {
+    match serde_json::to_value(value).ok()? {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+/// Tags as kept: trimmed, without `#`, each once (case aside), in the order given.
+fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = tag.trim().trim_start_matches('#').trim().to_owned();
+        if !tag.is_empty() && !out.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+            out.push(tag);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +194,9 @@ pub struct TaskFields {
     pub(crate) due: Option<String>,
     #[serde(default)]
     pub(crate) archived: bool,
+    /// When left out, the tags stay.
+    #[serde(default)]
+    pub(crate) tags: Option<Vec<String>>,
 }
 
 impl TaskFields {
@@ -135,6 +214,7 @@ impl TaskFields {
             version: task.version.clone(),
             due: task.due.clone(),
             archived: task.archived,
+            tags: Some(task.tags.clone()),
         }
     }
 }
@@ -143,7 +223,7 @@ impl TaskFields {
 pub fn create_task(store: State<'_, Store>, project_id: String, task: NewTask) -> Result<Project> {
     store.write(|d| {
         let project = find(d, &project_id)?;
-        create(project, task, now())?;
+        create(project, task, now(), YOU)?;
         Ok(project.clone())
     })
 }
@@ -157,7 +237,7 @@ pub fn update_task(
 ) -> Result<Project> {
     store.write(|d| {
         let project = find(d, &project_id)?;
-        update(project, &task_id, fields)?;
+        update(project, &task_id, fields, YOU)?;
         Ok(project.clone())
     })
 }
@@ -173,9 +253,57 @@ pub fn move_task(
 ) -> Result<Project> {
     store.write(|d| {
         let project = find(d, &project_id)?;
-        move_to(project, &task_id, status, before_id.as_deref())?;
+        move_to(project, &task_id, status, before_id.as_deref(), YOU)?;
         Ok(project.clone())
     })
+}
+
+/// Adds a comment (Markdown) to a task.
+#[tauri::command]
+pub fn add_task_comment(store: State<'_, Store>, project_id: String, task_id: String, body: String) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        comment(project, &task_id, &body, YOU)?;
+        Ok(project.clone())
+    })
+}
+
+/// Removes one of the user's comments.
+#[tauri::command]
+pub fn delete_task_comment(
+    store: State<'_, Store>,
+    project_id: String,
+    task_id: String,
+    comment_id: String,
+) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let task = project
+            .tasks
+            .iter_mut()
+            .find(|t| t.id == task_id)
+            .ok_or_else(not_found)?;
+        task.comments.retain(|c| c.id != comment_id);
+        Ok(project.clone())
+    })
+}
+
+pub(crate) fn comment(project: &mut Project, task_id: &str, body: &str, author: &str) -> Result<String> {
+    let body = required(body.to_owned(), "comment")?;
+    let task = project
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == task_id)
+        .ok_or_else(not_found)?;
+    let id = Uuid::new_v4().to_string();
+    task.comments.push(Comment {
+        id: id.clone(),
+        author: author.to_owned(),
+        body: body.trim().to_owned(),
+        created_at: now(),
+    });
+    log(task, author, "commented", None, None);
+    Ok(id)
 }
 
 /// Deletes a task and all its sub-tasks.
@@ -188,7 +316,7 @@ pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String)
     })
 }
 
-pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
+pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, actor: &str) -> Result<()> {
     let title = required(task.title, "task title")?;
     let mut service_ids: Vec<String> = check_service(project, task.service_id)?.into_iter().collect();
     if let Some(parent_id) = &task.parent_id {
@@ -219,11 +347,20 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
         version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
         due: None,
         archived: false,
+        tags: Vec::new(),
+        comments: Vec::new(),
+        activity: vec![Activity {
+            at: created_at,
+            actor: actor.to_owned(),
+            action: "created".into(),
+            from: None,
+            to: None,
+        }],
     });
     Ok(())
 }
 
-pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
+pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor: &str) -> Result<()> {
     let title = required(fields.title, "task title")?;
     let mut service_ids = Vec::new();
     for id in fields
@@ -237,8 +374,42 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Res
         }
     }
     let archived = fields.archived;
+    let pull_request = link(fields.pull_request)?;
+    let issue = link(fields.issue)?;
+    let version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let due = day(fields.due)?;
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
     let archiving = task.archived != archived;
+    // What changed, for the activity log; the description and services are left out.
+    let mut changes: Vec<(&str, Option<String>, Option<String>)> = vec![];
+    let mut differs = |action: &'static str, from: Option<String>, to: Option<String>| {
+        if from != to {
+            changes.push((action, from, to));
+        }
+    };
+    differs("title", Some(task.title.clone()), Some(title.clone()));
+    differs("status", named(&task.status), named(&fields.status));
+    differs(
+        "priority",
+        task.priority.as_ref().and_then(named),
+        fields.priority.as_ref().and_then(named),
+    );
+    differs("version", task.version.clone(), version.clone());
+    differs("due", task.due.clone(), due.clone());
+    differs("pullRequest", task.pull_request.clone(), pull_request.clone());
+    differs("issue", task.issue.clone(), issue.clone());
+    differs(
+        "tags",
+        Some(task.tags.join(", ")).filter(|t| !t.is_empty()),
+        Some(tags.join(", ")).filter(|t| !t.is_empty()),
+    );
+    if archiving {
+        changes.push((if archived { "archived" } else { "restored" }, None, None));
+    }
+    for (action, from, to) in changes {
+        log(task, actor, action, from, to);
+    }
     task.archived = archived;
     task.title = title;
     task.description = fields.description.trim().to_owned();
@@ -246,10 +417,11 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Res
     task.service_id = service_ids.first().cloned();
     task.service_ids = service_ids;
     task.priority = fields.priority;
-    task.pull_request = link(fields.pull_request)?;
-    task.issue = link(fields.issue)?;
-    task.version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    task.due = day(fields.due)?;
+    task.pull_request = pull_request;
+    task.issue = issue;
+    task.version = version;
+    task.due = due;
+    task.tags = tags;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
@@ -268,9 +440,13 @@ fn link(value: Option<String>) -> Result<Option<String>> {
     }
 }
 
-fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>) -> Result<()> {
+fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>, actor: &str) -> Result<()> {
     let from = project.tasks.iter().position(|t| t.id == id).ok_or_else(not_found)?;
     let mut task = project.tasks.remove(from);
+    if task.status != status {
+        let was = named(&task.status);
+        log(&mut task, actor, "status", was, named(&status));
+    }
     task.status = status;
     let to = match before {
         Some(before) => project
@@ -347,6 +523,37 @@ fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>
 mod tests {
     use super::*;
 
+    #[test]
+    fn logs_who_changed_what_and_keeps_comments() {
+        let mut p = project();
+        let id = add(&mut p, "Ship it", None, None).unwrap();
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.status = Status::InProgress;
+        fields.tags = Some(vec![" #bug".into(), "Bug".into(), "ui".into()]);
+        update(&mut p, &id, fields, AGENT).unwrap();
+        // Saving again without a change logs nothing.
+        let same = TaskFields::of(&p.tasks[0]);
+        update(&mut p, &id, same, YOU).unwrap();
+        comment(&mut p, &id, "Looks done", YOU).unwrap();
+        let task = &p.tasks[0];
+        assert_eq!(task.tags, ["bug", "ui"]);
+        let log: Vec<(&str, &str, Option<&str>)> = task
+            .activity
+            .iter()
+            .map(|a| (a.actor.as_str(), a.action.as_str(), a.to.as_deref()))
+            .collect();
+        assert_eq!(
+            log,
+            [
+                (YOU, "created", None),
+                (AGENT, "status", Some("inProgress")),
+                (AGENT, "tags", Some("bug, ui")),
+                (YOU, "commented", None),
+            ]
+        );
+        assert_eq!(task.comments[0].body, "Looks done");
+    }
+
     fn project() -> Project {
         serde_json::from_str(
             r#"{"id":"p","name":"P","createdAt":1,"services":[{"id":"api","name":"API","createdAt":1}]}"#,
@@ -363,7 +570,7 @@ mod tests {
             priority: None,
             version: None,
         };
-        create(project, task, 1)?;
+        create(project, task, 1, YOU)?;
         Ok(project.tasks.last().unwrap().id.clone())
     }
 
@@ -388,10 +595,10 @@ mod tests {
         let a = add(&mut p, "A", None, None).unwrap();
         add(&mut p, "B", None, None).unwrap();
         let c = add(&mut p, "C", None, None).unwrap();
-        move_to(&mut p, &c, Status::InProgress, Some(&a)).unwrap();
+        move_to(&mut p, &c, Status::InProgress, Some(&a), YOU).unwrap();
         assert_eq!(titles(&p), ["C", "A", "B"]);
         assert_eq!(p.tasks[0].status, Status::InProgress);
-        move_to(&mut p, &c, Status::Done, None).unwrap();
+        move_to(&mut p, &c, Status::Done, None, YOU).unwrap();
         assert_eq!(titles(&p), ["A", "B", "C"]);
     }
 
@@ -415,14 +622,14 @@ mod tests {
         let top = add(&mut p, "Top", None, Some("api")).unwrap();
         let mut fields = TaskFields::of(&p.tasks[0]);
         fields.service_ids = Some(vec!["web".into(), "api".into(), "web".into()]);
-        update(&mut p, &top, fields).unwrap();
+        update(&mut p, &top, fields, YOU).unwrap();
         assert_eq!(p.tasks[0].service_ids, ["web", "api"]);
         assert_eq!(p.tasks[0].service_id.as_deref(), Some("web"));
         add(&mut p, "Sub", Some(&top), None).unwrap();
         assert_eq!(p.tasks[1].service_ids, ["web", "api"]);
         let mut fields = TaskFields::of(&p.tasks[0]);
         fields.service_ids = Some(vec!["gone".into()]);
-        assert!(update(&mut p, &top, fields).is_err());
+        assert!(update(&mut p, &top, fields, YOU).is_err());
     }
 
     #[test]
@@ -435,7 +642,7 @@ mod tests {
         let archive = |p: &mut Project, archived: bool| {
             let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == top).unwrap());
             fields.archived = archived;
-            update(p, &top, fields).unwrap();
+            update(p, &top, fields, YOU).unwrap();
         };
         archive(&mut p, true);
         let archived: Vec<_> = p

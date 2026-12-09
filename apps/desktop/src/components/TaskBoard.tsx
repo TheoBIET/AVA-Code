@@ -41,6 +41,7 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
+import { TagChip } from './TaskActivity';
 import { TaskList } from './TaskList';
 import { TaskModal } from './TaskModal';
 import { Button, IconButton, Input } from './ui';
@@ -669,6 +670,14 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
         {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
         <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
       </span>
+      {task.tags && task.tags.length > 0 && (
+        <span className="flex flex-wrap gap-1">
+          {task.tags.slice(0, 4).map((tag) => (
+            <TagChip key={tag} tag={tag} />
+          ))}
+          {task.tags.length > 4 && <span className="text-[11px] text-muted">+{task.tags.length - 4}</span>}
+        </span>
+      )}
       {(service || total > 0 || task.pullRequest || task.issue || task.version || due || people.length > 0) && (
         <span className="flex items-center gap-3 text-xs text-muted">
           {service && (

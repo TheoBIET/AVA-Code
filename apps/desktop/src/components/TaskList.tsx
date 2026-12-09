@@ -36,6 +36,7 @@ import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
+import { TagChip } from './TaskActivity';
 import { NewTaskInput } from './TaskBoard';
 
 type Props = {
@@ -56,7 +57,7 @@ type Group = {
   add: Omit<NewTask, 'title'>;
 };
 
-type ColumnId = 'priority' | 'version' | 'service' | 'assignees' | 'links' | 'subTasks' | 'due';
+type ColumnId = 'priority' | 'version' | 'service' | 'tags' | 'assignees' | 'links' | 'subTasks' | 'due';
 type SortId = 'name' | ColumnId;
 type Sort = { by: SortId; desc: boolean } | null;
 
@@ -83,6 +84,7 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
     width: '144px',
     key: ({ project, task }) => servicesOf(project, task)[0]?.name.toLowerCase() ?? null,
   },
+  { id: 'tags', label: 'Tags', width: '148px', key: ({ task }) => task.tags?.[0]?.toLowerCase() ?? null },
   {
     id: 'assignees',
     label: 'Assignees',
@@ -505,6 +507,15 @@ function Rows({
               {services.map((s) => s.name).join(', ')}
             </span>
           </>
+        ) : (
+          <span className="text-faint">—</span>
+        )}
+      </span>
+    ),
+    tags: (
+      <span key="tags" role="cell" className="flex min-w-0 items-center gap-1 overflow-hidden">
+        {task.tags?.length ? (
+          task.tags.map((tag) => <TagChip key={tag} tag={tag} />)
         ) : (
           <span className="text-faint">—</span>
         )}
