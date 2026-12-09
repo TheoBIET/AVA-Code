@@ -725,6 +725,8 @@ export type Session = {
   ahead: number;
   behind: number;
   lastCommit: { subject: string; time: number } | null;
+  /** From local git: merged into the default branch (or its upstream is gone), no commit for two weeks, or neither. */
+  state: 'merged' | 'stale' | 'active';
   /** Its folder is gone. */
   missing: boolean;
 };
@@ -734,6 +736,8 @@ export type ProjectSessions = {
   hasCommits: boolean;
   /** The project folder's branch, the default base. */
   branch: string | null;
+  /** Where merged sessions went: origin's HEAD, main or master. */
+  defaultBranch: string | null;
   branches: string[];
   /** Where new sessions go. */
   root: string;

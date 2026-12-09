@@ -24,6 +24,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { baseName, shortPath } from '@/lib/format';
+import { sessionState } from '@/lib/sessionState';
 import { timeAgo } from '@/lib/time';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -91,6 +92,26 @@ export function SessionsView({ project, actions }: Props) {
     if (ok) await run(() => api.removeSession(project.id, session.path, deleteBranch));
   }
 
+  /** Merged sessions go, but one with uncommitted changes stays: that work is not in git yet. */
+  async function removeMerged(merged: Session[]) {
+    const [clean, dirty] = [merged.filter((s) => s.changes === 0), merged.filter((s) => s.changes > 0)];
+    const skipped = dirty.length > 0 ? ` ${plural(dirty.length, 'session')} with uncommitted changes will stay.` : '';
+    if (clean.length === 0) {
+      setError(`Nothing removed:${skipped.toLowerCase()}`);
+      return;
+    }
+    const ok = await confirm({
+      title: `Remove ${plural(clean.length, 'merged session')}?`,
+      body: `Their folders and branches are deleted: ${clean.map((s) => s.name).join(', ')}.${skipped}`,
+      confirmLabel: `Remove ${clean.length}`,
+      danger: true,
+    });
+    if (!ok) return;
+    await run(async () => {
+      for (const s of clean) await api.removeSession(project.id, s.path, true);
+    });
+  }
+
   function menu(event: MouseEvent, session: Session) {
     event.preventDefault();
     openMenu(event, [
@@ -129,6 +150,7 @@ export function SessionsView({ project, actions }: Props) {
   // Worktrees AVA did not open stay out of the list until imported.
   const own = data?.sessions.filter((s) => s.id !== null) ?? [];
   const outside = data?.sessions.filter((s) => s.id === null && !s.missing) ?? [];
+  const merged = own.filter((s) => s.state === 'merged' && !s.missing);
 
   return (
     <div className="min-h-0 flex-1 animate-enter overflow-y-auto">
@@ -192,12 +214,25 @@ export function SessionsView({ project, actions }: Props) {
           </Empty>
         )}
 
+        {merged.length > 0 && (
+          <p className="-mb-3 flex justify-end text-xs">
+            <button
+              type="button"
+              onClick={() => void removeMerged(merged)}
+              className="text-muted transition-colors duration-100 hover:text-foreground"
+            >
+              Remove merged sessions ({merged.length})
+            </button>
+          </p>
+        )}
+
         {own.length > 0 && (
           <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
             {own.map((session) => (
               <SessionRow
                 key={session.path}
                 session={session}
+                defaultBranch={data?.defaultBranch ?? null}
                 agents={installed}
                 task={project.tasks.find((t) => t.id === session.taskId)?.title ?? null}
                 running={running.filter(
@@ -237,6 +272,7 @@ export function SessionsView({ project, actions }: Props) {
 
 function SessionRow({
   session,
+  defaultBranch,
   agents,
   task,
   running,
@@ -246,6 +282,7 @@ function SessionRow({
   onMenu,
 }: {
   session: Session;
+  defaultBranch: string | null;
   agents: AgentKind[];
   task: string | null;
   running: AgentProcess[];
@@ -255,10 +292,15 @@ function SessionRow({
   onMenu: (event: MouseEvent) => void;
 }) {
   const kinds = [...new Set(running.map((r) => r.kind))];
+  const state = sessionState(session, defaultBranch);
   return (
     <li onContextMenu={onMenu} className="group flex items-center gap-3 px-4 py-3 hover:bg-hover/40">
       <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-window text-muted">
-        {session.agent ? <ProviderIcon kind={session.agent} className="size-4" /> : <GitBranch className="size-4" />}
+        {session.agent ? (
+          <ProviderIcon kind={session.agent} className="size-4" />
+        ) : (
+          <state.Icon className={`size-4 ${state.tone}`} />
+        )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -291,10 +333,10 @@ function SessionRow({
           <p className="flex min-w-0 items-center gap-x-2.5 text-xs text-muted">
             <span
               className="flex max-w-[45%] min-w-0 shrink-0 items-center gap-1 font-mono"
-              title={session.branch ?? 'Detached HEAD'}
+              title={state.title ?? session.branch ?? 'Detached HEAD'}
             >
-              <GitBranch className="size-3.5 shrink-0" />
-              <span className="truncate">{session.branch ?? 'detached'}</span>
+              <state.Icon className={`size-3.5 shrink-0 ${state.title ? state.tone : ''}`} />
+              <span className={`truncate ${state.branchTone}`}>{session.branch ?? 'detached'}</span>
             </span>
             {session.base && <span className="shrink-0">from {session.base}</span>}
             <Counts session={session} />

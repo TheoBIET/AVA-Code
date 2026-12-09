@@ -428,6 +428,7 @@ function session(
     ahead: 0,
     behind: 0,
     lastCommit: { subject, time: Date.now() - ago },
+    state: 'active',
     missing: false,
     ...rest,
   };
@@ -456,6 +457,18 @@ export const sampleSessions: Record<string, Session[]> = {
       behind: 1,
       subject: 'Store the idempotency key with the intent',
       ago: 20 * hour,
+    }),
+    session('halden-store', 'Coupon codes', 'claude', {
+      state: 'merged',
+      subject: 'Percentage and fixed coupons at checkout',
+      ago: 2 * 24 * hour,
+    }),
+    session('halden-store', 'Tax rounding', null, {
+      state: 'stale',
+      ahead: 2,
+      behind: 14,
+      subject: 'Round tax per line, not per order',
+      ago: 23 * 24 * hour,
     }),
   ],
   tidewater: [

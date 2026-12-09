@@ -1,10 +1,11 @@
-import { FolderGit2, GitBranch, Plus } from 'lucide-react';
+import { FolderGit2, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectSessions, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { reportActivity } from '@/lib/presence';
 import { useSessionStates } from '@/lib/sessionActivity';
+import { sessionState } from '@/lib/sessionState';
 
 import { ProviderIcon } from './ProviderIcon';
 import { IconButton } from './ui';
@@ -106,26 +107,32 @@ export function WorkspaceRail({
           detail="Project folder"
           status={status(project.path)}
         />
-        {sessions.map((session) => (
-          <Item
-            key={session.path}
-            selected={current === session.path}
-            onSelect={() => onChoose(session.path)}
-            icon={
-              session.agent ? (
-                <ProviderIcon kind={session.agent} className="size-4" />
-              ) : (
-                <GitBranch className="size-4 text-muted" />
-              )
-            }
-            name={session.name}
-            branch={session.branch}
-            status={status(session.path)}
-            changes={session.changes}
-            ahead={session.ahead}
-            behind={session.behind}
-          />
-        ))}
+        {sessions.map((session) => {
+          const state = sessionState(session, data?.defaultBranch ?? null);
+          return (
+            <Item
+              key={session.path}
+              selected={current === session.path}
+              onSelect={() => onChoose(session.path)}
+              icon={
+                session.agent ? (
+                  <ProviderIcon kind={session.agent} className="size-4" />
+                ) : (
+                  <state.Icon className={`size-4 ${state.tone}`} />
+                )
+              }
+              name={session.name}
+              branch={session.branch}
+              branchIcon={session.agent && state.title ? <state.Icon className={`size-3 ${state.tone}`} /> : null}
+              branchTone={state.branchTone}
+              title={state.title ?? undefined}
+              status={status(session.path)}
+              changes={session.changes}
+              ahead={session.ahead}
+              behind={session.behind}
+            />
+          );
+        })}
         {!data &&
           [0, 1, 2].map((i) => (
             <div key={i} className="flex items-center gap-2 px-2 py-2" aria-hidden>
@@ -163,6 +170,9 @@ function Item({
   name,
   branch,
   detail,
+  branchIcon = null,
+  branchTone = '',
+  title,
   changes = 0,
   ahead = 0,
   behind = 0,
@@ -175,6 +185,10 @@ function Item({
   name: string;
   branch: string | null;
   detail?: string;
+  /** The branch's state, beside its name, when the main icon is the agent's. */
+  branchIcon?: React.ReactNode;
+  branchTone?: string;
+  title?: string;
   changes?: number;
   ahead?: number;
   behind?: number;
@@ -184,6 +198,7 @@ function Item({
       type="button"
       role="option"
       aria-selected={selected}
+      title={title}
       onClick={onSelect}
       className={`flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 ${
         selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
@@ -202,7 +217,8 @@ function Item({
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[13px] font-medium">{name}</span>
         <span className="flex items-center gap-1.5 text-[11px] text-faint tabular-nums">
-          <span className="truncate">{branch ?? detail ?? 'detached'}</span>
+          {branchIcon}
+          <span className={`truncate ${branchTone}`}>{branch ?? detail ?? 'detached'}</span>
           {changes > 0 && <span className="shrink-0 text-warning">{changes}●</span>}
           {ahead > 0 && <span className="shrink-0">↑{ahead}</span>}
           {behind > 0 && <span className="shrink-0">↓{behind}</span>}

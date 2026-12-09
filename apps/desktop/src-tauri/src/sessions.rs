@@ -36,6 +36,20 @@ pub struct Session {
     pub member_id: Option<String>,
 }
 
+/// Where a session's branch stands, from local git only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeState {
+    /// Its commits are in the default branch, or its upstream is gone after a push: safe to delete.
+    Merged,
+    /// Not merged, and no commit for a fortnight.
+    Stale,
+    Active,
+}
+
+/// Days without a commit after which an unmerged session is stale.
+const STALE_DAYS: u64 = 14;
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
@@ -55,6 +69,7 @@ pub struct SessionView {
     pub ahead: u32,
     pub behind: u32,
     pub last_commit: Option<Commit>,
+    pub state: MergeState,
     /// Its folder is gone: git still lists it until it is pruned.
     pub missing: bool,
 }
@@ -76,6 +91,8 @@ pub struct ProjectSessions {
     pub has_commits: bool,
     /// The project folder's branch, the default base.
     pub branch: Option<String>,
+    /// The branch merged sessions went into: origin's HEAD, main or master.
+    pub default_branch: Option<String>,
     /// Local branches, to start from.
     pub branches: Vec<String>,
     /// Where new sessions go.
@@ -348,6 +365,7 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
             repository: false,
             has_commits: false,
             branch: None,
+            default_branch: None,
             branches: Vec::new(),
             root: root_text,
             sessions: Vec::new(),
@@ -356,6 +374,8 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
     };
     let branch = current_branch(root);
     let main = branch.clone().unwrap_or_else(|| "HEAD".to_owned());
+    let default = default_branch(root);
+    let gone = gone_branches(root);
     let sessions: Vec<SessionView> = trees
         .iter()
         .skip(1)
@@ -367,6 +387,11 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
             let (behind, ahead) = match (&tree.branch, missing) {
                 (Some(b), false) => counts(root, base.as_deref().unwrap_or(&main), b),
                 _ => (0, 0),
+            };
+            let last = if missing { None } else { last_commit(dir) };
+            let state = match (&tree.branch, missing) {
+                (Some(b), false) => merge_state(root, b, default.as_deref(), &gone, last.as_ref()),
+                _ => MergeState::Active,
             };
             SessionView {
                 id: own.map(|s| s.id.clone()),
@@ -384,7 +409,8 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
                 changes: if missing { 0 } else { changes(dir) },
                 ahead,
                 behind,
-                last_commit: if missing { None } else { last_commit(dir) },
+                last_commit: last,
+                state,
                 missing,
             }
         })
@@ -399,6 +425,7 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
         repository: true,
         has_commits: git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok(),
         branch,
+        default_branch: default.map(|d| d.strip_prefix("origin/").unwrap_or(&d).to_owned()),
         branches: git(root, &["branch", "--format=%(refname:short)"])
             .map(|out| out.lines().map(str::to_owned).collect())
             .unwrap_or_default(),
@@ -456,6 +483,67 @@ fn counts(root: &Path, base: &str, branch: &str) -> (u32, u32) {
         Some((parts.next()??, parts.next()??))
     })
     .unwrap_or((0, 0))
+}
+
+/// The branch work lands in: origin's HEAD, else a local main or master, else the project folder's branch.
+fn default_branch(root: &Path) -> Option<String> {
+    git(
+        root,
+        &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .ok()
+    .map(|b| b.trim().to_owned())
+    .filter(|b| !b.is_empty())
+    .or_else(|| {
+        ["main", "master"]
+            .into_iter()
+            .find(|b| branch_exists(root, b))
+            .map(str::to_owned)
+    })
+    .or_else(|| current_branch(root))
+}
+
+/// Local branches whose upstream was deleted on the remote, as after a merged pull request.
+fn gone_branches(root: &Path) -> Vec<String> {
+    git(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)%09%(upstream:track)",
+            "refs/heads",
+        ],
+    )
+    .map(|out| {
+        out.lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(_, track)| track.contains("gone"))
+            .map(|(name, _)| name.to_owned())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn merge_state(root: &Path, branch: &str, default: Option<&str>, gone: &[String], last: Option<&Commit>) -> MergeState {
+    let ancestor = default
+        .filter(|d| *d != branch)
+        .is_some_and(|d| git(root, &["merge-base", "--is-ancestor", branch, d]).is_ok());
+    // A branch that never left its starting point is an ancestor too, but nothing was merged: its reflog starts at
+    // another commit once it has commits of its own.
+    let own_commits = || {
+        let head = git(root, &["rev-parse", &format!("refs/heads/{branch}")]).unwrap_or_default();
+        git(
+            root,
+            &["reflog", "show", "--format=%H", &format!("refs/heads/{branch}")],
+        )
+        .ok()
+        .and_then(|out| out.lines().last().map(|first| first.trim() != head.trim()))
+        .unwrap_or(false)
+    };
+    if (ancestor && own_commits()) || gone.iter().any(|g| g == branch) {
+        return MergeState::Merged;
+    }
+    let old = last.is_some_and(|c| now().saturating_sub(c.time) > STALE_DAYS * 86_400_000);
+    if old { MergeState::Stale } else { MergeState::Active }
 }
 
 fn changes(dir: &Path) -> usize {
@@ -699,6 +787,27 @@ mod tests {
         assert_eq!(session.changes, 1);
         assert_eq!((session.ahead, session.behind), (0, 0));
         assert_eq!(session.last_commit.as_ref().map(|c| c.subject.as_str()), Some("first"));
+        // Untouched since it was made: not merged, though its head is in main.
+        assert_eq!(session.state, MergeState::Active);
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--allow-empty",
+            "-qm",
+        ];
+        git(&tree, &[commit.as_slice(), &["own"]].concat()).unwrap();
+        assert_eq!(
+            read(&repo, &dir.join("sessions"), Vec::new()).0.sessions[0].state,
+            MergeState::Active
+        );
+        git(&repo, &["merge", "--ff-only", "-q", "try"]).unwrap();
+        assert_eq!(
+            read(&repo, &dir.join("sessions"), Vec::new()).0.sessions[0].state,
+            MergeState::Merged
+        );
         git(&repo, &["worktree", "remove", "--force", &target]).unwrap();
         assert!(!tree.exists());
         std::fs::remove_dir_all(&dir).unwrap();

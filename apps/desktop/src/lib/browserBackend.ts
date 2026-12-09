@@ -1282,6 +1282,7 @@ export const browserBackend: Backend = {
       repository: project.path !== null,
       hasCommits: true,
       branch: 'main',
+      defaultBranch: 'main',
       branches: ['main', 'release/2.5', ...sessionsOf(project).flatMap((s) => (s.branch ? [s.branch] : []))],
       root: `${SESSIONS}/${project.path?.split('/').pop() ?? 'project'}`,
       sessions: sessionsOf(project),
@@ -1308,6 +1309,7 @@ export const browserBackend: Backend = {
       ahead: 0,
       behind: 0,
       lastCommit: { subject: 'Saved carts', time: Date.now() - 2 * 3600_000 },
+      state: 'active',
       missing: false,
     });
     return id;
