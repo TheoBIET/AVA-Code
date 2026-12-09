@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.14 (2026-12-09)
+
+### Fixed
+
+- The title bar showed the tabs of every project opened since launch side by side; it shows the current one's only.
+
+### Improved
+
+- The commit message is written in the same editor as every other text, and committed as the plain text it shows.
+
 ## 0.2.0-exp.13 (2026-12-09)
 
 ### New
