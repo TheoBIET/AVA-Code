@@ -3,14 +3,14 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { useSettingsFile } from './appearance';
 import { useProblems } from './diagnostics';
-import { formatBytes } from './format';
 import { version } from './updates';
 
 /**
  * Discord Rich Presence, as vscord does it for VS Code: the project, the file and the session one works on show on
  * one's Discord profile. Every part is a template in settings.json (`discord.*`); placeholders in braces:
  * {project} {session} {branch} {file} {file_name} {file_extension} {folder} {language} {line} {column} {problems}
- * {errors} {warnings} {view} {agent} {app} {lang} {language_icon} {file_size} {total_lines}.
+ * {errors} {warnings} {view} {agent} {app} {lang} {language_icon} {file_size} {total_lines}, and vscord's names for
+ * the same things: {current_line} {current_column} {line_count} {problems_count} {git_repo} {git_owner} {a_lang}…
  */
 
 /** What AVA shows right now, told by the views. */
@@ -148,22 +148,41 @@ export function globMatches(pattern: string, path: string): boolean {
   return new RegExp(`^${source}$`, 'i').test(subject);
 }
 
-/** A repository link's host and owner: `github.com` and `acme` for https://github.com/acme/shop. */
-function hostAndOwner(url: string | null): { host: string; owner: string } | null {
-  const match = url?.match(/^(?:https?:\/\/|git@)([^/:]+)[/:]([^/]+)/);
-  return match ? { host: match[1]?.toLowerCase() ?? '', owner: match[2]?.toLowerCase() ?? '' } : null;
+/** A repository link's host, owner and name: `github.com`, `acme` and `shop` for https://github.com/acme/shop. */
+function parseRepository(url: string | null): { host: string; owner: string; repo: string } | null {
+  const match = url?.match(/^(?:https?:\/\/|git@)([^/:]+)[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
+  return match ? { host: match[1] ?? '', owner: match[2] ?? '', repo: match[3] ?? '' } : null;
 }
+
+/** A size as vscord writes it: bytes up to KB and MB, one decimal. */
+function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** `an` before a vowel sound, as vscord's {a_lang}: good enough for language names. */
+function withArticle(word: string): string {
+  return word ? `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word}` : '';
+}
+
+const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
 
 /** Why the presence is hidden for what is on screen, by the user's ignore rules; null when it shows. */
 export function ignoredBy(
   now: Pick<Activity, 'project' | 'file' | 'repository'>,
-  rules: { projects: string[]; files: string[]; gitHosts: string[]; organizations: string[] },
+  rules: { projects: string[]; files: string[]; gitHosts: string[]; organizations: string[]; repositories: string[] },
 ): string | null {
   if (now.project && rules.projects.includes(now.project)) return 'project';
   if (now.file && rules.files.some((glob) => glob.trim() && globMatches(glob, now.file ?? ''))) return 'file';
-  const repo = hostAndOwner(now.repository);
-  if (repo && rules.gitHosts.some((host) => host.trim().toLowerCase() === repo.host)) return 'gitHost';
-  if (repo && rules.organizations.some((org) => org.trim().toLowerCase() === repo.owner)) return 'organization';
+  const repo = parseRepository(now.repository);
+  const is = (rule: string, value: string) => rule.trim().toLowerCase() === value.toLowerCase();
+  if (repo && rules.gitHosts.some((host) => is(host, repo.host))) return 'gitHost';
+  if (repo && rules.organizations.some((org) => is(org, repo.owner))) return 'organization';
+  // `acme/shop`, or just `shop`.
+  if (repo && rules.repositories.some((r) => is(r, `${repo.owner}/${repo.repo}`) || is(r, repo.repo))) {
+    return 'repository';
+  }
   return null;
 }
 
@@ -180,6 +199,9 @@ export const PRESENCE_DEFAULTS: Record<string, string | number | boolean | strin
   'discord.idle.enabled': true,
   'discord.idle.timeout': 300,
   'discord.idle.clear': false,
+  'discord.idle.resetElapsedTime': false,
+  'discord.details.enabled': true,
+  'discord.state.enabled': true,
   'discord.problems.enabled': true,
   'discord.problems.text': ' · {problems} problems',
   'discord.details.editing': '{project} · {branch}',
@@ -217,6 +239,7 @@ export const PRESENCE_DEFAULTS: Record<string, string | number | boolean | strin
   'discord.ignore.files': [],
   'discord.ignore.gitHosts': [],
   'discord.ignore.organizations': [],
+  'discord.ignore.repositories': [],
 };
 
 /** The situations a template or an image can be set for. */
@@ -242,6 +265,7 @@ export function usePresence() {
   const now = useActivity();
   const problems = useProblems();
   const lastInput = useRef(Date.now());
+  const wasIdleRef = useRef(false);
   const started = useRef({ at: Date.now(), project: null as string | null, file: null as string | null });
 
   // Input, for idle.
@@ -285,6 +309,7 @@ export function usePresence() {
         files: list('discord.ignore.files'),
         gitHosts: list('discord.ignore.gitHosts'),
         organizations: list('discord.ignore.organizations'),
+        repositories: list('discord.ignore.repositories'),
       });
       if (!on('discord.enabled') || ignored) {
         void invoke('discord_presence', { appId, activity: null });
@@ -292,6 +317,10 @@ export function usePresence() {
       }
       const idleFor = (Date.now() - lastInput.current) / 1000;
       const idle = on('discord.idle.enabled') && idleFor > Number(setting('discord.idle.timeout'));
+      // Coming back from away restarts the time, if so chosen.
+      const wasIdle = wasIdleRef.current;
+      wasIdleRef.current = idle;
+      if (wasIdle && !idle && on('discord.idle.resetElapsedTime')) started.current.at = Date.now();
       if (idle && on('discord.idle.clear')) {
         void invoke('discord_presence', { appId, activity: null });
         return;
@@ -312,6 +341,9 @@ export function usePresence() {
       const name = now.file?.split('/').pop() ?? '';
       const dot = name.lastIndexOf('.');
       const count = problems && problems.path === now.file ? problems.errors + problems.warnings : 0;
+      const repo = privacy ? null : parseRepository(now.repository);
+      const lang = now.language ?? '';
+      const folder = privacy ? '' : (now.file?.split('/').slice(-2, -1)[0] ?? '');
       const placeholders: Record<string, string> = {
         project: privacy ? 'a project' : (now.project ?? ''),
         session: privacy ? '' : (now.session ?? ''),
@@ -319,7 +351,32 @@ export function usePresence() {
         file: privacy ? 'a file' : (now.file ?? ''),
         file_name: privacy ? 'a file' : name,
         file_extension: dot > 0 ? name.slice(dot) : '',
-        folder: privacy ? '' : (now.file?.split('/').slice(-2, -1)[0] ?? ''),
+        folder,
+        directory_name: folder,
+        folder_and_file: privacy ? 'a file' : (now.file?.split('/').slice(-2).join('/') ?? ''),
+        relative_file_path: privacy ? 'a file' : (now.file ?? ''),
+        workspace: privacy ? 'a project' : (now.project ?? ''),
+        workspace_folder: privacy ? 'a project' : (now.project ?? ''),
+        git_branch: privacy ? '' : (now.branch ?? ''),
+        git_owner: repo?.owner ?? '',
+        git_repo: repo?.repo ?? '',
+        git_host: repo?.host ?? '',
+        git_resource: repo?.host.replace(/:\d+$/, '') ?? '',
+        git_href: repo ? (now.repository ?? '') : '',
+        Lang: capitalize(lang),
+        LANG: lang.toUpperCase(),
+        a_lang: withArticle(lang.toLowerCase()),
+        a_Lang: withArticle(capitalize(lang)),
+        a_LANG: withArticle(lang.toUpperCase()),
+        current_line: String(now.line ?? ''),
+        current_column: String(now.column ?? ''),
+        line_count: now.lines === null ? '' : String(now.lines),
+        problems_count: String(count),
+        problems_count_errors: String(problems?.errors ?? 0),
+        problems_count_warnings: String(problems?.warnings ?? 0),
+        problems_pluralize: count === 1 ? 'problem' : 'problems',
+        app_name: 'AVA Code',
+        empty: '\u2800',
         language: now.language ?? '',
         line: String(now.line ?? ''),
         column: String(now.column ?? ''),
@@ -330,7 +387,7 @@ export function usePresence() {
         app: `AVA Code ${version}`,
         lang: (now.language ?? '').toLowerCase(),
         language_icon: now.file ? get('discord.languageIconUrl').replace('{icon}', languageIcon(now.file)) : '',
-        file_size: now.size === null ? '' : formatBytes(now.size),
+        file_size: now.size === null ? '' : fileSize(now.size),
         total_lines: now.lines === null ? '' : String(now.lines),
       };
       placeholders.problems =
@@ -346,8 +403,8 @@ export function usePresence() {
       else if (now.file) situation = now.editing ? 'editing' : 'viewing';
       // The agent and the browser share the terminal's first line.
       const detailsKey = situation === 'agent' || situation === 'browser' ? 'terminal' : situation;
-      const details = get(`discord.details.${detailsKey}`);
-      const state = get(`discord.state.${situation}`);
+      const details = on('discord.details.enabled') ? get(`discord.details.${detailsKey}`) : '';
+      const state = on('discord.state.enabled') ? get(`discord.state.${situation}`) : '';
       // An image for this situation, else the general one; a template, filled like the lines.
       const image = (key: string) => {
         const own = values[`${key}.${situation}`];

@@ -18,9 +18,21 @@ const TEMPLATES: { title: string; details: string; state: string }[] = [
 ];
 
 const PLACEHOLDERS =
-  '{project} {session} {branch} {file} {file_name} {file_extension} {folder} {language} {lang} {language_icon} {line} {column} {total_lines} {file_size} {problems} {errors} {warnings} {view} {agent} {app}';
+  '{project} {session} {branch} {file} {file_name} {file_extension} {folder} {language} {lang} {Lang} {LANG} {a_lang} {language_icon} {line} {column} {total_lines} {file_size} {problems} {problems_count} {problems_pluralize} {errors} {warnings} {view} {agent} {app} {git_owner} {git_repo} {git_host} {git_href} {empty}. vscord’s {current_line}, {current_column}, {line_count}, {workspace_folder}, {relative_file_path}, {folder_and_file} work too.';
 
 const IGNORES: { key: string; label: string; detail: string; placeholder: string }[] = [
+  {
+    key: 'discord.ignore.projects',
+    label: 'Projects',
+    detail: 'By name.',
+    placeholder: 'Halden Store',
+  },
+  {
+    key: 'discord.ignore.repositories',
+    label: 'Repositories',
+    detail: 'As owner/name, or the name alone.',
+    placeholder: 'my-company/secret-repo',
+  },
   {
     key: 'discord.ignore.files',
     label: 'Files',
@@ -98,6 +110,9 @@ export function DiscordSettings() {
                 <span className="text-muted">min</span>
               </Row>
               {toggle('discord.idle.clear', 'Hide the activity while away')}
+              {toggle('discord.idle.resetElapsedTime', 'Restart the time when I come back')}
+              {toggle('discord.details.enabled', 'Show the first line')}
+              {toggle('discord.state.enabled', 'Show the second line')}
               {toggle(
                 'discord.swapImages',
                 'Swap the images',
