@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.16 (2026-12-09)
+
+- **A companion**: a petdex.dev pet in the corner of the window whose mood follows your agents (Settings › Companion: browse petdex.dev, install and star pets, pick yours). Each agent and session gets a pet of its own from your favourites, and Home shows the time spent together.
+- **A 3D room per project**: the Room tab shows an office where the agents' pets move with their work: desks while editing, the library while reading, the lab while testing, the launch pad while deploying, the dormitory when idle.
+- **The board, Trello and Jira style**: estimates in points with column sums, task keys (`STO-12`), filter and group by tag and member, checklist progress from the description, WIP limits per column, swimlanes, and keyboard navigation with multi-select (press `?` on the board).
+- **The profile page, edited in place**: Edit (⌘E) shows the grid; drag blocks, resize them, remove them; add widgets from a gallery: a carousel, level and streak, now working on, rings and a quote.
+- **A usage ring for every agent**: Cursor, Antigravity and Kilo get one too, with Kilo's credit balance.
+
 ## 0.4.0-exp.15 (2026-12-09)
 
 - **Chat or terminal for agents**: Claude Code and Codex can open as a chat tab (streamed replies, folded tool calls, permission cards, cost) instead of the CLI. Settings › Sessions › Interface, for every agent or per agent; the terminal stays the default.
