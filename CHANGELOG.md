@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.15 (2026-12-09)
+
+- **Chat or terminal for agents**: Claude Code and Codex can open as a chat tab (streamed replies, folded tool calls, permission cards, cost) instead of the CLI. Settings › Sessions › Interface, for every agent or per agent; the terminal stays the default.
+- **Railway**: link a project to Railway in its settings (through the Railway CLI's login, nothing stored) and a Railway tab shows its environments, services, deployments, usage and estimated cost.
+- **Memory pages like Obsidian**: a folder tree with counts and a filter, a graph of the notes' links, backlinks, clickable `[[wikilinks]]`, a quick switcher (⌘O) and tags.
+- **Less memory used**: closed terminals are reaped even when a dev server still runs in them, idle language servers stop after two minutes, hidden browser panes stop polling, and the usage cache forgets deleted logs.
+
 ## 0.4.0-exp.14 (2026-12-09)
 
 - **Kilo shows signed in** in Settings › Coding agents once you log in with `kilo auth login` (AVA reads the provider names in Kilo's `auth.json`, never its tokens), and Kilo's mark now shows in dark mode.
