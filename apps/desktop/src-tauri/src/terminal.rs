@@ -245,6 +245,56 @@ pub fn terminal_write(terminals: State<'_, Terminals>, id: u32, data: String) ->
     })
 }
 
+/// A file dropped on a terminal, kept in a temporary folder: the webview hands over the bytes, not the path (native
+/// drag and drop is off so the explorer's own drops work). Answers the shell-quoted path to type at the prompt.
+#[tauri::command]
+pub fn terminal_stage_drop(request: tauri::ipc::Request<'_>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the file's bytes.".into());
+    };
+    let name = request
+        .headers()
+        .get("name")
+        .and_then(|v| v.to_str().ok())
+        .map(urlencoding_decode)
+        .unwrap_or_default();
+    // Only the last component: a name never points out of the folder.
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    let name = if name.is_empty() || name == ".." { "file" } else { name };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join("ava-drops").join(stamp.to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(quote(&path.to_string_lossy()))
+}
+
+/// Decodes the `%xx` escapes of a header value (the UI sends the name through `encodeURIComponent`).
+fn urlencoding_decode(value: &str) -> String {
+    let raw = value.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        let hex = raw
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (raw[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[tauri::command]
 pub fn terminal_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows: u16) -> Result<()> {
     terminals.with(id, |t| {
@@ -271,7 +321,17 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use super::{quote, urlencoding_decode};
+
+    #[test]
+    fn decodes_dropped_names() {
+        assert_eq!(
+            urlencoding_decode("Screen%20Shot%20at%2010.png"),
+            "Screen Shot at 10.png"
+        );
+        assert_eq!(urlencoding_decode("100%.png"), "100%.png");
+        assert_eq!(urlencoding_decode("caf%C3%A9.png"), "café.png");
+    }
 
     #[test]
     fn quotes_for_the_shell() {

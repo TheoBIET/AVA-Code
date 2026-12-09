@@ -6,12 +6,20 @@ import { type ILink, Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
 import { playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
-import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
+import {
+  native,
+  onTerminalExit,
+  terminalClose,
+  terminalOpen,
+  terminalResize,
+  terminalStageDrop,
+  terminalWrite,
+} from '@/lib/native';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
 import { useOverlay } from './Overlay';
@@ -114,6 +122,7 @@ export function TerminalPane({
   const [error, setError] = useState<string | null>(null);
   const search = useRef<SearchAddon | null>(null);
   const [finding, setFinding] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const findingRef = useRef(setFinding);
   const { openMenu, choose } = useOverlay();
   const chooseRef = useRef(choose);
@@ -328,6 +337,22 @@ export function TerminalPane({
     if (host.current && host.current.clientWidth > 0) fit.current?.fit();
   }, [fontSize, fontFamily, lineHeight]);
 
+  // Files dropped from Finder are typed as quoted paths, as macOS Terminal does: an agent picks an image path up as an
+  // attachment. The webview gives the bytes, not the path, so each file is first kept in a temporary folder.
+  const droppable = (event: DragEvent) => native && event.dataTransfer.types.includes('Files');
+  function dropFiles(event: DragEvent) {
+    setDropping(false);
+    if (!droppable(event)) return;
+    event.preventDefault();
+    const files = [...event.dataTransfer.files];
+    void Promise.all(files.map((file) => terminalStageDrop(file)))
+      .then((paths) => {
+        if (id.current !== null && paths.length) void terminalWrite(id.current, `${paths.join(' ')} `);
+        term.current?.focus();
+      })
+      .catch((e: unknown) => setError(String(e)));
+  }
+
   function contextMenu(event: MouseEvent) {
     const terminal = term.current;
     if (!terminal) return;
@@ -366,7 +391,20 @@ export function TerminalPane({
     <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
-      <div className="group/term relative min-h-0 flex-1 overflow-hidden" onContextMenu={contextMenu}>
+      <div
+        className={`group/term relative min-h-0 flex-1 overflow-hidden ${dropping ? 'outline-2 -outline-offset-2 outline-accent' : ''}`}
+        onContextMenu={contextMenu}
+        onDragOver={(event) => {
+          if (!droppable(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setDropping(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+        }}
+        onDrop={dropFiles}
+      >
         <div ref={host} className="ava-terminal absolute inset-0 py-2 pl-3" />
         {finding && search.current && (
           <FindBar

@@ -29,6 +29,12 @@ export async function terminalOpen(
   return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output });
 }
 
+/** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
+export async function terminalStageDrop(file: File): Promise<string> {
+  if (!native) needsApp();
+  return invoke('terminal_stage_drop', await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } });
+}
+
 export const terminalWrite = (id: number, data: string) => invoke<void>('terminal_write', { id, data });
 export const terminalResize = (id: number, cols: number, rows: number) =>
   invoke<void>('terminal_resize', { id, cols, rows });

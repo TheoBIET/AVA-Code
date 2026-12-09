@@ -310,6 +310,7 @@ pub fn run() {
             sessions::import_sessions,
             terminal::terminal_open,
             terminal::terminal_write,
+            terminal::terminal_stage_drop,
             terminal::terminal_resize,
             terminal::terminal_close,
             browser::browser_open,
