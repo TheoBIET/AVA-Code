@@ -17,7 +17,7 @@ import {
   SquareKanban,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState, type RefObject } from 'react';
 
 import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
@@ -108,6 +108,9 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
   const editorState = useEditor(project.id, project.workspace, project.path !== null);
+  const overviewScroller = useRef<HTMLDivElement>(null);
+  const overviewAside = useRef<HTMLElement>(null);
+  const asideTop = useStickyTop(overviewScroller, overviewAside);
   const [explorerRequest, setExplorerRequest] = useState<ExplorerRequest | null>(null);
   // The sessions on the left of the Code tab.
   const [rail, setRail] = useState(() => localStorage.getItem('ava.rail') !== 'hidden');
@@ -356,7 +359,10 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
             {tab === 'mcp' && <McpView project={project} actions={actions} />}
             {tab === 'memory' && <MemoryView project={project} />}
 
-            <div className={`flex-1 overflow-y-auto ${tab === 'overview' ? 'animate-enter' : 'hidden'}`}>
+            <div
+              ref={overviewScroller}
+              className={`flex-1 overflow-y-auto ${tab === 'overview' ? 'animate-enter' : 'hidden'}`}
+            >
               <ProjectBanner
                 project={project}
                 onChange={(banner) => void actions.setProjectBanner(project.id, banner)}
@@ -486,7 +492,11 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
                   </div>
 
                   {repoPath && (
-                    <aside className="flex min-w-0 flex-col gap-3 @3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100vh-7rem)] @3xl:[scrollbar-width:none] @3xl:overflow-y-auto">
+                    <aside
+                      ref={overviewAside}
+                      style={{ top: asideTop }}
+                      className="flex min-w-0 flex-col gap-3 @3xl:sticky"
+                    >
                       <TimeCard project={project} />
                       {repo.overview ? (
                         <>
@@ -600,4 +610,25 @@ function AsideSkeleton() {
 
 function isAgentKind(value: string): value is AgentKind {
   return value in AGENT_NAMES;
+}
+
+/**
+ * One scroll for the page and its aside: a short aside sticks at the top; a tall one scrolls with the page until its
+ * bottom shows, then sticks there (a negative `top`), so nothing in it is ever out of reach.
+ */
+function useStickyTop(scroller: RefObject<HTMLElement | null>, aside: RefObject<HTMLElement | null>): number {
+  const GAP = 16;
+  const [top, setTop] = useState(GAP);
+  useEffect(() => {
+    const box = scroller.current;
+    const side = aside.current;
+    if (!box || !side) return undefined;
+    const measure = () => setTop(Math.min(GAP, box.clientHeight - side.offsetHeight - GAP));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(side);
+    return () => observer.disconnect();
+  });
+  return top;
 }
