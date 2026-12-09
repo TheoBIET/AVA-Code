@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.3 (2026-12-09)
+
+### New
+
+- Format the document with the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff or gofmt): ⌥⇧F, or on
+  every save with `editor.formatOnSave`. `files.trimTrailingWhitespace` and `files.insertFinalNewline` tidy on save.
+
 ## 0.3.0-exp.2 (2026-12-09)
 
 ### New
