@@ -27,9 +27,10 @@ import {
 } from 'react';
 
 import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
+import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
+import { WORD_WRAP_KEY, editorConfigOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
@@ -128,8 +129,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
-  const trimTrailing = useSettingValue('files.trimTrailingWhitespace') === true;
-  const finalNewline = useSettingValue('files.insertFinalNewline') === true;
+  const wordWrap = useSettingValue(WORD_WRAP_KEY) === 'on';
+  const trimSetting = useSettingValue('files.trimTrailingWhitespace') === true;
+  const finalSetting = useSettingValue('files.insertFinalNewline') === true;
   const [formatError, setFormatError] = useState<string | null>(null);
 
   /** The file's text formatted by the project's formatter, put in the editor; null when it could not. */
@@ -152,6 +154,10 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     let text = buffers.get(path)?.text;
     if (text === null || text === undefined) return undefined;
     if (formatOnSave) text = (await format(path)) ?? text;
+    // .editorconfig over settings.json, as its extension does in VS Code.
+    const config = await editorConfigOf(project.id, path);
+    const trimTrailing = config?.trimTrailingWhitespace ?? trimSetting;
+    const finalNewline = config?.insertFinalNewline ?? finalSetting;
     if (trimTrailing) text = text.replace(/[ \t]+$/gm, '');
     if (finalNewline && text.length > 0 && !text.endsWith('\n')) text += '\n';
     return text;
@@ -221,6 +227,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       'save',
       'saveAll',
       'formatDocument',
+      'toggleWordWrap',
       'revertFile',
       'closeEditor',
       'nextEditor',
@@ -233,6 +240,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (!visible) return;
       if (id === 'saveAll') void editor.saveAll();
       if (id === 'formatDocument' && active && fileActive) void format(active);
+      if (id === 'toggleWordWrap') void setSetting(WORD_WRAP_KEY, wordWrap ? 'off' : 'on');
       if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
@@ -1099,6 +1107,8 @@ function FileBody({
   onOpenFile: (path: string) => void;
   onInlineEdit: (view: EditorView) => void;
 }) {
+  const options = useEditorOptions();
+  const editorConfig = useEditorConfig(projectId, path);
   const parts = path.split('/');
   return (
     <>
@@ -1151,6 +1161,8 @@ function FileBody({
               onInlineEdit={onInlineEdit}
               lsp={projectId}
               onLsp={onLsp}
+              options={options}
+              editorConfig={editorConfig}
             />
           </div>
           {mode !== 'code' && (

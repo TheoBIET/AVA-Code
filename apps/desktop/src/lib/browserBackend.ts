@@ -807,6 +807,13 @@ export const browserBackend: Backend = {
   },
   sttTranscribe: async () => 'Sample dictated text.',
   lspStart: async () => ({ kind: 'none' }),
+  editorConfig: async () => ({
+    indentStyle: null,
+    indentSize: null,
+    tabWidth: null,
+    insertFinalNewline: null,
+    trimTrailingWhitespace: null,
+  }),
   scmStatus: async () => {
     await delay();
     return structuredClone(sampleScm);

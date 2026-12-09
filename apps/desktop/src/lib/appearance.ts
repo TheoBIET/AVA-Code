@@ -258,6 +258,16 @@ export function setAppearance(change: Partial<Appearance>) {
   })();
 }
 
+/** Writes one setting to settings.json (null removes it). */
+export async function setSetting(key: string, value: unknown) {
+  try {
+    state = { ...state, file: await api.setSetting(key, value) };
+    notify();
+  } catch (e) {
+    console.warn(`settings.json: ${key}`, e);
+  }
+}
+
 /** Back to the defaults: the keys leave settings.json. */
 export function resetAppearance(fields: (keyof Appearance)[]) {
   const appearance = { ...state.appearance };

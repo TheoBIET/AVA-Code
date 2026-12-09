@@ -12,6 +12,7 @@ mod complete;
 mod cover;
 mod discord;
 mod docker;
+mod editorconfig;
 mod file_ops;
 mod files;
 mod folders;
@@ -347,6 +348,7 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             format::format_file,
+            editorconfig::editor_config,
             lsp::lsp_start,
             lsp::lsp_send,
             scm::scm_status,

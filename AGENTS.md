@@ -35,7 +35,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers), `stt.rs`: dictation
-  (whisper.cpp through Homebrew, models in the app data dir), `updates.rs`: AVA's own updates (stable or experimental
+  (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
+  discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
+  `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes).
 - Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings); appearance (themes, fonts,
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.

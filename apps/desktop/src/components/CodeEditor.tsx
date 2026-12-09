@@ -20,23 +20,28 @@ import {
 } from '@codemirror/lint';
 import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorSelection, EditorState, Transaction } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Text, Transaction } from '@codemirror/state';
 import {
   crosshairCursor,
-  drawSelection,
   dropCursor,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
   keymap,
-  lineNumbers,
   rectangularSelection,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
+import {
+  DEFAULT_OPTIONS,
+  type EditorConfig,
+  type EditorOptions,
+  indentationOf,
+  optionExtensions,
+} from '@/lib/editorOptions';
 import { ghostText } from '@/lib/ghostText';
 import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
 
@@ -191,6 +196,8 @@ export function CodeEditor({
   controls = 'review',
   lsp,
   onLsp,
+  options,
+  editorConfig = null,
 }: {
   path: string;
   text: string;
@@ -202,6 +209,10 @@ export function CodeEditor({
   lsp?: string;
   /** What the language server for this file is: running, missing (and how to install it), or none. */
   onLsp?: (session: LspSession) => void;
+  /** settings.json's editor settings; the defaults without. */
+  options?: EditorOptions;
+  /** What `.editorconfig` says for this file: its indentation wins. */
+  editorConfig?: EditorConfig | null;
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -221,6 +232,9 @@ export function CodeEditor({
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
   const server = useRef(new Compartment());
+  const settings = useRef(new Compartment());
+  const shown = options ?? DEFAULT_OPTIONS;
+  const configure = (doc: Text) => optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly);
   // The problems shown: the linters' (after a save) and the language server's (while typing).
   const lintList = useRef<CmDiagnostic[]>([]);
   const serverUri = useRef<string | null>(null);
@@ -237,12 +251,10 @@ export function CodeEditor({
     const state = EditorState.create({
       doc: text,
       extensions: [
-        lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
         foldGutter(),
-        drawSelection(),
         dropCursor(),
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
@@ -271,6 +283,7 @@ export function CodeEditor({
         keymap.of([...editorKeys, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
         server.current.of([]),
+        settings.current.of(configure(Text.of(text.split('\n')))),
         ...(original === undefined
           ? []
           : [
@@ -324,6 +337,15 @@ export function CodeEditor({
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new view only for another file
   }, [path, readOnly]);
+
+  // A setting changed, or .editorconfig was read: the view keeps its text and history.
+  const optionsKey = JSON.stringify([shown, editorConfig]);
+  useEffect(() => {
+    const current = view.current;
+    if (!current) return;
+    current.dispatch({ effects: settings.current.reconfigure(configure(current.state.doc)) });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the options
+  }, [optionsKey]);
 
   // The text changed elsewhere (the same file in another group, the disk): only the part that differs is replaced, so
   // the cursor stays where it was and ⌘Z here never undoes what was typed elsewhere.
