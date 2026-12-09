@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.22 (2026-12-09)
+
+### Changed
+
+- Keep awake, Claude quota tracking and the agent accounts are in `settings.json` now (`system.keepAwake`,
+  `agents.claudeQuotaTracking`, `agents.accounts`, `agents.active`): moved there from AVA's data at the first launch,
+  editable by hand, and followed as you save.
+
 ## 0.3.0-exp.21 (2026-12-09)
 
 ### New
