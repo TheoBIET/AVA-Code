@@ -48,6 +48,7 @@ import {
   RepoStats,
   Topics,
   useRepoOverview,
+  RepoNumbers,
 } from './RepoOverview';
 import { RepoPicker } from './RepoPicker';
 import { ServiceForm } from './ServiceForm';
@@ -313,26 +314,8 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
                 {repo.error && !repo.overview && <p className="text-xs text-muted">GitHub: {repo.error}</p>}
               </div>
 
-              <div className="grid gap-10 @4xl:grid-cols-[minmax(0,1fr)_240px]">
-                <div className="flex min-w-0 flex-col gap-10">
-                  {repo.overview?.readmeHtml ? (
-                    <section className="flex flex-col gap-2">
-                      <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                        <BookOpen className="size-3.5" /> {repo.overview.readmePath ?? 'README'}
-                      </h2>
-                      <div className="rounded-xl border border-border px-7 py-6">
-                        <Readme repo={repo.overview} />
-                      </div>
-                    </section>
-                  ) : (
-                    <MarkdownEditor
-                      label="Project description"
-                      placeholder="Add a description…"
-                      value={project.description}
-                      onSave={(description) => void actions.updateProject(project.id, project.name, description)}
-                    />
-                  )}
-
+              <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
+                <div className="flex min-w-0 flex-col gap-8">
                   <section className="flex flex-col gap-3">
                     <div className="flex h-7 items-center gap-2">
                       <h2 className="font-medium">Services</h2>
@@ -391,12 +374,30 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
                       </p>
                     )}
                   </section>
+                  {repo.overview?.readmeHtml ? (
+                    <section className="flex flex-col gap-2">
+                      <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <BookOpen className="size-3.5" /> {repo.overview.readmePath ?? 'README'}
+                      </h2>
+                      <div className="rounded-xl border border-border px-7 py-6">
+                        <Readme repo={repo.overview} />
+                      </div>
+                    </section>
+                  ) : (
+                    <MarkdownEditor
+                      label="Project description"
+                      placeholder="Add a description…"
+                      value={project.description}
+                      onSave={(description) => void actions.updateProject(project.id, project.name, description)}
+                    />
+                  )}
                 </div>
 
                 {repoPath && (
-                  <aside className="flex min-w-0 flex-col gap-8">
+                  <aside className="flex min-w-0 flex-col gap-3 @3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100vh-7rem)] @3xl:[scrollbar-width:none] @3xl:overflow-y-auto">
                     {repo.overview ? (
                       <>
+                        <RepoNumbers repo={repo.overview} />
                         <Activity repo={repo.overview} />
                         <Releases repo={repo.overview} />
                         <Languages repo={repo.overview} />
@@ -404,7 +405,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
                         <Commits repo={repo.overview} />
                       </>
                     ) : (
-                      repo.loading && <p className="text-xs text-faint">Reading {repoPath} on GitHub…</p>
+                      repo.loading && <AsideSkeleton />
                     )}
                   </aside>
                 )}
@@ -485,4 +486,20 @@ function useExplorerOpen(): [boolean, (open: boolean) => void] {
       localStorage.setItem('ava.explorer', next ? 'open' : 'closed');
     },
   ];
+}
+
+/** The aside while GitHub answers: the shapes of its cards. */
+function AsideSkeleton() {
+  return (
+    <div className="flex flex-col gap-3" aria-label="Reading the repository on GitHub">
+      <div className="grid grid-cols-2 gap-2">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-[68px] animate-pulse rounded-xl bg-hover/60" />
+        ))}
+      </div>
+      {[120, 96, 72].map((h) => (
+        <div key={h} style={{ height: h }} className="animate-pulse rounded-xl bg-hover/60" />
+      ))}
+    </div>
+  );
 }

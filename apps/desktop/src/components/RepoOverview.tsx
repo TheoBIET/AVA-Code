@@ -79,15 +79,6 @@ export function useRepoOverview(path: string | null): RepoState {
 /** The numbers and links under the project's name: one quiet row, each a link to its page on GitHub. */
 export function RepoStats({ repo, state }: { repo: RepoOverview; state: RepoState }) {
   const items: { icon: typeof Star; label: string; title: string; href: string }[] = [
-    { icon: Star, label: formatCount(repo.stars), title: `${repo.stars} stars`, href: `${repo.url}/stargazers` },
-    { icon: GitFork, label: formatCount(repo.forks), title: `${repo.forks} forks`, href: `${repo.url}/forks` },
-    { icon: Eye, label: formatCount(repo.watchers), title: `${repo.watchers} watching`, href: `${repo.url}/watchers` },
-    {
-      icon: CircleDot,
-      label: `${formatCount(repo.openIssues)} open`,
-      title: 'Open issues and pull requests',
-      href: `${repo.url}/issues`,
-    },
     { icon: GitPullRequest, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
   ];
   return (
@@ -241,13 +232,42 @@ export function Card({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-3">
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-panel/60 p-4">
       <h3 className="flex items-baseline gap-2 text-xs font-medium text-muted">
         {title}
         {aside && <span className="ml-auto font-normal text-faint">{aside}</span>}
       </h3>
       {children}
     </section>
+  );
+}
+
+/** The repository's figures as tiles: stars, forks, watchers, open issues. */
+export function RepoNumbers({ repo }: { repo: RepoOverview }) {
+  const tiles = [
+    { icon: Star, label: 'Stars', value: repo.stars, href: `${repo.url}/stargazers` },
+    { icon: GitFork, label: 'Forks', value: repo.forks, href: `${repo.url}/forks` },
+    { icon: Eye, label: 'Watching', value: repo.watchers, href: `${repo.url}/watchers` },
+    { icon: CircleDot, label: 'Open issues', value: repo.openIssues, href: `${repo.url}/issues` },
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {tiles.map(({ icon: Icon, label, value, href }) => (
+        <button
+          key={label}
+          type="button"
+          title={`${value} ${label.toLowerCase()} on GitHub`}
+          onClick={() => void openUrl(href)}
+          className="flex flex-col items-start gap-1 rounded-xl border border-border bg-panel/60 px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover/50"
+        >
+          <span className="flex items-center gap-1.5 text-[11px] text-muted">
+            <Icon className="size-3.5 text-faint" />
+            {label}
+          </span>
+          <span className="text-xl font-semibold tracking-[-0.01em] tabular-nums">{formatCount(value)}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

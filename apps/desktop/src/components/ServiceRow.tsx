@@ -1,5 +1,5 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
+import { Boxes, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Repo, Service, ServiceIcon } from '@/lib/api';
@@ -71,26 +71,37 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
           { label: 'Remove…', danger: true, onSelect: () => void remove() },
         ])
       }
-      className={`group flex min-h-11 items-center gap-3 py-2 pr-3 pl-2 transition-colors duration-100 hover:bg-hover/60`}
+      className="group flex items-center gap-3 py-2.5 pr-3 pl-2.5 transition-colors duration-100 hover:bg-hover/60"
     >
       <ServiceIconButton service={service} onChange={onIcon} />
-      <div className={`flex w-44 min-w-0 shrink-0 flex-col`}>
-        <span className="flex items-baseline gap-1.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate font-medium">{service.name}</span>
           {manifest?.version && (
             <span className="shrink-0 font-mono text-[11px] text-faint tabular-nums">v{manifest.version}</span>
           )}
+          {service.parentId && (
+            <span
+              title="Found in the repository's monorepo"
+              className="flex shrink-0 items-center gap-1 self-center rounded-full border border-border px-1.5 text-[10px] leading-4 text-faint"
+            >
+              <Boxes className="size-2.5" />
+              monorepo
+            </span>
+          )}
         </span>
-        {manifest?.description && (
-          <span className="truncate text-xs text-muted" title={manifest.description}>
-            {manifest.description}
-          </span>
-        )}
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+          {manifest?.description && (
+            <span className="min-w-0 truncate" title={manifest.description}>
+              {manifest.description}
+            </span>
+          )}
+          {manifest?.description && <span className="shrink-0 text-faint">·</span>}
+          <Location service={service} />
+        </span>
       </div>
 
-      <Location service={service} />
-
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {inspecting ? (
           <span className="flex items-center gap-1.5 text-xs text-muted">
             <RotateCw className="size-3 animate-spin" /> Reading repository…
@@ -101,7 +112,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
             return (
               <span
                 key={label}
-                className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted"
+                className="flex h-6 items-center gap-1.5 rounded-md bg-hover/70 px-2 text-[11px] text-muted"
               >
                 {logo && (
                   <svg viewBox="0 0 24 24" className="size-3" fill={logoColor(logo.hex)} aria-hidden>
@@ -134,24 +145,21 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
 /** The service's repository, and its folder there for a package of a monorepo. */
 function Location({ service }: { service: Service }) {
   const { repo, path } = service;
-  if (!repo) return <span className="text-muted">No repository</span>;
+  if (!repo) return <span className="shrink-0 text-faint">No repository</span>;
+  const url = path ? folderUrl(repo, path) : repo.url;
   return (
     <button
       type="button"
-      title={`Open ${path ? folderUrl(repo, path) : repo.url}`}
-      onClick={() => void openUrl(path ? folderUrl(repo, path) : repo.url)}
-      className="flex min-w-0 items-center gap-1.5 rounded px-1 font-mono text-xs text-muted hover:text-foreground hover:underline hover:underline-offset-2"
+      title={`Open ${url}`}
+      onClick={() => void openUrl(url)}
+      className="flex min-w-0 shrink-0 items-center gap-1 font-mono text-[11px] text-faint hover:text-foreground hover:underline hover:underline-offset-2"
     >
       {repo.provider === 'github' ? (
-        <GitHubMark className="size-3.5 shrink-0 text-faint" />
+        <GitHubMark className="size-3 shrink-0" />
       ) : (
-        <GitBranch className="size-3.5 shrink-0 text-faint" />
+        <GitBranch className="size-3 shrink-0" />
       )}
-      <span className="truncate">
-        {repo.path}
-        {path && <span className="text-faint">/{path}</span>}
-      </span>
-      {!path && <span className="shrink-0 text-faint">{repo.host}</span>}
+      <span className="truncate">{path ?? repo.path}</span>
     </button>
   );
 }
