@@ -7,12 +7,14 @@ import {
   Eye,
   FileCode2,
   Globe,
+  LayoutGrid,
   Plus,
+  Rows2,
   Sparkles,
   SquareTerminal,
   X,
 } from 'lucide-react';
-import { type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type DragEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type Project, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
@@ -22,7 +24,16 @@ import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { browserGo, ideSelection, ideWorkspace, onIdeOpenFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
-import { dirty, type Editor, type EditorTab, isFilePath } from '@/lib/useEditor';
+import {
+  dirty,
+  type Editor,
+  type EditorGroup,
+  type EditorTab,
+  isFile,
+  isFilePath,
+  MAX_GROUPS,
+  type SplitDirection,
+} from '@/lib/useEditor';
 
 import { BrowserPane } from './BrowserPane';
 import { CodeEditor } from './CodeEditor';
@@ -43,6 +54,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
   // Ctrl+K: the instruction box, under the selection.
   const [asking, setAsking] = useState<{
+    group: string;
+    path: string;
     view: EditorView;
     from: number;
     to: number;
@@ -50,7 +63,6 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     left: number;
   } | null>(null);
   const { openMenu, confirm } = useOverlay();
-  const strip = useRef<HTMLDivElement>(null);
 
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
@@ -82,8 +94,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
       : undefined;
   const selectionTimer = useRef<number | undefined>(undefined);
-  function reportSelection(view: EditorView) {
-    if (!root || !active) return;
+  function reportSelection(view: EditorView, path: string) {
+    if (!root || !path) return;
     window.clearTimeout(selectionTimer.current);
     selectionTimer.current = window.setTimeout(() => {
       const { from, to } = view.state.selection.main;
@@ -91,7 +103,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         const line = view.state.doc.lineAt(pos);
         return { line: line.number - 1, character: pos - line.from };
       };
-      const filePath = `${root}/${active}`;
+      const filePath = `${root}/${path}`;
       ideSelection({
         text: view.state.sliceDoc(from, to),
         filePath,
@@ -101,8 +113,10 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     }, 150);
   }
 
-  async function close(path: string) {
-    if (dirty(buffers.get(path))) {
+  async function close(path: string, at?: number) {
+    // A file another group still shows loses nothing.
+    const elsewhere = editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path));
+    if (!elsewhere && dirty(buffers.get(path))) {
       const ok = await confirm({
         title: `Close ${baseName(path)} without saving?`,
         body: 'Its unsaved changes will be lost.',
@@ -111,7 +125,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       });
       if (!ok) return;
     }
-    editor.close(path);
+    editor.close(path, at);
   }
 
   const [mdMode, setMdMode] = useState<MarkdownMode>(() => {
@@ -123,17 +137,21 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     localStorage.setItem('ava.markdown.mode', mode);
   }
   const fileActive = active !== null && isFilePath(active);
-  const markdown = fileActive && /\.(md|mdx|markdown)$/i.test(active);
-  const mode: MarkdownMode = markdown ? mdMode : 'code';
+  const markdown = fileActive && isMarkdown(active);
 
-  useCommand(['save', 'closeEditor', 'nextEditor', 'previousEditor', 'markdownPreview'], (id) => {
-    if (!visible) return;
-    if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
-    if (id === 'save' && active && fileActive) void saveAndReload(active);
-    if (id === 'closeEditor' && active) void close(active);
-    if (id === 'nextEditor') editor.cycle(1);
-    if (id === 'previousEditor') editor.cycle(-1);
-  });
+  useCommand(
+    ['save', 'closeEditor', 'nextEditor', 'previousEditor', 'markdownPreview', 'splitRight', 'splitDown'],
+    (id) => {
+      if (!visible) return;
+      if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
+      if (id === 'save' && active && fileActive) void saveAndReload(active);
+      if (id === 'closeEditor' && active) void close(active);
+      if (id === 'nextEditor') editor.cycle(1);
+      if (id === 'previousEditor') editor.cycle(-1);
+      if (id === 'splitRight') editor.split('columns');
+      if (id === 'splitDown') editor.split('rows');
+    },
+  );
 
   // A page AVA serves reloads when one of its files is saved.
   async function saveAndReload(path: string) {
@@ -145,7 +163,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     }
   }
 
-  function addMenu(event: MouseEvent) {
+  function addMenu(event: MouseEvent, at: number) {
+    editor.focusGroup(at);
     openMenu(event, [
       {
         label: 'New terminal',
@@ -162,17 +181,71 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     ]);
   }
 
-  // The active tab stays in sight.
-  useEffect(() => {
-    if (!active) return;
-    strip.current?.querySelector(`[data-path="${CSS.escape(active)}"]`)?.scrollIntoView({ inline: 'nearest' });
-  }, [active]);
+  function splitMenu(event: MouseEvent, at: number) {
+    editor.focusGroup(at);
+    const full = editor.groups.length >= MAX_GROUPS;
+    openMenu(event, [
+      {
+        label: 'Split right',
+        icon: Columns2,
+        shortcut: shortcutLabel('splitRight'),
+        disabled: full,
+        onSelect: () => editor.split('columns'),
+      },
+      {
+        label: 'Split down',
+        icon: Rows2,
+        shortcut: shortcutLabel('splitDown'),
+        disabled: full,
+        onSelect: () => editor.split('rows'),
+      },
+      { label: 'Grid of four', icon: LayoutGrid, disabled: full, onSelect: () => editor.split('grid') },
+      ...(editor.groups.length > 1
+        ? ['separator' as const, { label: 'Close this group', icon: X, onSelect: () => void closeGroup(at) }]
+        : []),
+    ]);
+  }
 
-  function menu(event: MouseEvent, path: string) {
+  async function closeGroup(at: number) {
+    const group = editor.groups[at];
+    if (!group) return;
+    const elsewhere = new Set(editor.groups.filter((_, i) => i !== at).flatMap((g) => g.paths));
+    const unsaved = group.paths.filter((p) => !elsewhere.has(p) && dirty(buffers.get(p)));
+    if (unsaved.length > 0) {
+      const ok = await confirm({
+        title: `Close the group without saving ${unsaved.length === 1 ? baseName(unsaved[0] ?? '') : `${unsaved.length} files`}?`,
+        body: 'Their unsaved changes will be lost.',
+        confirmLabel: 'Close without saving',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    editor.closeGroup(at);
+  }
+
+  function menu(event: MouseEvent, path: string, at: number) {
     const tab = tabs.find((t) => t.path === path);
+    const others = editor.groups.flatMap((_, i) =>
+      i === at ? [] : [{ label: `Move to group ${i + 1}`, onSelect: () => editor.move(path, at, i) }],
+    );
+    const splitting =
+      editor.groups.length < MAX_GROUPS && tab && isFile(tab)
+        ? [
+            {
+              label: 'Open to the side',
+              icon: Columns2,
+              onSelect: () => {
+                editor.activate(at, path);
+                editor.split('columns');
+              },
+            },
+          ]
+        : [];
+    const moves = [...splitting, ...others];
+    const moving = moves.length > 0 ? ['separator' as const, ...moves] : [];
     if (tab && !isFilePath(path)) {
       openMenu(event, [
-        { label: 'Close', onSelect: () => editor.close(path) },
+        { label: 'Close', onSelect: () => editor.close(path, at) },
         { label: 'Close others', onSelect: () => editor.closeOthers(path) },
         ...(tab.kind === 'browser'
           ? [
@@ -181,19 +254,21 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               { label: 'Copy address', onSelect: () => void navigator.clipboard.writeText(tab.url ?? '') },
             ]
           : []),
+        ...moving,
       ]);
       return;
     }
     openMenu(event, [
-      { label: 'Close', onSelect: () => void close(path) },
+      { label: 'Close', onSelect: () => void close(path, at) },
       { label: 'Close others', onSelect: () => editor.closeOthers(path) },
       'separator',
-      { label: 'Keep open', disabled: !tabs.find((t) => t.path === path)?.preview, onSelect: () => editor.pin(path) },
+      { label: 'Keep open', disabled: !tab?.preview, onSelect: () => editor.pin(path) },
       { label: 'Copy relative path', onSelect: () => void navigator.clipboard.writeText(path) },
       {
         label: 'Copy path',
         onSelect: () => void navigator.clipboard.writeText(`${project.path ?? ''}/${path}`),
       },
+      ...moving,
     ]);
   }
 
@@ -260,181 +335,125 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     });
   }, [visible, activeTab, fileActive, active, cursor, buffers]);
   useEffect(() => () => reportActivity({ file: null, terminal: null, browser: false }), []);
-  const parts = fileActive ? active.split('/') : [];
+
+  // The groups in one grid: a row for each group's tabs, a row for what it shows. Terminals and pages are children of
+  // the grid itself, placed over their group, so moving them to another group never restarts them.
+  const { groups, focus, direction } = editor;
+  const grid = gridOf(groups.length, direction);
+  const many = groups.length > 1;
+  const groupOf = (path: string) => {
+    const at = groups.findIndex((g) => g.active === path);
+    return at >= 0 ? at : groups.findIndex((g) => g.paths.includes(path));
+  };
+  const [dropping, setDropping] = useState<number | null>(null);
+  const dropProps = (at: number) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!e.dataTransfer.types.includes(TAB_DRAG)) return;
+      e.preventDefault();
+      setDropping(at);
+    },
+    onDragLeave: () => setDropping((d) => (d === at ? null : d)),
+    onDrop: (e: DragEvent) => {
+      setDropping(null);
+      const data = e.dataTransfer.getData(TAB_DRAG);
+      if (!data) return;
+      e.preventDefault();
+      const [from, path] = [Number(data.slice(0, data.indexOf(':'))), data.slice(data.indexOf(':') + 1)];
+      editor.move(path, from, at);
+    },
+  });
 
   return (
     <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex animate-enter' : 'hidden'}`}>
-      {tabs.length > 0 && (
-        <div
-          ref={strip}
-          role="tablist"
-          aria-label="Open files"
-          className="flex h-9 shrink-0 [scrollbar-width:none] items-stretch overflow-x-auto border-b border-border bg-window"
-        >
-          {tabs.map((tab) => {
-            const selected = tab.path === active;
-            const changed = dirty(buffers.get(tab.path));
-            return (
-              <div
-                key={tab.path}
-                data-path={tab.path}
-                role="tab"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                title={tabTitle(tab)}
-                onClick={() => editor.setActive(tab.path)}
-                onDoubleClick={() => editor.pin(tab.path)}
-                onAuxClick={(e) => e.button === 1 && void close(tab.path)}
-                onContextMenu={(e) => menu(e, tab.path)}
-                className={`group relative flex max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border pr-1.5 pl-3 text-[13px] ${
-                  selected ? 'bg-panel text-foreground' : 'text-muted hover:bg-hover/60 hover:text-foreground'
-                }`}
-              >
-                {selected && <span className="absolute inset-x-0 top-0 h-px bg-accent" />}
-                <TabIcon tab={tab} />
-                <span className={`truncate ${tab.preview ? 'italic' : ''}`}>{tabLabel(tab)}</span>
-                <button
-                  type="button"
-                  aria-label={`Close ${tabLabel(tab)}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void close(tab.path);
+      <div className="grid min-h-0 flex-1" style={{ gridTemplateColumns: grid.columns, gridTemplateRows: grid.rows }}>
+        {groups.map((group, at) => {
+          const cell = grid.cell(at);
+          const edges = `${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`;
+          const shown = tabs.find((t) => t.path === group.active);
+          const file = group.active !== null && isFilePath(group.active) ? group.active : null;
+          const focused = at === focus;
+          return [
+            (group.paths.length > 0 || many) && (
+              <GroupStrip
+                key={`strip-${group.id}`}
+                style={{ gridColumn: cell.column, gridRow: cell.top }}
+                className={edges}
+                group={group}
+                at={at}
+                focused={focused && many}
+                tabs={tabs}
+                buffers={buffers}
+                onActivate={(path) => editor.activate(at, path)}
+                onPin={(path) => editor.pin(path)}
+                onClose={(path) => void close(path, at)}
+                onMenu={(e, path) => menu(e, path, at)}
+                onAdd={(e) => addMenu(e, at)}
+                onSplit={(e) => splitMenu(e, at)}
+                onCloseGroup={many ? () => void closeGroup(at) : undefined}
+                drop={dropProps(at)}
+                dropping={dropping === at}
+              />
+            ),
+            <div
+              key={`body-${group.id}`}
+              style={{ gridColumn: cell.column, gridRow: cell.top + 1 }}
+              onMouseDownCapture={() => editor.focusGroup(at)}
+              onFocusCapture={() => editor.focusGroup(at)}
+              {...dropProps(at)}
+              className={`relative min-h-0 min-w-0 flex-col ${edges} ${
+                shown && !isFile(shown) && shown.kind !== 'docker' ? 'hidden' : 'flex'
+              } ${dropping === at ? 'bg-accent/5' : ''}`}
+            >
+              {!group.active && (
+                <Empty
+                  canOpen={project.path !== null}
+                  onTerminal={() => editor.openTerminal()}
+                  onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
+                />
+              )}
+              {shown?.kind === 'docker' && visible && (
+                <DockerDashboard
+                  projectId={project.id}
+                  opener={{
+                    onTerminal: (command, title) => editor.openTerminal(command, title),
+                    onBrowser: (url) => editor.openBrowser(url),
                   }}
-                  className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
-                    changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                  }`}
-                >
-                  {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
-                  <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
-                </button>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            aria-label="New terminal or browser tab"
-            title="New terminal or browser tab"
-            onClick={addMenu}
-            className="grid w-9 shrink-0 place-items-center text-muted hover:bg-hover/60 hover:text-foreground"
-          >
-            <Plus className="size-4" />
-          </button>
-        </div>
-      )}
-
-      {fileActive && (
-        <nav
-          aria-label="Path"
-          className="flex h-7 shrink-0 items-center gap-1 overflow-hidden px-3 text-xs whitespace-nowrap text-muted"
-        >
-          {parts.map((part, i) => (
-            <span key={`${i}-${part}`} className="flex items-center gap-1">
-              {i > 0 && <ChevronRight className="size-3 text-faint" />}
-              <span className={i === parts.length - 1 ? 'text-foreground' : ''}>{part}</span>
-            </span>
-          ))}
-          {markdown && (
-            <Tabs
-              label="Markdown view"
-              value={mdMode}
-              options={MARKDOWN_MODES}
-              onChange={showMarkdown}
-              compact
-              className="ml-auto scale-90"
-            />
-          )}
-        </nav>
-      )}
-
-      <div className="flex min-h-0 flex-1 flex-col">
-        {!active && (
-          <Empty
-            canOpen={project.path !== null}
-            onTerminal={() => editor.openTerminal()}
-            onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
-          />
-        )}
-        {tabs.map((tab) => {
-          if (tab.kind === 'terminal') {
-            return (
-              <TerminalPane
-                key={tab.path}
-                projectId={project.id}
-                command={tab.command ?? null}
-                dir={tab.dir ?? null}
-                agent={tab.agent ?? null}
-                workspace={tab.workspace ?? project.path ?? null}
-                visible={visible && tab.path === active}
-                onTitle={(title) => editor.describe(tab.path, { title })}
-              />
-            );
-          }
-          if (tab.kind === 'docker') {
-            return tab.path === active && visible ? (
-              <DockerDashboard
-                key={tab.path}
-                projectId={project.id}
-                opener={{
-                  onTerminal: (command, title) => editor.openTerminal(command, title),
-                  onBrowser: (url) => editor.openBrowser(url),
-                }}
-              />
-            ) : null;
-          }
-          if (tab.kind !== 'browser') return null;
-          return (
-            <BrowserPane
-              key={tab.path}
-              label={tab.path}
-              url={tab.url ?? 'about:blank'}
-              visible={visible && tab.path === active}
-              onDescribe={(info) => editor.describe(tab.path, info)}
-              onNewTab={(url) => editor.openBrowser(url)}
-            />
-          );
-        })}
-        {active && buffer?.loading && <p className="px-4 py-3 text-muted">Opening {baseName(active)}…</p>}
-        {active && buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
-        {active && buffer && (buffer.binary || buffer.tooLarge) && (
-          <div className="grid flex-1 place-items-center text-center text-muted">
-            <p className="max-w-sm">
-              {buffer.binary
-                ? `${baseName(active)} is a binary file: open it with its own app from the explorer’s menu.`
-                : `${baseName(active)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
-            </p>
-          </div>
-        )}
-        {active && buffer && buffer.text !== null && (
-          <div className="flex min-h-0 flex-1">
-            {/* Kept while the preview shows, so its history and cursor stay. */}
-            <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' ? 'hidden' : 'flex'}`}>
-              <CodeEditor
-                key={active}
-                path={active}
-                text={buffer.text}
-                reveal={editor.reveal}
-                diagnostics={lint?.path === active ? lint.result.diagnostics : undefined}
-                onChange={(text) => editor.edit(active, text)}
-                onCursor={(line, column) => setCursor({ line, column })}
-                onSelect={reportSelection}
-                complete={autocomplete}
-                onInlineEdit={(view) => {
-                  const { from, to } = view.state.selection.main;
-                  const at = view.coordsAtPos(to) ?? view.coordsAtPos(from);
-                  const box = view.dom.getBoundingClientRect();
-                  setAsking({
-                    view,
-                    from,
-                    to,
-                    top: (at?.bottom ?? box.top) - box.top + 6,
-                    left: Math.max(8, Math.min((at?.left ?? box.left) - box.left, box.width - 420)),
-                  });
-                }}
-              />
-              {asking && (
+                />
+              )}
+              {file !== null && (
+                <FileBody
+                  path={file}
+                  buffer={buffers.get(file)}
+                  mode={isMarkdown(file) ? mdMode : 'code'}
+                  onMode={showMarkdown}
+                  focused={focused}
+                  reveal={focused ? editor.reveal : null}
+                  diagnostics={lint?.path === file ? lint.result.diagnostics : undefined}
+                  complete={autocomplete}
+                  onChange={(text) => editor.edit(file, text)}
+                  onCursor={(line, column) => focused && setCursor({ line, column })}
+                  onSelect={(view) => reportSelection(view, file)}
+                  onOpenFile={(path) => editor.open(path, { pin: true })}
+                  onInlineEdit={(view) => {
+                    const { from, to } = view.state.selection.main;
+                    const point = view.coordsAtPos(to) ?? view.coordsAtPos(from);
+                    const box = view.dom.getBoundingClientRect();
+                    setAsking({
+                      group: group.id,
+                      path: file,
+                      view,
+                      from,
+                      to,
+                      top: (point?.bottom ?? box.top) - box.top + 6 + 28,
+                      left: Math.max(8, Math.min((point?.left ?? box.left) - box.left, box.width - 420)),
+                    });
+                  }}
+                />
+              )}
+              {asking?.group === group.id && (
                 <InlineEdit
                   projectId={project.id}
-                  path={active}
+                  path={asking.path}
                   request={asking}
                   onClose={() => {
                     asking.view.focus();
@@ -442,31 +461,316 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                   }}
                 />
               )}
-            </div>
-            {mode !== 'code' && (
-              <div
-                className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}
-              >
-                <MarkdownPreview
-                  text={buffer.text}
-                  path={active}
-                  onOpenFile={(path) => editor.open(path, { pin: true })}
+            </div>,
+          ];
+        })}
+        {tabs.map((tab) => {
+          if (tab.kind !== 'terminal' && tab.kind !== 'browser') return null;
+          const at = groupOf(tab.path);
+          const cell = grid.cell(Math.max(0, at));
+          const shown = visible && at >= 0 && groups[at]?.active === tab.path;
+          return (
+            <div
+              key={tab.path}
+              style={{ gridColumn: cell.column, gridRow: cell.top + 1 }}
+              onMouseDownCapture={() => editor.focusGroup(at)}
+              onFocusCapture={() => editor.focusGroup(at)}
+              className={`min-h-0 min-w-0 flex-col ${shown ? 'flex' : 'hidden'} ${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`}
+            >
+              {tab.kind === 'terminal' ? (
+                <TerminalPane
+                  projectId={project.id}
+                  command={tab.command ?? null}
+                  dir={tab.dir ?? null}
+                  agent={tab.agent ?? null}
+                  workspace={tab.workspace ?? project.path ?? null}
+                  visible={shown}
+                  onTitle={(title) => editor.describe(tab.path, { title })}
                 />
-              </div>
-            )}
-          </div>
-        )}
+              ) : (
+                <BrowserPane
+                  label={tab.path}
+                  url={tab.url ?? 'about:blank'}
+                  visible={shown}
+                  onDescribe={(info) => editor.describe(tab.path, info)}
+                  onNewTab={(url) => editor.openBrowser(url)}
+                />
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {active && buffer?.text !== null && buffer && (
         <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border px-3 text-[11px] text-muted tabular-nums">
           <span>{dirty(buffer) ? 'Unsaved changes' : 'Saved'}</span>
           {editor.error && <span className="text-danger">{editor.error}</span>}
+          {many && <span className="text-faint">Group {focus + 1}</span>}
           <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
           <span>{languageName(active)}</span>
         </footer>
       )}
     </div>
+  );
+}
+
+const TAB_DRAG = 'application/x-ava-tab';
+
+/** The grid for n groups: two side by side or stacked, three side by side, four in a square. */
+function gridOf(count: number, direction: SplitDirection) {
+  const rows = (n: number) => Array.from({ length: n }, () => 'auto minmax(0, 1fr)').join(' ');
+  const columns = (n: number) => Array.from({ length: n }, () => 'minmax(0, 1fr)').join(' ');
+  if (count === 4) {
+    return {
+      columns: columns(2),
+      rows: rows(2),
+      cell: (i: number) => ({ column: (i % 2) + 1, top: Math.floor(i / 2) * 2 + 1 }),
+    };
+  }
+  if (count === 2 && direction === 'rows') {
+    return { columns: columns(1), rows: rows(2), cell: (i: number) => ({ column: 1, top: i * 2 + 1 }) };
+  }
+  return { columns: columns(count), rows: rows(1), cell: (i: number) => ({ column: i + 1, top: 1 }) };
+}
+
+function isMarkdown(path: string): boolean {
+  return /\.(md|mdx|markdown)$/i.test(path);
+}
+
+/** A group's tabs: drag one to another group to move it there. */
+function GroupStrip({
+  style,
+  className,
+  group,
+  at,
+  focused,
+  tabs,
+  buffers,
+  onActivate,
+  onPin,
+  onClose,
+  onMenu,
+  onAdd,
+  onSplit,
+  onCloseGroup,
+  drop,
+  dropping,
+}: {
+  style: CSSProperties;
+  className: string;
+  group: EditorGroup;
+  at: number;
+  focused: boolean;
+  tabs: EditorTab[];
+  buffers: Editor['buffers'];
+  onActivate: (path: string) => void;
+  onPin: (path: string) => void;
+  onClose: (path: string) => void;
+  onMenu: (event: MouseEvent, path: string) => void;
+  onAdd: (event: MouseEvent) => void;
+  onSplit: (event: MouseEvent) => void;
+  onCloseGroup?: () => void;
+  drop: {
+    onDragOver: (e: DragEvent) => void;
+    onDragLeave: () => void;
+    onDrop: (e: DragEvent) => void;
+  };
+  dropping: boolean;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  // The active tab stays in sight.
+  useEffect(() => {
+    if (!group.active) return;
+    strip.current?.querySelector(`[data-path="${CSS.escape(group.active)}"]`)?.scrollIntoView({ inline: 'nearest' });
+  }, [group.active]);
+  return (
+    <div
+      style={style}
+      {...drop}
+      className={`flex h-9 min-w-0 items-stretch border-b border-border bg-window ${className} ${dropping ? 'bg-accent/10' : ''}`}
+    >
+      <div
+        ref={strip}
+        role="tablist"
+        aria-label={`Open files, group ${at + 1}`}
+        className="flex min-w-0 flex-1 [scrollbar-width:none] items-stretch overflow-x-auto"
+      >
+        {group.paths.map((path) => {
+          const tab = tabs.find((t) => t.path === path);
+          if (!tab) return null;
+          const selected = path === group.active;
+          const changed = dirty(buffers.get(path));
+          return (
+            <div
+              key={path}
+              data-path={path}
+              role="tab"
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              title={tabTitle(tab)}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(TAB_DRAG, `${at}:${path}`);
+                e.dataTransfer.effectAllowed = 'move';
+              }}
+              onClick={() => onActivate(path)}
+              onDoubleClick={() => onPin(path)}
+              onAuxClick={(e) => e.button === 1 && onClose(path)}
+              onContextMenu={(e) => onMenu(e, path)}
+              className={`group relative flex max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border pr-1.5 pl-3 text-[13px] ${
+                selected ? 'bg-panel text-foreground' : 'text-muted hover:bg-hover/60 hover:text-foreground'
+              }`}
+            >
+              {selected && (
+                <span
+                  className={`absolute inset-x-0 top-0 h-px ${focused || !onCloseGroup ? 'bg-accent' : 'bg-border-strong'}`}
+                />
+              )}
+              <TabIcon tab={tab} />
+              <span className={`truncate ${tab.preview ? 'italic' : ''}`}>{tabLabel(tab)}</span>
+              <button
+                type="button"
+                aria-label={`Close ${tabLabel(tab)}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(path);
+                }}
+                className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
+                  changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                }`}
+              >
+                {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
+                <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5 px-1">
+        <button
+          type="button"
+          aria-label="New terminal or browser tab"
+          title="New terminal or browser tab"
+          onClick={onAdd}
+          className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+        >
+          <Plus className="size-4" />
+        </button>
+        <button
+          type="button"
+          aria-label="Split the editor"
+          title="Split the editor"
+          onClick={onSplit}
+          className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+        >
+          <Columns2 className="size-4" />
+        </button>
+        {onCloseGroup && (
+          <button
+            type="button"
+            aria-label={`Close group ${at + 1}`}
+            title="Close this group"
+            onClick={onCloseGroup}
+            className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A file in a group: its path, then the text, the Markdown preview, or why it does not open. */
+function FileBody({
+  path,
+  buffer,
+  mode,
+  onMode,
+  focused,
+  reveal,
+  diagnostics,
+  complete,
+  onChange,
+  onCursor,
+  onSelect,
+  onOpenFile,
+  onInlineEdit,
+}: {
+  path: string;
+  buffer: Editor['buffers'] extends Map<string, infer B> ? B | undefined : never;
+  mode: MarkdownMode;
+  onMode: (mode: MarkdownMode) => void;
+  focused: boolean;
+  reveal: Editor['reveal'];
+  diagnostics: LintResult['diagnostics'] | undefined;
+  complete: ((before: string, after: string) => Promise<string>) | undefined;
+  onChange: (text: string) => void;
+  onCursor: (line: number, column: number) => void;
+  onSelect: (view: EditorView) => void;
+  onOpenFile: (path: string) => void;
+  onInlineEdit: (view: EditorView) => void;
+}) {
+  const parts = path.split('/');
+  return (
+    <>
+      <nav
+        aria-label="Path"
+        className="flex h-7 shrink-0 items-center gap-1 overflow-hidden px-3 text-xs whitespace-nowrap text-muted"
+      >
+        {parts.map((part, i) => (
+          <span key={`${i}-${part}`} className="flex items-center gap-1">
+            {i > 0 && <ChevronRight className="size-3 text-faint" />}
+            <span className={i === parts.length - 1 ? 'text-foreground' : ''}>{part}</span>
+          </span>
+        ))}
+        {isMarkdown(path) && (
+          <Tabs
+            label="Markdown view"
+            value={mode}
+            options={MARKDOWN_MODES}
+            onChange={onMode}
+            compact
+            className="ml-auto scale-90"
+          />
+        )}
+      </nav>
+      {buffer?.loading && <p className="px-4 py-3 text-muted">Opening {baseName(path)}…</p>}
+      {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
+      {buffer && (buffer.binary || buffer.tooLarge) && (
+        <div className="grid flex-1 place-items-center text-center text-muted">
+          <p className="max-w-sm">
+            {buffer.binary
+              ? `${baseName(path)} is a binary file: open it with its own app from the explorer’s menu.`
+              : `${baseName(path)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
+          </p>
+        </div>
+      )}
+      {buffer && buffer.text !== null && (
+        <div className="flex min-h-0 flex-1">
+          {/* Kept while the preview shows, so its history and cursor stay. */}
+          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' ? 'hidden' : 'flex'}`}>
+            <CodeEditor
+              key={path}
+              path={path}
+              text={buffer.text}
+              reveal={focused ? reveal : null}
+              diagnostics={diagnostics}
+              onChange={onChange}
+              onCursor={onCursor}
+              onSelect={onSelect}
+              complete={complete}
+              onInlineEdit={onInlineEdit}
+            />
+          </div>
+          {mode !== 'code' && (
+            <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}>
+              <MarkdownPreview text={buffer.text} path={path} onOpenFile={onOpenFile} />
+            </div>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

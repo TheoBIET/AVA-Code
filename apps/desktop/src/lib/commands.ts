@@ -48,7 +48,9 @@ export type CommandId =
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'
-  | 'dictate';
+  | 'dictate'
+  | 'splitRight'
+  | 'splitDown';
 
 export type Command = {
   id: CommandId;
@@ -109,6 +111,8 @@ export const COMMANDS: Command[] = [
   { id: 'findInExplorer', label: 'Find in the explorer', group: 'Files', keys: ['mod+alt+f'] },
   { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
   { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
+  { id: 'splitRight', label: 'Split the editor right', group: 'Editor', keys: ['mod+\\'] },
+  { id: 'splitDown', label: 'Split the editor down', group: 'Editor', keys: ['mod+shift+\\'] },
   { id: 'closeEditor', label: 'Close the file', group: 'Editor', keys: ['mod+w'] },
   { id: 'nextEditor', label: 'Next file', group: 'Editor', keys: ['ctrl+tab', 'mod+alt+pagedown'] },
   { id: 'previousEditor', label: 'Previous file', group: 'Editor', keys: ['ctrl+shift+tab', 'mod+alt+pageup'] },
@@ -170,6 +174,7 @@ const KEYS: Record<string, string> = {
   '{': '[',
   '+': '+',
   _: '-',
+  '|': '\\',
 };
 
 const byChord = new Map<string, CommandId>();
