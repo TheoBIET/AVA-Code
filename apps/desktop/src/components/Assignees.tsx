@@ -47,7 +47,16 @@ export function useAssignees(pullRequest: string | null): Person[] {
  * sub-task's assignee shows on its parent.
  */
 export function useTaskAssignees(tasks: Task[], task: Task): Person[] {
-  const people = useContext(AssigneesContext);
+  return assigneesOf(useContext(AssigneesContext), tasks, task);
+}
+
+/** The pull requests' people of the whole board, by URL, for sorting by assignee. */
+export function usePullRequestPeople(): People {
+  return useContext(AssigneesContext);
+}
+
+/** What useTaskAssignees gives, from the board's people. */
+export function assigneesOf(people: People, tasks: Task[], task: Task): Person[] {
   const out: Person[] = [];
   const seen = new Set<string>();
   const walk = (t: Task, depth: number) => {
