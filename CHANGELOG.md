@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.13 (2026-12-09)
+
+### New
+
+- Drag files and folders onto a folder in the explorer to move them (hold ⌥ to copy). Files dropped from Finder are
+  copied in.
+- Pick several rows with ⌘-click and ⇧-click (⌘A for all): copy, cut, delete and drag act on all of them.
+- ⌘Z in the explorer takes back the last move, rename, new file or copy.
+- The file shown in the editor is revealed in the tree (`explorer.autoReveal`).
+- `files.exclude` hides files from the tree; `explorer.sortOrder`: default, mixed, filesFirst, type.
+
 ## 0.3.0-exp.12 (2026-12-09)
 
 ### New
