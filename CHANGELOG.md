@@ -20,6 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.6 (2026-12-09)
+
+### New
+
+- Language servers in the Code tab, as in Zed: types on hover, F12 to go to the definition (in another file too),
+  ⇧F12 for references, F2 to rename, completion and signature help from the language, and problems while you type.
+  TypeScript and JavaScript (typescript-language-server), Rust (rust-analyzer), Python (Pyright) and Go (gopls).
+- The status bar names the file's language server, or offers to install the missing one in a terminal.
+
 ## 0.3.0-exp.5 (2026-12-09)
 
 ### New
