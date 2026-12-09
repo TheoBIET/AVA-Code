@@ -399,7 +399,10 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     let archived = fields.archived;
     let pull_request = link(fields.pull_request)?;
     let issue = link(fields.issue)?;
-    let version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let mut version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    if fields.status == Status::Done {
+        version = version.map(|v| stable(&v));
+    }
     let due = day(fields.due)?;
     let blocked_by = match fields.blocked_by {
         Some(ids) => blockers(project, id, ids)?,
@@ -516,6 +519,19 @@ fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>
     if task.status != status {
         let was = named(&task.status);
         log(&mut task, actor, "status", was, named(&status));
+    }
+    if status == Status::Done
+        && let Some(version) = task.version.clone()
+        && stable(&version) != version
+    {
+        log(
+            &mut task,
+            actor,
+            "version",
+            Some(version.clone()),
+            Some(stable(&version)),
+        );
+        task.version = Some(stable(&version));
     }
     task.status = status;
     let to = match before {
@@ -674,8 +690,29 @@ fn depth(tasks: &[Task], id: &str) -> usize {
 
 /// An empty id means no service.
 /// Files from before tasks had several services: their one service becomes the list.
+/// A done task ships in a stable release: `0.4.0-exp.3` and `v1.2.0-rc.1` become `0.4.0` and `v1.2.0`, the versions
+/// that stay on GitHub once their pre-releases are removed.
+pub(crate) fn stable(version: &str) -> String {
+    match version.split_once('-') {
+        Some((core, _))
+            if core
+                .trim_start_matches('v')
+                .split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            core.to_owned()
+        }
+        _ => version.to_owned(),
+    }
+}
+
 pub(crate) fn migrate(data: &mut crate::store::Data) {
     for task in data.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
+        if task.status == Status::Done
+            && let Some(version) = &task.version
+        {
+            task.version = Some(stable(version));
+        }
         if task.service_ids.is_empty()
             && let Some(id) = &task.service_id
         {
@@ -694,6 +731,20 @@ fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_tasks_take_the_stable_version() {
+        assert_eq!(stable("0.4.0-exp.3"), "0.4.0");
+        assert_eq!(stable("v1.2.0-rc.1"), "v1.2.0");
+        assert_eq!(stable("0.4.0"), "0.4.0");
+        assert_eq!(stable("next-release"), "next-release");
+        let mut p = project();
+        let id = add(&mut p, "Ship it", None, None).unwrap();
+        p.tasks[0].version = Some("0.4.0-exp.3".into());
+        move_to(&mut p, &id, Status::Done, None, "user").unwrap();
+        let task = p.tasks.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(task.version.as_deref(), Some("0.4.0"));
+    }
 
     #[test]
     fn logs_who_changed_what_and_keeps_comments() {
