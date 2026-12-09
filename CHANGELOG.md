@@ -20,6 +20,29 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.2 (2026-12-09)
+
+### New
+
+- Dictation: ⌘⇧D listens, ⌘⇧D again types what you said where the cursor is. Whisper runs on your Mac; set it up in
+  Settings → Dictation.
+- Split the editor: two groups side by side (⌘\\) or stacked (⇧⌘\\), or a grid of four. Drag a tab to another group.
+- Tasks: filters (status, priority, version, service, links) and a search; views saved with the project; a list view
+  grouped by status, priority, version or service; a version on each task.
+- A task opens in a large window, its text on the left and its properties on the right.
+- Each project can have its own settings: session agent, Claude Code and Codex accounts, permissions, commit agent.
+- Sessions show what their agent is doing, and a sound tells you when one you are not looking at has news.
+- Each project opens an agent on main by default.
+
+### Improved
+
+- Settings in short, readable pages, with a search.
+- The version in the status bar is quieter; checking for updates says so in a small bubble.
+
+### Fixed
+
+- A terminal's last line no longer hides under the status bar.
+
 ## 0.2.0-exp.1 (2026-12-09)
 
 The first experimental version: everything since 0.1.0, before it reaches stable.
