@@ -105,9 +105,21 @@ export function tagsOf(tasks: Task[]): string[] {
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
 }
 
+const AGENT_NAMES: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+};
+
+/** Who did it: `you`, `agent`, or `agent/claude` for an agent AVA started, which says which one it is. */
 export const actorName = (actor: TaskActor) => {
   if (actor === 'you') return 'You';
   if (actor === 'agent') return 'An agent';
+  if (actor.startsWith('agent/')) {
+    const kind = actor.slice('agent/'.length);
+    return AGENT_NAMES[kind] ?? kind;
+  }
   return actor;
 };
 

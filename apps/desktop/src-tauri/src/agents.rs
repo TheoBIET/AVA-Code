@@ -40,6 +40,16 @@ pub enum AgentKind {
 impl AgentKind {
     pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity];
 
+    /// Its id as the rest of AVA writes it (`claude`, `codex`…): the `AVA_AGENT` variable, authors of board changes.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",

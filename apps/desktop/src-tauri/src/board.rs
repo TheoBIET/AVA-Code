@@ -37,6 +37,8 @@ pub fn board_mcp_url() -> String {
 
 /// The environment variable that carries the project an agent works in, sent to the server as a bearer token.
 pub const PROJECT_VARIABLE: &str = "AVA_PROJECT_ID";
+/// The agent AVA started in a terminal (`claude`, `codex`), sent as the `X-Ava-Agent` header.
+pub const AGENT_VARIABLE: &str = "AVA_AGENT";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,13 +75,16 @@ pub async fn board_mcp_status(
         if !out.status.success() {
             return Ok(McpState::Missing);
         }
-        // Codex gets the project when AVA launches it (`codex_args`); Claude Code, from the header added here.
+        // Codex gets the project when AVA launches it (`codex_args`); Claude Code, from the headers added here.
+        // Installs from before the agent header are outdated too.
         let said = String::from_utf8_lossy(&out.stdout);
-        Ok(if agent == AgentKind::Claude && !said.contains(PROJECT_VARIABLE) {
-            McpState::Outdated
-        } else {
-            McpState::Added
-        })
+        Ok(
+            if agent == AgentKind::Claude && !(said.contains(PROJECT_VARIABLE) && said.contains("X-Ava-Agent")) {
+                McpState::Outdated
+            } else {
+                McpState::Added
+            },
+        )
     })
     .await
 }
@@ -90,6 +95,7 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
     use crate::agents::AgentKind;
     let url = board_mcp_url();
     let header = format!("Authorization: Bearer ${{{PROJECT_VARIABLE}:-}}");
+    let agent_header = format!("X-Ava-Agent: ${{{AGENT_VARIABLE}:-}}");
     let args: Vec<&str> = match agent {
         AgentKind::Claude => vec![
             "mcp",
@@ -102,6 +108,8 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
             &url,
             "--header",
             &header,
+            "--header",
+            &agent_header,
         ],
         AgentKind::Codex => vec!["mcp", "add", "ava-boards", "--url", &url],
         _ => return Err("Only Claude Code and Codex are set up from AVA; give the address to the others.".into()),
@@ -157,6 +165,8 @@ fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
         vec![
             "-c".into(),
             format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
+            "-c".into(),
+            format!("mcp_servers.ava-boards.env_http_headers={{\"X-Ava-Agent\"=\"{AGENT_VARIABLE}\"}}"),
         ]
     } else {
         Vec::new()
@@ -180,6 +190,8 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let (mut length, mut host, mut origin) = (0usize, String::new(), false);
     // The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`).
     let mut caller = None;
+    // Which agent it is (`AVA_AGENT`): the author of its changes.
+    let mut agent: Option<String> = None;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
@@ -193,6 +205,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
             "content-length" => length = value.parse().unwrap_or(0),
             "host" => host = value.to_owned(),
             "origin" => origin = true,
+            "x-ava-agent" => agent = Some(value.to_owned()).filter(|v| !v.is_empty()),
             "authorization" => {
                 caller = value
                     .strip_prefix("Bearer ")
@@ -225,7 +238,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let answered = if editor {
         crate::ide::mcp_answer(&request, app)
     } else {
-        answer(&request, app, caller.as_deref())
+        answer(&request, app, caller.as_deref(), &actor_of(agent.as_deref()))
     };
     match answered {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
@@ -244,7 +257,17 @@ fn reply(stream: &mut TcpStream, status: &str, body: Option<Value>) {
 }
 
 /// The JSON-RPC answer; `None` for a notification.
-fn answer(request: &Value, app: &AppHandle, caller: Option<&str>) -> Option<Value> {
+/// The author of an agent's changes: `agent/claude`, or `agent` when it did not say which it is.
+fn actor_of(agent: Option<&str>) -> String {
+    match agent {
+        Some(kind) if kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && kind.len() <= 32 => {
+            format!("{}/{kind}", tasks::AGENT)
+        }
+        _ => tasks::AGENT.to_owned(),
+    }
+}
+
+fn answer(request: &Value, app: &AppHandle, caller: Option<&str>, actor: &str) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
     let result = match method {
@@ -262,7 +285,7 @@ fn answer(request: &Value, app: &AppHandle, caller: Option<&str>) -> Option<Valu
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            match call(name, &args, app, caller) {
+            match call(name, &args, app, caller, actor) {
                 Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
             }
@@ -412,7 +435,7 @@ fn tools() -> Vec<Value> {
     ]
 }
 
-fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Result<String, String> {
+fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: &str) -> Result<String, String> {
     let store = app.state::<Store>();
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     let changed = |project: Project| {
@@ -490,7 +513,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                     priority: None,
                     version: None,
                 };
-                tasks::create(p, task, crate::projects::now(), tasks::AGENT)?;
+                tasks::create(p, task, crate::projects::now(), actor)?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
                 let description = text("description");
                 let priority = priority(text("priority"))?;
@@ -514,7 +537,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                     if tags.is_some() {
                         fields.tags = tags;
                     }
-                    tasks::update(p, &created, fields, tasks::AGENT)?;
+                    tasks::update(p, &created, fields, actor)?;
                 }
                 Ok((p.clone(), created))
             })?;
@@ -564,7 +587,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 if let Some(ids) = tags_of(args.get("blocked_by")) {
                     fields.blocked_by = Some(ids);
                 }
-                tasks::update(p, &id, fields, tasks::AGENT)?;
+                tasks::update(p, &id, fields, actor)?;
                 Ok(p.clone())
             })?;
             changed(project);
@@ -578,7 +601,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
                 let p = &mut d.projects[index];
-                tasks::comment(p, &id, &body, tasks::AGENT)?;
+                tasks::comment(p, &id, &body, actor)?;
                 Ok(p.clone())
             })?;
             changed(project);
@@ -595,7 +618,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
                 fields.archived = archived;
-                tasks::update(p, &id, fields, tasks::AGENT)?;
+                tasks::update(p, &id, fields, actor)?;
                 Ok(p.clone())
             })?;
             changed(project);
@@ -750,6 +773,15 @@ fn resolve<'a>(projects: &'a [Project], key: &str) -> Result<&'a Project, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_agent_that_changed_the_board() {
+        assert_eq!(actor_of(Some("claude")), "agent/claude");
+        assert_eq!(actor_of(Some("codex")), "agent/codex");
+        assert_eq!(actor_of(None), "agent");
+        // A header that is not a plain id is not trusted as one.
+        assert_eq!(actor_of(Some("you\"/x")), "agent");
+    }
 
     #[test]
     fn reads_statuses_and_priorities() {

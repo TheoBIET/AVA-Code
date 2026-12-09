@@ -132,6 +132,10 @@ pub fn terminal_open(
     cmd.env("TERM_PROGRAM", "AVA");
     // The boards know which project an agent started here works in.
     cmd.env(crate::board::PROJECT_VARIABLE, &project_id);
+    // And which agent it is: its changes on the board say Claude Code or Codex, not just "an agent".
+    if let Some(kind) = agent {
+        cmd.env(crate::board::AGENT_VARIABLE, kind.slug());
+    }
     // Claude Code connects to AVA as its IDE: it sees the open file and the selection.
     if let Some(ide) = app
         .try_state::<Option<crate::ide::Ide>>()
