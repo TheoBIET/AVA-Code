@@ -451,11 +451,11 @@ export function ProjectView({
   }, []);
   const [editing, setEditing] = useState(false);
 
-  // A GitHub repository is read once, when first seen: its manifest and, for a monorepo, its packages.
+  // A repository is read once, when first seen: its manifest and, for a monorepo, its packages.
   const attempted = useRef(new Set<string>());
   useEffect(() => {
     for (const service of project.services) {
-      if (service.repo?.provider !== 'github' || service.inspectedAt !== null || service.parentId !== null) continue;
+      if (!service.repo || service.inspectedAt !== null || service.parentId !== null) continue;
       if (attempted.current.has(service.id)) continue;
       attempted.current.add(service.id);
       void actions.inspectService(project.id, service.id, true);

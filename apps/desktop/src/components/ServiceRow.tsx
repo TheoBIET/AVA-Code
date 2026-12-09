@@ -43,7 +43,8 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   }
 
   const { repo, manifest } = service;
-  const canRead = repo?.provider === 'github';
+  // GitHub through its API; GitLab from the project's folder, or its API for a public repository.
+  const canRead = Boolean(repo);
 
   async function remove() {
     const ok = await confirm({

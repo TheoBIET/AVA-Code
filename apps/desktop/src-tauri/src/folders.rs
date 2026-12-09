@@ -143,14 +143,16 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
         return Ok(project);
     }
     // Read before writing, so the project gets its services in one step; offline, the service still gets added.
-    let (manifest, workspace) = if repo.provider == Provider::Github {
-        crate::manifest::read_repo(&repo, "").await.unwrap_or((None, None))
+    // GitHub through its API; another host from the folder itself.
+    let read = if repo.provider == Provider::Github {
+        crate::manifest::read_repo(&repo, "").await
     } else {
-        (None, None)
+        crate::manifest::read_folder(Path::new(project.path.as_deref().unwrap_or_default()), "").await
     };
+    let inspected = read.is_ok().then(now);
+    let (manifest, workspace) = read.unwrap_or((None, None));
     let service_id = Uuid::new_v4().to_string();
     let name = repo.path.rsplit('/').next().unwrap_or(&repo.path).to_owned();
-    let inspected = (repo.provider == Provider::Github).then(now);
     store.write(|d| {
         let project = find(d, project_id)?;
         let paths: Vec<String> = workspace
