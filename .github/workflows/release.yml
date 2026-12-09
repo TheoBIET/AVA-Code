@@ -55,7 +55,9 @@ jobs:
   build:
     name: Build (macOS universal)
     needs: release
-    runs-on: macos-latest
+    # Intel: GitHub's Apple silicon runners were out of capacity for hours (December 2026). The build is universal
+    # either way.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

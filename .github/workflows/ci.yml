@@ -32,7 +32,7 @@ jobs:
   # AVA Code is a Mac app: its backend calls macOS tools (osascript, trash, open).
   backend:
     name: Backend
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
