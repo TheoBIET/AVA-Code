@@ -39,6 +39,8 @@ pub fn board_mcp_url() -> String {
 pub const PROJECT_VARIABLE: &str = "AVA_PROJECT_ID";
 /// The agent AVA started in a terminal (`claude`, `codex`), sent as the `X-Ava-Agent` header.
 pub const AGENT_VARIABLE: &str = "AVA_AGENT";
+/// The git branch it started on, sent as the `X-Ava-Branch` header: claims on a shared board are by branch.
+pub const BRANCH_VARIABLE: &str = "AVA_BRANCH";
 /// The environment variable that carries the team member an agent runs as, sent in the `X-AVA-Member` header.
 pub const MEMBER_VARIABLE: &str = "AVA_MEMBER_ID";
 /// The header that says which team member calls (`bots::Member::id`), or `hermes`.
@@ -52,6 +54,8 @@ pub struct Caller {
     pub member: Option<String>,
     /// The agent AVA started (`AVA_AGENT`): the author of its changes when it is no team member.
     pub agent: Option<String>,
+    /// The git branch it started on (`AVA_BRANCH`): its claims on a shared board.
+    pub branch: Option<String>,
 }
 
 impl Caller {
@@ -105,7 +109,10 @@ pub async fn board_mcp_status(
         let said = String::from_utf8_lossy(&out.stdout);
         Ok(
             if agent == AgentKind::Claude
-                && !(said.contains(PROJECT_VARIABLE) && said.contains("X-Ava-Agent") && said.contains(MEMBER_VARIABLE))
+                && !(said.contains(PROJECT_VARIABLE)
+                    && said.contains("X-Ava-Agent")
+                    && said.contains(MEMBER_VARIABLE)
+                    && said.contains("X-Ava-Branch"))
             {
                 McpState::Outdated
             } else {
@@ -124,6 +131,7 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
     let header = format!("Authorization: Bearer ${{{PROJECT_VARIABLE}:-}}");
     let agent_header = format!("X-Ava-Agent: ${{{AGENT_VARIABLE}:-}}");
     let member = format!("{MEMBER_HEADER}: ${{{MEMBER_VARIABLE}:-}}");
+    let branch_header = format!("X-Ava-Branch: ${{{BRANCH_VARIABLE}:-}}");
     let args: Vec<&str> = match agent {
         AgentKind::Claude => vec![
             "mcp",
@@ -140,6 +148,7 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
             &agent_header,
             "--header",
             &member,
+            &branch_header,
         ],
         AgentKind::Codex => vec!["mcp", "add", "ava-boards", "--url", &url],
         _ => return Err("Only Claude Code and Codex are set up from AVA; give the address to the others.".into()),
@@ -197,7 +206,7 @@ fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
             format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
             "-c".into(),
             format!(
-                "mcp_servers.ava-boards.env_http_headers={{ \"X-Ava-Agent\" = \"{AGENT_VARIABLE}\", \"{MEMBER_HEADER}\" = \"{MEMBER_VARIABLE}\" }}"
+                "mcp_servers.ava-boards.env_http_headers={{ \"X-Ava-Agent\" = \"{AGENT_VARIABLE}\", \"{MEMBER_HEADER}\" = \"{MEMBER_VARIABLE}\", \"X-Ava-Branch\" = \"{BRANCH_VARIABLE}\" }}"
             ),
         ]
     } else {
@@ -239,6 +248,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
             "host" => host = value.to_owned(),
             "origin" => origin = true,
             "x-ava-agent" => caller.agent = Some(value.to_owned()).filter(|v| !v.is_empty()),
+            "x-ava-branch" => caller.branch = Some(value.to_owned()).filter(|v| !v.is_empty()),
             "authorization" => {
                 caller.project = value
                     .strip_prefix("Bearer ")
@@ -502,6 +512,15 @@ fn tools() -> Vec<Value> {
             "name": "delete_task",
             "description": "Deletes a task and its sub-tasks for good. Only when the user asks for it; otherwise \
                 archive_task.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project, "task_id": { "type": "string" } },
+                "required": ["project", "task_id"],
+            },
+        }),
+        json!({
+            "name": "release_task",
+            "description": "Releases your claim on a shared board's task, when you are done or stop working on it.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "project": project, "task_id": { "type": "string" } },
@@ -780,6 +799,38 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
             changed(project);
             Ok(format!("Deleted task {id} and its sub-tasks."))
         }
+        // On a shared board, a claim is the team's, on its sync server; elsewhere `claim_task` is the workforce's.
+        "claim_task" | "release_task"
+            if name == "release_task"
+                || store.read(|d| {
+                    let project = text("project").or_else(|| caller.project.clone()).unwrap_or_default();
+                    position(&d.projects, &project).is_ok_and(|i| d.projects[i].shared.is_some())
+                }) =>
+        {
+            let project = text("project").or_else(|| caller.project.clone()).unwrap_or_default();
+            let id = text("task_id").unwrap_or_default();
+            let (project, actor) = store.read(|d| {
+                let index = position(&d.projects, &project)?;
+                guard(d, caller, index)?;
+                Ok::<_, String>((d.projects[index].clone(), by(d)))
+            })?;
+            if !project.tasks.iter().any(|t| t.id == id) {
+                return Err(format!("{} has no task {id}.", project.name));
+            }
+            if project.shared.is_none() {
+                return Err("This board is not shared: there is no claim to release.".into());
+            }
+            if name != "claim_task" {
+                return crate::sync::release(&project, &id);
+            }
+            let kind = caller.agent.clone().unwrap_or_default();
+            let session = text("session")
+                .or_else(|| caller.branch.clone())
+                .ok_or("Say which git branch you work on: the session argument.")?;
+            let said = crate::sync::claim(&project, &id, &kind, &session)?;
+            start_claimed(&store, &project.id, &id, &actor).map(changed)?;
+            Ok(said)
+        }
         _ => crate::workforce::call(name, args, app, caller)
             .unwrap_or_else(|| Err(format!("{name} is not a tool of AVA Code's boards."))),
     }
@@ -810,6 +861,20 @@ fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
         .and_then(|n| u32::try_from(n).ok())
         .ok_or("The estimate is a whole number of story points.")?;
     Ok(Some(Some(points).filter(|n| *n > 0)))
+}
+
+/// A claimed task waiting in the backlog or to do is now in progress.
+fn start_claimed(store: &Store, project_id: &str, task_id: &str, actor: &str) -> Result<Project, String> {
+    store.write(|d| {
+        let p = crate::projects::find(d, project_id)?;
+        let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("The task is gone.")?;
+        if matches!(task.status, Status::Backlog | Status::Todo) {
+            let mut fields = TaskFields::of(task);
+            fields.status = Status::InProgress;
+            tasks::update(p, task_id, fields, actor)?;
+        }
+        Ok(p.clone())
+    })
 }
 
 /// A `tags` argument: strings, or nothing when left out.
@@ -922,7 +987,7 @@ pub(crate) fn guard(data: &Data, caller: &Caller, index: usize) -> Result<(), St
     check_member(data, caller)?;
     let target = &data.projects[index];
     if may_write(data, caller, &target.id) {
-        return Ok(());
+        return crate::sync::check_writable(target);
     }
     if caller.hermes() {
         return Err(
@@ -1019,6 +1084,39 @@ mod tests {
         assert_eq!(actor_of(None), "agent");
         // A header that is not a plain id is not trusted as one.
         assert_eq!(actor_of(Some("you\"/x")), "agent");
+    }
+
+    #[test]
+    fn claim_moves_the_task_in_progress() {
+        let dir = std::env::temp_dir().join(format!("ava-board-test-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(dir.join("ava.json")).unwrap();
+        let project = crate::projects::new_project(&store, "P".into(), None).unwrap();
+        store
+            .write(|d| {
+                let p = crate::projects::find(d, &project.id)?;
+                let todo = NewTask {
+                    title: "To do".into(),
+                    ..Default::default()
+                };
+                tasks::create(p, todo, 1, tasks::YOU)?;
+                let review = NewTask {
+                    title: "In review".into(),
+                    status: Some(Status::InReview),
+                    ..Default::default()
+                };
+                tasks::create(p, review, 2, tasks::YOU)
+            })
+            .unwrap();
+        let ids: Vec<String> = store.read(|d| d.projects[0].tasks.iter().map(|t| t.id.clone()).collect());
+        let after = super::start_claimed(&store, &project.id, &ids[0], "agent/claude").unwrap();
+        assert_eq!(after.tasks[0].status, Status::InProgress);
+        assert_eq!(after.tasks[0].activity.last().unwrap().actor, "agent/claude");
+        let after = super::start_claimed(&store, &project.id, &ids[1], "agent/claude").unwrap();
+        assert_eq!(
+            after.tasks[1].status,
+            Status::InReview,
+            "a task further along stays where it is"
+        );
     }
 
     #[test]

@@ -290,6 +290,11 @@ pub async fn resources() -> Result<Resources> {
         .map_err(|e| e.to_string())
 }
 
+/// The folders the running agents work in, for the shared boards' claim heartbeats.
+pub(crate) fn agent_folders() -> Vec<String> {
+    scan_resources().agents.into_iter().filter_map(|a| a.cwd).collect()
+}
+
 fn scan_resources() -> Resources {
     let procs = processes();
     let by_pid: HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();

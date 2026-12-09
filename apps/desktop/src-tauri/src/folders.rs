@@ -371,6 +371,7 @@ mod tests {
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),
+            shared: None,
             settings: Default::default(),
             views: vec![],
             history: vec![],

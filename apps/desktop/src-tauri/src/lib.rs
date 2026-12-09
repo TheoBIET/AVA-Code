@@ -53,6 +53,7 @@ mod skills;
 mod status;
 mod store;
 mod stt;
+mod sync;
 mod tasks;
 mod terminal;
 mod updates;
@@ -202,6 +203,7 @@ pub fn run() {
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
             board::start(app.handle().clone());
+            sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(watch::Watches::default());
             app.manage(lsp::Servers::default());
@@ -386,6 +388,19 @@ pub fn run() {
             board::board_mcp_install,
             board::board_mcp_status,
             board::board_access,
+            sync::shared_state,
+            sync::sharing_server,
+            sync::share_project,
+            sync::join_shared,
+            sync::copy_open_tasks,
+            sync::pending_joins,
+            sync::cancel_join,
+            sync::shared_for_repo,
+            sync::set_shared_member,
+            sync::decline_shared_request,
+            sync::set_shared_auto_accept,
+            sync::force_release,
+            sync::leave_shared,
             board::set_board_access,
             ava_skills::ava_skills,
             ava_skills::install_ava_skills,

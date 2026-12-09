@@ -25,7 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4"] }
 # GitHub API calls (rustls by default).
-reqwest = { version = "0.13", features = ["json"] }
+reqwest = { version = "0.13", features = ["json", "blocking"] }
 # Agent usage: local days, parallel log scans, fast line filters, Codex JWTs, Claude keychain names.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rayon = "1"
@@ -48,3 +48,9 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
   "NSResponder",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+
+[dev-dependencies]
+# The shared boards' tests run the real sync server in-process.
+ava-sync = { path = "../../sync-server" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

@@ -111,7 +111,7 @@ pub struct Comment {
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub at: u64,
-    /// `you` or `agent`.
+    /// `you`, `agent` or `agent/claude` here; on a shared board, the GitHub login: `theo`, `theo/claude`.
     pub actor: String,
     /// `created`, `status`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `estimate`, `archived`,
     /// `restored`, `commented`.
@@ -169,7 +169,7 @@ pub enum Priority {
     Low,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTask {
     pub(crate) title: String,
@@ -253,10 +253,17 @@ impl TaskFields {
     }
 }
 
+/// The project, when its board may be written to: a shared board is read-only offline and for viewers.
+fn find_board<'a>(data: &'a mut crate::store::Data, id: &str) -> Result<&'a mut Project> {
+    let project = find(data, id)?;
+    crate::sync::check_writable(project)?;
+    Ok(project)
+}
+
 #[tauri::command]
 pub fn create_task(store: State<'_, Store>, project_id: String, task: NewTask) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         create(project, task, now(), YOU)?;
         Ok(project.clone())
     })
@@ -270,7 +277,7 @@ pub fn update_task(
     fields: TaskFields,
 ) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         update(project, &task_id, fields, YOU)?;
         Ok(project.clone())
     })
@@ -286,7 +293,7 @@ pub fn move_task(
     before_id: Option<String>,
 ) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         move_to(project, &task_id, status, before_id.as_deref(), YOU)?;
         Ok(project.clone())
     })
@@ -296,7 +303,7 @@ pub fn move_task(
 #[tauri::command]
 pub fn add_task_comment(store: State<'_, Store>, project_id: String, task_id: String, body: String) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         comment(project, &task_id, &body, YOU)?;
         Ok(project.clone())
     })
@@ -311,7 +318,7 @@ pub fn delete_task_comment(
     comment_id: String,
 ) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         let task = project
             .tasks
             .iter_mut()
@@ -344,7 +351,7 @@ pub(crate) fn comment(project: &mut Project, task_id: &str, body: &str, author: 
 #[tauri::command]
 pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         delete(project, &task_id)?;
         Ok(project.clone())
     })

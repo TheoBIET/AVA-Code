@@ -74,8 +74,13 @@ pub fn tools() -> Vec<Value> {
             "Takes a task for yourself before working on it, so no one else does the same work: you become its \
              assignee and it moves to in progress. Refused when another member has it, or while the tasks it waits \
              on are not done. To give a task to someone else, set its `assignee` with update_task or create_task: \
-             they are told.",
-            json!({ "project": project, "task_id": task }),
+             they are told. On a shared board (a team's, synced between people), any agent claims: the task is \
+             yours on the team's server for your git branch, and fails with who holds it when it is taken; \
+             release_task when you are done.",
+            json!({ "project": project, "task_id": task, "session": {
+                "type": "string",
+                "description": "On a shared board, the git branch you work on; AVA tells it for agents it started.",
+            } }),
             &["task_id"],
         ),
         tool(
@@ -1059,6 +1064,7 @@ mod tests {
             project: Some(project.into()),
             member: Some(id.into()),
             agent: None,
+            branch: None,
         }
     }
 
@@ -1088,6 +1094,7 @@ mod tests {
             project: None,
             member: Some(HERMES.into()),
             agent: None,
+            branch: None,
         };
         assert!(claim_in(&mut d, &hermes, 0, &t1, "Hermes").is_err());
         // A disabled holder frees the task.
@@ -1115,6 +1122,7 @@ mod tests {
             project: None,
             member: Some(HERMES.into()),
             agent: None,
+            branch: None,
         };
         assert!(may_organise(&d, &hermes, Some("b")).is_ok());
         assert!(may_organise(&d, &hermes, None).is_ok());

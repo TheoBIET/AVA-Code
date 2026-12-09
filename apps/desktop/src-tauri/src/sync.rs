@@ -1,0 +1,1733 @@
+//! Shared projects: a project's board kept in step with AVA's sync server (`apps/sync-server`), for a small team whose
+//! agents coordinate through one board.
+//!
+//! The server is the authority. One thread per shared project listens to its changes (server-sent events); one sync
+//! thread applies them and pushes the board's local changes, field by field. A "mirror" holds each task as the server
+//! last said it is: a local task that differs from its mirror has changes to send, and a change from the server only
+//! overwrites the fields the user has not changed since (a three-way merge), so nobody loses an edit. Offline, or for a
+//! viewer, the shared board is read-only.
+//!
+//! Identity is the person's GitHub account: each request carries the `gh` token (kept in memory a few minutes, never
+//! written anywhere). Comments and activity get real authors: "you" becomes the GitHub login, "agent" the login's
+//! agent.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::store::{Data, Project, Store};
+use crate::tasks::Task;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// What the sync needs from the app: the store, events to the UI and the server setting. The app's handle in AVA, a
+/// plain store in the tests.
+pub(crate) trait Host: Clone + Send + 'static {
+    fn store(&self) -> &Store;
+    fn emit_json(&self, event: &str, payload: Value);
+    /// The server new shared projects go to: settings.json, else `DEFAULT_SYNC_SERVER`.
+    fn server(&self) -> String;
+}
+
+impl Host for AppHandle {
+    fn store(&self) -> &Store {
+        self.state::<Store>().inner()
+    }
+
+    fn emit_json(&self, event: &str, payload: Value) {
+        let _ = self.emit(event, payload);
+    }
+
+    fn server(&self) -> String {
+        let path = self.state::<crate::user_settings::SettingsPath>();
+        crate::user_settings::value(&path.0, SERVER_KEY)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_SYNC_SERVER.to_owned())
+            .trim_end_matches('/')
+            .to_owned()
+    }
+}
+
+/// settings.json: the sync server new shared projects go to.
+const SERVER_KEY: &str = "sharing.server";
+pub const DEFAULT_SYNC_SERVER: &str = "http://127.0.0.1:9140";
+/// AVA renews its agents' claims this often; the server frees a claim after 15 minutes without.
+const HEARTBEAT: Duration = Duration::from_secs(5 * 60);
+/// How often a pending request to join is checked.
+const JOIN_POLL: Duration = Duration::from_secs(30);
+
+/// Where a shared project lives: its server and the id the server gave it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedLink {
+    pub server: String,
+    pub id: String,
+}
+
+impl SharedLink {
+    /// The link to send teammates: the server shows how to join with it.
+    pub fn url(&self) -> String {
+        format!("{}/join/{}", self.server.trim_end_matches('/'), self.id)
+    }
+}
+
+/// A request to join a shared project that the owners have not answered yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingJoin {
+    pub server: String,
+    pub id: String,
+    pub at: u64,
+}
+
+/// What the UI shows of a shared project.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedState {
+    pub online: bool,
+    pub error: Option<String>,
+    pub login: Option<String>,
+    pub role: Option<String>,
+    pub auto_accept: bool,
+    pub members: Vec<Value>,
+    pub requests: Vec<Value>,
+    pub claims: Vec<Value>,
+    pub link: String,
+}
+
+#[derive(Default)]
+struct Live {
+    state: SharedState,
+    /// Each task as the server last said it is, normalised through `Task`.
+    mirror: HashMap<String, Value>,
+    order: Vec<String>,
+    /// The project's events are listened to.
+    listening: bool,
+    /// Got its first snapshot since AVA started.
+    synced: bool,
+}
+
+enum Msg {
+    Snapshot(String, Value),
+    Event(String, Value),
+    Offline(String, String),
+    /// The server no longer knows the project: offline, with why.
+    Gone(String, String),
+    /// The user is no longer a member (removed, or left elsewhere): the project goes, its folder stays.
+    Removed(String),
+}
+
+static LIVE: OnceLock<Mutex<HashMap<String, Live>>> = OnceLock::new();
+static TOKEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// A token to use instead of `gh`'s: tests, and trying two people on one Mac against a server with development tokens
+/// (`AVA_SYNC_TOKEN`). In memory only.
+static TOKEN_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_token_override(token: Option<&str>) {
+    *TOKEN_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = token.map(str::to_owned);
+}
+
+fn live() -> std::sync::MutexGuard<'static, HashMap<String, Live>> {
+    LIVE.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// The `gh` token, asked again every five minutes; in memory only.
+fn token() -> Result<String> {
+    if let Some(token) = TOKEN_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Ok(token);
+    }
+    // Development builds only: a release never reads it.
+    #[cfg(debug_assertions)]
+    if let Ok(token) = std::env::var("AVA_SYNC_TOKEN")
+        && !token.trim().is_empty()
+    {
+        return Ok(token.trim().to_owned());
+    }
+    let mut cached = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((token, at)) = cached.as_ref()
+        && at.elapsed() < Duration::from_secs(300)
+    {
+        return Ok(token.clone());
+    }
+    let token = crate::github::gh_token()?;
+    *cached = Some((token.clone(), Instant::now()));
+    Ok(token)
+}
+
+struct HttpError {
+    status: u16,
+    body: Value,
+}
+
+impl HttpError {
+    fn message(&self) -> String {
+        match self.body["error"].as_str() {
+            Some(error) => error.to_owned(),
+            None if self.status == 0 => "The sync server is out of reach.".to_owned(),
+            None => format!("The sync server answered {}.", self.status),
+        }
+    }
+}
+
+fn client(timeout: Option<Duration>) -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .user_agent("AVA-Code")
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(timeout)
+        .build()
+        .unwrap_or_default()
+}
+
+fn http(
+    method: reqwest::Method,
+    server: &str,
+    path: &str,
+    body: Option<Value>,
+) -> std::result::Result<Value, HttpError> {
+    let token = token().map_err(|e| HttpError {
+        status: 401,
+        body: json!({ "error": e }),
+    })?;
+    let url = format!("{}{path}", server.trim_end_matches('/'));
+    let mut request = client(Some(Duration::from_secs(20)))
+        .request(method, url)
+        .bearer_auth(token);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request.send().map_err(|_| HttpError {
+        status: 0,
+        body: Value::Null,
+    })?;
+    let status = response.status().as_u16();
+    let body: Value = response.json().unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        Err(HttpError { status, body })
+    }
+}
+
+/// Refuses writes to a shared board that is offline or that the user only views.
+pub(crate) fn check_writable(project: &Project) -> Result<()> {
+    if project.shared.is_none() {
+        return Ok(());
+    }
+    let map = live();
+    let state = map.get(&project.id).map(|l| &l.state);
+    match state {
+        Some(s) if s.online && s.role.as_deref() == Some("viewer") => Err(format!(
+            "You view {}'s shared board: only its members change it.",
+            project.name
+        )),
+        Some(s) if s.online => Ok(()),
+        _ => Err(format!(
+            "{}'s shared board is offline: it is read-only until AVA reaches its sync server again.",
+            project.name
+        )),
+    }
+}
+
+/// Starts the sync thread.
+pub fn start(app: AppHandle) {
+    #[cfg(debug_assertions)]
+    if std::env::var("AVA_SYNC_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
+        eprintln!("ava sync: AVA_SYNC_TOKEN is set, the shared boards use it instead of gh's token");
+    }
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || run(app, tx, rx));
+}
+
+fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
+    let mut last_heartbeat = Instant::now();
+    let mut last_join_poll = Instant::now() - JOIN_POLL;
+    loop {
+        // Apply what the server said, then push what changed here.
+        if let Ok(msg) = rx.recv_timeout(Duration::from_millis(700)) {
+            handle(&app, msg);
+            while let Ok(msg) = rx.try_recv() {
+                handle(&app, msg);
+            }
+        }
+        let shared: Vec<(String, SharedLink)> = app.store().read(|d| {
+            d.projects
+                .iter()
+                .filter_map(|p| p.shared.clone().map(|s| (p.id.clone(), s)))
+                .collect()
+        });
+        for (id, link) in &shared {
+            let start_listening = {
+                let mut map = live();
+                let entry = map.entry(id.clone()).or_default();
+                entry.state.link = link.url();
+                !std::mem::replace(&mut entry.listening, true)
+            };
+            if start_listening {
+                let (app, tx, id, link) = (app.clone(), tx.clone(), id.clone(), link.clone());
+                std::thread::spawn(move || listen(app, tx, id, link));
+            }
+            push(&app, id, link);
+        }
+        live().retain(|id, _| shared.iter().any(|(s, _)| s == id));
+        if last_heartbeat.elapsed() >= HEARTBEAT {
+            last_heartbeat = Instant::now();
+            heartbeat(&shared);
+        }
+        if last_join_poll.elapsed() >= JOIN_POLL {
+            last_join_poll = Instant::now();
+            poll_joins(&app);
+        }
+    }
+}
+
+/// Listens to one shared project's events, fetching the whole project each time it (re)connects.
+fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
+    let mut wait = Duration::from_secs(2);
+    loop {
+        let still_shared = app.store().read(|d| {
+            d.projects
+                .iter()
+                .any(|p| p.id == id && p.shared.as_ref() == Some(&link))
+        });
+        if !still_shared {
+            break;
+        }
+        // Subscribe first, then fetch the project: nothing said in between is missed.
+        let stream = token().ok().and_then(|token| {
+            client(None)
+                .get(format!(
+                    "{}/projects/{}/events",
+                    link.server.trim_end_matches('/'),
+                    link.id
+                ))
+                .bearer_auth(token)
+                .send()
+                .ok()
+                .filter(|r| r.status().is_success())
+        });
+        match http(
+            reqwest::Method::GET,
+            &link.server,
+            &format!("/projects/{}", link.id),
+            None,
+        ) {
+            Ok(snapshot) => {
+                let _ = tx.send(Msg::Snapshot(id.clone(), snapshot));
+                wait = Duration::from_secs(2);
+            }
+            Err(e) if e.status == 403 => {
+                let _ = tx.send(Msg::Removed(id.clone()));
+                break;
+            }
+            Err(e) if e.status == 404 => {
+                let _ = tx.send(Msg::Gone(id.clone(), e.message()));
+                break;
+            }
+            Err(e) => {
+                let _ = tx.send(Msg::Offline(id.clone(), e.message()));
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_secs(30));
+                continue;
+            }
+        }
+        if let Some(stream) = stream {
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                if let Some(data) = line.strip_prefix("data:")
+                    && let Ok(event) = serde_json::from_str::<Value>(data.trim())
+                {
+                    let _ = tx.send(Msg::Event(id.clone(), event));
+                }
+            }
+        }
+        let _ = tx.send(Msg::Offline(id.clone(), "Reconnecting to the sync server…".into()));
+        std::thread::sleep(wait);
+    }
+    if let Some(entry) = live().get_mut(&id) {
+        entry.listening = false;
+    }
+}
+
+fn changed(app: &impl Host, project_id: &str) {
+    app.emit_json("shared-changed", json!(project_id));
+}
+
+fn handle(app: &impl Host, msg: Msg) {
+    match msg {
+        Msg::Snapshot(id, snapshot) => apply_snapshot(app, &id, &snapshot),
+        Msg::Event(id, event) => apply_event(app, &id, &event),
+        Msg::Offline(id, error) => {
+            let mut map = live();
+            let entry = map.entry(id.clone()).or_default();
+            entry.state.online = false;
+            entry.state.error = Some(error);
+            drop(map);
+            changed(app, &id);
+        }
+        Msg::Removed(id) => {
+            live().remove(&id);
+            let removed = app.store().write(|d| {
+                d.projects.retain(|p| p.id != id);
+                Ok(())
+            });
+            if removed.is_ok() {
+                app.emit_json("shared-removed", json!(id));
+            }
+        }
+        Msg::Gone(id, error) => {
+            let mut map = live();
+            let entry = map.entry(id.clone()).or_default();
+            entry.state.online = false;
+            entry.state.role = None;
+            entry.state.error = Some(error);
+            drop(map);
+            changed(app, &id);
+        }
+    }
+}
+
+/// A task as `Task` reads and writes it, so two versions compare equal when they mean the same.
+fn normalize(value: &Value) -> Option<Value> {
+    let task: Task = serde_json::from_value(value.clone()).ok()?;
+    serde_json::to_value(task).ok()
+}
+
+/// Each field: ours when we changed it since `base`, else theirs.
+fn three_way(base: &Value, ours: &Value, theirs: &Value) -> Value {
+    let (Some(base), Some(ours), Some(theirs)) = (base.as_object(), ours.as_object(), theirs.as_object()) else {
+        return theirs.clone();
+    };
+    let mut out = theirs.clone();
+    for (key, value) in ours {
+        if base.get(key) != Some(value) {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+/// Replaces the project's tasks, emitting the change.
+fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)) {
+    let store = app.store();
+    let project = store.write(|d| {
+        let project = d.projects.iter_mut().find(|p| p.id == project_id).ok_or("gone")?;
+        f(&mut project.tasks);
+        Ok(project.clone())
+    });
+    if let Ok(project) = project {
+        app.emit_json("project-changed", json!(&project));
+    }
+}
+
+fn to_task(value: &Value) -> Option<Task> {
+    serde_json::from_value(value.clone()).ok()
+}
+
+fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
+    let server: Vec<Value> = snapshot["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(normalize)
+        .collect();
+    let order: Vec<String> = snapshot["order"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let old_mirror = {
+        let mut map = live();
+        let entry = map.entry(id.to_owned()).or_default();
+        let s = &mut entry.state;
+        s.online = true;
+        s.error = None;
+        s.login = snapshot["login"].as_str().map(str::to_owned);
+        s.role = snapshot["role"].as_str().map(str::to_owned);
+        s.auto_accept = snapshot["autoAccept"].as_bool().unwrap_or(false);
+        s.members = snapshot["members"].as_array().cloned().unwrap_or_default();
+        s.requests = snapshot["requests"].as_array().cloned().unwrap_or_default();
+        s.claims = snapshot["claims"].as_array().cloned().unwrap_or_default();
+        let old = std::mem::take(&mut entry.mirror);
+        entry.mirror = server
+            .iter()
+            .filter_map(|t| Some((t["id"].as_str()?.to_owned(), t.clone())))
+            .collect();
+        entry.order = order.clone();
+        entry.synced = true;
+        old
+    };
+    write_tasks(app, id, |tasks| {
+        let local: HashMap<String, Value> = tasks
+            .iter()
+            .filter_map(|t| Some((t.id.clone(), serde_json::to_value(t).ok()?)))
+            .collect();
+        let mut merged: Vec<Task> = Vec::new();
+        for theirs in &server {
+            let Some(task_id) = theirs["id"].as_str() else { continue };
+            let value = match (old_mirror.get(task_id), local.get(task_id)) {
+                (Some(base), Some(ours)) => three_way(base, ours, theirs),
+                _ => theirs.clone(),
+            };
+            if let Some(task) = to_task(&value) {
+                merged.push(task);
+            }
+        }
+        // Local tasks the server does not have: new here (sent next), or deleted there since the last snapshot.
+        for task in tasks.iter() {
+            if !server.iter().any(|t| t["id"] == json!(task.id)) && !old_mirror.contains_key(&task.id) {
+                merged.push(task.clone());
+            }
+        }
+        sort_by_order(&mut merged, &order);
+        *tasks = merged;
+    });
+    changed(app, id);
+}
+
+fn sort_by_order(tasks: &mut [Task], order: &[String]) {
+    let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+    tasks.sort_by_key(|t| rank(&t.id));
+}
+
+fn apply_event(app: &impl Host, id: &str, event: &Value) {
+    match event["kind"].as_str() {
+        Some("task") => {
+            let Some(theirs) = normalize(&event["task"]) else {
+                return;
+            };
+            let Some(task_id) = theirs["id"].as_str().map(str::to_owned) else {
+                return;
+            };
+            let base = live()
+                .get_mut(id)
+                .and_then(|entry| entry.mirror.insert(task_id.clone(), theirs.clone()));
+            write_tasks(app, id, |tasks| match tasks.iter_mut().find(|t| t.id == task_id) {
+                Some(task) => {
+                    let ours = serde_json::to_value(&*task).unwrap_or_default();
+                    let value = base.map_or_else(|| theirs.clone(), |base| three_way(&base, &ours, &theirs));
+                    if let Some(merged) = to_task(&value) {
+                        *task = merged;
+                    }
+                }
+                None => {
+                    if let Some(task) = to_task(&theirs) {
+                        tasks.push(task);
+                    }
+                }
+            });
+        }
+        Some("deleted") => {
+            let Some(task_id) = event["id"].as_str().map(str::to_owned) else {
+                return;
+            };
+            if let Some(entry) = live().get_mut(id) {
+                entry.mirror.remove(&task_id);
+            }
+            write_tasks(app, id, |tasks| tasks.retain(|t| t.id != task_id));
+        }
+        Some("order") => {
+            let order: Vec<String> = serde_json::from_value(event["order"].clone()).unwrap_or_default();
+            if let Some(entry) = live().get_mut(id) {
+                entry.order = order.clone();
+            }
+            write_tasks(app, id, |tasks| sort_by_order(tasks, &order));
+        }
+        Some("claims") => {
+            if let Some(entry) = live().get_mut(id) {
+                entry.state.claims = event["claims"].as_array().cloned().unwrap_or_default();
+            }
+            changed(app, id);
+        }
+        // Members or requests changed: fetch the whole project again.
+        _ => {
+            let link = app
+                .store()
+                .read(|d| d.projects.iter().find(|p| p.id == id).and_then(|p| p.shared.clone()));
+            if let Some(link) = link {
+                match http(
+                    reqwest::Method::GET,
+                    &link.server,
+                    &format!("/projects/{}", link.id),
+                    None,
+                ) {
+                    Ok(snapshot) => apply_snapshot(app, id, &snapshot),
+                    Err(e) if e.status == 403 => handle(app, Msg::Removed(id.to_owned())),
+                    Err(e) => handle(app, Msg::Gone(id.to_owned(), e.message())),
+                }
+            }
+        }
+    }
+}
+
+/// "you" becomes the GitHub login, "agent" `login/agent` and "agent/claude" `login/claude`: every member sees who
+/// did what.
+fn real_authors(fields: &mut Map<String, Value>, login: &str) {
+    let rename = |who: &mut Value| {
+        let renamed = match who.as_str() {
+            Some(crate::tasks::YOU) => login.to_owned(),
+            Some(crate::tasks::AGENT) => format!("{login}/agent"),
+            Some(actor) => match actor.strip_prefix("agent/") {
+                Some(kind) => format!("{login}/{kind}"),
+                None => return,
+            },
+            None => return,
+        };
+        *who = json!(renamed);
+    };
+    if let Some(Value::Array(comments)) = fields.get_mut("comments") {
+        comments.iter_mut().filter_map(|c| c.get_mut("author")).for_each(rename);
+    }
+    if let Some(Value::Array(activity)) = fields.get_mut("activity") {
+        activity.iter_mut().filter_map(|a| a.get_mut("actor")).for_each(rename);
+    }
+}
+
+/// What changed in a task since the server's version: the fields that differ, and the comments removed.
+fn diff(base: Option<&Value>, ours: &Value) -> Map<String, Value> {
+    let Some(ours) = ours.as_object() else {
+        return Map::new();
+    };
+    let Some(base) = base.and_then(Value::as_object) else {
+        return ours.clone();
+    };
+    let mut fields: Map<String, Value> = ours
+        .iter()
+        .filter(|(k, v)| base.get(*k) != Some(*v))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if fields.contains_key("comments") {
+        let ids = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["id"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let now = ids(ours.get("comments"));
+        let removed: Vec<String> = ids(base.get("comments"))
+            .into_iter()
+            .filter(|id| !now.contains(id))
+            .collect();
+        if !removed.is_empty() {
+            fields.insert("deletedComments".into(), json!(removed));
+        }
+    }
+    fields
+}
+
+/// Sends the board's local changes: changed and new tasks, deleted ones, the order.
+fn push(app: &impl Host, id: &str, link: &SharedLink) {
+    let (login, mirror, order) = {
+        let map = live();
+        let Some(entry) = map.get(id) else { return };
+        let s = &entry.state;
+        if !entry.synced || !s.online || s.role.as_deref().is_none_or(|r| r == "viewer") {
+            return;
+        }
+        (
+            s.login.clone().unwrap_or_default(),
+            entry.mirror.clone(),
+            entry.order.clone(),
+        )
+    };
+    let local: Vec<Value> = app.store().read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.tasks.iter().filter_map(|t| serde_json::to_value(t).ok()).collect())
+            .unwrap_or_default()
+    });
+    for ours in &local {
+        let Some(task_id) = ours["id"].as_str() else { continue };
+        let base = mirror.get(task_id);
+        let mut fields = diff(base, ours);
+        if fields.is_empty() {
+            continue;
+        }
+        real_authors(&mut fields, &login);
+        let path = format!("/projects/{}/tasks/{task_id}", link.id);
+        match http(
+            reqwest::Method::PUT,
+            &link.server,
+            &path,
+            Some(json!({ "fields": fields })),
+        ) {
+            Ok(answer) => {
+                let Some(theirs) = normalize(&answer["task"]) else {
+                    // Deleted on the server meanwhile.
+                    write_tasks(app, id, |tasks| tasks.retain(|t| t.id != task_id));
+                    continue;
+                };
+                if let Some(entry) = live().get_mut(id) {
+                    entry.mirror.insert(task_id.to_owned(), theirs.clone());
+                }
+                write_tasks(app, id, |tasks| {
+                    if let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) {
+                        let now = serde_json::to_value(&*task).unwrap_or_default();
+                        if let Some(merged) = to_task(&three_way(ours, &now, &theirs)) {
+                            *task = merged;
+                        }
+                    }
+                });
+            }
+            Err(e) => return failed(app, id, &e),
+        }
+    }
+    for task_id in mirror.keys() {
+        if local.iter().any(|t| t["id"].as_str() == Some(task_id)) {
+            continue;
+        }
+        let path = format!("/projects/{}/tasks/{task_id}", link.id);
+        match http(reqwest::Method::DELETE, &link.server, &path, None) {
+            Ok(_) => {
+                if let Some(entry) = live().get_mut(id) {
+                    entry.mirror.remove(task_id);
+                }
+            }
+            Err(e) => return failed(app, id, &e),
+        }
+    }
+    let ids: Vec<String> = local
+        .iter()
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect();
+    if ids != order {
+        let path = format!("/projects/{}/order", link.id);
+        match http(reqwest::Method::PUT, &link.server, &path, Some(json!({ "order": ids }))) {
+            Ok(_) => {
+                if let Some(entry) = live().get_mut(id) {
+                    entry.order = ids;
+                }
+            }
+            Err(e) => failed(app, id, &e),
+        }
+    }
+}
+
+/// A push the server refused: a 403 or 404 may mean the role changed or the user was removed, so the project is
+/// fetched again; anything else, offline.
+fn failed(app: &impl Host, id: &str, e: &HttpError) {
+    if e.status == 403 || e.status == 404 {
+        apply_event(app, id, &json!({ "kind": "access" }));
+    } else {
+        handle(app, Msg::Offline(id.to_owned(), e.message()));
+    }
+}
+
+/// Renews the claims of the sessions whose agents still run: their branches.
+fn heartbeat(shared: &[(String, SharedLink)]) {
+    if shared.is_empty() {
+        return;
+    }
+    let sessions = running_branches();
+    if sessions.is_empty() {
+        return;
+    }
+    for (_, link) in shared {
+        let path = format!("/projects/{}/heartbeat", link.id);
+        let _ = http(
+            reqwest::Method::POST,
+            &link.server,
+            &path,
+            Some(json!({ "sessions": sessions })),
+        );
+    }
+}
+
+/// The git branch a folder is on.
+pub(crate) fn branch_of(folder: &str) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    let branch = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !branch.is_empty() && branch != "HEAD").then_some(branch)
+}
+
+/// The branches the running agents are on.
+fn running_branches() -> Vec<String> {
+    let mut branches: Vec<String> = crate::status::agent_folders()
+        .iter()
+        .filter_map(|cwd| branch_of(cwd))
+        .collect();
+    branches.sort();
+    branches.dedup();
+    branches
+}
+
+/// An agent of a shared project ended: its claims on that branch are released, unless another of the user's agents
+/// still runs on it. The server would free them after 15 minutes anyway.
+pub(crate) fn agent_exited(app: &impl Host, project_id: &str, branch: &str) {
+    let Some(link) = app.store().read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.shared.clone())
+    }) else {
+        return;
+    };
+    let (project_id, branch) = (project_id.to_owned(), branch.to_owned());
+    std::thread::spawn(move || {
+        // Let the process go first.
+        std::thread::sleep(Duration::from_secs(1));
+        if running_branches().contains(&branch) {
+            return;
+        }
+        release_branch(&link, &project_id, &branch);
+    });
+}
+
+/// Releases the user's claims on a branch.
+fn release_branch(link: &SharedLink, project_id: &str, branch: &str) -> usize {
+    let held: Vec<String> = live()
+        .get(project_id)
+        .map(|l| {
+            let me = l.state.login.clone().unwrap_or_default();
+            l.state
+                .claims
+                .iter()
+                .filter(|c| c["login"].as_str() == Some(me.as_str()) && c["session"].as_str() == Some(branch))
+                .filter_map(|c| c["taskId"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    held.iter()
+        .filter(|task| {
+            let path = format!("/projects/{}/tasks/{task}/claim", link.id);
+            http(reqwest::Method::DELETE, &link.server, &path, None).is_ok()
+        })
+        .count()
+}
+
+/// Checks the requests to join that wait for an answer; an approved one becomes a project.
+fn poll_joins(app: &impl Host) {
+    let pending = app.store().read(|d| d.settings.pending_joins.clone());
+    for join in pending {
+        let link = SharedLink {
+            server: join.server.clone(),
+            id: join.id.clone(),
+        };
+        match http(
+            reqwest::Method::GET,
+            &join.server,
+            &format!("/projects/{}", join.id),
+            None,
+        ) {
+            Ok(snapshot) => {
+                if let Ok(project) = add_joined(app, &link, &snapshot) {
+                    app.emit_json("project-changed", json!(&project));
+                    app.emit_json("shared-joined", json!(&project.id));
+                }
+            }
+            Err(e) if e.status == 404 => drop_pending(app, &link),
+            Err(_) => {}
+        }
+    }
+}
+
+fn drop_pending(app: &impl Host, link: &SharedLink) {
+    let _ = app.store().write(|d| {
+        d.settings
+            .pending_joins
+            .retain(|j| !(j.server == link.server && j.id == link.id));
+        Ok(())
+    });
+}
+
+fn repo_of(project: &Project) -> Option<String> {
+    project.services.iter().find_map(|s| {
+        s.repo
+            .as_ref()
+            .filter(|r| r.host == "github.com")
+            .map(|r| r.path.clone())
+    })
+}
+
+/// A local project on the same repository with a folder on this Mac: joining makes a git worktree of it.
+fn local_copy(data: &Data, repo: &str) -> Option<(String, String)> {
+    data.projects.iter().find_map(|p| {
+        let same = p.shared.is_none() && repo_of(p).is_some_and(|r| r.eq_ignore_ascii_case(repo));
+        same.then(|| p.path.clone().map(|path| (p.id.clone(), path))).flatten()
+    })
+}
+
+/// Makes the joined project's folder: a worktree of the local copy next to it, `<folder>-shared`.
+fn worktree_of(folder: &str) -> Option<String> {
+    let base = std::path::Path::new(folder);
+    let name = base.file_name()?.to_string_lossy().into_owned();
+    let target = (1..20)
+        .map(|i| {
+            let suffix = if i == 1 {
+                "-shared".to_owned()
+            } else {
+                format!("-shared-{i}")
+            };
+            base.with_file_name(format!("{name}{suffix}"))
+        })
+        .find(|p| !p.exists())?;
+    let ok = std::process::Command::new("git")
+        .args(["-C", folder, "worktree", "add", "--detach"])
+        .arg(&target)
+        .status()
+        .is_ok_and(|s| s.success());
+    ok.then(|| target.to_string_lossy().into_owned())
+}
+
+/// Adds the shared project once its owners let us in; its tasks come with the first snapshot.
+fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<Project> {
+    let store = app.store();
+    if let Some(existing) = store.read(|d| d.projects.iter().find(|p| p.shared.as_ref() == Some(link)).cloned()) {
+        drop_pending(app, link);
+        return Ok(existing);
+    }
+    let name = snapshot["name"].as_str().unwrap_or("Shared project").to_owned();
+    let repo = snapshot["repo"].as_str().map(str::to_owned);
+    let folder = repo
+        .as_deref()
+        .and_then(|repo| store.read(|d| local_copy(d, repo)))
+        .and_then(|(_, path)| worktree_of(&path));
+    let mut project = crate::projects::new_project(store, name, folder)?;
+    project = store.write(|d| {
+        d.settings
+            .pending_joins
+            .retain(|j| !(j.server == link.server && j.id == link.id));
+        let p = crate::projects::find(d, &project.id)?;
+        p.shared = Some(link.clone());
+        if let Some(repo) = &repo
+            && let Ok(parsed) = crate::repo::parse(&format!("https://github.com/{repo}"))
+        {
+            p.services.push(crate::store::Service {
+                id: uuid::Uuid::new_v4().to_string(),
+                name: repo.rsplit('/').next().unwrap_or(repo).to_owned(),
+                repo: Some(parsed),
+                created_at: crate::projects::now(),
+                parent_id: None,
+                path: None,
+                manifest: None,
+                workspace: None,
+                inspected_at: None,
+                icon: None,
+            });
+        }
+        Ok(p.clone())
+    })?;
+    Ok(project)
+}
+
+/// Parses a share link, `https://server/join/<id>`.
+fn parse_link(link: &str) -> Result<SharedLink> {
+    let link = link.trim();
+    let (server, id) = link
+        .rsplit_once("/join/")
+        .ok_or("Paste the link a teammate shared: it ends with /join/ and the project's id.")?;
+    let id = id.trim_matches('/').to_owned();
+    if !(server.starts_with("http://") || server.starts_with("https://")) || id.is_empty() {
+        return Err("This is not a shared project's link.".into());
+    }
+    Ok(SharedLink {
+        server: server.to_owned(),
+        id,
+    })
+}
+
+// --- Commands ---
+
+/// The UI's view of a shared project.
+#[tauri::command]
+pub fn shared_state(store: State<'_, Store>, project_id: String) -> Option<SharedState> {
+    let link = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.shared.clone())
+    })?;
+    let state = live().get(&project_id).map(|l| l.state.clone());
+    Some(state.unwrap_or_else(|| SharedState {
+        error: Some("Connecting…".into()),
+        link: link.url(),
+        ..Default::default()
+    }))
+}
+
+/// The server new shared projects go to.
+#[tauri::command]
+pub fn sharing_server(app: AppHandle) -> String {
+    app.server()
+}
+
+/// Shares a local project: its board moves to the sync server, with the user as its owner.
+#[tauri::command]
+pub async fn share_project(app: AppHandle, project_id: String) -> Result<Project> {
+    tauri::async_runtime::spawn_blocking(move || share(&app, project_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn share(app: &impl Host, project_id: String) -> Result<Project> {
+    let store = app.store();
+    let project = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned());
+    let project = project.ok_or("This project is gone.")?;
+    if project.shared.is_some() {
+        return Ok(project);
+    }
+    let server = app.server();
+    let login = http(reqwest::Method::GET, &server, "/projects?repo=-", None).map_err(|e| e.message())?["login"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let tasks: Vec<Value> = project
+        .tasks
+        .iter()
+        .filter_map(|t| {
+            let mut fields = serde_json::to_value(t).ok()?.as_object()?.clone();
+            real_authors(&mut fields, &login);
+            Some(Value::Object(fields))
+        })
+        .collect();
+    let order: Vec<&str> = project.tasks.iter().map(|t| t.id.as_str()).collect();
+    let created = http(
+        reqwest::Method::POST,
+        &server,
+        "/projects",
+        Some(json!({ "name": project.name, "repo": repo_of(&project), "tasks": tasks, "order": order })),
+    )
+    .map_err(|e| e.message())?;
+    let id = created["id"]
+        .as_str()
+        .ok_or("The sync server did not create the project.")?;
+    let project = store.write(|d| {
+        let p = crate::projects::find(d, &project_id)?;
+        p.shared = Some(SharedLink {
+            server: server.clone(),
+            id: id.to_owned(),
+        });
+        Ok(p.clone())
+    })?;
+    app.emit_json("project-changed", json!(&project));
+    Ok(project)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinResult {
+    /// `joined`, or `requested` while the owners decide.
+    access: String,
+    project: Option<Project>,
+    /// A local project on the same repository, whose open tasks may be copied to the shared board.
+    local_copy: Option<LocalCopy>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalCopy {
+    project_id: String,
+    name: String,
+    open_tasks: usize,
+}
+
+/// Joins a shared project from its link: at once when already a member (or auto-accepted), else the request waits for
+/// the owners and AVA checks on it.
+#[tauri::command]
+pub async fn join_shared(app: AppHandle, link: String) -> Result<JoinResult> {
+    tauri::async_runtime::spawn_blocking(move || join(&app, link))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn join(app: &impl Host, link: String) -> Result<JoinResult> {
+    let link = parse_link(&link)?;
+    let path = format!("/projects/{}", link.id);
+    let snapshot = match http(reqwest::Method::GET, &link.server, &path, None) {
+        Ok(snapshot) => Some(snapshot),
+        Err(e) if e.status == 403 => {
+            let asked = http(reqwest::Method::POST, &link.server, &format!("{path}/requests"), None)
+                .map_err(|e| e.message())?;
+            if asked["access"] == "requested" {
+                None
+            } else {
+                Some(http(reqwest::Method::GET, &link.server, &path, None).map_err(|e| e.message())?)
+            }
+        }
+        Err(e) => return Err(e.message()),
+    };
+    let store = app.store();
+    let Some(snapshot) = snapshot else {
+        store.write(|d| {
+            let pending = &mut d.settings.pending_joins;
+            if !pending.iter().any(|j| j.server == link.server && j.id == link.id) {
+                pending.push(PendingJoin {
+                    server: link.server.clone(),
+                    id: link.id.clone(),
+                    at: crate::projects::now(),
+                });
+            }
+            Ok(())
+        })?;
+        return Ok(JoinResult {
+            access: "requested".into(),
+            project: None,
+            local_copy: None,
+        });
+    };
+    let local_copy = snapshot["repo"].as_str().and_then(|repo| {
+        store.read(|d| {
+            let (id, _) = local_copy(d, repo)?;
+            let p = d.projects.iter().find(|p| p.id == id)?;
+            Some(LocalCopy {
+                project_id: p.id.clone(),
+                name: p.name.clone(),
+                open_tasks: p.tasks.iter().filter(|t| is_open(t)).count(),
+            })
+        })
+    });
+    let project = add_joined(app, &link, &snapshot)?;
+    app.emit_json("project-changed", json!(&project));
+    Ok(JoinResult {
+        access: "joined".into(),
+        project: Some(project),
+        local_copy: local_copy.filter(|c| c.open_tasks > 0),
+    })
+}
+
+fn is_open(task: &Task) -> bool {
+    !task.archived && task.status != crate::tasks::Status::Done
+}
+
+/// Copies a local project's open tasks to a shared board, with new ids (sub-tasks keep their parent).
+#[tauri::command]
+pub fn copy_open_tasks(app: AppHandle, from: String, to: String) -> Result<Project> {
+    let store = app.store();
+    let project = store.write(|d| {
+        let source: Vec<Task> = d
+            .projects
+            .iter()
+            .find(|p| p.id == from)
+            .ok_or("The local project is gone.")?
+            .tasks
+            .iter()
+            .filter(|t| is_open(t))
+            .cloned()
+            .collect();
+        let ids: HashMap<String, String> = source
+            .iter()
+            .map(|t| (t.id.clone(), uuid::Uuid::new_v4().to_string()))
+            .collect();
+        let target = crate::projects::find(d, &to)?;
+        check_writable(target)?;
+        for mut task in source {
+            task.id = ids[&task.id].clone();
+            task.parent_id = task.parent_id.and_then(|p| ids.get(&p).cloned());
+            // Services are each member's own: the copy keeps none.
+            task.service_id = None;
+            task.service_ids.clear();
+            target.tasks.push(task);
+        }
+        Ok(target.clone())
+    })?;
+    app.emit_json("project-changed", json!(&project));
+    Ok(project)
+}
+
+/// The requests to join that wait for an answer.
+#[tauri::command]
+pub fn pending_joins(store: State<'_, Store>) -> Vec<PendingJoin> {
+    store.read(|d| d.settings.pending_joins.clone())
+}
+
+#[tauri::command]
+pub fn cancel_join(store: State<'_, Store>, server: String, id: String) -> Result<()> {
+    store.write(|d| {
+        d.settings.pending_joins.retain(|j| !(j.server == server && j.id == id));
+        Ok(())
+    })
+}
+
+/// The shared projects of a local project's repository on the sync server, to offer joining them.
+#[tauri::command]
+pub async fn shared_for_repo(app: AppHandle, project_id: String) -> Result<Vec<Value>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = app
+            .state::<Store>()
+            .read(|d| d.projects.iter().find(|p| p.id == project_id).and_then(repo_of));
+        let Some(repo) = repo else { return Ok(Vec::new()) };
+        let server = app.server();
+        let found =
+            http(reqwest::Method::GET, &server, &format!("/projects?repo={repo}"), None).map_err(|e| e.message())?;
+        Ok(found["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                let mut p = p.clone();
+                p["link"] = json!(
+                    SharedLink {
+                        server: server.clone(),
+                        id: p["id"].as_str().unwrap_or_default().to_owned()
+                    }
+                    .url()
+                );
+                p
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn link_of(app: &AppHandle, project_id: &str) -> Result<SharedLink> {
+    app.store()
+        .read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .and_then(|p| p.shared.clone())
+        })
+        .ok_or_else(|| "This project is not shared.".to_owned())
+}
+
+async fn owner_call(
+    app: AppHandle,
+    project_id: String,
+    method: reqwest::Method,
+    path: String,
+    body: Option<Value>,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let link = link_of(&app, &project_id)?;
+        http(method, &link.server, &format!("/projects/{}{path}", link.id), body).map_err(|e| e.message())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Approves a request or changes a member's role (owners only); `role: None` removes the member.
+#[tauri::command]
+pub async fn set_shared_member(app: AppHandle, project_id: String, login: String, role: Option<String>) -> Result<()> {
+    match role {
+        Some(role) => {
+            owner_call(
+                app,
+                project_id,
+                reqwest::Method::PUT,
+                format!("/members/{login}"),
+                Some(json!({ "role": role })),
+            )
+            .await
+        }
+        None => {
+            owner_call(
+                app,
+                project_id,
+                reqwest::Method::DELETE,
+                format!("/members/{login}"),
+                None,
+            )
+            .await
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn decline_shared_request(app: AppHandle, project_id: String, login: String) -> Result<()> {
+    owner_call(
+        app,
+        project_id,
+        reqwest::Method::DELETE,
+        format!("/requests/{login}"),
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn set_shared_auto_accept(app: AppHandle, project_id: String, on: bool) -> Result<()> {
+    owner_call(
+        app,
+        project_id,
+        reqwest::Method::PUT,
+        "/settings".into(),
+        Some(json!({ "autoAccept": on })),
+    )
+    .await
+}
+
+/// Frees a task an agent holds: a person taking over.
+#[tauri::command]
+pub async fn force_release(app: AppHandle, project_id: String, task_id: String) -> Result<()> {
+    owner_call(
+        app,
+        project_id,
+        reqwest::Method::DELETE,
+        format!("/tasks/{task_id}/claim?force=true"),
+        None,
+    )
+    .await
+}
+
+/// Leaves a shared project: it goes from AVA; its folder stays on disk.
+#[tauri::command]
+pub async fn leave_shared(app: AppHandle, project_id: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let link = link_of(&app, &project_id)?;
+        let login = live().get(&project_id).and_then(|l| l.state.login.clone());
+        if let Some(login) = login {
+            let path = format!("/projects/{}/members/{login}", link.id);
+            if let Err(e) = http(reqwest::Method::DELETE, &link.server, &path, None)
+                && e.status != 403
+                && e.status != 404
+            {
+                return Err(e.message());
+            }
+        }
+        app.store().write(|d| {
+            d.projects.retain(|p| p.id != project_id);
+            Ok(())
+        })?;
+        live().remove(&project_id);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// For the board MCP: claims a task of a shared project for the calling agent's session.
+pub(crate) fn claim(project: &Project, task_id: &str, agent: &str, session: &str) -> Result<String> {
+    let link = project
+        .shared
+        .clone()
+        .ok_or("Claims are for shared projects; this board is not shared, so just set the task in progress.")?;
+    let path = format!("/projects/{}/tasks/{task_id}/claim", link.id);
+    match http(
+        reqwest::Method::POST,
+        &link.server,
+        &path,
+        Some(json!({ "agent": agent, "session": session })),
+    ) {
+        Ok(_) => Ok(format!(
+            "Claimed: the task is yours in {session}. Release it when you are done."
+        )),
+        Err(e) if e.status == 409 => {
+            let c = &e.body["claim"];
+            let who = c["login"].as_str().unwrap_or("someone");
+            let holder = match c["agent"].as_str().filter(|a| !a.is_empty()) {
+                Some(agent) => format!("{agent} · {who}"),
+                None => who.to_owned(),
+            };
+            let session = c["session"].as_str().unwrap_or("?");
+            Err(format!(
+                "Already claimed by {holder} on {session}. Pick another task, or ask in the task's comments."
+            ))
+        }
+        Err(e) => Err(e.message()),
+    }
+}
+
+pub(crate) fn release(project: &Project, task_id: &str) -> Result<String> {
+    let link = project
+        .shared
+        .clone()
+        .ok_or("This board is not shared: there is no claim to release.")?;
+    let path = format!("/projects/{}/tasks/{task_id}/claim", link.id);
+    let answer = http(reqwest::Method::DELETE, &link.server, &path, None).map_err(|e| e.message())?;
+    Ok(if answer["released"] == json!(true) {
+        "Released.".into()
+    } else {
+        "You held no claim on this task.".into()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_three_ways() {
+        let base = json!({ "title": "A", "status": "todo", "priority": null });
+        let ours = json!({ "title": "A2", "status": "todo", "priority": null });
+        let theirs = json!({ "title": "A", "status": "done", "priority": "high" });
+        let merged = three_way(&base, &ours, &theirs);
+        assert_eq!(merged, json!({ "title": "A2", "status": "done", "priority": "high" }));
+    }
+
+    #[test]
+    fn diffs_fields_and_removed_comments() {
+        let base = json!({ "id": "t", "title": "A", "comments": [{ "id": "c1" }, { "id": "c2" }] });
+        let ours = json!({ "id": "t", "title": "B", "comments": [{ "id": "c2" }] });
+        let fields = diff(Some(&base), &ours);
+        assert_eq!(fields["title"], "B");
+        assert_eq!(fields["deletedComments"], json!(["c1"]));
+        assert!(!fields.contains_key("id"));
+        assert_eq!(diff(None, &ours).len(), 3, "a new task sends everything");
+    }
+
+    #[test]
+    fn names_real_authors() {
+        let mut fields = json!({
+            "comments": [{ "author": "you" }, { "author": "bob" }],
+            "activity": [{ "actor": "agent" }, { "actor": "agent/codex" }],
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        real_authors(&mut fields, "alice");
+        assert_eq!(fields["comments"][0]["author"], "alice");
+        assert_eq!(fields["comments"][1]["author"], "bob");
+        assert_eq!(fields["activity"][0]["actor"], "alice/agent");
+        assert_eq!(fields["activity"][1]["actor"], "alice/codex");
+    }
+
+    #[test]
+    fn reads_share_links() {
+        let link = parse_link(" https://sync.example.com/join/abc-123/ ").unwrap();
+        assert_eq!(link.server, "https://sync.example.com");
+        assert_eq!(link.id, "abc-123");
+        assert_eq!(link.url(), "https://sync.example.com/join/abc-123");
+        assert!(parse_link("abc").is_err());
+        assert!(parse_link("ftp://x/join/1").is_err());
+    }
+}
+
+/// The shared boards against the real sync server, in-process: AVA here is "theo" (token `t1`), and a teammate,
+/// "bob" (`t2`), talks to the server directly.
+#[cfg(test)]
+mod shared_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::store::Store;
+
+    #[derive(Clone)]
+    struct TestHost {
+        store: Arc<Store>,
+        server: String,
+    }
+
+    impl Host for TestHost {
+        fn store(&self) -> &Store {
+            &self.store
+        }
+
+        fn emit_json(&self, _: &str, _: Value) {}
+
+        fn server(&self) -> String {
+            self.server.clone()
+        }
+    }
+
+    /// A sync server on a free port of this Mac, with fixed tokens.
+    fn server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async move {
+                let tokens = HashMap::from([("t1".into(), "theo".into()), ("t2".into(), "bob".into())]);
+                let state = ava_sync::AppState::new(
+                    ava_sync::db::Db::open(":memory:").unwrap(),
+                    ava_sync::Verifier::Fixed(tokens),
+                );
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, ava_sync::router(state)).await.unwrap();
+            });
+        });
+        format!("http://{addr}")
+    }
+
+    fn host(server: &str) -> TestHost {
+        set_token_override(Some("t1"));
+        let dir = std::env::temp_dir().join(format!("ava-sync-test-{}", uuid::Uuid::new_v4()));
+        TestHost {
+            store: Arc::new(Store::open(dir.join("ava.json")).unwrap()),
+            server: server.to_owned(),
+        }
+    }
+
+    /// Bob, calling the server himself.
+    fn bob(server: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Value {
+        let mut request = client(Some(Duration::from_secs(5)))
+            .request(method, format!("{server}{path}"))
+            .bearer_auth("t2");
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        request.send().unwrap().json().unwrap_or(Value::Null)
+    }
+
+    fn project_with_task(host: &TestHost) -> String {
+        let project = crate::projects::new_project(host.store(), "Store".into(), None).unwrap();
+        host.store()
+            .write(|d| {
+                let p = crate::projects::find(d, &project.id)?;
+                crate::tasks::create(
+                    p,
+                    crate::tasks::NewTask {
+                        title: "Cart".into(),
+                        ..Default::default()
+                    },
+                    1,
+                    crate::tasks::YOU,
+                )
+            })
+            .unwrap();
+        project.id
+    }
+
+    /// Starts following a shared project and applies what comes until `done` holds (or 3 seconds pass).
+    fn follow(host: &TestHost, id: &str) -> Receiver<Msg> {
+        let link = host
+            .store()
+            .read(|d| d.projects.iter().find(|p| p.id == id).unwrap().shared.clone().unwrap());
+        let (tx, rx) = mpsc::channel();
+        let (h, id) = (host.clone(), id.to_owned());
+        std::thread::spawn(move || listen(h, tx, id, link));
+        rx
+    }
+
+    fn pump(host: &TestHost, rx: &Receiver<Msg>, done: impl Fn() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            if let Ok(msg) = rx.recv_timeout(Duration::from_millis(50)) {
+                handle(host, msg);
+            }
+            if done() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn task(host: &TestHost, id: &str) -> Option<Task> {
+        host.store().read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.tasks.first().cloned())
+        })
+    }
+
+    fn synced(id: &str) -> bool {
+        live().get(id).is_some_and(|l| l.synced && l.state.online)
+    }
+
+    /// Shares the project and lets bob in as a member.
+    fn share_with_bob(host: &TestHost, id: &str) -> SharedLink {
+        let link = share(host, id.to_owned()).unwrap().shared.unwrap();
+        bob(
+            &link.server,
+            reqwest::Method::POST,
+            &format!("/projects/{}/requests", link.id),
+            None,
+        );
+        http(
+            reqwest::Method::PUT,
+            &link.server,
+            &format!("/projects/{}/members/bob", link.id),
+            Some(json!({ "role": "member" })),
+        )
+        .ok()
+        .unwrap();
+        link
+    }
+
+    #[test]
+    fn a_change_on_the_server_reaches_the_cache() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let task_id = task(&host, &id).unwrap().id;
+        let started = Instant::now();
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/{task_id}", link.id),
+            Some(json!({ "fields": { "status": "done" } })),
+        );
+        assert!(pump(&host, &rx, || task(&host, &id).unwrap().status
+            == crate::tasks::Status::Done));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_local_edit_survives_a_remote_one_on_another_field() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let task_id = task(&host, &id).unwrap().id;
+        // Theo renames the task here while bob, there, starts it.
+        host.store()
+            .write(|d| {
+                let p = crate::projects::find(d, &id)?;
+                p.tasks[0].title = "Cart, with saved items".into();
+                Ok(())
+            })
+            .unwrap();
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/{task_id}", link.id),
+            Some(json!({ "fields": { "status": "inProgress" } })),
+        );
+        assert!(pump(&host, &rx, || task(&host, &id).unwrap().status
+            == crate::tasks::Status::InProgress));
+        assert_eq!(
+            task(&host, &id).unwrap().title,
+            "Cart, with saved items",
+            "the rename is kept"
+        );
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["tasks"][0]["title"], "Cart, with saved items");
+        assert_eq!(snapshot["tasks"][0]["status"], "inProgress");
+        assert_eq!(
+            snapshot["tasks"][0]["activity"][0]["actor"], "theo",
+            "the server knows who created it"
+        );
+    }
+
+    #[test]
+    fn offline_writes_are_refused() {
+        let host = host("http://127.0.0.1:1");
+        let id = project_with_task(&host);
+        let before = host.store().read(|d| d.projects[0].tasks.clone());
+        host.store()
+            .write(|d| {
+                crate::projects::find(d, &id)?.shared = Some(SharedLink {
+                    server: "http://127.0.0.1:1".into(),
+                    id: "gone".into(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || live()
+            .get(&id)
+            .is_some_and(|l| l.state.error.is_some())));
+        let project = host.store().read(|d| d.projects[0].clone());
+        let refused = check_writable(&project).unwrap_err();
+        assert!(refused.contains("read-only"), "{refused}");
+        assert_eq!(host.store().read(|d| d.projects[0].tasks.len()), before.len());
+    }
+
+    #[test]
+    fn a_removed_member_loses_the_project_not_the_folder() {
+        let server = server();
+        let host = host(&server);
+        let created = bob(
+            &server,
+            reqwest::Method::POST,
+            "/projects",
+            Some(
+                json!({ "name": "Atlas", "repo": "halden/atlas", "tasks": [{ "id": "a1", "title": "Search", "createdAt": 1 }] }),
+            ),
+        );
+        let remote = created["id"].as_str().unwrap().to_owned();
+        let joined = join(&host, format!("{server}/join/{remote}")).unwrap();
+        assert_eq!(joined.access, "requested");
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{remote}/members/theo"),
+            Some(json!({ "role": "member" })),
+        );
+        poll_joins(&host);
+        let id = host.store().read(|d| d.projects[0].id.clone());
+        let folder = std::env::temp_dir().join(format!("ava-sync-folder-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        host.store()
+            .write(|d| {
+                crate::projects::find(d, &id)?.path = Some(folder.to_string_lossy().into_owned());
+                Ok(())
+            })
+            .unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(task(&host, &id).unwrap().title, "Search");
+        bob(
+            &server,
+            reqwest::Method::DELETE,
+            &format!("/projects/{remote}/members/theo"),
+            None,
+        );
+        assert!(pump(&host, &rx, || host.store().read(|d| d.projects.is_empty())));
+        assert!(folder.exists(), "the folder stays on disk");
+    }
+
+    #[test]
+    fn a_missing_project_only_goes_offline() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        host.store()
+            .write(|d| {
+                crate::projects::find(d, &id)?.shared = Some(SharedLink {
+                    server: server.clone(),
+                    id: "missing".into(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || live()
+            .get(&id)
+            .is_some_and(|l| l.state.error.is_some())));
+        assert_eq!(host.store().read(|d| d.projects.len()), 1, "the project stays");
+        assert!(!live()[&id].state.online);
+    }
+
+    #[test]
+    fn an_exited_agent_frees_its_claims() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share(&host, id.clone()).unwrap().shared.unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let project = host.store().read(|d| d.projects[0].clone());
+        let task_id = project.tasks[0].id.clone();
+        claim(&project, &task_id, "claude", "feat/cart").unwrap();
+        assert!(pump(&host, &rx, || live()[&id].state.claims.len() == 1));
+        assert_eq!(release_branch(&link, &id, "feat/cart"), 1);
+        assert!(pump(&host, &rx, || live()[&id].state.claims.is_empty()));
+    }
+
+    #[test]
+    fn a_held_claim_names_its_holder() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let project = host.store().read(|d| d.projects[0].clone());
+        let task_id = project.tasks[0].id.clone();
+        bob(
+            &server,
+            reqwest::Method::POST,
+            &format!("/projects/{}/tasks/{task_id}/claim", link.id),
+            Some(json!({ "agent": "codex", "session": "feat/x" })),
+        );
+        let refused = claim(&project, &task_id, "claude", "feat/y").unwrap_err();
+        assert!(
+            refused.starts_with("Already claimed by codex · bob on feat/x"),
+            "{refused}"
+        );
+    }
+}

@@ -60,6 +60,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),
+            shared: None,
             settings: Default::default(),
             views: vec![],
             history: vec![],

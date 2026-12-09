@@ -34,6 +34,13 @@ the key belongs in branch names and commit messages. The description's `- [ ]` l
 have a WIP limit (`wipLimits` in `list_projects`): when a reply says a column is over it, finish work in it before
 starting more.
 
+## Shared projects
+
+A team's shared board (its project is shared in AVA) is worked on by several people's agents at once. Call
+`claim_task` before starting a task: it moves the task in progress and makes it yours. If someone already holds it, the
+tool says who: pick another task, or ask in its comments (`add_comment`). Call `release_task` when you are done or stop.
+Offline, a shared board is read-only: say so and go on with the code.
+
 Add what you learned that the next person needs to the description (keep what is there). Create sub-tasks
 (`create_task` with `parent_id`) for real pieces of a large task, not for every step.
 

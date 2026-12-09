@@ -258,6 +258,11 @@ pub fn terminal_open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "AVA");
+    // The boards know the branch an agent started on: claims on a shared board are by branch.
+    let branch = agent.and_then(|_| crate::sync::branch_of(&cwd.to_string_lossy()));
+    if let Some(branch) = &branch {
+        cmd.env(crate::board::BRANCH_VARIABLE, branch);
+    }
     for (variable, value) in agent_cmd
         .as_ref()
         .map_or_else(|| ambient_env(&app, &project_id, None, None), |c| c.env.clone())
@@ -344,6 +349,10 @@ pub fn terminal_open(
                     ..event
                 },
             );
+        }
+        // An agent that ends frees its claims on the shared board, unless another of the user's agents runs there.
+        if let Some(branch) = branch {
+            crate::sync::agent_exited(&app, &project_id, &branch);
         }
     });
     Ok(id)

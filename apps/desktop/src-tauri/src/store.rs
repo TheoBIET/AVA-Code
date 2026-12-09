@@ -53,6 +53,9 @@ pub struct Settings {
     /// Which boards agents may write to through the boards MCP server.
     #[serde(default)]
     pub board_access: crate::board::BoardAccess,
+    /// Requests to join shared projects that their owners have not answered yet.
+    #[serde(default)]
+    pub pending_joins: Vec<crate::sync::PendingJoin>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +116,9 @@ pub struct Project {
     /// The last task number given; numbers are never reused.
     #[serde(default)]
     pub task_seq: u32,
+    /// Set for a shared project: its board lives on this sync server, with the team's.
+    #[serde(default)]
+    pub shared: Option<crate::sync::SharedLink>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,6 +236,7 @@ mod tests {
                     workspace: None,
                     time: Default::default(),
                     time_detail: Default::default(),
+                    shared: None,
                     settings: Default::default(),
                     views: vec![],
                     history: vec![],
@@ -250,5 +257,13 @@ mod tests {
     fn loads_files_missing_new_fields() {
         let data: Data = serde_json::from_str(r#"{"projects":[{"id":"p","name":"A","createdAt":1}]}"#).unwrap();
         assert!(data.projects[0].services.is_empty());
+    }
+
+    #[test]
+    fn old_files_load_without_shared() {
+        let data: Data =
+            serde_json::from_str(r#"{"projects":[{"id":"p","name":"A","createdAt":1}],"settings":{}}"#).unwrap();
+        assert!(data.projects[0].shared.is_none());
+        assert!(data.settings.pending_joins.is_empty());
     }
 }
