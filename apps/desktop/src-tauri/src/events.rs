@@ -35,7 +35,7 @@ pub struct AgentEvent {
     pub cwd: Option<String>,
     #[serde(default)]
     pub runtime: Option<AgentKind>,
-    /// `started`, `prompt`, `reading`, `editing`, `testing`, `running`, `searching`, `delegating`, `tool`, `waiting`,
+    /// `started`, `prompt`, `reading`, `editing`, `testing`, `deploying`, `running`, `searching`, `delegating`, `tool`, `waiting`,
     /// `idle`, `ended`, `claimed`, `assigned`, `completed`, `blocked`, `reviewRequested`, `handoff`, `delegated`,
     /// `message`, `result`.
     pub kind: String,
@@ -281,7 +281,13 @@ pub(crate) fn from_claude_hook(body: &Value) -> Option<(String, Option<String>)>
                 "Task" | "Agent" => ("delegating".into(), input("description").map(|d| short(d, 80))),
                 "Bash" => {
                     let command = input("command").unwrap_or_default();
-                    let kind = if is_test(command) { "testing" } else { "running" };
+                    let kind = if is_test(command) {
+                        "testing"
+                    } else if is_deploy(command) {
+                        "deploying"
+                    } else {
+                        "running"
+                    };
                     (kind.into(), Some(short(command, 100)))
                 }
                 // The workforce's own tools record their events themselves.
@@ -316,6 +322,28 @@ fn is_test(command: &str) -> bool {
         "deno test",
     ];
     TESTS.iter().any(|t| command.contains(t))
+}
+
+/// Whether a shell command ships something: a push, a release, a publish, a deploy. The room shows it as a launch.
+fn is_deploy(command: &str) -> bool {
+    const DEPLOYS: [&str; 15] = [
+        "git push",
+        "gh release",
+        "vercel deploy",
+        "netlify deploy",
+        "fly deploy",
+        "wrangler deploy",
+        "railway up",
+        "npm publish",
+        "pnpm publish",
+        "cargo publish",
+        "docker push",
+        "kubectl apply",
+        "terraform apply",
+        "yarn publish",
+        "helm upgrade",
+    ];
+    DEPLOYS.iter().any(|d| command.contains(d))
 }
 
 /// A hook or notification posted to `/events`: the caller's project and member come from its headers.
@@ -427,6 +455,10 @@ mod tests {
         );
         let test = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "cargo test --workspace" } });
         assert_eq!(from_claude_hook(&test).map(|e| e.0), Some("testing".into()));
+        let push = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "git push origin apple-pay" } });
+        assert_eq!(from_claude_hook(&push).map(|e| e.0), Some("deploying".into()));
+        let ls = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "ls -la" } });
+        assert_eq!(from_claude_hook(&ls).map(|e| e.0), Some("running".into()));
         let mcp = json!({ "hook_event_name": "PreToolUse", "tool_name": "mcp__ava-boards__claim_task" });
         assert_eq!(from_claude_hook(&mcp), None, "the MCP call records itself");
         let ask = json!({ "hook_event_name": "Notification", "message": "Claude needs your permission to use Bash" });

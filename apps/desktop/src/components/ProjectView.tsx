@@ -19,8 +19,9 @@ import {
   SquareTerminal,
   Trash2,
   Users,
+  Building2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { useAgentInterface } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
@@ -101,6 +102,7 @@ export type ProjectTab =
   | 'railway'
   | 'sessions'
   | 'team'
+  | 'room'
   | 'code'
   | 'memory'
   | 'skills'
@@ -123,11 +125,15 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'railway', label: 'Railway', icon: TrainFront },
   { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'team', label: 'Team', icon: Users },
+  { id: 'room', label: 'Room', icon: Building2 },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'mcp', label: 'MCP', icon: Plug },
 ];
+
+// The 3D room is heavy: its own chunk, loaded when the tab first opens.
+const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.RoomView })));
 
 const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
 /** The projects that got their default agent session since AVA started. */
@@ -618,6 +624,16 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
             {tab === 'railway' && linked && <RailwayView project={project} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
             {tab === 'team' && <TeamView project={project} actions={actions} onStart={startMember} />}
+            {tab === 'room' && (
+              <Suspense fallback={<div className="flex-1" />}>
+                <RoomView
+                  project={project}
+                  visible={active}
+                  onOpenTeam={() => onTab('team')}
+                  onOpenSession={() => onTab('sessions')}
+                />
+              </Suspense>
+            )}
             {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (
               <CodeView
                 project={project}
@@ -797,7 +813,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
               </div>
             </div>
           </div>
-          {explorer && (
+          {explorer && tab !== 'room' && (
             <FileExplorer
               key={project.workspace ?? 'project'}
               project={project}
