@@ -64,6 +64,14 @@ pub async fn fetch_project_icon(store: State<'_, Store>, project_id: String) -> 
     })
 }
 
+/// The icon of any site, for a link on the user's page; `None` when the site has none.
+#[tauri::command]
+pub async fn link_icon(url: String) -> Option<String> {
+    let url = normalize(&url).ok()?;
+    let site = url.join("/").ok()?;
+    fetch_icon(&site).await
+}
+
 /// `acme.dev` and `https://acme.dev/` both give `https://acme.dev/`.
 fn normalize(input: &str) -> Result<Url> {
     let with_scheme = if input.contains("://") {

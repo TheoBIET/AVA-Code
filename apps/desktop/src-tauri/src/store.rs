@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{ActiveAccounts, AgentAccount};
 use crate::github;
 use crate::manifest::{Manifest, Workspace};
+use crate::profile::Profile;
 use crate::repo::Repo;
 use crate::status::KeepAwake;
 use crate::tasks::Task;
@@ -37,6 +38,9 @@ pub struct Settings {
     pub claude_quota_off: bool,
     #[serde(default)]
     pub keep_awake: KeepAwake,
+    /// The user's page: its layout and the words shown in place of GitHub's.
+    #[serde(default)]
+    pub profile: Profile,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

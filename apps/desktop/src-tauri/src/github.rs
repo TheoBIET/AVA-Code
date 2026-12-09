@@ -261,6 +261,33 @@ pub(crate) async fn get_raw(client: &reqwest::Client, token: &str, path: &str) -
     }
 }
 
+/// A GraphQL query. Partial answers are kept: a field the token may not read comes back `null` with an error.
+pub(crate) async fn graphql<T: DeserializeOwned>(client: &reqwest::Client, token: &str, query: &str) -> Result<T> {
+    #[derive(Deserialize)]
+    struct Answer<T> {
+        data: Option<T>,
+        #[serde(default)]
+        errors: Vec<Problem>,
+    }
+    #[derive(Deserialize)]
+    struct Problem {
+        message: String,
+    }
+    let response = client
+        .post(format!("{API}/graphql"))
+        .bearer_auth(token)
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .json(&serde_json::json!({ "query": query }))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub: {}", chain(&e)))?;
+    let answer: Answer<T> = read(response).await?;
+    answer.data.ok_or_else(|| match answer.errors.first() {
+        Some(problem) => format!("GitHub answered: {}", problem.message),
+        None => "GitHub sent no data.".to_owned(),
+    })
+}
+
 /// Sends a GET, once more if the first try could not connect or timed out: some connections to GitHub stall.
 async fn send(client: &reqwest::Client, token: &str, path: &str) -> Result<reqwest::Response> {
     let request = || {

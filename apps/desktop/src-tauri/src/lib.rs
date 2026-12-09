@@ -21,6 +21,7 @@ mod manifest;
 mod mcp;
 mod memory;
 mod pricing;
+mod profile;
 mod projects;
 mod quota;
 mod repo;
@@ -288,6 +289,10 @@ pub fn run() {
             github::github_connect,
             github::github_disconnect,
             github::github_repos,
+            profile::profile,
+            profile::save_profile,
+            profile::github_profile,
+            website::link_icon,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Ava")
