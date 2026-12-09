@@ -23,6 +23,7 @@ mod status;
 mod store;
 mod tasks;
 mod terminal;
+mod updates;
 mod usage;
 mod user_settings;
 mod website;
@@ -126,6 +127,7 @@ pub fn run() {
             app.manage(user_settings::SettingsPath(dir.join("settings.json")));
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
+            app.manage(updates::Pending::default());
             app.manage(browser::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -215,6 +217,8 @@ pub fn run() {
             browser::browser_close,
             browser::serve_file,
             docker::docker_overview,
+            updates::update_check,
+            updates::update_install,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,
