@@ -7,7 +7,7 @@ import { keep, peek } from '@/lib/cache';
 type Agent = 'claude' | 'codex';
 const AGENTS: Agent[] = ['claude', 'codex'];
 /** What an agent can do with the boards: the server's tools. */
-const TOOLS = ['list_projects', 'list_tasks', 'create_task', 'update_task'];
+const TOOLS = ['list_projects', 'list_tasks', 'create_task', 'update_task', 'archive_task', 'delete_task'];
 
 type State = 'checking' | 'added' | 'missing' | 'busy' | { error: string };
 

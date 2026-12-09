@@ -27,6 +27,7 @@ import { keep, peek } from '@/lib/cache';
 import { formatCount, shortPath } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { AvaSkillsCard } from './AvaSkillsCard';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
 import { Button, IconButton, Input } from './ui';
@@ -88,6 +89,7 @@ export function SkillsView({ project, actions }: Props) {
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-10 py-8">
+          <AvaSkillsCard />
           <header className="flex items-start gap-3">
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">

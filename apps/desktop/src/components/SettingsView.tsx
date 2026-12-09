@@ -54,6 +54,7 @@ import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { AvaSkillsCard } from './AvaSkillsCard';
 import { BoardsMcpCard } from './BoardsMcpCard';
 import { CommitSettings, CommitWriting, Field } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
@@ -98,7 +99,12 @@ const NAV: { group: string; items: NavItem[] }[] = [
         icon: SquareTerminal,
         keywords: 'worktree permissions approvals resume crash',
       },
-      { id: 'integrations', label: 'Integrations', icon: Plug, keywords: 'mcp boards tasks server' },
+      {
+        id: 'integrations',
+        label: 'Integrations',
+        icon: Plug,
+        keywords: 'mcp boards tasks server skills draft memory',
+      },
       { id: 'usage', label: 'Usage and costs', icon: ChartColumn, keywords: 'tokens spend cost limits hermes' },
     ],
   },
@@ -797,9 +803,14 @@ function CliAction({ github }: { github: GitHub }) {
 /** The task boards as an MCP server: agents read the board and move their tasks as they work. */
 function BoardsMcp() {
   return (
-    <Group title="Task boards for agents">
-      <BoardsMcpCard />
-    </Group>
+    <>
+      <Group title="Task boards for agents">
+        <BoardsMcpCard />
+      </Group>
+      <Group title="Skills for agents">
+        <AvaSkillsCard />
+      </Group>
+    </>
   );
 }
 

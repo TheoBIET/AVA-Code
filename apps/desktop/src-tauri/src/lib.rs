@@ -1,6 +1,7 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
 mod agents;
+mod ava_skills;
 mod board;
 mod browser;
 mod code;
@@ -131,6 +132,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
             let store = store::Store::open(dir.join("ava.json"))?;
             let keep_awake = store.read(|d| d.settings.keep_awake);
@@ -260,6 +262,9 @@ pub fn run() {
             complete::code_complete,
             board::board_mcp_install,
             board::board_mcp_status,
+            ava_skills::ava_skills,
+            ava_skills::install_ava_skills,
+            ava_skills::remove_ava_skills,
             ide::ide_workspace,
             ide::ide_diff,
             hermes::hermes_installs,

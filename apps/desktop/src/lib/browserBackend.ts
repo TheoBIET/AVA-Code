@@ -638,6 +638,35 @@ export const browserBackend: Backend = {
   },
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
   boardMcpStatus: async (agent) => agent === 'claude',
+  avaSkills: async () => {
+    await delay();
+    return [
+      {
+        name: 'draft',
+        description: "Turn a raw idea into a clean draft task on the project's AVA board.",
+        claude: 'current',
+        codex: 'missing',
+      },
+      {
+        name: 'ava-board',
+        description: "Keep the project's task board in step with your work.",
+        claude: 'current',
+        codex: 'missing',
+      },
+      {
+        name: 'ava-memory',
+        description: "Keep the project's memory in its Obsidian vault up to date.",
+        claude: 'outdated',
+        codex: 'missing',
+      },
+    ];
+  },
+  installAvaSkills: async () => {
+    await delay();
+  },
+  removeAvaSkills: async () => {
+    await delay();
+  },
   boardMcpInstall: async () => {
     await delay();
   },

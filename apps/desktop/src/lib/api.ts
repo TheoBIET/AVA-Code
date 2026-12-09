@@ -179,6 +179,11 @@ export type TaskFilter = {
   archived?: boolean;
 };
 
+/** How an agent has one of AVA's skills: `linked` is a link to a folder of its own, left alone. */
+export type AvaSkillState = 'missing' | 'current' | 'outdated' | 'linked';
+
+export type AvaSkill = { name: string; description: string; claude: AvaSkillState; codex: AvaSkillState };
+
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
 /** Mirrors `tasks::MAX_DEPTH` in the backend. */
@@ -721,6 +726,11 @@ export type Backend = {
   boardMcpInstall: (agent: AgentKind) => Promise<void>;
   /** Whether the agent already has the boards among its MCP servers. */
   boardMcpStatus: (agent: AgentKind) => Promise<boolean>;
+  /** AVA's own skills (`/draft`, the board, the memory), and whether Claude Code and Codex have them. */
+  avaSkills: () => Promise<AvaSkill[]>;
+  /** Installs AVA's skills for the agent, or brings them up to date. */
+  installAvaSkills: (agent: AgentKind) => Promise<void>;
+  removeAvaSkills: (agent: AgentKind) => Promise<void>;
   /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
   inlineEdit: (
     projectId: string,
@@ -891,6 +901,9 @@ const tauriBackend: Backend = {
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
+  avaSkills: () => invoke('ava_skills'),
+  installAvaSkills: (agent) => invoke('install_ava_skills', { agent }),
+  removeAvaSkills: (agent) => invoke('remove_ava_skills', { agent }),
   inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
     invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
   hermesInstalls: () => invoke('hermes_installs'),
