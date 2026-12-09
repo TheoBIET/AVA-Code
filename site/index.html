@@ -305,6 +305,9 @@
         gap: 48px;
         align-items: center;
       }
+      .split:has(> figure:first-child) {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      }
 
       /* Install */
       .steps {
@@ -379,7 +382,8 @@
         .features {
           grid-template-columns: repeat(2, 1fr);
         }
-        .split {
+        .split,
+        .split:has(> figure:first-child) {
           grid-template-columns: 1fr;
           gap: 32px;
         }
@@ -595,15 +599,33 @@
 
       <section class="wrap split" aria-labelledby="tasks-title">
         <div>
-          <h2 id="tasks-title">The board and the code, side by side.</h2>
+          <h2 id="tasks-title">A board your agents read too.</h2>
           <p class="section-lede">
             Start a session from a task, watch which agents are working or waiting for you, and move the task when the
-            pull request lands. The board is the same one your agents read.
+            pull request lands. Who worked on the pull request shows on the card.
           </p>
         </div>
         <figure class="shot">
-          <img src="tasks.png" width="2160" height="1350" alt="A project's task board in AVA Code." />
+          <img src="tasks.png" width="2880" height="1800" alt="A project's task board in AVA Code." />
         </figure>
+      </section>
+
+      <section class="wrap split" aria-labelledby="code-title">
+        <figure class="shot">
+          <img
+            src="code.png"
+            width="2880"
+            height="1800"
+            alt="AVA Code's Code tab: the sessions, an open file and the project's files."
+          />
+        </figure>
+        <div>
+          <h2 id="code-title">The code, in the session's worktree.</h2>
+          <p class="section-lede">
+            Every session is a git worktree with its own branch. Open its files, terminals and browser in tabs; Claude
+            Code sees what you have open, and its edits come back as diffs to accept.
+          </p>
+        </div>
       </section>
 
       <section id="install" class="wrap" aria-labelledby="install-title">
