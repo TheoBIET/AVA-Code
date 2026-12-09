@@ -35,13 +35,13 @@ export function Field({
   return (
     <label className="flex flex-col gap-1">
       <span className="font-medium">{label}</span>
-      <span className="text-xs text-muted">{detail}</span>
+      <span className="text-[13px] leading-snug text-muted">{detail}</span>
       <input
         key={String(value)}
         defaultValue={typeof value === 'string' ? value : ''}
         placeholder={placeholder}
         onBlur={(e) => set(settingKey, e.target.value.trim() || null)}
-        className="mt-1 h-8 rounded-md border border-border bg-transparent px-2.5 font-mono text-xs outline-none focus:border-accent"
+        className="mt-1 h-9 rounded-md border border-border bg-window px-3 font-mono text-[13px] outline-none placeholder:text-faint focus:border-accent"
       />
     </label>
   );
