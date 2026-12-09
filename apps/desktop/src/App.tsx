@@ -24,7 +24,7 @@ import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
 
-const TABS: ProjectTab[] = ['overview', 'tasks', 'sessions', 'code', 'skills', 'mcp'];
+const TABS: ProjectTab[] = ['overview', 'tasks', 'code', 'skills', 'mcp'];
 
 function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {
@@ -251,6 +251,8 @@ export function App() {
                 <div key={p.id} className={on ? 'contents' : 'hidden'}>
                   <ProjectView
                     active={on}
+                    projects={projects ?? []}
+                    onOpenProject={(id) => openProject(id)}
                     onDelete={() => void deleteProject(p)}
                     project={p}
                     actions={actions}

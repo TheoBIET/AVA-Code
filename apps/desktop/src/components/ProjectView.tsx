@@ -3,7 +3,6 @@ import {
   BookOpen,
   Code2,
   FileCode2,
-  GitBranch,
   LayoutGrid,
   SquareTerminal,
   PanelLeft,
@@ -67,7 +66,6 @@ import {
 import { RepoPicker } from './RepoPicker';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
-import { SessionsView } from './SessionsView';
 import { SkillsView } from './SkillsView';
 import { type TabOption, Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
@@ -75,12 +73,12 @@ import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
 import { WebsiteField } from './WebsiteField';
-import { WorkspaceRail } from './WorkspaceRail';
+import { WorkspaceRail, requestWorkspace, takeWorkspaceRequest } from './WorkspaceRail';
 
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab = 'overview' | 'tasks' | 'sessions' | 'code' | 'memory' | 'skills' | 'mcp';
+export type ProjectTab = 'overview' | 'tasks' | 'code' | 'memory' | 'skills' | 'mcp';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;
@@ -90,19 +88,32 @@ type ViewProps = Props & {
   onDelete: () => void;
   /** On screen: a project opened before stays mounted, hidden, so its terminals keep running. */
   active: boolean;
+  /** Every project: their sessions show in the rail. */
+  projects: Project[];
+  onOpenProject: (id: string) => void;
 };
 
 const TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
-  { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'mcp', label: 'MCP', icon: Plug },
 ];
 
-export function ProjectView({ project, actions, github, onOpenSettings, tab, onTab, onDelete, active }: ViewProps) {
+export function ProjectView({
+  project,
+  actions,
+  github,
+  onOpenSettings,
+  tab,
+  onTab,
+  onDelete,
+  active,
+  projects,
+  onOpenProject,
+}: ViewProps) {
   const [adding, setAdding] = useState(false);
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
@@ -147,6 +158,14 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     const here = path ?? project.path;
     if (here) startAgent(here);
   }
+
+  // A session of this project chosen from another one's rail: open it once on screen.
+  useEffect(() => {
+    if (!active) return;
+    const asked = takeWorkspaceRequest(project.id);
+    if (asked) void chooseWorkspace(asked.path);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, project.id]);
 
   // The chime for sessions with news (settings: sessions.sound).
   const sound = useSettingValue(SOUND_KEY) !== false;
@@ -344,14 +363,17 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
             <WorkspaceRail
               agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
               project={project}
+              projects={projects}
+              active={active}
               onChoose={(path) => void chooseWorkspace(path)}
-              onNewSession={() => onTab('sessions')}
-              onImport={() => onTab('sessions')}
+              onOpenSession={(projectId, path) => {
+                requestWorkspace(projectId, path);
+                onOpenProject(projectId);
+              }}
             />
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
-            {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
             {(tab === 'code' || editorState.tabs.length > 0) && (
               <CodeView project={project} editor={editorState} visible={active && tab === 'code'} />
             )}

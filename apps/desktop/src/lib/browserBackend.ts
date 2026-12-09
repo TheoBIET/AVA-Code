@@ -115,7 +115,7 @@ let projects: Project[] = [
     tasks: [],
     website: null,
     icon: null,
-    path: null,
+    path: '/Users/sample/work/mobile-app',
     banner: null,
     workspace: null,
   },
