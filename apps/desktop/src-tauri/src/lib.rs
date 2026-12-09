@@ -352,6 +352,7 @@ pub fn run() {
             mcp::remove_mcp,
             skills::project_skills,
             skills::search_skills,
+            skills::skill_leaderboard,
             skills::skill_audit,
             skills::add_skill,
             skills::remove_skill,

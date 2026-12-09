@@ -463,7 +463,20 @@ export type ProjectSkills = {
   error: string | null;
 };
 
-export type SkillHit = { id: string; source: string; skillId: string; name: string; installs: number };
+export type SkillHit = {
+  id: string;
+  source: string;
+  skillId: string;
+  name: string;
+  installs: number;
+  /** Published by the tool's own makers, as skills.sh marks it. */
+  isOfficial?: boolean;
+  /** On the hot list: installs since yesterday. */
+  change?: number | null;
+};
+
+/** skills.sh's leaderboards: all time, the last 24 hours, and what is rising now. */
+export type SkillBoard = 'all' | 'trending' | 'hot';
 
 export type Audit = {
   provider: string;
@@ -867,6 +880,7 @@ export type Backend = {
   clearProjectPath: (projectId: string) => Promise<Project>;
   projectSkills: (projectId: string) => Promise<ProjectSkills>;
   searchSkills: (query: string) => Promise<SkillHit[]>;
+  skillLeaderboard: (board: SkillBoard) => Promise<SkillHit[]>;
   skillAudit: (source: string, skill: string) => Promise<SkillAudit>;
   /** Opens Terminal in the project's folder on `npx skills add`. */
   addSkill: (projectId: string, source: string, skill: string) => Promise<void>;
@@ -1088,6 +1102,7 @@ const tauriBackend: Backend = {
   clearProjectPath: (projectId) => invoke('clear_project_path', { projectId }),
   projectSkills: (projectId) => invoke('project_skills', { projectId }),
   searchSkills: (query) => invoke('search_skills', { query }),
+  skillLeaderboard: (board) => invoke('skill_leaderboard', { board }),
   skillAudit: (source, skill) => invoke('skill_audit', { source, skill }),
   addSkill: (projectId, source, skill) => invoke('add_skill', { projectId, source, skill }),
   removeSkill: (projectId, skill) => invoke('remove_skill', { projectId, skill }),

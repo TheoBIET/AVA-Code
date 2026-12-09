@@ -976,6 +976,15 @@ export const browserBackend: Backend = {
       ],
     };
   },
+  skillLeaderboard: async (board) => {
+    await delay();
+    const hits = [...sampleHits].sort((a, b) => b.installs - a.installs);
+    if (board === 'hot') return hits.reverse().map((h, i) => ({ ...h, change: 40 - i * 5 }));
+    return hits.map((h) => ({
+      ...h,
+      isOfficial: h.source.startsWith('vercel-labs') || h.source.startsWith('anthropics'),
+    }));
+  },
   searchSkills: async (query) => {
     await delay();
     const q = query.trim().toLowerCase();

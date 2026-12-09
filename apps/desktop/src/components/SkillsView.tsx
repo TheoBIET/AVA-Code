@@ -1,5 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
+  BadgeCheck,
   ChevronRight,
   ExternalLink,
   Plus,
@@ -19,6 +20,7 @@ import {
   type Project,
   type ProjectSkills,
   type SkillAudit,
+  type SkillBoard,
   type SkillHit,
   api as backend,
   errorMessage,
@@ -30,6 +32,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { AvaSkillsCard } from './AvaSkillsCard';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
+import { Tabs } from './Tabs';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
@@ -329,9 +332,8 @@ function BrowsePanel({
           <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
             {error && <p className="px-2 text-danger">{error}</p>}
             {hits === null && (
-              <div className="flex flex-col gap-3 px-2 pt-1">
-                <p className="text-muted">Try</p>
-                <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-col gap-3 pt-1">
+                <div className="flex flex-wrap gap-1.5 px-2">
                   {SUGGESTIONS.map((s) => (
                     <button
                       key={s}
@@ -343,38 +345,14 @@ function BrowsePanel({
                     </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void openUrl('https://skills.sh')}
-                  className="flex items-center gap-1 self-start text-xs text-muted hover:text-foreground"
-                >
-                  The leaderboard on skills.sh <ExternalLink className="size-3.5" />
-                </button>
+                <Leaderboard installed={installed} onPick={setPicked} />
               </div>
             )}
             {hits?.length === 0 && <p className="px-2 text-muted">No skill matches “{query.trim()}”.</p>}
             {hits && hits.length > 0 && (
               <ul className="flex flex-col">
                 {hits.map((hit) => (
-                  <li key={hit.id}>
-                    <button
-                      type="button"
-                      onClick={() => setPicked(hit)}
-                      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-100 hover:bg-hover"
-                    >
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">{hit.name}</span>
-                        <span className="truncate font-mono text-xs text-muted">{hit.source}</span>
-                      </span>
-                      {installed.has(`${hit.source}/${hit.skillId}`) ? (
-                        <span className="text-xs text-muted">Installed</span>
-                      ) : (
-                        <span className="text-xs text-muted tabular-nums" title={`${hit.installs} installs`}>
-                          {formatCount(hit.installs)}
-                        </span>
-                      )}
-                    </button>
-                  </li>
+                  <HitRow key={hit.id} hit={hit} installed={installed} onPick={setPicked} />
                 ))}
               </ul>
             )}
@@ -382,6 +360,123 @@ function BrowsePanel({
         </div>
       )}
     </aside>
+  );
+}
+
+const BOARDS: { id: SkillBoard; label: string }[] = [
+  { id: 'all', label: 'All time' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'hot', label: 'Hot' },
+];
+const PAGE = 50;
+
+/** skills.sh's leaderboards, to browse without a word to search: all time, trending (24 hours), hot. */
+function Leaderboard({ installed, onPick }: { installed: ReadonlySet<string>; onPick: (hit: SkillHit) => void }) {
+  const [board, setBoard] = useState<SkillBoard>('all');
+  const key = `skills.sh:${board}`;
+  const [lists, setLists] = useState<Partial<Record<SkillBoard, SkillHit[]>>>(() => ({
+    [board]: peek<SkillHit[]>(key) ?? undefined,
+  }));
+  const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(PAGE);
+  const list = lists[board];
+
+  useEffect(() => {
+    let live = true;
+    setError(null);
+    backend
+      .skillLeaderboard(board)
+      .then((found) => live && setLists((l) => ({ ...l, [board]: keep(`skills.sh:${board}`, found) })))
+      .catch((e: unknown) => live && setError(errorMessage(e)));
+    return () => {
+      live = false;
+    };
+  }, [board]);
+
+  return (
+    <section aria-label="skills.sh leaderboard" className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 px-2">
+        <Tabs
+          label="Leaderboard"
+          value={board}
+          options={BOARDS}
+          onChange={(b) => {
+            setBoard(b);
+            setShown(PAGE);
+          }}
+        />
+        <button
+          type="button"
+          aria-label="Open the leaderboard on skills.sh"
+          title="Open on skills.sh"
+          onClick={() => void openUrl(`https://skills.sh/${board === 'all' ? '' : board}`)}
+          className="ml-auto grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground"
+        >
+          <ExternalLink className="size-3.5" />
+        </button>
+      </div>
+      {error && !list && <p className="px-2 text-danger">{error}</p>}
+      {!list && !error && <SkeletonList rows={8} label="Reading the skills.sh leaderboard" dense />}
+      {list && (
+        <ol className="flex flex-col">
+          {list.slice(0, shown).map((hit, i) => (
+            <HitRow key={hit.id} hit={hit} rank={i + 1} installed={installed} onPick={onPick} hot={board === 'hot'} />
+          ))}
+        </ol>
+      )}
+      {list && list.length > shown && (
+        <Button variant="ghost" className="mx-2 self-start" onClick={() => setShown((n) => n + PAGE)}>
+          Show {Math.min(PAGE, list.length - shown)} more
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** A skill in a list: its name and repository, then installed, its installs, or (hot) what it gained since yesterday. */
+function HitRow({
+  hit,
+  rank,
+  hot = false,
+  installed,
+  onPick,
+}: {
+  hit: SkillHit;
+  rank?: number;
+  hot?: boolean;
+  installed: ReadonlySet<string>;
+  onPick: (hit: SkillHit) => void;
+}) {
+  let count = (
+    <span className="text-xs text-muted tabular-nums" title={`${hit.installs} installs`}>
+      {formatCount(hit.installs)}
+    </span>
+  );
+  if (installed.has(`${hit.source}/${hit.skillId}`)) count = <span className="text-xs text-muted">Installed</span>;
+  else if (hot && hit.change != null)
+    count = (
+      <span className="text-xs text-success tabular-nums" title={`${hit.change} installs since yesterday`}>
+        +{formatCount(hit.change)}
+      </span>
+    );
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onPick(hit)}
+        className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-100 hover:bg-hover"
+      >
+        {rank !== undefined && <span className="w-6 shrink-0 text-right text-xs text-faint tabular-nums">{rank}</span>}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate">{hit.name}</span>
+            {hit.isOfficial && <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Official" />}
+          </span>
+          <span className="truncate font-mono text-xs text-muted">{hit.source}</span>
+        </span>
+        {count}
+      </button>
+    </li>
   );
 }
 
