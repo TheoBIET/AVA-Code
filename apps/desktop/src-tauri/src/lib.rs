@@ -8,6 +8,7 @@ mod ava_skills;
 mod board;
 mod bots;
 mod browser;
+mod chat;
 mod code;
 mod commit;
 mod complete;
@@ -192,6 +193,7 @@ pub fn run() {
             app.manage(settings);
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
+            app.manage(chat::Chats::default());
             app.manage(events::Events::open(dir.join("events")));
             app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
@@ -314,6 +316,12 @@ pub fn run() {
             terminal::terminal_stage_drop,
             terminal::terminal_resize,
             terminal::terminal_close,
+            chat::chat_open,
+            chat::chat_send,
+            chat::chat_answer,
+            chat::chat_interrupt,
+            chat::chat_close,
+            chat::chat_history,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_go,
