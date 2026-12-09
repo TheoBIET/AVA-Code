@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.14 (2026-12-09)
+
+### New
+
+- A Run view in the explorer (and "Run a script or task" in the palette): the project's package.json scripts (in every
+  package, with pnpm, yarn, bun or npm), Cargo commands, Makefile and justfile targets, Deno tasks and
+  `.vscode/tasks.json`. A click runs one in a terminal tab, in its folder; "Run again" repeats the last one.
+
 ## 0.3.0-exp.13 (2026-12-09)
 
 ### New
