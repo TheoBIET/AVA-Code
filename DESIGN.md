@@ -52,6 +52,15 @@ dividers, 44 px rows, actions revealed on hover or focus.
 - Provider colours, in charts and next to logos: Claude `#d97757`, OpenAI/Codex `#10a37f`. They are close for
   protanopia, so a logo or a legend always goes with them.
 
+## Profile
+
+- The user's page is a bento grid: 68px row units (a block is two per row, a section title one), 12px gaps, up to four
+  columns, fewer when narrow. Cards follow the rest of AVA (outline by default; filled or plain on request).
+- The accent the user picks re-tints `--ava-accent` and `--color-accent` on the page only: the rest of AVA keeps
+  indigo. Brand logos keep their colour on a 14% tint of it; near-black logos take the text colour.
+- "Customize" never changes the page's shape: a side panel opens on the right, blocks get a ring and a floating
+  toolbar above their top edge.
+
 ## Menus and dialogs
 
 - Right-click opens AVA's own context menu (`components/Overlay.tsx`), never the system's, except in text fields.

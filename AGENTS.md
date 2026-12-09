@@ -30,6 +30,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   from a local Ollama model, `ide.rs`: AVA as Claude Code's IDE (lock file in `~/.claude/ide`, WebSocket MCP:
   open file, selection, and `openDiff`: Claude's edits shown as a diff tab to accept or reject), `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`),
   `memory.rs`: the project's memory in an Obsidian vault (notes, GitHub sync, what Claude Code is told),
+  `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, and the GitHub account read in one
+  GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes).

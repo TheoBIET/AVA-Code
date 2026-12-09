@@ -4,6 +4,17 @@
 
 ### Latest (December 2026)
 
+- Profile: the avatar at the bottom of the rail opens the user's page (`ProfileView`, ⇧⌘U); Settings moved to the gear
+  above it. A header from GitHub (avatar, name, status, "Open to work", bio, company, location, website, followers),
+  each field overridable, then a grid of blocks in the spirit of Bento and Linktree: GitHub numbers, contributions
+  heatmap, pinned repositories, "Working on" (commits per repository), languages, organizations, a repository card,
+  link tiles with the site's icon (`link_icon`), Linktree-like link lists, social accounts (brand logos from
+  simple-icons), notes in Markdown, section titles, images, location and local time, a QR code (`uqr`), the AVA
+  projects and the time spent in AVA. "Customize" opens a side panel: drag blocks to move them, five sizes (or width
+  and height steppers), hide, remove, add from a gallery; layout (side or centred), columns, card style, accent and
+  cover. Stored in `Settings::profile` (`blocks: null` = the default layout); GitHub's part is read through `gh` and
+  cached for instant paint. Not yet: a public page or link to share it, click analytics, embeds (the CSP blocks
+  frames).
 - Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
   kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
   from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
