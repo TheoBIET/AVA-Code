@@ -20,6 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.28 (2026-12-09)
+
+### New
+
+- Claude Code sees the editor's problems: its `getDiagnostics` tool now returns what the linters and language servers
+  found in the open files (it returned nothing), and Claude is told when they change.
+- ⌥⌘K sends the selected lines to Claude Code as an @-mention (or the whole file with no selection), as in VS Code.
+  Also in the palette: "Send selection to Claude Code".
+
 ## 0.3.0-exp.27 (2026-12-09)
 
 ### New
