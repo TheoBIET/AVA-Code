@@ -2,6 +2,27 @@
 
 ## State
 
+### Latest (December 2026)
+
+- Tasks: eight columns (backlog → done), a priority, a pull request and an issue link, and the sessions working on
+  them. Agents drive the boards through the MCP server in `board.rs` (Settings → Agents adds it to Claude Code or
+  Codex); the board follows live through the `project-changed` event.
+- Code tab: Ctrl+K rewrites the selection with an agent (Haiku by default, settings `commits.agent`/`commits.model`);
+  autocomplete from a local Ollama model (`editor.autocomplete`, off by default). Claude Code in AVA's terminals
+  connects to AVA as its IDE (`ide.rs`, env `CLAUDE_CODE_SSE_PORT`): it sees the open file and the selected lines.
+  No `openDiff` yet: Claude asks in its terminal.
+- Commits: CommitBox above the changes, messages written by an agent from the gitmoji skill (`TheoBIET/skills/gitmoji`,
+  bundled copy in `resources/`); Settings → Commits documents every gitmoji.
+- Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
+  and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
+- Home → Hermes: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
+  conversations, memory, skills to approve, model switch to a local server, its dashboard in the built-in browser.
+- Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
+  (`sessions.resume.*`).
+- Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.
+
+### Earlier
+
 Projects and services persisted in `ava.json` (app data dir). A service links a GitHub or GitLab repository by URL.
 Settings link a GitHub account through the GitHub CLI only: Ava detects `gh` (PATH, then Homebrew and system
 folders), checks it is signed in, and stores only the account (login, name, avatar) in `ava.json`. No token is

@@ -23,7 +23,14 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
-  `user_settings.rs`: `settings.json`, the user's settings as a file, and the Mac's fonts).
+  `user_settings.rs`: `settings.json`, the user's settings as a file, and the Mac's fonts, `terminal.rs`: terminals
+  (a PTY per tab), `browser.rs`: the built-in browser (native webviews), `docker.rs`: Docker containers and stats,
+  `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
+  plus `ask`, the one-shot headless agent call, `inline_edit.rs`: Ctrl+K in the Code tab, `complete.rs`: autocomplete
+  from a local Ollama model, `ide.rs`: AVA as Claude Code's IDE (lock file in `~/.claude/ide`, WebSocket MCP:
+  open file, selection), `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`),
+  `memory.rs`: the project's memory in an Obsidian vault (notes, GitHub sync, what Claude Code is told),
+  `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers)).
 - Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings); appearance (themes, fonts,
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
