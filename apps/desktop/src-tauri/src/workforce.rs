@@ -13,12 +13,17 @@ use crate::board::{self, Caller};
 use crate::bots::{self, HERMES, MessageKind};
 use crate::events::{self, NewEvent};
 use crate::store::{Data, Project, Store};
-use crate::tasks::{self, NewTask, Status, TaskFields};
+use crate::tasks::{self, Status, TaskFields};
 
 type Result<T> = std::result::Result<T, String>;
 
 /// The project setting that lets agents move their tasks to done themselves, not to review.
 const AGENTS_FINISH: &str = "workforce.agentsFinish";
+
+/// Whether the project lets its agents move their tasks to done.
+pub(crate) fn agents_finish(p: &Project) -> bool {
+    p.settings.get(AGENTS_FINISH).and_then(Value::as_bool).unwrap_or(false)
+}
 
 pub fn tools() -> Vec<Value> {
     let project = json!({ "type": "string", "description": "The project's id or name; yours when left out." });
@@ -43,8 +48,11 @@ pub fn tools() -> Vec<Value> {
         "model": { "type": "string" },
         "emoji": { "type": "string" },
     });
-    let mut update_bot = bot_fields.clone();
-    update_bot["bot"] = json!({ "type": "string", "description": "The bot's id or name." });
+    let mut save_fields = bot_fields;
+    save_fields["bot"] = json!({
+        "type": "string",
+        "description": "The bot to change, by id or name; left out, a new bot is created (name required then).",
+    });
     vec![
         tool(
             "whoami",
@@ -54,92 +62,45 @@ pub fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
-            "list_bots",
-            "The bots: global ones (usable in every project) and a project's private ones, with the projects whose \
-             team each is in.",
-            json!({ "project": project }),
-            &[],
-        ),
-        tool(
-            "get_bot",
-            "One bot in full: identity, instructions, skills, runtimes, projects.",
-            json!({ "bot": { "type": "string", "description": "Its id or name." }, "project": project }),
-            &["bot"],
-        ),
-        tool(
-            "create_bot",
-            "Creates a bot, global or private to a project. For Hermes and agents outside a team.",
-            bot_fields,
-            &["name"],
-        ),
-        tool(
-            "update_bot",
-            "Changes a bot: every member of it changes with it. Fields left out stay as they are.",
-            update_bot,
-            &["bot"],
-        ),
-        tool(
             "list_team",
             "A project's team: each member with its bot, runtime, state now (working, waiting, blocked, idle, \
-             offline), open tasks and sessions.",
+             offline, from what its agents report), what it last did, its open tasks and sessions. Without a \
+             project, and outside one, every project's team.",
             json!({ "project": project }),
             &[],
-        ),
-        tool(
-            "add_to_team",
-            "Adds a bot (global, or private to the project) to a project's team as a new member.",
-            json!({ "project": project, "bot": { "type": "string", "description": "The bot's id or name." }, "runtime": runtime }),
-            &["bot"],
-        ),
-        tool(
-            "remove_from_team",
-            "Takes a member out of a project's team; its tasks go back to nobody, its memory stays.",
-            json!({ "project": project, "member": member("The member") }),
-            &["member"],
-        ),
-        tool(
-            "update_member",
-            "Changes a member: its runtime, its instructions for this project, its autonomy, or disables it (AVA then \
-             refuses its writes).",
-            json!({
-                "project": project, "member": member("The member"), "runtime": runtime,
-                "instructions": { "type": "string", "description": "Markdown, on top of its bot's." },
-                "autonomy": { "type": "string", "enum": ["ask", "edits", "full"] },
-                "enabled": { "type": "boolean" }, "model": { "type": "string" },
-            }),
-            &["member"],
         ),
         tool(
             "claim_task",
-            "Takes a task for yourself before working on it: you become its assignee and it moves to in progress. \
-             Refused when another member has it, or while the tasks it waits on are not done.",
+            "Takes a task for yourself before working on it, so no one else does the same work: you become its \
+             assignee and it moves to in progress. Refused when another member has it, or while the tasks it waits \
+             on are not done. To give a task to someone else, set its `assignee` with update_task or create_task: \
+             they are told.",
             json!({ "project": project, "task_id": task }),
             &["task_id"],
         ),
         tool(
-            "assign_task",
-            "Gives a task to a member, who is told in its messages.",
-            json!({ "project": project, "task_id": task, "member": member("Who gets it"), "note": { "type": "string" } }),
-            &["task_id", "member"],
-        ),
-        tool(
-            "complete_task",
-            "Says a task you worked on is done: your summary goes in its comments and Hermes's messages, and the \
-             task moves to review (the user checks it), or to done where the project lets agents finish.",
-            json!({ "project": project, "task_id": task, "summary": { "type": "string", "description": "Markdown: what changed, what was tested, what is left." } }),
-            &["task_id", "summary"],
-        ),
-        tool(
             "send_message",
             "Writes to a member, every member of a bot (`bot:<name>`), the whole team (`team`), Hermes (`hermes`) or \
-             the user (`you`).",
+             the user (`you`); it stays in the project's messages, where the user reads it too. `kind` says what the \
+             message does besides: `review` asks `to` (another member) to review `task_id` and moves the task to in \
+             review; `handoff` gives your task `task_id` to `to`, with where it stands; `blocker` says you are stuck \
+             or need a decision (`to` defaults to Hermes, the user sees it, the task gets the tag blocked) — also \
+             for problems with the environment, such as a missing file, a credential that fails or a tool that \
+             fails silently; `result` says your task `task_id` is finished: the body, what changed, what was tested \
+             and what is left, goes in its comments and the task moves to review (to done where the project lets \
+             agents finish), `to` defaulting to Hermes.",
             json!({
                 "project": project,
                 "to": { "type": "string", "description": "A member id or bot name, bot:<name>, team, hermes or you." },
                 "body": { "type": "string", "description": "Markdown." },
+                "kind": {
+                    "type": "string",
+                    "enum": ["message", "review", "handoff", "blocker", "result"],
+                    "description": "message by default.",
+                },
                 "task_id": task,
             }),
-            &["to", "body"],
+            &["body"],
         ),
         tool(
             "get_messages",
@@ -153,47 +114,44 @@ pub fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
-            "request_review",
-            "Asks a member to review a task: the task moves to in review and the reviewer gets a message.",
-            json!({ "project": project, "task_id": task, "reviewer": member("Who reviews"), "note": { "type": "string" } }),
-            &["task_id", "reviewer"],
-        ),
-        tool(
-            "report_blocker",
-            "Says you are stuck or need a decision: Hermes and the user see it, the task is tagged blocked. Then wait \
-             for an answer in your messages.",
-            json!({ "project": project, "reason": { "type": "string", "description": "Markdown: what blocks you, what you need." }, "task_id": task }),
-            &["reason"],
-        ),
-        tool(
-            "delegate_task",
-            "Creates a task (a sub-task of parent_id when given) and gives it to a member, who is told.",
-            json!({
-                "project": project,
-                "to": member("Who does it"),
-                "title": { "type": "string" },
-                "description": { "type": "string", "description": "Markdown." },
-                "parent_id": { "type": "string" },
-                "priority": { "type": "string", "enum": ["urgent", "high", "medium", "low", "none"] },
-                "blocked_by": { "type": "array", "items": { "type": "string" }, "description": "Tasks to finish first." },
-            }),
-            &["to", "title"],
-        ),
-        tool(
-            "request_handoff",
-            "Hands a task you hold over to another member, with what they need to go on.",
-            json!({ "project": project, "task_id": task, "to": member("Who takes it"), "note": { "type": "string", "description": "Markdown: where it stands." } }),
-            &["task_id", "to", "note"],
-        ),
-        tool(
-            "list_active_agents",
-            "The members at work now, in a project or all of them: their state, what they last did, how many agents \
-             run for them, their task.",
+            "list_bots",
+            "The bots in full (identity, instructions, skills, runtimes): global ones, usable in every project, and \
+             a project's private ones, with the projects whose team each is in.",
             json!({ "project": project }),
             &[],
         ),
+        tool(
+            "save_bot",
+            "Creates a bot, global or private to a project, or changes one (fields left out stay as they are): every \
+             member of a bot changes with it.",
+            save_fields,
+            &[],
+        ),
+        tool(
+            "add_to_team",
+            "Adds a bot (global, or private to the project) to a project's team as a new member.",
+            json!({ "project": project, "bot": { "type": "string", "description": "The bot's id or name." }, "runtime": runtime }),
+            &["bot"],
+        ),
+        tool(
+            "update_member",
+            "Changes a member of a project's team: its runtime, its instructions for this project, its autonomy; \
+             disables it (AVA then refuses its writes), or takes it out of the team (`remove`: its tasks go back to \
+             nobody, its memory stays).",
+            json!({
+                "project": project, "member": member("The member"), "runtime": runtime,
+                "instructions": { "type": "string", "description": "Markdown, on top of its bot's." },
+                "autonomy": { "type": "string", "enum": ["ask", "edits", "full"] },
+                "enabled": { "type": "boolean" }, "model": { "type": "string" },
+                "remove": { "type": "boolean", "description": "Takes the member out of the team." },
+            }),
+            &["member"],
+        ),
     ]
 }
+
+/// The tools a team member sees: its work. Setting up teams and bots is for Hermes and the user's own agents.
+pub const MEMBER_TOOLS: &[&str] = &["whoami", "list_team", "claim_task", "send_message", "get_messages"];
 
 /// Runs one of the workforce's tools; `None` when `name` is not one.
 pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Option<Result<String>> {
@@ -207,27 +165,32 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
                 .map(|p| p.team.bots.as_slice())
                 .unwrap_or_default()
                 .iter()
-                .map(|b| bot_json(d, b, "private", false))
-                .chain(d.workforce.bots.iter().map(|b| bot_json(d, b, "global", false)))
+                .map(|b| bot_json(d, b, "private", true))
+                .chain(d.workforce.bots.iter().map(|b| bot_json(d, b, "global", true)))
                 .collect();
             Ok(json!(bots).to_string())
         }),
-        "get_bot" => store.read(|d| {
-            let project = optional_project(d, caller, text("project"))?;
-            let bot = bots::find_bot(d, project, &text("bot").unwrap_or_default())
-                .ok_or("No bot is called that: see list_bots.")?;
-            let scope = if d.workforce.bots.iter().any(|b| b.id == bot.id) {
-                "global"
-            } else {
-                "private"
-            };
-            Ok(bot_json(d, bot, scope, true).to_string())
-        }),
-        "create_bot" | "update_bot" => save_bot(app, &store, caller, args, name == "create_bot"),
+        "save_bot" => save_bot(
+            app,
+            &store,
+            caller,
+            args,
+            text("bot").is_none_or(|b| b.trim().is_empty()),
+        ),
         "list_team" => store.read(|d| {
-            let p = project_of(d, caller, text("project"))?;
             let states = live_states(app);
-            Ok(json!(team_json(d, p, &states)).to_string())
+            match optional_project(d, caller, text("project"))? {
+                Some(p) => Ok(json!(team_json(d, p, &states)).to_string()),
+                None => {
+                    let all: Vec<Value> = d
+                        .projects
+                        .iter()
+                        .filter(|p| !p.team.members.is_empty())
+                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states) }))
+                        .collect();
+                    Ok(json!(all).to_string())
+                }
+            }
         }),
         "add_to_team" => change_team(app, &store, caller, text("project"), |d, index| {
             let p = &d.projects[index];
@@ -239,14 +202,13 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
             let member = bots::add(d, &project_id, &bot_id, runtime)?;
             Ok(format!("Added; the member's id is {}.", member.id))
         }),
-        "remove_from_team" => change_team(app, &store, caller, text("project"), |d, index| {
-            let id = member_id(d, index, &text("member").unwrap_or_default())?;
-            bots::remove_member(&mut d.projects[index], &id)?;
-            Ok(format!("Removed member {id}."))
-        }),
         "update_member" => change_team(app, &store, caller, text("project"), |d, index| {
-            let p = &d.projects[index];
             let id = member_id(d, index, &text("member").unwrap_or_default())?;
+            if args.get("remove").and_then(Value::as_bool) == Some(true) {
+                bots::remove_member(&mut d.projects[index], &id)?;
+                return Ok(format!("Took member {id} out of the team."));
+            }
+            let p = &d.projects[index];
             let member = p.team.members.iter().find(|m| m.id == id).ok_or("No such member.")?;
             let fields = bots::MemberFields {
                 id: id.clone(),
@@ -273,57 +235,34 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
             text("project"),
             &text("task_id").unwrap_or_default(),
         ),
-        "assign_task" => assign(app, &store, caller, args),
-        "complete_task" => complete(app, &store, caller, args),
-        "send_message" => {
-            let kind = MessageKind::Message;
-            message(
-                app,
-                &store,
-                caller,
-                text("project"),
-                &text("to").unwrap_or_default(),
-                kind,
-                text("task_id"),
-                &text("body").unwrap_or_default(),
-            )
-            .map(|m| format!("Sent message {}.", m.id))
-        }
+        "send_message" => match text("kind").as_deref().unwrap_or("message") {
+            "message" => match text("to").filter(|t| !t.trim().is_empty()) {
+                Some(to) => message(
+                    app,
+                    &store,
+                    caller,
+                    text("project"),
+                    &to,
+                    MessageKind::Message,
+                    text("task_id"),
+                    &text("body").unwrap_or_default(),
+                )
+                .map(|m| format!("Sent message {}.", m.id)),
+                None => Err("Say who to write to (`to`).".into()),
+            },
+            "review" => request_review(app, &store, caller, args),
+            "handoff" => handoff(app, &store, caller, args),
+            "blocker" => report_blocker(app, &store, caller, args),
+            "result" => complete(app, &store, caller, args),
+            other => Err(format!("No message kind is called {other}.")),
+        },
         "get_messages" => inbox(&store, caller, text("project"), args),
-        "request_review" => request_review(app, &store, caller, args),
-        "report_blocker" => report_blocker(app, &store, caller, args),
-        "delegate_task" => delegate(app, &store, caller, args),
-        "request_handoff" => handoff(app, &store, caller, args),
-        "list_active_agents" => store.read(|d| {
-            let only = optional_project(d, caller, text("project"))?.map(|p| p.id.clone());
-            let states = live_states(app);
-            let active: Vec<Value> = d
-                .projects
-                .iter()
-                .filter(|p| only.as_ref().is_none_or(|id| &p.id == id))
-                .flat_map(|p| {
-                    team_json(d, p, &states)
-                        .into_iter()
-                        .filter(|m| m["state"] != "offline")
-                        .map(move |mut m| {
-                            m["project"] = json!({ "id": p.id, "name": p.name });
-                            m
-                        })
-                })
-                .collect();
-            Ok(json!(active).to_string())
-        }),
         _ => return None,
     };
     Some(out)
 }
 
 // ---- Who and where -------------------------------------------------------------------------------------------------
-
-/// The project named, or the caller's when left out.
-fn project_of<'a>(d: &'a Data, caller: &Caller, key: Option<String>) -> Result<&'a Project> {
-    optional_project(d, caller, key)?.ok_or_else(|| "Say which project (list_projects).".to_owned())
-}
 
 fn optional_project<'a>(d: &'a Data, caller: &Caller, key: Option<String>) -> Result<Option<&'a Project>> {
     match key.filter(|k| !k.trim().is_empty()).or_else(|| caller.project.clone()) {
@@ -351,7 +290,7 @@ fn member_id(d: &Data, index: usize, key: &str) -> Result<String> {
 fn calling_member(d: &Data, caller: &Caller, index: usize) -> Result<String> {
     let member = caller
         .member_id()
-        .ok_or("Only a team member started by AVA does this; Hermes assigns with assign_task.")?;
+        .ok_or("Only a team member started by AVA claims a task; to give one, set its assignee (update_task).")?;
     if caller.project.as_deref() != Some(d.projects[index].id.as_str()) {
         return Err("You can only do this in your own project.".into());
     }
@@ -693,9 +632,7 @@ fn claim(app: &AppHandle, store: &Store, caller: &Caller, project: Option<String
         Some(task_id.to_owned()),
         Some(title.clone()),
     );
-    Ok(format!(
-        "You have “{title}”. Complete it with complete_task when it is done."
-    ))
+    Ok(format!("You have “{title}”."))
 }
 
 /// The claim itself, in one write: the project, the member and the task's title.
@@ -735,46 +672,49 @@ fn claim_in(
     Ok((project_id, me, title))
 }
 
-fn assign(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Result<String> {
-    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
-    let task_id = text("task_id").unwrap_or_default();
-    let (message, project_id, member) = write_task(app, store, caller, text("project"), |d, index, actor| {
-        let member = member_id(d, index, &text("member").unwrap_or_default())?;
-        let title = task_title(&d.projects[index], &task_id)?;
-        set_task(
-            &mut d.projects[index],
-            &task_id,
-            Some(Some(member.clone())),
-            None,
-            None,
-            actor,
-        )?;
-        let note = text("note").filter(|n| !n.trim().is_empty());
-        let body = match note {
-            Some(note) => format!("You have a task: “{title}”.\n\n{note}"),
-            None => format!("You have a task: “{title}”."),
-        };
-        let project_id = d.projects[index].id.clone();
-        let message = bots::post(
+/// Tells a member it was given a task (by update_task or create_task), unless it gave it to itself.
+pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, task_id: &str, member: &str) {
+    if caller.member_id() == Some(member) {
+        return;
+    }
+    let store = app.state::<Store>();
+    let posted = store.write(|d| {
+        let index = board::position(&d.projects, project_id)?;
+        let p = &d.projects[index];
+        let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
+        let body = format!("Over to you: “{}”.\n\n{}", task.title, task.description.trim())
+            .trim()
+            .to_owned();
+        bots::post(
             d,
-            &project_id,
+            project_id,
             &sender(caller),
             &format!("member:{member}"),
             MessageKind::Delegation,
-            Some(task_id.clone()),
+            Some(task_id.to_owned()),
             &body,
-        )?;
-        Ok((message, project_id, member))
-    })?;
-    bots::told(app, &message);
-    event(app, &project_id, Some(member), "assigned", Some(task_id), None);
-    Ok("Assigned; the member was told.".into())
+        )
+    });
+    if let Ok(message) = posted {
+        bots::told(app, &message);
+        event(
+            app,
+            project_id,
+            Some(member.to_owned()),
+            "assigned",
+            Some(task_id.to_owned()),
+            None,
+        );
+    }
 }
 
 fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Result<String> {
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     let task_id = text("task_id").unwrap_or_default();
-    let summary = text("summary").unwrap_or_default();
+    let summary = text("body").unwrap_or_default();
+    let to = text("to")
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| HERMES.to_owned());
     let (message, project_id, status) = write_task(app, store, caller, text("project"), |d, index, actor| {
         let p = &d.projects[index];
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
@@ -783,7 +723,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
         {
             return Err("This task is not yours: claim it first (claim_task), or tell its assignee.".into());
         }
-        let finish = p.settings.get(AGENTS_FINISH).and_then(Value::as_bool).unwrap_or(false);
+        let finish = agents_finish(p);
         let status = if finish { Status::Done } else { Status::InReview };
         let title = task.title.clone();
         let project_id = p.id.clone();
@@ -795,7 +735,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             d,
             &project_id,
             &sender(caller),
-            HERMES,
+            &to,
             MessageKind::Result,
             Some(task_id.clone()),
             &body,
@@ -812,9 +752,9 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
         None,
     );
     Ok(if status == Status::Done {
-        "Done; Hermes was told.".into()
+        "Done; the team was told.".into()
     } else {
-        "Moved to review: the user checks it. Hermes was told.".into()
+        "Moved to review: the user checks it. The team was told.".into()
     })
 }
 
@@ -943,7 +883,7 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     let task_id = text("task_id").unwrap_or_default();
     let message = write_task(app, store, caller, text("project"), |d, index, actor| {
-        let reviewer = member_id(d, index, &text("reviewer").unwrap_or_default())?;
+        let reviewer = member_id(d, index, &text("to").unwrap_or_default())?;
         if caller.member_id() == Some(reviewer.as_str()) {
             return Err("Ask another member to review your work.".into());
         }
@@ -956,7 +896,7 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
             None,
             actor,
         )?;
-        let note = text("note").filter(|n| !n.trim().is_empty()).unwrap_or_default();
+        let note = text("body").filter(|n| !n.trim().is_empty()).unwrap_or_default();
         let body = format!("Please review “{title}”.\n\n{note}").trim().to_owned();
         let project_id = d.projects[index].id.clone();
         bots::post(
@@ -976,7 +916,10 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
 fn report_blocker(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Result<String> {
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     let task_id = text("task_id").filter(|t| !t.is_empty());
-    let reason = text("reason").unwrap_or_default();
+    let reason = text("body").unwrap_or_default();
+    let to = text("to")
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| HERMES.to_owned());
     let message = write_task(app, store, caller, text("project"), |d, index, actor| {
         if let Some(id) = &task_id {
             let task = d.projects[index]
@@ -993,65 +936,14 @@ fn report_blocker(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
             d,
             &project_id,
             &sender(caller),
-            HERMES,
+            &to,
             MessageKind::Blocker,
             task_id.clone(),
             &reason,
         )
     })?;
     bots::told(app, &message);
-    Ok("Hermes and the user see it. Wait for an answer in your messages (get_messages).".into())
-}
-
-fn delegate(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Result<String> {
-    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
-    let (message, created, project_id, member) = write_task(app, store, caller, text("project"), |d, index, actor| {
-        let member = member_id(d, index, &text("to").unwrap_or_default())?;
-        let p = &mut d.projects[index];
-        let task = NewTask {
-            title: text("title").unwrap_or_default(),
-            parent_id: text("parent_id").filter(|p| !p.is_empty()),
-            status: Some(Status::Todo),
-            service_id: None,
-            priority: None,
-            version: None,
-        };
-        tasks::create(p, task, crate::projects::now(), actor)?;
-        let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
-        let new = p.tasks.last().ok_or("The task was not created.")?;
-        let mut fields = TaskFields::of(new);
-        fields.description = text("description").unwrap_or_default();
-        fields.assignee = Some(Some(member.clone()));
-        if let Some(priority) = board::priority(text("priority"))? {
-            fields.priority = priority;
-        }
-        if let Some(ids) = args.get("blocked_by").and_then(Value::as_array) {
-            fields.blocked_by = Some(ids.iter().filter_map(Value::as_str).map(str::to_owned).collect());
-        }
-        tasks::update(p, &created, fields, actor)?;
-        let title = text("title").unwrap_or_default();
-        let project_id = p.id.clone();
-        let body = format!(
-            "Over to you: “{}”.\n\n{}",
-            title.trim(),
-            text("description").unwrap_or_default()
-        )
-        .trim()
-        .to_owned();
-        let message = bots::post(
-            d,
-            &project_id,
-            &sender(caller),
-            &format!("member:{member}"),
-            MessageKind::Delegation,
-            Some(created.clone()),
-            &body,
-        )?;
-        Ok((message, created, project_id, member))
-    })?;
-    bots::told(app, &message);
-    event(app, &project_id, Some(member), "assigned", Some(created.clone()), None);
-    Ok(format!("Created task {created} and gave it to the member."))
+    Ok("Sent; the user sees it too. The answer comes in your messages (get_messages).".into())
 }
 
 fn handoff(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Result<String> {
@@ -1078,7 +970,7 @@ fn handoff(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Res
             None,
             actor,
         )?;
-        let body = format!("Handing “{title}” over to you.\n\n{}", text("note").unwrap_or_default())
+        let body = format!("Handing “{title}” over to you.\n\n{}", text("body").unwrap_or_default())
             .trim()
             .to_owned();
         let project_id = d.projects[index].id.clone();
@@ -1100,6 +992,24 @@ fn handoff(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Res
 mod tests {
     use super::*;
     use crate::bots::BotInput;
+    use crate::tasks::NewTask;
+
+    #[test]
+    fn members_see_a_few_general_tools() {
+        let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+        for name in MEMBER_TOOLS {
+            assert!(names.iter().any(|n| n == name), "{name} is a tool");
+        }
+        assert!(names.len() <= 9, "few tools, each general: {names:?}");
+        let send = tools().into_iter().find(|t| t["name"] == "send_message").unwrap();
+        assert_eq!(
+            send["inputSchema"]["properties"]["kind"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+    }
 
     /// Matepedia with a Developer and a Reviewer, and two tasks, the second waiting on the first.
     fn data() -> (Data, String, String, String, String) {
@@ -1148,6 +1058,7 @@ mod tests {
         Caller {
             project: Some(project.into()),
             member: Some(id.into()),
+            agent: None,
         }
     }
 
@@ -1176,6 +1087,7 @@ mod tests {
         let hermes = Caller {
             project: None,
             member: Some(HERMES.into()),
+            agent: None,
         };
         assert!(claim_in(&mut d, &hermes, 0, &t1, "Hermes").is_err());
         // A disabled holder frees the task.
@@ -1202,6 +1114,7 @@ mod tests {
         let hermes = Caller {
             project: None,
             member: Some(HERMES.into()),
+            agent: None,
         };
         assert!(may_organise(&d, &hermes, Some("b")).is_ok());
         assert!(may_organise(&d, &hermes, None).is_ok());

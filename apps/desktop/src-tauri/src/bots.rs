@@ -608,14 +608,18 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
     }
     out.push_str("- Hermes, the orchestrator (`hermes`), and the user (`you`) review and decide.\n");
     out.push_str(
-        "\n## Working with the team\n\n\
-         - Use the ava-boards tools. At the start and between steps, read your messages (get_messages).\n\
-         - Claim a task (claim_task) before working on it; when it is done, complete it (complete_task) with a short \
-         summary: it goes to review. Ask another member to review (request_review), hand work over \
-         (request_handoff, delegate_task), talk (send_message).\n\
-         - When you are stuck or need a decision from the user, say so (report_blocker) and wait.\n\
-         - You work in this session's folder, a git worktree on a branch of its own. Commit there; never push, merge \
-         or delete branches: the user reviews and merges.\n",
+        "\n## How the team works\n\n\
+         The project's board in AVA (the ava-boards server) is the team's shared state: the tasks, who holds each \
+         one, and the messages between members, Hermes and the user, who reads them too. Hold a task on the board \
+         before working on it, so no one else does the same work, and keep its status true as you go. Messages can \
+         arrive while you work: read them between pieces of work.\n\n\
+         A task is finished when it does what its description asks and the project's own checks pass; then send its \
+         result, which puts it in the user's review. Moving it to done, merging and pushing are the user's: commit in \
+         this session's folder, a git worktree on a branch of its own, and leave branches and remotes alone.\n\n\
+         Give a piece of work to another member only when it can go on in parallel and they can do it without your \
+         context; otherwise do it yourself. When you are stuck, need a decision, or something in the environment is \
+         wrong (a missing file, a credential that fails, a tool that fails silently), say so as a blocker, after \
+         trying what you can: run it and read the error.\n",
     );
     if let Some(memory) = memory {
         let path = |p: &std::path::Path| p.display().to_string();
@@ -638,7 +642,7 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
             ));
         }
         out.push_str(
-            "- Never read or write another member's folder or another project's folder.\n\
+            "- Write only in the folders above; other members' memory is yours to read.\n\
              - A fact true for every project: a proposal in inbox/.\n",
         );
     }

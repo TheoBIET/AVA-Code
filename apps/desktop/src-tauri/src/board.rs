@@ -315,15 +315,19 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
             "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "ava-code-boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "The task boards of the projects in AVA Code, and their teams of agents. Find the project \
-                with list_projects, read its board with list_tasks, then create tasks or move them as the work goes. \
-                Launched by AVA as a team member, start with whoami and get_messages; claim_task before working on a \
-                task, complete_task when done, and talk to the team with send_message, request_review, \
-                report_blocker, delegate_task and request_handoff.",
+            "instructions": "The task boards of the projects in AVA Code and their teams of agents: the shared state \
+                of the work, which tasks there are, who holds each one and what the team says to each other. The \
+                user reads the same board and messages in AVA.",
         }),
         "tools/list" => {
             let mut all = tools();
-            all.extend(crate::workforce::tools());
+            // A team member sees its own work; setting up teams and bots is for Hermes and the user's agents.
+            let member = caller.member_id().is_some();
+            all.extend(
+                crate::workforce::tools()
+                    .into_iter()
+                    .filter(|t| !member || crate::workforce::MEMBER_TOOLS.contains(&t["name"].as_str().unwrap_or(""))),
+            );
             json!({ "tools": all })
         }
         "tools/call" => {
@@ -332,7 +336,7 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            match call(name, &args, app, caller, actor) {
+            match call(name, &args, app, caller) {
                 Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
             }
@@ -408,6 +412,11 @@ fn tools() -> Vec<Value> {
                     "services": services,
                     "tags": tags,
                     "parent_id": { "type": "string" },
+                    "assignee": {
+                        "type": "string",
+                        "description": "A member of the project's team to give it to (id or bot name, list_team): \
+                            they are told.",
+                    },
                 },
                 "required": ["project", "title"],
             },
@@ -564,6 +573,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
                 let actor = by(d);
+                let assignee = member_of(&*d, index, &text("assignee").unwrap_or_default())?;
                 let p = &mut d.projects[index];
                 let task = NewTask {
                     title: text("title").unwrap_or_default(),
@@ -585,6 +595,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     || version.is_some()
                     || services.is_some()
                     || tags.is_some()
+                    || assignee.is_some()
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
@@ -597,12 +608,19 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     if tags.is_some() {
                         fields.tags = tags;
                     }
+                    if assignee.is_some() {
+                        fields.assignee = Some(assignee.clone());
+                    }
                     tasks::update(p, &created, fields, &actor)?;
                 }
-                Ok((p.clone(), created))
+                Ok((p.clone(), created, assignee))
             })?;
-            let (project, created) = project;
+            let (project, created, assignee) = project;
+            let project_id = project.id.clone();
             changed(project);
+            if let Some(member) = assignee {
+                crate::workforce::tell_assigned(app, caller, &project_id, &created, &member);
+            }
             Ok(format!("Created task {created}."))
         }
         "update_task" => {
@@ -617,6 +635,15 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let mut fields = TaskFields::of(task);
                 if let Some(status) = text("status") {
                     fields.status = parse(&status)?;
+                    if fields.status == Status::Done
+                        && task.status != Status::Done
+                        && caller.member_id().is_some()
+                        && !crate::workforce::agents_finish(p)
+                    {
+                        return Err("In this project the user moves tasks to done: send a `result` message \
+                                    (send_message), the task goes to review."
+                            .into());
+                    }
                 }
                 if let Some(title) = text("title") {
                     fields.title = title;
@@ -648,17 +675,28 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(ids) = tags_of(args.get("blocked_by")) {
                     fields.blocked_by = Some(ids);
                 }
+                let before = d.projects[index]
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| t.assignee.clone());
                 if let Some(assignee) = text("assignee") {
                     fields.assignee = Some(member_of(&*d, index, &assignee)?);
                 }
+                let given = fields.assignee.clone().flatten().filter(|m| Some(m) != before.as_ref());
                 let p = &mut d.projects[index];
                 tasks::update(p, &id, fields, &actor)?;
                 if let Some(parent) = text("parent_id") {
                     tasks::reparent(p, &id, Some(parent), &actor)?;
                 }
-                Ok(p.clone())
+                Ok((p.clone(), given))
             })?;
+            let (project, given) = project;
+            let project_id = project.id.clone();
             changed(project);
+            if let Some(member) = given {
+                crate::workforce::tell_assigned(app, caller, &project_id, &id, &member);
+            }
             Ok(format!("Updated task {id}."))
         }
         "add_comment" => {

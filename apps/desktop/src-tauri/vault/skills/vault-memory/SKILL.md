@@ -29,7 +29,7 @@ The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `hermes` (the orc
 3. `journal/<today>.md` and yesterday's if they exist, then your private journal `agents/<role>/journal/` (most recent
    file).
 
-Do not skip this step: what is not in these indexes is invisible to you, and you risk redoing finished work or
+What is not in these indexes is invisible to you: these reads are what keep you from redoing finished work or
 contradicting a decision.
 
 To search beyond the indexes, search the content of `*.md` files in the vault. For raw conversation history, use your

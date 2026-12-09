@@ -20,6 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.8 (2026-12-09)
+
+### New
+
+- **A team of agents for each project.** Make bots once in Home › Team (a Developer, a Reviewer, a QA engineer… from a template or from scratch), each with its personality, instructions and the agents that may run it: Claude Code, Codex, Cursor, Antigravity. Add them to a project's new Team tab, or make one only that project has. Each member has its own runtime, instructions, autonomy and memory there.
+- **Start a member on a task.** From the Team tab, a member starts as itself in a session of its own: it knows who it is, its team and its memory folders in the vault, and takes the task. A task's window says which member it is for, and the card shows its face.
+- **See who is working, waiting or blocked.** Agents started from AVA say what they do as they go, without AVA reading their terminals. Home › Team shows who is at work in every project, who is blocked and why, and the latest activity.
+- **Agents that talk to each other.** Members, Hermes and you write to each other in the team's messages: reviews asked, handoffs, blockers, results. Agents get a few general tools for it on the boards' server, and Hermes leads the teams with its new team-lead skill. A member can't move a task to done unless the project lets it: its result goes to your review.
+
 ## 0.4.0-exp.7 (2026-12-09)
 
 ### New

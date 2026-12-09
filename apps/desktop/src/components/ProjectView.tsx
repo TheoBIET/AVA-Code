@@ -90,16 +90,7 @@ import { WorkspaceRail } from './WorkspaceRail';
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab =
-  | 'overview'
-  | 'tasks'
-  | 'releases'
-  | 'sessions'
-  | 'team'
-  | 'code'
-  | 'memory'
-  | 'skills'
-  | 'mcp';
+export type ProjectTab = 'overview' | 'tasks' | 'releases' | 'sessions' | 'team' | 'code' | 'memory' | 'skills' | 'mcp';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;

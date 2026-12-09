@@ -13,8 +13,11 @@
   session worktree. Memory: `agents/<bot>/` (global bots), `projects/<slug>/agents/<bot>/` (the member),
   `projects/<slug>/` (the project). Agents report through Claude Code hooks and Codex `notify` to `/events`
   (`events.rs`, a JSONL per day in the app data dir), never by reading terminals; states are derived from events.
-  `workforce.rs` adds 19 MCP tools to `ava-boards` (whoami, teams, bots, claim/assign/complete, messages, review,
-  blocker, delegate, handoff, active agents); messages persist in `Data::workforce.messages`. Hermes says
+  `workforce.rs` adds 9 tools to `ava-boards`, few and general on purpose (see the vault note on harness design):
+  `whoami`, `list_team`, `claim_task`, `send_message` (its `kind` does reviews, handoffs, blockers, results),
+  `get_messages`, and for Hermes and the user's agents only `list_bots`, `save_bot`, `add_to_team`, `update_member`;
+  giving a task is `create_task`/`update_task` `assignee`, which tells the member. A member cannot move a task to done
+  unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says
   `X-AVA-Member: hermes` and leads with the vault skill `skills/team-lead`. UI: Home › Team (`WorkforceView`: blocked,
   at work, bots, activity), the project's Team tab (`TeamView`), a task's Member. Not yet: AVA starting agents on its
   own (headless runs, retries, timeouts), the pixel office, a dedicated dashboard.
