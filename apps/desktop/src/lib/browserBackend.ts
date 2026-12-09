@@ -627,6 +627,24 @@ export const browserBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
+  appReleases: async () => [
+    {
+      tag: 'v0.2.0-exp.2',
+      name: 'AVA Code v0.2.0-exp.2',
+      body: '### New\n\n- Dictation with a local Whisper model.\n- Split the editor into groups.\n\n### Fixed\n\n- A terminal’s last line no longer hides under the status bar.',
+      publishedAt: '2026-12-09T03:05:00Z',
+      prerelease: true,
+      url: 'https://github.com/TheoBIET/AVA-Code/releases/tag/v0.2.0-exp.2',
+    },
+    {
+      tag: 'v0.1.1',
+      name: 'AVA Code v0.1.1',
+      body: '### New\n\n- An update channel, in Settings → About → Updates.',
+      publishedAt: '2026-12-09T02:33:00Z',
+      prerelease: false,
+      url: 'https://github.com/TheoBIET/AVA-Code/releases/tag/v0.1.1',
+    },
+  ],
   sttStatus: async () => ({
     program: '/opt/homebrew/bin/whisper-cli',
     models: [

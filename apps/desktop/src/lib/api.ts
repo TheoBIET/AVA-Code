@@ -422,6 +422,17 @@ export type QuotaWindow = {
 /** The agent's last reported usage limits. */
 export type Quota = { windows: QuotaWindow[]; updatedAt: number };
 
+/** A published version of AVA Code: its patch notes. */
+export type AppRelease = {
+  tag: string;
+  name: string;
+  /** Markdown. */
+  body: string;
+  publishedAt: string | null;
+  prerelease: boolean;
+  url: string;
+};
+
 export type SpeechModel = { id: string; sizeMb: number; detail: string; downloaded: boolean };
 export type SpeechStatus = { program: string | null; models: SpeechModel[] };
 
@@ -547,6 +558,8 @@ export type Backend = {
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
+  /** AVA Code's releases on GitHub, newest first. */
+  appReleases: () => Promise<AppRelease[]>;
   sttStatus: () => Promise<SpeechStatus>;
   /** Installs whisper.cpp with Homebrew, in Terminal. */
   sttInstall: () => Promise<void>;
@@ -710,6 +723,7 @@ const tauriBackend: Backend = {
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
+  appReleases: () => invoke('app_releases'),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
   sttDownload: (model, onProgress) => {

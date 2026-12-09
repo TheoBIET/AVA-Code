@@ -1,5 +1,6 @@
 import { getVersion } from '@tauri-apps/api/app';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import DOMPurify from 'dompurify';
 import {
   Bot,
   ChartColumn,
@@ -7,7 +8,9 @@ import {
   Code2,
   Coffee,
   Download,
+  ExternalLink,
   Mic,
+  ScrollText,
   FolderCog,
   Gamepad2,
   GitCommitHorizontal,
@@ -22,9 +25,18 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react';
+import { marked } from 'marked';
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 
-import { AGENT_NAMES, type KeepAwakeStatus, type Project, type SpeechStatus, api, errorMessage } from '@/lib/api';
+import {
+  AGENT_NAMES,
+  type AppRelease,
+  type KeepAwakeStatus,
+  type Project,
+  type SpeechStatus,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { COMMIT_AGENT_KEY } from '@/lib/gitmoji';
@@ -69,6 +81,7 @@ export type SettingsSection =
   | 'awake'
   | 'discord'
   | 'updates'
+  | 'patchNotes'
   | 'about';
 
 type NavItem = { id: SettingsSection; label: string; icon: LucideIcon; keywords: string };
@@ -106,6 +119,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { id: 'awake', label: 'Keep awake', icon: Coffee, keywords: 'sleep caffeinate' },
       { id: 'discord', label: 'Discord', icon: Gamepad2, keywords: 'presence status' },
       { id: 'updates', label: 'Updates', icon: Download, keywords: 'channel experimental stable release notes' },
+      { id: 'patchNotes', label: 'Patch notes', icon: ScrollText, keywords: 'changelog releases what is new versions' },
       { id: 'about', label: 'About', icon: Info, keywords: 'version' },
     ],
   },
@@ -269,6 +283,7 @@ export function SettingsModal({
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
               {section === 'dictation' && <DictationSettings />}
+              {section === 'patchNotes' && <PatchNotes />}
               {section === 'appearance' && <AppearanceSettings />}
               {section === 'git' && <GitSettings />}
               {section === 'gitmoji' && <CommitSettings />}
@@ -617,6 +632,62 @@ function DictationSettings() {
         {error && <p className="text-[13px] text-warning">{error}</p>}
       </Group>
     </>
+  );
+}
+
+/** Every release of AVA Code, from GitHub: what changed, version by version. */
+function PatchNotes() {
+  const [releases, setReleases] = useState<AppRelease[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [installed, setInstalled] = useState<string | null>(null);
+  useEffect(() => {
+    void api.appReleases().then(setReleases, (e: unknown) => setError(errorMessage(e)));
+    void getVersion().then(setInstalled, () => setInstalled(null));
+  }, []);
+  const latest = releases?.find((r) => !r.prerelease)?.tag;
+  return (
+    <Group title="Patch notes" detail="What changed in each version of AVA Code, as published on GitHub.">
+      {error && <p className="text-[13px] text-warning">Could not load the releases: {error}</p>}
+      {!releases && !error && (
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-28" />
+          <Skeleton className="h-28" />
+        </div>
+      )}
+      <div className="flex flex-col gap-3">
+        {releases?.map((release) => {
+          const version = release.tag.replace(/^v/, '');
+          const html = DOMPurify.sanitize(
+            marked.parse(release.body || 'Bug fixes and improvements.', { async: false }),
+          );
+          return (
+            <article key={release.tag} className="rounded-lg border border-border">
+              <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+                <span className="font-medium">{version}</span>
+                {release.tag === latest && (
+                  <span className="rounded bg-success/15 px-1.5 text-[11px] font-medium text-success">Latest</span>
+                )}
+                {release.prerelease && (
+                  <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Experimental</span>
+                )}
+                {installed === version && (
+                  <span className="rounded border border-border px-1.5 text-[11px] text-muted">Installed</span>
+                )}
+                <span className="ml-auto text-xs text-muted">
+                  {release.publishedAt
+                    ? new Date(release.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+                    : ''}
+                </span>
+                <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
+                  <ExternalLink className="size-3.5" />
+                </IconButton>
+              </header>
+              <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
+            </article>
+          );
+        })}
+      </div>
+    </Group>
   );
 }
 

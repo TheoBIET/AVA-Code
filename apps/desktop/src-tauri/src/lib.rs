@@ -241,6 +241,7 @@ pub fn run() {
             board::board_mcp_url,
             updates::update_check,
             updates::update_install,
+            updates::app_releases,
             projects::track_time,
             stt::stt_status,
             stt::stt_install,
