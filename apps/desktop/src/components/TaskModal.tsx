@@ -2,6 +2,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Archive,
   ArchiveRestore,
+  Bot,
   Box,
   CalendarDays,
   ChevronRight,
@@ -32,6 +33,7 @@ import {
   versionsOf,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
+import { botOf, memberName, useBots } from '@/lib/workforce';
 
 import { AvatarStack, useTaskAssignees } from './Assignees';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -41,6 +43,7 @@ import { StatusIcon, statusColor } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { NewTaskInput } from './TaskBoard';
 import { TaskLinks } from './TaskLinks';
+import { BotAvatar } from './team/BotAvatar';
 import { Button, IconButton } from './ui';
 
 type Props = {
@@ -59,6 +62,9 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { openMenu } = useOverlay();
   const people = useTaskAssignees(project.tasks, task);
+  const { bots } = useBots();
+  const assigned = project.team?.members.find((m) => m.id === task.assignee);
+  const assigneeBot = assigned ? botOf(project, bots ?? [], assigned) : null;
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
@@ -234,6 +240,28 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 ))}
               </PropertySelect>
             </Property>
+            {(project.team?.members.length ?? 0) > 0 && (
+              <Property label="Member">
+                {assigned ? (
+                  <BotAvatar bot={assigneeBot} size={16} />
+                ) : (
+                  <Bot className="size-3.5 shrink-0 text-muted" />
+                )}
+                <PropertySelect
+                  label="Member"
+                  value={task.assignee ?? ''}
+                  empty={!task.assignee}
+                  onChange={(value) => void save({ assignee: value || null })}
+                >
+                  <option value="">No one</option>
+                  {project.team?.members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {memberName(project, bots ?? [], m.id)}
+                    </option>
+                  ))}
+                </PropertySelect>
+              </Property>
+            )}
             <Property label="Priority">
               <PriorityIcon priority={task.priority} className="text-muted" />
               <PropertySelect

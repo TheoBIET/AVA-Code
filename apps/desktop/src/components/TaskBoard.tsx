@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { type DragEvent, type FormEvent, type MouseEvent, useRef, useState } from 'react';
 
-import type { Project, Task, TaskFilter, TaskGroupBy, TaskStatus, TaskView } from '@/lib/api';
+import type { Bot, Project, Task, TaskFilter, TaskGroupBy, TaskStatus, TaskView } from '@/lib/api';
+import { peek } from '@/lib/cache';
 import {
   PRIORITIES,
   STATUSES,
@@ -35,6 +36,7 @@ import {
   versionsOf,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
+import { botOf, useBots } from '@/lib/workforce';
 
 import { AssigneesProvider, AvatarStack, useTaskAssignees } from './Assignees';
 import { GitHubMark } from './GitHubMark';
@@ -46,6 +48,7 @@ import { TagChip } from './TaskActivity';
 import { openBlockers } from './TaskLinks';
 import { TaskList } from './TaskList';
 import { TaskModal } from './TaskModal';
+import { BotAvatar } from './team/BotAvatar';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
@@ -77,6 +80,8 @@ const draftOf = (view: TaskView | null, layout: TaskView['layout']): Draft =>
  * The project's tasks: a kanban or a list, filtered, in views saved with the project. The open task shows in a modal.
  */
 export function TaskBoard({ project, actions }: Props) {
+  // Loads the bots once for the cards' members (they read them from the cache).
+  useBots();
   const [openId, setOpenId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
@@ -653,6 +658,8 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
   const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
+  const member = project.team?.members.find((m) => m.id === task.assignee);
+  const bot = member ? botOf(project, peek<Bot[]>('workforce.bots') ?? [], member) : null;
 
   return (
     <button
@@ -691,7 +698,14 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
           {task.tags.length > 4 && <span className="text-[11px] text-muted">+{task.tags.length - 4}</span>}
         </span>
       )}
-      {(service || total > 0 || task.pullRequest || task.issue || task.version || due || people.length > 0) && (
+      {(service ||
+        total > 0 ||
+        task.pullRequest ||
+        task.issue ||
+        task.version ||
+        due ||
+        people.length > 0 ||
+        member) && (
         <span className="flex items-center gap-3 text-xs text-muted">
           {service && (
             <span className="flex min-w-0 items-center gap-1.5">
@@ -729,9 +743,14 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
               {done}/{total}
             </span>
           )}
-          {people.length > 0 && (
-            <span className={total > 0 ? '' : 'ml-auto'}>
-              <AvatarStack people={people} />
+          {(people.length > 0 || member) && (
+            <span className={`flex items-center gap-1 ${total > 0 ? '' : 'ml-auto'}`}>
+              {member && (
+                <span title={bot?.name ?? 'A member'}>
+                  <BotAvatar bot={bot} size={18} />
+                </span>
+              )}
+              {people.length > 0 && <AvatarStack people={people} />}
             </span>
           )}
         </span>

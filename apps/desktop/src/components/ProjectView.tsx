@@ -17,10 +17,11 @@ import {
   SquareKanban,
   SquareTerminal,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import { AGENT_NAMES, type AgentKind, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
@@ -39,12 +40,13 @@ import {
 } from '@/lib/resume';
 import { setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
-import { shownServices } from '@/lib/tasks';
+import { shownServices, taskFields } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
+import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
 import { CodeView } from './CodeView';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
@@ -77,6 +79,7 @@ import { SessionsView } from './SessionsView';
 import { SkillsView } from './SkillsView';
 import { type TabOption, Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
+import { TeamView } from './team/TeamView';
 import { type PanelState, loadPanel, newPanelTerminal, savePanel } from './TerminalPanel';
 import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
@@ -87,7 +90,16 @@ import { WorkspaceRail } from './WorkspaceRail';
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab = 'overview' | 'tasks' | 'releases' | 'sessions' | 'code' | 'memory' | 'skills' | 'mcp';
+export type ProjectTab =
+  | 'overview'
+  | 'tasks'
+  | 'releases'
+  | 'sessions'
+  | 'team'
+  | 'code'
+  | 'memory'
+  | 'skills'
+  | 'mcp';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;
@@ -104,6 +116,7 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'sessions', label: 'Sessions', icon: GitBranch },
+  { id: 'team', label: 'Team', icon: Users },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'skills', label: 'Skills', icon: Sparkles },
@@ -302,6 +315,58 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       launch.conversation,
     );
     if (show) onTab('code');
+  }
+
+  // A team member (WF-3): on a task, in a new session of its own (the task becomes its); without one, where the project
+  // is. It runs on its runtime, as itself: the backend gives it its identity, its memory and the hooks.
+  const { bots } = useBots();
+  async function startMember(member: Member, taskId: string | null) {
+    const bot = botOf(project, bots ?? [], member);
+    const kind = runtimeOf(member, bot);
+    const task = project.tasks.find((t) => t.id === taskId) ?? null;
+    let workspace = project.workspace ?? project.path;
+    if (task) {
+      const id = await api.createSession(project.id, {
+        name: '',
+        base: null,
+        taskId: task.id,
+        agent: null,
+        memberId: member.id,
+      });
+      const created = (await api.projectSessions(project.id)).sessions.find((s) => s.id === id);
+      if (created) {
+        await actions.setWorkspace(project.id, created.path);
+        workspace = created.path;
+      }
+      if (task.assignee !== member.id)
+        await actions.updateTask(project.id, task.id, { ...taskFields(task), assignee: member.id });
+    }
+    if (!workspace) throw new Error('Choose the project’s folder first.');
+    const modes: Record<Member['autonomy'], [unknown, unknown]> = {
+      full: ['bypassPermissions', 'full-auto'],
+      edits: ['acceptEdits', 'on-request'],
+      ask: [claudeMode, codexMode],
+    };
+    const mode = modes[member.autonomy][kind === 'claude' ? 0 : 1];
+    const prompt = task
+      ? [
+          `${task.title}\n\n${task.description}`.trim(),
+          `This is task ${task.id} on the board: claim it first (claim_task).`,
+        ].join('\n\n')
+      : null;
+    const args = [...agentArgs(kind, mode), ...(prompt ? [prompt] : [])];
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    const name = workspace.split('/').pop() ?? '';
+    editorState.openTerminal(
+      launch.args,
+      `${bot?.name ?? AGENT_NAMES[kind]} · ${name}`,
+      null,
+      kind,
+      workspace,
+      launch.conversation,
+      member.id,
+    );
+    onTab('code');
   }
 
   // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its default agent session,
@@ -522,6 +587,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
+            {tab === 'team' && <TeamView project={project} actions={actions} onStart={startMember} />}
             {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (
               <CodeView
                 project={project}

@@ -62,6 +62,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             settings: Default::default(),
             views: vec![],
             history: vec![],
+            team: Default::default(),
         };
         d.projects.push(project.clone());
         Ok(project)
@@ -144,6 +145,7 @@ pub fn delete_project(store: State<'_, Store>, id: String) -> Result<()> {
         if d.projects.len() == before {
             Err(not_found())
         } else {
+            d.workforce.messages.retain(|m| m.project_id != id);
             Ok(())
         }
     })

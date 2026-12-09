@@ -211,6 +211,8 @@ export function useProjects() {
       run(async () => replace(await api.saveTaskView(projectId, view))),
     deleteTaskView: (projectId: string, viewId: string) =>
       run(async () => replace(await api.deleteTaskView(projectId, viewId))),
+    /** Takes a project as the backend now has it (after a change made elsewhere: the team, a bot). */
+    replace,
   };
 }
 

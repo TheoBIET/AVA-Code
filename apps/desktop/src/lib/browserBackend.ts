@@ -33,8 +33,13 @@ import {
   type RailEntry,
   type Scm,
   type HermesConnector,
+  type Bot,
+  type BotInput,
+  type TeamMessage,
 } from './api';
 import { ICONS, SESSIONS, sampleAgents, sampleFiles, sampleProjects, sampleSessions, sampleTexts } from './sampleData';
+import { sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
+import { deriveStates } from './workforce';
 
 const none = {
   inlineCompletion: false,
@@ -134,7 +139,28 @@ function railOf(entries: RailEntry[]): RailEntry[] {
 
 let sampleBackgrounds: IconBackground[] = [];
 
-let projects: Project[] = sampleProjects();
+let projects: Project[] = withTeams(sampleProjects());
+let bots: Bot[] = sampleBots();
+let messages: TeamMessage[] = sampleMessages();
+const events = sampleEvents();
+
+/** A bot from what the UI sends: new when it has no id. */
+function botFrom(input: BotInput, existing: Bot | undefined): Bot {
+  const name = required(input.name, 'bot name');
+  return {
+    ...input,
+    id: existing?.id ?? crypto.randomUUID(),
+    slug: existing?.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    createdAt: existing?.createdAt ?? Date.now(),
+    name,
+    runtimes: input.runtimes.length ? [...new Set(input.runtimes)] : ['claude'],
+  };
+}
+
+function botInUse(botId: string): void {
+  const users = projects.filter((p) => p.team?.members.some((m) => m.botId === botId)).map((p) => p.name);
+  if (users.length) throw new Error(`This bot works in ${users.join(', ')}: take it out of those teams first.`);
+}
 
 /** A stand-in avatar: initials on a colour, as no real person's picture belongs in the demo. */
 function initials(name: string, color: string): string {
@@ -1144,6 +1170,110 @@ export const browserBackend: Backend = {
     const at = sampleMcp.findIndex((s) => s.name === key);
     if (at >= 0) sampleMcp.splice(at, 1);
   },
+  listBots: async () => structuredClone(bots),
+  botTemplates: async () =>
+    sampleBots().map(({ id: _id, slug: _slug, createdAt: _at, ...rest }) => ({ ...rest, id: null })),
+  saveBot: async (input) => {
+    const existing = bots.find((b) => b.id === input.id);
+    const bot = botFrom(input, existing);
+    bots = existing ? bots.map((b) => (b.id === bot.id ? bot : b)) : [...bots, bot];
+    return structuredClone(bots);
+  },
+  deleteBot: async (botId) => {
+    botInUse(botId);
+    bots = bots.filter((b) => b.id !== botId);
+    return structuredClone(bots);
+  },
+  saveProjectBot: async (projectId, input) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const existing = team.bots.find((b) => b.id === input.id);
+    const bot = botFrom(input, existing);
+    const list = existing ? team.bots.map((b) => (b.id === bot.id ? bot : b)) : [...team.bots, bot];
+    return save({ ...project, team: { ...team, bots: list } });
+  },
+  deleteProjectBot: async (projectId, botId) => {
+    botInUse(botId);
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    return save({ ...project, team: { ...team, bots: team.bots.filter((b) => b.id !== botId) } });
+  },
+  addMember: async (projectId, botId, runtime) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const bot = [...team.bots, ...bots].find((b) => b.id === botId);
+    if (!bot) throw new Error('This bot is not available to this project.');
+    if (team.members.some((m) => m.botId === botId)) throw new Error(`${bot.name} is already in the team.`);
+    const member = {
+      id: crypto.randomUUID(),
+      botId,
+      runtime,
+      model: null,
+      instructions: '',
+      autonomy: 'ask' as const,
+      enabled: true,
+      createdAt: Date.now(),
+    };
+    return save({ ...project, team: { ...team, members: [...team.members, member] } });
+  },
+  saveMember: async (projectId, fields) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const members = team.members.map((m) => (m.id === fields.id ? { ...m, ...fields } : m));
+    return save({ ...project, team: { ...team, members } });
+  },
+  deleteMember: async (projectId, memberId) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    return save({
+      ...project,
+      team: { ...team, members: team.members.filter((m) => m.id !== memberId) },
+      tasks: project.tasks.map((t) => (t.assignee === memberId ? { ...t, assignee: null } : t)),
+    });
+  },
+  projectMessages: async (projectId) => structuredClone(messages.filter((m) => m.projectId === projectId)),
+  sendMessage: async (projectId, to, body, taskId) => {
+    messages = [
+      ...messages,
+      {
+        id: crypto.randomUUID(),
+        projectId,
+        at: Date.now(),
+        from: 'you',
+        to,
+        kind: 'message',
+        taskId,
+        body: required(body, 'message'),
+        readBy: ['you'],
+      },
+    ];
+    return structuredClone(messages.filter((m) => m.projectId === projectId));
+  },
+  readMessages: async (projectId) => {
+    messages = messages.map((m) =>
+      m.projectId === projectId && !m.readBy.includes('you') ? { ...m, readBy: [...m.readBy, 'you'] } : m,
+    );
+  },
+  memberMemory: async (projectId, memberId) => {
+    const project = find(projectId);
+    const member = project.team?.members.find((m) => m.id === memberId);
+    const bot = member && [...(project.team?.bots ?? []), ...bots].find((b) => b.id === member.botId);
+    if (!bot) return null;
+    const vault = '/Users/jules/Documents/Halden vault';
+    const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const global = bots.some((b) => b.id === bot.id);
+    return {
+      vault,
+      bot: global ? `${vault}/agents/${bot.slug}` : null,
+      project: `${vault}/projects/${slug}`,
+      member: `${vault}/projects/${slug}/agents/${bot.slug}`,
+    };
+  },
+  agentEvents: async (projectId, memberId, limit = 200) =>
+    events
+      .filter((e) => (!projectId || e.projectId === projectId) && (!memberId || e.memberId === memberId))
+      .slice(-limit),
+  memberStates: async () => deriveStates(events),
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);
@@ -1172,6 +1302,7 @@ export const browserBackend: Backend = {
       createdAt: Date.now(),
       taskId: session.taskId,
       agent: session.agent,
+      memberId: session.memberId ?? null,
       changes: 0,
       ahead: 0,
       behind: 0,

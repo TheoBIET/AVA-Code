@@ -4,6 +4,20 @@
 
 ### Latest (December 2026)
 
+- Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
+  `projects/ava-code/notes/multi-agent-workforce-design.md`). **Bots** are identities independent of their runtime
+  (`bots.rs`: global in `Data::workforce.bots`, or private in `Project::team.bots`); a project's **team** has
+  **members** (a bot in that project: runtime, model, instructions, autonomy, enabled). A member starts from the Team
+  tab in an agent terminal (`launch.rs`: identity via `--append-system-prompt` / Codex `developer_instructions`, its
+  vault folders via `--add-dir` / `writable_roots`, `AVA_MEMBER_ID` → the `X-AVA-Member` header), on a task in a new
+  session worktree. Memory: `agents/<bot>/` (global bots), `projects/<slug>/agents/<bot>/` (the member),
+  `projects/<slug>/` (the project). Agents report through Claude Code hooks and Codex `notify` to `/events`
+  (`events.rs`, a JSONL per day in the app data dir), never by reading terminals; states are derived from events.
+  `workforce.rs` adds 19 MCP tools to `ava-boards` (whoami, teams, bots, claim/assign/complete, messages, review,
+  blocker, delegate, handoff, active agents); messages persist in `Data::workforce.messages`. Hermes says
+  `X-AVA-Member: hermes` and leads with the vault skill `skills/team-lead`. UI: Home › Team (`WorkforceView`: blocked,
+  at work, bots, activity), the project's Team tab (`TeamView`), a task's Member. Not yet: AVA starting agents on its
+  own (headless runs, retries, timeouts), the pixel office, a dedicated dashboard.
 - Profile: the avatar at the bottom of the rail opens the user's page (`ProfileView`, ⇧⌘U); Settings moved to the gear
   above it. A header from GitHub (avatar, name, status, "Open to work", bio, company, location, website, followers),
   each field overridable, then a grid of blocks in the spirit of Bento and Linktree: GitHub numbers, contributions

@@ -675,7 +675,7 @@ pub async fn hermes_boards(install: String) -> Result<bool> {
 }
 
 /// Gives Hermes AVA's task boards (or takes them away), then restarts it so its gateway connects: Hermes then sees
-/// every project's board, as the orchestrator of all of them. It writes as agents started outside AVA may.
+/// every project's board, as the orchestrator of all of them, and leads their teams through the workforce tools.
 #[tauri::command]
 pub async fn hermes_connect_boards(install: String, on: bool) -> Result<()> {
     let container = install
@@ -694,6 +694,16 @@ pub async fn hermes_connect_boards(install: String, on: bool) -> Result<()> {
                 "set",
                 "mcp_servers.ava-boards.url",
                 &url,
+            ])?;
+            // Hermes says who it is: AVA lets it lead the teams (WF-8) and signs its changes with its name.
+            docker(&[
+                "exec",
+                &container,
+                "hermes",
+                "config",
+                "set",
+                &format!("mcp_servers.ava-boards.headers.{}", crate::board::MEMBER_HEADER),
+                crate::bots::HERMES,
             ])?;
         } else {
             docker(&[

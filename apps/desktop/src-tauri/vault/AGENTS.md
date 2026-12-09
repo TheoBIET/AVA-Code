@@ -25,6 +25,9 @@ Paths below start at the vault's root. Hermes sees it at `/vault`; on the Mac, A
 ## Forbidden
 
 - Never write into `agents/<another-agent>/`.
-- Never edit `agents/*/MEMORY.md` or `USER.md`: they are owned by Hermes's `memory` tool.
+- Never edit `agents/hermes/MEMORY.md` or `USER.md`: they are owned by Hermes's `memory` tool.
+- A member of a project's team (a bot AVA started, told its folders) writes its own memory only: what it learned in
+  this project into `projects/<slug>/agents/<bot>/`, what holds in every project into `agents/<bot>/`. A private bot
+  has no `agents/<bot>/`. It reads another member's memory, never writes it.
 - No secrets, no raw dumps, no task state (that is the job of AVA's boards), no second file on a subject that already
   has one.

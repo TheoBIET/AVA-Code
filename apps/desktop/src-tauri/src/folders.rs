@@ -374,6 +374,7 @@ mod tests {
             settings: Default::default(),
             views: vec![],
             history: vec![],
+            team: Default::default(),
         }
     }
 

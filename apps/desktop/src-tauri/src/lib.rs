@@ -6,6 +6,7 @@ mod app_icon;
 mod assignees;
 mod ava_skills;
 mod board;
+mod bots;
 mod browser;
 mod code;
 mod commit;
@@ -16,6 +17,7 @@ mod cursor;
 mod discord;
 mod docker;
 mod editorconfig;
+mod events;
 mod file_ops;
 mod files;
 mod folders;
@@ -25,6 +27,7 @@ mod hermes;
 mod ide;
 mod imports;
 mod inline_edit;
+mod launch;
 mod lint;
 mod lsp;
 mod manifest;
@@ -51,6 +54,7 @@ mod usage;
 mod user_settings;
 mod watch;
 mod website;
+mod workforce;
 
 use tauri::Manager;
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
@@ -186,6 +190,7 @@ pub fn run() {
             app.manage(settings);
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
+            app.manage(events::Events::open(dir.join("events")));
             app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
@@ -205,6 +210,21 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bots::list_bots,
+            bots::bot_templates,
+            bots::save_bot,
+            bots::delete_bot,
+            bots::save_project_bot,
+            bots::delete_project_bot,
+            bots::add_member,
+            bots::save_member,
+            bots::delete_member,
+            bots::project_messages,
+            bots::send_message,
+            bots::read_messages,
+            bots::member_memory,
+            events::agent_events,
+            events::member_states,
             lint::lint_file,
             file_ops::create_entry,
             file_ops::rename_entry,

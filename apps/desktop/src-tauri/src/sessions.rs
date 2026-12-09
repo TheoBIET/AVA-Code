@@ -31,6 +31,9 @@ pub struct Session {
     /// The agent started in it.
     #[serde(default)]
     pub agent: Option<AgentKind>,
+    /// The team member working in it (`bots::Member::id`).
+    #[serde(default)]
+    pub member_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,6 +49,7 @@ pub struct SessionView {
     pub created_at: Option<u64>,
     pub task_id: Option<String>,
     pub agent: Option<AgentKind>,
+    pub member_id: Option<String>,
     /// Uncommitted changes.
     pub changes: usize,
     pub ahead: u32,
@@ -112,8 +116,21 @@ pub async fn create_session(
     base: Option<String>,
     task_id: Option<String>,
     agent: Option<AgentKind>,
+    member_id: Option<String>,
 ) -> Result<String> {
     let root = folder(&store, &project_id)?;
+    let member_id = member_id.filter(|m| !m.is_empty());
+    if let Some(member) = &member_id {
+        let known = store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .is_some_and(|p| p.team.members.iter().any(|m| &m.id == member && m.enabled))
+        });
+        if !known {
+            return Err("This member is not in the team, or is disabled.".into());
+        }
+    }
     let task = match &task_id {
         Some(id) => store.read(|d| {
             d.projects
@@ -162,6 +179,7 @@ pub async fn create_session(
             created_at: now(),
             task_id,
             agent,
+            member_id,
         };
         Ok((session, path))
     })
@@ -206,6 +224,7 @@ pub async fn import_sessions(store: State<'_, Store>, project_id: String, paths:
                     created_at: now(),
                     task_id: None,
                     agent: None,
+                    member_id: None,
                 }
             })
             .collect::<Vec<_>>())
@@ -361,6 +380,7 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
                 created_at: own.map(|s| s.created_at),
                 task_id: own.and_then(|s| s.task_id.clone()),
                 agent: own.and_then(|s| s.agent),
+                member_id: own.and_then(|s| s.member_id.clone()),
                 changes: if missing { 0 } else { changes(dir) },
                 ahead,
                 behind,

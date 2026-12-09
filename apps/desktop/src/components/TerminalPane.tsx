@@ -87,6 +87,7 @@ export function TerminalPane({
   projectId,
   command,
   agent,
+  member = null,
   dir,
   workspace,
   visible,
@@ -96,6 +97,8 @@ export function TerminalPane({
   projectId: string;
   command: string[] | null;
   agent: string | null;
+  /** The team member the agent runs as. */
+  member?: string | null;
   dir: string | null;
   /** The folder the agent works in: its activity shows on the session. */
   workspace?: string | null;
@@ -248,10 +251,19 @@ export function TerminalPane({
     // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead.
     const stopDemo = native ? null : playDemoTerminal((text) => terminal.write(text), agent);
     if (native) {
-      terminalOpen(projectId, command, agent, dir, terminal.cols, terminal.rows, (bytes) => {
-        terminal.write(bytes);
-        if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
-      }).then(
+      terminalOpen(
+        projectId,
+        command,
+        agent,
+        dir,
+        terminal.cols,
+        terminal.rows,
+        (bytes) => {
+          terminal.write(bytes);
+          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+        },
+        member,
+      ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
           else id.current = opened;

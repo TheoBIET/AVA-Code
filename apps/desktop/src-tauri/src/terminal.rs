@@ -66,6 +66,7 @@ pub fn terminal_open(
     project_id: String,
     command: Option<Vec<String>>,
     agent: Option<crate::agents::AgentKind>,
+    member: Option<String>,
     dir: Option<String>,
     cols: u16,
     rows: u16,
@@ -79,6 +80,12 @@ pub fn terminal_open(
     };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let mut cmd = CommandBuilder::new(&shell);
+    // A team member runs on its own runtime, as itself (WF-3).
+    let launch = match member.as_deref().filter(|m| !m.is_empty()) {
+        Some(member) => Some(crate::launch::member(&app, &store, &project_id, member)?),
+        None => None,
+    };
+    let agent = launch.as_ref().map_or(agent, |l| Some(l.runtime));
     // An agent: its program and its account's environment, `command` being its arguments.
     let command = match agent {
         Some(kind) => {
@@ -97,23 +104,33 @@ pub fn terminal_open(
                     .and_then(|(_, value)| value.as_deref().map(std::path::PathBuf::from));
                 line.extend(crate::board::codex_args(home.as_deref()));
             }
-            line.extend(command.unwrap_or_default());
-            // Claude Code knows the project's memory, and may read and write it. Its settings file is in the account's
-            // folder, or next to `~/.claude` for the default account.
+            // Claude Code tells AVA what it does through hooks (events.rs).
+            if kind == crate::agents::AgentKind::Claude {
+                line.push("--settings".into());
+                line.push(crate::events::claude_settings());
+            }
+            let claude_json = env
+                .iter()
+                .find(|(variable, _)| variable.as_str() == "CLAUDE_CONFIG_DIR")
+                .and_then(|(_, value)| value.as_deref())
+                .map_or_else(
+                    || crate::agents::home().join(".claude.json"),
+                    |dir| std::path::Path::new(dir).join(".claude.json"),
+                );
+            let mut args = command.unwrap_or_default();
+            if let Some(launch) = &launch {
+                line.extend(launch.args(&claude_json));
+                launch.prompt_first(&mut args);
+            }
+            line.extend(args);
+            // Claude Code knows the project's memory, and may read and write it (a member gets its own folders
+            // instead). Its settings file is in the account's folder, or next to `~/.claude` for the default account.
             if kind == crate::agents::AgentKind::Claude
+                && launch.is_none()
                 && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
+                && let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id, &claude_json)
             {
-                let claude_json = env
-                    .iter()
-                    .find(|(variable, _)| variable.as_str() == "CLAUDE_CONFIG_DIR")
-                    .and_then(|(_, value)| value.as_deref())
-                    .map_or_else(
-                        || crate::agents::home().join(".claude.json"),
-                        |dir| std::path::Path::new(dir).join(".claude.json"),
-                    );
-                if let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id, &claude_json) {
-                    line.extend(args);
-                }
+                line.extend(args);
             }
             Some(line)
         }
@@ -130,11 +147,15 @@ pub fn terminal_open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "AVA");
-    // The boards know which project an agent started here works in.
+    // The boards know which project an agent started here works in, and which team member it is.
     cmd.env(crate::board::PROJECT_VARIABLE, &project_id);
     // And which agent it is: its changes on the board say Claude Code or Codex, not just "an agent".
     if let Some(kind) = agent {
         cmd.env(crate::board::AGENT_VARIABLE, kind.slug());
+    }
+    match &launch {
+        Some(launch) => cmd.env(crate::board::MEMBER_VARIABLE, &launch.member),
+        None => cmd.env_remove(crate::board::MEMBER_VARIABLE),
     }
     // Claude Code connects to AVA as its IDE: it sees the open file and the selection.
     if let Some(ide) = app
@@ -164,6 +185,19 @@ pub fn terminal_open(
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
+    // An agent's start and end are events (events.rs).
+    let started = agent.map(|kind| crate::events::NewEvent {
+        project_id: Some(project_id.clone()),
+        member_id: launch.as_ref().map(|l| l.member.clone()),
+        cwd: Some(cwd.to_string_lossy().into_owned()),
+        runtime: Some(kind),
+        kind: "started".into(),
+        detail: launch.as_ref().map(|l| l.name.clone()),
+        ..Default::default()
+    });
+    if let Some(event) = &started {
+        crate::events::record(&app, event.clone());
+    }
     terminals.open.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Terminal {
@@ -189,6 +223,16 @@ pub fn terminal_open(
         let ended = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         let code = ended.and_then(|mut t| t.child.wait().ok()).map(|s| s.exit_code());
         let _ = app.emit("terminal-exit", Exit { id, code });
+        if let Some(event) = started {
+            crate::events::record(
+                &app,
+                crate::events::NewEvent {
+                    kind: "ended".into(),
+                    detail: code.map(|c| format!("exit code {c}")),
+                    ..event
+                },
+            );
+        }
     });
     Ok(id)
 }

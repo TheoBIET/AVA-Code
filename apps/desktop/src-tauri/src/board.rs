@@ -39,6 +39,31 @@ pub fn board_mcp_url() -> String {
 pub const PROJECT_VARIABLE: &str = "AVA_PROJECT_ID";
 /// The agent AVA started in a terminal (`claude`, `codex`), sent as the `X-Ava-Agent` header.
 pub const AGENT_VARIABLE: &str = "AVA_AGENT";
+/// The environment variable that carries the team member an agent runs as, sent in the `X-AVA-Member` header.
+pub const MEMBER_VARIABLE: &str = "AVA_MEMBER_ID";
+/// The header that says which team member calls (`bots::Member::id`), or `hermes`.
+pub const MEMBER_HEADER: &str = "X-AVA-Member";
+
+/// Who calls the server: the project an agent was launched in (bearer token) and the team member it runs as, or
+/// Hermes. Both are empty for an agent started outside AVA.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Caller {
+    pub project: Option<String>,
+    pub member: Option<String>,
+    /// The agent AVA started (`AVA_AGENT`): the author of its changes when it is no team member.
+    pub agent: Option<String>,
+}
+
+impl Caller {
+    pub fn hermes(&self) -> bool {
+        self.member.as_deref() == Some(crate::bots::HERMES)
+    }
+
+    /// The team member's id, Hermes aside.
+    pub fn member_id(&self) -> Option<&str> {
+        self.member.as_deref().filter(|m| *m != crate::bots::HERMES)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +104,9 @@ pub async fn board_mcp_status(
         // Installs from before the agent header are outdated too.
         let said = String::from_utf8_lossy(&out.stdout);
         Ok(
-            if agent == AgentKind::Claude && !(said.contains(PROJECT_VARIABLE) && said.contains("X-Ava-Agent")) {
+            if agent == AgentKind::Claude
+                && !(said.contains(PROJECT_VARIABLE) && said.contains("X-Ava-Agent") && said.contains(MEMBER_VARIABLE))
+            {
                 McpState::Outdated
             } else {
                 McpState::Added
@@ -96,6 +123,7 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
     let url = board_mcp_url();
     let header = format!("Authorization: Bearer ${{{PROJECT_VARIABLE}:-}}");
     let agent_header = format!("X-Ava-Agent: ${{{AGENT_VARIABLE}:-}}");
+    let member = format!("{MEMBER_HEADER}: ${{{MEMBER_VARIABLE}:-}}");
     let args: Vec<&str> = match agent {
         AgentKind::Claude => vec![
             "mcp",
@@ -110,6 +138,8 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
             &header,
             "--header",
             &agent_header,
+            "--header",
+            &member,
         ],
         AgentKind::Codex => vec!["mcp", "add", "ava-boards", "--url", &url],
         _ => return Err("Only Claude Code and Codex are set up from AVA; give the address to the others.".into()),
@@ -166,7 +196,9 @@ fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
             "-c".into(),
             format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
             "-c".into(),
-            format!("mcp_servers.ava-boards.env_http_headers={{\"X-Ava-Agent\"=\"{AGENT_VARIABLE}\"}}"),
+            format!(
+                "mcp_servers.ava-boards.env_http_headers={{ \"X-Ava-Agent\" = \"{AGENT_VARIABLE}\", \"{MEMBER_HEADER}\" = \"{MEMBER_VARIABLE}\" }}"
+            ),
         ]
     } else {
         Vec::new()
@@ -183,15 +215,16 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     }
     let mut words = line.split_whitespace();
     let method = words.next().unwrap_or_default().to_owned();
-    // `/ide`: AVA's editor for Codex and other agents (ide.rs); anything else, the boards.
-    let editor = words
-        .next()
-        .is_some_and(|path| path == "/ide" || path.starts_with("/ide/") || path.starts_with("/ide?"));
+    // `/ide`: AVA's editor for Codex and other agents (ide.rs); `/events`, what agents do (events.rs); anything else,
+    // the boards.
+    let path = words.next().unwrap_or_default().to_owned();
+    let under =
+        |root: &str| path == root || path.starts_with(&format!("{root}/")) || path.starts_with(&format!("{root}?"));
+    let (editor, events) = (under("/ide"), under("/events"));
     let (mut length, mut host, mut origin) = (0usize, String::new(), false);
-    // The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`).
-    let mut caller = None;
-    // Which agent it is (`AVA_AGENT`): the author of its changes.
-    let mut agent: Option<String> = None;
+    // The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`), and the member it runs
+    // as (`AVA_MEMBER_ID`).
+    let mut caller = Caller::default();
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
@@ -205,14 +238,15 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
             "content-length" => length = value.parse().unwrap_or(0),
             "host" => host = value.to_owned(),
             "origin" => origin = true,
-            "x-ava-agent" => agent = Some(value.to_owned()).filter(|v| !v.is_empty()),
+            "x-ava-agent" => caller.agent = Some(value.to_owned()).filter(|v| !v.is_empty()),
             "authorization" => {
-                caller = value
+                caller.project = value
                     .strip_prefix("Bearer ")
                     .map(str::trim)
                     .filter(|v| !v.is_empty())
                     .map(str::to_owned);
             }
+            "x-ava-member" => caller.member = Some(value.to_owned()).filter(|v| !v.is_empty()),
             _ => {}
         }
     }
@@ -228,17 +262,23 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     if method != "POST" {
         return reply(&mut stream, "405 Method Not Allowed", None);
     }
-    let mut body = vec![0; length.min(1 << 20)];
+    // A hook's payload carries the file an agent writes: more room there.
+    let limit = if events { 8 << 20 } else { 1 << 20 };
+    let mut body = vec![0; length.min(limit)];
     if reader.read_exact(&mut body).is_err() {
         return;
     }
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
         return reply(&mut stream, "400 Bad Request", None);
     };
+    if events {
+        crate::events::posted(app, &request, caller.project.as_deref(), caller.member.as_deref());
+        return reply(&mut stream, "202 Accepted", None);
+    }
     let answered = if editor {
         crate::ide::mcp_answer(&request, app)
     } else {
-        answer(&request, app, caller.as_deref(), &actor_of(agent.as_deref()))
+        answer(&request, app, &caller)
     };
     match answered {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
@@ -267,7 +307,7 @@ fn actor_of(agent: Option<&str>) -> String {
     }
 }
 
-fn answer(request: &Value, app: &AppHandle, caller: Option<&str>, actor: &str) -> Option<Value> {
+fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
     let result = match method {
@@ -275,10 +315,17 @@ fn answer(request: &Value, app: &AppHandle, caller: Option<&str>, actor: &str) -
             "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "ava-code-boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "The task boards of the projects in AVA Code. Find the project with list_projects, \
-                read its board with list_tasks, then create tasks or move them as the work goes.",
+            "instructions": "The task boards of the projects in AVA Code, and their teams of agents. Find the project \
+                with list_projects, read its board with list_tasks, then create tasks or move them as the work goes. \
+                Launched by AVA as a team member, start with whoami and get_messages; claim_task before working on a \
+                task, complete_task when done, and talk to the team with send_message, request_review, \
+                report_blocker, delegate_task and request_handoff.",
         }),
-        "tools/list" => json!({ "tools": tools() }),
+        "tools/list" => {
+            let mut all = tools();
+            all.extend(crate::workforce::tools());
+            json!({ "tools": all })
+        }
         "tools/call" => {
             let name = request
                 .pointer("/params/name")
@@ -368,7 +415,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "update_task",
             "description": "Changes a task: its status (to move it on the board), title, description, priority, \
-                pull request or issue link. Fields left out stay as they are.",
+                pull request or issue link, assignee, parent. Fields left out stay as they are.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -389,6 +436,16 @@ fn tools() -> Vec<Value> {
                         "items": { "type": "string" },
                         "description": "The ids of the tasks that must be done before this one (it requires them); \
                             all of them, empty for none.",
+                    },
+                    "assignee": {
+                        "type": "string",
+                        "description": "The team member working on it: a member id or its bot's name (list_team); \
+                            empty for nobody.",
+                    },
+                    "parent_id": {
+                        "type": "string",
+                        "description": "Moves the task under this one, with its sub-tasks; empty puts it back on the \
+                            board.",
                     },
                 },
                 "required": ["project", "task_id"],
@@ -435,8 +492,9 @@ fn tools() -> Vec<Value> {
     ]
 }
 
-fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: &str) -> Result<String, String> {
+fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<String, String> {
     let store = app.state::<Store>();
+    let by = |d: &Data| actor(d, caller);
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     let changed = |project: Project| {
         let _ = app.emit("project-changed", &project);
@@ -466,8 +524,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
                         "folder": p.workspace.as_ref().or(p.path.as_ref()),
                         "services": services,
                         "tasks": counts,
-                        "yours": caller == Some(p.id.as_str()),
-                        "writable": d.settings.board_access.may_write(caller, &p.id, d),
+                        "yours": caller.project.as_deref() == Some(p.id.as_str()),
+                        "writable": may_write(d, caller, &p.id),
+                        "team": p.team.members.len(),
                     })
                 })
                 .collect();
@@ -504,6 +563,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
+                let actor = by(d);
                 let p = &mut d.projects[index];
                 let task = NewTask {
                     title: text("title").unwrap_or_default(),
@@ -513,7 +573,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
                     priority: None,
                     version: None,
                 };
-                tasks::create(p, task, crate::projects::now(), actor)?;
+                tasks::create(p, task, crate::projects::now(), &actor)?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
                 let description = text("description");
                 let priority = priority(text("priority"))?;
@@ -537,7 +597,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
                     if tags.is_some() {
                         fields.tags = tags;
                     }
-                    tasks::update(p, &created, fields, actor)?;
+                    tasks::update(p, &created, fields, &actor)?;
                 }
                 Ok((p.clone(), created))
             })?;
@@ -551,6 +611,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
+                let actor = by(d);
                 let p = &mut d.projects[index];
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
@@ -587,7 +648,14 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
                 if let Some(ids) = tags_of(args.get("blocked_by")) {
                     fields.blocked_by = Some(ids);
                 }
-                tasks::update(p, &id, fields, actor)?;
+                if let Some(assignee) = text("assignee") {
+                    fields.assignee = Some(member_of(&*d, index, &assignee)?);
+                }
+                let p = &mut d.projects[index];
+                tasks::update(p, &id, fields, &actor)?;
+                if let Some(parent) = text("parent_id") {
+                    tasks::reparent(p, &id, Some(parent), &actor)?;
+                }
                 Ok(p.clone())
             })?;
             changed(project);
@@ -600,8 +668,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
+                let actor = by(d);
                 let p = &mut d.projects[index];
-                tasks::comment(p, &id, &body, actor)?;
+                tasks::comment(p, &id, &body, &actor)?;
                 Ok(p.clone())
             })?;
             changed(project);
@@ -614,11 +683,12 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
+                let actor = by(d);
                 let p = &mut d.projects[index];
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
                 fields.archived = archived;
-                tasks::update(p, &id, fields, actor)?;
+                tasks::update(p, &id, fields, &actor)?;
                 Ok(p.clone())
             })?;
             changed(project);
@@ -637,7 +707,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>, actor: 
             changed(project);
             Ok(format!("Deleted task {id} and its sub-tasks."))
         }
-        _ => Err(format!("{name} is not a tool of AVA Code's boards.")),
+        _ => crate::workforce::call(name, args, app, caller)
+            .unwrap_or_else(|| Err(format!("{name} is not a tool of AVA Code's boards."))),
     }
 }
 
@@ -659,6 +730,9 @@ pub struct BoardAccess {
     /// Agents not launched from a project in AVA (a terminal elsewhere) may write to every board.
     #[serde(default = "yes")]
     pub outside: bool,
+    /// Hermes, the orchestrator, may write to every board and change the teams.
+    #[serde(default = "yes")]
+    pub orchestrator: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -676,6 +750,7 @@ impl Default for BoardAccess {
         Self {
             links: Vec::new(),
             outside: true,
+            orchestrator: true,
         }
     }
 }
@@ -689,12 +764,75 @@ impl BoardAccess {
     }
 }
 
-fn guard(data: &Data, caller: Option<&str>, index: usize) -> Result<(), String> {
+/// Whether the caller may write to the target's board: Hermes as the orchestrator rule says, the others as the boards'.
+pub(crate) fn may_write(data: &Data, caller: &Caller, target: &str) -> bool {
+    let access = &data.settings.board_access;
+    if caller.hermes() {
+        return access.orchestrator;
+    }
+    access.may_write(caller.project.as_deref(), target, data)
+}
+
+/// The name written in a task's activity for the caller: its bot's name, Hermes, or "agent".
+pub(crate) fn actor(data: &Data, caller: &Caller) -> String {
+    if caller.hermes() {
+        return "Hermes".into();
+    }
+    caller
+        .member_id()
+        .and_then(|m| {
+            let project = data.projects.iter().find(|p| Some(&p.id) == caller.project.as_ref())?;
+            project.team.members.iter().any(|x| x.id == m).then_some(project)
+        })
+        .map_or_else(
+            || actor_of(caller.agent.as_deref()),
+            |project| crate::bots::display_name(data, project, caller.member_id().unwrap_or_default()),
+        )
+}
+
+/// The member an `assignee` argument names in the project: `None` for an empty one.
+fn member_of(data: &Data, index: usize, key: &str) -> Result<Option<String>, String> {
+    if key.trim().is_empty() {
+        return Ok(None);
+    }
+    let project = &data.projects[index];
+    crate::bots::find_member(data, project, key)
+        .map(|m| Some(m.id.clone()))
+        .ok_or_else(|| format!("{key} is not in {}'s team: see list_team.", project.name))
+}
+
+/// A team member's writes need it to be in its project's team, and enabled.
+pub(crate) fn check_member(data: &Data, caller: &Caller) -> Result<(), String> {
+    let Some(member) = caller.member_id() else {
+        return Ok(());
+    };
+    let found = data
+        .projects
+        .iter()
+        .find(|p| Some(&p.id) == caller.project.as_ref())
+        .and_then(|p| p.team.members.iter().find(|m| m.id == member));
+    match found {
+        Some(m) if m.enabled => Ok(()),
+        Some(_) => Err("You are disabled in this project's team: AVA refuses your writes. Tell the user.".into()),
+        None => Err("You are not in this project's team anymore: AVA refuses your writes.".into()),
+    }
+}
+
+pub(crate) fn guard(data: &Data, caller: &Caller, index: usize) -> Result<(), String> {
+    check_member(data, caller)?;
     let target = &data.projects[index];
-    if data.settings.board_access.may_write(caller, &target.id, data) {
+    if may_write(data, caller, &target.id) {
         return Ok(());
     }
-    let from = caller.and_then(|c| data.projects.iter().find(|p| p.id == c));
+    if caller.hermes() {
+        return Err(
+            "Hermes may not write to the boards: the user turned it off in AVA, Settings, Integrations.".into(),
+        );
+    }
+    let from = caller
+        .project
+        .as_deref()
+        .and_then(|c| data.projects.iter().find(|p| p.id == c));
     Err(match from {
         Some(from) => format!(
             "You work in {}: you may write to its board, not to {}'s. The user links boards in AVA, Settings, \
@@ -747,7 +885,7 @@ fn services_of(project: &Project, value: Option<&Value>) -> Result<Option<Vec<St
 }
 
 /// `None`: not given; `Some(None)`: removed.
-fn priority(value: Option<String>) -> Result<Option<Option<Priority>>, String> {
+pub(crate) fn priority(value: Option<String>) -> Result<Option<Option<Priority>>, String> {
     match value.as_deref() {
         None => Ok(None),
         Some("" | "none") => Ok(Some(None)),
@@ -755,11 +893,11 @@ fn priority(value: Option<String>) -> Result<Option<Option<Priority>>, String> {
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, String> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, String> {
     serde_json::from_value(json!(value)).map_err(|_| format!("{value} is not one of the accepted values."))
 }
 
-fn position(projects: &[Project], key: &str) -> Result<usize, String> {
+pub(crate) fn position(projects: &[Project], key: &str) -> Result<usize, String> {
     projects
         .iter()
         .position(|p| p.id == key || p.name.eq_ignore_ascii_case(key))

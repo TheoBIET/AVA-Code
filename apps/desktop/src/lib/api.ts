@@ -244,6 +244,8 @@ export type Task = {
   tags?: string[];
   /** The tasks that must be done first: this one requires them, they block it. */
   blockedBy?: string[];
+  /** The team member working on it (`Member.id`). */
+  assignee?: string | null;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
@@ -291,7 +293,12 @@ export type TaskFilter = {
  * Which boards agents may write to: an agent launched by AVA in a project writes to its board and the boards linked
  * from it (`from` → `to`); other agents, as `outside` says. Reading is open to all.
  */
-export type BoardAccess = { links: { from: string; to: string }[]; outside: boolean };
+export type BoardAccess = {
+  links: { from: string; to: string }[];
+  outside: boolean;
+  /** Hermes may write to every board and change the teams. */
+  orchestrator?: boolean;
+};
 
 /** How an agent has one of AVA's skills: `linked` is a link to a folder of its own, left alone. */
 export type AvaSkillState = 'missing' | 'current' | 'outdated' | 'linked';
@@ -330,6 +337,7 @@ export type TaskFields = Pick<
   | 'archived'
   | 'tags'
   | 'blockedBy'
+  | 'assignee'
 >;
 
 export type Project = {
@@ -359,7 +367,94 @@ export type Project = {
   views?: TaskView[];
   /** What changed on the project itself (name, services, settings), oldest first; the tasks keep their own. */
   history?: TaskActivity[];
+  /** Its team: its private bots, and the members (global or private bots) working on it. */
+  team?: Team;
 };
+
+/** An identity independent of the agent that runs it: a Developer, a Reviewer… */
+export type Bot = {
+  id: string;
+  /** Its folder in the memory vault (`agents/<slug>/`), set once. */
+  slug: string;
+  name: string;
+  /** One line: "Fullstack developer". */
+  role: string;
+  emoji: string;
+  /** One of the cover colours. */
+  color: string;
+  /** Markdown: who it is. */
+  description: string;
+  /** Markdown: how it works, given to the agent that runs it. */
+  instructions: string;
+  skills: string[];
+  /** The agents that may run it, the first by default. */
+  runtimes: AgentKind[];
+  model: string | null;
+  createdAt: number;
+};
+
+/** A bot as it is sent: no id makes a new one. */
+export type BotInput = Omit<Bot, 'id' | 'slug' | 'createdAt'> & { id?: string | null };
+
+/** How far a member goes without asking when AVA starts it on its own. */
+export type Autonomy = 'ask' | 'edits' | 'full';
+
+/** A bot in a project's team. */
+export type Member = {
+  id: string;
+  botId: string;
+  /** The agent that runs it here; null is its bot's first. */
+  runtime: AgentKind | null;
+  model: string | null;
+  /** Markdown: what it must know in this project. */
+  instructions: string;
+  autonomy: Autonomy;
+  /** A disabled member keeps its memory, and AVA refuses its writes. */
+  enabled: boolean;
+  createdAt: number;
+};
+
+export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
+
+export type Team = { bots: Bot[]; members: Member[] };
+
+export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
+
+/** A message between members, Hermes and the user, in a project. */
+export type TeamMessage = {
+  id: string;
+  projectId: string;
+  at: number;
+  /** A member id, `hermes` or `you`. */
+  from: string;
+  /** `member:<id>`, `bot:<id>`, `team`, `hermes` or `you`. */
+  to: string;
+  kind: MessageKind;
+  taskId: string | null;
+  body: string;
+  readBy: string[];
+};
+
+/** Something an agent did, from its hooks, its MCP calls or its terminal. */
+export type AgentEvent = {
+  id: number;
+  at: number;
+  projectId: string | null;
+  memberId: string | null;
+  cwd: string | null;
+  runtime: AgentKind | null;
+  kind: string;
+  detail: string | null;
+  taskId: string | null;
+  to: string | null;
+};
+
+export type Presence = 'working' | 'waiting' | 'blocked' | 'idle' | 'offline';
+
+export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
+
+/** A member's memory folders in the vault. */
+export type MemberMemory = { vault: string; bot: string | null; project: string; member: string };
 
 export type Banner =
   | { kind: 'pattern'; pattern: string; color: string }
@@ -624,6 +719,7 @@ export type Session = {
   createdAt: number | null;
   taskId: string | null;
   agent: AgentKind | null;
+  memberId?: string | null;
   /** Uncommitted changes. */
   changes: number;
   ahead: number;
@@ -644,7 +740,14 @@ export type ProjectSessions = {
   sessions: Session[];
 };
 
-export type NewSession = { name: string; base: string | null; taskId: string | null; agent: AgentKind | null };
+export type NewSession = {
+  name: string;
+  base: string | null;
+  taskId: string | null;
+  agent: AgentKind | null;
+  /** The team member who works in it. */
+  memberId?: string | null;
+};
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
 /** How a file is stored, kept when AVA saves it. A file neither UTF-8 nor UTF-16 reads as ISO-8859-1, losslessly. */
@@ -1095,6 +1198,27 @@ export type Backend = {
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
+  /** The global bots. */
+  listBots: () => Promise<Bot[]>;
+  botTemplates: () => Promise<BotInput[]>;
+  /** Creates or changes a global bot; the global bots as they now are. */
+  saveBot: (bot: BotInput) => Promise<Bot[]>;
+  /** Refused while a team uses it. */
+  deleteBot: (botId: string) => Promise<Bot[]>;
+  saveProjectBot: (projectId: string, bot: BotInput) => Promise<Project>;
+  deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
+  addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
+  saveMember: (projectId: string, member: MemberFields) => Promise<Project>;
+  deleteMember: (projectId: string, memberId: string) => Promise<Project>;
+  /** A project's messages, oldest first. */
+  projectMessages: (projectId: string) => Promise<TeamMessage[]>;
+  /** The user writes to a member, a bot (`bot:<id>`), the team or Hermes. */
+  sendMessage: (projectId: string, to: string, body: string, taskId: string | null) => Promise<TeamMessage[]>;
+  readMessages: (projectId: string) => Promise<void>;
+  /** Where a member's memory is in the vault; null without a vault. */
+  memberMemory: (projectId: string, memberId: string) => Promise<MemberMemory | null>;
+  agentEvents: (projectId: string | null, memberId: string | null, limit?: number) => Promise<AgentEvent[]>;
+  memberStates: () => Promise<Record<string, MemberState>>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
   /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
   createSession: (projectId: string, session: NewSession) => Promise<string>;
@@ -1321,6 +1445,21 @@ const tauriBackend: Backend = {
   openKeybindingsFile: () => invoke('open_keybindings_file'),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
+  listBots: () => invoke('list_bots'),
+  botTemplates: () => invoke('bot_templates'),
+  saveBot: (bot) => invoke('save_bot', { bot }),
+  deleteBot: (botId) => invoke('delete_bot', { botId }),
+  saveProjectBot: (projectId, bot) => invoke('save_project_bot', { projectId, bot }),
+  deleteProjectBot: (projectId, botId) => invoke('delete_project_bot', { projectId, botId }),
+  addMember: (projectId, botId, runtime) => invoke('add_member', { projectId, botId, runtime }),
+  saveMember: (projectId, member) => invoke('save_member', { projectId, member }),
+  deleteMember: (projectId, memberId) => invoke('delete_member', { projectId, memberId }),
+  projectMessages: (projectId) => invoke('project_messages', { projectId }),
+  sendMessage: (projectId, to, body, taskId) => invoke('send_message', { projectId, to, body, taskId }),
+  readMessages: (projectId) => invoke('read_messages', { projectId }),
+  memberMemory: (projectId, memberId) => invoke('member_memory', { projectId, memberId }),
+  agentEvents: (projectId, memberId, limit) => invoke('agent_events', { projectId, memberId, limit }),
+  memberStates: () => invoke('member_states'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),
   sessionAgent: (projectId, path, kind) => invoke('session_agent', { projectId, path, kind }),

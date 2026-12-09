@@ -24,6 +24,9 @@ pub struct Data {
     pub rail: Vec<crate::rail::RailEntry>,
     #[serde(default)]
     pub settings: Settings,
+    /// The global bots and every project's messages.
+    #[serde(default)]
+    pub workforce: crate::bots::Workforce,
 }
 
 /// The user's settings. No secrets: GitHub tokens come from the GitHub CLI when needed.
@@ -95,6 +98,9 @@ pub struct Project {
     /// What changed on the project itself, oldest first: its name, services and settings. The tasks keep their own.
     #[serde(default)]
     pub history: Vec<crate::tasks::Activity>,
+    /// Its team: the bots working on it (global ones by reference, and its private ones).
+    #[serde(default)]
+    pub team: crate::bots::Team,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +221,7 @@ mod tests {
                     settings: Default::default(),
                     views: vec![],
                     history: vec![],
+                    team: Default::default(),
                 });
                 Ok(())
             })

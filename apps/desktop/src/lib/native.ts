@@ -20,11 +20,13 @@ export async function terminalOpen(
   cols: number,
   rows: number,
   onData: (bytes: Uint8Array) => void,
+  /** A team member: it runs on its own runtime, as itself. */
+  member: string | null = null,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, dir, cols, rows, output });
+  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output });
 }
 
 export const terminalWrite = (id: number, data: string) => invoke<void>('terminal_write', { id, data });

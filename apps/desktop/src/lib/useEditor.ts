@@ -25,6 +25,8 @@ export type EditorTab = {
   conversation?: string | null;
   /** When an agent tab opened (ISO), to find the conversation Codex started. */
   started?: string | null;
+  /** The team member the agent runs as. */
+  member?: string | null;
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
@@ -315,6 +317,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       agent: string | null = null,
       inWorkspace: string | null = null,
       conversation: string | null = null,
+      member: string | null = null,
     ) => {
       const path = `terminal:${crypto.randomUUID()}`;
       const started = agent ? new Date().toISOString() : null;
@@ -329,6 +332,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
         workspace: inWorkspace,
         conversation,
         started,
+        member,
       });
       return path;
     },

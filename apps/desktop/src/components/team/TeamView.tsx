@@ -1,0 +1,591 @@
+import DOMPurify from 'dompurify';
+import { ArrowUpRight, Bot as BotIcon, Play, Plus, Send } from 'lucide-react';
+import { marked } from 'marked';
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+
+import {
+  AGENT_NAMES,
+  api,
+  type Autonomy,
+  type Bot,
+  type BotInput,
+  errorMessage,
+  type Member,
+  type MemberMemory,
+  type Project,
+  type TeamMessage,
+} from '@/lib/api';
+import { formatAgo } from '@/lib/format';
+import type { ProjectActions } from '@/lib/useProjects';
+import {
+  botOf,
+  describeEvent,
+  memberName,
+  PRESENCE_LABEL,
+  recipientName,
+  runtimeOf,
+  useAgentEvents,
+  useBots,
+  useMemberStates,
+  useMessages,
+} from '@/lib/workforce';
+
+import { MarkdownEditor } from '../MarkdownEditor';
+import { useOverlay } from '../Overlay';
+import { ProviderIcon } from '../ProviderIcon';
+import { StatusIcon } from '../StatusIcon';
+import { Button, Select } from '../ui';
+import { BotAvatar } from './BotAvatar';
+import { BotEditor } from './BotEditor';
+
+const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
+  { id: 'ask', label: 'Asks first', detail: 'Your session settings: it asks before acting as they say.' },
+  { id: 'edits', label: 'Edits on its own', detail: 'Edits files in its session; asks before commands.' },
+  { id: 'full', label: 'Works on its own', detail: 'Edits and runs commands in its session without asking.' },
+];
+
+/**
+ * A project's team (WF-1): the bots working on it as members, each on its runtime, with its own instructions and
+ * memory here; who is doing what right now (WF-6), and the team's messages (WF-5). A member starts in a session from
+ * here, on a task or not (WF-3).
+ */
+export function TeamView({
+  project,
+  actions,
+  onStart,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  /** Starts the member in an agent terminal: in a new session for the task, or where the project is. */
+  onStart: (member: Member, taskId: string | null) => Promise<void>;
+}) {
+  const { bots } = useBots();
+  const states = useMemberStates();
+  const overlay = useOverlay();
+  const members = project.team?.members ?? [];
+  const [selected, setSelected] = useState<string | null>(() => members[0]?.id ?? null);
+  const [editing, setEditing] = useState<{ bot: BotInput | Bot; private: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const member = members.find((m) => m.id === selected) ?? members[0] ?? null;
+
+  const run = (work: () => Promise<unknown>) =>
+    void work().then(
+      () => setError(null),
+      (e: unknown) => setError(errorMessage(e)),
+    );
+
+  function addMenu(event: MouseEvent) {
+    const all = [...(project.team?.bots ?? []), ...(bots ?? [])];
+    const free = all.filter((b) => !members.some((m) => m.botId === b.id));
+    overlay.openMenu(event, [
+      ...free.map((b) => ({
+        label: b.name,
+        hint: b.role || (project.team?.bots.includes(b) ? 'Private' : undefined),
+        onSelect: () =>
+          run(async () => {
+            const next = await api.addMember(project.id, b.id, null);
+            actions.replace(next);
+            setSelected(next.team?.members.find((m) => m.botId === b.id)?.id ?? null);
+          }),
+      })),
+      ...(free.length ? (['separator'] as const) : []),
+      {
+        label: 'New private bot…',
+        hint: 'Only in this project',
+        onSelect: () => setEditing({ bot: blankBot(), private: true }),
+      },
+    ]);
+  }
+
+  async function saveBot(input: BotInput, isPrivate: boolean) {
+    if (isPrivate) {
+      const next = await api.saveProjectBot(project.id, input);
+      actions.replace(next);
+      // A new private bot joins the team at once.
+      const added = next.team?.bots.find((b) => b.name === input.name.trim() && !input.id);
+      if (added && !next.team?.members.some((m) => m.botId === added.id)) {
+        const withMember = await api.addMember(project.id, added.id, null);
+        actions.replace(withMember);
+        setSelected(withMember.team?.members.find((m) => m.botId === added.id)?.id ?? null);
+      }
+    } else {
+      await api.saveBot(input);
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 animate-enter">
+      <div className="flex w-[22rem] shrink-0 flex-col border-r border-border">
+        <div className="flex h-12 items-center gap-2 border-b border-border px-4">
+          <h2 className="flex-1 font-medium">
+            Team <span className="text-muted tabular-nums">{members.length}</span>
+          </h2>
+          <Button onClick={addMenu}>
+            <Plus /> Add
+          </Button>
+        </div>
+        {members.length === 0 ? (
+          <div className="flex flex-col items-start gap-3 p-4 text-muted">
+            <p>
+              No one in the team yet. Add a bot made on Home › Team, or one only this project has: each becomes a member
+              with its own runtime, instructions and memory here.
+            </p>
+            <Button onClick={addMenu}>
+              <Plus /> Add a bot
+            </Button>
+          </div>
+        ) : (
+          <ul className="min-h-0 flex-1 overflow-y-auto py-1">
+            {members.map((m) => {
+              const bot = botOf(project, bots ?? [], m);
+              const state = states[m.id];
+              const presence = m.enabled ? (state?.state ?? 'offline') : 'disabled';
+              const open = project.tasks.filter((t) => t.assignee === m.id && t.status !== 'done' && !t.archived);
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(m.id)}
+                    className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors duration-100 ${
+                      member?.id === m.id ? 'bg-active' : 'hover:bg-hover'
+                    }`}
+                  >
+                    <BotAvatar bot={bot} presence={presence} />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
+                        <ProviderIcon kind={runtimeOf(m, bot)} className="size-3" />
+                      </span>
+                      <span className="truncate text-xs text-muted">
+                        {state?.last && m.enabled
+                          ? describeEvent(state.last)
+                          : `${PRESENCE_LABEL[presence]}${open.length ? ` · ${open.length} task${open.length > 1 ? 's' : ''}` : ''}`}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <Conversation project={project} bots={bots ?? []} />
+      </div>
+
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        {error && <p className="mx-6 mt-4 text-danger">{error}</p>}
+        {member ? (
+          <MemberDetail
+            key={member.id}
+            project={project}
+            bots={bots ?? []}
+            member={member}
+            actions={actions}
+            onStart={(taskId) => run(() => onStart(member, taskId))}
+            onEditBot={(bot) => setEditing({ bot, private: project.team?.bots.some((b) => b.id === bot.id) ?? false })}
+            onRemove={async () => {
+              const bot = botOf(project, bots ?? [], member);
+              const ok = await overlay.confirm({
+                title: `Take ${bot?.name ?? 'this member'} out of the team?`,
+                body: 'Its tasks go back to nobody. Its memory stays in the vault, and it can join again.',
+                confirmLabel: 'Take out',
+                danger: true,
+              });
+              if (ok) run(async () => actions.replace(await api.deleteMember(project.id, member.id)));
+            }}
+            onError={setError}
+          />
+        ) : (
+          <div className="grid h-full place-items-center p-10 text-center text-muted">
+            <div className="flex max-w-sm flex-col items-center gap-3">
+              <BotIcon className="size-6 text-faint" />
+              <p>
+                Members work in sessions of their own, talk through AVA and hand work to each other. Hermes can lead
+                them.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {editing && (
+        <BotEditor
+          bot={editing.bot}
+          scope={editing.private ? `Private to ${project.name}` : 'Global: every project whose team it is in'}
+          onSave={(input) => saveBot(input, editing.private)}
+          onDelete={
+            editing.private && editing.bot.id
+              ? async () => {
+                  const id = editing.bot.id ?? '';
+                  const ok = await overlay.confirm({
+                    title: `Delete ${editing.bot.name}?`,
+                    body: 'Only a bot no member uses can go. Its memory stays in the vault.',
+                    confirmLabel: 'Delete',
+                    danger: true,
+                  });
+                  if (ok) actions.replace(await api.deleteProjectBot(project.id, id));
+                  return ok;
+                }
+              : undefined
+          }
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function blankBot(): BotInput {
+  return {
+    id: null,
+    name: '',
+    role: '',
+    emoji: '🤖',
+    color: 'teal',
+    description: '',
+    instructions: '',
+    skills: [],
+    runtimes: ['claude'],
+    model: null,
+  };
+}
+
+function MemberDetail({
+  project,
+  bots,
+  member,
+  actions,
+  onStart,
+  onEditBot,
+  onRemove,
+  onError,
+}: {
+  project: Project;
+  bots: Bot[];
+  member: Member;
+  actions: ProjectActions;
+  onStart: (taskId: string | null) => void;
+  onEditBot: (bot: Bot) => void;
+  onRemove: () => void;
+  onError: (error: string | null) => void;
+}) {
+  const bot = botOf(project, bots, member);
+  const isPrivate = project.team?.bots.some((b) => b.id === member.botId) ?? false;
+  const states = useMemberStates();
+  const state = states[member.id];
+  const events = useAgentEvents(project.id, member.id, 30);
+  const [memory, setMemory] = useState<MemberMemory | null>(null);
+  const [taskId, setTaskId] = useState('');
+  const runtime = runtimeOf(member, bot);
+  const tasks = project.tasks.filter((t) => t.assignee === member.id && !t.archived);
+  const startable = project.tasks.filter((t) => t.status !== 'done' && !t.archived && !t.parentId);
+
+  useEffect(() => {
+    let live = true;
+    api.memberMemory(project.id, member.id).then(
+      (m) => live && setMemory(m),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.id, member.id]);
+
+  function save(fields: Partial<Member>) {
+    const next = { ...member, ...fields };
+    void api
+      .saveMember(project.id, {
+        id: next.id,
+        runtime: next.runtime,
+        model: next.model,
+        instructions: next.instructions,
+        autonomy: next.autonomy,
+        enabled: next.enabled,
+      })
+      .then(
+        (p) => {
+          actions.replace(p);
+          onError(null);
+        },
+        (e: unknown) => onError(errorMessage(e)),
+      );
+  }
+
+  const presence = member.enabled ? (state?.state ?? 'offline') : 'disabled';
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-8">
+      <header className="flex items-start gap-4">
+        <BotAvatar bot={bot} size={48} presence={presence} />
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-semibold tracking-[-0.015em]">{bot?.name ?? 'Missing bot'}</h1>
+          <p className="text-muted">
+            {bot?.role || 'No role'} · {isPrivate ? `private to ${project.name}` : 'global bot'} ·{' '}
+            {PRESENCE_LABEL[presence]}
+            {state?.running ? ` · ${state.running} running` : ''}
+          </p>
+          {bot && bot.skills.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {bot.skills.map((s) => (
+                <span key={s} className="rounded bg-hover px-1.5 py-0.5 text-xs text-muted">
+                  {s}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        {bot && (
+          <Button onClick={() => onEditBot(bot)}>
+            Edit bot <ArrowUpRight />
+          </Button>
+        )}
+      </header>
+
+      <section className="flex flex-wrap items-end gap-3 rounded-lg border border-border p-4">
+        <label className="flex min-w-56 flex-1 flex-col gap-1.5">
+          <span className="text-xs text-muted">Start in a session of its own, on</span>
+          <Select value={taskId} onChange={(e) => setTaskId(e.target.value)}>
+            <option value="">No task: the project’s current folder</option>
+            {startable.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <Button variant="primary" disabled={!member.enabled} onClick={() => onStart(taskId || null)}>
+          <Play /> Start on {AGENT_NAMES[runtime]}
+        </Button>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">In {project.name}</h3>
+        <div className="divide-y divide-border rounded-lg border border-border">
+          <Row label="Runtime" detail="The agent that runs it here.">
+            <Select
+              value={runtime}
+              onChange={(e) => {
+                const kind = (bot?.runtimes ?? []).find((k) => k === e.target.value);
+                if (kind) save({ runtime: kind });
+              }}
+              aria-label="Runtime"
+            >
+              {(bot?.runtimes ?? ['claude']).map((kind) => (
+                <option key={kind} value={kind}>
+                  {AGENT_NAMES[kind]}
+                </option>
+              ))}
+            </Select>
+          </Row>
+          <Row label="Autonomy" detail={AUTONOMY.find((a) => a.id === member.autonomy)?.detail ?? ''}>
+            <Select
+              value={member.autonomy}
+              onChange={(e) => {
+                const autonomy = AUTONOMY.find((a) => a.id === e.target.value)?.id;
+                if (autonomy) save({ autonomy });
+              }}
+              aria-label="Autonomy"
+            >
+              {AUTONOMY.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </Select>
+          </Row>
+          <Row
+            label="Enabled"
+            detail={
+              member.enabled ? 'It may work and write to the board.' : 'AVA refuses its writes; its memory stays.'
+            }
+          >
+            <input
+              type="checkbox"
+              className="size-4 accent-accent"
+              checked={member.enabled}
+              onChange={(e) => save({ enabled: e.target.checked })}
+              aria-label="Enabled"
+            />
+          </Row>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs text-muted">What it must know here, on top of its bot’s instructions</span>
+          <div className="rounded-md border border-border px-3 py-2">
+            <MarkdownEditor
+              value={member.instructions}
+              onSave={(instructions) => save({ instructions })}
+              label="Instructions for this project"
+              placeholder="Conventions, deadlines, what to leave alone…"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">
+          Tasks <span className="text-muted tabular-nums">{tasks.length}</span>
+        </h3>
+        {tasks.length === 0 ? (
+          <p className="text-muted">None yet. Give it one from a task’s assignee, or let it claim one.</p>
+        ) : (
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {tasks.map((t) => (
+              <li key={t.id} className="flex items-center gap-2 px-3 py-2">
+                <StatusIcon status={t.status} />
+                <span className="truncate">{t.title}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">Memory</h3>
+        {memory ? (
+          <ul className="divide-y divide-border rounded-lg border border-border font-mono text-xs">
+            <MemoryRow label="Its own, here" path={memory.member} />
+            <MemoryRow label="The project’s" path={memory.project} />
+            {memory.bot ? (
+              <MemoryRow label={`${bot?.name ?? 'The bot'}’s, every project`} path={memory.bot} />
+            ) : (
+              <li className="px-3 py-2 font-sans text-muted">A private bot has no memory outside this project.</li>
+            )}
+          </ul>
+        ) : (
+          <p className="text-muted">Choose a memory vault in the Memory tab: members get their folders in it.</p>
+        )}
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">Activity</h3>
+        {events.length === 0 ? (
+          <p className="text-muted">Nothing yet today.</p>
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {events.map((e) => (
+              <li key={e.id} className="flex gap-3 text-[13px]">
+                <span className="w-20 shrink-0 text-xs text-muted tabular-nums">{formatAgo(e.at / 1000)}</span>
+                <span className="min-w-0 truncate">{describeEvent(e)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <div>
+        <Button variant="danger" onClick={onRemove}>
+          Take out of the team…
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, detail, children }: { label: string; detail: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-4 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div>{label}</div>
+        <div className="text-xs text-muted">{detail}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function MemoryRow({ label, path }: { label: string; path: string }) {
+  return (
+    <li className="flex items-center gap-3 px-3 py-2">
+      <span className="w-40 shrink-0 font-sans text-muted">{label}</span>
+      <span className="min-w-0 truncate select-text" title={path}>
+        {path}
+      </span>
+    </li>
+  );
+}
+
+const KIND_LABEL: Record<TeamMessage['kind'], string> = {
+  message: '',
+  review: 'Review',
+  handoff: 'Handoff',
+  blocker: 'Blocked',
+  delegation: 'Task',
+  result: 'Result',
+};
+
+/** The team's messages, and a line to write to a member, the team or Hermes. */
+function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
+  const { messages, setMessages } = useMessages(project.id);
+  const [to, setTo] = useState('team');
+  const [draft, setDraft] = useState('');
+  const [key, setKey] = useState(0);
+  const members = project.team?.members ?? [];
+  const unread = useMemo(() => (messages ?? []).filter((m) => !m.readBy.includes('you')).length, [messages]);
+  const list = useRef<HTMLOListElement>(null);
+  const count = messages?.length ?? 0;
+
+  // The newest message is the one to read: the list starts, and stays, at its end.
+  useEffect(() => {
+    if (count > 0) list.current?.scrollTo({ top: list.current.scrollHeight });
+  }, [count]);
+
+  useEffect(() => {
+    if (unread > 0) void api.readMessages(project.id).catch(() => {});
+  }, [project.id, unread]);
+
+  async function send() {
+    if (!draft.trim()) return;
+    setMessages(await api.sendMessage(project.id, to, draft, null));
+    setDraft('');
+    setKey((k) => k + 1);
+  }
+
+  return (
+    <div className="flex max-h-[55%] min-h-48 flex-col border-t border-border">
+      <div className="flex h-10 shrink-0 items-center px-4 text-xs font-medium text-muted">Messages</div>
+      <ol ref={list} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-3">
+        {(messages ?? []).length === 0 && <li className="text-muted">No messages yet.</li>}
+        {(messages ?? []).map((m) => (
+          <li key={m.id} className="flex flex-col gap-0.5">
+            <span className="flex items-baseline gap-1.5 text-xs text-muted">
+              <span className="font-medium text-foreground">{memberName(project, bots, m.from)}</span>
+              <span>to {recipientName(project, bots, m.to)}</span>
+              {KIND_LABEL[m.kind] && (
+                <span className={m.kind === 'blocker' ? 'text-danger' : 'text-accent'}>{KIND_LABEL[m.kind]}</span>
+              )}
+              <span className="ml-auto shrink-0 tabular-nums">{formatAgo(m.at / 1000)}</span>
+            </span>
+            <div
+              className="readme text-[13px]"
+              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(m.body, { async: false })) }}
+            />
+          </li>
+        ))}
+      </ol>
+      <div className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
+        <div className="flex items-center gap-2">
+          <Select value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" className="min-w-0 flex-1">
+            <option value="team">The team</option>
+            <option value="hermes">Hermes</option>
+            {members.map((m) => (
+              <option key={m.id} value={`member:${m.id}`}>
+                {memberName(project, bots, m.id)}
+              </option>
+            ))}
+          </Select>
+          <Button variant="primary" onClick={() => void send()} disabled={!draft.trim()} aria-label="Send">
+            <Send />
+          </Button>
+        </div>
+        <div className="max-h-28 overflow-y-auto rounded-md border border-border-strong px-2 py-1">
+          <MarkdownEditor
+            key={key}
+            value=""
+            onChange={setDraft}
+            onSubmit={() => void send()}
+            label="Message"
+            placeholder="Write to the team… ⌘↵ sends"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -26,7 +26,7 @@ import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
 
-const TABS: ProjectTab[] = ['overview', 'tasks', 'releases', 'sessions', 'code', 'skills', 'mcp'];
+const TABS: ProjectTab[] = ['overview', 'tasks', 'releases', 'sessions', 'team', 'code', 'skills', 'mcp'];
 
 function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {

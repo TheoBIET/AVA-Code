@@ -1,4 +1,4 @@
-import { Bot, Brain, ChevronRight, LayoutGrid, MessagesSquare, Plus } from 'lucide-react';
+import { Bot, Brain, ChevronRight, LayoutGrid, MessagesSquare, Plus, Users } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
@@ -15,6 +15,7 @@ import { SkeletonList } from './Skeleton';
 import { useInterval } from './statusbar/Segment';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
+import { WorkforceView } from './team/WorkforceView';
 import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
 import { VaultView } from './VaultView';
@@ -30,9 +31,10 @@ type HomeProps = {
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'conversations' | 'memory' | 'hermes';
+type HomeTab = 'overview' | 'team' | 'conversations' | 'memory' | 'hermes';
 const HOME_TABS: TabOption<HomeTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'team', label: 'Team', icon: Users },
   { id: 'conversations', label: 'Conversations', icon: MessagesSquare },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'hermes', label: 'Hermes', icon: Bot },
@@ -58,6 +60,7 @@ export function HomeView(props: HomeProps) {
         <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} compact className="ml-1" />
       </TitleBarSlot>
       {tab === 'overview' && <HomeOverview {...props} />}
+      {tab === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
       {tab === 'conversations' && <HermesConversations />}
       {tab === 'memory' && <VaultView />}
       {tab === 'hermes' && <HermesView />}

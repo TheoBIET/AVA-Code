@@ -73,6 +73,9 @@ pub struct Task {
     /// The tasks that must be done first: this one requires them, they block it.
     #[serde(default)]
     pub blocked_by: Vec<String>,
+    /// The team member working on it (`bots::Member::id`); the people of its pull request are shown apart.
+    #[serde(default)]
+    pub assignee: Option<String>,
     #[serde(default)]
     pub comments: Vec<Comment>,
     /// What happened to the task, oldest first: who changed what, from what to what.
@@ -203,6 +206,16 @@ pub struct TaskFields {
     /// The tasks that block it; when left out, they stay.
     #[serde(default)]
     pub(crate) blocked_by: Option<Vec<String>>,
+    /// The member working on it: left out, it stays; `null`, nobody.
+    #[serde(default, deserialize_with = "given")]
+    pub(crate) assignee: Option<Option<String>>,
+}
+
+/// A field that was given, even as `null`: `Some(None)`, where a missing one stays `None`.
+fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 impl TaskFields {
@@ -222,6 +235,7 @@ impl TaskFields {
             archived: task.archived,
             tags: Some(task.tags.clone()),
             blocked_by: Some(task.blocked_by.clone()),
+            assignee: Some(task.assignee.clone()),
         }
     }
 }
@@ -356,6 +370,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         archived: false,
         tags: Vec::new(),
         blocked_by: Vec::new(),
+        assignee: None,
         comments: Vec::new(),
         activity: vec![Activity {
             at: created_at,
@@ -411,6 +426,24 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
             .blocked_by,
     );
     let blockers_after = titles(&blocked_by);
+    let assignee = match fields.assignee {
+        Some(Some(member)) => {
+            let member = member.trim().to_owned();
+            if member.is_empty() {
+                None
+            } else if project.team.members.iter().any(|m| m.id == member) {
+                Some(member)
+            } else {
+                return Err("This member is not in the project's team.".into());
+            }
+        }
+        Some(None) => None,
+        None => project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.assignee.clone()),
+    };
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
     let archiving = task.archived != archived;
@@ -438,6 +471,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         Some(tags.join(", ")).filter(|t| !t.is_empty()),
     );
     differs("blockedBy", blockers_before, blockers_after);
+    differs("assignee", task.assignee.clone(), assignee.clone());
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
     }
@@ -457,6 +491,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.due = due;
     task.tags = tags;
     task.blocked_by = blocked_by;
+    task.assignee = assignee;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
@@ -505,6 +540,53 @@ pub(crate) fn delete(project: &mut Project, id: &str) -> Result<()> {
     // What they blocked is free of them.
     for task in &mut project.tasks {
         task.blocked_by.retain(|b| !doomed.contains(b));
+    }
+    Ok(())
+}
+
+/// Moves a task under another (`Some`) or onto the board (`None`), with its sub-tasks: never under itself or one of
+/// its own, never deeper than `MAX_DEPTH`.
+pub(crate) fn reparent(project: &mut Project, id: &str, parent: Option<String>, actor: &str) -> Result<()> {
+    if !project.tasks.iter().any(|t| t.id == id) {
+        return Err(not_found());
+    }
+    let parent = parent.filter(|p| !p.trim().is_empty());
+    let family = descendants(project, id);
+    if let Some(parent) = &parent {
+        if parent == id || family.contains(parent) {
+            return Err("A task cannot go under itself or one of its sub-tasks.".into());
+        }
+        if !project.tasks.iter().any(|t| &t.id == parent) {
+            return Err("No task has this parent id.".into());
+        }
+        // How deep the moved task's own sub-tasks go below it.
+        let below = family
+            .iter()
+            .map(|f| depth(&project.tasks, f) - depth(&project.tasks, id))
+            .max()
+            .unwrap_or(0);
+        if depth(&project.tasks, parent) + 1 + below > MAX_DEPTH {
+            return Err(format!("Sub-tasks go {MAX_DEPTH} levels deep at most."));
+        }
+    }
+    let titles: Vec<Option<String>> = [
+        project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.parent_id.clone()),
+        parent.clone(),
+    ]
+    .iter()
+    .map(|p| {
+        p.as_ref()
+            .and_then(|p| project.tasks.iter().find(|t| &t.id == p).map(|t| t.title.clone()))
+    })
+    .collect();
+    let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    if task.parent_id != parent {
+        task.parent_id = parent;
+        log(task, actor, "parent", titles[0].clone(), titles[1].clone());
     }
     Ok(())
 }
@@ -642,6 +724,51 @@ mod tests {
             ]
         );
         assert_eq!(task.comments[0].body, "Looks done");
+    }
+
+    #[test]
+    fn moves_a_task_under_another_within_the_depth() {
+        let mut p = project();
+        let epic = add(&mut p, "Epic", None, None).unwrap();
+        let office = add(&mut p, "Office", None, None).unwrap();
+        let pet = add(&mut p, "Pet", Some(&office), None).unwrap();
+        reparent(&mut p, &office, Some(epic.clone()), "agent").unwrap();
+        let moved = p.tasks.iter().find(|t| t.id == office).unwrap();
+        assert_eq!(moved.parent_id.as_deref(), Some(epic.as_str()));
+        assert!(
+            moved
+                .activity
+                .iter()
+                .any(|a| a.action == "parent" && a.to.as_deref() == Some("Epic"))
+        );
+        assert_eq!(depth(&p.tasks, &pet), 2);
+        // Not under itself or its own, and never three levels deep.
+        assert!(reparent(&mut p, &epic, Some(pet.clone()), "agent").is_err());
+        assert!(reparent(&mut p, &office, Some(office.clone()), "agent").is_err());
+        let other = add(&mut p, "Other", None, None).unwrap();
+        assert!(reparent(&mut p, &other, Some(pet.clone()), "agent").is_err());
+        assert!(reparent(&mut p, &office, Some("nope".into()), "agent").is_err());
+        // Back on the board.
+        reparent(&mut p, &office, Some(String::new()), "agent").unwrap();
+        assert_eq!(p.tasks.iter().find(|t| t.id == office).unwrap().parent_id, None);
+    }
+
+    #[test]
+    fn assignees_are_team_members() {
+        let mut p = project();
+        let id = add(&mut p, "Task", None, None).unwrap();
+        let task = p.tasks.iter().find(|t| t.id == id).unwrap();
+        let mut fields = TaskFields::of(task);
+        fields.assignee = Some(Some("ghost".into()));
+        assert!(update(&mut p, &id, fields, "you").is_err());
+        // Fields from the UI without the key keep the assignee.
+        let kept: TaskFields =
+            serde_json::from_str(r#"{"title":"T","description":"","status":"todo","serviceId":null}"#).unwrap();
+        assert_eq!(kept.assignee, None);
+        let cleared: TaskFields =
+            serde_json::from_str(r#"{"title":"T","description":"","status":"todo","serviceId":null,"assignee":null}"#)
+                .unwrap();
+        assert_eq!(cleared.assignee, Some(None));
     }
 
     #[test]
