@@ -72,7 +72,12 @@ pub fn terminal_open(
     rows: u16,
     output: Channel<InvokeResponseBody>,
 ) -> Result<u32> {
-    let root = crate::files::root(&store, &project_id)?;
+    // No project: a terminal of the Home (Hermes's console), in the home folder.
+    let root = if project_id.is_empty() {
+        crate::agents::home()
+    } else {
+        crate::files::root(&store, &project_id)?
+    };
     // A folder of the project, or the project's (or session's) folder itself.
     let cwd = match dir.as_deref().filter(|d| !d.is_empty()) {
         Some(dir) => crate::files::inside(&root, dir)?,

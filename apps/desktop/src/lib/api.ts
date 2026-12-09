@@ -180,8 +180,14 @@ export type HermesInstall = {
   name: string;
   running: boolean;
   version: string | null;
-  dashboard: string | null;
+  /** The gateway's Webapp (Hermes Desktop in a browser) on this Mac. */
+  webapp: string | null;
+  /** Still runs the deprecated dashboard: the set-up moves it to the Webapp. */
+  oldDashboard: boolean;
 };
+
+/** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
+export type HermesSignIn = { username: string; password: string };
 
 /** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
 export const HERMES_DEFAULT_VERSION = 'v1.0.0';
@@ -1083,11 +1089,18 @@ export type Backend = {
   /** A Hermes's latest conversations. */
   hermesSessions: (install: string) => Promise<HermesSession[]>;
   hermesWriteSoul: (install: string, text: string) => Promise<void>;
+  /** Sets a Docker Hermes up as AVA's orchestrator: Webapp, persona, first meeting, clutter off, GitHub CLI. */
+  hermesSetUp: (install: string) => Promise<void>;
+  hermesSignIn: (install: string) => Promise<HermesSignIn | null>;
   /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
   localModelServers: () => Promise<LocalServer[]>;
   hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
   /** Sets Hermes's provider, endpoint and model, then restarts it. */
   hermesUseModel: (install: string, provider: string, baseUrl: string, model: string) => Promise<void>;
+  /** The providers Hermes has credentials for, from `hermes auth list` (labels only, never secrets). */
+  hermesProviders: (install: string) => Promise<{ id: string; credentials: string[] }[]>;
+  /** Gives Hermes an API key for a provider, kept in Hermes's own credential store. */
+  hermesAddKey: (install: string, provider: string, key: string) => Promise<void>;
   /** Whether Hermes has AVA's task boards among its MCP servers. */
   hermesBoards: (install: string) => Promise<boolean>;
   /** Gives Hermes AVA's task boards, or takes them away; restarts it. */
@@ -1377,8 +1390,12 @@ const tauriBackend: Backend = {
   hermesUsage: (days) => invoke('hermes_usage', { days }),
   hermesSessions: (install) => invoke('hermes_sessions', { install }),
   hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
+  hermesSetUp: (install) => invoke('hermes_set_up', { install }),
+  hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
   localModelServers: () => invoke('local_model_servers'),
   hermesModel: (install) => invoke('hermes_model', { install }),
+  hermesProviders: (install) => invoke('hermes_providers', { install }),
+  hermesAddKey: (install, provider, key) => invoke('hermes_add_key', { install, provider, key }),
   hermesUseModel: (install, provider, baseUrl, model) =>
     invoke('hermes_use_model', { install, provider, baseUrl, model }),
   hermesBoards: (install) => invoke('hermes_boards', { install }),

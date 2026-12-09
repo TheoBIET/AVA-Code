@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.10 (2026-12-09)
+
+### New
+
+- **Hermes, set up for AVA in one click.** Home › Hermes › "Set up for AVA" makes Hermes the orchestrator of your projects: a persona of its own (only if it still has Hermes's stock one, never over yours), its unrelated skills, plugins and kanban turned off, and the GitHub CLI with this Mac's account. A new install is set up the same way.
+- **A first meeting with Hermes.** The first time you talk to it after the set-up, Hermes asks who you are, what your projects are and how you like it to work, remembers your answers, then moves on.
+- **Hermes's Webapp, full screen.** Hermes replaced its web dashboard with the Webapp: the set-up moves your container to it, and the Webapp opens full screen in AVA, with its sign-in one click away.
+- **Hermes's console, live.** A Console view follows Hermes's logs as they are written.
+- **Providers.** See which providers Hermes has credentials for, switch it to any provider and model, and give it an API key, kept in Hermes's own store.
+
 ## 0.4.0-exp.9 (2026-12-09)
 
 ### Features

@@ -752,6 +752,13 @@ export const browserBackend: Backend = {
   hermesUseModel: async () => {
     await delay();
   },
+  hermesProviders: async () => [
+    { id: 'anthropic', credentials: ['anthropic-oauth-1 (oauth)'] },
+    { id: 'openrouter', credentials: ['ava (api_key)'] },
+  ],
+  hermesAddKey: async () => {
+    await delay();
+  },
   hermesSessions: async () => [
     {
       id: 's1',
@@ -781,6 +788,10 @@ export const browserBackend: Backend = {
       cost: 0,
     },
   ],
+  hermesSetUp: async () => {
+    await delay();
+  },
+  hermesSignIn: async () => ({ username: 'ava', password: 'sample-password' }),
   hermesWriteSoul: async () => {
     await delay();
   },
@@ -807,7 +818,8 @@ export const browserBackend: Backend = {
       name: 'ava-hermes',
       running: true,
       version: 'v0.23.6',
-      dashboard: 'http://127.0.0.1:9129',
+      webapp: 'http://127.0.0.1:9129',
+      oldDashboard: false,
     },
   ],
   hermesVersions: async () => ['v1.0.0', 'v0.23.6'],

@@ -57,7 +57,13 @@
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
   and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
 - Home → Hermes: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
-  conversations, memory, skills to approve, model switch to a local server, its dashboard in the built-in browser.
+  conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
+  its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same
+  port 9129, sign-in from the container's environment) and a live Console (`tail -F` of its logs in a PTY; a terminal
+  with an empty project id opens in the home folder). The set-up (`hermes_set_up`, also at install) writes AVA's
+  orchestrator SOUL.md over Hermes's stock one only, and BOOTSTRAP.md once (the first meeting: Hermes asks the user
+  about themselves, saves USER.md entries, deletes the file; Hermes's own profile offer is off), disables unrelated
+  skills, default plugins, kanban and computer use, installs `gh` in the volume and refreshes `GH_TOKEN` in its `.env`.
 - Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
   (`sessions.resume.*`).
 - Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.

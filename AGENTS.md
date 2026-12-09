@@ -42,7 +42,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers, the memory vault
-  mounted at `/vault` with its nightly consolidation, Telegram and Discord connectors), `stt.rs`: dictation
+  mounted at `/vault` with its nightly consolidation, Telegram and Discord connectors, providers and keys, and AVA's
+  set-up: the Webapp in place of the old dashboard, `src-tauri/hermes/SOUL.md` and the first meeting
+  `src-tauri/hermes/BOOTSTRAP.md`, clutter off, the GitHub CLI), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
   `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental

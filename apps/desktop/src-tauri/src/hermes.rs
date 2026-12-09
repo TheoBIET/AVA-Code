@@ -30,8 +30,10 @@ pub struct Install {
     pub running: bool,
     /// `v1.0.0`, read from `hermes --version` while it runs.
     pub version: Option<String>,
-    /// The web dashboard on this Mac, when its port is published.
-    pub dashboard: Option<String>,
+    /// The gateway's Webapp (Hermes Desktop in a browser) on this Mac, when its port is published.
+    pub webapp: Option<String>,
+    /// Still runs the deprecated web dashboard: the set-up moves it to the Webapp.
+    pub old_dashboard: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -71,7 +73,8 @@ pub async fn hermes_installs() -> Result<Vec<Install>> {
                 id: format!("docker:{name}"),
                 version: if running { version(&name) } else { tag(&text("Image")) },
                 running,
-                dashboard: dashboard_port(&text("Ports")).map(|p| format!("http://127.0.0.1:{p}")),
+                webapp: published(&text("Ports"), WEBAPP_PORT).map(|p| format!("http://127.0.0.1:{p}")),
+                old_dashboard: published(&text("Ports"), OLD_DASHBOARD_PORT).is_some(),
                 name,
             });
         }
@@ -82,7 +85,8 @@ pub async fn hermes_installs() -> Result<Vec<Install>> {
                 name: "~/.hermes".into(),
                 running: true,
                 version: None,
-                dashboard: None,
+                webapp: None,
+                old_dashboard: false,
             });
         }
         Ok(installs)
@@ -144,8 +148,8 @@ fn numbers(version: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Installs Hermes as AVA's own container: the pinned image, its data in a Docker volume, the dashboard on
-/// 127.0.0.1:9129, and the agents' memory vault when one is set.
+/// Installs Hermes as AVA's own container: the pinned image, its data in a Docker volume, its Webapp on
+/// 127.0.0.1:9129 behind a sign-in of its own, the agents' memory vault when one is set, then AVA's set-up.
 #[tauri::command]
 pub async fn hermes_install(settings: State<'_, SettingsPath>, version: String) -> Result<()> {
     if !is_version(&version) {
@@ -156,6 +160,11 @@ pub async fn hermes_install(settings: State<'_, SettingsPath>, version: String) 
         let image = format!("{IMAGE}:{version}");
         crate::docker::docker(&["pull", &image])?;
         let data = format!("{VOLUME}:{DATA}");
+        let port = format!("127.0.0.1:{HOST_PORT}:{WEBAPP_PORT}");
+        let (user, password) = (
+            format!("{SIGN_IN_USER}=ava"),
+            format!("{SIGN_IN_PASSWORD}={}", uuid::Uuid::new_v4().simple()),
+        );
         let mut args = vec![
             "run",
             "-d",
@@ -164,11 +173,13 @@ pub async fn hermes_install(settings: State<'_, SettingsPath>, version: String) 
             "--restart",
             "unless-stopped",
             "-p",
-            "127.0.0.1:9129:9119",
+            &port,
             "-v",
             &data,
             "-e",
-            "HERMES_DASHBOARD=1",
+            &user,
+            "-e",
+            &password,
             "--label",
             "ava.hermes=1",
         ];
@@ -182,9 +193,8 @@ pub async fn hermes_install(settings: State<'_, SettingsPath>, version: String) 
         if let Some(vault) = &vault {
             crate::memory::lay_out(vault)?;
             set_up_vault(NAME)?;
-            crate::docker::docker(&["restart", NAME])?;
         }
-        Ok(())
+        set_up(NAME)
     })
     .await
 }
@@ -296,13 +306,18 @@ for id in $(hermes cron list 2>/dev/null | grep -B1 "Name: *Memory consolidation
 
 /// Waits for Hermes's home to be ready (a new container fills its volume as it starts), then links the vault.
 fn set_up_vault(container: &str) -> Result<()> {
+    wait_ready(container);
+    as_hermes(container, LINK_SCRIPT).map(drop)
+}
+
+/// Waits up to a minute for Hermes's home to be ready: a new container fills its volume as it starts.
+fn wait_ready(container: &str) {
     for _ in 0..60 {
         if crate::docker::docker(&["exec", container, "test", "-f", &format!("{DATA}/config.yaml")]).is_ok() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    as_hermes(container, LINK_SCRIPT).map(drop)
 }
 
 /// A shell script run in the container as Hermes's own user, in its home.
@@ -320,6 +335,206 @@ fn as_hermes(container: &str, script: &str) -> Result<String> {
         "-c",
         script,
     ])
+}
+
+// ---- AVA's set-up ---------------------------------------------------------------------------------------------------
+
+/// Where the Webapp listens in the container, and the port AVA publishes it on, on this Mac only.
+const WEBAPP_PORT: &str = "9120";
+const HOST_PORT: &str = "9129";
+/// The deprecated dashboard's port, in containers made before the Webapp.
+const OLD_DASHBOARD_PORT: &str = "9119";
+/// The Webapp's sign-in, read by Hermes's basic sign-in from its environment: AVA keeps no copy.
+const SIGN_IN_USER: &str = "HERMES_DASHBOARD_BASIC_AUTH_USERNAME";
+const SIGN_IN_PASSWORD: &str = "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD";
+
+/// AVA's orchestrator persona, written over Hermes's stock one (never over the user's), and the first meeting, where
+/// Hermes gets to know the user, read in its next conversation then deleted.
+const SOUL: &str = include_str!("../hermes/SOUL.md");
+const BOOTSTRAP: &str = include_str!("../hermes/BOOTSTRAP.md");
+
+/// Bundled skills with nothing to do with orchestrating projects: off, so they do not crowd Hermes's context.
+const UNRELATED_SKILLS: &[&str] = &[
+    "songwriting-and-ai-music",
+    "ascii-video",
+    "p5js",
+    "baoyu-infographic",
+    "manim-video",
+    "arxiv",
+    "competitor-news-monitor",
+    "product-price-monitor",
+    "xurl",
+    "himalaya",
+    "microsoft-office",
+    "teams-meeting-pipeline",
+    "email-inbox-triage",
+    "computer-use",
+];
+
+/// Run as Hermes: the Webapp on, Hermes's own first-contact profile offer off (the first meeting replaces it), the
+/// clutter off (unrelated skills, default plugins, its kanban, which AVA's boards replace, and computer use, with no
+/// desktop in a container), and the GitHub CLI in its volume, so it survives a new image.
+fn set_up_script() -> String {
+    let skills = serde_json::to_string(UNRELATED_SKILLS).unwrap_or_default();
+    format!(
+        r#"set -e
+hermes config set webapp.enabled true >/dev/null
+hermes config set webapp.host 0.0.0.0 >/dev/null
+hermes config set webapp.port {WEBAPP_PORT} >/dev/null
+hermes config set onboarding.profile_build off >/dev/null
+hermes config set skills.disabled '{skills}' >/dev/null
+hermes config set agent.disabled_toolsets '["kanban","computer_use"]' >/dev/null
+for p in google hermes-mobile-app-connector qqbot weixin; do hermes plugins disable "$p" >/dev/null 2>&1 || true; done
+command -v gh >/dev/null || (
+  a=$(uname -m); case "$a" in aarch64|arm64) a=arm64;; *) a=amd64;; esac
+  v=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)
+  d=$(mktemp -d); mkdir -p {DATA}/.local/bin
+  curl -fsSL "https://github.com/cli/cli/releases/download/v$v/gh_${{v}}_linux_$a.tar.gz" | tar -xz -C "$d"
+  mv "$d"/gh_*/bin/gh {DATA}/.local/bin/gh; rm -rf "$d"
+) || echo "The GitHub CLI could not be installed." >&2
+"#
+    )
+}
+
+/// Sets a Docker Hermes up as AVA's orchestrator, again whenever asked: moves it from the deprecated dashboard to the
+/// Webapp, applies the set-up script, gives it the GitHub token of this Mac's `gh` (refreshed each time), its persona
+/// when it still has Hermes's stock one, and the first meeting once, then restarts it.
+#[tauri::command]
+pub async fn hermes_set_up(install: String) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install can be set up.")?
+        .to_owned();
+    crate::github::blocking(move || {
+        let inspect: Value =
+            serde_json::from_str(&crate::docker::docker(&["inspect", &container])?).map_err(|e| e.to_string())?;
+        let mut config = inspect.get(0).ok_or("The container is gone.")?.clone();
+        if to_webapp(&mut config) {
+            let image = config
+                .pointer("/Config/Image")
+                .and_then(Value::as_str)
+                .ok_or("The container has no image.")?
+                .to_owned();
+            without_image_defaults(&mut config);
+            recreate(&container, &run_args(&config, &image))?;
+        }
+        set_up(&container)
+    })
+    .await
+}
+
+fn set_up(container: &str) -> Result<()> {
+    wait_ready(container);
+    as_hermes(container, &set_up_script())?;
+    if let Ok(token) = crate::github::gh_token() {
+        let script = format!(
+            "f={DATA}/.env; touch $f; chmod 600 $f; read t; {{ grep -v '^GH_TOKEN=' $f || true; echo \"GH_TOKEN=$t\"; }} \
+             > $f.ava && mv $f.ava $f"
+        );
+        pipe(
+            &["exec", "-i", "-u", "hermes", container, "sh", "-c", &script],
+            &format!("{token}\n"),
+        )?;
+    }
+    let install = format!("docker:{container}");
+    if read(&install, "SOUL.md").is_none_or(|soul| is_stock_soul(&soul)) {
+        write_as_hermes(container, "SOUL.md", SOUL)?;
+    }
+    if read(&install, ".ava-bootstrap").is_none() {
+        write_as_hermes(container, "BOOTSTRAP.md", BOOTSTRAP)?;
+        write_as_hermes(container, ".ava-bootstrap", "BOOTSTRAP.md written by AVA Code once.\n")?;
+    }
+    crate::docker::docker(&["restart", container]).map(drop)
+}
+
+/// Hermes's stock persona (an empty file, its seeded text or an old scaffold), which nobody chose: AVA's replaces it.
+fn is_stock_soul(soul: &str) -> bool {
+    let soul = soul.trim();
+    soul.is_empty()
+        || (soul.starts_with("You are Hermes Agent,") && soul.len() < 1500)
+        || soul.starts_with("# Hermes Agent Persona")
+}
+
+/// A file of Hermes's home written as its own user, so Hermes can change or delete it.
+fn write_as_hermes(container: &str, path: &str, text: &str) -> Result<()> {
+    pipe(
+        &[
+            "exec",
+            "-i",
+            "-u",
+            "hermes",
+            container,
+            "sh",
+            "-c",
+            &format!("cat > {DATA}/{path}"),
+        ],
+        text,
+    )
+}
+
+/// Moves an inspected container's settings from the deprecated dashboard to the Webapp: no `HERMES_DASHBOARD`, the
+/// published port now the Webapp's, and a sign-in when it has none (the Webapp is reached from outside its container,
+/// so Hermes asks for one). False when there is nothing to move.
+fn to_webapp(config: &mut Value) -> bool {
+    let mut changed = false;
+    if let Some(env) = config.pointer_mut("/Config/Env").and_then(Value::as_array_mut) {
+        let before = env.len();
+        env.retain(|e| e.as_str() != Some("HERMES_DASHBOARD=1"));
+        changed |= env.len() != before;
+        let has = |key: &str| {
+            env.iter()
+                .any(|e| e.as_str().is_some_and(|e| e.starts_with(&format!("{key}="))))
+        };
+        if changed && !has(SIGN_IN_USER) {
+            env.push(format!("{SIGN_IN_USER}=ava").into());
+            env.push(format!("{SIGN_IN_PASSWORD}={}", uuid::Uuid::new_v4().simple()).into());
+        }
+    }
+    if let Some(ports) = config
+        .pointer_mut("/HostConfig/PortBindings")
+        .and_then(Value::as_object_mut)
+    {
+        let old = format!("{OLD_DASHBOARD_PORT}/tcp");
+        if let Some(bindings) = ports.remove(&old) {
+            ports.insert(format!("{WEBAPP_PORT}/tcp"), bindings);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// How to sign in to the Webapp, read from the container's environment.
+#[derive(Debug, Serialize)]
+pub struct SignIn {
+    pub username: String,
+    pub password: String,
+}
+
+#[tauri::command]
+pub async fn hermes_sign_in(install: String) -> Result<Option<SignIn>> {
+    crate::github::blocking(move || {
+        let Some(container) = install.strip_prefix("docker:") else {
+            return Ok(None);
+        };
+        let inspect: Value =
+            serde_json::from_str(&crate::docker::docker(&["inspect", container])?).map_err(|e| e.to_string())?;
+        let env: Vec<&str> = inspect
+            .pointer("/0/Config/Env")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let value = |key: &str| {
+            env.iter()
+                .find_map(|e| e.strip_prefix(&format!("{key}=")))
+                .map(str::to_owned)
+        };
+        Ok(value(SIGN_IN_USER)
+            .zip(value(SIGN_IN_PASSWORD))
+            .map(|(username, password)| SignIn { username, password }))
+    })
+    .await
 }
 
 /// Moves a Hermes container to another version: pulls the image, then recreates the container with the same name,
@@ -645,8 +860,11 @@ pub async fn hermes_use_model(install: String, provider: String, base_url: Strin
         .strip_prefix("docker:")
         .ok_or("Only a Docker install is supported here.")?
         .to_owned();
-    if model.trim().is_empty() || !base_url.starts_with("http") {
-        return Err("Pick a model.".into());
+    if model.trim().is_empty() || provider.trim().is_empty() {
+        return Err("Pick a provider and a model.".into());
+    }
+    if !base_url.trim().is_empty() && !base_url.starts_with("http") {
+        return Err("The endpoint is an http(s) address, or empty for the provider's own.".into());
     }
     crate::github::blocking(move || {
         let docker = crate::docker::docker;
@@ -659,6 +877,88 @@ pub async fn hermes_use_model(install: String, provider: String, base_url: Strin
         }
         docker(&["restart", &container])?;
         Ok(())
+    })
+    .await
+}
+
+/// A provider Hermes has credentials for, from `hermes auth list`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HermesProvider {
+    pub id: String,
+    /// `label (oauth)`, `label (api_key)`: never the secret itself.
+    pub credentials: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn hermes_providers(install: String) -> Result<Vec<HermesProvider>> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    crate::github::blocking(move || Ok(providers(&as_hermes(&container, "hermes auth list 2>&1")?))).await
+}
+
+fn providers(list: &str) -> Vec<HermesProvider> {
+    let mut out: Vec<HermesProvider> = Vec::new();
+    for line in list.lines() {
+        if !line.starts_with(' ') && line.contains(" credentials):") {
+            let id = line.split(" (").next().unwrap_or_default().trim().to_owned();
+            out.push(HermesProvider {
+                id,
+                credentials: Vec::new(),
+            });
+        } else if let Some(rest) = line.trim_start().strip_prefix('#')
+            && let Some(provider) = out.last_mut()
+        {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            if let [_, label, kind, ..] = words.as_slice() {
+                provider.credentials.push(format!("{label} ({kind})"));
+            }
+        }
+    }
+    out
+}
+
+/// Gives Hermes an API key for a provider. The key goes through stdin, never on a command line, and stays in Hermes's
+/// own credential store: AVA keeps no copy.
+#[tauri::command]
+pub async fn hermes_add_key(install: String, provider: String, key: String) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    let provider = provider.trim().to_owned();
+    if provider.is_empty()
+        || !provider
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("Pick a provider.".into());
+    }
+    if key.trim().is_empty() {
+        return Err("Paste the key.".into());
+    }
+    crate::github::blocking(move || {
+        pipe(
+            &[
+                "exec",
+                "-i",
+                "-u",
+                "hermes",
+                "-e",
+                "HOME=/opt/data",
+                &container,
+                "hermes",
+                "auth",
+                "add",
+                &provider,
+                "--type",
+                "api-key",
+                "--label",
+                "ava",
+            ],
+            &format!("{}\n", key.trim()),
+        )
     })
     .await
 }
@@ -868,9 +1168,10 @@ fn pipe(args: &[&str], input: &str) -> Result<()> {
     }
 }
 
-/// The host port published for the dashboard (9119 in the container).
-fn dashboard_port(ports: &str) -> Option<String> {
-    ports.split(", ").find(|p| p.ends_with("->9119/tcp")).and_then(|p| {
+/// The host port published for a port of the container.
+fn published(ports: &str, inside: &str) -> Option<String> {
+    let suffix = format!("->{inside}/tcp");
+    ports.split(", ").find(|p| p.ends_with(&suffix)).and_then(|p| {
         let host = p.split("->").next()?;
         host.rsplit(':').next().map(str::to_owned)
     })
@@ -1058,8 +1359,9 @@ mod tests {
 
     #[test]
     fn reads_hermes_files() {
-        assert_eq!(dashboard_port("127.0.0.1:9129->9119/tcp").as_deref(), Some("9129"));
-        assert_eq!(dashboard_port("").as_deref(), None);
+        assert_eq!(published("127.0.0.1:9129->9120/tcp", "9120").as_deref(), Some("9129"));
+        assert_eq!(published("127.0.0.1:9129->9119/tcp", "9120").as_deref(), None);
+        assert_eq!(published("", "9120").as_deref(), None);
         assert_eq!(entries(Some("a fact\n§\nanother".into())), ["a fact", "another"]);
         assert_eq!(
             model("agent:\n  x: 1\nmodel:\n  default: gpt-5\n  provider: codex\n").as_deref(),
@@ -1068,6 +1370,81 @@ mod tests {
         assert_eq!(model("model: claude-opus\n").as_deref(), Some("claude-opus"));
         assert!(is_version("v0.23.6") && !is_version("latest") && !is_version("v1.0"));
         assert_eq!(tag("nousresearch/hermes-agent:v1.0.0").as_deref(), Some("v1.0.0"));
+    }
+
+    #[test]
+    fn reads_providers() {
+        let list = "anthropic (1 credentials):\n  #1  anthropic-oauth-1    oauth   id=5a0d09 priority=0 hermes_pkce ←\n\n\
+                    openai-codex (1 credentials):\n  #1  device_code   oauth   id=9fabd2 priority=0 device_code ←\n        \
+                    cooling down for anthropic/claude-opus-4.6 (364d 23h left)\n";
+        assert_eq!(
+            providers(list),
+            [
+                HermesProvider {
+                    id: "anthropic".into(),
+                    credentials: vec!["anthropic-oauth-1 (oauth)".into()]
+                },
+                HermesProvider {
+                    id: "openai-codex".into(),
+                    credentials: vec!["device_code (oauth)".into()]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn moves_the_dashboard_to_the_webapp() {
+        let mut config = serde_json::json!({
+            "HostConfig": { "PortBindings": { "9119/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "9129" }] } },
+            "Config": { "Env": ["HERMES_DASHBOARD=1", "A=1"] }
+        });
+        assert!(to_webapp(&mut config));
+        let env = config.pointer("/Config/Env").unwrap().to_string();
+        assert!(!env.contains("HERMES_DASHBOARD=1") && env.contains("A=1"));
+        assert!(env.contains("HERMES_DASHBOARD_BASIC_AUTH_USERNAME=ava"));
+        assert!(env.contains("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD="));
+        let ports = config.pointer("/HostConfig/PortBindings").unwrap();
+        assert_eq!(ports["9120/tcp"][0]["HostPort"], "9129");
+        assert!(ports.get("9119/tcp").is_none());
+        assert!(!to_webapp(&mut config), "nothing left to move");
+        assert!(is_stock_soul(
+            "You are Hermes Agent, built by Nous Research. Be direct."
+        ));
+        assert!(is_stock_soul("  "));
+        assert!(!is_stock_soul("# Ava\n\nI'm Ava, Théo's friend."));
+        assert!(!is_stock_soul(SOUL));
+    }
+
+    /// Against a throwaway container with the old dashboard: `docker run -d --name ava-hermes-probe -e
+    /// HERMES_DASHBOARD=1 -p 127.0.0.1:9139:9119 nousresearch/hermes-agent:v1.0.0 gateway run`, then
+    /// `cargo test -- --ignored sets_up_a_container`.
+    #[test]
+    #[ignore = "needs Docker and the ava-hermes-probe container"]
+    fn sets_up_a_container() {
+        tauri::async_runtime::block_on(hermes_set_up("docker:ava-hermes-probe".into())).unwrap();
+        let install = "docker:ava-hermes-probe";
+        assert!(read(install, "SOUL.md").unwrap().starts_with("# Hermes"));
+        assert!(read(install, "BOOTSTRAP.md").unwrap().starts_with("# First meeting"));
+        let config = read(install, "config.yaml").unwrap();
+        assert!(config.contains("songwriting-and-ai-music"));
+        let sign_in = tauri::async_runtime::block_on(hermes_sign_in(install.into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(sign_in.username, "ava");
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        let status = crate::docker::docker(&[
+            "exec",
+            "-u",
+            "hermes",
+            "-e",
+            "HOME=/opt/data",
+            "ava-hermes-probe",
+            "hermes",
+            "webapp",
+            "--status",
+        ])
+        .unwrap();
+        assert!(status.contains("9120"), "{status}");
     }
 
     #[test]
