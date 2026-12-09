@@ -177,3 +177,31 @@ export function hoursLabel(seconds: number): string {
   const m = Math.floor((seconds % 3600) / 60);
   return h > 0 ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`;
 }
+
+/** What the page's game widgets show: the streak, the level and the badges, from AVA's own records. */
+export function gameOf(projects: Project[]) {
+  const totals = dailyTotals(projects);
+  const streak = streaks(totals);
+  const done = projects.flatMap((p) => doneDates(p.tasks));
+  const allSeconds = [...totals.values()].reduce((a, b) => a + b, 0);
+  const week = Array.from({ length: 7 }, (_, i) => dayBefore(6 - i));
+  const level = levelOf(Math.floor(allSeconds / 60) + done.length * XP_PER_TASK);
+  const badges = achievements({
+    totals,
+    best: streak.best,
+    tasksDone: done.length,
+    languages: detailTotals(projects, week, 'languages').size,
+    hours: detailTotals(projects, [...totals.keys()], 'hours'),
+    projectsInADay: mostProjectsInADay(projects),
+    agentSessions: 0,
+  });
+  const weekAgo = Date.now() - 7 * DAY_MS;
+  return {
+    totals,
+    streak,
+    level,
+    badges,
+    tasksDone: done.length,
+    tasksThisWeek: done.filter((at) => at >= weekAgo).length,
+  };
+}

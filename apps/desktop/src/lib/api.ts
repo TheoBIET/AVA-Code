@@ -581,7 +581,12 @@ export type ProfileBlockKind =
   | 'location'
   | 'qr'
   | 'projects'
-  | 'time';
+  | 'time'
+  | 'carousel'
+  | 'level'
+  | 'now'
+  | 'ring'
+  | 'quote';
 
 export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
 

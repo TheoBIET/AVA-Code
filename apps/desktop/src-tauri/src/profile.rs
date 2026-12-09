@@ -14,7 +14,7 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 /// Blocks the page knows how to draw. An unknown kind is refused, so a typo never lands in the file.
-const KINDS: [&str; 17] = [
+const KINDS: [&str; 22] = [
     "stats",
     "contributions",
     "pinned",
@@ -32,6 +32,12 @@ const KINDS: [&str; 17] = [
     "qr",
     "projects",
     "time",
+    // Widgets: a carousel of repositories or images, level and streak, the task in hand, progress rings, a quote.
+    "carousel",
+    "level",
+    "now",
+    "ring",
+    "quote",
 ];
 const MAX_BLOCKS: usize = 80;
 const MAX_LINKS: usize = 40;
@@ -719,6 +725,35 @@ mod tests {
         let b = &profile.blocks.unwrap()[0];
         assert_eq!((b.w, b.h), (4, 1));
         assert_eq!(b.title.as_deref(), Some("Hi"));
+    }
+
+    #[test]
+    fn keeps_the_widgets() {
+        let with = |blocks| {
+            clean(Profile {
+                blocks: Some(blocks),
+                ..Profile::default()
+            })
+        };
+        let widgets: Vec<Block> = ["carousel", "level", "now", "ring", "quote"]
+            .iter()
+            .map(|kind| block(kind, kind))
+            .collect();
+        let kept = with(widgets).unwrap().blocks.unwrap();
+        assert_eq!(kept.len(), 5);
+        assert!(kept.iter().all(|b| (b.w, b.h) == (4, 1)));
+        // A carousel's images are links: only web addresses are kept.
+        let mut slides = block("c", "carousel");
+        slides.links.push(Link {
+            id: "1".into(),
+            label: "Launch day".into(),
+            url: "https://example.com/launch.png".into(),
+            icon: None,
+        });
+        assert!(with(vec![slides.clone()]).is_ok());
+        slides.links[0].url = "data:text/html,<script>".into();
+        assert!(with(vec![slides]).is_err());
+        assert!(with(vec![block("w", "widget")]).is_err());
     }
 
     #[test]

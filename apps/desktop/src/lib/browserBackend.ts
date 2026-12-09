@@ -41,6 +41,7 @@ import {
   type TeamMessage,
   type Companion,
 } from './api';
+import { newBlock } from './profile';
 import {
   ICONS,
   SESSIONS,
@@ -1906,9 +1907,10 @@ export const browserBackend: Backend = {
   },
 };
 
+/** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {
   name: null,
-  headline: null,
+  headline: 'Product manager at Halden',
   bio: null,
   location: null,
   cover: null,
@@ -1916,7 +1918,37 @@ let profile: Profile = {
   layout: 'split',
   columns: 4,
   cards: 'outline',
-  blocks: null,
+  blocks: [
+    newBlock('stats', { id: 'stats', w: 2, h: 1 }),
+    newBlock('level', { id: 'level', w: 2, h: 1 }),
+    newBlock('carousel', { id: 'carousel', w: 2, h: 2 }),
+    newBlock('now', { id: 'now', w: 2, h: 1 }),
+    newBlock('quote', {
+      id: 'quote',
+      w: 2,
+      h: 1,
+      text: 'Ship the smallest thing that teaches you something.',
+      title: 'Jules, on every kickoff',
+    }),
+    newBlock('contributions', { id: 'contributions', w: 4, h: 1 }),
+    newBlock('ring', { id: 'ring', w: 1, h: 1 }),
+    newBlock('socials', { id: 'socials', w: 1, h: 1 }),
+    newBlock('links', {
+      id: 'links',
+      w: 2,
+      h: 2,
+      title: 'Find me',
+      links: [
+        { id: 'l1', label: 'The Halden store', url: 'https://halden.dev/store', icon: null },
+        { id: 'l2', label: 'Engineering blog', url: 'https://halden.dev/blog', icon: null },
+        { id: 'l3', label: 'Book a call', url: 'https://calendly.com/jules-halden', icon: null },
+      ],
+    }),
+    newBlock('languages', { id: 'languages', w: 2, h: 1 }),
+    newBlock('activeRepos', { id: 'activeRepos', w: 2, h: 1 }),
+    newBlock('projects', { id: 'projects', w: 2, h: 1 }),
+    newBlock('time', { id: 'time', w: 2, h: 1 }),
+  ],
 };
 
 const REPO_DESCRIPTIONS: Record<string, string> = {

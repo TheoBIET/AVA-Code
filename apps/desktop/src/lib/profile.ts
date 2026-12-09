@@ -16,6 +16,11 @@ import {
   Users,
   LayoutGrid,
   Code2,
+  Flame,
+  GalleryHorizontal,
+  Quote,
+  Target,
+  Zap,
 } from 'lucide-react';
 import {
   type SimpleIcon,
@@ -60,7 +65,7 @@ import {
 
 import type { GitHubProfile, Profile, ProfileBlock, ProfileBlockKind } from './api';
 
-export type BlockGroup = 'GitHub' | 'Links' | 'Content' | 'AVA';
+export type BlockGroup = 'Widgets' | 'GitHub' | 'Links' | 'Content' | 'AVA';
 
 export type BlockSpec = {
   label: string;
@@ -70,12 +75,85 @@ export type BlockSpec = {
   /** Size when added. */
   w: number;
   h: number;
+  /** The sizes the widget is drawn well at, as [columns, rows]; the switcher and the resize handle snap to them. */
+  sizes: [number, number][];
   /** Only once on a page: the GitHub summaries. */
   single?: boolean;
 };
 
 /** Every kind of block, in the order the "Add a block" gallery lists them. */
 export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
+  carousel: {
+    label: 'Carousel',
+    description: 'Your pinned repositories, or pictures with captions, one at a time.',
+    icon: GalleryHorizontal,
+    group: 'Widgets',
+    w: 2,
+    h: 2,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+      [4, 2],
+    ],
+  },
+  level: {
+    label: 'Level',
+    description: 'Your level in AVA: experience, streak and badges.',
+    icon: Flame,
+    group: 'Widgets',
+    w: 2,
+    h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [4, 1],
+    ],
+    single: true,
+  },
+  ring: {
+    label: 'Rings',
+    description: 'Today’s time, the streak and the week’s tasks, as closing rings.',
+    icon: Target,
+    group: 'Widgets',
+    w: 1,
+    h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+    single: true,
+  },
+  now: {
+    label: 'Now working on',
+    description: 'The task you have in progress, and the project it belongs to.',
+    icon: Zap,
+    group: 'Widgets',
+    w: 2,
+    h: 1,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+    ],
+    single: true,
+  },
+  quote: {
+    label: 'Quote',
+    description: 'A line you live by, or a few words about you, in Markdown.',
+    icon: Quote,
+    group: 'Widgets',
+    w: 2,
+    h: 1,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+      [4, 2],
+    ],
+  },
   stats: {
     label: 'GitHub numbers',
     description: 'Followers, stars, repositories, contributions and streak.',
@@ -84,6 +162,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     single: true,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [4, 1],
+    ],
   },
   contributions: {
     label: 'Contributions',
@@ -93,6 +177,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 4,
     h: 1,
     single: true,
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [4, 1],
+      [4, 2],
+    ],
   },
   pinned: {
     label: 'Pinned repositories',
@@ -102,6 +192,13 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 2,
     single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [2, 3],
+    ],
   },
   activeRepos: {
     label: 'Working on',
@@ -111,6 +208,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+      [4, 2],
+    ],
   },
   languages: {
     label: 'Languages',
@@ -120,6 +223,11 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+    ],
   },
   orgs: {
     label: 'Organizations',
@@ -129,6 +237,11 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+    ],
   },
   repo: {
     label: 'Repository',
@@ -137,6 +250,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'GitHub',
     w: 1,
     h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [1, 2],
+      [2, 2],
+    ],
   },
   link: {
     label: 'Link',
@@ -145,6 +264,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Links',
     w: 1,
     h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [1, 2],
+      [2, 2],
+    ],
   },
   links: {
     label: 'Link list',
@@ -153,6 +278,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Links',
     w: 2,
     h: 2,
+    sizes: [
+      [2, 1],
+      [1, 2],
+      [2, 2],
+      [2, 3],
+    ],
   },
   socials: {
     label: 'Social accounts',
@@ -161,6 +292,11 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Links',
     w: 1,
     h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
   },
   qr: {
     label: 'QR code',
@@ -169,6 +305,11 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Links',
     w: 1,
     h: 1,
+    sizes: [
+      [1, 1],
+      [1, 2],
+      [2, 2],
+    ],
   },
   note: {
     label: 'Note',
@@ -177,6 +318,13 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Content',
     w: 2,
     h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [1, 2],
+      [2, 2],
+      [4, 1],
+    ],
   },
   heading: {
     label: 'Section title',
@@ -185,6 +333,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Content',
     w: 4,
     h: 1,
+    sizes: [[4, 1]],
   },
   image: {
     label: 'Image',
@@ -193,6 +342,13 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Content',
     w: 2,
     h: 2,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [1, 2],
+      [2, 2],
+      [4, 2],
+    ],
   },
   location: {
     label: 'Location',
@@ -201,6 +357,10 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     group: 'Content',
     w: 1,
     h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
   },
   projects: {
     label: 'AVA projects',
@@ -210,6 +370,12 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+      [4, 2],
+    ],
   },
   time: {
     label: 'Time in AVA',
@@ -219,13 +385,23 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+    ],
   },
 };
 
-export const GROUPS: BlockGroup[] = ['GitHub', 'Links', 'Content', 'AVA'];
+export const GROUPS: BlockGroup[] = ['Widgets', 'GitHub', 'Links', 'Content', 'AVA'];
 
 /** The kinds in the gallery's order. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
+  'carousel',
+  'level',
+  'ring',
+  'now',
+  'quote',
   'stats',
   'contributions',
   'pinned',
@@ -245,14 +421,20 @@ export const BLOCK_KINDS: ProfileBlockKind[] = [
   'time',
 ];
 
-/** Sizes offered on a block, as Bento's: small, wide, tall, large, and across the page. */
-export const SIZES: { label: string; w: number; h: number }[] = [
-  { label: 'Small', w: 1, h: 1 },
-  { label: 'Wide', w: 2, h: 1 },
-  { label: 'Tall', w: 1, h: 2 },
-  { label: 'Large', w: 2, h: 2 },
-  { label: 'Full width', w: 4, h: 1 },
-];
+/** The sizes a block of this kind offers on a page of `columns` columns, narrower ones folded into the widest. */
+export function sizesOf(kind: ProfileBlockKind, columns: number): { w: number; h: number }[] {
+  const seen = new Set<string>();
+  const list: { w: number; h: number }[] = [];
+  for (const [w, h] of BLOCKS[kind].sizes) {
+    const size = { w: Math.min(w, columns), h };
+    const key = `${size.w}x${size.h}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(size);
+    }
+  }
+  return list;
+}
 
 export function newId(): string {
   return crypto.randomUUID().slice(0, 8);
@@ -271,6 +453,7 @@ export function newBlock(kind: ProfileBlockKind, extra: Partial<ProfileBlock> = 
     text: null,
     icon: null,
     links: [],
+    ...(kind === 'quote' ? { text: 'Make it work, make it right, make it fast.', title: 'Kent Beck' } : {}),
     ...extra,
   };
 }
