@@ -33,6 +33,7 @@ export function taskFields(task: Task): TaskFields {
     issue: task.issue,
     version: task.version,
     due: task.due,
+    archived: task.archived ?? false,
   };
 }
 
@@ -44,6 +45,7 @@ export function versionsOf(tasks: Task[]): string[] {
 
 /** Does the task pass the filter? Empty lists let everything through. */
 export function matches(task: Task, filter: TaskFilter): boolean {
+  if (Boolean(task.archived) !== Boolean(filter.archived)) return false;
   const text = filter.text?.trim().toLowerCase();
   if (text && !`${task.title}\n${task.description}`.toLowerCase().includes(text)) return false;
   const any = <T>(list: T[] | undefined, test: (value: T) => boolean) => !list?.length || list.some(test);
@@ -87,7 +89,7 @@ export function dueLabel(task: Task): { text: string; late: boolean } | null {
 export function filterCount(filter: TaskFilter): number {
   return [filter.statuses, filter.priorities, filter.services, filter.versions, filter.links, filter.dues].reduce(
     (n, list) => n + (list?.length ? 1 : 0),
-    0,
+    filter.archived ? 1 : 0,
   );
 }
 

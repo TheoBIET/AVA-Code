@@ -151,6 +151,8 @@ export type Task = {
   version: string | null;
   /** When it is due, `YYYY-MM-DD`. */
   due: string | null;
+  /** Off the board and the lists; its sub-tasks go with it. */
+  archived?: boolean;
 };
 
 /** A saved way to look at the board: its layout, filters and, for the list, what it groups by. */
@@ -173,6 +175,8 @@ export type TaskFilter = {
   versions?: string[];
   links?: ('pullRequest' | 'issue' | 'none')[];
   dues?: ('overdue' | 'week' | 'none')[];
+  /** The archived tasks only, in place of the others. */
+  archived?: boolean;
 };
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
@@ -192,7 +196,16 @@ export type NewTask = {
 
 export type TaskFields = Pick<
   Task,
-  'title' | 'description' | 'status' | 'serviceId' | 'priority' | 'pullRequest' | 'issue' | 'version' | 'due'
+  | 'title'
+  | 'description'
+  | 'status'
+  | 'serviceId'
+  | 'priority'
+  | 'pullRequest'
+  | 'issue'
+  | 'version'
+  | 'due'
+  | 'archived'
 >;
 
 export type Project = {

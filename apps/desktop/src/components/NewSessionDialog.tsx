@@ -28,7 +28,7 @@ export function NewSessionDialog({
   const [taskId, setTaskId] = useState('');
   const [agent, setAgent] = useState<AgentKind | null>(agents[0] ?? null);
   const [busy, setBusy] = useState(false);
-  const tasks = project.tasks.filter((t) => t.status !== 'done');
+  const tasks = project.tasks.filter((t) => t.status !== 'done' && !t.archived);
   const task = tasks.find((t) => t.id === taskId);
 
   useEffect(() => {

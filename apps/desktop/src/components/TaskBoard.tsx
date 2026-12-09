@@ -1,4 +1,5 @@
 import {
+  Archive,
   Box,
   CalendarDays,
   CircleDashed,
@@ -186,7 +187,7 @@ function Toolbar({
   const versions = versionsOf(project.tasks);
   const services = shownServices(project.services);
 
-  type ListKey = Exclude<keyof TaskFilter, 'text'>;
+  type ListKey = Exclude<keyof TaskFilter, 'text' | 'archived'>;
   const listOf = (key: ListKey): readonly string[] => filter[key] ?? [];
   const toggle = (key: ListKey, value: string) => {
     const list = listOf(key);
@@ -263,6 +264,13 @@ function Toolbar({
           { label: 'No date', checked: has('dues', 'none'), onSelect: () => toggle('dues', 'none') },
         ],
       },
+      'separator',
+      {
+        label: 'Archived tasks',
+        icon: Archive,
+        checked: Boolean(filter.archived),
+        onSelect: () => onChange({ filter: { ...filter, archived: !filter.archived } }),
+      },
       ...(filterCount(filter) > 0
         ? [
             'separator' as const,
@@ -307,7 +315,7 @@ function Toolbar({
     ]);
   }
 
-  const chips = chipsOf(filter, project, toggle);
+  const chips = chipsOf(filter, project, toggle, (archived) => onChange({ filter: { ...filter, archived } }));
   const viewTab = (active: boolean) =>
     `flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors duration-100 ${
       active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
@@ -467,9 +475,15 @@ type Chip = { key: string; field: string; label: string; remove: () => void };
 function chipsOf(
   filter: TaskFilter,
   project: Project,
-  toggle: (key: Exclude<keyof TaskFilter, 'text'>, value: string) => void,
+  toggle: (key: Exclude<keyof TaskFilter, 'text' | 'archived'>, value: string) => void,
+  onArchived: (archived: boolean) => void,
 ): Chip[] {
-  const chip = (key: Exclude<keyof TaskFilter, 'text'>, field: string, value: string, label: string): Chip => ({
+  const chip = (
+    key: Exclude<keyof TaskFilter, 'text' | 'archived'>,
+    field: string,
+    value: string,
+    label: string,
+  ): Chip => ({
     key: `${key}:${value}`,
     field,
     label,
@@ -490,6 +504,9 @@ function chipsOf(
     ...(filter.links ?? []).map((l) =>
       chip('links', 'Links', l, { pullRequest: 'Pull request', issue: 'Issue', none: 'None' }[l]),
     ),
+    ...(filter.archived
+      ? [{ key: 'archived', field: 'Show', label: 'Archived', remove: () => onArchived(false) }]
+      : []),
   ];
 }
 
@@ -577,6 +594,11 @@ function Column({ project, actions, status, label, tasks, openId, dragId, drop, 
                     'separator',
                     { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(task.title) },
                     'separator',
+                    {
+                      label: task.archived ? 'Restore' : 'Archive',
+                      onSelect: () =>
+                        void actions.updateTask(project.id, task.id, { ...taskFields(task), archived: !task.archived }),
+                    },
                     { label: 'Delete task…', danger: true, onSelect: () => void deleteTask(task) },
                   ])
                 }

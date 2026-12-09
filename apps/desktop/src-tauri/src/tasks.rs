@@ -61,6 +61,9 @@ pub struct Task {
     /// When it is due, `YYYY-MM-DD`.
     #[serde(default)]
     pub due: Option<String>,
+    /// Off the board and the lists, kept to read again; its sub-tasks go with it.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +110,8 @@ pub struct TaskFields {
     pub(crate) version: Option<String>,
     #[serde(default)]
     pub(crate) due: Option<String>,
+    #[serde(default)]
+    pub(crate) archived: bool,
 }
 
 impl TaskFields {
@@ -122,6 +127,7 @@ impl TaskFields {
             issue: task.issue.clone(),
             version: task.version.clone(),
             due: task.due.clone(),
+            archived: task.archived,
         }
     }
 }
@@ -202,6 +208,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
         issue: None,
         version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
         due: None,
+        archived: false,
     });
     Ok(())
 }
@@ -209,7 +216,10 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
 pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
     let title = required(fields.title, "task title")?;
     let service_id = check_service(project, fields.service_id)?;
+    let archived = fields.archived;
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    let archiving = task.archived != archived;
+    task.archived = archived;
     task.title = title;
     task.description = fields.description.trim().to_owned();
     task.status = fields.status;
@@ -219,6 +229,12 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Res
     task.issue = link(fields.issue)?;
     task.version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     task.due = day(fields.due)?;
+    if archiving {
+        let family = descendants(project, id);
+        for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
+            sub.archived = archived;
+        }
+    }
     Ok(())
 }
 
@@ -247,25 +263,33 @@ fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>
     Ok(())
 }
 
-fn delete(project: &mut Project, id: &str) -> Result<()> {
+pub(crate) fn delete(project: &mut Project, id: &str) -> Result<()> {
     if !project.tasks.iter().any(|t| t.id == id) {
         return Err(not_found());
     }
-    let mut doomed = vec![id.to_owned()];
-    // Parents come before their sub-tasks in `doomed`, so one pass per level finds every descendant.
+    let mut doomed = descendants(project, id);
+    doomed.push(id.to_owned());
+    project.tasks.retain(|t| !doomed.contains(&t.id));
+    Ok(())
+}
+
+/// The ids of a task's sub-tasks, theirs, and so on.
+fn descendants(project: &Project, id: &str) -> Vec<String> {
+    let mut found = vec![id.to_owned()];
+    // Parents come before their sub-tasks in `found`, so one pass per level finds every descendant.
     let mut i = 0;
-    while i < doomed.len() {
+    while i < found.len() {
         let children = project
             .tasks
             .iter()
-            .filter(|t| t.parent_id.as_ref() == Some(&doomed[i]))
+            .filter(|t| t.parent_id.as_ref() == Some(&found[i]))
             .map(|t| t.id.clone())
             .collect::<Vec<_>>();
-        doomed.extend(children);
+        found.extend(children);
         i += 1;
     }
-    project.tasks.retain(|t| !doomed.contains(&t.id));
-    Ok(())
+    found.remove(0);
+    found
 }
 
 /// 0 for a task on the board, 1 for its sub-tasks, and so on.
@@ -348,6 +372,25 @@ mod tests {
         add(&mut p, "Other", None, None).unwrap();
         delete(&mut p, &top).unwrap();
         assert_eq!(titles(&p), ["Other"]);
+    }
+
+    #[test]
+    fn archiving_a_task_archives_its_sub_tasks_and_back() {
+        let mut p = project();
+        let top = add(&mut p, "Top", None, None).unwrap();
+        let sub = add(&mut p, "Sub", Some(&top), None).unwrap();
+        add(&mut p, "Sub-sub", Some(&sub), None).unwrap();
+        add(&mut p, "Other", None, None).unwrap();
+        let archive = |p: &mut Project, archived: bool| {
+            let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == top).unwrap());
+            fields.archived = archived;
+            update(p, &top, fields).unwrap();
+        };
+        archive(&mut p, true);
+        let archived: Vec<_> = p.tasks.iter().filter(|t| t.archived).map(|t| t.title.as_str()).collect();
+        assert_eq!(archived, ["Top", "Sub", "Sub-sub"]);
+        archive(&mut p, false);
+        assert!(p.tasks.iter().all(|t| !t.archived));
     }
 }
 

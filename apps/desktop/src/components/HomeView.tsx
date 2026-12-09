@@ -86,7 +86,7 @@ function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
   const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'code') : undefined);
   const working = (running ?? []).map((agent) => ({ agent, place: placeOf(agent, projects) }));
   const inProgress = projects.flatMap((project) =>
-    project.tasks.filter((t) => isStarted(t.status)).map((task) => ({ project, task })),
+    project.tasks.filter((t) => isStarted(t.status) && !t.archived).map((task) => ({ project, task })),
   );
 
   return (
@@ -140,7 +140,9 @@ function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
           </h2>
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
             {projects.map((project) => {
-              const open = project.tasks.filter((t) => t.status !== 'done' && t.parentId === null).length;
+              const open = project.tasks.filter(
+                (t) => t.status !== 'done' && t.parentId === null && !t.archived,
+              ).length;
               const services = shownServices(project.services).length;
               return (
                 <li key={project.id}>

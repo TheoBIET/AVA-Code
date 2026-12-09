@@ -1,5 +1,7 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
+  Archive,
+  ArchiveRestore,
   Box,
   CalendarDays,
   ChevronRight,
@@ -108,6 +110,12 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <ChevronRight className="size-3.5 shrink-0 text-faint" />
             <span className="truncate text-foreground">{task.title}</span>
           </nav>
+          <IconButton
+            label={task.archived ? 'Restore task' : 'Archive task'}
+            onClick={() => void save({ archived: !task.archived })}
+          >
+            {task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+          </IconButton>
           {confirmDelete ? (
             <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={() => void remove()}>
               {total > 0 ? 'Delete with sub-tasks?' : 'Delete task?'}

@@ -89,7 +89,9 @@ export function CommandPalette({
         group: 'projects',
         label: project.name,
         hint:
-          project.id === current?.id ? 'Open' : `${project.tasks.filter((t) => t.status !== 'done').length} open tasks`,
+          project.id === current?.id
+            ? 'Open'
+            : `${project.tasks.filter((t) => t.status !== 'done' && !t.archived).length} open tasks`,
         icon: <ProjectLogo project={project} className="size-6 text-[10px]" />,
         run: () => onOpenProject(project.id),
         weight: project.id === current?.id ? 1 : 0,
@@ -106,7 +108,7 @@ export function CommandPalette({
       });
     }
     for (const project of projects) {
-      for (const task of project.tasks) {
+      for (const task of project.tasks.filter((t) => !t.archived)) {
         if (task.status === 'done') continue;
         all.push({
           key: `t:${task.id}`,

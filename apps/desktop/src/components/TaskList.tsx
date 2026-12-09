@@ -1,4 +1,5 @@
 import {
+  Archive,
   ChevronDown,
   ChevronRight,
   CircleDashed,
@@ -213,6 +214,16 @@ function BulkBar({
         }
       >
         <Tag className="size-3.5" /> Version
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={() => {
+          const archived = !tasks.every((t) => t.archived);
+          void all({ archived }).then(onDone);
+        }}
+      >
+        <Archive className="size-3.5" /> {tasks.every((t) => t.archived) ? 'Restore' : 'Archive'}
       </button>
       <button
         type="button"

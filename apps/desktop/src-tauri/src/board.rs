@@ -214,8 +214,16 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_tasks",
-            "description": "A project's board: every task with its id, status, priority, version, parent, links and description.",
-            "inputSchema": { "type": "object", "properties": { "project": project }, "required": ["project"] },
+            "description": "A project's board: every task with its id, status, priority, version, parent, links and \
+                description. Archived tasks are left out unless `archived` is true, which lists only them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "archived": { "type": "boolean", "description": "List the archived tasks instead." },
+                },
+                "required": ["project"],
+            },
         }),
         json!({
             "name": "create_task",
@@ -255,6 +263,30 @@ fn tools() -> Vec<Value> {
                 "required": ["project", "task_id"],
             },
         }),
+        json!({
+            "name": "archive_task",
+            "description": "Takes a task and its sub-tasks off the board, kept to read again; `archived: false` \
+                brings them back. Prefer it to delete_task for work that is finished or dropped.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "task_id": { "type": "string" },
+                    "archived": { "type": "boolean", "description": "False to bring it back. Default true." },
+                },
+                "required": ["project", "task_id"],
+            },
+        }),
+        json!({
+            "name": "delete_task",
+            "description": "Deletes a task and its sub-tasks for good. Only when the user asks for it; otherwise \
+                archive_task.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project, "task_id": { "type": "string" } },
+                "required": ["project", "task_id"],
+            },
+        }),
     ]
 }
 
@@ -272,7 +304,7 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
                 .iter()
                 .map(|p| {
                     let mut counts = serde_json::Map::new();
-                    for task in &p.tasks {
+                    for task in p.tasks.iter().filter(|t| !t.archived) {
                         let key = serde_json::to_value(task.status).unwrap_or_default();
                         let key = key.as_str().unwrap_or_default().to_owned();
                         let n = counts.get(&key).and_then(Value::as_u64).unwrap_or(0);
@@ -285,9 +317,11 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
         })),
         "list_tasks" => {
             let project = text("project").unwrap_or_default();
+            let archived = args.get("archived").and_then(Value::as_bool).unwrap_or(false);
             store.read(|d| {
                 let p = resolve(&d.projects, &project)?;
-                Ok(json!(p.tasks).to_string())
+                let tasks: Vec<_> = p.tasks.iter().filter(|t| t.archived == archived).collect();
+                Ok(json!(tasks).to_string())
             })
         }
         "create_task" => {
@@ -359,6 +393,34 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
             })?;
             changed(project);
             Ok(format!("Updated task {id}."))
+        }
+        "archive_task" => {
+            let project = text("project").unwrap_or_default();
+            let id = text("task_id").unwrap_or_default();
+            let archived = args.get("archived").and_then(Value::as_bool).unwrap_or(true);
+            let project = store.write(|d| {
+                let index = position(&d.projects, &project)?;
+                let p = &mut d.projects[index];
+                let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
+                let mut fields = TaskFields::of(task);
+                fields.archived = archived;
+                tasks::update(p, &id, fields)?;
+                Ok(p.clone())
+            })?;
+            changed(project);
+            Ok(format!("{} task {id}.", if archived { "Archived" } else { "Restored" }))
+        }
+        "delete_task" => {
+            let project = text("project").unwrap_or_default();
+            let id = text("task_id").unwrap_or_default();
+            let project = store.write(|d| {
+                let index = position(&d.projects, &project)?;
+                let p = &mut d.projects[index];
+                tasks::delete(p, &id)?;
+                Ok(p.clone())
+            })?;
+            changed(project);
+            Ok(format!("Deleted task {id} and its sub-tasks."))
         }
         _ => Err(format!("{name} is not a tool of AVA Code's boards.")),
     }

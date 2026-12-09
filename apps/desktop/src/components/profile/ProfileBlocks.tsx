@@ -708,7 +708,7 @@ function Projects({ block, projects, onOpenProject, editing }: BlockProps) {
       {projects.length === 0 && <p className="text-xs text-muted">No projects in AVA yet.</p>}
       <ul className="grid min-h-0 gap-x-4 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {projects.slice(0, rows * cols).map((p) => {
-          const started = p.tasks.filter((t) => isStarted(t.status)).length;
+          const started = p.tasks.filter((t) => isStarted(t.status) && !t.archived).length;
           return (
             <li key={p.id}>
               <button
