@@ -4,6 +4,28 @@ A Mac app to run software projects with coding agents: each project, the service
 behind them, its tasks, and the Claude Code and Codex sessions working on it, each in a git worktree of its own.
 In the spirit of Orca, Linear and Jira, narrower and quieter.
 
+![Home: the agents at work and the tasks in progress, across projects](docs/screenshots/home.png)
+
+## What it does
+
+- **Projects and services**: each project, its services and their GitHub or GitLab repositories, with the README,
+  releases, activity and the packages of a monorepo.
+- **Tasks**: a board from backlog to done, sub-tasks, priorities, links to the pull request and the issue. Agents
+  drive the boards too, through an MCP server inside AVA.
+- **Sessions**: a git worktree per piece of work, with Claude Code or Codex opened in it; agents cut off by a crash
+  are offered to resume.
+- **Code**: files, git changes, problems from the project's own linters, commit messages written from the
+  [gitmoji](https://gitmoji.dev) convention, Ctrl+K edits, autocomplete from a local model. Claude Code run in AVA
+  sees the open file and the selected lines, as in an IDE.
+- **Memory**: an Obsidian vault with a folder per project, synced with a private GitHub repository and read by the
+  agents.
+- **Usage**: what Claude Code and Codex spend per day, project and model, the plan limits, and Hermes Agent's API
+  spend apart.
+- **Hermes**: an optional [Hermes Agent](https://github.com/NousResearch/hermes-agent) in Docker, versioned, with its
+  persona, memory, conversations and model.
+
+![A project's task board](docs/screenshots/tasks.png)
+
 ## Install
 
 Download the `.dmg` of the [latest release](https://github.com/TheoBIET/AVA-Code/releases/latest) (Apple silicon and
