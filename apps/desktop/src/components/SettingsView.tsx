@@ -378,6 +378,7 @@ function SessionAgentSettings() {
   const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
   const codex = useSettingValue(CODEX_APPROVAL_KEY);
   const sound = useSettingValue(SOUND_KEY) !== false;
+  const openOnStart = useSettingValue('sessions.openOnProjectOpen') !== false;
   const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
   return (
     <>
@@ -386,6 +387,20 @@ function SessionAgentSettings() {
         detail="The agent that opens when you arrive on a session, in its folder, with the account it launches with."
       >
         <Choices label="Session agent" value={agent} options={SESSION_AGENTS} onChange={(v) => set(AGENT_KEY, v)} />
+        {agent !== 'none' && (
+          <div className="mt-3 rounded-lg border border-border px-4">
+            <Row
+              label="Open it when a project opens"
+              detail="The first time a project opens after AVA starts, its agent starts on main (or the session it was on)."
+            >
+              <Toggle
+                label="Open the agent when a project opens"
+                on={openOnStart}
+                onChange={(on) => set('sessions.openOnProjectOpen', on ? null : false)}
+              />
+            </Row>
+          </div>
+        )}
       </Group>
       <Group title="Notifications">
         <div className="rounded-lg border border-border px-4">

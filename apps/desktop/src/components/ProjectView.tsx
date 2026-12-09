@@ -107,6 +107,10 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'mcp', label: 'MCP', icon: Plug },
 ];
 
+const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
+/** The projects that got their default agent session since AVA started. */
+const startedProjects = new Set<string>();
+
 export function ProjectView({
   project,
   actions,
@@ -293,12 +297,13 @@ export function ProjectView({
   const agentSetting = sessionAgent(own(AGENT_KEY, useSettingValue(AGENT_KEY)));
   const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
   const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
-  function startAgent(workspace: string) {
+  /** Opens the folder's agent (or shows the one running there); `show` brings the Code tab up. */
+  function startAgent(workspace: string, show = true) {
     if (agentSetting === 'none') return;
     if (editorState.tabs.some((t) => t.agent && t.workspace === workspace)) {
       const existing = editorState.tabs.find((t) => t.agent && t.workspace === workspace);
-      if (existing) editorState.setActive(existing.path);
-      onTab('code');
+      if (existing && show) editorState.setActive(existing.path);
+      if (show) onTab('code');
       return;
     }
     const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
@@ -312,8 +317,21 @@ export function ProjectView({
       workspace,
       launch.conversation,
     );
-    onTab('code');
+    if (show) onTab('code');
   }
+
+  // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its default agent session,
+  // on main (or the session it was left on), as in Orca. Not when agents of its were cut off: they may be resumed.
+  const openOnStart = own(OPEN_ON_START_KEY, useSettingValue(OPEN_ON_START_KEY)) !== false;
+  useEffect(() => {
+    if (!active || !openOnStart || !project.path || startedProjects.has(project.id)) return;
+    startedProjects.add(project.id);
+    if (cutOff().agents.some((a) => a.projectId === project.id)) return;
+    if (editorState.tabs.some((t) => t.agent)) return;
+    startAgent(project.workspace ?? project.path, false);
+    // Once per project and launch.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, project.id, project.path]);
   // The agents at work, written down so a crash or a restart can resume them.
   useEffect(() => {
     recordLive(
