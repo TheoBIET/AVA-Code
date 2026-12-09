@@ -4,13 +4,25 @@
 
 ### Latest (December 2026)
 
+- Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
+  kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
+  from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
+  (`TaskModal.tsx`). The list edits ticked tasks in bulk.
+- Code tab: editor groups (`lib/useEditor.ts`): split right or down, up to four; drag a tab between groups, drag the
+  line between them to resize; the layout and sizes come back per project. Claude Code's `openDiff` opens a diff tab
+  (`@codemirror/merge`) to accept or reject.
+- Per-project settings (`Project::settings`) over the user's, through the `ProjectSettings` context in
+  `lib/appearance.ts`; Settings → Project.
+- Dictation (`stt.rs`, `lib/dictation.ts`): ⌘⇧D toggles, holding it talks; a mic on agent terminals. whisper.cpp runs
+  locally, the model is picked in Settings → Dictation.
+- Settings → Patch notes: AVA's GitHub releases. Release channels: experimental pre-releases (`vX.Y.Z-exp.N`) on the
+  `experimental` branch, stable from `main`.
 - Tasks: eight columns (backlog → done), a priority, a pull request and an issue link, and the sessions working on
   them. Agents drive the boards through the MCP server in `board.rs` (Settings → Agents adds it to Claude Code or
   Codex); the board follows live through the `project-changed` event.
 - Code tab: Ctrl+K rewrites the selection with an agent (Haiku by default, settings `commits.agent`/`commits.model`);
   autocomplete from a local Ollama model (`editor.autocomplete`, off by default). Claude Code in AVA's terminals
   connects to AVA as its IDE (`ide.rs`, env `CLAUDE_CODE_SSE_PORT`): it sees the open file and the selected lines.
-  No `openDiff` yet: Claude asks in its terminal.
 - Commits: CommitBox above the changes, messages written by an agent from the gitmoji skill (`TheoBIET/skills/gitmoji`,
   bundled copy in `resources/`); Settings → Commits documents every gitmoji.
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
