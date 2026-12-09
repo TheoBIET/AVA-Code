@@ -218,7 +218,7 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
             bytes: bytes.as_u64().unwrap_or(0),
         })
         .collect();
-    languages.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    languages.sort_by_key(|l| std::cmp::Reverse(l.bytes));
     let (readme_html, readme_path) = readme.await.ok().and_then(Result::ok).unwrap_or((None, None));
     let readme_html = match readme_html {
         Some(html) => Some(

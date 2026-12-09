@@ -170,7 +170,7 @@ fn icon_links(html: &str) -> Vec<String> {
         };
         links.push((score, href.to_owned()));
     }
-    links.sort_by(|a, b| b.0.cmp(&a.0));
+    links.sort_by_key(|l| std::cmp::Reverse(l.0));
     links.into_iter().map(|(_, href)| href.replace("&amp;", "&")).collect()
 }
 

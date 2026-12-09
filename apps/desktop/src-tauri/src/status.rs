@@ -313,7 +313,7 @@ fn scan_resources() -> Resources {
             }
         })
         .collect();
-    agents.sort_by(|a, b| b.load.memory.cmp(&a.load.memory));
+    agents.sort_by_key(|a| std::cmp::Reverse(a.load.memory));
     Resources {
         app: tree(std::process::id()).0,
         agents,
