@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "AVA Code",
-  "version": "0.2.0-exp.10",
+  "version": "0.2.0-exp.11",
   "identifier": "dev.theobiet.ava",
   "build": {
     "frontendDist": "../dist",

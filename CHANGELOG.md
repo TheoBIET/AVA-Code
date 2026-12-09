@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.11 (2026-12-09)
+
+### New
+
+- Pick AVA's icon in Settings › Appearance › App icon, as in Discord: eight takes on the mark (Paper, Indigo,
+  Midnight, Mint, Ember, Sunrise, Graphite). The Dock shows it while AVA is open.
+
 ## 0.2.0-exp.10 (2026-12-09)
 
 ### New
