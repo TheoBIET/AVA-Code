@@ -242,7 +242,7 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <TitleBar />
+      <TitleBar agents={agents} onOpenAgents={() => setSettings('agents')} />
       <div className="flex min-h-0 flex-1">
         {projects && sidebar && (
           <Sidebar
@@ -350,13 +350,7 @@ export function App() {
       <DictationIndicator />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
-      <StatusBar
-        agents={agents}
-        projects={projects ?? []}
-        onOpenAgents={() => setSettings('agents')}
-        sidebar={sidebar}
-        onToggleSidebar={toggleSidebar}
-      />
+      <StatusBar projects={projects ?? []} sidebar={sidebar} onToggleSidebar={toggleSidebar} />
 
       {(actions.error ?? agents.error) && (
         <div

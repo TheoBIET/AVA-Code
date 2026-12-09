@@ -1565,6 +1565,8 @@ export const browserBackend: Backend = {
         const weekend = d.getDay() === 0 || d.getDay() === 6;
         // Scaled so the days add up to about the totals below.
         const wave = (Math.sin(i / 2.3) + 1.4) * (weekend ? 5 : 23);
+        // Today alone reads as a plausible day, not a scaled average.
+        if (days === 1) return { date: d.toISOString().slice(0, 10), claude: 14.27, codex: 3.42 };
         return { date: d.toISOString().slice(0, 10), claude: wave, codex: weekend ? 0 : wave * 0.18 };
       }),
       totals: usageGroup('total', null, days / 4),

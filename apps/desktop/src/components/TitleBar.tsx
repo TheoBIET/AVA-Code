@@ -1,6 +1,10 @@
 import { type ReactNode, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import type { Agents } from '@/lib/useAgents';
+
+import { UsageRings } from './UsageRings';
+
 const SLOT = 'title-bar-slot';
 
 /**
@@ -8,10 +12,11 @@ const SLOT = 'title-bar-slot';
  * whatever the current view puts there through `TitleBarSlot` (its path, tabs and actions). The bar
  * and its empty space drag the window; a double click zooms it.
  */
-export function TitleBar() {
+export function TitleBar({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
   return (
     <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-3 pr-3 pl-[92px] select-none">
       <div id={SLOT} data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-1.5" />
+      <UsageRings agents={agents} onOpenAgents={onOpenAgents} />
     </div>
   );
 }

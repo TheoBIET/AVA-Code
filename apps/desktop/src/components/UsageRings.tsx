@@ -1,0 +1,113 @@
+import { useEffect, useState } from 'react';
+
+import { type Agent, api, type QuotaWindow, tracksUsage } from '@/lib/api';
+import { formatDuration } from '@/lib/format';
+import type { Agents } from '@/lib/useAgents';
+
+import { ProviderIcon, providerColor } from './ProviderIcon';
+
+const money = (n: number) => `$${n.toFixed(2)}`;
+const until = (at: number) => formatDuration((at - Date.now()) / 1000);
+
+/** Today's estimated API cost per provider (midnight to midnight, local), from the agents' logs; read once a minute. */
+function useTodayCost() {
+  const [cost, setCost] = useState<{ claude: number; codex: number } | null>(null);
+  useEffect(() => {
+    const load = () => {
+      api
+        .usageReport(1)
+        .then((r) => setCost(r.days.at(-1) ?? { claude: 0, codex: 0 }))
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('focus', load);
+    const id = setInterval(load, 60_000);
+    return () => {
+      window.removeEventListener('focus', load);
+      clearInterval(id);
+    };
+  }, []);
+  return cost;
+}
+
+/** One ring per installed agent in the title bar: its tightest usage limit, and today's estimated API cost. */
+export function UsageRings({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
+  const cost = useTodayCost();
+  const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
+  if (installed.length === 0) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-1 text-xs">
+      {installed.map((agent) => (
+        <Counter
+          key={agent.kind}
+          agent={agent}
+          today={cost?.[agent.kind === 'claude' ? 'claude' : 'codex'] ?? null}
+          onClick={onOpenAgents}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Counter({ agent, today, onClick }: { agent: Agent; today: number | null; onClick: () => void }) {
+  const account = agent.accounts.find((a) => a.active) ?? agent.accounts[0];
+  const windows = account?.quota?.windows ?? [];
+  const tightest = windows.reduce<QuotaWindow | null>((m, w) => (m && m.usedPercent >= w.usedPercent ? m : w), null);
+  const percent = tightest ? Math.min(100, Math.max(0, tightest.usedPercent)) : null;
+  const tip = [
+    agent.name,
+    ...windows.map(
+      (w) =>
+        `${w.label}: ${Math.round(w.usedPercent)}% used${w.resetsAt !== null ? `, resets in ${until(w.resetsAt)}` : ''}`,
+    ),
+    ...(windows.length === 0 ? ['No limits reported yet'] : []),
+    ...(today !== null ? [`Today: ${money(today)} estimated API cost`] : []),
+  ].join('\n');
+  return (
+    <button
+      type="button"
+      title={tip}
+      aria-label={tip.replaceAll('\n', '. ')}
+      onClick={onClick}
+      className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-foreground"
+    >
+      <Ring percent={percent} kind={agent.kind} />
+      <span className={`tabular-nums ${percent !== null && percent >= 90 ? 'text-danger' : 'text-foreground'}`}>
+        {percent !== null ? `${Math.round(percent)}%` : '–'}
+      </span>
+      {today !== null && <span className="text-muted tabular-nums">{money(today)}</span>}
+    </button>
+  );
+}
+
+const SIZE = 18;
+const STROKE = 2;
+const RADIUS = (SIZE - STROKE) / 2;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+
+/** A ring filled to the limit's percent, the provider's mark inside. Over 90% the arc turns to the danger colour. */
+function Ring({ percent, kind }: { percent: number | null; kind: Agent['kind'] }) {
+  const hot = percent !== null && percent >= 90;
+  return (
+    <span className="relative grid shrink-0 place-items-center" style={{ width: SIZE, height: SIZE }}>
+      <svg width={SIZE} height={SIZE} className="absolute inset-0 -rotate-90" aria-hidden="true">
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={RADIUS} fill="none" strokeWidth={STROKE} className="stroke-active" />
+        {percent !== null && (
+          <circle
+            cx={SIZE / 2}
+            cy={SIZE / 2}
+            r={RADIUS}
+            fill="none"
+            strokeWidth={STROKE}
+            strokeLinecap="round"
+            strokeDasharray={CIRCUMFERENCE}
+            strokeDashoffset={CIRCUMFERENCE * (1 - percent / 100)}
+            className={`transition-[stroke-dashoffset] duration-500 ${hot ? 'stroke-danger' : ''}`}
+            style={hot ? undefined : { stroke: providerColor(kind) }}
+          />
+        )}
+      </svg>
+      <ProviderIcon kind={kind} className="size-2.5" />
+    </span>
+  );
+}
