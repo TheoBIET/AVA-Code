@@ -263,6 +263,12 @@ pub struct SearchOptions {
     /// Glob patterns the files must match, such as `src/**` or `*.ts`; empty for all.
     #[serde(default)]
     include: Vec<String>,
+    /// Glob patterns of files left out (and `search.exclude`).
+    #[serde(default)]
+    exclude: Vec<String>,
+    /// Only these files (the open editors), when given.
+    #[serde(default)]
+    only: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -308,10 +314,30 @@ pub async fn search_text(store: State<'_, Store>, project_id: String, options: S
         if options.whole_word {
             command.arg("-w");
         }
-        command.arg(if options.regex { "-E" } else { "-F" });
+        // Perl-compatible: the same expressions as the editor's JavaScript (`\d`, lookarounds).
+        command.arg(if options.regex { "-P" } else { "-F" });
         command.arg("-e").arg(&options.query).arg("--");
+        if let Some(only) = &options.only {
+            if only.is_empty() {
+                return Ok(SearchResult {
+                    hits: Vec::new(),
+                    truncated: false,
+                });
+            }
+            for path in only {
+                command.arg(format!(":(literal){path}"));
+            }
+        }
         for pattern in options.include.iter().filter(|p| !p.trim().is_empty()) {
             command.arg(pathspec(pattern.trim()));
+        }
+        let excluded: Vec<&String> = options.exclude.iter().filter(|p| !p.trim().is_empty()).collect();
+        if !excluded.is_empty() && options.include.iter().all(|p| p.trim().is_empty()) && options.only.is_none() {
+            // An exclude alone leaves nothing to search in: everything is included first.
+            command.arg(":(glob)**");
+        }
+        for pattern in excluded {
+            command.arg(pathspec(pattern.trim()).replacen(":(glob)", ":(exclude,glob)", 1));
         }
         let output = command.output().map_err(|e| format!("git did not run: {e}"))?;
         // 1 means no match.

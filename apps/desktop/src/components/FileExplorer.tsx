@@ -116,7 +116,10 @@ export function FileExplorer({
   onDocker,
   onOpenChanges,
   activeFile = null,
+  openFiles = [],
 }: {
+  /** The files open in the editor (search: open editors only, and files kept from replace while unsaved). */
+  openFiles?: { path: string; dirty: boolean }[];
   project: Project;
   /** The file shown in the editor: revealed in the tree (`explorer.autoReveal`). */
   activeFile?: string | null;
@@ -758,7 +761,9 @@ export function FileExplorer({
         <RunPanel project={project} onRun={(command, title, dir) => onTerminal(command, title, dir || null)} />
       )}
 
-      {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}
+      {view === 'search' && root && (
+        <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} openFiles={openFiles} />
+      )}
 
       {view === 'changes' && root && (
         <SourceControl

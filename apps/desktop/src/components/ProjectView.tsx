@@ -40,7 +40,7 @@ import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessi
 import { shownServices } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
-import { isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
+import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -214,6 +214,15 @@ export function ProjectView({
     const timer = window.setInterval(fetch, 3 * 60_000);
     return () => window.clearInterval(timer);
   }, [autofetch, project.id, project.path]);
+
+  // The editor's open files, for the search's "open editors only" and its replace.
+  const openFiles = useMemo(
+    () =>
+      editorState.tabs
+        .filter((t) => isFilePath(t.path))
+        .map((t) => ({ path: t.path, dirty: dirty(editorState.buffers.get(t.path)) })),
+    [editorState.tabs, editorState.buffers],
+  );
 
   // The bottom panel's terminals (⌃`): they keep running while the Code tab is not shown.
   const [panel, setPanel] = useState<PanelState>(loadPanel);
@@ -698,6 +707,7 @@ export function ProjectView({
               project={project}
               actions={actions}
               request={explorerRequest}
+              openFiles={openFiles}
               activeFile={
                 tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
               }

@@ -558,6 +558,10 @@ export type SearchOptions = {
   regex: boolean;
   /** Globs such as `src/` or `*.ts`; empty for every file. */
   include: string[];
+  /** Globs of files left out. */
+  exclude?: string[];
+  /** Only these files (the open editors). */
+  only?: string[] | null;
 };
 /** `line` and `column` count from 1. */
 export type SearchHit = { path: string; line: number; column: number; text: string };
