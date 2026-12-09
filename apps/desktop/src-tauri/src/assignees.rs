@@ -117,7 +117,7 @@ fn people_of(pr: &Value) -> Vec<Person> {
             }
         }
     }
-    commits.sort_by(|a, b| b.1.cmp(&a.1));
+    commits.sort_by_key(|a| std::cmp::Reverse(a.1));
     for (p, _) in commits {
         if !people.iter().any(|q| q.login == p.login) {
             people.push(p);
