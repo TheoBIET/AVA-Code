@@ -1,10 +1,12 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import DOMPurify from 'dompurify';
-import { Bot, ExternalLink } from 'lucide-react';
+import { Bot, Globe } from 'lucide-react';
 import { marked } from 'marked';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { HERMES_DEFAULT_VERSION, type HermesInstall, type HermesOverview, api, errorMessage } from '@/lib/api';
+
+import { BrowserPane } from './BrowserPane';
 
 const INSTALL_KEY = 'ava.hermes.install';
 
@@ -44,6 +46,9 @@ export function HermesView() {
     setOverview(null);
     void api.hermesOverview(installId).then(setOverview, (e) => setError(errorMessage(e)));
   }, [installId]);
+
+  // Hermes's web dashboard, in AVA's own browser, in place of the summary.
+  const [dashboard, setDashboard] = useState(false);
 
   const soul = useMemo(
     () => (overview?.soul ? DOMPurify.sanitize(marked.parse(overview.soul, { async: false })) : null),
@@ -85,14 +90,26 @@ export function HermesView() {
           {install?.dashboard && (
             <button
               type="button"
-              onClick={() => void openUrl(install.dashboard ?? '')}
-              className="flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[13px] hover:border-border-strong"
+              aria-pressed={dashboard}
+              onClick={() => setDashboard((d) => !d)}
+              className="flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[13px] hover:border-border-strong aria-pressed:border-accent aria-pressed:bg-accent/8"
             >
-              Dashboard <ExternalLink className="size-3.5" />
+              <Globe className="size-3.5" /> {dashboard ? 'Summary' : 'Dashboard'}
             </button>
           )}
         </header>
 
+        {dashboard && install?.dashboard && (
+          <div className="flex h-[calc(100vh-13rem)] min-h-96 overflow-hidden rounded-xl border border-border">
+            <BrowserPane
+              label="hermes-dashboard"
+              url={install.dashboard}
+              visible
+              onDescribe={() => {}}
+              onNewTab={(url) => void openUrl(url)}
+            />
+          </div>
+        )}
         {error && <p className="text-danger">{error}</p>}
         {busy && <p className="animate-pulse text-muted">{busy}</p>}
         {installs?.length === 0 && (
@@ -130,7 +147,7 @@ export function HermesView() {
         )}
         {install && !overview && !error && <Skeleton />}
 
-        {overview && (
+        {overview && !dashboard && (
           <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
             <div className="flex min-w-0 flex-col gap-6">
               <Card title="Persona" detail="SOUL.md">
