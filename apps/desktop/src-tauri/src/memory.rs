@@ -138,7 +138,7 @@ pub async fn project_memory(store: State<'_, Store>, project_id: String, vault: 
         fs::create_dir_all(folder.join("decisions")).map_err(|e| e.to_string())?;
         let mut notes = Vec::new();
         collect(&folder, &folder, &mut notes);
-        notes.sort_by(|a, b| b.modified.cmp(&a.modified));
+        notes.sort_by_key(|n| std::cmp::Reverse(n.modified));
         Ok(ProjectMemory { folder: folder.to_string_lossy().into_owned(), notes })
     })
     .await

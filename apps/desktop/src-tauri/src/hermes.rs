@@ -392,7 +392,7 @@ pub async fn hermes_usage(days: u32) -> Result<HermesUsage> {
         usage.by_model = by_model.into_iter().map(|(k, (n, c))| (k, n, c)).collect();
         usage.by_model.sort_by(|a, b| b.2.total_cmp(&a.2).then(b.1.cmp(&a.1)));
         usage.by_source = by_source.into_iter().collect();
-        usage.by_source.sort_by(|a, b| b.1.cmp(&a.1));
+        usage.by_source.sort_by_key(|s| std::cmp::Reverse(s.1));
         Ok(usage)
     })
     .await
