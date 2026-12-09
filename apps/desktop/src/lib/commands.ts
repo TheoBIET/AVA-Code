@@ -190,6 +190,11 @@ export function useShortcuts() {
       if (event.defaultPrevented || event.isComposing) return;
       const id = commandFor(event);
       if (!id) return;
+      // Holding the dictation keys talks: their repeats are not new presses.
+      if (event.repeat && id === 'dictate') {
+        event.preventDefault();
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
       if (id === 'toggleExplorer' && target?.closest('.ProseMirror')) return;
       event.preventDefault();

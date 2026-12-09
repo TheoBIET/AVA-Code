@@ -1,13 +1,14 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
-import { Terminal } from '@xterm/xterm';
+import { Mic } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
-import { DICTATION_EVENT } from '@/lib/dictation';
+import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
 import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
@@ -195,9 +196,36 @@ export function TerminalPane({
     <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="group/term relative min-h-0 flex-1 overflow-hidden">
         <div ref={host} className="ava-terminal absolute inset-0 py-2 pl-3" />
+        {agent && <DictateButton onFocus={() => term.current?.focus()} />}
       </div>
     </div>
+  );
+}
+
+/** Talk to the agent: the text goes to its prompt. Shows while hovering, and while listening. */
+function DictateButton({ onFocus }: { onFocus: () => void }) {
+  const dictation = useDictation();
+  const listening = dictation.phase === 'listening';
+  const busy = dictation.phase === 'transcribing';
+  return (
+    <button
+      type="button"
+      aria-label={listening ? 'Stop and type what was said' : 'Dictate to the agent'}
+      title={listening ? 'Stop (⌘⇧D)' : 'Dictate (⌘⇧D, hold to talk)'}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        if (!listening) onFocus();
+        toggleDictation();
+      }}
+      className={`absolute top-2 right-4 z-10 grid size-8 place-items-center rounded-full border shadow-sm transition-[opacity,color,background-color] duration-150 ${
+        listening
+          ? 'border-danger/40 bg-danger/15 text-danger opacity-100'
+          : 'border-border bg-panel text-muted opacity-0 group-hover/term:opacity-100 hover:text-foreground focus-visible:opacity-100'
+      } ${busy ? 'opacity-100' : ''}`}
+    >
+      <Mic className={`size-4 ${busy ? 'animate-pulse text-accent' : ''}`} />
+    </button>
   );
 }

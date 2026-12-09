@@ -39,11 +39,28 @@ export function useDictation(): DictationState {
 type Recording = { stream: MediaStream; context: AudioContext; chunks: Float32Array[]; target: Element | null };
 let recording: Recording | null = null;
 
+/** When the shortcut started listening: held past HOLD, letting go of it stops (push to talk). */
+let pressedAt: number | null = null;
+const HOLD = 450;
+
 /** Starts listening, or stops and types what was said where the focus was. */
-export function toggleDictation(): void {
-  if (recording) void finish(recording);
-  else if (state.phase !== 'transcribing') void start();
+export function toggleDictation(byKey = false): void {
+  if (recording) {
+    pressedAt = null;
+    void finish(recording);
+  } else if (state.phase !== 'transcribing') {
+    pressedAt = byKey ? Date.now() : null;
+    void start();
+  }
 }
+
+// A tap toggles; a long press talks until the keys come up.
+window.addEventListener('keyup', (event) => {
+  if (pressedAt === null || !recording) return;
+  if (!['d', 'D', 'Meta', 'Control', 'Shift'].includes(event.key)) return;
+  if (Date.now() - pressedAt >= HOLD) toggleDictation();
+  else pressedAt = null;
+});
 
 async function start() {
   const target = document.activeElement;

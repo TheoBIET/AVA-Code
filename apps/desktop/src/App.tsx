@@ -157,7 +157,7 @@ export function App() {
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
       else if (id === 'zoomReset') zoom(0);
-      else if (id === 'dictate') toggleDictation();
+      else if (id === 'dictate') toggleDictation(true);
       else if (id === 'nextProject' || id === 'previousProject') {
         if (list.length === 0) return;
         const at = home ? -1 : list.findIndex((p) => p.id === selected?.id);
