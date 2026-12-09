@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.12 (2026-12-09)
+
+### New
+
+- A terminal panel under the editor: ⌃\` shows and hides it (from any view), with its own tabs (double-click to
+  rename) and a resizable height. Its terminals keep running while it is hidden. ⌃⇧\` still opens a terminal as a tab.
+- Find in a terminal with ⌘F.
+- ⌘-click on `src/pay.ts:12:3` in a terminal opens the file at that line.
+- A terminal's right-click menu: copy, paste, select all, find, clear. "Terminal: clear" in the palette.
+- Pasting several lines asks first (`terminal.enableMultiLinePasteWarning`: auto, always, never).
+- `terminal.fontSize`, `terminal.fontFamily`, `terminal.lineHeight` and `terminal.copyOnSelection`, applied live.
+
 ## 0.3.0-exp.11 (2026-12-09)
 
 ### New
