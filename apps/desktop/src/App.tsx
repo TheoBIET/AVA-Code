@@ -9,6 +9,7 @@ import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
+import { CompanionOverlay } from './components/pets/CompanionOverlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { ResumeAgents } from './components/ResumeAgents';
@@ -20,6 +21,7 @@ import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
+import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
 import { useAgents } from './lib/useAgents';
@@ -71,6 +73,13 @@ export function App() {
   }, [selectedId, home, profile, projectTab]);
 
   const { confirm, choose } = useOverlay();
+
+  // The companion's overlay and status bar open its settings from anywhere.
+  useEffect(() => {
+    const open = () => setSettings('companion');
+    window.addEventListener(OPEN_COMPANION, open);
+    return () => window.removeEventListener(OPEN_COMPANION, open);
+  }, []);
 
   // Quitting with unsaved files: save them, drop them, or stay.
   useEffect(() => {
@@ -349,6 +358,7 @@ export function App() {
 
       <LaunchUpdate />
       <DictationIndicator />
+      <CompanionOverlay projects={projects ?? []} onOpenSettings={() => setSettings('companion')} />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
       <StatusBar projects={projects ?? []} sidebar={sidebar} onToggleSidebar={toggleSidebar} />

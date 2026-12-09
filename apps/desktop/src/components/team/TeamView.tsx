@@ -32,6 +32,7 @@ import {
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { useOverlay } from '../Overlay';
+import { PetAvatar } from '../pets/PetAvatar';
 import { ProviderIcon } from '../ProviderIcon';
 import { StatusIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
@@ -162,6 +163,7 @@ export function TeamView({
                           : `${PRESENCE_LABEL[presence]}${open.length ? ` · ${open.length} task${open.length > 1 ? 's' : ''}` : ''}`}
                       </span>
                     </span>
+                    <PetAvatar projectId={project.id} petKey={`member:${m.id}`} owner={bot?.name ?? 'this agent'} />
                   </button>
                 </li>
               );
@@ -315,6 +317,7 @@ function MemberDetail({
     <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-8">
       <header className="flex items-start gap-4">
         <BotAvatar bot={bot} size={48} presence={presence} />
+        <PetAvatar projectId={project.id} petKey={`member:${member.id}`} owner={bot?.name ?? 'this agent'} size={48} />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">{bot?.name ?? 'Missing bot'}</h1>
           <p className="text-muted">

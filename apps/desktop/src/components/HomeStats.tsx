@@ -43,6 +43,7 @@ import {
 } from '@/lib/stats';
 import { localDay } from '@/lib/timeTracking';
 
+import { CompanionPanel } from './pets/CompanionPanel';
 import { Tabs } from './Tabs';
 import { UsageChart } from './UsageChart';
 
@@ -114,6 +115,8 @@ export function HomeStats({ projects, onOpen }: { projects: Project[]; onOpen: (
         <WeekTile totals={stats.totals} week={stats.wow.week} previous={stats.wow.previous} />
         <LevelTile level={stats.level} tasks={stats.done.length} />
       </div>
+
+      <CompanionPanel />
 
       {empty ? (
         <p className="rounded-xl border border-dashed border-border px-5 py-6 text-center text-muted">

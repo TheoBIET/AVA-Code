@@ -36,6 +36,7 @@ mod manifest;
 mod mcp;
 mod memory;
 mod memory_graph;
+mod pets;
 mod pricing;
 mod profile;
 mod projects;
@@ -241,6 +242,16 @@ pub fn run() {
             scripts::project_scripts,
             user_settings::settings_file,
             user_settings::set_setting,
+            pets::pets_installed,
+            pets::pet_sprite,
+            pets::pet_reveal,
+            pets::petdex_catalog,
+            pets::petdex_install,
+            pets::companion_state,
+            pets::set_companion_pet,
+            pets::set_favourite,
+            pets::pet_for,
+            pets::track_companion_time,
             app_icon::set_app_icon,
             app_icon::icon_backgrounds,
             app_icon::delete_icon_background,

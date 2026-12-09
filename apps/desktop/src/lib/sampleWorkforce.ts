@@ -80,7 +80,7 @@ export function withTeams(projects: Project[]): Project[] {
           member('m-dev', 'bot-dev', 'claude', {
             instructions: 'The checkout ships before the spring sale (March 2): keep changes small.',
           }),
-          member('m-review', 'bot-review', 'codex'),
+          member('m-review', 'bot-review', 'claude'),
           member('m-qa', 'bot-qa', 'claude'),
           member('m-pay', 'bot-payments', 'claude', { autonomy: 'ask' }),
         ],
@@ -194,7 +194,7 @@ export function sampleEvents(): AgentEvent[] {
     id: ++id,
     at: Date.now() - ago,
     projectId: 'sample-checkout',
-    memberId,
+    memberId: memberId || null,
     cwd: '/Users/jules/ava/sessions/halden-store/apple-pay',
     runtime: 'claude' as const,
     kind,
@@ -223,6 +223,20 @@ export function sampleEvents(): AgentEvent[] {
     }),
     event(1 * minute, 'm-qa', 'waiting', 'Claude needs your permission to use Bash', {
       cwd: '/Users/jules/ava/sessions/halden-store/tax-per-country',
+    }),
+    // The reviewer reads the README, the architect researches in another project, and a Codex session of its own
+    // (no member) runs: the room shows the library and the desks.
+    event(30_000, 'm-review', 'reading', 'README.md', {
+      cwd: '/Users/jules/ava/sessions/halden-store/review',
+    }),
+    event(20_000, 'm-atlas-arch', 'researching', 'event sourcing for the ledger', {
+      projectId: 'sample-atlas',
+      cwd: '/Users/jules/ava/sessions/atlas/ledger',
+    }),
+    event(45_000, '', 'running', 'cargo check', {
+      memberId: null,
+      runtime: 'codex',
+      cwd: '/Users/jules/ava/sessions/halden-store/partial-refunds',
     }),
   ];
 }

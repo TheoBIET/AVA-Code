@@ -5,6 +5,7 @@ import { commandShortcut } from '@/lib/commands';
 
 import { AppUpdateSegment } from './AppUpdateSegment';
 import { BranchSegment } from './BranchSegment';
+import { CompanionSegment } from './CompanionSegment';
 import { KeepAwakeSegment } from './KeepAwakeSegment';
 import { PortsSegment } from './PortsSegment';
 import { ProblemsSegment } from './ProblemsSegment';
@@ -37,6 +38,7 @@ export function StatusBar({
       <BranchSegment />
       <ProblemsSegment />
       <div className="flex-1" />
+      <CompanionSegment />
       <KeepAwakeSegment />
       <UpdatesSegment />
       <ResourcesSegment />

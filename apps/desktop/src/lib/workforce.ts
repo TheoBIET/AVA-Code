@@ -91,6 +91,8 @@ export function describeEvent(event: AgentEvent): string {
       return `is looking up${detail}`;
     case 'testing':
       return `is running tests:${detail}`;
+    case 'deploying':
+      return `is shipping:${detail}`;
     case 'running':
       return `runs${detail}`;
     case 'delegating':
@@ -166,7 +168,7 @@ export function useBots(): { bots: Bot[] | null; reload: () => void; setBots: (b
 }
 
 /** Every member's live state, following the event stream. */
-export function useMemberStates(): Record<string, MemberState> {
+export function useMemberStates(pollMs = 60_000): Record<string, MemberState> {
   const [states, setStates] = useState<Record<string, MemberState>>(() => peek('workforce.states') ?? {});
   useEffect(() => {
     let live = true;
@@ -177,14 +179,14 @@ export function useMemberStates(): Record<string, MemberState> {
       );
     load();
     // States age (working turns idle): read again now and then, and on every event.
-    const timer = window.setInterval(load, 60_000);
+    const timer = window.setInterval(load, pollMs);
     const stop = native ? listen('agent-event', load) : null;
     return () => {
       live = false;
       window.clearInterval(timer);
       void stop?.then((f) => f());
     };
-  }, []);
+  }, [pollMs]);
   return states;
 }
 

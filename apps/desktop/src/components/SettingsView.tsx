@@ -18,6 +18,7 @@ import {
   Link2,
   type LucideIcon,
   Palette,
+  PawPrint,
   Plug,
   RefreshCw,
   Search,
@@ -77,6 +78,7 @@ import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
+import { CompanionSettings } from './pets/CompanionSettings';
 import { ProjectHistory } from './ProjectHistory';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
@@ -101,6 +103,7 @@ export type SettingsSection =
   | 'git'
   | 'gitmoji'
   | 'appearance'
+  | 'companion'
   | 'awake'
   | 'permissions'
   | 'discord'
@@ -163,6 +166,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: 'App',
     items: [
       { id: 'appearance', label: 'Appearance', icon: Palette, keywords: 'theme dark light font zoom' },
+      { id: 'companion', label: 'Companion', icon: PawPrint, keywords: 'pet petdex codex buddy mascot room' },
       { id: 'awake', label: 'Keep awake', icon: Coffee, keywords: 'sleep caffeinate' },
       {
         id: 'permissions',
@@ -349,6 +353,7 @@ export function SettingsModal({
               {section === 'dictation' && <DictationSettings />}
               {section === 'patchNotes' && <PatchNotes />}
               {section === 'appearance' && <AppearanceSettings />}
+              {section === 'companion' && <CompanionSettings />}
               {section === 'git' && <GitSettings />}
               {section === 'gitmoji' && <CommitSettings />}
               {section === 'updates' && <UpdateSettings />}

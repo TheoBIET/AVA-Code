@@ -582,3 +582,98 @@ textarea {
 .profile-note {
   font-size: 13px;
 }
+
+/* Pets: a Codex spritesheet has 8 columns of frames and a row per animation (11 rows in v2 sheets); each animation
+   steps along its row. --w and --h are the frame's size on screen (components/pets/PetSprite.tsx). */
+@keyframes pet-idle {
+  from {
+    background-position: 0 calc(var(--h) * -0);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -0);
+  }
+}
+@keyframes pet-running-right {
+  from {
+    background-position: 0 calc(var(--h) * -1);
+  }
+  to {
+    background-position: calc(var(--w) * -8) calc(var(--h) * -1);
+  }
+}
+@keyframes pet-running-left {
+  from {
+    background-position: 0 calc(var(--h) * -2);
+  }
+  to {
+    background-position: calc(var(--w) * -8) calc(var(--h) * -2);
+  }
+}
+@keyframes pet-waving {
+  from {
+    background-position: 0 calc(var(--h) * -3);
+  }
+  to {
+    background-position: calc(var(--w) * -4) calc(var(--h) * -3);
+  }
+}
+@keyframes pet-jumping {
+  from {
+    background-position: 0 calc(var(--h) * -4);
+  }
+  to {
+    background-position: calc(var(--w) * -5) calc(var(--h) * -4);
+  }
+}
+@keyframes pet-failed {
+  from {
+    background-position: 0 calc(var(--h) * -5);
+  }
+  to {
+    background-position: calc(var(--w) * -8) calc(var(--h) * -5);
+  }
+}
+@keyframes pet-waiting {
+  from {
+    background-position: 0 calc(var(--h) * -6);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -6);
+  }
+}
+@keyframes pet-running {
+  from {
+    background-position: 0 calc(var(--h) * -7);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -7);
+  }
+}
+@keyframes pet-review {
+  from {
+    background-position: 0 calc(var(--h) * -8);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-sprite {
+    animation: none !important;
+  }
+}
+
+/* The room's sleeping pets dream: a "z" that rises and fades. */
+@keyframes room-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px);
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -12px);
+  }
+}

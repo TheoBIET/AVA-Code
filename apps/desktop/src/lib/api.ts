@@ -47,6 +47,28 @@ export type CopilotItem = {
   command?: unknown;
 };
 
+/** A Codex-format pet (`pet.json` and a spritesheet), from the Codex pets folder or petdex.dev. */
+export type Pet = {
+  slug: string;
+  displayName: string;
+  description: string;
+  source: 'codex' | 'petdex';
+  thumbUrl: string;
+};
+
+/** The companion: its pet, the favourites agents draw theirs from, and the time spent together. */
+export type Companion = {
+  favourites: string[];
+  pet: string | null;
+  /** `<project id>|<agent key>` → pet. */
+  assigned: Record<string, string>;
+  /** Day → pet → seconds. */
+  time: Record<string, Record<string, number>>;
+  seeded: boolean;
+};
+
+export type PetCatalog = { total: number; pets: Pet[] };
+
 export type Repo = {
   provider: 'github' | 'gitlab';
   /** The repository's web page. */
@@ -1092,6 +1114,22 @@ export type Backend = {
     detail?: TimeSpent[],
     hours?: Record<string, number>,
   ) => Promise<void>;
+  /** The pets in the Codex pets folder. */
+  petsInstalled: () => Promise<Pet[]>;
+  /** A pet's spritesheet as a `data:` URL. */
+  petSprite: (slug: string) => Promise<string>;
+  petReveal: (slug: string) => Promise<void>;
+  /** petdex.dev's catalogue, 60 a page. */
+  petdexCatalog: (query: string, offset: number) => Promise<PetCatalog>;
+  /** Downloads a pet into the Codex pets folder, as `npx petdex install` does, and stars it. */
+  petdexInstall: (slug: string) => Promise<Companion>;
+  companionState: () => Promise<Companion>;
+  setCompanionPet: (slug: string) => Promise<Companion>;
+  setFavourite: (slug: string, on: boolean) => Promise<Companion>;
+  /** The pet of an agent (`member:<id>`) or a session (`session:<path>`) in a project; null with no favourite. */
+  petFor: (projectId: string, key: string) => Promise<string | null>;
+  /** Adds time spent with a pet on a day (YYYY-MM-DD). */
+  trackCompanionTime: (day: string, slug: string, seconds: number) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
@@ -1434,6 +1472,16 @@ const tauriBackend: Backend = {
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   trackTime: (projectId, day, seconds, detail, hours) =>
     invoke('track_time', { projectId, day, seconds, detail, hours }),
+  petsInstalled: () => invoke('pets_installed'),
+  petSprite: (slug) => invoke('pet_sprite', { slug }),
+  petReveal: (slug) => invoke('pet_reveal', { slug }),
+  petdexCatalog: (query, offset) => invoke('petdex_catalog', { query, offset }),
+  petdexInstall: (slug) => invoke('petdex_install', { slug }),
+  companionState: () => invoke('companion_state'),
+  setCompanionPet: (slug) => invoke('set_companion_pet', { slug }),
+  setFavourite: (slug, on) => invoke('set_favourite', { slug, on }),
+  petFor: (projectId, key) => invoke('pet_for', { projectId, key }),
+  trackCompanionTime: (day, slug, seconds) => invoke('track_companion_time', { day, slug, seconds }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
   appBranchBuilds: () => invoke('app_branch_builds'),

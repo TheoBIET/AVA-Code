@@ -27,6 +27,9 @@ pub struct Data {
     /// The global bots and every project's messages.
     #[serde(default)]
     pub workforce: crate::bots::Workforce,
+    /// The companion: its pet, the favourites agents draw theirs from, and the time spent together.
+    #[serde(default)]
+    pub companion: crate::pets::Companion,
 }
 
 /// The user's settings. No secrets: GitHub tokens come from the GitHub CLI when needed.

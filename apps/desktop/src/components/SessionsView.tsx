@@ -29,6 +29,7 @@ import { timeAgo } from '@/lib/time';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { useOverlay } from './Overlay';
+import { PetAvatar } from './pets/PetAvatar';
 import { ProviderIcon } from './ProviderIcon';
 import { Button, IconButton, Input } from './ui';
 
@@ -231,6 +232,7 @@ export function SessionsView({ project, actions }: Props) {
             {own.map((session) => (
               <SessionRow
                 key={session.path}
+                projectId={project.id}
                 session={session}
                 defaultBranch={data?.defaultBranch ?? null}
                 agents={installed}
@@ -271,6 +273,7 @@ export function SessionsView({ project, actions }: Props) {
 }
 
 function SessionRow({
+  projectId,
   session,
   defaultBranch,
   agents,
@@ -281,6 +284,7 @@ function SessionRow({
   onRemove,
   onMenu,
 }: {
+  projectId: string;
   session: Session;
   defaultBranch: string | null;
   agents: AgentKind[];
@@ -304,6 +308,12 @@ function SessionRow({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">
+          <PetAvatar
+            projectId={projectId}
+            petKey={session.memberId ? `member:${session.memberId}` : `session:${session.path}`}
+            owner="this session"
+            size={22}
+          />
           <span className="truncate font-medium" title={session.path}>
             {session.name}
           </span>
