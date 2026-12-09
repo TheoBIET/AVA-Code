@@ -2,7 +2,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { ArrowLeft, ArrowRight, Bug, ExternalLink, Globe, Lock, RotateCw, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { pageScale } from '@/lib/appearance';
+import { pageScale, useSettingValue } from '@/lib/appearance';
+import { resolveBrowserUrl, searchEngineId } from '@/lib/browserNav';
 import { type Bounds, browserBounds, browserClose, browserGo, browserOpen, native, onBrowserEvent } from '@/lib/native';
 
 import { IconButton } from './ui';
@@ -33,6 +34,7 @@ export function BrowserPane({
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const engine = searchEngineId(useSettingValue('browser.searchEngine'));
   const opened = useRef<Promise<unknown> | null>(null);
   const describe = useRef(onDescribe);
   describe.current = onDescribe;
@@ -103,11 +105,13 @@ export function BrowserPane({
     event.preventDefault();
     setEditing(false);
     setError(null);
+    const target = resolveBrowserUrl(address, engine);
+    setAddress(target);
     if (!native) {
-      describe.current({ url: address, title: address });
+      describe.current({ url: target, title: target });
       return;
     }
-    void browserGo(label, 'navigate', address).catch((e: unknown) => setError(String(e)));
+    void browserGo(label, 'navigate', target).catch((e: unknown) => setError(String(e)));
   }
 
   const secure = url.startsWith('https://');

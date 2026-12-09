@@ -52,6 +52,7 @@ export function TerminalPanel({
   visible,
   onState,
   onOpenFile,
+  onOpenUrl,
 }: {
   projectId: string;
   dir: string | null;
@@ -59,6 +60,7 @@ export function TerminalPanel({
   visible: boolean;
   onState: (update: (state: PanelState) => PanelState) => void;
   onOpenFile: (path: string, line: number) => void;
+  onOpenUrl?: (url: string) => void;
 }) {
   const { openMenu } = useOverlay();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -205,6 +207,7 @@ export function TerminalPanel({
             onState((s) => ({ ...s, terminals: s.terminals.map((x) => (x.id === t.id ? { ...x, title } : x)) }))
           }
           onOpenFile={onOpenFile}
+          onOpenUrl={onOpenUrl}
         />
       ))}
     </section>

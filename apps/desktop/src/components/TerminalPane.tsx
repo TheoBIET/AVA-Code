@@ -2,13 +2,14 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { type ILink, Terminal } from '@xterm/xterm';
+import { type ILink, type ITerminalOptions, Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
+import { terminalLinksInBrowser } from '@/lib/browserNav';
 import { playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
 import {
@@ -23,6 +24,17 @@ import {
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
 import { useOverlay } from './Overlay';
+
+type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
+type BellStyle = 'none' | 'visual' | 'sound';
+
+function cursorStyleOf(value: unknown): CursorStyle {
+  return value === 'bar' || value === 'underline' ? value : 'block';
+}
+
+function bellStyleOf(value: unknown): BellStyle {
+  return value === 'visual' || value === 'sound' ? value : 'none';
+}
 
 /** The terminal last focused, for the palette's terminal commands. */
 let focusedTerminal: { clear: () => void; find: () => void } | null = null;
@@ -88,8 +100,8 @@ function theme() {
 
 /**
  * A terminal tab: the user's shell (or one command) in the project's current folder, drawn by xterm.js. It keeps
- * running while other tabs show; closing the tab ends it. Settings: `terminal.scrollSensitivity` (3 by default) and
- * `terminal.shiftEnterNewline` (Shift+Enter sends Esc+Return, a new line for Claude Code; on by default).
+ * running while other tabs show; closing the tab ends it. Settings (`terminal.*`) apply live; the shell is chosen
+ * when the tab opens.
  */
 export function TerminalPane({
   projectId,
@@ -101,6 +113,7 @@ export function TerminalPane({
   visible,
   onTitle,
   onOpenFile,
+  onOpenUrl,
 }: {
   projectId: string;
   command: string[] | null;
@@ -114,6 +127,8 @@ export function TerminalPane({
   onTitle: (title: string) => void;
   /** A `file:line` clicked with ⌘: the path as the terminal wrote it, relative or absolute. */
   onOpenFile?: (path: string, line: number) => void;
+  /** A http(s) link clicked in the terminal: opens in AVA's browser when that setting says so. */
+  onOpenUrl?: (url: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -138,9 +153,15 @@ export function TerminalPane({
       ? familyRef.current
       : cssVar('--font-mono') || 'monospace';
   const lineHeight = useSettingValue('terminal.lineHeight');
+  const cursorStyle = cursorStyleOf(useSettingValue('terminal.cursorStyle'));
+  const cursorBlink = useSettingValue('terminal.cursorBlink') !== false;
+  const scrollback = useSettingValue('terminal.scrollback');
   const copyOnSelection = useSettingValue('terminal.copyOnSelection') === true;
   const copyRef = useRef(copyOnSelection);
   copyRef.current = copyOnSelection;
+  const optionIsMeta = useSettingValue('terminal.macOptionIsMeta') !== false;
+  const bellStyle = bellStyleOf(useSettingValue('terminal.bellStyle'));
+  const openLinksInBrowser = terminalLinksInBrowser(useSettingValue('browser.openTerminalLinks'));
   const pasteWarning = useSettingValue('terminal.enableMultiLinePasteWarning');
   const pasteWarningRef = useRef(pasteWarning);
   pasteWarningRef.current = pasteWarning;
@@ -148,6 +169,12 @@ export function TerminalPane({
   const shiftEnter = useSettingValue('terminal.shiftEnterNewline') !== false;
   const shiftEnterRef = useRef(shiftEnter);
   shiftEnterRef.current = shiftEnter;
+  const bellRef = useRef(bellStyle);
+  bellRef.current = bellStyle;
+  const openUrlRef = useRef(onOpenUrl);
+  openUrlRef.current = onOpenUrl;
+  const openLinksRef = useRef(openLinksInBrowser);
+  openLinksRef.current = openLinksInBrowser;
   const titleRef = useRef(onTitle);
   titleRef.current = onTitle;
   const visibleRef = useRef(visible);
@@ -160,10 +187,11 @@ export function TerminalPane({
     const root = host.current;
     if (!root) return;
     const terminal = new Terminal({
-      fontFamily: cssVar('--font-mono') || 'monospace',
+      fontFamily: family(),
       fontSize: Number.parseFloat(cssVar('--ava-code-size')) || 12.5,
       lineHeight: 1.25,
       cursorBlink: true,
+      cursorStyle: 'block',
       allowProposedApi: true,
       scrollback: 10_000,
       macOptionIsMeta: true,
@@ -189,7 +217,26 @@ export function TerminalPane({
         callback(found.length ? found : undefined);
       },
     });
-    terminal.loadAddon(new WebLinksAddon((_, uri) => void openUrl(uri)));
+    terminal.loadAddon(
+      new WebLinksAddon((_, uri) => {
+        if (openLinksRef.current && openUrlRef.current) openUrlRef.current(uri);
+        else void openUrl(uri);
+      }),
+    );
+    // xterm only reports the bell; what it does (a flash or a beep) is the setting's.
+    terminal.onBell(() => {
+      if (bellRef.current === 'visual') {
+        root.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 150 });
+      } else if (bellRef.current === 'sound') {
+        const audio = new AudioContext();
+        const tone = audio.createOscillator();
+        tone.frequency.value = 880;
+        tone.connect(audio.destination);
+        tone.start();
+        tone.stop(audio.currentTime + 0.08);
+        tone.onended = () => void audio.close();
+      }
+    });
     terminal.open(root);
     term.current = terminal;
     fit.current = fitAddon;
@@ -326,7 +373,7 @@ export function TerminalPane({
     if (term.current) term.current.options.scrollSensitivity = typeof sensitivity === 'number' ? sensitivity : 3;
   }, [sensitivity]);
 
-  // terminal.fontSize, terminal.fontFamily, terminal.lineHeight: applied as they change.
+  // terminal.* appearance and behaviour: applied as they change.
   useEffect(() => {
     const terminal = term.current;
     if (!terminal) return;
@@ -334,8 +381,12 @@ export function TerminalPane({
       typeof fontSize === 'number' && fontSize > 0 ? fontSize : Number.parseFloat(cssVar('--ava-code-size')) || 12.5;
     terminal.options.fontFamily = family();
     terminal.options.lineHeight = typeof lineHeight === 'number' && lineHeight >= 1 ? lineHeight : 1.25;
+    terminal.options.cursorStyle = cursorStyle;
+    terminal.options.cursorBlink = cursorBlink;
+    terminal.options.scrollback = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 10_000;
+    terminal.options.macOptionIsMeta = optionIsMeta;
     if (host.current && host.current.clientWidth > 0) fit.current?.fit();
-  }, [fontSize, fontFamily, lineHeight]);
+  }, [fontSize, fontFamily, lineHeight, cursorStyle, cursorBlink, scrollback, optionIsMeta]);
 
   // Files dropped from Finder are typed as quoted paths, as macOS Terminal does: an agent picks an image path up as an
   // attachment. The webview gives the bytes, not the path, so each file is first kept in a temporary folder.

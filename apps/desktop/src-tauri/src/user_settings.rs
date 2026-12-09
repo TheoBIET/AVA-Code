@@ -45,6 +45,14 @@ fn defaults() -> Value {
         "terminal.lineHeight": 1.25,
         "terminal.copyOnSelection": false,
         "terminal.enableMultiLinePasteWarning": "auto",
+        "terminal.cursorStyle": "block",
+        "terminal.cursorBlink": true,
+        "terminal.scrollback": 10000,
+        "terminal.macOptionIsMeta": true,
+        "terminal.bellStyle": "none",
+        "browser.homePage": "https://duckduckgo.com",
+        "browser.searchEngine": "duckduckgo",
+        "browser.openTerminalLinks": "builtin",
         "zoom": 1
     })
 }

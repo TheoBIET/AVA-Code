@@ -34,6 +34,7 @@ import {
 import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
 import { AGENT_NAMES, type AgentKind, type AiProviderId, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { browserHomePage } from '@/lib/browserNav';
 import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
@@ -440,7 +441,7 @@ export function CodeView({
         label: 'New browser tab',
         icon: Globe,
         shortcut: commandShortcut('newBrowser'),
-        onSelect: () => editor.openBrowser('https://duckduckgo.com', 'New tab'),
+        onSelect: () => editor.openBrowser(browserHomePage(), 'New tab'),
       },
       ...(installedAgents.length > 0 ? ['separator' as const] : []),
       ...installedAgents.map((kind) => ({
@@ -805,7 +806,7 @@ export function CodeView({
                 <Empty
                   canOpen={project.path !== null}
                   onTerminal={() => editor.openTerminal()}
-                  onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
+                  onBrowser={() => editor.openBrowser(browserHomePage(), 'New tab')}
                 />
               )}
               {shown?.kind === 'changes' && (
@@ -914,6 +915,7 @@ export function CodeView({
                   visible={shown}
                   onTitle={(title) => editor.describe(tab.path, { title })}
                   onOpenFile={openFromTerminal}
+                  onOpenUrl={(url) => editor.openBrowser(url)}
                 />
               ) : (
                 <BrowserPane
@@ -984,6 +986,7 @@ export function CodeView({
         visible={visible}
         onState={onPanel}
         onOpenFile={openFromTerminal}
+        onOpenUrl={(url) => editor.openBrowser(url)}
       />
     </div>
   );

@@ -226,13 +226,14 @@ function ThemeCard({
   );
 }
 
-function Stepper({
+export function Stepper({
   label,
   value,
   min,
   max,
   step,
   onChange,
+  unit = 'px',
 }: {
   label: string;
   value: number;
@@ -240,6 +241,7 @@ function Stepper({
   max: number;
   step: number;
   onChange: (value: number) => void;
+  unit?: string;
 }) {
   return (
     <>
@@ -250,7 +252,10 @@ function Stepper({
       >
         <Minus />
       </IconButton>
-      <span className="w-14 text-center tabular-nums">{value} px</span>
+      <span className="w-14 text-center tabular-nums">
+        {value}
+        {unit ? ` ${unit}` : ''}
+      </span>
       <IconButton
         label={`Larger ${label}`}
         disabled={value >= max}

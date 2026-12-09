@@ -8,6 +8,7 @@ import {
   Coffee,
   Download,
   ExternalLink,
+  Globe,
   Mic,
   ScrollText,
   FolderCog,
@@ -66,6 +67,7 @@ import { AppearanceSettings, Toggle } from './AppearanceSettings';
 import { AvaSkillsCard } from './AvaSkillsCard';
 import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
+import { BrowserSettings } from './BrowserSettings';
 import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
@@ -75,6 +77,7 @@ import { ProjectHistory } from './ProjectHistory';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Tabs } from './Tabs';
+import { TerminalSettings } from './TerminalSettings';
 import { Button, IconButton, Input, Select } from './ui';
 import { UsageStats } from './UsageStats';
 
@@ -88,6 +91,8 @@ export type SettingsSection =
   | 'usage'
   | 'editor'
   | 'ai'
+  | 'terminal'
+  | 'browser'
   | 'dictation'
   | 'git'
   | 'gitmoji'
@@ -132,6 +137,18 @@ const NAV: { group: string; items: NavItem[] }[] = [
         label: 'AI',
         icon: Sparkles,
         keywords: 'cursor github copilot ghost text autocomplete inline completion ctrl+k edit ollama provider',
+      },
+      {
+        id: 'terminal',
+        label: 'Terminal',
+        icon: SquareTerminal,
+        keywords: 'font shell cursor scrollback bell meta copy',
+      },
+      {
+        id: 'browser',
+        label: 'Browser',
+        icon: Globe,
+        keywords: 'home page search engine duckduckgo google links',
       },
       { id: 'dictation', label: 'Dictation', icon: Mic, keywords: 'voice speech to text stt whisper microphone' },
       { id: 'git', label: 'Git and commits', icon: GitCommitHorizontal, keywords: 'fetch commit message agent prompt' },
@@ -323,6 +340,8 @@ export function SettingsModal({
               {section === 'permissions' && <MacosPermissionsSettings />}
               {section === 'editor' && <EditorSettings />}
               {section === 'ai' && <AiSettings />}
+              {section === 'terminal' && <TerminalSettings />}
+              {section === 'browser' && <BrowserSettings />}
               {section === 'dictation' && <DictationSettings />}
               {section === 'patchNotes' && <PatchNotes />}
               {section === 'appearance' && <AppearanceSettings />}

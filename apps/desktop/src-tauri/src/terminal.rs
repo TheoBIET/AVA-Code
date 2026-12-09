@@ -78,7 +78,13 @@ pub fn terminal_open(
         Some(dir) => crate::files::inside(&root, dir)?,
         None => root,
     };
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    // `terminal.shell` when set, else the login shell.
+    let shell = app
+        .try_state::<crate::user_settings::SettingsPath>()
+        .and_then(|path| crate::user_settings::value(&path.0, "terminal.shell"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()));
     let mut cmd = CommandBuilder::new(&shell);
     // A team member runs on its own runtime, as itself (WF-3).
     let launch = match member.as_deref().filter(|m| !m.is_empty()) {

@@ -337,9 +337,13 @@ export function previewFont(kind: 'ui' | 'code', name: string | null) {
   );
 }
 
-/** One value of settings.json, as last read; undefined when it is not set. */
 /** The open project's own settings, over the user's (`Project.settings`): every view inside a project reads them. */
 export const ProjectSettings = createContext<Readonly<Record<string, unknown>> | null>(null);
+
+/** One value of settings.json as last read, without React; undefined when it is not set. */
+export function getSetting(key: string): unknown {
+  return state.file?.values[key];
+}
 
 /** A setting: the open project's own value, else the user's from settings.json. */
 export function useSettingValue(key: string): unknown {

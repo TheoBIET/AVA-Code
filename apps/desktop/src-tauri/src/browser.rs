@@ -25,7 +25,17 @@ enum BrowserEvent {
     NewTab { label: String, url: String },
 }
 
-fn parse_url(url: &str) -> Result<Url> {
+fn search_prefix(engine: &str) -> &'static str {
+    match engine {
+        "google" => "https://www.google.com/search?q=",
+        "brave" => "https://search.brave.com/search?q=",
+        "kagi" => "https://kagi.com/search?q=",
+        "bing" => "https://www.bing.com/search?q=",
+        _ => "https://duckduckgo.com/?q=",
+    }
+}
+
+fn parse_url(url: &str, search_engine: Option<&str>) -> Result<Url> {
     let url = url.trim();
     let full = if url.contains("://") || url.starts_with("about:") {
         url.to_owned()
@@ -34,13 +44,22 @@ fn parse_url(url: &str) -> Result<Url> {
     } else if url.contains('.') && !url.contains(' ') {
         format!("https://{url}")
     } else {
-        format!("https://duckduckgo.com/?q={}", encode(url))
+        format!(
+            "{}{}",
+            search_prefix(search_engine.unwrap_or("duckduckgo")),
+            encode(url)
+        )
     };
     let parsed = Url::parse(&full).map_err(|e| format!("{url} is not an address: {e}"))?;
     match parsed.scheme() {
         "http" | "https" | "about" => Ok(parsed),
         other => Err(format!("{other}: addresses do not open here.")),
     }
+}
+
+fn search_engine(app: &AppHandle) -> Option<String> {
+    let path = app.try_state::<crate::user_settings::SettingsPath>()?;
+    crate::user_settings::value(&path.0, "browser.searchEngine").and_then(|v| v.as_str().map(str::to_owned))
 }
 
 fn encode(text: &str) -> String {
@@ -76,7 +95,8 @@ pub async fn browser_open(
     if let Some(existing) = app.get_webview(&label) {
         return Ok(existing.url().map(|u| u.to_string()).unwrap_or_default());
     }
-    let url = parse_url(&url)?;
+    let engine = search_engine(&app);
+    let url = parse_url(&url, engine.as_deref())?;
     let window = app.get_window("main").ok_or("The window is gone.")?;
     let (load_app, title_app, new_app) = (app.clone(), app.clone(), app.clone());
     let (load_label, title_label, new_label) = (label.clone(), label.clone(), label.clone());
@@ -159,7 +179,10 @@ pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<Str
             view.open_devtools();
             Ok(())
         }
-        "navigate" => view.navigate(parse_url(url.as_deref().unwrap_or_default())?),
+        "navigate" => {
+            let engine = search_engine(&app);
+            view.navigate(parse_url(url.as_deref().unwrap_or_default(), engine.as_deref())?)
+        }
         other => return Err(format!("Unknown browser action {other}.")),
     };
     result.map_err(|e| e.to_string())

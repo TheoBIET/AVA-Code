@@ -24,10 +24,13 @@ export function FontPicker({
   kind,
   value,
   onChange,
+  emptyLabel,
 }: {
   kind: 'ui' | 'code';
   value: string;
   onChange: (name: string) => void;
+  /** When set, an empty choice sits first (e.g. “Same as the editor”). */
+  emptyLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -60,15 +63,21 @@ export function FontPicker({
             ...mac.filter((f) => !f.mono).map((f) => ({ name: f.name, section: 'Other fonts on this Mac' })),
           ]
         : mac.map((f) => ({ name: f.name, section: 'On this Mac', note: f.mono ? 'Mono' : undefined }));
-    const all = [...bundled, ...ordered];
+    const all = [
+      ...(emptyLabel ? [{ name: '', note: emptyLabel, section: 'Default' } satisfies Option] : []),
+      ...bundled,
+      ...ordered,
+    ];
     const q = query.trim().toLowerCase();
-    const shown = q ? all.filter((o) => o.name.toLowerCase().includes(q)) : all;
+    const shown = q
+      ? all.filter((o) => o.name.toLowerCase().includes(q) || (o.note?.toLowerCase().includes(q) ?? false))
+      : all;
     // A name that is not in the list can still be typed: the Mac may know it.
     if (q && !all.some((o) => o.name.toLowerCase() === q)) {
       shown.push({ name: query.trim(), section: 'Use this name', note: 'If installed' });
     }
     return shown;
-  }, [fonts, kind, query]);
+  }, [fonts, kind, query, emptyLabel]);
 
   useEffect(() => {
     if (!open) return;
@@ -80,8 +89,12 @@ export function FontPicker({
   function show() {
     setQuery('');
     setOpen(true);
+    if (emptyLabel && !value) {
+      setHighlight(0);
+      return;
+    }
     const at = BUNDLED_FONTS[kind].findIndex((f) => f.name === value);
-    setHighlight(Math.max(0, at));
+    setHighlight(Math.max(0, at + (emptyLabel ? 1 : 0)));
   }
 
   function close() {
@@ -94,6 +107,9 @@ export function FontPicker({
     onChange(option.name);
     setOpen(false);
   }
+
+  const shown = value || emptyLabel || 'Font';
+  const shownStack = value ? fontStack(value, kind) : undefined;
 
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -120,8 +136,8 @@ export function FontPicker({
         onClick={() => (open ? close() : show())}
         className="flex h-8 w-56 items-center justify-between gap-2 rounded-md border border-border-strong bg-panel px-2.5 text-[13px] hover:border-faint"
       >
-        <span className="truncate" style={{ fontFamily: fontStack(value, kind) }}>
-          {value}
+        <span className={`truncate ${value ? '' : 'text-muted'}`} style={{ fontFamily: shownStack }}>
+          {shown}
         </span>
         <ChevronsUpDown className="size-3.5 shrink-0 text-muted" />
       </button>
@@ -169,12 +185,14 @@ export function FontPicker({
                     }`}
                   >
                     <span
-                      className="min-w-0 flex-1 truncate text-sm"
-                      style={{ fontFamily: fontStack(option.name, kind) }}
+                      className={`min-w-0 flex-1 truncate text-sm ${option.name ? '' : 'text-muted'}`}
+                      style={{ fontFamily: option.name ? fontStack(option.name, kind) : undefined }}
                     >
-                      {option.name}
+                      {option.name || option.note || 'Default'}
                     </span>
-                    {option.note && <span className="shrink-0 text-[11px] text-faint">{option.note}</span>}
+                    {option.name && option.note && (
+                      <span className="shrink-0 text-[11px] text-faint">{option.note}</span>
+                    )}
                     <Check className={`size-3.5 shrink-0 text-accent ${option.name === value ? '' : 'invisible'}`} />
                   </div>
                 </div>

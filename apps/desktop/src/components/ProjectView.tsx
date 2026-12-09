@@ -24,6 +24,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } 
 import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
+import { browserHomePage } from '@/lib/browserNav';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
 import { reportActivity } from '@/lib/presence';
@@ -473,7 +474,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
         editorState.openTerminal();
         onTab('code');
       } else if (id === 'newBrowser') {
-        editorState.openBrowser('https://duckduckgo.com', 'New tab');
+        editorState.openBrowser(browserHomePage(), 'New tab');
         onTab('code');
       } else if (id === 'toggleExplorer') setExplorer(!explorer);
       else if (id === 'showFiles') showExplorer('files', false);
