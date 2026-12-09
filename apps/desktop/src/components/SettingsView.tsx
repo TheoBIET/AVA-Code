@@ -6,6 +6,7 @@ import {
   Code2,
   Coffee,
   Gamepad2,
+  GitCommitHorizontal,
   Info,
   Link2,
   type LucideIcon,
@@ -32,6 +33,7 @@ import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { CommitSettings } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
@@ -40,7 +42,16 @@ import { MODES } from './statusbar/KeepAwakeSegment';
 import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
 
-export type SettingsSection = 'accounts' | 'appearance' | 'agents' | 'usage' | 'awake' | 'editor' | 'discord' | 'about';
+export type SettingsSection =
+  | 'accounts'
+  | 'appearance'
+  | 'agents'
+  | 'usage'
+  | 'awake'
+  | 'editor'
+  | 'discord'
+  | 'commits'
+  | 'about';
 
 const NAV: { group: string; items: { id: SettingsSection; label: string; icon: LucideIcon }[] }[] = [
   { group: 'Account', items: [{ id: 'accounts', label: 'Connected accounts', icon: Link2 }] },
@@ -52,6 +63,7 @@ const NAV: { group: string; items: { id: SettingsSection; label: string; icon: L
       { id: 'usage', label: 'Usage and costs', icon: ChartColumn },
       { id: 'awake', label: 'Keep awake', icon: Coffee },
       { id: 'editor', label: 'Editor', icon: Code2 },
+      { id: 'commits', label: 'Commits', icon: GitCommitHorizontal },
       { id: 'discord', label: 'Discord', icon: Gamepad2 },
     ],
   },
@@ -195,6 +207,7 @@ export function SettingsModal({
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
               {section === 'appearance' && <AppearanceSettings />}
+              {section === 'commits' && <CommitSettings />}
               {section === 'discord' && <DiscordSettings />}
               {section === 'about' && <About />}
             </div>
