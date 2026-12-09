@@ -875,13 +875,11 @@ function shownFor(
 ): Pick<Layout, 'groups' | 'focus' | 'direction'> {
   if (!back) return { ...arranged(tabs, saved), focus: 0 };
   const open = new Set(tabs.map((t) => t.path));
-  const files = saved.tabs.map((t) => t.path);
+  // Each group keeps its tabs still open, files included: a split stays a split. Files opened since go to the first.
   let groups = back.groups
-    .map((g, i) => {
-      const paths = g.paths.filter((p) => open.has(p) && !isFilePath(p));
-      // The files of the session, as its list says, in the first group.
-      const all = i === 0 ? [...files, ...paths] : paths;
-      return { ...g, paths: all, active: g.active && all.includes(g.active) ? g.active : (all[0] ?? null) };
+    .map((g) => {
+      const paths = g.paths.filter((p) => open.has(p));
+      return { ...g, paths, active: g.active && paths.includes(g.active) ? g.active : (paths[0] ?? null) };
     })
     .filter((g, i) => i === 0 || g.paths.length > 0);
   if (groups.length === 0) groups = [group([], null)];
