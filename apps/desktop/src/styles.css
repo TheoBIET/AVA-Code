@@ -66,6 +66,17 @@ textarea {
 
 /* Rich text written with MarkdownEditor (Tiptap). Preflight strips lists and headings, so they are set here. */
 @layer components {
+  /* The commit message: the sidebar's size, its lines kept close. */
+  .commit-message .markdown {
+    max-width: none;
+    font-size: 13px;
+    line-height: 1.45;
+
+    & > * + * {
+      margin-top: 0.4em;
+    }
+  }
+
   .markdown {
     max-width: 65ch;
     font-size: 14px;

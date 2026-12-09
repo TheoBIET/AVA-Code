@@ -14,6 +14,8 @@ import {
   quickModel,
 } from '@/lib/gitmoji';
 
+import { MarkdownEditor, plainText } from './MarkdownEditor';
+
 const text = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value : fallback);
 
 /**
@@ -46,7 +48,7 @@ export function CommitBox({ projectId, onCommitted }: { projectId: string; onCom
     setBusy('commit');
     setNote(null);
     try {
-      const hash = await api.commitChanges(projectId, message);
+      const hash = await api.commitChanges(projectId, plainText(message));
       setMessage('');
       setNote({ error: false, text: `Committed ${hash}.` });
       onCommitted();
@@ -65,17 +67,17 @@ export function CommitBox({ projectId, onCommitted }: { projectId: string; onCom
   return (
     <div className="flex flex-col gap-1.5 px-2 pb-2">
       <div className="relative rounded-md border border-border focus-within:border-accent">
-        <textarea
-          aria-label="Commit message"
-          placeholder="✨ Message (⌘↵ to commit)"
-          rows={message.includes('\n') ? 4 : 2}
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && e.metaKey && message.trim()) void commit();
-          }}
-          className="block w-full resize-none bg-transparent px-2 pt-1.5 pb-7 text-[13px] outline-none placeholder:text-faint"
-        />
+        <div className="commit-message max-h-48 min-h-14 overflow-y-auto px-2 pt-1.5 pb-7 text-[13px]">
+          <MarkdownEditor
+            label="Commit message"
+            placeholder="✨ Message (⌘↵ to commit)"
+            value={message}
+            onChange={setMessage}
+            onSubmit={() => {
+              if (message.trim() && busy === null) void commit();
+            }}
+          />
+        </div>
         <div className="absolute right-1 bottom-1 flex gap-0.5">
           <button
             type="button"
