@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.32 (2026-12-09)
+
+### New
+
+- Your time breaks down by language, file and branch: the project's "Your time" card shows where the week's editing
+  went, with the top five of each and their share. Time counts toward the file on screen in the Code tab and the branch
+  you are on (the last 90 days are kept).
+
 ## 0.3.0-exp.31 (2026-12-09)
 
 ### New
