@@ -220,6 +220,7 @@ textarea {
   --animate-pop: ava-pop 140ms var(--ease-out-soft) both;
   --animate-fade: ava-fade 160ms ease-out both;
   --animate-slide-in: ava-slide-in 220ms var(--ease-out-soft) both;
+  --animate-sheet: ava-sheet 260ms var(--ease-out-soft) both;
 
   @keyframes ava-enter {
     from {
@@ -242,6 +243,12 @@ textarea {
     from {
       opacity: 0;
       transform: translateX(10px);
+    }
+  }
+  @keyframes ava-sheet {
+    from {
+      opacity: 0;
+      transform: translateY(24px) scale(0.98);
     }
   }
   /* An indefinite progress bar's moving third. */
@@ -306,6 +313,40 @@ textarea {
 }
 .stagger > :nth-child(n + 8) {
   animation-delay: 210ms;
+}
+
+/* Edit mode of the profile: blocks jiggle a little, as icons on a home screen. Off for those who ask for less motion. */
+@keyframes ava-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes ava-jiggle-a {
+  from {
+    transform: rotate(-0.35deg);
+  }
+  to {
+    transform: rotate(0.35deg);
+  }
+}
+@keyframes ava-jiggle-b {
+  from {
+    transform: rotate(0.3deg);
+  }
+  to {
+    transform: rotate(-0.3deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .jiggle-a {
+    animation: ava-jiggle-a 0.26s ease-in-out infinite alternate;
+  }
+  .jiggle-b {
+    animation: ava-jiggle-b 0.3s ease-in-out infinite alternate;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -561,7 +602,8 @@ textarea {
 
 /* Markdown on the user's page: a bio and notes, tighter than a README. */
 .profile-bio,
-.profile-note {
+.profile-note,
+.profile-quote {
   line-height: 1.55;
 
   & p {
@@ -676,4 +718,8 @@ textarea {
     opacity: 0;
     transform: translate(6px, -12px);
   }
+}
+.profile-quote {
+  font-size: inherit;
+  line-height: inherit;
 }

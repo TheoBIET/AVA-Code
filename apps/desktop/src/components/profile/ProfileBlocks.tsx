@@ -1,7 +1,4 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
-import DOMPurify from 'dompurify';
 import { ExternalLink, GitFork, Globe, Lock, Mail, MapPin, Star } from 'lucide-react';
-import { Marked } from 'marked';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 import { encode } from 'uqr';
@@ -24,6 +21,10 @@ import { localDay } from '@/lib/timeTracking';
 import { ProjectLogo } from '../ProjectLogo';
 import { Skeleton } from '../Skeleton';
 import { useInterval } from '../statusbar/Segment';
+import { Markdown, Title, useOpen } from './ProfileKit';
+import { Carousel, Level, Now, Quote, Rings } from './ProfileWidgets';
+
+export { Markdown };
 
 export type BlockProps = {
   block: ProfileBlock;
@@ -37,14 +38,10 @@ export type BlockProps = {
   onConnect: () => void;
   /** Links do not open while the page is being arranged. */
   editing: boolean;
+  /** The block picked in edit mode: a quote then turns to an editor. */
+  selected: boolean;
+  onUpdate: (patch: Partial<ProfileBlock>) => void;
 };
-
-/** Opens a link, unless the page is being arranged. */
-function useOpen(editing: boolean) {
-  return (url: string) => {
-    if (!editing) void openUrl(url);
-  };
-}
 
 export function BlockBody(props: BlockProps) {
   switch (props.block.kind) {
@@ -82,17 +79,17 @@ export function BlockBody(props: BlockProps) {
       return <Projects {...props} />;
     case 'time':
       return <Time {...props} />;
+    case 'carousel':
+      return <Carousel {...props} />;
+    case 'level':
+      return <Level {...props} />;
+    case 'now':
+      return <Now {...props} />;
+    case 'ring':
+      return <Rings {...props} />;
+    case 'quote':
+      return <Quote {...props} />;
   }
-}
-
-/** The small title at the top of a block. */
-function Title({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <h3 className="flex shrink-0 items-baseline gap-2 text-xs font-medium text-muted">
-      <span className="truncate">{children}</span>
-      {aside && <span className="ml-auto shrink-0 font-normal text-faint tabular-nums">{aside}</span>}
-    </h3>
-  );
 }
 
 function GitHubOnly({
@@ -577,27 +574,6 @@ function Socials({ block, gh, editing }: BlockProps) {
         {unique.length === 0 && <p className="text-xs text-muted">Add your accounts in the panel.</p>}
       </div>
     </div>
-  );
-}
-
-const marked = new Marked({ gfm: true, breaks: true });
-
-/** Markdown as the README shows it: sanitised, links opened in the browser. */
-export function Markdown({ text, className = '' }: { text: string; className?: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { async: false })), [text]);
-  return (
-    <div
-      className={`readme ${className}`}
-      onClick={(e) => {
-        const link = e.target instanceof Element ? e.target.closest('a') : null;
-        if (!link) return;
-        e.preventDefault();
-        const href = link.getAttribute('href');
-        if (href && /^(https?:|mailto:)/.test(href)) void openUrl(href);
-      }}
-      // Sanitised by DOMPurify.
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
   );
 }
 

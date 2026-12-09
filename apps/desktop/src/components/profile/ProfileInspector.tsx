@@ -1,40 +1,40 @@
-import { ArrowDown, ArrowLeft, ArrowUp, Eye, EyeOff, Minus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { type GitHubProfile, type Profile, type ProfileBlock, type ProfileLink, api } from '@/lib/api';
-import { BLOCKS, BLOCK_KINDS, GROUPS, SIZES, brandOf, newBlock, newId, toUrl } from '@/lib/profile';
+import { BLOCKS, brandOf, newId, toUrl } from '@/lib/profile';
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { COLORS, inkFor } from '../ProjectBanner';
 import { type TabOption, Tabs } from '../Tabs';
 import { Button, IconButton, Input } from '../ui';
+import { Sheet } from './Sheet';
 
 type Props = {
   profile: Profile;
   gh: GitHubProfile | null;
   blocks: ProfileBlock[];
+  /** The block whose settings show; `null` for the page's own. */
   selected: ProfileBlock | null;
-  onSelect: (id: string | null) => void;
   /** Changes the latest profile, whatever was saved since this render. */
   onChange: (change: (profile: Profile) => Profile) => void;
   onUpdate: (id: string, patch: Partial<ProfileBlock>) => void;
   onRemove: (block: ProfileBlock) => void;
   onReset: () => void;
+  onClose: () => void;
 };
 
-/** The side panel of "Customize": the page (words, look, blocks to add) or, once one is picked, a block's settings. */
+/** The settings sheet of edit mode: the page (words and look) or, from a block's toolbar, that block's content. */
 export function ProfileInspector(props: Props) {
+  const spec = props.selected ? BLOCKS[props.selected.kind] : null;
   return (
-    <aside
-      aria-label="Customize the page"
-      className="flex w-[300px] shrink-0 animate-slide-in flex-col overflow-y-auto border-l border-border bg-panel"
-    >
+    <Sheet title={spec ? spec.label : 'Page'} subtitle={spec?.description} icon={spec?.icon} onClose={props.onClose}>
       {props.selected ? (
         <BlockSettings key={props.selected.id} {...props} block={props.selected} />
       ) : (
         <PageSettings {...props} />
       )}
-    </aside>
+    </Sheet>
   );
 }
 
@@ -106,8 +106,7 @@ function Choice<T extends string>({
 
 const COLUMNS = ['2', '3', '4'] as const;
 
-function PageSettings({ profile, gh, blocks, onChange, onUpdate, onReset }: Props) {
-  const present = new Map(blocks.map((b) => [b.kind, b]));
+function PageSettings({ profile, gh, onChange, onReset }: Props) {
   return (
     <>
       <Section title="About you">
@@ -206,51 +205,7 @@ function PageSettings({ profile, gh, blocks, onChange, onUpdate, onReset }: Prop
         </div>
       </Section>
 
-      <Section title="Add a block">
-        {GROUPS.map((group) => (
-          <div key={group} className="flex flex-col gap-1">
-            <span className="text-[11px] tracking-wide text-faint uppercase">{group}</span>
-            {BLOCK_KINDS.filter((kind) => BLOCKS[kind].group === group).map((kind) => {
-              const spec = BLOCKS[kind];
-              const there = spec.single ? present.get(kind) : undefined;
-              const Icon = spec.icon;
-              let note = spec.description;
-              if (there) note = there.hidden ? 'Hidden: click to show' : 'On the page';
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  disabled={there !== undefined && !there.hidden}
-                  title={spec.description}
-                  onClick={() => {
-                    if (there) onUpdate(there.id, { hidden: false });
-                    else
-                      onChange((p) => {
-                        const block = newBlock(kind);
-                        return {
-                          ...p,
-                          blocks: [...(p.blocks ?? blocks), { ...block, w: Math.min(block.w, p.columns) }],
-                        };
-                      });
-                  }}
-                  className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 hover:bg-hover disabled:pointer-events-none disabled:opacity-40"
-                >
-                  <span className="grid size-7 shrink-0 place-items-center rounded-md border border-border text-muted">
-                    <Icon className="size-3.5" />
-                  </span>
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{spec.label}</span>
-                    <span className="truncate text-[11px] text-muted">{note}</span>
-                  </span>
-                  {!there && <Plus className="ml-auto size-3.5 shrink-0 text-faint" />}
-                </button>
-              );
-            })}
-          </div>
-        ))}
-      </Section>
-
-      <Section title="Layout">
+      <Section title="Blocks">
         <Button variant="danger" onClick={onReset} className="self-start">
           <RotateCcw /> Reset the blocks
         </Button>
@@ -290,25 +245,13 @@ function BlockSettings({
   profile,
   gh,
   blocks,
-  onSelect,
+  onClose,
   onChange,
   onUpdate,
   onRemove,
 }: Props & { block: ProfileBlock }) {
   const spec = BLOCKS[block.kind];
-  const Icon = spec.icon;
-  const index = blocks.findIndex((b) => b.id === block.id);
   const update = (patch: Partial<ProfileBlock>) => onUpdate(block.id, patch);
-  const move = (step: number) =>
-    onChange((p) => {
-      const list = [...(p.blocks ?? blocks)];
-      const from = list.findIndex((b) => b.id === block.id);
-      const to = from + step;
-      if (from < 0 || to < 0 || to >= list.length) return p;
-      const [moved] = list.splice(from, 1);
-      if (moved) list.splice(to, 0, moved);
-      return { ...p, blocks: list };
-    });
 
   /** A link's own icon, fetched from its site unless a brand logo stands for it. */
   const iconFor = async (url: string): Promise<string | null> =>
@@ -316,26 +259,14 @@ function BlockSettings({
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2">
-        <IconButton label="Back to the page" onClick={() => onSelect(null)}>
-          <ArrowLeft className="size-4" />
-        </IconButton>
-        <Icon className="size-4 text-muted" />
-        <span className="truncate font-medium">{spec.label}</span>
-        <IconButton label="Close" className="ml-auto" onClick={() => onSelect(null)}>
-          <X className="size-4" />
-        </IconButton>
-      </div>
-      <p className="px-4 pt-3 text-xs text-muted">{spec.description}</p>
-
       <Section title="Content">
         {block.kind === 'heading' ? (
           <Field label="Title" value={block.text} placeholder="Section" onCommit={(text) => update({ text })} />
         ) : (
           <Field
-            label={block.kind === 'image' ? 'Caption' : 'Title'}
+            label={{ image: 'Caption', quote: 'Author' }[block.kind as string] ?? 'Title'}
             value={block.title}
-            placeholder={block.kind === 'image' ? 'None' : spec.label}
+            placeholder={{ image: 'None', quote: 'Anonymous' }[block.kind as string] ?? spec.label}
             onCommit={(title) => update({ title })}
           />
         )}
@@ -391,25 +322,33 @@ function BlockSettings({
           />
         )}
         {block.kind === 'repo' && <RepoField block={block} gh={gh} onCommit={(url) => update({ url })} />}
-        {block.kind === 'note' && (
+        {(block.kind === 'note' || block.kind === 'quote') && (
           <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted">Text</span>
+            <span className="text-xs text-muted">{block.kind === 'quote' ? 'Quote' : 'Text'}</span>
             <div className="rounded-md border border-border-strong px-2.5 py-1.5 focus-within:border-accent">
               <MarkdownEditor
                 value={block.text ?? ''}
-                label="Note"
+                label={block.kind === 'quote' ? 'Quote' : 'Note'}
                 placeholder="Markdown: **bold**, lists, links…"
                 onSave={(text) => update({ text: text.trim() === '' ? null : text })}
               />
             </div>
           </div>
         )}
-        {(block.kind === 'links' || block.kind === 'socials') && (
+        {(block.kind === 'links' || block.kind === 'socials' || block.kind === 'carousel') && (
           <LinksEditor
             links={block.links}
-            hint={block.kind === 'socials' ? 'Your GitHub accounts show first; add others here.' : null}
+            title={block.kind === 'carousel' ? 'Slides' : 'Links'}
+            addressPlaceholder={block.kind === 'carousel' ? 'https://…/picture.jpg' : 'https://… or name@example.com'}
+            hint={
+              {
+                socials: 'Your GitHub accounts show first; add others here.',
+                carousel: 'Pictures by their address, with a caption. Without any, it shows your pinned repositories.',
+              }[block.kind as string] ?? null
+            }
             onChange={(links) => update({ links })}
-            onAdded={(link) =>
+            onAdded={(link) => {
+              if (block.kind === 'carousel') return;
               void iconFor(link.url).then(
                 (icon) =>
                   icon &&
@@ -421,57 +360,14 @@ function BlockSettings({
                         : b,
                     ),
                   })),
-              )
-            }
+              );
+            }}
           />
         )}
       </Section>
 
-      {block.kind !== 'heading' && (
-        <Section title="Size">
-          <div className="grid grid-cols-5 gap-1">
-            {SIZES.map((s) => {
-              const w = Math.min(s.w, profile.columns);
-              const active = block.w === w && block.h === s.h;
-              return (
-                <button
-                  key={s.label}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => update({ w, h: s.h })}
-                  className={`flex flex-col items-center gap-1 rounded-md py-1.5 text-[11px] transition-colors duration-100 ${
-                    active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
-                  }`}
-                >
-                  <span
-                    className="rounded-[2px] border-[1.5px] border-current"
-                    style={{ width: s.w === 4 ? 18 : s.w * 8, height: s.h * 8 }}
-                  />
-                  {s.label}
-                </button>
-              );
-            })}
-          </div>
-          <Stepper
-            label="Width"
-            value={block.w}
-            min={1}
-            max={profile.columns}
-            unit="column"
-            onChange={(w) => update({ w })}
-          />
-          <Stepper label="Height" value={block.h} min={1} max={3} unit="row" onChange={(h) => update({ h })} />
-        </Section>
-      )}
-
       <Section title="Block">
-        <div className="flex flex-wrap gap-1.5">
-          <Button disabled={index <= 0} onClick={() => move(-1)}>
-            <ArrowUp /> Earlier
-          </Button>
-          <Button disabled={index < 0 || index >= blocks.length - 1} onClick={() => move(1)}>
-            <ArrowDown /> Later
-          </Button>
+        <div className="flex gap-1.5">
           <Button onClick={() => update({ hidden: !block.hidden })}>
             {block.hidden ? (
               <>
@@ -483,56 +379,18 @@ function BlockSettings({
               </>
             )}
           </Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              onRemove(block);
+              onClose();
+            }}
+          >
+            <Trash2 /> Remove
+          </Button>
         </div>
-        <Button variant="danger" className="self-start" onClick={() => onRemove(block)}>
-          <Trash2 /> Remove block
-        </Button>
       </Section>
     </>
-  );
-}
-
-function Stepper({
-  label,
-  value,
-  min,
-  max,
-  unit,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  unit: string;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-[13px]">{label}</span>
-      <span className="flex items-center gap-1">
-        <IconButton
-          size="sm"
-          label={`Narrower ${label.toLowerCase()}`}
-          disabled={value <= min}
-          onClick={() => onChange(value - 1)}
-        >
-          <Minus className="size-3.5" />
-        </IconButton>
-        <span className="w-20 text-center text-xs text-muted tabular-nums">
-          {value} {unit}
-          {value > 1 ? 's' : ''}
-        </span>
-        <IconButton
-          size="sm"
-          label={`Larger ${label.toLowerCase()}`}
-          disabled={value >= max}
-          onClick={() => onChange(value + 1)}
-        >
-          <Plus className="size-3.5" />
-        </IconButton>
-      </span>
-    </div>
   );
 }
 
@@ -611,11 +469,15 @@ function RepoInput({
 /** The links of a list: label and address, reordered with the arrows. */
 function LinksEditor({
   links,
+  title,
+  addressPlaceholder,
   hint,
   onChange,
   onAdded,
 }: {
   links: ProfileLink[];
+  title: string;
+  addressPlaceholder: string;
   hint: string | null;
   onChange: (links: ProfileLink[]) => void;
   onAdded: (link: ProfileLink) => void;
@@ -639,7 +501,7 @@ function LinksEditor({
   };
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-xs text-muted">Links</span>
+      <span className="text-xs text-muted">{title}</span>
       {hint && <p className="text-[11px] text-faint">{hint}</p>}
       {links.length > 0 && (
         <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
@@ -678,7 +540,7 @@ function LinksEditor({
         <div className="flex gap-1.5">
           <Input
             value={url}
-            placeholder="https://… or name@example.com"
+            placeholder={addressPlaceholder}
             className="flex-1 font-mono text-xs"
             onChange={(e) => setUrl(e.target.value)}
           />
