@@ -29,7 +29,7 @@ import {
   CODEX_MODES,
   sessionAgent,
 } from '@/lib/sessionAgent';
-import { ON_LAUNCH_KEY } from '@/lib/updates';
+import { CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 
@@ -42,7 +42,7 @@ import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
-import { Button, IconButton, Input } from './ui';
+import { Button, IconButton, Input, Select } from './ui';
 import { UsageStats } from './UsageStats';
 
 export type SettingsSection =
@@ -463,6 +463,7 @@ function About() {
     void getVersion().then(setVersion, () => setVersion(null));
   }, []);
   const onLaunch = useSettingValue(ON_LAUNCH_KEY) !== false;
+  const channel = updateChannel(useSettingValue(CHANNEL_KEY));
   return (
     <>
       <Group title="AVA Code">
@@ -489,6 +490,23 @@ function About() {
               on={onLaunch}
               onChange={(on) => void api.setSetting(ON_LAUNCH_KEY, on ? null : false).then(loadSettings)}
             />
+          </Row>
+          <Row
+            label="Channel"
+            detail="Stable: the tested versions. Experimental: the newest work, before it reaches stable; it may break. Going back to stable waits for a stable version newer than the one installed."
+          >
+            <Select
+              aria-label="Update channel"
+              value={channel}
+              onChange={(e) =>
+                void api
+                  .setSetting(CHANNEL_KEY, e.target.value === 'experimental' ? 'experimental' : null)
+                  .then(loadSettings)
+              }
+            >
+              <option value="stable">Stable</option>
+              <option value="experimental">Experimental</option>
+            </Select>
           </Row>
           <Row label="Release notes" detail="What changed in each version.">
             <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>

@@ -31,6 +31,7 @@ mod status;
 mod store;
 mod tasks;
 mod terminal;
+mod updates;
 mod usage;
 mod user_settings;
 mod website;
@@ -134,6 +135,7 @@ pub fn run() {
             app.manage(user_settings::SettingsPath(dir.join("settings.json")));
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
+            app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
             board::start(app.handle().clone());
@@ -236,6 +238,8 @@ pub fn run() {
             inline_edit::inline_edit,
             ide::ide_selection,
             board::board_mcp_url,
+            updates::update_check,
+            updates::update_install,
             projects::track_time,
             sessions::git_fetch,
             complete::code_complete,

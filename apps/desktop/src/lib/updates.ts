@@ -1,6 +1,5 @@
-import { isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { relaunch } from '@tauri-apps/plugin-process';
-import { check, type Update } from '@tauri-apps/plugin-updater';
 
 import { api } from './api';
 
@@ -21,7 +20,36 @@ export async function updateOnLaunch(): Promise<boolean> {
   }
 }
 
-export { check, type Update };
+/**
+ * settings.json: `"updates.channel"`. Stable: the releases cut from `main`. Experimental: pre-releases cut from the
+ * `experimental` branch, and the stable ones when newer.
+ */
+export const CHANNEL_KEY = 'updates.channel';
+
+export type UpdateChannel = 'stable' | 'experimental';
+
+export function updateChannel(value: unknown): UpdateChannel {
+  return value === 'experimental' ? 'experimental' : 'stable';
+}
+
+/** A newer version, found on the channel. */
+export type Update = { version: string; body: string | null };
+
+/** A newer version on the channel set in settings.json, or `null`. */
+export async function check(): Promise<Update | null> {
+  let channel: UpdateChannel = 'stable';
+  try {
+    channel = updateChannel((await api.settingsFile()).values[CHANNEL_KEY]);
+  } catch {
+    // The stable channel.
+  }
+  return invoke<Update | null>('update_check', { channel });
+}
+
+type Download =
+  | { event: 'started'; data: { contentLength: number | null } }
+  | { event: 'progress'; data: { chunkLength: number } }
+  | { event: 'finished' };
 
 const WHATS_NEW = 'ava.whatsNew';
 
@@ -31,11 +59,13 @@ export type WhatsNew = { version: string; notes: string };
 export async function install(update: Update, onProgress: (done: number, total: number | null) => void) {
   let done = 0;
   let total: number | null = null;
-  await update.downloadAndInstall((event) => {
-    if (event.event === 'Started') total = event.data.contentLength ?? null;
-    if (event.event === 'Progress') done += event.data.chunkLength;
+  const onEvent = new Channel<Download>();
+  onEvent.onmessage = (event) => {
+    if (event.event === 'started') total = event.data.contentLength;
+    if (event.event === 'progress') done += event.data.chunkLength;
     onProgress(done, total);
-  });
+  };
+  await invoke('update_install', { onEvent });
   const next: WhatsNew = { version: update.version, notes: update.body ?? '' };
   localStorage.setItem(WHATS_NEW, JSON.stringify(next));
   await relaunch();

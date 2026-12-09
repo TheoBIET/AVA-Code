@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Sets the version of every package to the one given, and fails if any file does not hold the version it expects.
-// Usage: pnpm bump <x.y.z>   (then add the CHANGELOG entry, commit "🔖 release x.y.z" and tag vx.y.z)
+// Usage: pnpm bump <x.y.z>        a stable release, from main
+//        pnpm bump <x.y.z-exp.n>  an experimental one, from the experimental branch
+// Then add the CHANGELOG entry, commit "🔖 release <version>" and tag v<version>.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const next = process.argv[2];
-if (!/^\d+\.\d+\.\d+$/.test(next ?? '')) {
-  console.error('usage: pnpm bump <x.y.z>');
+if (!/^\d+\.\d+\.\d+(-exp\.\d+)?$/.test(next ?? '')) {
+  console.error('usage: pnpm bump <x.y.z> | <x.y.z-exp.n>');
   process.exit(2);
 }
 
