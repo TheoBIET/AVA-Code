@@ -1,0 +1,27 @@
+{
+  "name": "@ava/showcase",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The README's and the website's screenshots and clips: the demo projects captured, then edited with Remotion",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs",
+    "studio": "remotion studio src/index.ts",
+    "render": "node render.mjs",
+    "check-types": "tsc --noEmit",
+    "preview": "node preview.mjs",
+    "lint": "oxlint"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.549",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.549"
+  },
+  "devDependencies": {
+    "@ava/typescript": "workspace:*",
+    "@types/react": "^19.3.3",
+    "playwright": "^1.65.2"
+  }
+}

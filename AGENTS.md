@@ -50,6 +50,11 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - `packages/theme/theme.css`: colour tokens, light and dark.
 - `pnpm dev:web`: the UI alone in a browser, on an in-memory sample backend (`lib/browserBackend.ts`), for fast UI
   iteration without rebuilding Rust.
+  Its data are the demo projects of `lib/sampleData.ts` (Halden, a made-up company): keep them believable, they are
+  what the README and the website show. A terminal there plays a recorded agent session (`lib/demoTerminal.ts`).
+- `apps/showcase`: the README's and the website's media. `pnpm --filter @ava/showcase capture` screenshots and records
+  the demo projects (Playwright), `render` edits them with Remotion into `docs/media`, `preview` serves the website and
+  the README at http://localhost:4321 to review them before they reach main.
 - `docker-compose.yml`: a separate Hermes Agent container (`ava-hermes`), not part of the app build.
 - Commands: root `package.json` scripts; Rust: `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
 - Agent skills are not committed: after cloning, `npx skills install` restores them from `skills-lock.json`.

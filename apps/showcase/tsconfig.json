@@ -1,0 +1,4 @@
+{
+  "extends": "@ava/typescript/react.json",
+  "include": ["src"]
+}
