@@ -6,6 +6,7 @@ import {
   Container,
   Eye,
   FileCode2,
+  GitCompare,
   Globe,
   LayoutGrid,
   Plus,
@@ -22,7 +23,7 @@ import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
-import { browserGo, ideSelection, ideWorkspace, onIdeOpenFile } from '@/lib/native';
+import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import {
   dirty,
@@ -43,6 +44,7 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
 import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane } from './TerminalPane';
+import { Button } from './ui';
 
 /**
  * The Code tab, VS Code-like: the files opened from the explorer in tabs (a preview tab in italics gives way to the
@@ -87,6 +89,17 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (path.startsWith(`${root}/`)) editor.open(path.slice(root.length + 1), { pin: true });
     });
   }, [visible, root, editor]);
+  // Claude Code's proposed changes: a diff tab, answered from it; a diff of this project only.
+  useEffect(() => {
+    if (!root) return undefined;
+    return onIdeDiff(
+      ({ tab, path, contents }) => {
+        if (!path.startsWith(`${root}/`)) return;
+        editor.openDiff(tab, path.slice(root.length + 1), contents);
+      },
+      (tab) => editor.close(`diff:${tab}`),
+    );
+  }, [root, editor]);
   // Autocomplete from a local model (settings: editor.autocomplete), off without one.
   const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
   const autocomplete =
@@ -114,6 +127,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   }
 
   async function close(path: string, at?: number) {
+    // Closing a diff rejects it: Claude Code stops waiting.
+    if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
     // A file another group still shows loses nothing.
     const elsewhere = editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path));
     if (!elsewhere && dirty(buffers.get(path))) {
@@ -401,7 +416,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               onFocusCapture={() => editor.focusGroup(at)}
               {...dropProps(at)}
               className={`relative min-h-0 min-w-0 flex-col ${edges} ${
-                shown && !isFile(shown) && shown.kind !== 'docker' ? 'hidden' : 'flex'
+                shown?.kind === 'terminal' || shown?.kind === 'browser' ? 'hidden' : 'flex'
               } ${dropping === at ? 'bg-accent/5' : ''}`}
             >
               {!group.active && (
@@ -409,6 +424,17 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                   canOpen={project.path !== null}
                   onTerminal={() => editor.openTerminal()}
                   onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
+                />
+              )}
+              {shown?.kind === 'diff' && (
+                <DiffBody
+                  key={`${shown.path}:${shown.proposed?.length ?? 0}`}
+                  projectId={project.id}
+                  tab={shown}
+                  onAnswer={(contents) => {
+                    ideDiff(shown.path.slice(5), contents);
+                    editor.close(shown.path);
+                  }}
                 />
               )}
               {shown?.kind === 'docker' && visible && (
@@ -864,6 +890,7 @@ function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -937,5 +964,60 @@ function InlineEdit({
       </div>
       {error && <p className="px-1.5 pt-1 text-xs text-danger">{error}</p>}
     </div>
+  );
+}
+
+/** Claude Code's proposed changes to a file, against the file as it is; edit them, then accept or reject. */
+function DiffBody({
+  projectId,
+  tab,
+  onAnswer,
+}: {
+  projectId: string;
+  tab: EditorTab;
+  onAnswer: (contents: string | null) => void;
+}) {
+  const file = tab.file ?? '';
+  const [original, setOriginal] = useState<string | null>(null);
+  const [text, setText] = useState(tab.proposed ?? '');
+  useEffect(() => {
+    // A new file has no text before.
+    void api.readFile(projectId, file).then(
+      (read) => setOriginal(read.text ?? ''),
+      () => setOriginal(''),
+    );
+  }, [projectId, file]);
+  return (
+    <>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-accent/5 px-3 text-[13px]">
+        <GitCompare className="size-4 shrink-0 text-accent" />
+        <span className="min-w-0 truncate">
+          <span className="text-muted">Claude Code proposes changes to </span>
+          <span className="font-medium">{file}</span>
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Button variant="ghost" onClick={() => onAnswer(null)}>
+            Reject
+          </Button>
+          <Button variant="primary" onClick={() => onAnswer(text)}>
+            Accept
+          </Button>
+        </div>
+      </div>
+      {original === null ? (
+        <p className="px-4 py-3 text-muted">Opening {baseName(file)}…</p>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <CodeEditor
+            path={file}
+            text={tab.proposed ?? ''}
+            original={original}
+            reveal={null}
+            onChange={setText}
+            onCursor={() => {}}
+          />
+        </div>
+      )}
+    </>
   );
 }

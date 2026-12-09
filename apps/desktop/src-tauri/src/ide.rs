@@ -24,6 +24,14 @@ struct Shared {
     editors: Vec<Value>,
     folders: Vec<String>,
     clients: Vec<Sender<String>>,
+    /// Diffs Claude Code waits on, by tab name: how to answer the `openDiff` call.
+    diffs: Vec<PendingDiff>,
+}
+
+struct PendingDiff {
+    tab: String,
+    id: Value,
+    client: Sender<String>,
 }
 
 /// The server: its port and token, and what the editor shows now.
@@ -114,12 +122,18 @@ impl Ide {
         let _ = socket.get_ref().set_read_timeout(Some(Duration::from_millis(100)));
         let (sender, outgoing) = channel();
         if let Ok(mut shared) = self.shared.lock() {
-            shared.clients.push(sender);
+            shared.clients.push(sender.clone());
         }
-        self.run(&mut socket, &outgoing, app);
+        self.run(&mut socket, &outgoing, &sender, app);
     }
 
-    fn run(&self, socket: &mut WebSocket<TcpStream>, outgoing: &Receiver<String>, app: &AppHandle) {
+    fn run(
+        &self,
+        socket: &mut WebSocket<TcpStream>,
+        outgoing: &Receiver<String>,
+        me: &Sender<String>,
+        app: &AppHandle,
+    ) {
         loop {
             while let Ok(text) = outgoing.try_recv() {
                 if socket.send(Message::text(text)).is_err() {
@@ -131,7 +145,7 @@ impl Ide {
                     let Ok(request) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
-                    if let Some(reply) = self.answer(&request, app)
+                    if let Some(reply) = self.answer(&request, me, app)
                         && socket.send(Message::text(reply.to_string())).is_err()
                     {
                         return;
@@ -146,9 +160,35 @@ impl Ide {
     }
 
     /// The JSON-RPC answer to a request; `None` for a notification.
-    fn answer(&self, request: &Value, app: &AppHandle) -> Option<Value> {
+    fn answer(&self, request: &Value, me: &Sender<String>, app: &AppHandle) -> Option<Value> {
         let id = request.get("id")?.clone();
         let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
+        // A diff is answered later, when the user accepts or rejects it in AVA.
+        if method == "tools/call" && request.pointer("/params/name").and_then(Value::as_str) == Some("openDiff") {
+            let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+            let tab = args
+                .get("tab_name")
+                .and_then(Value::as_str)
+                .unwrap_or("Claude's changes")
+                .to_owned();
+            if let Ok(mut shared) = self.shared.lock() {
+                shared.diffs.retain(|d| d.tab != tab);
+                shared.diffs.push(PendingDiff {
+                    tab: tab.clone(),
+                    id,
+                    client: me.clone(),
+                });
+            }
+            let _ = app.emit(
+                "ide-open-diff",
+                json!({
+                    "tab": tab,
+                    "path": args.get("old_file_path").or_else(|| args.get("new_file_path")),
+                    "contents": args.get("new_file_contents"),
+                }),
+            );
+            return None;
+        }
         let result = match method {
             "initialize" => json!({
                 "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
@@ -201,6 +241,16 @@ impl Ide {
                 let path = args.get("filePath").and_then(Value::as_str).unwrap_or_default();
                 json!({ "success": true, "filePath": path, "isDirty": false, "isUntitled": false }).to_string()
             }
+            "close_tab" | "closeAllDiffTabs" => {
+                let tab = args.get("tab_name").and_then(Value::as_str);
+                drop(shared);
+                let closed = self.close_diffs(tab, app);
+                if name == "close_tab" {
+                    "TAB_CLOSED".to_owned()
+                } else {
+                    format!("CLOSED_{closed}_DIFF_TABS")
+                }
+            }
             "openFile" => {
                 let path = args
                     .get("filePath")
@@ -217,9 +267,49 @@ impl Ide {
         }
     }
 
+    /// Closes the diffs Claude Code gave up on (one tab, or all): rejected, so its call ends.
+    fn close_diffs(&self, tab: Option<&str>, app: &AppHandle) -> usize {
+        let Ok(mut shared) = self.shared.lock() else { return 0 };
+        let (gone, kept): (Vec<_>, Vec<_>) = shared.diffs.drain(..).partition(|d| tab.is_none_or(|t| d.tab == t));
+        shared.diffs = kept;
+        for diff in &gone {
+            reply(diff, &["DIFF_REJECTED", &diff.tab]);
+            let _ = app.emit("ide-close-diff", &diff.tab);
+        }
+        gone.len()
+    }
+
+    /// The user's answer to a diff: accepted with its final text, or rejected.
+    pub fn answer_diff(&self, tab: &str, contents: Option<&str>) {
+        let Ok(mut shared) = self.shared.lock() else { return };
+        let Some(at) = shared.diffs.iter().position(|d| d.tab == tab) else {
+            return;
+        };
+        let diff = shared.diffs.remove(at);
+        match contents {
+            Some(text) => reply(&diff, &["FILE_SAVED", text]),
+            None => reply(&diff, &["DIFF_REJECTED", &diff.tab]),
+        }
+    }
+
     fn broadcast(shared: &mut Shared, message: &Value) {
         let text = message.to_string();
         shared.clients.retain(|client| client.send(text.clone()).is_ok());
+    }
+}
+
+/// The JSON-RPC result of an `openDiff` call, as texts.
+fn reply(diff: &PendingDiff, texts: &[&str]) {
+    let content: Vec<Value> = texts.iter().map(|t| json!({ "type": "text", "text": t })).collect();
+    let message = json!({ "jsonrpc": "2.0", "id": diff.id, "result": { "content": content } });
+    let _ = diff.client.send(message.to_string());
+}
+
+/// The user accepts (`contents`, the text to keep) or rejects (`null`) the diff Claude Code opened.
+#[tauri::command]
+pub fn ide_diff(ide: State<'_, Option<Ide>>, tab: String, contents: Option<String>) {
+    if let Some(ide) = ide.inner() {
+        ide.answer_diff(&tab, contents.as_deref());
     }
 }
 
@@ -244,6 +334,18 @@ fn tools() -> Vec<Value> {
                 "makeFrontmost": { "type": "boolean" }
             },
             "required": ["filePath"] } }),
+        json!({ "name": "openDiff", "description": "Shows proposed changes to a file in AVA Code; answers once the user accepts or rejects them.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "old_file_path": { "type": "string" },
+                "new_file_path": { "type": "string" },
+                "new_file_contents": { "type": "string" },
+                "tab_name": { "type": "string" }
+            },
+            "required": ["old_file_path", "new_file_path", "new_file_contents", "tab_name"] } }),
+        json!({ "name": "close_tab", "description": "Closes a diff tab.", "inputSchema": {
+            "type": "object", "properties": { "tab_name": { "type": "string" } }, "required": ["tab_name"] } }),
+        json!({ "name": "closeAllDiffTabs", "description": "Closes every diff tab.", "inputSchema": none }),
     ]
 }
 

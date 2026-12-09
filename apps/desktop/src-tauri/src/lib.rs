@@ -253,6 +253,7 @@ pub fn run() {
             complete::code_complete,
             board::board_mcp_install,
             ide::ide_workspace,
+            ide::ide_diff,
             hermes::hermes_installs,
             hermes::hermes_overview,
             hermes::hermes_versions,

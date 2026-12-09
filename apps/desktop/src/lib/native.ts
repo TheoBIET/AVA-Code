@@ -275,6 +275,27 @@ export function ideWorkspace(folders: string[], editors: unknown[]): void {
 }
 
 /** Claude Code asked AVA to open a file. */
+/** Claude Code proposes changes to a file: AVA shows the diff until the user answers. */
+export type IdeDiff = { tab: string; path: string; contents: string };
+
+export function onIdeDiff(open: (diff: IdeDiff) => void, close: (tab: string) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  const stops: UnlistenFn[] = [];
+  let gone = false;
+  const keep = (stop: UnlistenFn) => (gone ? stop() : stops.push(stop));
+  void listen<IdeDiff>('ide-open-diff', (event) => open(event.payload)).then(keep);
+  void listen<string>('ide-close-diff', (event) => close(event.payload)).then(keep);
+  return () => {
+    gone = true;
+    for (const stop of stops) stop();
+  };
+}
+
+/** The user's answer to a diff: the text to keep, or `null` to reject it. */
+export function ideDiff(tab: string, contents: string | null): void {
+  if (native) void invoke('ide_diff', { tab, contents }).catch(() => {});
+}
+
 export function onIdeOpenFile(handler: (path: string) => void): () => void {
   if (!('__TAURI_INTERNALS__' in window)) return () => {};
   let stop: UnlistenFn | null = null;

@@ -10,7 +10,7 @@ import { api, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'browser' | 'docker';
+  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -21,11 +21,17 @@ export type EditorTab = {
   /** A terminal running an agent (`command` is then its arguments), and the worktree it started in. */
   agent?: string | null;
   workspace?: string | null;
+  /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
+  file?: string;
+  proposed?: string;
 };
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
 export const isFilePath = (path: string) =>
-  !path.startsWith('terminal:') && !path.startsWith('browser-') && !path.startsWith('docker:');
+  !path.startsWith('terminal:') &&
+  !path.startsWith('browser-') &&
+  !path.startsWith('docker:') &&
+  !path.startsWith('diff:');
 
 export type Buffer = {
   /** What the editor holds. */
@@ -247,6 +253,34 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [add],
   );
 
+  /** Changes Claude Code proposes to a file, in a tab of the focused group (the same tab name replaces it). */
+  const openDiff = useCallback((tab: string, file: string, proposed: string) => {
+    const path = `diff:${tab}`;
+    const diff: EditorTab = { path, preview: false, kind: 'diff', title: tab, file, proposed };
+    setLayout((l) => {
+      if (l.tabs.some((t) => t.path === path)) {
+        const at = Math.max(
+          0,
+          l.groups.findIndex((g) => g.paths.includes(path)),
+        );
+        const g = l.groups[at];
+        return {
+          ...l,
+          focus: at,
+          tabs: l.tabs.map((t) => (t.path === path ? diff : t)),
+          groups: g ? replace(l.groups, at, { ...g, active: path }) : l.groups,
+        };
+      }
+      const g = l.groups[l.focus];
+      if (!g) return l;
+      return {
+        ...l,
+        tabs: [...l.tabs, diff],
+        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, path], active: path }),
+      };
+    });
+  }, []);
+
   /** The project's Docker dashboard, once. */
   const openDocker = useCallback(() => {
     const path = 'docker:dashboard';
@@ -450,6 +484,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openTerminal,
     openBrowser,
     openDocker,
+    openDiff,
     describe,
     pin,
     close,

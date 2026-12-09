@@ -18,6 +18,7 @@ import {
   openLintPanel,
   setDiagnostics,
 } from '@codemirror/lint';
+import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import {
@@ -185,9 +186,12 @@ export function CodeEditor({
   onInlineEdit,
   onSelect,
   complete,
+  original,
 }: {
   path: string;
   text: string;
+  /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
+  original?: string;
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -248,6 +252,9 @@ export function CodeEditor({
         ]),
         keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
+        ...(original === undefined
+          ? []
+          : [unifiedMergeView({ original, mergeControls: true, gutter: true, highlightChanges: true })]),
         chrome,
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {
