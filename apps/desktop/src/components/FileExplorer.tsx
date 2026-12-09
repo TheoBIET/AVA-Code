@@ -92,7 +92,8 @@ const MAX_WIDTH = 520;
 export type ExplorerView = 'files' | 'changes' | 'search' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
-export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number };
+/** `reveal`: a file to show in the tree, its folders opened. */
+export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number; reveal?: string };
 
 export function FileExplorer({
   project,
@@ -140,6 +141,20 @@ export function FileExplorer({
     if (request.focus && request.view === 'files') setFilter((f) => f ?? '');
     if (request.view === 'search') setFocusSearch(request.at);
     if (!request.focus && request.view === 'files') tree.current?.focus();
+    const target = request.reveal;
+    if (target) {
+      const folders = target
+        .split('/')
+        .slice(0, -1)
+        .map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+      setExpanded((set) => new Set([...set, ...folders]));
+      for (const folder of folders) void load(folder);
+      setSelected(target);
+      setTimeout(() => {
+        tree.current?.querySelector(`[data-path="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'center' });
+      }, 300);
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [request]);
   const tree = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<Editing | null>(null);

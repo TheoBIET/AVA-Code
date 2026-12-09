@@ -171,8 +171,13 @@ export function App() {
     });
   }
   useCommand(['toggleProjects'], toggleSidebar);
-  useCommand(['palette', 'quickOpen', 'commands'], (id) => {
-    const modes: Partial<Record<CommandId, PaletteMode>> = { quickOpen: 'files', commands: 'commands' };
+  useCommand(['palette', 'quickOpen', 'commands', 'goToSymbol', 'goToWorkspaceSymbol'], (id) => {
+    const modes: Partial<Record<CommandId, PaletteMode>> = {
+      quickOpen: 'files',
+      commands: 'commands',
+      goToSymbol: 'symbols',
+      goToWorkspaceSymbol: 'workspace',
+    };
     const mode = modes[id] ?? 'all';
     setPalette((open) => (open === mode ? null : mode));
   });
@@ -320,11 +325,11 @@ export function App() {
           current={selected}
           onOpenProject={(id) => openProject(id)}
           onOpenTask={(id) => openProject(id, 'tasks')}
-          onOpenFile={(path) => {
+          onOpenFile={(path, line) => {
             if (!selected) return;
             openProject(selected.id, 'code');
             // After the project view is on screen.
-            requestAnimationFrame(() => requestOpenFile(path));
+            requestAnimationFrame(() => requestOpenFile(path, line));
           }}
           onClose={() => setPalette(null)}
         />

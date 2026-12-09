@@ -39,7 +39,7 @@ import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessi
 import { shownServices } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
-import { type OpenOptions, useEditor } from '@/lib/useEditor';
+import { isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -303,6 +303,7 @@ export function ProjectView({
       'showChanges',
       'search',
       'findInExplorer',
+      'revealInExplorer',
       'nextView',
       'previousView',
       'view.overview',
@@ -329,7 +330,10 @@ export function ProjectView({
       } else if (id === 'toggleExplorer') setExplorer(!explorer);
       else if (id === 'showFiles') showExplorer('files', false);
       else if (id === 'showChanges') showExplorer('changes', false);
-      else if (id === 'search') showExplorer('search', true);
+      else if (id === 'revealInExplorer' && editorState.active && isFilePath(editorState.active)) {
+        setExplorer(true);
+        setExplorerRequest({ view: 'files', focus: false, at: Date.now(), reveal: editorState.active });
+      } else if (id === 'search') showExplorer('search', true);
       else if (id === 'findInExplorer') showExplorer('files', true);
       else if (id === 'nextView' || id === 'previousView') {
         const at = TABS.findIndex((t) => t.id === tab);

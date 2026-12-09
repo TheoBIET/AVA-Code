@@ -52,6 +52,11 @@ export type CommandId =
   | 'formatDocument'
   | 'toggleWordWrap'
   | 'reopenClosedEditor'
+  | 'navigateBack'
+  | 'navigateForward'
+  | 'goToSymbol'
+  | 'goToWorkspaceSymbol'
+  | 'revealInExplorer'
   | 'closeAllEditors'
   | 'pinEditor'
   | 'revertFile'
@@ -119,7 +124,7 @@ export const COMMANDS: Command[] = [
   { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
-  { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+shift+o'] },
+  { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
   { id: 'showFiles', label: 'Show files', group: 'Files', keys: ['mod+shift+e'] },
   { id: 'showChanges', label: 'Show changes', group: 'Files', keys: ['mod+shift+g', 'ctrl+shift+g'] },
   { id: 'search', label: 'Search in files', group: 'Files', keys: ['mod+shift+f'] },
@@ -129,6 +134,11 @@ export const COMMANDS: Command[] = [
   { id: 'formatDocument', label: 'Format the document', group: 'Editor', keys: ['alt+shift+f'] },
   { id: 'toggleWordWrap', label: 'Toggle word wrap', group: 'Editor', keys: ['alt+z'] },
   { id: 'reopenClosedEditor', label: 'Reopen the closed tab', group: 'Editor', keys: ['mod+shift+t'] },
+  { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
+  { id: 'navigateForward', label: 'Go forward', group: 'Editor', keys: ['ctrl+shift+-'] },
+  { id: 'goToSymbol', label: 'Go to a symbol in the file…', group: 'Editor', keys: ['mod+shift+o'] },
+  { id: 'goToWorkspaceSymbol', label: 'Go to a symbol in the workspace…', group: 'Editor', keys: ['mod+t'] },
+  { id: 'revealInExplorer', label: 'Reveal the file in the explorer', group: 'Files', keys: [] },
   { id: 'closeAllEditors', label: 'Close all tabs of the group', group: 'Editor', keys: [] },
   { id: 'pinEditor', label: 'Pin or unpin the tab', group: 'Editor', keys: [] },
   { id: 'revertFile', label: 'Revert the file', group: 'Editor', keys: [] },

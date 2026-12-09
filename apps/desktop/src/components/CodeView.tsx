@@ -39,6 +39,7 @@ import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
 import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile, serveFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
+import { noteOpened } from '@/lib/recent';
 import {
   dirty,
   type Editor,
@@ -70,6 +71,13 @@ import { Button } from './ui';
 export function CodeView({ project, editor, visible }: { project: Project; editor: Editor; visible: boolean }) {
   const { tabs, active, buffers } = editor;
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
+  // Back and forward (⌃- / ⌃⇧-): the files shown before, and where the cursor was in them.
+  const history = useRef<{ back: Place[]; forward: Place[]; travelling: boolean; shown: Place | null }>({
+    back: [],
+    forward: [],
+    travelling: false,
+    shown: null,
+  });
   // Ctrl+K: the instruction box, under the selection.
   const [asking, setAsking] = useState<{
     group: string;
@@ -103,9 +111,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   const [servers, setServers] = useState<Map<string, LspSession>>(new Map());
   useEffect(() => {
     if (!visible || !root) return undefined;
-    setLspOpener((path) => {
+    setLspOpener((path, line) => {
       if (!path.startsWith(`${root}/`)) return false;
-      editor.open(path.slice(root.length + 1), { pin: true });
+      editor.open(path.slice(root.length + 1), { pin: true, line: line ?? undefined });
       return true;
     });
     return () => setLspOpener(null);
@@ -222,6 +230,33 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     localStorage.setItem('ava.markdown.mode', mode);
   }
   const fileActive = active !== null && isFilePath(active);
+  useEffect(() => {
+    const h = history.current;
+    const here = active && isFilePath(active) ? active : null;
+    if (here) noteOpened(project.id, here);
+    if (h.shown && here && h.shown.path !== here && !h.travelling) {
+      h.back = [...h.back, h.shown].slice(-50);
+      h.forward = [];
+    }
+    h.travelling = false;
+    if (here) h.shown = { path: here, line: h.shown?.path === here ? h.shown.line : 1 };
+  }, [active, project.id]);
+  useEffect(() => {
+    const h = history.current;
+    if (cursor && h.shown) h.shown = { ...h.shown, line: cursor.line };
+  }, [cursor]);
+  function travel(step: 'back' | 'forward') {
+    const h = history.current;
+    const from = step === 'back' ? h.back : h.forward;
+    let to = from.pop();
+    // A file closed since is skipped.
+    while (to && !isFilePath(to.path)) to = from.pop();
+    if (!to) return;
+    if (h.shown) (step === 'back' ? h.forward : h.back).push(h.shown);
+    h.travelling = true;
+    h.shown = to;
+    editor.open(to.path, { pin: true, line: to.line });
+  }
   const markdown = fileActive && isMarkdown(active);
 
   useCommand(
@@ -231,6 +266,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       'formatDocument',
       'toggleWordWrap',
       'reopenClosedEditor',
+      'navigateBack',
+      'navigateForward',
       'closeAllEditors',
       'pinEditor',
       'revertFile',
@@ -246,6 +283,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (id === 'saveAll') void editor.saveAll();
       if (id === 'formatDocument' && active && fileActive) void format(active);
       if (id === 'reopenClosedEditor') editor.reopen();
+      if (id === 'navigateBack') travel('back');
+      if (id === 'navigateForward') travel('forward');
       if (id === 'closeAllEditors') editor.closeWhere(editor.focus, () => true);
       if (id === 'pinEditor' && active) editor.togglePinned(active);
       if (id === 'toggleWordWrap') void setSetting(WORD_WRAP_KEY, wordWrap ? 'off' : 'on');
@@ -1524,6 +1563,9 @@ function ChangesBody({
     </>
   );
 }
+
+/** A place in a file, for back and forward. */
+type Place = { path: string; line: number };
 
 const isImage = (path: string) => /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?)$/i.test(path);
 

@@ -130,7 +130,7 @@ class Files extends Workspace {
 
   override async displayFile(uri: string): Promise<EditorView | null> {
     const path = decodeURIComponent(uri.replace(/^file:\/\//, ''));
-    if (!opener?.(path)) return null;
+    if (!opener?.(path, null)) return null;
     // The editor opens the file, then its view joins the server.
     for (let i = 0; i < 40; i++) {
       const view = this.getFile(uri)?.getView();
@@ -141,11 +141,13 @@ class Files extends Workspace {
   }
 }
 
-/** Opens a file (absolute path) in the editor for "go to definition"; false when it is not the project's. */
-let opener: ((path: string) => boolean) | null = null;
-export function setLspOpener(open: ((path: string) => boolean) | null) {
+/** Opens a file (absolute path) in the editor, at a line; false when it is not the project's. */
+type Opener = (path: string, line: number | null) => boolean;
+let opener: Opener | null = null;
+export function setLspOpener(open: Opener | null) {
   opener = open;
 }
+export const openAbsolute = (path: string, line: number | null) => opener?.(path, line) ?? false;
 
 const diagnostics = new Map<string, ServerDiagnostic[]>();
 const diagnosticListeners = new Map<string, Set<() => void>>();

@@ -44,6 +44,7 @@ import {
 } from '@/lib/editorOptions';
 import { ghostText } from '@/lib/ghostText';
 import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
+import { forgetView, noteFocus } from '@/lib/symbols';
 
 /** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
 const highlight = HighlightStyle.define([
@@ -297,6 +298,7 @@ export function CodeEditor({
         chrome,
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {
+          if (update.focusChanged && update.view.hasFocus) noteFocus(update.view);
           if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;
@@ -332,6 +334,7 @@ export function CodeEditor({
       unsubscribe();
       serverUri.current = null;
       onReady?.(null);
+      forgetView(created);
       created.destroy();
       view.current = null;
     };
