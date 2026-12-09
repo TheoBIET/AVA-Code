@@ -364,15 +364,18 @@ mod tests {
 
     #[test]
     fn reads_addresses() {
-        assert_eq!(parse_url("example.com").unwrap().as_str(), "https://example.com/");
-        assert_eq!(parse_url("localhost:3000").unwrap().as_str(), "http://localhost:3000/");
+        assert_eq!(parse_url("example.com", None).unwrap().as_str(), "https://example.com/");
+        assert_eq!(
+            parse_url("localhost:3000", None).unwrap().as_str(),
+            "http://localhost:3000/"
+        );
         assert!(
-            parse_url("rust traits")
+            parse_url("rust traits", None)
                 .unwrap()
                 .as_str()
                 .starts_with("https://duckduckgo.com/?q=rust+traits")
         );
-        assert!(parse_url("file:///etc/passwd").is_err());
+        assert!(parse_url("file:///etc/passwd", None).is_err());
     }
 
     #[test]
