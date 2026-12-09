@@ -410,8 +410,11 @@ export function CodeView({
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
   }, []);
-  const claudeMode = useSettingValue(CLAUDE_PERMISSIONS_KEY);
-  const codexMode = useSettingValue(CODEX_APPROVAL_KEY);
+  // The project's own agent settings win over the user's, as for the session agent (ProjectView's startAgent).
+  const own = (key: string, user: unknown) =>
+    project.settings && key in project.settings ? project.settings[key] : user;
+  const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
+  const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
 
   /** An agent in a new terminal tab of the focused group, in the current folder. */
   function openAgent(kind: AgentKind) {
