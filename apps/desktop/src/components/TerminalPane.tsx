@@ -401,7 +401,8 @@ export function TerminalPane({
           setDropping(true);
         }}
         onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+            setDropping(false);
         }}
         onDrop={dropFiles}
       >
