@@ -1,4 +1,4 @@
-//! The Home's Hermes tab: the Hermes Agent installs on this Mac (Docker containers of `nousresearch/hermes-agent`, or a
+//! The Home's Hermes tabs (Chat, Dashboard, Automations, Logs, Configuration): the Hermes Agent installs on this Mac (Docker containers of `nousresearch/hermes-agent`, or a
 //! `~/.hermes` folder) and what one holds: its persona (SOUL.md), memory, configuration and the skills it proposed.
 //! Read only: Hermes owns these files.
 
@@ -963,6 +963,139 @@ pub async fn hermes_add_key(install: String, provider: String, key: String) -> R
     .await
 }
 
+/// A scheduled job of Hermes, from `cron/jobs.json`.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CronJob {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    /// `0 3 * * *`, `every 2h`…
+    pub schedule: String,
+    pub enabled: bool,
+    pub state: String,
+    pub deliver: String,
+    pub skills: Vec<String>,
+    pub next_run: Option<String>,
+    pub last_run: Option<String>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn hermes_cron(install: String) -> Result<Vec<CronJob>> {
+    crate::github::blocking(move || {
+        Ok(read(&install, "cron/jobs.json")
+            .map(|t| cron_jobs(&t))
+            .unwrap_or_default())
+    })
+    .await
+}
+
+fn cron_jobs(text: &str) -> Vec<CronJob> {
+    let Ok(data) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let jobs = data.get("jobs").unwrap_or(&data);
+    let field = |j: &Value, k: &str| j.get(k).and_then(Value::as_str).map(str::to_owned);
+    jobs.as_array()
+        .into_iter()
+        .flatten()
+        .map(|j| CronJob {
+            id: field(j, "id").unwrap_or_default(),
+            name: field(j, "name").unwrap_or_default(),
+            prompt: field(j, "prompt").unwrap_or_default(),
+            schedule: field(j, "schedule_display")
+                .or_else(|| {
+                    j.pointer("/schedule/display")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default(),
+            enabled: j.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            state: field(j, "state").unwrap_or_default(),
+            deliver: field(j, "deliver").unwrap_or_default(),
+            skills: j
+                .get("skills")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            next_run: field(j, "next_run_at"),
+            last_run: field(j, "last_run_at"),
+            last_status: field(j, "last_status"),
+            last_error: field(j, "last_error"),
+        })
+        .collect()
+}
+
+/// Pauses, resumes, runs now or removes one of Hermes's scheduled jobs.
+#[tauri::command]
+pub async fn hermes_cron_action(install: String, id: String, action: String) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    if !["pause", "resume", "run", "remove"].contains(&action.as_str()) {
+        return Err(format!("Unknown action {action}."));
+    }
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("No such job.".into());
+    }
+    crate::github::blocking(move || hermes_cli(&container, &["cron", &action, &id]).map(drop)).await
+}
+
+/// Schedules a new job: what Hermes does, when, and where the result goes.
+#[tauri::command]
+pub async fn hermes_cron_create(
+    install: String,
+    name: String,
+    schedule: String,
+    prompt: String,
+    deliver: String,
+) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    if schedule.trim().is_empty() || prompt.trim().is_empty() {
+        return Err("Say when, and what Hermes does.".into());
+    }
+    crate::github::blocking(move || {
+        let mut args = vec!["cron", "create", schedule.trim(), prompt.trim()];
+        if !name.trim().is_empty() {
+            args.extend(["--name", name.trim()]);
+        }
+        let deliver = if deliver.trim().is_empty() {
+            "local"
+        } else {
+            deliver.trim()
+        };
+        args.extend(["--deliver", deliver]);
+        hermes_cli(&container, &args).map(drop)
+    })
+    .await
+}
+
+/// Runs Hermes's CLI in its container, as its own user: arguments are passed as they are, through no shell.
+fn hermes_cli(container: &str, args: &[&str]) -> Result<String> {
+    let mut all = vec![
+        "exec",
+        "-u",
+        "hermes",
+        "-e",
+        "HOME=/opt/data",
+        "-w",
+        DATA,
+        container,
+        "hermes",
+    ];
+    all.extend_from_slice(args);
+    crate::docker::docker(&all)
+}
+
 /// Whether Hermes has AVA's task boards among its MCP servers (`mcp_servers.ava-boards` in its config.yaml).
 #[tauri::command]
 pub async fn hermes_boards(install: String) -> Result<bool> {
@@ -1370,6 +1503,20 @@ mod tests {
         assert_eq!(model("model: claude-opus\n").as_deref(), Some("claude-opus"));
         assert!(is_version("v0.23.6") && !is_version("latest") && !is_version("v1.0"));
         assert_eq!(tag("nousresearch/hermes-agent:v1.0.0").as_deref(), Some("v1.0.0"));
+    }
+
+    #[test]
+    fn reads_cron_jobs() {
+        let text = r#"{"jobs":[{"id":"e858be942cd6","name":"Memory consolidation","prompt":"Consolidate.",
+            "skills":["vault-memory"],"schedule":{"kind":"cron","expr":"0 3 * * *","display":"0 3 * * *"},
+            "enabled":true,"state":"scheduled","deliver":"local","next_run_at":"2026-12-10T03:00:00+00:00",
+            "last_run_at":null}]}"#;
+        let jobs = cron_jobs(text);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].schedule, "0 3 * * *");
+        assert_eq!(jobs[0].skills, ["vault-memory"]);
+        assert_eq!(jobs[0].last_run, None);
+        assert!(cron_jobs("not json").is_empty());
     }
 
     #[test]

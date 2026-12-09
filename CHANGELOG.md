@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.13 (2026-12-09)
+
+### New
+
+- **Hermes has its own tabs in Home.** Chat, Dashboard, Automations, Logs, Memory and Configuration sit directly in Home's tabs, instead of one Hermes tab with everything inside.
+- **Chat with Hermes.** Its own chat, right in AVA, with your past conversations beside it to pick one up again.
+- **Automations.** What Hermes does on a schedule: pause, resume, run now, remove, or add one (when, what, and where the result goes).
+
+### Fixes
+
+- **Hermes's dashboard opens.** Its browser stayed empty; the Dashboard tab now shows the Webapp full page.
+
 ## 0.4.0-exp.12 (2026-12-09)
 
 ### Features

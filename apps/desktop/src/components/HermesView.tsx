@@ -1,5 +1,5 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Bot, Copy, ExternalLink, Globe, MessagesSquare, SquareTerminal, Wrench } from 'lucide-react';
+import { Bot, Copy, ExternalLink, Wrench } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
@@ -18,14 +18,13 @@ import { formatAgo, formatCost } from '@/lib/format';
 import { BrowserPane } from './BrowserPane';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Skeleton, SkeletonList } from './Skeleton';
-import { TerminalPane } from './TerminalPane';
 import { Button, Input } from './ui';
 
 const INSTALL_KEY = 'ava.hermes.install';
 
 /**
  * The Hermes installs on this Mac and the one the Home's tabs show (the one picked, else the running one), shared by
- * the Hermes, Conversations and Memory tabs.
+ * the Chat, Dashboard, Automations, Logs, Memory and Configuration tabs.
  */
 export function useHermesInstall() {
   const [installs, setInstalls] = useState<HermesInstall[] | null>(() => peek('hermes.installs'));
@@ -49,11 +48,11 @@ export function useHermesInstall() {
 }
 
 /**
- * The Home's Hermes tab: the Hermes Agent that orchestrates the projects, and its configuration. Its persona, model,
- * connectors (AVA's boards, Telegram, Discord), what it remembers, the skills it wrote and waits to have approved, read
- * from its install (a container or ~/.hermes).
+ * The Home's Configuration tab: the Hermes Agent that orchestrates the projects, and its configuration. Its install
+ * and version, AVA's set-up, its persona, model and providers, connectors (AVA's boards, Telegram, Discord), what it
+ * remembers, the skills it wrote and waits to have approved, read from its install (a container or ~/.hermes).
  */
-export function HermesView() {
+export function HermesConfiguration() {
   const { installs, install, choose, reload: loadInstalls, error: installsError } = useHermesInstall();
   const [overview, setOverview] = useState<HermesOverview | null>(null);
   const [actionError, setError] = useState<string | null>(null);
@@ -85,16 +84,6 @@ export function HermesView() {
     );
   }, [installId]);
 
-  // The summary, Hermes's Webapp full screen in AVA's own browser, or its live console.
-  const [view, setView] = useState<'summary' | 'webapp' | 'console'>('summary');
-  const container = install?.id.startsWith('docker:') ? install.id.slice('docker:'.length) : null;
-  const full = view !== 'summary';
-  const views = [
-    { id: 'summary' as const, label: 'Summary', icon: Bot, shown: true },
-    { id: 'webapp' as const, label: 'Webapp', icon: Globe, shown: Boolean(install?.webapp) },
-    { id: 'console' as const, label: 'Console', icon: SquareTerminal, shown: container !== null && install?.running },
-  ].filter((v) => v.shown);
-
   const setUpCard = install?.id.startsWith('docker:') && (
     <SetUpCard
       install={install}
@@ -109,16 +98,14 @@ export function HermesView() {
   );
 
   return (
-    <div className={`@container flex min-h-0 flex-1 animate-enter flex-col ${full ? '' : 'overflow-y-auto'}`}>
-      <div
-        className={`mx-auto flex w-full flex-col ${full ? 'min-h-0 flex-1 gap-3 px-6 pt-4 pb-4' : 'max-w-5xl gap-8 px-10 py-10'}`}
-      >
+    <div className="@container min-h-0 flex-1 animate-enter overflow-y-auto">
+      <div className="mx-auto flex max-w-5xl flex-col gap-8 px-10 py-10">
         <header className="flex items-center gap-3">
           <div className="grid size-10 place-items-center rounded-xl bg-accent/12 text-accent">
             <Bot className="size-5" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="text-xl font-semibold tracking-[-0.015em]">Hermes</h1>
+            <h1 className="text-xl font-semibold tracking-[-0.015em]">Hermes configuration</h1>
             <p className="text-muted">
               {install
                 ? `${install.name}${install.version ? ` ${install.version}` : ''} · ${install.running ? 'running' : 'stopped'}${overview?.model ? ` · ${overview.model}` : ''}`
@@ -139,48 +126,8 @@ export function HermesView() {
               ))}
             </select>
           )}
-          {views.length > 1 && (
-            <div className="flex h-8 items-center rounded-md border border-border p-0.5" role="group" aria-label="View">
-              {views.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={view === id}
-                  onClick={() => setView(id)}
-                  className="flex h-full items-center gap-1.5 rounded px-2.5 text-[13px] text-muted hover:text-foreground aria-pressed:bg-hover aria-pressed:text-foreground"
-                >
-                  <Icon className="size-3.5" /> {label}
-                </button>
-              ))}
-            </div>
-          )}
         </header>
 
-        {view === 'webapp' && install?.webapp && <Webapp install={install.id} url={install.webapp} />}
-        {view === 'console' && container && (
-          <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-panel">
-            <TerminalPane
-              key={container}
-              projectId=""
-              command={[
-                'docker',
-                'exec',
-                container,
-                'tail',
-                '-n',
-                '200',
-                '-F',
-                '/opt/data/logs/agent.log',
-                '/opt/data/logs/gateway.log',
-                '/opt/data/logs/errors.log',
-              ]}
-              agent={null}
-              dir={null}
-              visible
-              onTitle={() => {}}
-            />
-          </div>
-        )}
         {error && <p className="text-danger">{error}</p>}
         {busy && <p className="animate-pulse text-muted">{busy}</p>}
         {installs?.length === 0 && (
@@ -204,8 +151,8 @@ export function HermesView() {
             />
           </Card>
         )}
-        {!full && install?.id.startsWith('docker:') && install.oldDashboard && setUpCard}
-        {!full && install?.id.startsWith('docker:') && (
+        {install?.id.startsWith('docker:') && install.oldDashboard && setUpCard}
+        {install?.id.startsWith('docker:') && (
           <VersionPicker
             versions={versions}
             current={install.version}
@@ -218,9 +165,9 @@ export function HermesView() {
             }
           />
         )}
-        {!full && install && !overview && !error && <PageSkeleton />}
+        {install && !overview && !error && <PageSkeleton />}
 
-        {overview && !full && (
+        {overview && (
           <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
             <div className="flex min-w-0 flex-col gap-6">
               <Card title="Persona" detail="SOUL.md">
@@ -280,7 +227,7 @@ export function HermesView() {
  * Hermes's Webapp (Hermes Desktop in a browser), full screen in AVA's own browser. It asks for a sign-in: the account
  * is in the container's environment, read when asked, so the password is one click away and AVA keeps no copy.
  */
-function Webapp({ install, url }: { install: string; url: string }) {
+export function Webapp({ install, url }: { install: string; url: string }) {
   const [copied, setCopied] = useState(false);
   const [username, setUsername] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -293,7 +240,7 @@ function Webapp({ install, url }: { install: string; url: string }) {
   async function copy() {
     try {
       const signIn = await api.hermesSignIn(install);
-      if (!signIn) return setError('No sign-in in the container: set Hermes up for AVA (Summary).');
+      if (!signIn) return setError('No sign-in in the container: set Hermes up for AVA (Configuration).');
       await navigator.clipboard.writeText(signIn.password);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -329,7 +276,7 @@ function Webapp({ install, url }: { install: string; url: string }) {
       </div>
       <div className="flex min-h-0 flex-1">
         <BrowserPane
-          label="hermes-webapp"
+          label="browser-hermes-webapp"
           url={url}
           visible
           onDescribe={() => {}}
@@ -698,7 +645,7 @@ function Memory({ title, detail, entries }: { title: string; detail: string; ent
 }
 
 /** Hermes's latest conversations: where they came from, the model, what they cost. */
-function Sessions({ install }: { install: string }) {
+export function Sessions({ install }: { install: string }) {
   const [sessions, setSessions] = useState<HermesSession[] | null>(() => peek(`hermes.sessions:${install}`));
   useEffect(() => {
     void api.hermesSessions(install).then(
@@ -730,32 +677,6 @@ function Sessions({ install }: { install: string }) {
 }
 
 /** The Home's Conversations tab: Hermes's latest conversations, from the CLI, Telegram, Discord, cron jobs… */
-export function HermesConversations() {
-  const { installs, install } = useHermesInstall();
-  return (
-    <div className="@container min-h-0 flex-1 animate-enter overflow-y-auto">
-      <div className="mx-auto flex max-w-4xl flex-col gap-6 px-10 py-10">
-        <header className="flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-xl bg-accent/12 text-accent">
-            <MessagesSquare className="size-5" />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="text-xl font-semibold tracking-[-0.015em]">Conversations</h1>
-            <p className="text-muted">
-              What Hermes was asked, wherever it was asked: terminal, Telegram, Discord, cron.
-            </p>
-          </div>
-        </header>
-        {!installs && <SkeletonList rows={6} label="Looking for Hermes" />}
-        {installs?.length === 0 && <p className="text-muted">Install Hermes from the Hermes tab first.</p>}
-        {install && !install.id.startsWith('docker:') && (
-          <p className="text-muted">AVA reads conversations from a Hermes in Docker; this one is a folder.</p>
-        )}
-        {install?.id.startsWith('docker:') && <Sessions install={install.id} />}
-      </div>
-    </div>
-  );
-}
 
 const CONNECTORS: Record<HermesConnector['id'], { name: string; token: string; allowed: string }> = {
   telegram: {

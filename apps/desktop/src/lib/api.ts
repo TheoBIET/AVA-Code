@@ -186,6 +186,22 @@ export type HermesInstall = {
   oldDashboard: boolean;
 };
 
+/** A scheduled job of Hermes (`cron/jobs.json`). */
+export type HermesCronJob = {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: string;
+  enabled: boolean;
+  state: string;
+  deliver: string;
+  skills: string[];
+  nextRun: string | null;
+  lastRun: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+};
+
 /** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
 export type HermesSignIn = { username: string; password: string };
 
@@ -1102,6 +1118,9 @@ export type Backend = {
   hermesProviders: (install: string) => Promise<{ id: string; credentials: string[] }[]>;
   /** Gives Hermes an API key for a provider, kept in Hermes's own credential store. */
   hermesAddKey: (install: string, provider: string, key: string) => Promise<void>;
+  hermesCron: (install: string) => Promise<HermesCronJob[]>;
+  hermesCronAction: (install: string, id: string, action: 'pause' | 'resume' | 'run' | 'remove') => Promise<void>;
+  hermesCronCreate: (install: string, name: string, schedule: string, prompt: string, deliver: string) => Promise<void>;
   /** Whether Hermes has AVA's task boards among its MCP servers. */
   hermesBoards: (install: string) => Promise<boolean>;
   /** Gives Hermes AVA's task boards, or takes them away; restarts it. */
@@ -1397,6 +1416,10 @@ const tauriBackend: Backend = {
   hermesModel: (install) => invoke('hermes_model', { install }),
   hermesProviders: (install) => invoke('hermes_providers', { install }),
   hermesAddKey: (install, provider, key) => invoke('hermes_add_key', { install, provider, key }),
+  hermesCron: (install) => invoke('hermes_cron', { install }),
+  hermesCronAction: (install, id, action) => invoke('hermes_cron_action', { install, id, action }),
+  hermesCronCreate: (install, name, schedule, prompt, deliver) =>
+    invoke('hermes_cron_create', { install, name, schedule, prompt, deliver }),
   hermesUseModel: (install, provider, baseUrl, model) =>
     invoke('hermes_use_model', { install, provider, baseUrl, model }),
   hermesBoards: (install) => invoke('hermes_boards', { install }),

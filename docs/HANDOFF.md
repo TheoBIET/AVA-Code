@@ -56,7 +56,10 @@
   bundled copy in `resources/`); Settings → Commits documents every gitmoji.
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
   and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
-- Home → Hermes: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
+- Hermes has Home tabs of its own (`HermesTabs.tsx`): Chat (`hermes chat` in a PTY through `docker exec -it`, past
+  conversations to resume), Dashboard (its Webapp; browser webviews' labels must start with `browser-`, `browser_open`
+  refuses others), Automations (its cron jobs: pause, resume, run now, remove, new), Logs, Memory and Configuration.
+- Home → Configuration: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
   conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
   its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same
   port 9129, sign-in from the container's environment) and a live Console (`tail -F` of its logs in a PTY; a terminal

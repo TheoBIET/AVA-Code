@@ -257,7 +257,9 @@ function HermesLink({
     );
   }
   if (!hasHermes) {
-    return <p className={`${frame} text-muted`}>No Hermes in Docker yet: install it from the Hermes tab to own it.</p>;
+    return (
+      <p className={`${frame} text-muted`}>No Hermes in Docker yet: install it from the Configuration tab to own it.</p>
+    );
   }
   if (linked === vault) {
     return (

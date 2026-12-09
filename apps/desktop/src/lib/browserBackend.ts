@@ -780,6 +780,42 @@ export const browserBackend: Backend = {
   hermesAddKey: async () => {
     await delay();
   },
+  hermesCron: async () => [
+    {
+      id: 'e858be942cd6',
+      name: 'Memory consolidation',
+      prompt: 'Run the nightly memory consolidation described in the vault-memory skill.',
+      schedule: '0 3 * * *',
+      enabled: true,
+      state: 'scheduled',
+      deliver: 'local',
+      skills: ['vault-memory', 'obsidian'],
+      nextRun: '2026-12-10T03:00:00+00:00',
+      lastRun: '2026-12-09T03:00:12+00:00',
+      lastStatus: 'ok',
+      lastError: null,
+    },
+    {
+      id: 'a1b2c3d4e5f6',
+      name: 'Morning brief',
+      prompt: 'Every project: what moved yesterday, what is blocked, what needs me today.',
+      schedule: '0 8 * * 1-5',
+      enabled: true,
+      state: 'scheduled',
+      deliver: 'telegram',
+      skills: [],
+      nextRun: '2026-12-10T08:00:00+00:00',
+      lastRun: null,
+      lastStatus: null,
+      lastError: null,
+    },
+  ],
+  hermesCronAction: async () => {
+    await delay();
+  },
+  hermesCronCreate: async () => {
+    await delay();
+  },
   hermesSessions: async () => [
     {
       id: 's1',

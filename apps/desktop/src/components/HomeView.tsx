@@ -1,4 +1,15 @@
-import { Bot, Brain, ChevronRight, LayoutGrid, MessagesSquare, Plus, Users } from 'lucide-react';
+import {
+  Brain,
+  CalendarClock,
+  ChevronRight,
+  Globe,
+  LayoutGrid,
+  MessageSquare,
+  Plus,
+  ScrollText,
+  Settings2,
+  Users,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
@@ -6,7 +17,8 @@ import { keep, peek } from '@/lib/cache';
 import { baseName, formatDuration } from '@/lib/format';
 import { isStarted, shownServices } from '@/lib/tasks';
 
-import { HermesConversations, HermesView } from './HermesView';
+import { HermesAutomations, HermesChat, HermesDashboard, HermesLogs } from './HermesTabs';
+import { HermesConfiguration } from './HermesView';
 import { HomeStats } from './HomeStats';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
@@ -31,14 +43,19 @@ type HomeProps = {
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'team' | 'conversations' | 'memory' | 'hermes';
+type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
 const HOME_TABS: TabOption<HomeTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'team', label: 'Team', icon: Users },
-  { id: 'conversations', label: 'Conversations', icon: MessagesSquare },
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'dashboard', label: 'Dashboard', icon: Globe },
+  { id: 'automations', label: 'Automations', icon: CalendarClock },
+  { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'hermes', label: 'Hermes', icon: Bot },
+  { id: 'configuration', label: 'Configuration', icon: Settings2 },
 ];
+/** Tabs saved before Hermes's tabs were split. */
+const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
 const HOME_TAB_KEY = 'ava.home.tab';
 
 /**
@@ -47,8 +64,8 @@ const HOME_TAB_KEY = 'ava.home.tab';
  */
 export function HomeView(props: HomeProps) {
   const [tab, setTab] = useState<HomeTab>(() => {
-    const saved = localStorage.getItem(HOME_TAB_KEY);
-    return HOME_TABS.find((t) => t.id === saved)?.id ?? 'overview';
+    const saved = localStorage.getItem(HOME_TAB_KEY) ?? '';
+    return HOME_TABS.find((t) => t.id === (RENAMED[saved] ?? saved))?.id ?? 'overview';
   });
   const choose = (next: HomeTab) => {
     localStorage.setItem(HOME_TAB_KEY, next);
@@ -61,9 +78,12 @@ export function HomeView(props: HomeProps) {
       </TitleBarSlot>
       {tab === 'overview' && <HomeOverview {...props} />}
       {tab === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
-      {tab === 'conversations' && <HermesConversations />}
+      {tab === 'chat' && <HermesChat />}
+      {tab === 'dashboard' && <HermesDashboard />}
+      {tab === 'automations' && <HermesAutomations />}
+      {tab === 'logs' && <HermesLogs />}
       {tab === 'memory' && <VaultView />}
-      {tab === 'hermes' && <HermesView />}
+      {tab === 'configuration' && <HermesConfiguration />}
     </>
   );
 }
