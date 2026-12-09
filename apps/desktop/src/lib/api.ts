@@ -6,6 +6,47 @@ import type { EditorConfig } from './editorOptions';
 import type { LspSession } from './lsp';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
+/** What an AI provider of the Code tab can do (`ai.rs`): the editor offers only these. */
+export type AiCapabilities = {
+  inlineCompletion: boolean;
+  fillInMiddle: boolean;
+  cycling: boolean;
+  inlineEditing: boolean;
+  streaming: boolean;
+  multiFileEditing: boolean;
+  chat: boolean;
+  codeActions: boolean;
+};
+
+export type AiProviderId = 'cursor' | 'github-copilot' | 'claude' | 'codex' | 'ollama';
+
+export type AiProvider = {
+  id: AiProviderId;
+  name: string;
+  capabilities: AiCapabilities;
+  detail: string;
+  /** What leaves the Mac, and to whom. */
+  sends: string;
+};
+
+export type AiProviderStatus = {
+  installed: boolean;
+  /** Null when AVA cannot tell. */
+  signedIn: boolean | null;
+  account: string | null;
+  error: string | null;
+};
+
+/** GitHub's device sign-in: the code to enter on its page. */
+export type CopilotDeviceCode = { userCode: string; verificationUri: string; command: unknown };
+
+/** One of Copilot's ghost-text suggestions: the text replaces `range` (LSP positions, UTF-16). */
+export type CopilotItem = {
+  insertText: string;
+  range?: { start: { line: number; character: number }; end: { line: number; character: number } };
+  command?: unknown;
+};
+
 export type Repo = {
   provider: 'github' | 'gitlab';
   /** The repository's web page. */
@@ -884,17 +925,41 @@ export type Backend = {
   removeAvaSkills: (agent: AgentKind) => Promise<void>;
   /** Who worked on each GitHub pull request: its author, then its commit authors. */
   pullRequestPeople: (urls: string[]) => Promise<Record<string, Person[]>>;
-  /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
+  /** Ctrl+K: the provider's code for the selection (or the cursor, when empty), from an instruction, streamed. */
   inlineEdit: (
     projectId: string,
-    agent: AgentKind,
+    provider: AiProviderId,
     model: string | null,
     path: string,
     before: string,
     selection: string,
     after: string,
     instruction: string,
+    onChunk: (text: string) => void,
   ) => Promise<string>;
+  aiProviders: () => Promise<AiProvider[]>;
+  /** Installed and signed in; Copilot's language server starts if it is not running. */
+  aiProviderStatus: (id: AiProviderId) => Promise<AiProviderStatus>;
+  /** Cursor opens its sign-in page; Copilot answers with GitHub's device code (null: signed in already). */
+  aiSignIn: (id: AiProviderId) => Promise<CopilotDeviceCode | null>;
+  aiSignOut: (id: AiProviderId) => Promise<void>;
+  /** Starts Copilot's language server ahead of the first suggestion. */
+  aiWarmUp: () => Promise<void>;
+  /** Installs Copilot's language server in AVA's data folder, with npm. */
+  copilotInstall: () => Promise<void>;
+  /** Opens GitHub for the device code and waits until it is entered. */
+  copilotFinishSignIn: (command: unknown) => Promise<{ status: string; user: string | null }>;
+  /** Copilot's ghost text at the cursor (`line`, `character`, from 0, UTF-16). */
+  copilotComplete: (
+    projectId: string,
+    path: string,
+    text: string,
+    line: number,
+    character: number,
+    options: { tabSize: number; insertSpaces: boolean; invoked: boolean; timeoutMs: number },
+  ) => Promise<CopilotItem[]>;
+  /** Tells Copilot a suggestion was shown, or accepted. */
+  copilotFeedback: (item: unknown, accepted: boolean) => Promise<void>;
   hermesInstalls: () => Promise<HermesInstall[]>;
   /** Hermes's own sessions and API spend, apart from the coding agents'. */
   hermesUsage: (days: number) => Promise<HermesUsage>;
@@ -1141,8 +1206,31 @@ const tauriBackend: Backend = {
   installAvaSkills: (agent) => invoke('install_ava_skills', { agent }),
   removeAvaSkills: (agent) => invoke('remove_ava_skills', { agent }),
   pullRequestPeople: (urls) => invoke('pull_request_people', { urls }),
-  inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
-    invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
+  inlineEdit: (projectId, provider, model, path, before, selection, after, instruction, onChunk) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onChunk;
+    return invoke('inline_edit', {
+      projectId,
+      provider,
+      model,
+      path,
+      before,
+      selection,
+      after,
+      instruction,
+      onChunk: channel,
+    });
+  },
+  aiProviders: () => invoke('ai_providers'),
+  aiProviderStatus: (id) => invoke('ai_provider_status', { id }),
+  aiSignIn: (id) => invoke('ai_sign_in', { id }),
+  aiSignOut: (id) => invoke('ai_sign_out', { id }),
+  aiWarmUp: () => invoke('ai_warm_up'),
+  copilotInstall: () => invoke('copilot_install'),
+  copilotFinishSignIn: (command) => invoke('copilot_finish_sign_in', { command }),
+  copilotComplete: (projectId, path, text, line, character, options) =>
+    invoke('copilot_complete', { projectId, path, text, line, character, ...options }),
+  copilotFeedback: (item, accepted) => invoke('copilot_feedback', { item, accepted }),
   hermesInstalls: () => invoke('hermes_installs'),
   hermesUsage: (days) => invoke('hermes_usage', { days }),
   hermesSessions: (install) => invoke('hermes_sessions', { install }),

@@ -521,6 +521,14 @@ textarea {
 /* Autocomplete: the suggestion, in grey after the cursor. */
 .cm-ghost {
   color: var(--color-faint);
+  white-space: pre;
+}
+/* Which of several suggestions shows (⌥] and ⌥[ go through them). */
+.cm-ghost-count {
+  margin-left: 0.75em;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  opacity: 0.8;
 }
 
 /* A check mark drawn in one stroke (path with pathLength 1). */

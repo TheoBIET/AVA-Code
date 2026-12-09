@@ -31,8 +31,9 @@
 - Tasks: eight columns (backlog → done), a priority, a pull request and an issue link, and the sessions working on
   them. Agents drive the boards through the MCP server in `board.rs` (Settings → Agents adds it to Claude Code or
   Codex); the board follows live through the `project-changed` event.
-- Code tab: Ctrl+K rewrites the selection with an agent (Haiku by default, settings `commits.agent`/`commits.model`);
-  autocomplete from a local Ollama model (`editor.autocomplete`, off by default). Claude Code in AVA's terminals
+- Code tab: ghost text and Ctrl+K from the AI provider of Settings → AI (`ai.rs`, `cursor.rs`, `copilot.rs`,
+  `lib/ai.ts`; Cursor by default, GitHub Copilot through its official language server, Claude Code, Codex, Ollama).
+  Ctrl+K streams, previews a diff, applies on accept as one undo step. See `docs/AI_PROVIDERS.md`. Claude Code in AVA's terminals
   connects to AVA as its IDE (`ide.rs`, env `CLAUDE_CODE_SSE_PORT`): it sees the open file and the selected lines.
 - Commits: CommitBox above the changes, messages written by an agent from the gitmoji skill (`TheoBIET/skills/gitmoji`,
   bundled copy in `resources/`); Settings → Commits documents every gitmoji.

@@ -3,6 +3,7 @@
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
  */
 import {
+  type AiProvider,
   type BoardAccess,
   type McpHit,
   type McpServer,
@@ -34,6 +35,63 @@ import {
   type HermesConnector,
 } from './api';
 import { ICONS, SESSIONS, sampleAgents, sampleFiles, sampleProjects, sampleSessions, sampleTexts } from './sampleData';
+
+const none = {
+  inlineCompletion: false,
+  fillInMiddle: false,
+  cycling: false,
+  inlineEditing: false,
+  streaming: false,
+  multiFileEditing: false,
+  chat: false,
+  codeActions: false,
+};
+
+/** The providers as `ai.rs` lists them. */
+const sampleAiProviders: AiProvider[] = [
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    capabilities: { ...none, inlineEditing: true, streaming: true },
+    detail: "Through Cursor's official CLI, cursor-agent. Cursor publishes no API for its Tab completions.",
+    sends: 'Ctrl+K sends the instruction and the code around the cursor to Cursor.',
+  },
+  {
+    id: 'github-copilot',
+    name: 'GitHub Copilot',
+    capabilities: {
+      ...none,
+      inlineCompletion: true,
+      fillInMiddle: true,
+      cycling: true,
+      inlineEditing: true,
+      streaming: true,
+    },
+    detail: "Through GitHub's official Copilot language server: ghost text, and Ctrl+K through its agent.",
+    sends: 'The open file goes to GitHub for completions; Ctrl+K sends the code around the cursor.',
+  },
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    capabilities: { ...none, inlineEditing: true },
+    detail: 'Ctrl+K through Claude Code.',
+    sends: 'Ctrl+K sends the code around the cursor to Anthropic.',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    capabilities: { ...none, inlineEditing: true },
+    detail: 'Ctrl+K through Codex.',
+    sends: 'Ctrl+K sends the code around the cursor to OpenAI.',
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    capabilities: { ...none, inlineCompletion: true, fillInMiddle: true },
+    detail: 'A model on this Mac, served by Ollama: ghost text only.',
+    sends: 'Nothing leaves the Mac.',
+  },
+];
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -752,10 +810,48 @@ export const browserBackend: Backend = {
     await delay();
     return '✨ add saved cards for returning buyers\n\nCards are kept by Stripe; only the last four digits are stored.';
   },
-  inlineEdit: async (_p, _a, _m, _path, _before, selection) => {
-    await delay();
-    return selection ? selection.toUpperCase() : '// written by the agent\n';
+  inlineEdit: async (_p, _provider, _m, _path, _before, selection, _after, _instruction, onChunk) => {
+    const code = selection ? selection.toUpperCase() : '// written by the provider\n';
+    for (const part of code.match(/[\s\S]{1,12}/g) ?? []) {
+      await new Promise((r) => setTimeout(r, 60));
+      onChunk(part);
+    }
+    return code;
   },
+  aiProviders: async () => sampleAiProviders,
+  aiProviderStatus: async (id) => {
+    await delay();
+    if (id === 'cursor') return { installed: true, signedIn: true, account: 'you@halden.dev', error: null };
+    if (id === 'github-copilot') return { installed: true, signedIn: true, account: 'halden-dev', error: null };
+    if (id === 'ollama') return { installed: false, signedIn: null, account: null, error: 'Ollama is not running.' };
+    return { installed: true, signedIn: null, account: null, error: null };
+  },
+  aiSignIn: async (id) =>
+    id === 'github-copilot'
+      ? { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', command: {} }
+      : null,
+  aiSignOut: async () => {},
+  aiWarmUp: async () => {},
+  copilotInstall: async () => {
+    await delay();
+  },
+  copilotFinishSignIn: async () => {
+    await delay();
+    return { status: 'OK', user: 'halden-dev' };
+  },
+  copilotComplete: async (_p, _path, text, line, character) => {
+    await delay();
+    const current = text.split('\n')[line] ?? '';
+    if (current.slice(0, character).trim() === '') return [];
+    return [
+      { insertText: `${current.slice(0, character)} // suggested by Copilot` },
+      { insertText: `${current.slice(0, character)} // another suggestion` },
+    ].map((item) => ({
+      ...item,
+      range: { start: { line, character: 0 }, end: { line, character } },
+    }));
+  },
+  copilotFeedback: async () => {},
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),

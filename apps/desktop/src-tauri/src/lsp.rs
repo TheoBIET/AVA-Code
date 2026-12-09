@@ -140,7 +140,7 @@ fn workspace(kind: &Kind, root: &Path, file: &Path) -> PathBuf {
         .unwrap_or_else(|| root.to_path_buf())
 }
 
-fn uri(path: &Path) -> String {
+pub(crate) fn uri(path: &Path) -> String {
     let text = path.to_string_lossy();
     let mut out = String::from("file://");
     for byte in text.bytes() {

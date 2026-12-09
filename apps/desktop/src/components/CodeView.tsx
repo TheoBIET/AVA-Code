@@ -31,13 +31,15 @@ import {
   useState,
 } from 'react';
 
-import { AGENT_NAMES, type AgentKind, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
+import { AGENT_NAMES, type AgentKind, type AiProviderId, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
+import { setSetting, useSettingValue } from '@/lib/appearance';
 import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
+import type { GhostSource } from '@/lib/ghostText';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { languageName } from '@/lib/languages';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
@@ -187,8 +189,13 @@ export function CodeView({
       (tab) => editor.close(`diff:${tab}`),
     );
   }, [root, editor]);
-  // Autocomplete from a local model (settings: editor.autocomplete), off without one.
-  const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
+  // Ghost text and Ctrl+K from the AI providers of Settings → AI.
+  const ai = useAiSettings();
+  const copilotCompletes = ai.completion?.provider === 'github-copilot';
+  // Copilot's server takes seconds to start: started with the Code tab, not at the first suggestion.
+  useEffect(() => {
+    if (visible && copilotCompletes) void api.aiWarmUp().catch(() => {});
+  }, [visible, copilotCompletes]);
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
   const wordWrap = useSettingValue(WORD_WRAP_KEY) === 'on';
@@ -224,10 +231,6 @@ export function CodeView({
     if (finalNewline && text.length > 0 && !text.endsWith('\n')) text += '\n';
     return text;
   }
-  const autocomplete =
-    typeof completeModel === 'string' && completeModel.trim()
-      ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
-      : undefined;
   const selectionTimer = useRef<number | undefined>(undefined);
   // The last selection, for ⌥⌘K: its file and lines (from 0), none when it is empty.
   const lastSelection = useRef<{ filePath: string; lines: [number, number] | null } | null>(null);
@@ -850,7 +853,7 @@ export function CodeView({
                   focused={focused}
                   reveal={focused ? editor.reveal : null}
                   diagnostics={lint?.path === file ? lint.result.diagnostics : undefined}
-                  complete={autocomplete}
+                  complete={ghostSource(ai, project.id, file)}
                   onChange={(text) => editor.edit(file, text)}
                   onCursor={(line, column) => focused && setCursor({ line, column })}
                   onSelect={(view) => reportSelection(view, file)}
@@ -1335,7 +1338,7 @@ function FileBody({
   focused: boolean;
   reveal: Editor['reveal'];
   diagnostics: LintResult['diagnostics'] | undefined;
-  complete: ((before: string, after: string) => Promise<string>) | undefined;
+  complete: GhostSource | undefined;
   onChange: (text: string) => void;
   onCursor: (line: number, column: number) => void;
   onSelect: (view: EditorView) => void;
@@ -1544,7 +1547,34 @@ function agentLabel(kind: string): string {
   return Object.entries(AGENT_NAMES).find(([id]) => id === kind)?.[1] ?? kind;
 }
 
-/** Ctrl+K's box: what to change; the agent's code replaces the selection, or goes in at the cursor, undoable. */
+const DIFF_LINE = {
+  '+': 'bg-success/10 text-foreground',
+  '-': 'bg-danger/10 text-muted line-through',
+  ' ': 'text-muted',
+} as const;
+
+/** The lines of `before` and `after`, marked removed (-), added (+) or kept, around their common start and end. */
+function lineDiff(before: string, after: string): { kind: ' ' | '-' | '+'; text: string }[] {
+  const a = before.replace(/\n$/, '').split('\n');
+  const b = after.replace(/\n$/, '').split('\n');
+  if (before === '') return b.map((text) => ({ kind: '+', text }));
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return [
+    ...a.slice(0, start).map((text) => ({ kind: ' ' as const, text })),
+    ...a.slice(start, a.length - end).map((text) => ({ kind: '-' as const, text })),
+    ...b.slice(start, b.length - end).map((text) => ({ kind: '+' as const, text })),
+    ...a.slice(a.length - end).map((text) => ({ kind: ' ' as const, text })),
+  ];
+}
+
+/**
+ * Ctrl+K's box: what to change. The provider of Settings → AI writes the code, shown as it comes, then as a diff
+ * against the selection: accepted, it replaces the selection (or goes in at the cursor) as one undoable change;
+ * rejected, nothing changes; or written again.
+ */
 function InlineEdit({
   projectId,
   path,
@@ -1556,58 +1586,161 @@ function InlineEdit({
   request: { view: EditorView; from: number; to: number; top: number; left: number };
   onClose: () => void;
 }) {
+  const ai = useAiSettings();
+  const all = useAiProviders();
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
+  const [written, setWritten] = useState('');
+  const [proposal, setProposal] = useState<string | null>(null);
+  const [via, setVia] = useState<AiChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
-  const model = useSettingValue(COMMIT_MODEL_KEY);
+  const commitAgent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
+  const commitModel = useSettingValue(COMMIT_MODEL_KEY);
+  const run = useRef(0);
+  const input = useRef<HTMLInputElement>(null);
+  // Disabled while the provider writes, the field gets the keys back after: ↵ accepts, ⌘↵ writes again.
+  useEffect(() => {
+    if (!busy) input.current?.focus();
+  }, [busy]);
+  const selection = request.view.state.sliceDoc(request.from, request.to);
+  const defaultName = all?.find((p) => p.id === ai.provider)?.name ?? ai.provider;
 
-  async function run() {
+  function modelFor(provider: AiProviderId): string | null {
+    if (provider === commitAgent) return quickModel(commitAgent, commitModel);
+    return provider === 'claude' ? 'haiku' : null;
+  }
+
+  async function write() {
     const { view, from, to } = request;
     const doc = view.state.doc.toString();
+    const mine = ++run.current;
     setBusy(true);
     setError(null);
-    try {
-      const code = await api.inlineEdit(
-        projectId,
-        agent,
-        quickModel(agent, model),
-        path,
-        doc.slice(0, from),
-        doc.slice(from, to),
-        doc.slice(to),
-        instruction,
-      );
-      view.dispatch({ changes: { from, to, insert: code }, selection: { anchor: from, head: from + code.length } });
-      onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-      setBusy(false);
+    setProposal(null);
+    let lastError: unknown = null;
+    for (const choice of ai.edit) {
+      setVia(choice);
+      setWritten('');
+      try {
+        const code = await api.inlineEdit(
+          projectId,
+          choice.provider,
+          modelFor(choice.provider),
+          path,
+          doc.slice(0, from),
+          doc.slice(from, to),
+          doc.slice(to),
+          instruction,
+          (text) => mine === run.current && setWritten((w) => w + text),
+        );
+        if (mine !== run.current) return;
+        setProposal(code);
+        setBusy(false);
+        return;
+      } catch (e) {
+        lastError = e;
+      }
     }
+    if (mine !== run.current) return;
+    setError(errorMessage(lastError));
+    setBusy(false);
   }
+
+  function accept() {
+    if (proposal === null) return;
+    const { view, from, to } = request;
+    // Applied only if the text it was written for is still there.
+    if (view.state.sliceDoc(from, to) !== selection) {
+      setError('The code changed meanwhile: write it again.');
+      return;
+    }
+    view.dispatch({
+      changes: { from, to, insert: proposal },
+      selection: { anchor: from, head: from + proposal.length },
+      userEvent: 'input.inlineEdit',
+    });
+    onClose();
+  }
+
+  function close() {
+    run.current++;
+    onClose();
+  }
+
+  const unavailable =
+    ai.edit.length === 0
+      ? `${defaultName} cannot edit inline${ai.provider === 'ollama' ? '' : ' here'}: pick another provider in Settings → AI.`
+      : null;
+  const shown = proposal ?? written;
 
   return (
     <div
-      className="absolute z-20 w-[420px] animate-pop rounded-lg border border-border-strong bg-panel p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        close();
+      }}
+      className="absolute z-20 flex w-[520px] max-w-[calc(100%-16px)] animate-pop flex-col rounded-lg border border-border-strong bg-panel p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.25)] outline-none"
       style={{ top: request.top, left: request.left }}
     >
       <div className="flex items-center gap-2 px-1.5">
         <Sparkles className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
         <input
+          ref={input}
           autoFocus
           aria-label="What to change"
           placeholder={request.from === request.to ? 'Write code here…' : 'Change the selection…'}
           value={instruction}
-          disabled={busy}
+          disabled={busy || unavailable !== null}
           onChange={(e) => setInstruction(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose();
-            if (e.key === 'Enter' && instruction.trim()) void run();
+            if (e.key === 'Tab' && proposal !== null) {
+              e.preventDefault();
+              accept();
+            } else if (e.key === 'Enter' && instruction.trim()) {
+              e.preventDefault();
+              if (proposal !== null && !e.metaKey) accept();
+              else void write();
+            }
           }}
           className="h-7 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
         />
-        <span className="shrink-0 text-[11px] text-faint">{busy ? 'Writing…' : '↵'}</span>
+        <span className="shrink-0 text-[11px] text-faint">
+          {busy && `${via?.name ?? defaultName}…`}
+          {!busy && proposal === null && (via?.name ?? ai.edit[0]?.name ?? '')}
+        </span>
       </div>
+      {unavailable && <p className="px-1.5 pt-1 text-xs text-muted">{unavailable}</p>}
+      {(busy || proposal !== null) && shown && (
+        <pre className="mt-1.5 max-h-72 overflow-auto rounded-md border border-border bg-window py-1 font-mono text-[12px] leading-5">
+          {(proposal !== null
+            ? lineDiff(selection, proposal)
+            : shown.split('\n').map((text) => ({ kind: '+' as const, text }))
+          ).map((line, i) => (
+            <div key={i} className={`px-2 whitespace-pre ${DIFF_LINE[line.kind]}`}>
+              {line.text || ' '}
+            </div>
+          ))}
+        </pre>
+      )}
+      {proposal !== null && (
+        <div className="flex items-center gap-1.5 px-1 pt-1.5">
+          <span className="text-[11px] text-faint">
+            {via?.fallback ? `By ${via.name}, the fallback` : `By ${via?.name ?? defaultName}`}
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button variant="ghost" onClick={close}>
+              Reject <span className="text-faint">Esc</span>
+            </Button>
+            <Button variant="ghost" onClick={() => void write()}>
+              Regenerate <span className="text-faint">⌘↵</span>
+            </Button>
+            <Button variant="primary" onClick={accept}>
+              Accept <span className="opacity-70">↵</span>
+            </Button>
+          </div>
+        </div>
+      )}
       {error && <p className="px-1.5 pt-1 text-xs text-danger">{error}</p>}
     </div>
   );

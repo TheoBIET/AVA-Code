@@ -20,6 +20,7 @@ import {
   Plug,
   Search,
   Smile,
+  Sparkles,
   SquareTerminal,
   X,
   History,
@@ -37,7 +38,7 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
@@ -55,11 +56,12 @@ import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
+import { AiSettings } from './AiSettings';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
 import { AvaSkillsCard } from './AvaSkillsCard';
 import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
-import { CommitSettings, CommitWriting, Field } from './CommitSettings';
+import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
@@ -80,6 +82,7 @@ export type SettingsSection =
   | 'integrations'
   | 'usage'
   | 'editor'
+  | 'ai'
   | 'dictation'
   | 'git'
   | 'gitmoji'
@@ -117,7 +120,13 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Code',
     items: [
-      { id: 'editor', label: 'Editor', icon: Code2, keywords: 'autocomplete ollama open files cursor vscode' },
+      { id: 'editor', label: 'Editor', icon: Code2, keywords: 'open files cursor vscode zed' },
+      {
+        id: 'ai',
+        label: 'AI',
+        icon: Sparkles,
+        keywords: 'cursor github copilot ghost text autocomplete inline completion ctrl+k edit ollama provider',
+      },
       { id: 'dictation', label: 'Dictation', icon: Mic, keywords: 'voice speech to text stt whisper microphone' },
       { id: 'git', label: 'Git and commits', icon: GitCommitHorizontal, keywords: 'fetch commit message agent prompt' },
       { id: 'gitmoji', label: 'Gitmoji', icon: Smile, keywords: 'emoji convention commit reference' },
@@ -300,6 +309,7 @@ export function SettingsModal({
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
+              {section === 'ai' && <AiSettings />}
               {section === 'dictation' && <DictationSettings />}
               {section === 'patchNotes' && <PatchNotes />}
               {section === 'appearance' && <AppearanceSettings />}
@@ -547,17 +557,6 @@ function EditorSettings() {
         <Row label="Editor">
           <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
         </Row>
-      </Group>
-      <Group
-        title="Autocomplete"
-        detail="Suggestions in grey as you type in the Code tab; Tab takes one. They come from a model on this Mac, served by Ollama: free and private, the coding agents' plans are never spent on it."
-      >
-        <Field
-          label="Ollama model"
-          detail="Empty: no autocomplete. A small code model is quick, e.g. qwen2.5-coder:1.5b (ollama pull qwen2.5-coder:1.5b)."
-          settingKey={AUTOCOMPLETE_KEY}
-          placeholder="qwen2.5-coder:1.5b"
-        />
       </Group>
     </>
   );

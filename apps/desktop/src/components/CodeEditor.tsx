@@ -42,7 +42,7 @@ import {
   indentationOf,
   optionExtensions,
 } from '@/lib/editorOptions';
-import { ghostText } from '@/lib/ghostText';
+import { type GhostSource, ghostText } from '@/lib/ghostText';
 import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
 import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
@@ -230,8 +230,8 @@ export function CodeEditor({
   onInlineEdit?: (view: EditorView) => void;
   /** The selection or the cursor moved. */
   onSelect?: (view: EditorView) => void;
-  /** Autocomplete: what goes at the cursor, from the code around it; empty for nothing. */
-  complete?: (before: string, after: string) => Promise<string>;
+  /** Ghost text: where suggestions come from, none for no ghost text. */
+  complete?: GhostSource;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -283,9 +283,7 @@ export function CodeEditor({
         search({ top: true }),
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
-        ...(readOnly
-          ? []
-          : [ghostText((before, after) => callbacks.current.complete?.(before, after) ?? Promise.resolve(''))]),
+        ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
         keymap.of([
           {
             key: 'Ctrl-k',
