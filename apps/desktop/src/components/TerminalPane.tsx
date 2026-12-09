@@ -187,7 +187,10 @@ export function TerminalPane({
   return (
     <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
-      <div ref={host} className="ava-terminal min-h-0 flex-1 py-2 pl-3" />
+      {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={host} className="ava-terminal absolute inset-0 py-2 pl-3" />
+      </div>
     </div>
   );
 }
