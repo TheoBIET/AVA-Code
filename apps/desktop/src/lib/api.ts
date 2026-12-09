@@ -192,6 +192,8 @@ export type BoardAccess = { links: { from: string; to: string }[]; outside: bool
 export type AvaSkillState = 'missing' | 'current' | 'outdated' | 'linked';
 
 export type AvaSkill = { name: string; description: string; claude: AvaSkillState; codex: AvaSkillState };
+/** A GitHub account, as a task's assignee. */
+export type Person = { login: string; avatarUrl: string };
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
@@ -744,6 +746,8 @@ export type Backend = {
   /** Installs AVA's skills for the agent, or brings them up to date. */
   installAvaSkills: (agent: AgentKind) => Promise<void>;
   removeAvaSkills: (agent: AgentKind) => Promise<void>;
+  /** Who worked on each GitHub pull request: its author, then its commit authors. */
+  pullRequestPeople: (urls: string[]) => Promise<Record<string, Person[]>>;
   /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
   inlineEdit: (
     projectId: string,
@@ -923,6 +927,7 @@ const tauriBackend: Backend = {
   avaSkills: () => invoke('ava_skills'),
   installAvaSkills: (agent) => invoke('install_ava_skills', { agent }),
   removeAvaSkills: (agent) => invoke('remove_ava_skills', { agent }),
+  pullRequestPeople: (urls) => invoke('pull_request_people', { urls }),
   inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
     invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
   hermesInstalls: () => invoke('hermes_installs'),

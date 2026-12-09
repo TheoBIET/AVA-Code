@@ -35,6 +35,7 @@ import {
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { AssigneesProvider, AvatarStack, useAssignees } from './Assignees';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -113,52 +114,54 @@ export function TaskBoard({ project, actions }: Props) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 animate-enter flex-col">
-      <Toolbar
-        project={project}
-        actions={actions}
-        views={views}
-        current={saved}
-        draft={draft}
-        changed={changed}
-        onSelect={select}
-        onChange={change}
-      />
-      {draft.layout === 'list' ? (
-        <TaskList project={project} actions={actions} tasks={boardTasks} groupBy={draft.groupBy} onOpen={setOpenId} />
-      ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
-          {STATUSES.map((status) => (
-            <Column
-              key={status.id}
-              project={project}
-              actions={actions}
-              status={status.id}
-              label={status.label}
-              tasks={boardTasks.filter((t) => t.status === status.id)}
-              openId={openId}
-              dragId={dragId}
-              drop={drop?.status === status.id ? drop : null}
-              onOpen={setOpenId}
-              onDragStart={setDragId}
-              onDragOver={setDrop}
-              onDrop={onDrop}
-              onDragEnd={endDrag}
-            />
-          ))}
-        </div>
-      )}
-      {open && (
-        <TaskModal
-          key={open.id}
+    <AssigneesProvider project={project}>
+      <div className="flex min-h-0 flex-1 animate-enter flex-col">
+        <Toolbar
           project={project}
-          task={open}
           actions={actions}
-          onOpen={setOpenId}
-          onClose={() => setOpenId(null)}
+          views={views}
+          current={saved}
+          draft={draft}
+          changed={changed}
+          onSelect={select}
+          onChange={change}
         />
-      )}
-    </div>
+        {draft.layout === 'list' ? (
+          <TaskList project={project} actions={actions} tasks={boardTasks} groupBy={draft.groupBy} onOpen={setOpenId} />
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
+            {STATUSES.map((status) => (
+              <Column
+                key={status.id}
+                project={project}
+                actions={actions}
+                status={status.id}
+                label={status.label}
+                tasks={boardTasks.filter((t) => t.status === status.id)}
+                openId={openId}
+                dragId={dragId}
+                drop={drop?.status === status.id ? drop : null}
+                onOpen={setOpenId}
+                onDragStart={setDragId}
+                onDragOver={setDrop}
+                onDrop={onDrop}
+                onDragEnd={endDrag}
+              />
+            ))}
+          </div>
+        )}
+        {open && (
+          <TaskModal
+            key={open.id}
+            project={project}
+            task={open}
+            actions={actions}
+            onOpen={setOpenId}
+            onClose={() => setOpenId(null)}
+          />
+        )}
+      </div>
+    </AssigneesProvider>
   );
 }
 
@@ -643,6 +646,7 @@ type CardProps = {
 function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEnd, onContextMenu }: CardProps) {
   const services = servicesOf(project, task);
   const service = services[0];
+  const people = useAssignees(task.pullRequest);
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
 
@@ -665,7 +669,7 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
         {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
         <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
       </span>
-      {(service || total > 0 || task.pullRequest || task.issue || task.version || due) && (
+      {(service || total > 0 || task.pullRequest || task.issue || task.version || due || people.length > 0) && (
         <span className="flex items-center gap-3 text-xs text-muted">
           {service && (
             <span className="flex min-w-0 items-center gap-1.5">
@@ -701,6 +705,11 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
             <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
               <StatusIcon status={done === total ? 'done' : 'inProgress'} className="size-3.5" />
               {done}/{total}
+            </span>
+          )}
+          {people.length > 0 && (
+            <span className={total > 0 ? '' : 'ml-auto'}>
+              <AvatarStack people={people} />
             </span>
           )}
         </span>

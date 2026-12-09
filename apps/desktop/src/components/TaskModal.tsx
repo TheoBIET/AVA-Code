@@ -33,6 +33,7 @@ import {
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { AvatarStack, useAssignees } from './Assignees';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -55,6 +56,7 @@ type Props = {
 export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { openMenu } = useOverlay();
+  const people = useAssignees(task.pullRequest);
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
@@ -291,6 +293,14 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
               </button>
             </Property>
             <div className="my-2 border-t border-border" />
+            {people.length > 0 && (
+              <Property label="Assignees">
+                <AvatarStack people={people} max={6} size={22} />
+                <span className="min-w-0 truncate pl-1 text-[13px] text-muted">
+                  {people.map((p) => p.login).join(', ')}
+                </span>
+              </Property>
+            )}
             <Property label="Pull request">
               <GitPullRequest className="size-3.5 shrink-0 text-muted" />
               <LinkField

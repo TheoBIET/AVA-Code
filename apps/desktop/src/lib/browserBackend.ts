@@ -96,10 +96,24 @@ let projects: Project[] = [
       task('t5', 'Checkout mockups review', 'done', 's1'),
       task('t7', 'Saved cards for returning buyers', 'backlog', 's1'),
       task('t8', 'Apple Pay button', 'draft', 's1'),
-      { ...task('t9', 'Coupon codes at checkout', 'inReview', 's1'), version: '0.5.0', priority: 'medium' },
-      { ...task('t10', 'Tax per country', 'waitingForMerge', 's2'), version: '0.4.0', priority: 'low' },
+      {
+        ...task('t9', 'Coupon codes at checkout', 'inReview', 's1'),
+        version: '0.5.0',
+        priority: 'medium',
+        pullRequest: 'https://github.com/acme/store-web/pull/212',
+      },
+      {
+        ...task('t10', 'Tax per country', 'waitingForMerge', 's2'),
+        version: '0.4.0',
+        priority: 'low',
+        pullRequest: 'https://github.com/acme/payments-api/pull/87',
+      },
       task('t11', 'Address autocomplete', 'inTesting', 's1'),
-      { ...task('t6', 'Refund endpoint', 'inProgress', 's2'), due: '2026-12-12' },
+      {
+        ...task('t6', 'Refund endpoint', 'inProgress', 's2'),
+        due: '2026-12-12',
+        pullRequest: 'https://github.com/acme/payments-api/pull/91',
+      },
     ],
     website: 'https://store.acme.dev/',
     icon: sampleIcon,
@@ -681,6 +695,23 @@ export const browserBackend: Backend = {
   },
   removeAvaSkills: async () => {
     await delay();
+  },
+  pullRequestPeople: async (urls) => {
+    await delay();
+    const team = [
+      ['ana', '#5e6ad2'],
+      ['bo', '#10a37f'],
+      ['cy', '#d97757'],
+      ['dee', '#e2a336'],
+    ] as const;
+    const avatar = (name: string, color: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${color}"/><text x="20" y="26" font-family="sans-serif" font-size="18" fill="white" text-anchor="middle">${name.charAt(0).toUpperCase()}</text></svg>`)}`;
+    return Object.fromEntries(
+      urls.map((url, i) => [
+        url,
+        team.slice(0, 1 + (i % team.length)).map(([login, color]) => ({ login, avatarUrl: avatar(login, color) })),
+      ]),
+    );
   },
   boardMcpInstall: async () => {
     await delay();

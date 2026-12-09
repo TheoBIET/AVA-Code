@@ -2,6 +2,7 @@
 
 mod agents;
 mod ava_skills;
+mod assignees;
 mod board;
 mod browser;
 mod code;
@@ -267,6 +268,7 @@ pub fn run() {
             ava_skills::ava_skills,
             ava_skills::install_ava_skills,
             ava_skills::remove_ava_skills,
+            assignees::pull_request_people,
             ide::ide_workspace,
             ide::ide_diff,
             hermes::hermes_installs,
