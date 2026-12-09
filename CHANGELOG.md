@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.14 (2026-12-09)
+
+- **Kilo shows signed in** in Settings › Coding agents once you log in with `kilo auth login` (AVA reads the provider names in Kilo's `auth.json`, never its tokens), and Kilo's mark now shows in dark mode.
+- **A done task takes its stable version**: `0.4.0-exp.3` becomes `0.4.0` when the task is done, so the Releases tab only lists versions that stay on GitHub. Done tasks already on the board are fixed at launch.
+
 ## 0.4.0-exp.13 (2026-12-09)
 
 ### New
