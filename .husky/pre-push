@@ -1,2 +1,5 @@
 #!/bin/sh
+# In a worktree, git hands hooks GIT_DIR and friends: the tests' throwaway repositories must not inherit them, or their
+# git commands land in this repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 pnpm check-types && cargo clippy --workspace -- -D warnings && cargo test --workspace
