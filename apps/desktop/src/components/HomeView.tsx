@@ -94,7 +94,7 @@ function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
     );
   }
 
-  const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'code') : undefined);
+  const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'sessions') : undefined);
   const working = (running ?? []).map((agent) => ({ agent, place: placeOf(agent, projects) }));
   const inProgress = projects.flatMap((project) =>
     project.tasks.filter((t) => isStarted(t.status) && !t.archived).map((task) => ({ project, task })),
