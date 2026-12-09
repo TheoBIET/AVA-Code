@@ -3,6 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Bot,
   ChartColumn,
+  Check,
   Code2,
   Coffee,
   Gamepad2,
@@ -11,12 +12,13 @@ import {
   Link2,
   type LucideIcon,
   Palette,
+  Plus,
   Search,
   X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
-import { type KeepAwakeStatus, type Project, api } from '@/lib/api';
+import { AGENT_NAMES, type KeepAwakeStatus, type Project, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import {
@@ -204,6 +206,7 @@ export function SettingsModal({
                 </Group>
               )}
               {section === 'agents' && <SessionAgentSettings />}
+              {section === 'agents' && <BoardsMcp />}
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
@@ -547,5 +550,50 @@ function CliAction({ github }: { github: GitHub }) {
         {busy ? 'Checking…' : 'Check again'}
       </Button>
     </div>
+  );
+}
+
+/** The task boards as an MCP server: agents read the board and move their tasks as they work. */
+function BoardsMcp() {
+  const [url, setUrl] = useState<string | null>(null);
+  const [state, setState] = useState<Partial<Record<'claude' | 'codex', 'busy' | 'added' | string>>>({});
+  useEffect(() => {
+    void api.boardMcpUrl().then(setUrl, () => {});
+  }, []);
+  async function add(agent: 'claude' | 'codex') {
+    setState((s) => ({ ...s, [agent]: 'busy' }));
+    try {
+      await api.boardMcpInstall(agent);
+      setState((s) => ({ ...s, [agent]: 'added' }));
+    } catch (e) {
+      setState((s) => ({ ...s, [agent]: errorMessage(e) }));
+    }
+  }
+  return (
+    <Group
+      title="Task boards for agents"
+      detail="An MCP server inside AVA: an agent lists the projects, reads a board, creates tasks and moves them as it works. The board follows live. Only this Mac reaches it, while AVA runs."
+    >
+      <div className="flex flex-col gap-3">
+        <code className="w-fit rounded bg-hover px-2 py-1 font-mono text-xs text-muted select-all">{url ?? '…'}</code>
+        <div className="flex flex-wrap items-center gap-2">
+          {(['claude', 'codex'] as const).map((agent) => (
+            <Button key={agent} disabled={state[agent] === 'busy'} onClick={() => void add(agent)}>
+              {state[agent] === 'added' ? <Check className="size-3.5 text-success" /> : <Plus className="size-3.5" />}
+              {state[agent] === 'added' ? `Added to ${AGENT_NAMES[agent]}` : `Add to ${AGENT_NAMES[agent]}`}
+            </Button>
+          ))}
+        </div>
+        {(['claude', 'codex'] as const).map(
+          (agent) =>
+            state[agent] &&
+            !['busy', 'added'].includes(state[agent]) && (
+              <p key={agent} className="text-xs text-danger">
+                {AGENT_NAMES[agent]}: {state[agent]}
+              </p>
+            ),
+        )}
+      </div>
+    </Group>
   );
 }

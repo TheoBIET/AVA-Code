@@ -552,6 +552,10 @@ export const browserBackend: Backend = {
     await delay();
     return selection ? selection.toUpperCase() : '// written by the agent\n';
   },
+  boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
+  boardMcpInstall: async () => {
+    await delay();
+  },
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';

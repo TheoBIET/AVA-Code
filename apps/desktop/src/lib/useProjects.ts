@@ -11,6 +11,7 @@ import {
   type TaskFields,
   type TaskStatus,
 } from './api';
+import { onProjectChanged } from './native';
 
 /** The project list, loaded once, and every change to it. Each action resolves to whether it succeeded. */
 export function useProjects() {
@@ -66,6 +67,9 @@ export function useProjects() {
   function replace(project: Project) {
     setProjects((list) => list?.map((p) => (p.id === project.id ? project : p)) ?? [project]);
   }
+
+  // An agent changed a board through the boards' MCP server.
+  useEffect(() => onProjectChanged(replace), []);
 
   return {
     projects,

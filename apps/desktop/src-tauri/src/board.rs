@@ -1,0 +1,369 @@
+//! The task boards as an MCP server, for Claude Code, Codex or any MCP client: `http://127.0.0.1:9130/mcp`
+//! (streamable HTTP, plain JSON answers). It reads and writes through the store, as the UI does, and tells the UI so the
+//! board follows. Only this Mac reaches it: it listens on 127.0.0.1, and refuses a request whose Host is not that
+//! address (DNS rebinding) or that comes from a web page (an Origin header).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::store::{Project, Store};
+use crate::tasks::{self, NewTask, Priority, Status, TaskFields};
+
+pub const PORT: u16 = 9130;
+
+/// Starts the server; nothing when the port is taken (another AVA runs).
+pub fn start(app: AppHandle) {
+    let Ok(listener) = TcpListener::bind(("127.0.0.1", PORT)) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let app = app.clone();
+            std::thread::spawn(move || serve(stream, &app));
+        }
+    });
+}
+
+/// The address an MCP client is given.
+#[tauri::command]
+pub fn board_mcp_url() -> String {
+    format!("http://127.0.0.1:{PORT}/mcp")
+}
+
+/// Adds the boards to an agent's MCP servers, for every project (user scope), through its own CLI.
+#[tauri::command]
+pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::AgentKind) -> Result<(), String> {
+    use crate::agents::AgentKind;
+    let url = board_mcp_url();
+    let args: Vec<&str> = match agent {
+        AgentKind::Claude => vec![
+            "mcp",
+            "add",
+            "--scope",
+            "user",
+            "--transport",
+            "http",
+            "ava-boards",
+            &url,
+        ],
+        AgentKind::Codex => vec!["mcp", "add", "ava-boards", "--url", &url],
+        _ => return Err("Only Claude Code and Codex are set up from AVA; give the address to the others.".into()),
+    };
+    let (program, env) = crate::agents::active_launch(&store, agent)?;
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    for (key, value) in env {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    let out = command.output().map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+    // Already added: nothing to do.
+    if out.status.success() || said.contains("already exists") {
+        Ok(())
+    } else {
+        Err(said
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("The agent refused.")
+            .trim()
+            .to_owned())
+    }
+}
+
+fn serve(mut stream: TcpStream, app: &AppHandle) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let Ok(reader_stream) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(reader_stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let method = line.split_whitespace().next().unwrap_or_default().to_owned();
+    let (mut length, mut host, mut origin) = (0usize, String::new(), false);
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+            break;
+        }
+        let Some((name, value)) = header.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match name.to_ascii_lowercase().as_str() {
+            "content-length" => length = value.parse().unwrap_or(0),
+            "host" => host = value.to_owned(),
+            "origin" => origin = true,
+            _ => {}
+        }
+    }
+    let local = [format!("127.0.0.1:{PORT}"), format!("localhost:{PORT}")];
+    if origin || !local.contains(&host) {
+        return reply(&mut stream, "403 Forbidden", None);
+    }
+    if method != "POST" {
+        return reply(&mut stream, "405 Method Not Allowed", None);
+    }
+    let mut body = vec![0; length.min(1 << 20)];
+    if reader.read_exact(&mut body).is_err() {
+        return;
+    }
+    let Ok(request) = serde_json::from_slice::<Value>(&body) else {
+        return reply(&mut stream, "400 Bad Request", None);
+    };
+    match answer(&request, app) {
+        Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
+        None => reply(&mut stream, "202 Accepted", None),
+    }
+}
+
+fn reply(stream: &mut TcpStream, status: &str, body: Option<Value>) {
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
+}
+
+/// The JSON-RPC answer; `None` for a notification.
+fn answer(request: &Value, app: &AppHandle) -> Option<Value> {
+    let id = request.get("id")?.clone();
+    let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
+            "capabilities": { "tools": { "listChanged": false } },
+            "serverInfo": { "name": "ava-code-boards", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": "The task boards of the projects in AVA Code. Find the project with list_projects, \
+                read its board with list_tasks, then create tasks or move them as the work goes.",
+        }),
+        "tools/list" => json!({ "tools": tools() }),
+        "tools/call" => {
+            let name = request
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+            match call(name, &args, app) {
+                Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
+                Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+            }
+        }
+        "ping" => json!({}),
+        _ => {
+            return Some(json!({
+                "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32601, "message": format!("{method} is not supported") },
+            }));
+        }
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+const STATUSES: [&str; 8] = [
+    "backlog",
+    "draft",
+    "todo",
+    "inProgress",
+    "inTesting",
+    "inReview",
+    "waitingForMerge",
+    "done",
+];
+
+fn tools() -> Vec<Value> {
+    let project = json!({ "type": "string", "description": "The project's id or name." });
+    let status = json!({ "type": "string", "enum": STATUSES });
+    let priority = json!({ "type": "string", "enum": ["urgent", "high", "medium", "low", "none"] });
+    vec![
+        json!({
+            "name": "list_projects",
+            "description": "The projects in AVA Code: id, name, folder on this Mac, and tasks per status.",
+            "inputSchema": { "type": "object", "properties": {} },
+        }),
+        json!({
+            "name": "list_tasks",
+            "description": "A project's board: every task with its id, status, priority, parent, links and description.",
+            "inputSchema": { "type": "object", "properties": { "project": project }, "required": ["project"] },
+        }),
+        json!({
+            "name": "create_task",
+            "description": "Adds a task to a project's board, or a sub-task under parent_id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "title": { "type": "string" },
+                    "description": { "type": "string", "description": "Markdown." },
+                    "status": status,
+                    "priority": priority,
+                    "parent_id": { "type": "string" },
+                },
+                "required": ["project", "title"],
+            },
+        }),
+        json!({
+            "name": "update_task",
+            "description": "Changes a task: its status (to move it on the board), title, description, priority, \
+                pull request or issue link. Fields left out stay as they are.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "task_id": { "type": "string" },
+                    "status": status,
+                    "title": { "type": "string" },
+                    "description": { "type": "string", "description": "Markdown." },
+                    "priority": priority,
+                    "pull_request": { "type": "string", "description": "A URL, or empty to remove it." },
+                    "issue": { "type": "string", "description": "A URL, or empty to remove it." },
+                },
+                "required": ["project", "task_id"],
+            },
+        }),
+    ]
+}
+
+fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
+    let store = app.state::<Store>();
+    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
+    let changed = |project: Project| {
+        let _ = app.emit("project-changed", &project);
+        project
+    };
+    match name {
+        "list_projects" => Ok(store.read(|d| {
+            let projects: Vec<Value> = d
+                .projects
+                .iter()
+                .map(|p| {
+                    let mut counts = serde_json::Map::new();
+                    for task in &p.tasks {
+                        let key = serde_json::to_value(task.status).unwrap_or_default();
+                        let key = key.as_str().unwrap_or_default().to_owned();
+                        let n = counts.get(&key).and_then(Value::as_u64).unwrap_or(0);
+                        counts.insert(key, json!(n + 1));
+                    }
+                    json!({ "id": p.id, "name": p.name, "folder": p.workspace.as_ref().or(p.path.as_ref()), "tasks": counts })
+                })
+                .collect();
+            json!(projects).to_string()
+        })),
+        "list_tasks" => {
+            let project = text("project").unwrap_or_default();
+            store.read(|d| {
+                let p = resolve(&d.projects, &project)?;
+                Ok(json!(p.tasks).to_string())
+            })
+        }
+        "create_task" => {
+            let project = text("project").unwrap_or_default();
+            let project = store.write(|d| {
+                let index = position(&d.projects, &project)?;
+                let p = &mut d.projects[index];
+                let task = NewTask {
+                    title: text("title").unwrap_or_default(),
+                    parent_id: text("parent_id"),
+                    status: text("status").map(|s| parse::<Status>(&s)).transpose()?,
+                    service_id: None,
+                };
+                tasks::create(p, task, crate::projects::now())?;
+                let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
+                let description = text("description");
+                let priority = priority(text("priority"))?;
+                if description.is_some() || priority.is_some() {
+                    let task = p.tasks.last().ok_or("The task was not created.")?;
+                    let mut fields = TaskFields::of(task);
+                    fields.description = description.unwrap_or_default();
+                    fields.priority = priority.flatten();
+                    tasks::update(p, &created, fields)?;
+                }
+                Ok((p.clone(), created))
+            })?;
+            let (project, created) = project;
+            changed(project);
+            Ok(format!("Created task {created}."))
+        }
+        "update_task" => {
+            let project = text("project").unwrap_or_default();
+            let id = text("task_id").unwrap_or_default();
+            let project = store.write(|d| {
+                let index = position(&d.projects, &project)?;
+                let p = &mut d.projects[index];
+                let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
+                let mut fields = TaskFields::of(task);
+                if let Some(status) = text("status") {
+                    fields.status = parse(&status)?;
+                }
+                if let Some(title) = text("title") {
+                    fields.title = title;
+                }
+                if let Some(description) = text("description") {
+                    fields.description = description;
+                }
+                if let Some(priority) = priority(text("priority"))? {
+                    fields.priority = priority;
+                }
+                if let Some(url) = text("pull_request") {
+                    fields.pull_request = Some(url);
+                }
+                if let Some(url) = text("issue") {
+                    fields.issue = Some(url);
+                }
+                tasks::update(p, &id, fields)?;
+                Ok(p.clone())
+            })?;
+            changed(project);
+            Ok(format!("Updated task {id}."))
+        }
+        _ => Err(format!("{name} is not a tool of AVA Code's boards.")),
+    }
+}
+
+/// `None`: not given; `Some(None)`: removed.
+fn priority(value: Option<String>) -> Result<Option<Option<Priority>>, String> {
+    match value.as_deref() {
+        None => Ok(None),
+        Some("" | "none") => Ok(Some(None)),
+        Some(p) => parse(p).map(|p| Some(Some(p))),
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, String> {
+    serde_json::from_value(json!(value)).map_err(|_| format!("{value} is not one of the accepted values."))
+}
+
+fn position(projects: &[Project], key: &str) -> Result<usize, String> {
+    projects
+        .iter()
+        .position(|p| p.id == key || p.name.eq_ignore_ascii_case(key))
+        .ok_or_else(|| format!("No project is called {key}: see list_projects."))
+}
+
+fn resolve<'a>(projects: &'a [Project], key: &str) -> Result<&'a Project, String> {
+    position(projects, key).map(|i| &projects[i])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_statuses_and_priorities() {
+        assert_eq!(parse::<Status>("inReview").ok(), Some(Status::InReview));
+        assert!(parse::<Status>("doing").is_err());
+        assert_eq!(priority(Some("none".into())).ok(), Some(Some(None)));
+        assert_eq!(priority(Some("high".into())).ok(), Some(Some(Some(Priority::High))));
+        assert_eq!(priority(None).ok(), Some(None));
+        assert_eq!(STATUSES.len(), 8);
+    }
+}

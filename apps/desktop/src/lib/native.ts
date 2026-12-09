@@ -1,6 +1,8 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
+import type { Project } from './api';
+
 /** Terminals, browser tabs and Docker need the app; in a plain browser (`pnpm dev:web`) they say so. */
 export const native = isTauri();
 
@@ -278,6 +280,21 @@ export function onIdeOpenFile(handler: (path: string) => void): () => void {
   let stop: UnlistenFn | null = null;
   let gone = false;
   void listen<{ path: string }>('ide-open-file', (event) => handler(event.payload.path)).then((unlisten) => {
+    if (gone) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    gone = true;
+    stop?.();
+  };
+}
+
+/** A project changed outside the UI (an agent, through the boards' MCP server). */
+export function onProjectChanged(handler: (project: Project) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  let stop: UnlistenFn | null = null;
+  let gone = false;
+  void listen<Project>('project-changed', (event) => handler(event.payload)).then((unlisten) => {
     if (gone) unlisten();
     else stop = unlisten;
   });

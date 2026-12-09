@@ -69,30 +69,45 @@ pub enum Priority {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTask {
-    title: String,
+    pub(crate) title: String,
     #[serde(default)]
-    parent_id: Option<String>,
+    pub(crate) parent_id: Option<String>,
     #[serde(default)]
-    status: Option<Status>,
+    pub(crate) status: Option<Status>,
     /// Defaults to the parent's service.
     #[serde(default)]
-    service_id: Option<String>,
+    pub(crate) service_id: Option<String>,
 }
 
 /// The editable fields of a task, all of them: the UI sends the task as it now is.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskFields {
-    title: String,
-    description: String,
-    status: Status,
-    service_id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) status: Status,
+    pub(crate) service_id: Option<String>,
     #[serde(default)]
-    priority: Option<Priority>,
+    pub(crate) priority: Option<Priority>,
     #[serde(default)]
-    pull_request: Option<String>,
+    pub(crate) pull_request: Option<String>,
     #[serde(default)]
-    issue: Option<String>,
+    pub(crate) issue: Option<String>,
+}
+
+impl TaskFields {
+    /// The task's fields as they are now.
+    pub(crate) fn of(task: &Task) -> Self {
+        Self {
+            title: task.title.clone(),
+            description: task.description.clone(),
+            status: task.status,
+            service_id: task.service_id.clone(),
+            priority: task.priority,
+            pull_request: task.pull_request.clone(),
+            issue: task.issue.clone(),
+        }
+    }
 }
 
 #[tauri::command]
@@ -144,7 +159,7 @@ pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String)
     })
 }
 
-fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
+pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
     let title = required(task.title, "task title")?;
     let mut service_id = check_service(project, task.service_id)?;
     if let Some(parent_id) = &task.parent_id {
@@ -173,7 +188,7 @@ fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
     Ok(())
 }
 
-fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
+pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
     let title = required(fields.title, "task title")?;
     let service_id = check_service(project, fields.service_id)?;
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;

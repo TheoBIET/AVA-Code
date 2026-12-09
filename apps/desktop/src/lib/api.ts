@@ -495,6 +495,10 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
+  /** The task boards' MCP server, for any agent. */
+  boardMcpUrl: () => Promise<string>;
+  /** Adds the boards' MCP server to Claude Code or Codex, for every project. */
+  boardMcpInstall: (agent: AgentKind) => Promise<void>;
   /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
   inlineEdit: (
     projectId: string,
@@ -631,6 +635,8 @@ const tauriBackend: Backend = {
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
+  boardMcpUrl: () => invoke('board_mcp_url'),
+  boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
     invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
   hermesInstalls: () => invoke('hermes_installs'),

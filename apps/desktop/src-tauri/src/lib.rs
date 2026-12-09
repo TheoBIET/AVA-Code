@@ -1,6 +1,7 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
 mod agents;
+mod board;
 mod browser;
 mod code;
 mod commit;
@@ -134,6 +135,7 @@ pub fn run() {
             app.manage(terminal::Terminals::default());
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
+            board::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -232,6 +234,8 @@ pub fn run() {
             commit::commit_changes,
             inline_edit::inline_edit,
             ide::ide_selection,
+            board::board_mcp_url,
+            board::board_mcp_install,
             ide::ide_workspace,
             hermes::hermes_installs,
             hermes::hermes_overview,
