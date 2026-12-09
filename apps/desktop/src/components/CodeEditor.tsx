@@ -43,6 +43,7 @@ import {
   optionExtensions,
 } from '@/lib/editorOptions';
 import { ghostText } from '@/lib/ghostText';
+import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
 import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
 
@@ -199,6 +200,7 @@ export function CodeEditor({
   onLsp,
   options,
   editorConfig = null,
+  git,
 }: {
   path: string;
   text: string;
@@ -214,6 +216,8 @@ export function CodeEditor({
   options?: EditorOptions;
   /** What `.editorconfig` says for this file: its indentation wins. */
   editorConfig?: EditorConfig | null;
+  /** Git in the editor: the staged text the gutter compares with, who changed a line, the file's changes. */
+  git?: { base: string | null; blame: ((line: number) => Promise<BlameLine | null>) | null; onChanges: () => void };
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -234,6 +238,17 @@ export function CodeEditor({
   const language = useRef(new Compartment());
   const server = useRef(new Compartment());
   const settings = useRef(new Compartment());
+  const gitPart = useRef(new Compartment());
+  const gitRef = useRef(git);
+  gitRef.current = git;
+  const gitExtensions = () => {
+    const g = gitRef.current;
+    if (!g || readOnly) return [];
+    return [
+      g.base === null ? [] : gitGutter(g.base, () => gitRef.current?.onChanges()),
+      g.blame ? inlineBlame((line) => gitRef.current?.blame?.(line) ?? Promise.resolve(null)) : [],
+    ];
+  };
   const shown = options ?? DEFAULT_OPTIONS;
   const configure = (doc: Text) => optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly);
   // The problems shown: the linters' (after a save) and the language server's (while typing).
@@ -284,6 +299,7 @@ export function CodeEditor({
         keymap.of([...editorKeys, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
         server.current.of([]),
+        gitPart.current.of(gitExtensions()),
         settings.current.of(configure(Text.of(text.split('\n')))),
         ...(original === undefined
           ? []
@@ -340,6 +356,13 @@ export function CodeEditor({
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new view only for another file
   }, [path, readOnly]);
+
+  // The staged text moved (a commit, staging), or blame was turned on or off.
+  const gitKey = `${git?.base ?? '\u0000none'}\u0000${Boolean(git?.blame)}`;
+  useEffect(() => {
+    view.current?.dispatch({ effects: gitPart.current.reconfigure(gitExtensions()) });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the git props
+  }, [gitKey]);
 
   // A setting changed, or .editorconfig was read: the view keeps its text and history.
   const optionsKey = JSON.stringify([shown, editorConfig]);

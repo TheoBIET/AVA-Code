@@ -841,6 +841,14 @@ export const browserBackend: Backend = {
     await delay();
     return path.endsWith('.md') ? '# Notes\n\nFirst line.\n' : 'export const total = 1;\n';
   },
+  scmBase: async (_projectId, path) =>
+    path.endsWith('pay.ts') ? "import { createPaymentIntent } from '@acme/checkout';\n\nexport const old = 1;\n" : null,
+  scmBlame: async () => ({
+    hash: 'a1b2c3d4',
+    author: 'Ada',
+    time: Math.floor(Date.now() / 1000) - 3 * 86_400,
+    summary: '✨ pay',
+  }),
   scmCommit: async (_projectId, _message, _amend, all) => {
     await delay();
     if (all) sampleScm.changes = [];

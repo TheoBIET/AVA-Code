@@ -356,6 +356,8 @@ pub fn run() {
             scm::scm_unstage,
             scm::scm_discard,
             scm::scm_show,
+            scm::scm_base,
+            scm::scm_blame,
             scm::scm_commit,
             scm::scm_sync,
             scm::scm_branches,

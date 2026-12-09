@@ -854,6 +854,14 @@ export type Backend = {
   scmDiscard: (projectId: string, paths: string[]) => Promise<void>;
   /** A file's text in the index (`index`), else at HEAD; empty when it is not there. */
   scmShow: (projectId: string, path: string, index: boolean) => Promise<string>;
+  /** The staged text the gutter compares a file with; null for a file git does not track. */
+  scmBase: (projectId: string, path: string) => Promise<string | null>;
+  /** Who last changed a line (from 1) of the saved file; null for a line not committed yet. */
+  scmBlame: (
+    projectId: string,
+    path: string,
+    line: number,
+  ) => Promise<{ hash: string; author: string; time: number; summary: string } | null>;
   /** Commits what is staged (`all`: everything); `amend` rewrites the last commit. The new short hash. */
   scmCommit: (projectId: string, message: string, amend: boolean, all: boolean) => Promise<string>;
   scmSync: (projectId: string, action: ScmAction) => Promise<void>;
@@ -1032,6 +1040,8 @@ const tauriBackend: Backend = {
   scmUnstage: (projectId, paths) => invoke('scm_unstage', { projectId, paths }),
   scmDiscard: (projectId, paths) => invoke('scm_discard', { projectId, paths }),
   scmShow: (projectId, path, index) => invoke('scm_show', { projectId, path, index }),
+  scmBase: (projectId, path) => invoke('scm_base', { projectId, path }),
+  scmBlame: (projectId, path, line) => invoke('scm_blame', { projectId, path, line }),
   scmCommit: (projectId, message, amend, all) => invoke('scm_commit', { projectId, message, amend, all }),
   scmSync: (projectId, action) => invoke('scm_sync', { projectId, action }),
   scmBranches: (projectId) => invoke('scm_branches', { projectId }),

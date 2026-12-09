@@ -248,6 +248,62 @@ pub async fn scm_show(store: State<'_, Store>, project_id: String, path: String,
     .await
 }
 
+/// The text the gutter compares a file with: its staged text; None for a file git does not track.
+#[tauri::command]
+pub async fn scm_base(store: State<'_, Store>, project_id: String, path: String) -> Result<Option<String>> {
+    let root = root(&store, &project_id)?;
+    inside(&root, &path)?;
+    crate::github::blocking(move || Ok(git(&root, &["show", &format!(":{path}")]).ok())).await
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Blame {
+    pub hash: String,
+    pub author: String,
+    /// Unix seconds.
+    pub time: i64,
+    pub summary: String,
+}
+
+/// Who last changed a line (from 1) of the file as saved, and in which commit; None for a line not committed yet.
+#[tauri::command]
+pub async fn scm_blame(store: State<'_, Store>, project_id: String, path: String, line: u32) -> Result<Option<Blame>> {
+    let root = root(&store, &project_id)?;
+    inside(&root, &path)?;
+    crate::github::blocking(move || {
+        let range = format!("{line},{line}");
+        Ok(git(&root, &["blame", "--porcelain", "-L", &range, "--", &path])
+            .ok()
+            .and_then(|t| parse_blame(&t)))
+    })
+    .await
+}
+
+fn parse_blame(text: &str) -> Option<Blame> {
+    let mut lines = text.lines();
+    let hash = lines.next()?.split(' ').next()?.to_owned();
+    if hash.chars().all(|c| c == '0') {
+        return None;
+    }
+    let mut blame = Blame {
+        hash: hash[..hash.len().min(8)].to_owned(),
+        author: String::new(),
+        time: 0,
+        summary: String::new(),
+    };
+    for line in lines {
+        if let Some(author) = line.strip_prefix("author ") {
+            blame.author = author.to_owned();
+        } else if let Some(time) = line.strip_prefix("author-time ") {
+            blame.time = time.parse().unwrap_or(0);
+        } else if let Some(summary) = line.strip_prefix("summary ") {
+            blame.summary = summary.to_owned();
+        }
+    }
+    Some(blame)
+}
+
 /// Commits what is staged (`all`: stages everything first); `amend` rewrites the last commit. The new short hash.
 #[tauri::command]
 pub async fn scm_commit(
@@ -399,6 +455,18 @@ mod tests {
             .collect();
         assert_eq!(changes, [("edited.ts", "M"), ("both.ts", "M"), ("new.md", "U")]);
         assert_eq!(scm.conflicts[0].path, "clash.txt");
+    }
+
+    #[test]
+    fn reads_a_blame() {
+        let text = "8d3a1b2c4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b 12 12 1\nauthor Ada\nauthor-mail <a@b>\nauthor-time 1765000000\nsummary ✨ add pay\nfilename pay.ts\n\tcode\n";
+        let blame = parse_blame(text).unwrap();
+        assert_eq!(
+            (blame.hash.as_str(), blame.author.as_str(), blame.time),
+            ("8d3a1b2c", "Ada", 1_765_000_000)
+        );
+        assert_eq!(blame.summary, "✨ add pay");
+        assert!(parse_blame("0000000000000000000000000000000000000000 3 3 1\nauthor Not Committed Yet\n").is_none());
     }
 
     #[test]

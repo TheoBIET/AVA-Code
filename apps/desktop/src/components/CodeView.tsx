@@ -23,7 +23,9 @@ import {
   type MouseEvent,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -71,6 +73,7 @@ import { Button } from './ui';
 export function CodeView({ project, editor, visible }: { project: Project; editor: Editor; visible: boolean }) {
   const { tabs, active, buffers } = editor;
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
+  const openChangesOf = useCallback((path: string) => editor.openChanges(path, false), [editor]);
   // Back and forward (⌃- / ⌃⇧-): the files shown before, and where the cursor was in them.
   const history = useRef<{ back: Place[]; forward: Place[]; travelling: boolean; shown: Place | null }>({
     back: [],
@@ -268,6 +271,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       'reopenClosedEditor',
       'navigateBack',
       'navigateForward',
+      'openChanges',
       'closeAllEditors',
       'pinEditor',
       'revertFile',
@@ -284,6 +288,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (id === 'formatDocument' && active && fileActive) void format(active);
       if (id === 'reopenClosedEditor') editor.reopen();
       if (id === 'navigateBack') travel('back');
+      if (id === 'openChanges' && active && fileActive) editor.openChanges(active, false);
       if (id === 'navigateForward') travel('forward');
       if (id === 'closeAllEditors') editor.closeWhere(editor.focus, () => true);
       if (id === 'pinEditor' && active) editor.togglePinned(active);
@@ -700,6 +705,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               )}
               {file !== null && (
                 <FileBody
+                  onOpenChanges={openChangesOf}
                   onLsp={(session) =>
                     setServers((m) => (m.get(file)?.kind === session.kind ? m : new Map(m).set(file, session)))
                   }
@@ -1169,9 +1175,11 @@ function FileBody({
   onInlineEdit,
   projectId,
   onLsp,
+  onOpenChanges,
 }: {
   projectId: string;
   onLsp: (session: LspSession) => void;
+  onOpenChanges: (path: string) => void;
   path: string;
   buffer: Editor['buffers'] extends Map<string, infer B> ? B | undefined : never;
   mode: MarkdownMode;
@@ -1186,6 +1194,38 @@ function FileBody({
   onOpenFile: (path: string) => void;
   onInlineEdit: (view: EditorView) => void;
 }) {
+  const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none';
+  const blameOn = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  // The staged text, read again when git's state moves (staging, a commit) or the window comes back.
+  const [base, setBase] = useState<string | null>(null);
+  const [baseRead, setBaseRead] = useState(0);
+  useEffect(() => {
+    if (!gitGutterOn) return undefined;
+    let live = true;
+    void api.scmBase(projectId, path).then(
+      (text) => live && setBase(text),
+      () => live && setBase(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, path, baseRead, gitGutterOn]);
+  useEffect(() => watchFolder(projectId, (change) => change.git && setBaseRead((n) => n + 1)), [projectId]);
+  useEffect(() => {
+    const onFocus = () => setBaseRead((n) => n + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+  const saved = !dirty(buffer);
+  const git = useMemo(
+    () => ({
+      base: gitGutterOn ? base : null,
+      // Lines of the file as saved: no blame while it has unsaved changes.
+      blame: blameOn && saved ? (line: number) => api.scmBlame(projectId, path, line) : null,
+      onChanges: () => onOpenChanges(path),
+    }),
+    [gitGutterOn, base, blameOn, saved, projectId, path, onOpenChanges],
+  );
   const options = useEditorOptions();
   const editorConfig = useEditorConfig(projectId, path);
   const parts = path.split('/');
@@ -1245,6 +1285,7 @@ function FileBody({
               onLsp={onLsp}
               options={options}
               editorConfig={editorConfig}
+              git={git}
             />
           </div>
           {mode !== 'code' && (

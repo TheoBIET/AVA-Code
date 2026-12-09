@@ -53,6 +53,7 @@ export type CommandId =
   | 'toggleWordWrap'
   | 'reopenClosedEditor'
   | 'navigateBack'
+  | 'openChanges'
   | 'navigateForward'
   | 'goToSymbol'
   | 'goToWorkspaceSymbol'
@@ -135,6 +136,7 @@ export const COMMANDS: Command[] = [
   { id: 'toggleWordWrap', label: 'Toggle word wrap', group: 'Editor', keys: ['alt+z'] },
   { id: 'reopenClosedEditor', label: 'Reopen the closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
+  { id: 'openChanges', label: 'Open the file’s changes', group: 'Editor', keys: [] },
   { id: 'navigateForward', label: 'Go forward', group: 'Editor', keys: ['ctrl+shift+-'] },
   { id: 'goToSymbol', label: 'Go to a symbol in the file…', group: 'Editor', keys: ['mod+shift+o'] },
   { id: 'goToWorkspaceSymbol', label: 'Go to a symbol in the workspace…', group: 'Editor', keys: ['mod+t'] },
