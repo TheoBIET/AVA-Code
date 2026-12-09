@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.30 (2026-12-09)
+
+### New
+
+- Browse skills.sh without searching: the panel shows its leaderboards, All time, Trending (24 hours) and Hot (with
+  the installs gained since yesterday), ranked, with official skills marked, 50 at a time.
+
+### Fixed
+
+- The "AVA skills" card no longer squeezes its buttons over the text when the skills.sh panel is open: it follows the
+  room it has, not the window's width.
+
 ## 0.3.0-exp.29 (2026-12-09)
 
 ### New
