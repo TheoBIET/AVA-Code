@@ -11,6 +11,7 @@ import {
   PanelRightClose,
   Pencil,
   Plug,
+  TrainFront,
   Plus,
   Rocket,
   Sparkles,
@@ -60,6 +61,7 @@ import { MonorepoSplit } from './MonorepoSplit';
 import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
+import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import {
   Activity,
@@ -91,7 +93,17 @@ import { WorkspaceRail } from './WorkspaceRail';
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab = 'overview' | 'tasks' | 'releases' | 'sessions' | 'team' | 'code' | 'memory' | 'skills' | 'mcp';
+export type ProjectTab =
+  | 'overview'
+  | 'tasks'
+  | 'releases'
+  | 'railway'
+  | 'sessions'
+  | 'team'
+  | 'code'
+  | 'memory'
+  | 'skills'
+  | 'mcp';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;
@@ -107,6 +119,7 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'releases', label: 'Releases', icon: Rocket },
+  { id: 'railway', label: 'Railway', icon: TrainFront },
   { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'code', label: 'Code', icon: FileCode2 },
@@ -121,6 +134,12 @@ const startedProjects = new Set<string>();
 
 export function ProjectView({ project, actions, github, onOpenSettings, tab, onTab, onDelete, active }: ViewProps) {
   const [adding, setAdding] = useState(false);
+  // The Railway tab only exists for a project linked to a Railway project.
+  const linked = Boolean(project.railwayProjectId);
+  const shownTabs = linked ? TABS : TABS.filter((t) => t.id !== 'railway');
+  useEffect(() => {
+    if (!linked && tab === 'railway') onTab('overview');
+  }, [linked, tab, onTab]);
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
@@ -493,11 +512,11 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       } else if (id === 'search') showExplorer('search', true);
       else if (id === 'findInExplorer') showExplorer('files', true);
       else if (id === 'nextView' || id === 'previousView') {
-        const at = TABS.findIndex((t) => t.id === tab);
+        const at = shownTabs.findIndex((t) => t.id === tab);
         const step = id === 'nextView' ? 1 : -1;
-        onTab(TABS[(at + step + TABS.length) % TABS.length]?.id ?? 'overview');
+        onTab(shownTabs[(at + step + shownTabs.length) % shownTabs.length]?.id ?? 'overview');
       } else {
-        const view = TABS.find((t) => `view.${t.id}` === id);
+        const view = shownTabs.find((t) => `view.${t.id}` === id);
         if (view) onTab(view.id);
       }
     },
@@ -536,7 +555,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
         {/* Only the project on screen fills the title bar: the others stay mounted, hidden, for their terminals. */}
         {active && (
           <TitleBarSlot>
-            <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
+            <Tabs label="Project views" value={tab} options={shownTabs} onChange={onTab} compact className="ml-1" />
             <div className="ml-auto flex items-center gap-0.5">
               <IconButton label="Rename project" onClick={() => setEditing(true)}>
                 <Pencil className="size-4" />
@@ -578,6 +597,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
           <div className="flex min-w-0 flex-1 flex-col">
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
+            {tab === 'railway' && linked && <RailwayView project={project} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
             {tab === 'team' && <TeamView project={project} actions={actions} onStart={startMember} />}
             {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (

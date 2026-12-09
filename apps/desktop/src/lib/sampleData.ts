@@ -2,7 +2,18 @@
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
-import type { Banner, Project, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
+import type {
+  Banner,
+  Project,
+  RailwayOverview,
+  RailwayUsage,
+  Repo,
+  Service,
+  Session,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from './api';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -289,6 +300,7 @@ export function sampleProjects(): Project[] {
         }),
       ],
       website: 'https://store.halden.dev/',
+      railwayProjectId: 'rw-halden-store',
       icon: ICONS.store,
       path: `${HOME}/dev/halden-store`,
       banner: pattern('rings', 'teal'),
@@ -624,3 +636,82 @@ export const sampleFiles = [
   'skills-lock.json',
   'turbo.json',
 ];
+
+/** Halden Store's Railway project: production and staging, three services. */
+export function sampleRailway(): RailwayOverview {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  return {
+    name: 'halden-store',
+    environments: [
+      {
+        id: 'rw-env-production',
+        name: 'production',
+        services: [
+          {
+            id: 'rw-web',
+            name: 'web',
+            status: 'SUCCESS',
+            url: 'https://store.halden.dev',
+            deployedAt: ago(5),
+          },
+          {
+            id: 'rw-payments',
+            name: 'payments-api',
+            status: 'SUCCESS',
+            url: 'https://payments-api-production.up.railway.app',
+            deployedAt: ago(30),
+          },
+          { id: 'rw-postgres', name: 'postgres', status: 'SUCCESS', url: null, deployedAt: ago(24 * 41) },
+        ],
+      },
+      {
+        id: 'rw-env-staging',
+        name: 'staging',
+        services: [
+          {
+            id: 'rw-web-s',
+            name: 'web',
+            status: 'DEPLOYING',
+            url: 'https://web-staging.up.railway.app',
+            deployedAt: ago(0.2),
+          },
+          {
+            id: 'rw-payments-s',
+            name: 'payments-api',
+            status: 'FAILED',
+            url: 'https://payments-api-staging.up.railway.app',
+            deployedAt: ago(3),
+          },
+          { id: 'rw-postgres-s', name: 'postgres', status: 'SUCCESS', url: null, deployedAt: ago(24 * 41) },
+        ],
+      },
+    ],
+  };
+}
+
+/** Eight days into the month, one value per day. */
+export function sampleRailwayUsage(staging: boolean): RailwayUsage {
+  const scale = staging ? 0.25 : 1;
+  const wave = (base: number, swing: number) =>
+    Array.from({ length: 9 }, (_, i) => (base + Math.sin(i * 1.3) * swing + i * swing * 0.1) * scale);
+  const cpu = wave(0.42, 0.12);
+  const memory = wave(1.35, 0.2);
+  const networkTx = wave(2.1, 0.6);
+  const cost = cpu.map(
+    (c, i) => c * 1440 * (20 / 43200) + (memory[i] ?? 0) * 1440 * (10 / 43200) + (networkTx[i] ?? 0) * 0.05,
+  );
+  return {
+    since: new Date(Date.now() - 8 * 86_400_000).toISOString(),
+    cpu,
+    memory,
+    networkRx: wave(0.9, 0.3),
+    networkTx,
+    cost,
+    totals: [
+      { kind: 'cpu', used: 5200, cost: 2.41, estimated: 19400, estimatedCost: 8.99 },
+      { kind: 'memory', used: 17800, cost: 4.12, estimated: 66100, estimatedCost: 15.3 },
+      { kind: 'network', used: 21.4, cost: 1.07, estimated: 79.5, estimatedCost: 3.98 },
+      { kind: 'disk', used: 3600, cost: 0.01, estimated: 13400, estimatedCost: 0.05 },
+    ],
+  };
+}

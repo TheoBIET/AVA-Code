@@ -101,6 +101,9 @@ pub struct Project {
     /// Its team: the bots working on it (global ones by reference, and its private ones).
     #[serde(default)]
     pub team: crate::bots::Team,
+    /// The Railway project linked in Settings: its tab shows the environments, services and usage.
+    #[serde(default)]
+    pub railway_project_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,6 +225,7 @@ mod tests {
                     views: vec![],
                     history: vec![],
                     team: Default::default(),
+                    railway_project_id: None,
                 });
                 Ok(())
             })

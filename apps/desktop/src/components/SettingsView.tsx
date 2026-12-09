@@ -43,6 +43,8 @@ import {
   type SpeechStatus,
   api,
   errorMessage,
+  type RailwayCliStatus,
+  type RailwayProject,
 } from '@/lib/api';
 import { AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
@@ -1239,6 +1241,70 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
           </p>
         )}
       </Group>
+      <RailwaySettings project={project} />
     </>
+  );
+}
+
+/** Links the project to one of the Railway projects of the CLI's account: it adds a Railway tab. */
+function RailwaySettings({ project }: { project: Project }) {
+  const [cli, setCli] = useState<RailwayCliStatus | null>(null);
+  const [projects, setProjects] = useState<RailwayProject[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [checks, setChecks] = useState(0);
+  useEffect(() => {
+    void api.railwayStatus().then(
+      (status) => {
+        setCli(status);
+        if (status !== 'ready') return;
+        setError(null);
+        void api.railwayProjects().then(setProjects, (e: unknown) => setError(errorMessage(e)));
+      },
+      () => setCli('signedOut'),
+    );
+  }, [checks]);
+  const linked = project.railwayProjectId ?? '';
+  const code = (text: string) => <code className="font-mono text-xs">{text}</code>;
+  return (
+    <Group
+      title="Railway"
+      detail="Adds a Railway tab: environments, services, usage and cost. AVA uses the Railway CLI's login."
+    >
+      <div className="rounded-lg border border-border px-4">
+        <Row label="Railway project" detail="The project of your Railway account that this project deploys to.">
+          {cli === 'ready' ? (
+            <FieldSelect
+              aria-label="Railway project"
+              value={linked}
+              onChange={(e) => void api.setRailwayProject(project.id, e.target.value || null).catch(() => {})}
+            >
+              <option value="">Not linked</option>
+              {linked && !projects.some((p) => p.id === linked) && <option value={linked}>{linked}</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </FieldSelect>
+          ) : (
+            <Button disabled={cli === null} onClick={() => setChecks((n) => n + 1)}>
+              Check again
+            </Button>
+          )}
+        </Row>
+      </div>
+      {cli === 'notInstalled' && (
+        <p className="text-[13px] text-muted">
+          The Railway CLI is not installed. Run {code('brew install railway')}, then {code('railway login')} in a
+          terminal.
+        </p>
+      )}
+      {cli === 'signedOut' && (
+        <p className="text-[13px] text-muted">
+          The Railway CLI is signed out. Run {code('railway login')} in a terminal.
+        </p>
+      )}
+      {error && <p className="text-[13px] text-danger">{error}</p>}
+    </Group>
   );
 }

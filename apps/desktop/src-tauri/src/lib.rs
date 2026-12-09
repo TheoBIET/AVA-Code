@@ -39,6 +39,7 @@ mod profile;
 mod projects;
 mod quota;
 mod rail;
+mod railway;
 mod repo;
 mod repo_overview;
 mod scm;
@@ -320,6 +321,11 @@ pub fn run() {
             browser::serve_file,
             docker::docker_overview,
             docker::docker_stats,
+            railway::railway_status,
+            railway::railway_projects,
+            railway::railway_overview,
+            railway::railway_usage,
+            railway::set_railway_project,
             discord::discord_presence,
             commit::commit_skill,
             commit::generate_commit_message,

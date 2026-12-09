@@ -375,6 +375,7 @@ mod tests {
             views: vec![],
             history: vec![],
             team: Default::default(),
+            railway_project_id: None,
         }
     }
 

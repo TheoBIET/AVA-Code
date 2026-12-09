@@ -63,6 +63,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             views: vec![],
             history: vec![],
             team: Default::default(),
+            railway_project_id: None,
         };
         d.projects.push(project.clone());
         Ok(project)

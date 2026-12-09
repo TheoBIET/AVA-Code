@@ -38,7 +38,17 @@ import {
   type BotInput,
   type TeamMessage,
 } from './api';
-import { ICONS, SESSIONS, sampleAgents, sampleFiles, sampleProjects, sampleSessions, sampleTexts } from './sampleData';
+import {
+  ICONS,
+  SESSIONS,
+  sampleAgents,
+  sampleRailway,
+  sampleRailwayUsage,
+  sampleFiles,
+  sampleProjects,
+  sampleSessions,
+  sampleTexts,
+} from './sampleData';
 import { sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { deriveStates } from './workforce';
 
@@ -1668,6 +1678,30 @@ export const browserBackend: Backend = {
   gitHubCliStatus: async () => {
     await delay();
     return 'ready';
+  },
+  railwayStatus: async () => {
+    await delay();
+    return 'ready';
+  },
+  railwayProjects: async () => {
+    await delay();
+    return [
+      { id: 'rw-halden-store', name: 'halden-store' },
+      { id: 'rw-halden-docs', name: 'halden-docs' },
+      { id: 'rw-tidewater', name: 'tidewater-api' },
+    ];
+  },
+  railwayOverview: async () => {
+    await delay();
+    return sampleRailway();
+  },
+  railwayUsage: async (_id, environmentId) => {
+    await delay();
+    return sampleRailwayUsage(environmentId === 'rw-env-staging');
+  },
+  setRailwayProject: async (projectId, railwayProjectId) => {
+    const next = save({ ...find(projectId), railwayProjectId });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   connectGitHub: async () => {
     await delay();

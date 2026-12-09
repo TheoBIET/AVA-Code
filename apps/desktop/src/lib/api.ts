@@ -66,6 +66,46 @@ export type GitHubAccount = {
 /** Whether the GitHub CLI (`gh`) can link an account. */
 export type GitHubCliStatus = 'notInstalled' | 'signedOut' | 'ready';
 
+/** Whether the Railway CLI is installed and signed in: AVA uses its login and stores no token. */
+export type RailwayCliStatus = 'notInstalled' | 'signedOut' | 'ready';
+
+export type RailwayProject = { id: string; name: string };
+
+export type RailwayService = {
+  id: string;
+  name: string;
+  /** Railway's deployment status: SUCCESS, DEPLOYING, BUILDING, FAILED, CRASHED, SLEEPING… */
+  status: string | null;
+  url: string | null;
+  /** ISO 8601. */
+  deployedAt: string | null;
+};
+
+export type RailwayEnvironment = { id: string; name: string; services: RailwayService[] };
+export type RailwayOverview = { name: string; environments: RailwayEnvironment[] };
+
+export type RailwayTotal = {
+  kind: 'cpu' | 'memory' | 'network' | 'disk';
+  used: number;
+  /** US dollars at Railway's prices. */
+  cost: number;
+  /** At the end of the period, as Railway estimates. */
+  estimated: number | null;
+  estimatedCost: number | null;
+};
+
+export type RailwayUsage = {
+  /** ISO 8601: the first day of the period. */
+  since: string;
+  /** One value per day since then. */
+  cpu: number[];
+  memory: number[];
+  networkRx: number[];
+  networkTx: number[];
+  cost: number[];
+  totals: RailwayTotal[];
+};
+
 export type GitHubRepo = {
   name: string;
   fullName: string;
@@ -371,6 +411,8 @@ export type Project = {
   /** In board order. */
   tasks: Task[];
   website: string | null;
+  /** The linked Railway project: its tab shows the environments, services and usage. */
+  railwayProjectId?: string | null;
   /** The website's favicon as a `data:` URL: the project's logo. */
   icon: string | null;
   /** The project's folder on this Mac, where its skills are installed. */
@@ -1322,6 +1364,13 @@ export type Backend = {
   listeningPorts: () => Promise<Port[]>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
+  railwayStatus: () => Promise<RailwayCliStatus>;
+  railwayProjects: () => Promise<RailwayProject[]>;
+  railwayOverview: (railwayProjectId: string) => Promise<RailwayOverview>;
+  /** Usage over the month so far; the charts follow one environment (all when null). */
+  railwayUsage: (railwayProjectId: string, environmentId: string | null) => Promise<RailwayUsage>;
+  /** Links a Railway project (null unlinks it). */
+  setRailwayProject: (projectId: string, railwayProjectId: string | null) => Promise<void>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
@@ -1562,6 +1611,12 @@ const tauriBackend: Backend = {
   listeningPorts: () => invoke('listening_ports'),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),
+  railwayStatus: () => invoke('railway_status'),
+  railwayProjects: () => invoke('railway_projects'),
+  railwayOverview: (railwayProjectId) => invoke('railway_overview', { projectId: railwayProjectId }),
+  railwayUsage: (railwayProjectId, environmentId) =>
+    invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
+  setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),
