@@ -20,7 +20,7 @@ import {
 } from '@codemirror/lint';
 import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Transaction } from '@codemirror/state';
 import {
   crosshairCursor,
   drawSelection,
@@ -250,7 +250,7 @@ export function CodeEditor({
             },
           },
         ]),
-        keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
+        keymap.of([...editorKeys, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
         ...(original === undefined
           ? []
@@ -284,12 +284,14 @@ export function CodeEditor({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new view only for another file
   }, [path, readOnly]);
 
-  // The file was read again from disk: replace the text, keeping the cursor where it can stay.
+  // The text changed elsewhere (the same file in another group, the disk): only the part that differs is replaced, so
+  // the cursor stays where it was and ⌘Z here never undoes what was typed elsewhere.
   useEffect(() => {
     const current = view.current;
-    if (!current || current.state.doc.toString() === text) return;
-    const head = Math.min(current.state.selection.main.head, text.length);
-    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: text }, selection: { anchor: head } });
+    if (!current) return;
+    const change = difference(current.state.doc.toString(), text);
+    if (!change) return;
+    current.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
   }, [text]);
 
   // The linters' problems, mapped from lines and columns to the text; edits since then move them along.
@@ -337,4 +339,23 @@ export function CodeEditor({
   }, [reveal]);
 
   return <div ref={host} className="min-h-0 flex-1 overflow-hidden" />;
+}
+
+/** CodeMirror's keys, less the ones AVA uses: ⇧⌘\ splits the editor down (CodeMirror's is "go to the bracket"). */
+const editorKeys = defaultKeymap.filter((binding) => binding.key !== 'Shift-Mod-\\');
+
+/** The one span that turns `before` into `after`: what lies between their common start and their common end. */
+export function difference(before: string, after: string): { from: number; to: number; insert: string } | null {
+  if (before === after) return null;
+  let start = 0;
+  const shortest = Math.min(before.length, after.length);
+  while (start < shortest && before.charCodeAt(start) === after.charCodeAt(start)) start += 1;
+  let end = 0;
+  while (
+    end < shortest - start &&
+    before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)
+  ) {
+    end += 1;
+  }
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }

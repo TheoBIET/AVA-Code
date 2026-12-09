@@ -53,7 +53,7 @@ import { useIconUrl } from '@/lib/fileIcons';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
 import { serveFile } from '@/lib/native';
-import type { OpenOptions } from '@/lib/useEditor';
+import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { CommitBox } from './CommitBox';
@@ -666,6 +666,11 @@ export function FileExplorer({
                   }}
                   onDoubleClick={() => !entry.dir && open(entry)}
                   onContextMenu={(e) => menu(e, entry)}
+                  draggable={!entry.dir}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(FILE_DRAG, entry.path);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
                   style={{ paddingLeft: depth * 12 + 6 }}
                   className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${
                     selected === entry.path ? 'bg-active' : 'hover:bg-hover/70'

@@ -71,6 +71,9 @@ export type SplitDirection = 'columns' | 'rows';
 
 export const MAX_GROUPS = 4;
 
+/** A file dragged from the explorer onto the editor: its path, relative to the folder. */
+export const FILE_DRAG = 'application/x-ava-file';
+
 type Layout = { tabs: EditorTab[]; groups: EditorGroup[]; focus: number; direction: SplitDirection };
 
 /**
@@ -459,12 +462,21 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   }, []);
 
   /** Moves a tab to another group (dragged there), which shows it and takes the focus. */
-  const move = useCallback((path: string, from: number, to: number) => {
+  /** Moves a tab to another group, or to another place in its own: before the tab `before`, or last. */
+  const move = useCallback((path: string, from: number, to: number, before: string | null = null) => {
     setLayout((l) => {
       const target = l.groups[to];
-      if (from === to || !target || !l.groups[from]?.paths.includes(path)) return l;
-      const paths = target.paths.includes(path) ? target.paths : [...target.paths, path];
+      if (!target || !l.groups[from]?.paths.includes(path) || before === path) return l;
+      if (from === to && before === null) return l;
+      const rest = target.paths.filter((p) => p !== path);
+      const index = before === null ? rest.length : rest.indexOf(before);
+      const paths = [
+        ...rest.slice(0, index < 0 ? rest.length : index),
+        path,
+        ...rest.slice(index < 0 ? rest.length : index),
+      ];
       const added = { ...l, groups: replace(l.groups, to, { ...target, paths, active: path }) };
+      if (from === to) return { ...added, focus: to };
       const next = without(added, from, path);
       return {
         ...next,
@@ -476,17 +488,23 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
-  /** Moves a tab out of its group into a new one beside group `at`: dragged to that group's right or bottom edge. */
-  const splitWith = useCallback((path: string, from: number, at: number, how: SplitDirection) => {
+  /**
+   * Moves a tab out of its group into a new one beside group `at` (after it, or `first` before it): dragged to that
+   * group's edge. A file that is its group's only tab stays there too, as the same file split in two.
+   */
+  const splitWith = useCallback((path: string, from: number, at: number, how: SplitDirection, first = false) => {
     setLayout((l) => {
       const source = l.groups[from];
       if (l.groups.length >= MAX_GROUPS || !source?.paths.includes(path)) return l;
-      if (from === at && source.paths.length === 1) return l;
+      const copy = from === at && source.paths.length === 1;
+      if (copy && !isFilePath(path)) return l;
       const fresh = group([path], path);
       const groups = [...l.groups];
-      groups.splice(at + 1, 0, fresh);
+      const place = first ? at : at + 1;
+      groups.splice(place, 0, fresh);
       const direction = l.groups.length === 1 ? how : l.direction;
-      const next = without({ ...l, groups, direction }, from > at ? from + 1 : from, path);
+      const shifted = from >= place ? from + 1 : from;
+      const next = copy ? { ...l, groups, direction } : without({ ...l, groups, direction }, shifted, path);
       return {
         ...next,
         focus: Math.max(

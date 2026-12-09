@@ -39,6 +39,7 @@ import {
   type Editor,
   type EditorGroup,
   type EditorTab,
+  FILE_DRAG,
   isFile,
   isFilePath,
   MAX_GROUPS,
@@ -454,16 +455,34 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
-    if (x > 0.66 && x - 0.66 >= y - 0.66) return 'right';
-    if (y > 0.66) return 'bottom';
-    return 'center';
+    // The nearest edge within a quarter of the group, else the whole group.
+    const [zone, distance] = (
+      [
+        ['left', x],
+        ['right', 1 - x],
+        ['top', y],
+        ['bottom', 1 - y],
+      ] as const
+    ).reduce((best, edge) => (edge[1] < best[1] ? edge : best));
+    return distance < 0.25 ? zone : 'center';
+  };
+  const dragged = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG) || e.dataTransfer.types.includes(FILE_DRAG);
+  /** Dropped on a tab of a strip: the tab it goes before (null: last), by which half of the tab it fell on. */
+  const beforeTab = (e: DragEvent, at: number): string | null => {
+    const tab = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-path]') : null;
+    const path = tab?.dataset.path;
+    if (!tab || !path) return null;
+    const rect = tab.getBoundingClientRect();
+    if (e.clientX < rect.left + rect.width / 2) return path;
+    const paths = groups[at]?.paths ?? [];
+    return paths[paths.indexOf(path) + 1] ?? null;
   };
   const dropProps = (at: number, body = true) => ({
     onDragOverCapture: (e: DragEvent) => {
-      if (!e.dataTransfer.types.includes(TAB_DRAG)) return;
+      if (!dragged(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      e.dataTransfer.dropEffect = 'move';
+      e.dataTransfer.dropEffect = e.dataTransfer.types.includes(FILE_DRAG) ? 'copy' : 'move';
       const zone = zoneOf(e, body);
       setDropping((d) => (d?.at === at && d.zone === zone ? d : { at, zone }));
     },
@@ -472,15 +491,28 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       setDropping((d) => (d?.at === at ? null : d));
     },
     onDropCapture: (e: DragEvent) => {
-      const zone = dropping?.at === at ? dropping.zone : 'center';
+      // Where it fell, read again: the hint's state may lag behind the last move.
+      const zone = zoneOf(e, body);
       setDropping(null);
+      const how = zone === 'left' || zone === 'right' ? 'columns' : 'rows';
+      const first = zone === 'left' || zone === 'top';
+      // A file from the explorer: opened in this group, or in a new one at that edge.
+      const file = e.dataTransfer.getData(FILE_DRAG);
+      if (file) {
+        e.preventDefault();
+        e.stopPropagation();
+        editor.focusGroup(at);
+        editor.open(file, { pin: true });
+        if (zone !== 'center') editor.splitWith(file, at, at, how, first);
+        return;
+      }
       const data = e.dataTransfer.getData(TAB_DRAG);
       if (!data) return;
       e.preventDefault();
       e.stopPropagation();
       const [from, path] = [Number(data.slice(0, data.indexOf(':'))), data.slice(data.indexOf(':') + 1)];
-      if (zone === 'center') editor.move(path, from, at);
-      else editor.splitWith(path, from, at, zone === 'right' ? 'columns' : 'rows');
+      if (zone === 'center') editor.move(path, from, at, body ? null : beforeTab(e, at));
+      else editor.splitWith(path, from, at, how, first);
     },
   });
   const dropHint = (at: number) => (dropping?.at === at ? <DropHint zone={dropping.zone} /> : null);
@@ -699,11 +731,17 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 
 const TAB_DRAG = 'application/x-ava-tab';
 
-type DropZone = 'center' | 'right' | 'bottom';
+type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
-/** Where a dragged tab would land: the whole group, or a new group on its right or below. */
+/** Where a dragged tab or file would land: the whole group, or a new group at one of its edges. */
 function DropHint({ zone }: { zone: DropZone }) {
-  const place = { center: 'inset-1', right: 'inset-y-1 right-1 left-1/2', bottom: 'inset-x-1 bottom-1 top-1/2' }[zone];
+  const place = {
+    center: 'inset-1',
+    left: 'inset-y-1 left-1 right-1/2',
+    right: 'inset-y-1 right-1 left-1/2',
+    top: 'inset-x-1 top-1 bottom-1/2',
+    bottom: 'inset-x-1 bottom-1 top-1/2',
+  }[zone];
   return (
     <div
       aria-hidden
