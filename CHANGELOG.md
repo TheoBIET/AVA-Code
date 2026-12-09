@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.5 (2026-12-09)
+
+### New
+
+- Source control as in VS Code: conflicts, staged changes and changes in their own sections, with stage, unstage
+  and discard on each file (or all of them), and a click that opens the file's diff.
+- The diff of a file's changes is editable, with a Revert on each change; ⌘S saves the file.
+- Commit takes the staged files only, and asks before committing everything when nothing is staged. Its menu commits
+  and pushes, or amends the last commit.
+- The branch picker switches to a branch (a remote's too) or creates one; the sync button shows what to pull and
+  push, and publishes a branch without an upstream. Fetch, pull and push in the ⋯ menu.
+
 ## 0.3.0-exp.4 (2026-12-09)
 
 ### New
