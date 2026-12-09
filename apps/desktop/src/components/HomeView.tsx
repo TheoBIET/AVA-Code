@@ -47,7 +47,7 @@ export function HomeView(props: HomeProps) {
   return (
     <>
       <TitleBarSlot>
-        <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} className="ml-1" />
+        <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} compact className="ml-1" />
       </TitleBarSlot>
       {tab === 'hermes' ? <HermesView /> : <HomeOverview {...props} />}
     </>

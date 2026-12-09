@@ -2,18 +2,23 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes } 
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'destructive';
 
+/** Colour only, as DESIGN.md asks: no shadow at rest; pressed is one step darker. */
 const variants: Record<Variant, string> = {
-  primary: 'bg-accent font-medium text-on-accent hover:bg-accent-hover',
-  secondary: 'border border-border-strong bg-panel text-foreground hover:bg-hover',
-  ghost: 'text-muted hover:bg-hover hover:text-foreground',
-  danger: 'text-danger hover:bg-danger/10',
+  primary: 'bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-hover/90',
+  secondary:
+    'border border-border-strong bg-panel text-foreground hover:border-faint/50 hover:bg-hover active:bg-active',
+  ghost: 'text-muted hover:bg-hover hover:text-foreground active:bg-active',
+  danger: 'text-danger hover:bg-danger/10 active:bg-danger/15',
   /** The confirming button of a destructive action. */
-  destructive: 'bg-danger font-medium text-white hover:bg-danger/90',
+  destructive: 'bg-danger text-white hover:bg-danger/90 active:bg-danger/80',
 };
 
-/** Icons in buttons are 16px and never shrink, whatever size class they carry. */
+/**
+ * Icons in buttons are 16px and never shrink, whatever size class they carry. The keyboard focus shows as an accent
+ * outline, off the button so it never hides its edge.
+ */
 const base =
-  'inline-flex shrink-0 items-center rounded-md text-[13px] transition-colors duration-100 disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0';
+  'inline-flex shrink-0 cursor-default items-center rounded-md text-[13px] font-medium select-none transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0';
 
 export function Button({
   variant = 'secondary',
@@ -44,10 +49,14 @@ export function IconButton({
   );
 }
 
+/** Fields: a stronger edge on hover, the accent on focus, the danger colour when `aria-invalid`. */
+const field =
+  'min-w-0 rounded-md border text-[13px] text-foreground transition-colors duration-100 placeholder:text-muted focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger';
+
 export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
-      className={`h-8 min-w-0 rounded-md border border-border-strong bg-panel px-2.5 text-[13px] text-foreground focus:border-accent focus:outline-none focus-visible:outline-none ${className}`}
+      className={`${field} h-8 border-border-strong bg-panel px-2.5 hover:border-faint/60 focus:border-accent focus:ring-1 focus:ring-accent ${className}`}
       {...props}
     />
   );
@@ -57,7 +66,7 @@ export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInpu
 export function Select({ className = '', ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`h-7 min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] text-foreground hover:bg-hover focus:border-accent focus:outline-none focus-visible:outline-none ${className}`}
+      className={`${field} h-7 border-transparent bg-transparent px-1.5 hover:bg-hover focus:border-accent ${className}`}
       {...props}
     />
   );
