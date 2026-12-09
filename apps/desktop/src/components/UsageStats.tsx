@@ -1,7 +1,7 @@
 import { Folder } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import type { Agent, Project, UsageGroup, UsageReport } from '@/lib/api';
+import { type Agent, type HermesUsage, type Project, type UsageGroup, type UsageReport, api } from '@/lib/api';
 import { projectForFolder } from '@/lib/folders';
 import { baseName, formatCost, formatCount, formatWhole } from '@/lib/format';
 import { useUsage } from '@/lib/useAgents';
@@ -28,8 +28,8 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
         <div className="flex flex-1 flex-col gap-1">
           <h2 className="text-lg font-semibold tracking-[-0.01em]">Usage</h2>
           <p className="max-w-[65ch] text-muted">
-            Read from the agents’ logs on this Mac and priced at API list rates: what the same work would cost on the
-            API, not what a subscription bills.
+            Claude Code and Codex, read from their logs on this Mac and priced at API list rates: what the same work
+            would cost on the API, not what a subscription bills. Hermes, below, counts apart.
           </p>
         </div>
         <div role="radiogroup" aria-label="Range" className="flex gap-0.5 rounded-md bg-window p-0.5">
@@ -64,6 +64,7 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
             <TokensCard totals={report.totals} />
             <AccountsCard groups={report.byAccount} agents={agents} />
           </div>
+          <HermesUsageCard days={days} />
           {report.unpricedModels.length > 0 && (
             <p className="text-xs text-muted">
               No price known for {report.unpricedModels.join(', ')}: their tokens count, their cost does not.
@@ -116,6 +117,56 @@ function UsageSkeleton() {
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * Hermes's own spend: the API calls its sessions made (on Discord, from cron jobs, its CLI), billed by its provider
+ * apart from the coding agents. Shown when a Hermes install has sessions in the range.
+ */
+function HermesUsageCard({ days }: { days: number }) {
+  const [usage, setUsage] = useState<HermesUsage | null>(null);
+  useEffect(() => {
+    void api.hermesUsage(days).then(setUsage, () => setUsage(null));
+  }, [days]);
+  if (!usage || usage.sessions === 0) return null;
+  const top = usage.byModel[0]?.[2] ?? 0;
+  return (
+    <Card title="Hermes" aside={<span className="text-xs text-muted">its own API spend, apart from the above</span>}>
+      <div className="grid grid-cols-4 gap-4">
+        <Figure label="Cost" value={formatCost(usage.cost)} />
+        <Figure label="Sessions" value={formatWhole(usage.sessions)} />
+        <Figure label="Input" value={formatCount(usage.input)} />
+        <Figure label="Output" value={formatCount(usage.output)} />
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-6">
+        <ul className="flex flex-col gap-2" aria-label="Hermes models">
+          {usage.byModel.map(([model, sessions, cost]) => (
+            <li key={model} className="flex flex-col gap-1 text-[13px]">
+              <div className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">{model}</span>
+                <span className="text-xs text-muted">{formatWhole(sessions)} sessions</span>
+                <span className="tabular-nums">{formatCost(cost)}</span>
+              </div>
+              <div className="h-1 overflow-hidden rounded-full bg-hover">
+                <div
+                  className="h-full rounded-full bg-accent"
+                  style={{ width: `${top > 0 ? (cost / top) * 100 : 0}%` }}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <ul className="flex flex-col gap-1.5 text-[13px]" aria-label="Where Hermes sessions came from">
+          {usage.bySource.map(([source, sessions]) => (
+            <li key={source} className="flex justify-between">
+              <span className="capitalize">{source}</span>
+              <span className="text-muted tabular-nums">{formatWhole(sessions)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Card>
   );
 }
 

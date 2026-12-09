@@ -472,6 +472,23 @@ export const browserBackend: Backend = {
   writeNote: async () => {
     await delay();
   },
+  hermesUsage: async () => ({
+    sessions: 42,
+    input: 1_840_000,
+    output: 212_000,
+    cacheRead: 5_100_000,
+    cost: 18.4,
+    days: [],
+    byModel: [
+      ['claude-opus-5-5', 30, 15.1],
+      ['gpt-5.6-terra', 12, 3.3],
+    ],
+    bySource: [
+      ['discord', 28],
+      ['cron', 9],
+      ['cli', 5],
+    ],
+  }),
   hermesInstalls: async () => [
     {
       id: 'docker:ava-hermes',

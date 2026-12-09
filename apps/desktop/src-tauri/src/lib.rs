@@ -232,6 +232,7 @@ pub fn run() {
             hermes::hermes_versions,
             hermes::hermes_install,
             hermes::hermes_set_version,
+            hermes::hermes_usage,
             memory::pick_vault,
             memory::project_memory,
             memory::read_note,

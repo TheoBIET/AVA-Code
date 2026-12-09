@@ -313,6 +313,91 @@ fn run_args(config: &Value, image: &str) -> Vec<String> {
     args
 }
 
+/// Hermes's own usage (its sessions and the API calls they made, billed to its provider, apart from the coding agents'
+/// subscriptions), from `state.db` of every running Docker install, over the last `days` days.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesUsage {
+    pub sessions: u64,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    /// In USD: the provider's actual cost when Hermes knows it, else its estimate.
+    pub cost: f64,
+    /// `YYYY-MM-DD` → cost, local time.
+    pub days: Vec<(String, f64)>,
+    /// Model → (sessions, cost), most expensive first.
+    pub by_model: Vec<(String, u64, f64)>,
+    /// Where the sessions came from (cli, discord, api…) → sessions.
+    pub by_source: Vec<(String, u64)>,
+}
+
+const USAGE_SCRIPT: &str = r#"
+import json, sqlite3, sys, time
+since = time.time() - int(sys.argv[1]) * 86400
+db = sqlite3.connect("file:/opt/data/state.db?mode=ro", uri=True)
+rows = db.execute(
+    "select started_at, coalesce(model, ''), coalesce(source, ''), coalesce(input_tokens, 0), "
+    "coalesce(output_tokens, 0), coalesce(cache_read_tokens, 0), "
+    "coalesce(actual_cost_usd, estimated_cost_usd, 0) from sessions where started_at >= ?",
+    (since,),
+).fetchall()
+print(json.dumps(rows))
+"#;
+
+#[tauri::command]
+pub async fn hermes_usage(days: u32) -> Result<HermesUsage> {
+    crate::github::blocking(move || {
+        let mut usage = HermesUsage::default();
+        let mut by_day = std::collections::BTreeMap::<String, f64>::new();
+        let mut by_model = std::collections::HashMap::<String, (u64, f64)>::new();
+        let mut by_source = std::collections::HashMap::<String, u64>::new();
+        let list = crate::docker::docker(&["ps", "--format", "{{.Names}}\t{{.Image}}"]).unwrap_or_default();
+        for line in list.lines() {
+            let Some((name, image)) = line.split_once('\t') else {
+                continue;
+            };
+            if !image.starts_with(IMAGE) {
+                continue;
+            }
+            let days = days.clamp(1, 3650).to_string();
+            let Ok(out) = crate::docker::docker(&["exec", name, "python3", "-c", USAGE_SCRIPT, &days]) else {
+                continue;
+            };
+            let Ok(rows) = serde_json::from_str::<Vec<(f64, String, String, u64, u64, u64, f64)>>(out.trim()) else {
+                continue;
+            };
+            for (started, model, source, input, output, cache_read, cost) in rows {
+                usage.sessions += 1;
+                usage.input += input;
+                usage.output += output;
+                usage.cache_read += cache_read;
+                usage.cost += cost;
+                #[allow(clippy::cast_possible_truncation)]
+                let date = chrono::DateTime::from_timestamp(started as i64, 0)
+                    .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+                    .unwrap_or_default();
+                *by_day.entry(date).or_default() += cost;
+                let m = by_model
+                    .entry(if model.is_empty() { "unknown".into() } else { model })
+                    .or_default();
+                m.0 += 1;
+                m.1 += cost;
+                *by_source
+                    .entry(if source.is_empty() { "unknown".into() } else { source })
+                    .or_default() += 1;
+            }
+        }
+        usage.days = by_day.into_iter().collect();
+        usage.by_model = by_model.into_iter().map(|(k, (n, c))| (k, n, c)).collect();
+        usage.by_model.sort_by(|a, b| b.2.total_cmp(&a.2).then(b.1.cmp(&a.1)));
+        usage.by_source = by_source.into_iter().collect();
+        usage.by_source.sort_by(|a, b| b.1.cmp(&a.1));
+        Ok(usage)
+    })
+    .await
+}
+
 /// The host port published for the dashboard (9119 in the container).
 fn dashboard_port(ports: &str) -> Option<String> {
     ports.split(", ").find(|p| p.ends_with("->9119/tcp")).and_then(|p| {

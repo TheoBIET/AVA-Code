@@ -72,6 +72,17 @@ export type Service = {
 /** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
 export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
+export type HermesUsage = {
+  sessions: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cost: number;
+  days: [string, number][];
+  byModel: [string, number, number][];
+  bySource: [string, number][];
+};
+
 export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
 
 /** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
@@ -473,6 +484,8 @@ export type Backend = {
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
   hermesInstalls: () => Promise<HermesInstall[]>;
+  /** Hermes's own sessions and API spend, apart from the coding agents'. */
+  hermesUsage: (days: number) => Promise<HermesUsage>;
   pickVault: () => Promise<string | null>;
   /** Lays the vault and the project's folder out when missing, and lists its notes. */
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
@@ -591,6 +604,7 @@ const tauriBackend: Backend = {
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   hermesInstalls: () => invoke('hermes_installs'),
+  hermesUsage: (days) => invoke('hermes_usage', { days }),
   pickVault: () => invoke('pick_vault'),
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
