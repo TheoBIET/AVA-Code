@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.33 (2026-12-09)
+
+### New
+
+- Discord presence on par with vscord:
+  - The language's icon as the big image while editing or reading a file, AVA Code's logo small over it, and an
+    "Away" image when idle; a toggle swaps the two.
+  - Images and their texts per situation in settings.json (`discord.largeImage.editing`, `discord.smallImage.idle`…).
+  - Hidden for chosen files (`.env*`, `secrets/**`), git hosts and organizations, in Settings → Discord.
+  - New placeholders: `{total_lines}`, `{file_size}`, `{lang}`, `{language_icon}`.
+
 ## 0.3.0-exp.32 (2026-12-09)
 
 ### New
