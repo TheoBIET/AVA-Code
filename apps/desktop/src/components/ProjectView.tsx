@@ -345,34 +345,37 @@ export function ProjectView({
   return (
     <ActiveProject value={active}>
       <ProjectSettings value={project.settings ?? null}>
-        <TitleBarSlot>
-          <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
-          <div className="ml-auto flex items-center gap-0.5">
-            <IconButton label="Rename project" onClick={() => setEditing(true)}>
-              <Pencil className="size-4" />
-            </IconButton>
-            <IconButton label="Delete project" onClick={onDelete}>
-              <Trash2 className="size-4" />
-            </IconButton>
-            <span className="mx-1 h-4 w-px bg-border" />
-            <IconButton
-              label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
-              aria-pressed={rail}
-              className={rail ? 'text-foreground' : ''}
-              onClick={toggleRail}
-            >
-              {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
-            </IconButton>
-            <IconButton
-              label={explorer ? 'Hide files' : 'Show files'}
-              aria-pressed={explorer}
-              className={explorer ? 'text-foreground' : ''}
-              onClick={() => setExplorer(!explorer)}
-            >
-              {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
-            </IconButton>
-          </div>
-        </TitleBarSlot>
+        {/* Only the project on screen fills the title bar: the others stay mounted, hidden, for their terminals. */}
+        {active && (
+          <TitleBarSlot>
+            <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
+            <div className="ml-auto flex items-center gap-0.5">
+              <IconButton label="Rename project" onClick={() => setEditing(true)}>
+                <Pencil className="size-4" />
+              </IconButton>
+              <IconButton label="Delete project" onClick={onDelete}>
+                <Trash2 className="size-4" />
+              </IconButton>
+              <span className="mx-1 h-4 w-px bg-border" />
+              <IconButton
+                label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
+                aria-pressed={rail}
+                className={rail ? 'text-foreground' : ''}
+                onClick={toggleRail}
+              >
+                {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
+              </IconButton>
+              <IconButton
+                label={explorer ? 'Hide files' : 'Show files'}
+                aria-pressed={explorer}
+                className={explorer ? 'text-foreground' : ''}
+                onClick={() => setExplorer(!explorer)}
+              >
+                {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
+              </IconButton>
+            </div>
+          </TitleBarSlot>
+        )}
 
         <div className="flex min-h-0 flex-1">
           {rail && project.path && (
