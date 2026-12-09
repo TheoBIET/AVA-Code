@@ -2,9 +2,12 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect, useRef } from 'react';
+
+import { wikilinkAt } from '@/lib/vaultLinks';
 
 type Props = {
   /** Markdown. */
@@ -19,6 +22,8 @@ type Props = {
   submitOnEnter?: boolean;
   label: string;
   placeholder?: string;
+  /** Makes `[[wikilinks]]` clickable: called with the note they name. */
+  onWikilink?: (target: string) => void;
 };
 
 /**
@@ -33,12 +38,13 @@ export function MarkdownEditor({
   submitOnEnter = false,
   label,
   placeholder = '',
+  onWikilink,
 }: Props) {
   // The editor is created once; its callbacks read the latest props through this ref.
-  const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter });
+  const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter, onWikilink });
   useEffect(() => {
-    latest.current = { value, onSave, onChange, onSubmit, submitOnEnter };
-  }, [value, onSave, onChange, onSubmit, submitOnEnter]);
+    latest.current = { value, onSave, onChange, onSubmit, submitOnEnter, onWikilink };
+  }, [value, onSave, onChange, onSubmit, submitOnEnter, onWikilink]);
 
   const editor = useEditor({
     extensions: [
@@ -60,6 +66,33 @@ export function MarkdownEditor({
         if (!event.metaKey && !(latest.current.submitOnEnter && !event.shiftKey)) return false;
         latest.current.onSubmit();
         return true;
+      },
+      decorations: (state) => {
+        if (!latest.current.onWikilink) return null;
+        const marks: Decoration[] = [];
+        state.doc.descendants((node, pos) => {
+          if (!node.isText || node.marks.some((m) => m.type.name === 'code')) return;
+          for (const m of (node.text ?? '').matchAll(/\[\[[^\]\n]+\]\]/g)) {
+            marks.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'wikilink' }));
+          }
+        });
+        return DecorationSet.create(state.doc, marks);
+      },
+      handleDOMEvents: {
+        // A [[wikilink]] opens its note on a click; read from the DOM as ProseMirror's own click hook skips decorations.
+        click: (view, event) => {
+          const open = latest.current.onWikilink;
+          const target = event.target instanceof Element ? event.target.closest('.wikilink') : null;
+          if (!open || !target) return false;
+          const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          if (!at) return false;
+          const $pos = view.state.doc.resolve(at.pos);
+          const link = wikilinkAt($pos.parent.textContent, $pos.parentOffset);
+          if (!link) return false;
+          event.preventDefault();
+          open(link.target);
+          return true;
+        },
       },
       handleClick: (_view, _pos, event) => {
         const link = event.target instanceof Element ? event.target.closest('a') : null;
@@ -84,9 +117,15 @@ export function MarkdownEditor({
   return <EditorContent editor={editor} />;
 }
 
-/** An empty task item serialises as `- [ ]`, which reads back as a bullet holding the text "[ ]": drop it. */
+/**
+ * The editor's Markdown as it should be stored. An empty task item serialises as `- [ ]`, which reads back as a bullet
+ * holding the text "[ ]": dropped. A `[[wikilink]]` is written with its brackets escaped, which Obsidian does not read
+ * as a link: unescaped.
+ */
 function withoutEmptyTasks(markdown: string): string {
-  return markdown.replace(/^[ \t]*[-*] \[[ xX]\][ \t]*$\n?/gm, '');
+  return markdown
+    .replace(/^[ \t]*[-*] \[[ xX]\][ \t]*$\n?/gm, '')
+    .replace(/\\\[\\\[([^\n\]]*?)\\\]\\\]/g, (_all, inner: string) => `[[${inner.replace(/\\([_*])/g, '$1')}]]`);
 }
 
 /**

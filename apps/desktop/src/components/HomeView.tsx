@@ -37,6 +37,8 @@ import { VaultView } from './VaultView';
  * then the agents working right now and where, the tasks in progress, then the projects themselves.
  */
 type HomeProps = {
+  /** The project open before the home: its notes come first in the memory. */
+  currentProject?: string;
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
   onOpen: (projectId: string, tab: ProjectTab) => void;
@@ -82,7 +84,7 @@ export function HomeView(props: HomeProps) {
       {tab === 'dashboard' && <HermesDashboard />}
       {tab === 'automations' && <HermesAutomations />}
       {tab === 'logs' && <HermesLogs />}
-      {tab === 'memory' && <VaultView />}
+      {tab === 'memory' && <VaultView project={props.currentProject} />}
       {tab === 'configuration' && <HermesConfiguration />}
     </>
   );

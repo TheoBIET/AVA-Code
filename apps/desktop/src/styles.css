@@ -127,6 +127,16 @@ textarea {
       text-decoration: underline;
       text-underline-offset: 2px;
     }
+    /* A [[wikilink]] to a note of the vault: clickable, unlike the plain text around it. */
+    & .wikilink {
+      color: var(--color-accent);
+      cursor: pointer;
+      border-radius: 2px;
+
+      &:hover {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      }
+    }
     & code {
       font-family: var(--font-mono);
       font-size: 0.85em;

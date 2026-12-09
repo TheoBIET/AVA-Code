@@ -306,6 +306,7 @@ export function App() {
           {!profile && (home || !selected) && projects && (
             <HomeView
               projects={projects}
+              currentProject={selected?.name}
               loadingIcons={actions.loadingIcons}
               onOpen={openProject}
               onCreate={() => setCreating(true)}

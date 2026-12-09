@@ -1,11 +1,12 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, Cloud, CloudUpload, ExternalLink, FileText, FolderOpen, RefreshCw } from 'lucide-react';
+import { Brain, Cloud, CloudUpload, ExternalLink, FolderOpen, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
 
 import { MarkdownEditor } from './MarkdownEditor';
+import { NoteTree } from './NoteTree';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button } from './ui';
 
@@ -24,6 +25,7 @@ export function MemoryView({ project }: { project: Project }) {
   const [memory, setMemory] = useState<ProjectMemory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
+  const [filter, setFilter] = useState('');
 
   const load = useCallback(() => {
     if (!vault) return;
@@ -101,24 +103,30 @@ export function MemoryView({ project }: { project: Project }) {
           )}
         </div>
         {!memory && !error && <SkeletonList dense rows={4} label="Reading the vault" />}
-        <ul className="stagger min-h-0 flex-1 overflow-y-auto pb-2">
-          {memory?.notes.map((note) => (
-            <li key={note.path}>
-              <button
-                type="button"
-                aria-current={open?.path === note.path}
-                onClick={() => show(note.path)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] hover:bg-hover/70 aria-[current=true]:bg-hover"
-              >
-                <FileText className="size-3.5 shrink-0 text-faint" />
-                <span className="min-w-0 flex-1 truncate">{note.title}</span>
-                {note.path.includes('/') && (
-                  <span className="shrink-0 text-xs text-faint">{note.path.split('/')[0]}</span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <label className="mx-3 mb-1 flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted focus-within:border-accent">
+          <Search className="size-3.5 shrink-0" />
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter notes"
+            aria-label="Filter notes"
+            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-faint"
+          />
+        </label>
+        <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Project notes">
+          {memory && (
+            <NoteTree
+              key={project.id}
+              notes={memory.notes}
+              selected={open?.path ?? null}
+              onSelect={show}
+              expandAll
+              filter={filter}
+              storageKey={`ava.memory.open.${project.id}`}
+              label="Project notes"
+            />
+          )}
+        </nav>
         <VaultSyncBar vault={vault} />
         <button
           type="button"
