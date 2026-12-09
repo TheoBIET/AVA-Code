@@ -25,6 +25,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { AGENT_NAMES, type KeepAwakeStatus, type Project, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue } from '@/lib/appearance';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
+import { SOUND_KEY } from '@/lib/sessionActivity';
 import {
   AGENT_KEY,
   CLAUDE_MODES,
@@ -327,6 +328,7 @@ function SessionAgentSettings() {
   const agent = sessionAgent(useSettingValue(AGENT_KEY));
   const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
   const codex = useSettingValue(CODEX_APPROVAL_KEY);
+  const sound = useSettingValue(SOUND_KEY) !== false;
   const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
   return (
     <>
@@ -335,6 +337,20 @@ function SessionAgentSettings() {
         detail="The agent that opens when you arrive on a session, in its folder, with the account it launches with."
       >
         <Choices label="Session agent" value={agent} options={SESSION_AGENTS} onChange={(v) => set(AGENT_KEY, v)} />
+      </Group>
+      <Group title="Notifications">
+        <div className="rounded-lg border border-border px-4">
+          <Row
+            label="Sound when a session has news"
+            detail="A soft chime when an agent you are not looking at finishes its work; its session shows a dot either way."
+          >
+            <Toggle
+              label="Sound when a session has news"
+              on={sound}
+              onChange={(on) => set(SOUND_KEY, on ? null : false)}
+            />
+          </Row>
+        </div>
       </Group>
       {agent === 'claude' && (
         <Group title="Claude Code permissions" detail="What Claude Code may do in a session without asking.">

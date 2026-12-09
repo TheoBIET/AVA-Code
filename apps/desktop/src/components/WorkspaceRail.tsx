@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { type Project, type ProjectSessions, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { reportActivity } from '@/lib/presence';
+import { useSessionStates } from '@/lib/sessionActivity';
 
 import { ProviderIcon } from './ProviderIcon';
 import { IconButton } from './ui';
@@ -12,13 +13,31 @@ import { IconButton } from './ui';
  * The project's worktrees on the left, as Orca lists its workspaces: the project's folder, then each session. The one
  * chosen is where the explorer, the Code tab, search, problems and new terminals work.
  */
+type Status = 'working' | 'waiting' | 'news' | 'stopped';
+
+const STATUS_LABELS: Record<Status, string> = {
+  working: 'The agent is working',
+  waiting: 'The agent waits for you',
+  news: 'Something new from the agent',
+  stopped: 'No agent running',
+};
+
+const STATUS_DOTS: Record<Exclude<Status, 'stopped'>, string> = {
+  working: 'animate-pulse bg-success',
+  waiting: 'bg-success/60',
+  news: 'bg-accent',
+};
+
 export function WorkspaceRail({
   project,
   onChoose,
   onNewSession,
   onImport,
+  agents = new Set(),
 }: {
   project: Project;
+  /** The folders an agent's terminal is open in. */
+  agents?: ReadonlySet<string>;
   onChoose: (path: string | null) => void;
   onNewSession: () => void;
   /** Shows the worktrees made outside AVA, to bring them in. */
@@ -47,6 +66,13 @@ export function WorkspaceRail({
   }, [load]);
 
   const current = project.workspace;
+  const states = useSessionStates();
+  const status = (path: string | null): Status => {
+    if (!path || !agents.has(path)) return 'stopped';
+    const state = states.get(path);
+    if (state?.working) return 'working';
+    return state?.news ? 'news' : 'waiting';
+  };
   // Discord's presence: the branch worked on.
   useEffect(() => {
     if (!data) return;
@@ -78,6 +104,7 @@ export function WorkspaceRail({
           name={project.path?.split('/').pop() ?? project.name}
           branch={data?.branch ?? null}
           detail="Project folder"
+          status={status(project.path)}
         />
         {sessions.map((session) => (
           <Item
@@ -93,6 +120,7 @@ export function WorkspaceRail({
             }
             name={session.name}
             branch={session.branch}
+            status={status(session.path)}
             changes={session.changes}
             ahead={session.ahead}
             behind={session.behind}
@@ -138,7 +166,9 @@ function Item({
   changes = 0,
   ahead = 0,
   behind = 0,
+  status = 'stopped',
 }: {
+  status?: Status;
   selected: boolean;
   onSelect: () => void;
   icon: React.ReactNode;
@@ -159,7 +189,16 @@ function Item({
         selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
-      <span className="mt-0.5 shrink-0">{icon}</span>
+      <span className="relative mt-0.5 shrink-0">
+        {icon}
+        {status !== 'stopped' && (
+          <span
+            title={STATUS_LABELS[status]}
+            aria-label={STATUS_LABELS[status]}
+            className={`absolute -right-1 -bottom-1 size-2 rounded-full ring-2 ring-window ${STATUS_DOTS[status]}`}
+          />
+        )}
+      </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[13px] font-medium">{name}</span>
         <span className="flex items-center gap-1.5 text-[11px] text-faint tabular-nums">

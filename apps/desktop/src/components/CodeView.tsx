@@ -363,6 +363,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 command={tab.command ?? null}
                 dir={tab.dir ?? null}
                 agent={tab.agent ?? null}
+                workspace={tab.workspace ?? project.path ?? null}
                 visible={visible && tab.path === active}
                 onTitle={(title) => editor.describe(tab.path, { title })}
               />

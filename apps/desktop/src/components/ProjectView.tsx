@@ -33,6 +33,7 @@ import {
   resumePrompt,
   takeQueued,
 } from '@/lib/resume';
+import { setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
@@ -120,7 +121,12 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     });
   }, [tab, project.workspace]);
   async function chooseWorkspace(path: string | null) {
-    if (path === project.workspace) return;
+    // Choosing where one already is brings its agent back, as on main (the project's folder) as in a session.
+    if (path === project.workspace) {
+      const here = path ?? project.path;
+      if (here) startAgent(here);
+      return;
+    }
     const unsaved = editorState.tabs.filter((t) => dirty(editorState.buffers.get(t.path)));
     if (unsaved.length > 0) {
       const ok = await confirm({
@@ -132,8 +138,14 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       if (!ok) return;
     }
     await actions.setWorkspace(project.id, path);
-    if (path) startAgent(path);
+    // The project's folder has its agent too: the default session, on main, as in Orca.
+    const here = path ?? project.path;
+    if (here) startAgent(here);
   }
+
+  // The chime for sessions with news (settings: sessions.sound).
+  const sound = useSettingValue(SOUND_KEY) !== false;
+  useEffect(() => setSound(sound), [sound]);
 
   // Time spent on the project, while it is on screen.
   useTimeTracking(project.id, true);
@@ -321,6 +333,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       <div className="flex min-h-0 flex-1">
         {rail && project.path && (
           <WorkspaceRail
+            agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
             project={project}
             onChoose={(path) => void chooseWorkspace(path)}
             onNewSession={() => onTab('sessions')}

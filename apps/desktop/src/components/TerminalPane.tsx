@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
 import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
+import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
 function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -52,6 +53,7 @@ export function TerminalPane({
   command,
   agent,
   dir,
+  workspace,
   visible,
   onTitle,
 }: {
@@ -59,6 +61,8 @@ export function TerminalPane({
   command: string[] | null;
   agent: string | null;
   dir: string | null;
+  /** The folder the agent works in: its activity shows on the session. */
+  workspace?: string | null;
   visible: boolean;
   onTitle: (title: string) => void;
 }) {
@@ -73,6 +77,11 @@ export function TerminalPane({
   shiftEnterRef.current = shiftEnter;
   const titleRef = useRef(onTitle);
   titleRef.current = onTitle;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  useEffect(() => {
+    if (visible && workspace) seen(workspace);
+  }, [visible, workspace]);
 
   useEffect(() => {
     const root = host.current;
@@ -113,13 +122,17 @@ export function TerminalPane({
     const run = { closed: false };
     const exits = onTerminalExit((ended, code) => {
       if (ended !== id.current) return;
+      if (agent && workspace) agentEnded(workspace);
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
     });
     if (!native) {
       terminal.write('Terminals open in the AVA Code app, not in a browser.\r\n');
     } else {
-      terminalOpen(projectId, command, agent, dir, terminal.cols, terminal.rows, (bytes) => terminal.write(bytes)).then(
+      terminalOpen(projectId, command, agent, dir, terminal.cols, terminal.rows, (bytes) => {
+        terminal.write(bytes);
+        if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+      }).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
           else id.current = opened;
