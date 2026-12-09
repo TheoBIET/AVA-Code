@@ -56,10 +56,10 @@ import { serveFile } from '@/lib/native';
 import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { CommitBox } from './CommitBox';
 import { DockerPanel } from './DockerPanel';
 import { type MenuItem, useOverlay } from './Overlay';
 import { SearchPanel } from './SearchPanel';
+import { SourceControl } from './SourceControl';
 import { Tabs } from './Tabs';
 import { Button, IconButton } from './ui';
 
@@ -102,6 +102,7 @@ export function FileExplorer({
   onTerminal,
   onBrowser,
   onDocker,
+  onOpenChanges,
 }: {
   project: Project;
   actions: ProjectActions;
@@ -112,6 +113,8 @@ export function FileExplorer({
   onBrowser: (url: string, title?: string) => void;
   /** Opens the project's Docker dashboard in an editor tab. */
   onDocker: () => void;
+  /** A file's git changes in a diff tab: the staged ones, or the others. */
+  onOpenChanges: (path: string, staged: boolean) => void;
 }) {
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => stored(`ava.explorer.open.${project.id}`));
@@ -563,14 +566,13 @@ export function FileExplorer({
 
       {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}
 
-      {view === 'changes' && root && status && Object.keys(status.files).length > 0 && (
-        <CommitBox projectId={project.id} onCommitted={refresh} />
-      )}
       {view === 'changes' && root && (
-        <Changes
-          status={status}
-          editor={editor}
-          onOpen={(path) => onOpenFile(path, { pin: true })}
+        <SourceControl
+          project={project}
+          refreshKey={status}
+          onChanged={refresh}
+          onOpenChanges={onOpenChanges}
+          onOpenFile={(path) => onOpenFile(path, { pin: true })}
           onMenu={(event, path) => menu(event, { name: baseName(path), path, dir: false, symlink: false })}
         />
       )}
@@ -704,71 +706,6 @@ export function FileExplorer({
         </div>
       )}
     </aside>
-  );
-}
-
-const LABELS: Record<string, string> = {
-  M: 'Modified',
-  A: 'Added',
-  U: 'Untracked',
-  R: 'Renamed',
-  D: 'Deleted',
-  C: 'Conflict',
-};
-
-/** What changed in the working tree, as Orca's source control lists it: conflicts first, then by path. */
-function Changes({
-  status,
-  editor,
-  onOpen,
-  onMenu,
-}: {
-  status: GitStatus | null;
-  editor: string | null;
-  onOpen: (path: string) => void;
-  onMenu: (event: ReactMouseEvent, path: string) => void;
-}) {
-  if (!status) {
-    return <p className="px-3 py-2 text-xs text-muted">This folder is not a git repository.</p>;
-  }
-  const files = Object.entries(status.files).sort(
-    ([a, x], [b, y]) => PRIORITY.indexOf(x) - PRIORITY.indexOf(y) || a.localeCompare(b),
-  );
-  if (files.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-        <GitCompareArrows className="size-5 text-faint" />
-        <p className="text-xs text-muted">No changes: the working tree matches the last commit.</p>
-      </div>
-    );
-  }
-  return (
-    <ul aria-label="Changes" className="min-h-0 flex-1 overflow-auto pb-2">
-      {files.map(([path, letter]) => {
-        const name = baseName(path.replace(/\/$/, ''));
-        const dir = path.slice(0, path.length - name.length).replace(/\/$/, '');
-        const tone = TONES[letter]?.tone ?? '';
-        return (
-          <li key={path}>
-            <button
-              type="button"
-              title={`${path} · ${LABELS[letter] ?? letter}${letter !== 'D' && editor ? ` · open in ${editor}` : ''}`}
-              disabled={letter === 'D'}
-              onClick={() => onOpen(path)}
-              onContextMenu={(e) => onMenu(e, path)}
-              className="flex h-7 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-[13px] hover:bg-hover/70 disabled:opacity-70"
-            >
-              <EntryIcon entry={{ name, path, dir: false, symlink: false }} open={false} loading={false} />
-              <span className={`shrink-0 truncate ${tone} ${letter === 'D' ? 'line-through' : ''}`}>{name}</span>
-              <span className="min-w-0 flex-1 truncate text-xs text-faint">{dir}</span>
-              <span className={`shrink-0 text-[10px] font-semibold ${tone}`} aria-label={LABELS[letter]}>
-                {letter}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 

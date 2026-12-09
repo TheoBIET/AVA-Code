@@ -30,6 +30,7 @@ import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/a
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
+import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile } from '@/lib/native';
@@ -170,11 +171,15 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   async function close(path: string, at?: number) {
     // Closing a diff rejects it: Claude Code stops waiting.
     if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
-    // A file another group still shows loses nothing.
-    const elsewhere = editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path));
-    if (!elsewhere && dirty(buffers.get(path))) {
+    // A working tree diff edits its file: the same question as closing the file.
+    const file = path.startsWith('changes:') ? path.slice(8) : path;
+    // A file another group, or another tab, still shows loses nothing.
+    const elsewhere =
+      editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path)) ||
+      (file !== path && tabs.some((t) => t.path === file));
+    if (!elsewhere && dirty(buffers.get(file))) {
       const choice = await choose({
-        title: `Save the changes to ${baseName(path)}?`,
+        title: `Save the changes to ${baseName(file)}?`,
         body: 'Your changes will be lost if you don’t save them.',
         choices: [
           { id: 'discard', label: 'Don’t save' },
@@ -182,8 +187,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         ],
       });
       if (choice === null) return;
-      if (choice === 'save' && !(await editor.save(path))) return;
-      if (choice === 'discard') editor.discard(path);
+      if (choice === 'save' && !(await editor.save(file))) return;
+      if (choice === 'discard') editor.discard(file);
     }
     editor.close(path, at);
   }
@@ -219,6 +224,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
+      if (id === 'save' && active?.startsWith('changes:')) void saveAndReload(active.slice(8));
       if (id === 'closeEditor' && active) void close(active);
       if (id === 'nextEditor') editor.cycle(1);
       if (id === 'previousEditor') editor.cycle(-1);
@@ -578,6 +584,16 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                   canOpen={project.path !== null}
                   onTerminal={() => editor.openTerminal()}
                   onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
+                />
+              )}
+              {shown?.kind === 'changes' && (
+                <ChangesBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  text={shown.staged ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
                 />
               )}
               {shown?.kind === 'diff' && (
@@ -1216,6 +1232,7 @@ function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
+  if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -1339,6 +1356,89 @@ function DiffBody({
             original={original}
             reveal={null}
             onChange={setText}
+            onCursor={() => {}}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * A file's git changes, as VS Code's diff: the staged text against HEAD (read only), or the working tree against the
+ * index, edited in place (the file's own buffer, ⌘S saves it) with a button on each change to revert it.
+ */
+function ChangesBody({
+  projectId,
+  tab,
+  text,
+  onEdit,
+  onOpenFile,
+}: {
+  projectId: string;
+  tab: EditorTab;
+  /** The working tree's text (the file's buffer); null for staged changes or while it loads. */
+  text: string | null;
+  onEdit: (text: string) => void;
+  onOpenFile: () => void;
+}) {
+  const file = tab.file ?? '';
+  const staged = Boolean(tab.staged);
+  const [sides, setSides] = useState<{ original: string; staged: string | null; read: number } | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let live = true;
+    // HEAD against the index for staged changes; the index against the working tree otherwise.
+    void Promise.all([api.scmShow(projectId, file, !staged), staged ? api.scmShow(projectId, file, true) : null]).then(
+      ([original, index]) => {
+        if (!live) return;
+        setSides((s) =>
+          s?.original === original && s.staged === index ? s : { original, staged: index, read: Date.now() },
+        );
+      },
+      () => live && setSides({ original: '', staged: staged ? '' : null, read: Date.now() }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, file, staged, version]);
+  // Staging or a commit elsewhere moves the index: read it again.
+  useEffect(() => watchFolder(projectId, (change) => change.git && setVersion((v) => v + 1)), [projectId]);
+  useEffect(() => {
+    const onFocus = () => setVersion((v) => v + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+  const modified = staged ? (sides?.staged ?? null) : text;
+  return (
+    <>
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
+        <GitCompare className="size-4 shrink-0 text-muted" />
+        <span className="min-w-0 truncate">
+          <span className="font-medium">{file}</span>
+          <span className="text-muted">
+            {staged ? ' · staged changes, against HEAD' : ' · changes, against what is staged'}
+          </span>
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Button variant="ghost" onClick={onOpenFile}>
+            Open the file
+          </Button>
+        </div>
+      </div>
+      {sides === null || modified === null ? (
+        <SkeletonCode label={`Opening the changes to ${baseName(file)}`} />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <CodeEditor
+            key={sides.read}
+            path={file}
+            text={modified}
+            original={sides.original}
+            readOnly={staged}
+            controls={staged ? 'none' : 'revert'}
+            reveal={null}
+            onChange={staged ? () => {} : onEdit}
             onCursor={() => {}}
           />
         </div>

@@ -187,11 +187,14 @@ export function CodeEditor({
   onSelect,
   complete,
   original,
+  controls = 'review',
 }: {
   path: string;
   text: string;
   /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
   original?: string;
+  /** The buttons on each change of a diff: accept or reject (a proposal), revert only (git), or none. */
+  controls?: 'review' | 'revert' | 'none';
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -254,7 +257,14 @@ export function CodeEditor({
         language.current.of([]),
         ...(original === undefined
           ? []
-          : [unifiedMergeView({ original, mergeControls: true, gutter: true, highlightChanges: true })]),
+          : [
+              unifiedMergeView({
+                original,
+                mergeControls: { review: true, revert: revertControl, none: false }[controls],
+                gutter: true,
+                highlightChanges: true,
+              }),
+            ]),
         chrome,
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {
@@ -339,6 +349,20 @@ export function CodeEditor({
   }, [reveal]);
 
   return <div ref={host} className="min-h-0 flex-1 overflow-hidden" />;
+}
+
+/** A git diff's button on a change: Revert puts the staged text back; there is nothing to accept. */
+function revertControl(type: 'accept' | 'reject', action: (e: MouseEvent) => void): HTMLElement {
+  const button = document.createElement('button');
+  if (type === 'accept') {
+    button.hidden = true;
+    return button;
+  }
+  button.name = 'reject';
+  button.textContent = 'Revert';
+  button.title = 'Revert this change';
+  button.onmousedown = action;
+  return button;
 }
 
 /** CodeMirror's keys, less the ones AVA uses: ⇧⌘\ splits the editor down (CodeMirror's is "go to the bracket"). */

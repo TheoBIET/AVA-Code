@@ -28,6 +28,7 @@ import {
   type SettingsFile,
   type Task,
   type RailEntry,
+  type Scm,
 } from './api';
 
 const hour = 3_600_000;
@@ -373,6 +374,22 @@ const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 let boardAccess: BoardAccess = { links: [], outside: true };
 let hermesBoards = false;
+
+const sampleScm: Scm = {
+  branch: 'feat/checkout-v2',
+  upstream: 'origin/feat/checkout-v2',
+  ahead: 1,
+  behind: 2,
+  hasCommits: true,
+  staged: [{ path: 'packages/ui/src/button.tsx', letter: 'A', from: null }],
+  changes: [
+    { path: 'apps/web/src/checkout.tsx', letter: 'M', from: null },
+    { path: 'apps/web/src/pay.ts', letter: 'M', from: null },
+    { path: 'docs/old.md', letter: 'D', from: null },
+    { path: 'notes.md', letter: 'U', from: null },
+  ],
+  conflicts: [],
+};
 
 export const browserBackend: Backend = {
   listProjects: async () => structuredClone(projects),
@@ -789,9 +806,53 @@ export const browserBackend: Backend = {
     }
   },
   sttTranscribe: async () => 'Sample dictated text.',
-  commitChanges: async () => {
+  scmStatus: async () => {
     await delay();
+    return structuredClone(sampleScm);
+  },
+  scmStage: async (_projectId, paths) => {
+    const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
+    sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+    for (const change of moved) {
+      sampleScm.staged = sampleScm.staged.filter((c) => c.path !== change.path);
+      sampleScm.staged.push({ ...change, letter: change.letter === 'U' ? 'A' : change.letter });
+    }
+  },
+  scmUnstage: async (_projectId, paths) => {
+    const moved = sampleScm.staged.filter((c) => paths.includes(c.path));
+    sampleScm.staged = sampleScm.staged.filter((c) => !paths.includes(c.path));
+    for (const change of moved) {
+      if (sampleScm.changes.some((c) => c.path === change.path)) continue;
+      sampleScm.changes.push({ ...change, letter: change.letter === 'A' ? 'U' : change.letter });
+    }
+  },
+  scmDiscard: async (_projectId, paths) => {
+    sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+  },
+  scmShow: async (_projectId, path) => {
+    await delay();
+    return path.endsWith('.md') ? '# Notes\n\nFirst line.\n' : 'export const total = 1;\n';
+  },
+  scmCommit: async (_projectId, _message, _amend, all) => {
+    await delay();
+    if (all) sampleScm.changes = [];
+    sampleScm.staged = [];
+    sampleScm.ahead += 1;
     return 'a1b2c3d';
+  },
+  scmSync: async (_projectId, action) => {
+    await delay();
+    if (action !== 'fetch') sampleScm.ahead = 0;
+    if (action === 'pull' || action === 'sync') sampleScm.behind = 0;
+  },
+  scmBranches: async () => [
+    { name: 'feat/checkout-v2', current: true, remote: false },
+    { name: 'main', current: false, remote: false },
+    { name: 'origin/main', current: false, remote: true },
+    { name: 'origin/fix/tax', current: false, remote: true },
+  ],
+  scmCheckout: async (_projectId, name) => {
+    sampleScm.branch = name.replace(/^origin\//, '');
   },
   gitStatus: async () => ({
     branch: 'feat/checkout-v2',

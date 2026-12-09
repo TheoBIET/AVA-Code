@@ -98,6 +98,21 @@ export type HermesUsage = {
 };
 
 /** The vault as a git repository, synced with GitHub. */
+/** A changed file in source control: `M`odified, `A`dded, `D`eleted, `R`enamed (from `from`), `U`ntracked, `C`onflict. */
+export type ScmChange = { path: string; letter: string; from: string | null };
+export type Scm = {
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  hasCommits: boolean;
+  staged: ScmChange[];
+  changes: ScmChange[];
+  conflicts: ScmChange[];
+};
+export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
+export type ScmBranch = { name: string; current: boolean; remote: boolean };
+
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
 
 export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
@@ -726,7 +741,6 @@ export type Backend = {
     skill: string,
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
-  commitChanges: (projectId: string, message: string) => Promise<string>;
   /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
   trackTime: (projectId: string, day: string, seconds: number) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
@@ -825,6 +839,19 @@ export type Backend = {
   readImage: (projectId: string, path: string) => Promise<string>;
   /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
   formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
+  /** Source control: staged, unstaged and conflicted changes, the branch and its upstream; null outside a repository. */
+  scmStatus: (projectId: string) => Promise<Scm | null>;
+  scmStage: (projectId: string, paths: string[]) => Promise<void>;
+  scmUnstage: (projectId: string, paths: string[]) => Promise<void>;
+  /** Unstaged changes thrown away: tracked files back to their staged text, new ones to the Trash. */
+  scmDiscard: (projectId: string, paths: string[]) => Promise<void>;
+  /** A file's text in the index (`index`), else at HEAD; empty when it is not there. */
+  scmShow: (projectId: string, path: string, index: boolean) => Promise<string>;
+  /** Commits what is staged (`all`: everything); `amend` rewrites the last commit. The new short hash. */
+  scmCommit: (projectId: string, message: string, amend: boolean, all: boolean) => Promise<string>;
+  scmSync: (projectId: string, action: ScmAction) => Promise<void>;
+  scmBranches: (projectId: string) => Promise<ScmBranch[]>;
+  scmCheckout: (projectId: string, name: string, create: boolean) => Promise<void>;
   /** Saves with the file's own encoding and line endings, or the ones given. */
   writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
@@ -928,7 +955,6 @@ const tauriBackend: Backend = {
   commitSkill: (source) => invoke('commit_skill', { source }),
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
-  commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
@@ -992,6 +1018,15 @@ const tauriBackend: Backend = {
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
+  scmStatus: (projectId) => invoke('scm_status', { projectId }),
+  scmStage: (projectId, paths) => invoke('scm_stage', { projectId, paths }),
+  scmUnstage: (projectId, paths) => invoke('scm_unstage', { projectId, paths }),
+  scmDiscard: (projectId, paths) => invoke('scm_discard', { projectId, paths }),
+  scmShow: (projectId, path, index) => invoke('scm_show', { projectId, path, index }),
+  scmCommit: (projectId, message, amend, all) => invoke('scm_commit', { projectId, message, amend, all }),
+  scmSync: (projectId, action) => invoke('scm_sync', { projectId, action }),
+  scmBranches: (projectId) => invoke('scm_branches', { projectId }),
+  scmCheckout: (projectId, name, create) => invoke('scm_checkout', { projectId, name, create }),
   writeFile: (projectId, path, text, encoding, eol) =>
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),

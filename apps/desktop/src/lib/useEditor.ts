@@ -10,7 +10,7 @@ import { api, type Encoding, type Eol, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff';
+  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff' | 'changes';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -28,6 +28,8 @@ export type EditorTab = {
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
+  /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
+  staged?: boolean;
 };
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
@@ -35,7 +37,12 @@ export const isFilePath = (path: string) =>
   !path.startsWith('terminal:') &&
   !path.startsWith('browser-') &&
   !path.startsWith('docker:') &&
-  !path.startsWith('diff:');
+  !path.startsWith('diff:') &&
+  !path.startsWith('changes:') &&
+  !path.startsWith('staged:');
+
+/** The file a working tree diff edits: its text is that file's buffer. */
+const editsFile = (tab: EditorTab) => (tab.kind === 'changes' && !tab.staged ? (tab.file ?? null) : null);
 
 export type Buffer = {
   /** What the editor holds. */
@@ -147,7 +154,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
 
   // A tab no group shows any more: its text goes.
   useEffect(() => {
-    const open = new Set(tabs.map((t) => t.path));
+    const open = new Set(tabs.flatMap((t) => [t.path, editsFile(t) ?? []].flat()));
     const gone = [...loaded.current].filter((p) => !open.has(p));
     if (gone.length === 0) return;
     for (const path of gone) loaded.current.delete(path);
@@ -209,7 +216,10 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
 
   // The tabs remembered from last time.
   useEffect(() => {
-    for (const tab of tabs) if (isFile(tab) && !loaded.current.has(tab.path)) void read(tab.path);
+    for (const tab of tabs) {
+      const path = isFile(tab) ? tab.path : editsFile(tab);
+      if (path && !loaded.current.has(path)) void read(path);
+    }
   }, [tabs, read]);
 
   useEffect(() => {
@@ -302,6 +312,26 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     },
     [add],
   );
+
+  /** A file's git changes, staged or not, in a tab of the focused group; shown again if already open. */
+  const openChanges = useCallback((file: string, staged: boolean) => {
+    const path = `${staged ? 'staged' : 'changes'}:${file}`;
+    const name = file.slice(file.lastIndexOf('/') + 1);
+    const title = `${name} (${staged ? 'staged' : 'changes'})`;
+    setLayout((l) => {
+      const at = l.groups.findIndex((g) => g.paths.includes(path));
+      const g = l.groups[at];
+      if (g) return { ...l, focus: at, groups: replace(l.groups, at, { ...g, active: path }) };
+      const focused = l.groups[l.focus];
+      if (!focused) return l;
+      const tab: EditorTab = { path, preview: false, kind: 'changes', title, file, staged };
+      return {
+        ...l,
+        tabs: [...l.tabs.filter((t) => t.path !== path), tab],
+        groups: replace(l.groups, l.focus, { ...focused, paths: [...focused.paths, path], active: path }),
+      };
+    });
+  }, []);
 
   /** Changes Claude Code proposes to a file, in a tab of the focused group (the same tab name replaces it). */
   const openDiff = useCallback((tab: string, file: string, proposed: string) => {
@@ -602,6 +632,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openBrowser,
     openDocker,
     openDiff,
+    openChanges,
     describe,
     pin,
     close,

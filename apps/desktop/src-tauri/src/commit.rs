@@ -185,41 +185,6 @@ fn clean(text: &str) -> String {
     lines.join("\n").trim().trim_matches('`').trim().to_owned()
 }
 
-/// Commits the staged changes, or every change when none is staged. Returns the new commit's short hash.
-#[tauri::command]
-pub async fn commit_changes(store: State<'_, Store>, project_id: String, message: String) -> Result<String> {
-    let dir = crate::files::root(&store, &project_id)?;
-    if message.trim().is_empty() {
-        return Err("The commit needs a message.".into());
-    }
-    crate::github::blocking(move || {
-        if git(&dir, &["diff", "--staged", "--quiet"]).is_ok() {
-            git(&dir, &["add", "-A"])?;
-        }
-        let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
-        let mut child = Command::new(program)
-            .arg("-C")
-            .arg(&dir)
-            .args(["commit", "-F", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("git did not run: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(message.trim().as_bytes()).map_err(|e| e.to_string())?;
-        }
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
-            let out = String::from_utf8_lossy(&output.stdout);
-            return Err(if err.trim().is_empty() { out } else { err }.trim().to_owned());
-        }
-        Ok(git(&dir, &["rev-parse", "--short", "HEAD"])?.trim().to_owned())
-    })
-    .await
-}
-
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
     let output = Command::new(program)

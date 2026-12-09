@@ -31,6 +31,7 @@ mod quota;
 mod rail;
 mod repo;
 mod repo_overview;
+mod scm;
 mod sessions;
 mod skills;
 mod status;
@@ -278,7 +279,6 @@ pub fn run() {
             discord::discord_presence,
             commit::commit_skill,
             commit::generate_commit_message,
-            commit::commit_changes,
             inline_edit::inline_edit,
             ide::ide_selection,
             board::board_mcp_url,
@@ -345,6 +345,15 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             format::format_file,
+            scm::scm_status,
+            scm::scm_stage,
+            scm::scm_unstage,
+            scm::scm_discard,
+            scm::scm_show,
+            scm::scm_commit,
+            scm::scm_sync,
+            scm::scm_branches,
+            scm::scm_checkout,
             quit_app,
             profile::github_profile,
             website::link_icon,

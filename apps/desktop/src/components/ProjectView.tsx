@@ -612,6 +612,10 @@ export function ProjectView({
                 editorState.openDocker();
                 onTab('code');
               }}
+              onOpenChanges={(path, staged) => {
+                editorState.openChanges(path, staged);
+                onTab('code');
+              }}
             />
           )}
         </div>

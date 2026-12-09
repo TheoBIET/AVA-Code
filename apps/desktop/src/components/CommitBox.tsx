@@ -1,4 +1,4 @@
-import { GitCommitHorizontal, Sparkles } from 'lucide-react';
+import { ChevronDown, GitCommitHorizontal, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 
 import { api, errorMessage } from '@/lib/api';
@@ -15,14 +15,32 @@ import {
 } from '@/lib/gitmoji';
 
 import { MarkdownEditor, plainText } from './MarkdownEditor';
+import { useOverlay } from './Overlay';
 
 const text = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value : fallback);
 
 /**
  * Above the Changes list: the commit's message, a gitmoji to start it, a message written by the agent from the diff
- * and the commit skill (Settings → Commits), and the commit, of the staged changes or of all of them.
+ * and the commit skill (Settings → Commits), and the commit of the staged changes: with none staged, it asks before
+ * taking all of them. Its menu amends the last commit, or pushes right after.
  */
-export function CommitBox({ projectId, onCommitted }: { projectId: string; onCommitted: () => void }) {
+export function CommitBox({
+  projectId,
+  staged,
+  changes,
+  canAmend,
+  onCommitted,
+}: {
+  projectId: string;
+  /** How many files are staged, and how many changed but not staged. */
+  staged: number;
+  changes: number;
+  /** There is a last commit to amend. */
+  canAmend: boolean;
+  /** `push`: the commit should go to the upstream now. */
+  onCommitted: (push: boolean) => void;
+}) {
+  const { openMenu, choose } = useOverlay();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState<'generate' | 'commit' | null>(null);
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
@@ -44,14 +62,27 @@ export function CommitBox({ projectId, onCommitted }: { projectId: string; onCom
     setBusy(null);
   }
 
-  async function commit() {
+  const commitLabel = staged === 0 ? 'Commit all' : 'Commit';
+
+  async function commit(how: { amend?: boolean; push?: boolean } = {}) {
+    let all = false;
+    if (staged === 0 && !how.amend) {
+      if (changes === 0) return;
+      const choice = await choose({
+        title: 'Nothing is staged',
+        body: `Stage all ${changes} changes and commit them?`,
+        choices: [{ id: 'all', label: 'Stage all and commit' }],
+      });
+      if (choice !== 'all') return;
+      all = true;
+    }
     setBusy('commit');
     setNote(null);
     try {
-      const hash = await api.commitChanges(projectId, plainText(message));
+      const hash = await api.scmCommit(projectId, plainText(message), how.amend ?? false, all);
       setMessage('');
-      setNote({ error: false, text: `Committed ${hash}.` });
-      onCommitted();
+      setNote({ error: false, text: `${how.amend ? 'Amended' : 'Committed'} ${hash}.` });
+      onCommitted(how.push ?? false);
     } catch (e) {
       setNote({ error: true, text: errorMessage(e) });
     }
@@ -120,15 +151,38 @@ export function CommitBox({ projectId, onCommitted }: { projectId: string; onCom
           </ul>
         )}
       </div>
-      <button
-        type="button"
-        disabled={!message.trim() || busy !== null}
-        onClick={() => void commit()}
-        className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-accent text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
-      >
-        <GitCommitHorizontal className="size-3.5" />
-        {busy === 'commit' ? 'Committing…' : 'Commit'}
-      </button>
+      <div className="flex h-7 overflow-hidden rounded-md bg-accent text-xs font-medium text-on-accent">
+        <button
+          type="button"
+          disabled={!message.trim() || busy !== null}
+          onClick={() => void commit()}
+          title={staged === 0 ? 'Commit all the changes' : `Commit the ${staged} staged files`}
+          className="flex flex-1 items-center justify-center gap-1.5 hover:bg-accent-hover disabled:opacity-50"
+        >
+          <GitCommitHorizontal className="size-3.5" />
+          {busy === 'commit' ? 'Committing…' : commitLabel}
+        </button>
+        <button
+          type="button"
+          aria-label="More ways to commit"
+          title="More ways to commit"
+          disabled={busy !== null}
+          onClick={(e) =>
+            openMenu(e, [
+              { label: 'Commit and push', disabled: !message.trim(), onSelect: () => void commit({ push: true }) },
+              {
+                label: 'Amend the last commit',
+                hint: message.trim() ? 'With this message' : 'Keeping its message',
+                disabled: !canAmend,
+                onSelect: () => void commit({ amend: true }),
+              },
+            ])
+          }
+          className="grid w-7 place-items-center border-l border-on-accent/25 hover:bg-accent-hover disabled:opacity-50"
+        >
+          <ChevronDown className="size-3.5" />
+        </button>
+      </div>
       {note && <p className={`text-xs ${note.error ? 'text-danger' : 'text-muted'}`}>{note.text}</p>}
     </div>
   );
