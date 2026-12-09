@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.7 (2026-12-09)
+
+### New
+
+- Archive a task from its menu, its window or a selection in the list: it leaves the board, the lists and the counts
+  with its sub-tasks. The filter's Archived tasks shows them again, to restore one.
+- Agents can archive and delete tasks through AVA's boards MCP server (`archive_task`, `delete_task`); `list_tasks`
+  leaves archived tasks out unless asked.
+- AVA Code has a website: https://theobiet.github.io/AVA-Code/.
+
 ## 0.2.0-exp.6 (2026-12-09)
 
 ### New
