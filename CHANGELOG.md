@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.31 (2026-12-09)
+
+### New
+
+- Tasks have tags, comments and an activity log, as in ava-dispatch:
+  - Tags in the task's properties (Enter or a comma adds one, the project's tags are offered), on the cards and as a
+    list column.
+  - Comments in Markdown under the task (⌘↵ sends); agents comment too, through the boards (`add_comment`).
+  - The activity log: who created the task, moved it, changed its priority, version, due date, links or tags, archived
+    it, you or an agent, and when.
+
 ## 0.3.0-exp.30 (2026-12-09)
 
 ### New
