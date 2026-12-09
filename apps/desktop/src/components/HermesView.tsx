@@ -4,7 +4,7 @@ import { Bot, ExternalLink } from 'lucide-react';
 import { marked } from 'marked';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import { type HermesInstall, type HermesOverview, api, errorMessage } from '@/lib/api';
+import { HERMES_DEFAULT_VERSION, type HermesInstall, type HermesOverview, api, errorMessage } from '@/lib/api';
 
 const INSTALL_KEY = 'ava.hermes.install';
 
@@ -18,9 +18,24 @@ export function HermesView() {
   const [overview, setOverview] = useState<HermesOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [versions, setVersions] = useState<string[]>([HERMES_DEFAULT_VERSION]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const loadInstalls = () => void api.hermesInstalls().then(setInstalls, (e) => setError(errorMessage(e)));
   useEffect(() => {
-    void api.hermesInstalls().then(setInstalls, (e) => setError(errorMessage(e)));
+    loadInstalls();
+    void api.hermesVersions().then(setVersions, () => {});
   }, []);
+  async function act(label: string, run: () => Promise<void>) {
+    setBusy(label);
+    setError(null);
+    try {
+      await run();
+      loadInstalls();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(null);
+  }
   const install = installs?.find((i) => i.id === chosen) ?? installs?.find((i) => i.running) ?? installs?.[0];
 
   const installId = install?.id;
@@ -46,7 +61,7 @@ export function HermesView() {
             <h1 className="text-xl font-semibold tracking-[-0.015em]">Hermes</h1>
             <p className="text-muted">
               {install
-                ? `${install.name} · ${install.running ? 'running' : 'stopped'}${overview?.model ? ` · ${overview.model}` : ''}`
+                ? `${install.name}${install.version ? ` ${install.version}` : ''} · ${install.running ? 'running' : 'stopped'}${overview?.model ? ` · ${overview.model}` : ''}`
                 : 'The agent that orchestrates every project.'}
             </p>
           </div>
@@ -79,8 +94,39 @@ export function HermesView() {
         </header>
 
         {error && <p className="text-danger">{error}</p>}
+        {busy && <p className="animate-pulse text-muted">{busy}</p>}
         {installs?.length === 0 && (
-          <p className="text-muted">No Hermes Agent on this Mac. Install one to let it orchestrate the projects.</p>
+          <Card title="Hermes is optional">
+            <p className="max-w-[65ch] text-muted">
+              Hermes Agent (Nous Research) can orchestrate every project from here: it keeps a memory, runs scheduled
+              jobs and answers on Discord or Telegram. AVA Code installs it in Docker, as a pinned version, with its
+              data in a volume and its dashboard on this Mac only.
+            </p>
+            <VersionPicker
+              versions={versions}
+              current={null}
+              disabled={busy !== null}
+              action="Install"
+              onPick={(v) =>
+                void act(`Installing Hermes ${v}: pulling the image can take a few minutes…`, () =>
+                  api.hermesInstall(v),
+                )
+              }
+            />
+          </Card>
+        )}
+        {install?.id.startsWith('docker:') && (
+          <VersionPicker
+            versions={versions}
+            current={install.version}
+            disabled={busy !== null}
+            action="Switch"
+            onPick={(v) =>
+              void act(`Moving ${install.name} to ${v}: its data and settings stay…`, () =>
+                api.hermesSetVersion(install.id, v),
+              )
+            }
+          />
         )}
         {install && !overview && !error && <Skeleton />}
 
@@ -123,6 +169,58 @@ export function HermesView() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The Hermes version to install or move to: the pinned one first, then the released ones. */
+function VersionPicker({
+  versions,
+  current,
+  disabled,
+  action,
+  onPick,
+}: {
+  versions: string[];
+  current: string | null;
+  disabled: boolean;
+  action: string;
+  onPick: (version: string) => void;
+}) {
+  const [version, setVersion] = useState(HERMES_DEFAULT_VERSION);
+  const behind =
+    current !== null &&
+    current !== HERMES_DEFAULT_VERSION &&
+    versions.indexOf(current) > versions.indexOf(HERMES_DEFAULT_VERSION);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[13px]">
+      {current && (
+        <span className="text-muted">
+          Version <span className="font-mono text-foreground">{current}</span>
+          {behind && <span className="ml-2 text-warning">{HERMES_DEFAULT_VERSION} is recommended</span>}
+        </span>
+      )}
+      <select
+        aria-label="Hermes version"
+        value={version}
+        onChange={(e) => setVersion(e.target.value)}
+        className="ml-auto h-8 rounded-md border border-border bg-panel px-2 font-mono text-xs"
+      >
+        {versions.map((v) => (
+          <option key={v} value={v}>
+            {v}
+            {v === HERMES_DEFAULT_VERSION ? ' (recommended)' : ''}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={disabled || version === current}
+        onClick={() => onPick(version)}
+        className="h-8 rounded-md bg-accent px-3 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
+      >
+        {action}
+      </button>
     </div>
   );
 }

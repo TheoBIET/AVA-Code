@@ -73,7 +73,16 @@ export type Service = {
 export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
 /** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
-export type HermesInstall = { id: string; name: string; running: boolean; dashboard: string | null };
+export type HermesInstall = {
+  id: string;
+  name: string;
+  running: boolean;
+  version: string | null;
+  dashboard: string | null;
+};
+
+/** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
+export const HERMES_DEFAULT_VERSION = 'v1.0.0';
 export type HermesOverview = {
   soul: string | null;
   memory: string[];
@@ -463,6 +472,10 @@ export type Backend = {
   commitChanges: (projectId: string, message: string) => Promise<string>;
   hermesInstalls: () => Promise<HermesInstall[]>;
   hermesOverview: (install: string) => Promise<HermesOverview>;
+  /** Released Hermes versions on Docker Hub, newest first. */
+  hermesVersions: () => Promise<string[]>;
+  hermesInstall: (version: string) => Promise<void>;
+  hermesSetVersion: (install: string, version: string) => Promise<void>;
   openInEditor: (projectId: string, path: string) => Promise<void>;
   openWithDefault: (projectId: string, path: string) => Promise<void>;
   openInTerminal: (projectId: string, path: string) => Promise<void>;
@@ -572,6 +585,9 @@ const tauriBackend: Backend = {
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   hermesInstalls: () => invoke('hermes_installs'),
   hermesOverview: (install) => invoke('hermes_overview', { install }),
+  hermesVersions: () => invoke('hermes_versions'),
+  hermesInstall: (version) => invoke('hermes_install', { version }),
+  hermesSetVersion: (install, version) => invoke('hermes_set_version', { install, version }),
   openInEditor: (projectId, path) => invoke('open_in_editor', { projectId, path }),
   openWithDefault: (projectId, path) => invoke('open_with_default', { projectId, path }),
   openInTerminal: (projectId, path) => invoke('open_in_terminal', { projectId, path }),

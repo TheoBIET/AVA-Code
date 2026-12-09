@@ -448,8 +448,21 @@ export const browserBackend: Backend = {
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
   hermesInstalls: async () => [
-    { id: 'docker:ava-hermes', name: 'ava-hermes', running: true, dashboard: 'http://127.0.0.1:9129' },
+    {
+      id: 'docker:ava-hermes',
+      name: 'ava-hermes',
+      running: true,
+      version: 'v0.23.6',
+      dashboard: 'http://127.0.0.1:9129',
+    },
   ],
+  hermesVersions: async () => ['v1.0.0', 'v0.23.6'],
+  hermesInstall: async () => {
+    await delay();
+  },
+  hermesSetVersion: async () => {
+    await delay();
+  },
   hermesOverview: async () => {
     await delay();
     return {

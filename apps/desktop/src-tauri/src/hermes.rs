@@ -10,6 +10,11 @@ use serde_json::Value;
 type Result<T> = std::result::Result<T, String>;
 
 const IMAGE: &str = "nousresearch/hermes-agent";
+/// The version AVA installs, and suggests updating to: a pinned tag, never `latest`.
+pub const DEFAULT_VERSION: &str = "v1.0.0";
+/// The container AVA creates when asked to install Hermes, and its data volume.
+const NAME: &str = "ava-hermes";
+const VOLUME: &str = "ava-hermes-data";
 /// Hermes's home inside its container.
 const DATA: &str = "/opt/data";
 
@@ -20,6 +25,8 @@ pub struct Install {
     pub id: String,
     pub name: String,
     pub running: bool,
+    /// `v1.0.0`, read from `hermes --version` while it runs.
+    pub version: Option<String>,
     /// The web dashboard on this Mac, when its port is published.
     pub dashboard: Option<String>,
 }
@@ -56,9 +63,11 @@ pub async fn hermes_installs() -> Result<Vec<Install>> {
                 continue;
             }
             let name = text("Names");
+            let running = text("State") == "running";
             installs.push(Install {
                 id: format!("docker:{name}"),
-                running: text("State") == "running",
+                version: if running { version(&name) } else { tag(&text("Image")) },
+                running,
                 dashboard: dashboard_port(&text("Ports")).map(|p| format!("http://127.0.0.1:{p}")),
                 name,
             });
@@ -69,12 +78,239 @@ pub async fn hermes_installs() -> Result<Vec<Install>> {
                 id: format!("folder:{}", folder.display()),
                 name: "~/.hermes".into(),
                 running: true,
+                version: None,
                 dashboard: None,
             });
         }
         Ok(installs)
     })
     .await
+}
+
+/// `Hermes Agent v0.23.6 (…)` → `v0.23.6`.
+fn version(container: &str) -> Option<String> {
+    let out = crate::docker::docker(&["exec", container, "hermes", "--version"]).ok()?;
+    out.split_whitespace().find(|w| is_version(w)).map(str::to_owned)
+}
+
+fn tag(image: &str) -> Option<String> {
+    image
+        .rsplit_once(':')
+        .map(|(_, t)| t.to_owned())
+        .filter(|t| is_version(t))
+}
+
+fn is_version(word: &str) -> bool {
+    word.strip_prefix('v').is_some_and(|rest| {
+        let parts: Vec<&str> = rest.split('.').collect();
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The released versions on Docker Hub, newest first; the pinned one when the Hub cannot be reached.
+#[tauri::command]
+pub async fn hermes_versions() -> Result<Vec<String>> {
+    let url = format!("https://hub.docker.com/v2/repositories/{IMAGE}/tags?page_size=100&name=v");
+    let fetched = async {
+        let client = reqwest::Client::builder().user_agent("AVA-Code").build().ok()?;
+        let body: Value = client.get(&url).send().await.ok()?.json().await.ok()?;
+        let mut tags: Vec<String> = body
+            .get("results")?
+            .as_array()?
+            .iter()
+            .filter_map(|t| t.get("name")?.as_str().map(str::to_owned))
+            .filter(|t| is_version(t))
+            .collect();
+        tags.sort_by_key(|t| std::cmp::Reverse(numbers(t)));
+        Some(tags)
+    }
+    .await;
+    Ok(fetched
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| vec![DEFAULT_VERSION.to_owned()]))
+}
+
+fn numbers(version: &str) -> Vec<u32> {
+    version
+        .trim_start_matches('v')
+        .split('.')
+        .filter_map(|p| p.parse().ok())
+        .collect()
+}
+
+/// Installs Hermes as AVA's own container: the pinned image, its data in a Docker volume, the dashboard on
+/// 127.0.0.1:9129.
+#[tauri::command]
+pub async fn hermes_install(version: String) -> Result<()> {
+    if !is_version(&version) {
+        return Err("Pick a released version.".into());
+    }
+    crate::github::blocking(move || {
+        let image = format!("{IMAGE}:{version}");
+        crate::docker::docker(&["pull", &image])?;
+        crate::docker::docker(&[
+            "run",
+            "-d",
+            "--name",
+            NAME,
+            "--restart",
+            "unless-stopped",
+            "-p",
+            "127.0.0.1:9129:9119",
+            "-v",
+            &format!("{VOLUME}:/opt/data"),
+            "-e",
+            "HERMES_DASHBOARD=1",
+            "--label",
+            "ava.hermes=1",
+            &image,
+            "gateway",
+            "run",
+        ])?;
+        Ok(())
+    })
+    .await
+}
+
+/// Moves a Hermes container to another version: pulls the image, then recreates the container with the same name,
+/// data, ports and settings. The old one is kept until the new one starts, and put back if it does not.
+#[tauri::command]
+pub async fn hermes_set_version(install: String, version: String) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install can change version.")?
+        .to_owned();
+    if !is_version(&version) {
+        return Err("Pick a released version.".into());
+    }
+    crate::github::blocking(move || {
+        let docker = crate::docker::docker;
+        let image = format!("{IMAGE}:{version}");
+        docker(&["pull", &image])?;
+        let inspect: Value = serde_json::from_str(&docker(&["inspect", &container])?).map_err(|e| e.to_string())?;
+        let mut config = inspect.get(0).ok_or("The container is gone.")?.clone();
+        without_image_defaults(&mut config);
+        let args = run_args(&config, &image);
+        let previous = format!("{container}-previous");
+        docker(&["rename", &container, &previous])?;
+        docker(&["stop", &previous])?;
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        if let Err(error) = docker(&refs) {
+            let _ = docker(&["rm", "-f", &container]);
+            let _ = docker(&["rename", &previous, &container]);
+            let _ = docker(&["start", &container]);
+            return Err(format!("The new version did not start, the old one is back: {error}"));
+        }
+        let _ = docker(&["rm", &previous]);
+        Ok(())
+    })
+    .await
+}
+
+/// Drops the environment and labels the old image set itself: the new image brings its own.
+fn without_image_defaults(config: &mut Value) {
+    let old = config
+        .pointer("/Config/Image")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let Ok(text) = crate::docker::docker(&["image", "inspect", &old]) else {
+        return;
+    };
+    let Ok(image) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let defaults = image
+        .pointer("/0/Config/Env")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(env) = config.pointer_mut("/Config/Env").and_then(Value::as_array_mut) {
+        env.retain(|e| !defaults.contains(e));
+    }
+    let labels = image
+        .pointer("/0/Config/Labels")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(own) = config.pointer_mut("/Config/Labels").and_then(Value::as_object_mut) {
+        own.retain(|k, v| labels.get(k) != Some(v));
+    }
+}
+
+/// `docker run` arguments that recreate the inspected container on another image.
+fn run_args(config: &Value, image: &str) -> Vec<String> {
+    let at = |path: &[&str]| path.iter().try_fold(config, |v, key| v.get(*key));
+    let text = |path: &[&str]| at(path).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let name = text(&["Name"]).trim_start_matches('/').to_owned();
+    let mut args: Vec<String> = vec!["run".into(), "-d".into(), "--name".into(), name];
+    let restart = text(&["HostConfig", "RestartPolicy", "Name"]);
+    if !restart.is_empty() && restart != "no" {
+        args.extend(["--restart".into(), restart]);
+    }
+    let network = text(&["HostConfig", "NetworkMode"]);
+    if !network.is_empty() && network != "default" && network != "bridge" {
+        args.extend(["--network".into(), network]);
+    }
+    if let Some(ports) = at(&["HostConfig", "PortBindings"]).and_then(Value::as_object) {
+        for (inside, bindings) in ports {
+            for b in bindings.as_array().into_iter().flatten() {
+                let ip = b.get("HostIp").and_then(Value::as_str).unwrap_or_default();
+                let port = b.get("HostPort").and_then(Value::as_str).unwrap_or_default();
+                let host = if ip.is_empty() {
+                    port.to_owned()
+                } else {
+                    format!("{ip}:{port}")
+                };
+                args.extend(["-p".into(), format!("{host}:{inside}")]);
+            }
+        }
+    }
+    for m in at(&["Mounts"]).and_then(Value::as_array).into_iter().flatten() {
+        let field = |key: &str| m.get(key).and_then(Value::as_str).unwrap_or_default();
+        let source = if field("Type") == "volume" {
+            field("Name")
+        } else {
+            field("Source")
+        };
+        let mut spec = format!("{source}:{}", field("Destination"));
+        if m.get("RW").and_then(Value::as_bool) == Some(false) {
+            spec.push_str(":ro");
+        }
+        args.extend(["-v".into(), spec]);
+    }
+    for env in at(&["Config", "Env"]).and_then(Value::as_array).into_iter().flatten() {
+        if let Some(e) = env.as_str() {
+            args.extend(["-e".into(), e.to_owned()]);
+        }
+    }
+    if let Some(labels) = at(&["Config", "Labels"]).and_then(Value::as_object) {
+        for (key, value) in labels {
+            args.extend([
+                "--label".into(),
+                format!("{key}={}", value.as_str().unwrap_or_default()),
+            ]);
+        }
+    }
+    if let Some(memory) = at(&["HostConfig", "Memory"]).and_then(Value::as_u64).filter(|m| *m > 0) {
+        args.extend(["--memory".into(), format!("{memory}b")]);
+    }
+    if let Some(cpus) = at(&["HostConfig", "NanoCpus"])
+        .and_then(Value::as_u64)
+        .filter(|c| *c > 0)
+    {
+        args.extend(["--cpus".into(), format!("{}", cpus as f64 / 1e9)]);
+    }
+    args.push(image.to_owned());
+    for c in at(&["Config", "Cmd"]).and_then(Value::as_array).into_iter().flatten() {
+        if let Some(c) = c.as_str() {
+            args.push(c.to_owned());
+        }
+    }
+    args
 }
 
 /// The host port published for the dashboard (9119 in the container).
@@ -147,7 +383,9 @@ fn pending(install: &str) -> Vec<PendingSkill> {
         let script = format!("cat {DATA}/pending/skills/*.json 2>/dev/null");
         crate::docker::docker(&["exec", container, "sh", "-c", &script]).unwrap_or_default()
     } else {
-        let Some(root) = install.strip_prefix("folder:") else { return Vec::new() };
+        let Some(root) = install.strip_prefix("folder:") else {
+            return Vec::new();
+        };
         std::fs::read_dir(PathBuf::from(root).join("pending/skills"))
             .map(|dir| {
                 dir.flatten()
@@ -162,7 +400,11 @@ fn pending(install: &str) -> Vec<PendingSkill> {
         .flatten()
         .map(|v| {
             let text = |key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-            PendingSkill { id: text("id"), action: text("action"), summary: text("summary") }
+            PendingSkill {
+                id: text("id"),
+                action: text("action"),
+                summary: text("summary"),
+            }
         })
         .collect()
 }
@@ -176,7 +418,35 @@ mod tests {
         assert_eq!(dashboard_port("127.0.0.1:9129->9119/tcp").as_deref(), Some("9129"));
         assert_eq!(dashboard_port("").as_deref(), None);
         assert_eq!(entries(Some("a fact\n§\nanother".into())), ["a fact", "another"]);
-        assert_eq!(model("agent:\n  x: 1\nmodel:\n  default: gpt-5\n  provider: codex\n").as_deref(), Some("gpt-5"));
+        assert_eq!(
+            model("agent:\n  x: 1\nmodel:\n  default: gpt-5\n  provider: codex\n").as_deref(),
+            Some("gpt-5")
+        );
         assert_eq!(model("model: claude-opus\n").as_deref(), Some("claude-opus"));
+        assert!(is_version("v0.23.6") && !is_version("latest") && !is_version("v1.0"));
+        assert_eq!(tag("nousresearch/hermes-agent:v1.0.0").as_deref(), Some("v1.0.0"));
+    }
+
+    #[test]
+    fn recreates_a_container_on_another_image() {
+        let config = serde_json::json!({
+            "Name": "/ava-hermes",
+            "HostConfig": {
+                "RestartPolicy": { "Name": "unless-stopped" },
+                "NetworkMode": "ava-agent_default",
+                "PortBindings": { "9119/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "9129" }] },
+                "Memory": 4_294_967_296_u64,
+                "NanoCpus": 2_000_000_000_u64
+            },
+            "Mounts": [{ "Type": "volume", "Name": "ava-agent_ava-hermes-data", "Destination": "/opt/data", "RW": true }],
+            "Config": { "Env": ["HERMES_DASHBOARD=1"], "Labels": { "a": "b" }, "Cmd": ["gateway", "run"] }
+        });
+        let args = run_args(&config, "nousresearch/hermes-agent:v1.0.0").join(" ");
+        assert_eq!(
+            args,
+            "run -d --name ava-hermes --restart unless-stopped --network ava-agent_default \
+             -p 127.0.0.1:9129:9119/tcp -v ava-agent_ava-hermes-data:/opt/data -e HERMES_DASHBOARD=1 --label a=b \
+             --memory 4294967296b --cpus 2 nousresearch/hermes-agent:v1.0.0 gateway run"
+        );
     }
 }

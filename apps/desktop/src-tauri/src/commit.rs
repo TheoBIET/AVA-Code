@@ -36,7 +36,10 @@ fn fetch_skill(source: &str) -> Option<String> {
         ]),
         std::time::Duration::from_secs(10),
     )?;
-    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The skill without its frontmatter.
@@ -116,7 +119,13 @@ pub async fn generate_commit_message(
                 }
             }
             _ => {
-                command.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--output-last-message"]);
+                command.args([
+                    "exec",
+                    "--skip-git-repo-check",
+                    "--sandbox",
+                    "read-only",
+                    "--output-last-message",
+                ]);
                 command.arg(&file);
                 if let Some(m) = model.as_deref().filter(|m| !m.trim().is_empty()) {
                     command.args(["--model", m.trim()]);
@@ -155,7 +164,11 @@ pub async fn generate_commit_message(
 
 /// The message without fences or quotes an agent may wrap it in.
 fn clean(text: &str) -> String {
-    let lines: Vec<&str> = text.trim().lines().filter(|l| !l.trim_start().starts_with("```")).collect();
+    let lines: Vec<&str> = text
+        .trim()
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("```"))
+        .collect();
     lines.join("\n").trim().trim_matches('`').trim().to_owned()
 }
 

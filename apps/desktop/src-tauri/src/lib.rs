@@ -3,15 +3,15 @@
 mod agents;
 mod browser;
 mod code;
-mod cover;
 mod commit;
+mod cover;
 mod discord;
-mod hermes;
 mod docker;
 mod file_ops;
 mod files;
 mod folders;
 mod github;
+mod hermes;
 mod lint;
 mod manifest;
 mod mcp;
@@ -228,6 +228,9 @@ pub fn run() {
             commit::commit_changes,
             hermes::hermes_installs,
             hermes::hermes_overview,
+            hermes::hermes_versions,
+            hermes::hermes_install,
+            hermes::hermes_set_version,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,

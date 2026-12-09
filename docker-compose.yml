@@ -4,7 +4,7 @@ name: ava-agent
 
 services:
   hermes:
-    image: nousresearch/hermes-agent:latest
+    image: nousresearch/hermes-agent:${HERMES_VERSION:-v1.0.0} # version épinglée, comme dans AVA (hermes.rs)
     container_name: ava-hermes
     restart: unless-stopped
     command: gateway run # gateway supervisé par s6 (auto-restart)
