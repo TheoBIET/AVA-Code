@@ -56,14 +56,14 @@ pub enum Eol {
 /// The text of a file's bytes and its encoding; `None` for a binary file.
 fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     let utf16 = |rest: &[u8], little: bool| -> Option<String> {
-        if !rest.len().is_multiple_of(2) {
+        let (pairs, []) = rest.as_chunks::<2>() else {
             return None;
-        }
-        let units = rest.chunks_exact(2).map(|pair| {
+        };
+        let units = pairs.iter().map(|&pair| {
             if little {
-                u16::from_le_bytes([pair[0], pair[1]])
+                u16::from_le_bytes(pair)
             } else {
-                u16::from_be_bytes([pair[0], pair[1]])
+                u16::from_be_bytes(pair)
             }
         });
         char::decode_utf16(units)
