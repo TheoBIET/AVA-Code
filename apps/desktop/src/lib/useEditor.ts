@@ -32,7 +32,15 @@ export type EditorTab = {
   staged?: boolean;
   /** Pinned: first in its group, never closed with the others. */
   pinned?: boolean;
+  /**
+   * The session (worktree) a page or a diff belongs to; null is the project's folder. A terminal's is `workspace`, a
+   * file's the worktree whose list it is in.
+   */
+  session?: string | null;
 };
+
+/** Tabs that go with the session they were opened in when another is chosen; the others are made again on demand. */
+const KEPT_KINDS = new Set(['terminal', 'browser', 'diff']);
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
 export const isFilePath = (path: string) =>
@@ -90,13 +98,21 @@ type Layout = { tabs: EditorTab[]; groups: EditorGroup[]; focus: number; directi
  * editor (each with its tabs; a file can show in several, a terminal or a page in one). The list is remembered per
  * project; files are read again when AVA comes back to the front, unless they have unsaved changes.
  */
-export function useEditor(projectId: string, workspace: string | null, canRead: boolean) {
-  // Files are remembered per worktree; browser tabs per project; terminals end with the app.
+export function useEditor(projectId: string, workspace: string | null, canRead: boolean, home: string | null = null) {
+  // Each session (the project's folder, or a worktree) has its own tabs, as in Orca: files are remembered per worktree,
+  // pages per project with their session; terminals end with the app. Another session's terminals keep running,
+  // hidden.
   const key = `ava.editor.${projectId}${workspace ? `:${workspace}` : ''}`;
+  const session = workspace === home ? null : workspace;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const homeRef = useRef(home);
+  homeRef.current = home;
   const [layout, setLayout] = useState<Layout>(() => {
     const saved = stored(key);
     const tabs = [...saved.tabs, ...storedBrowsers(projectId)];
-    return { tabs, ...arranged(tabs, saved), focus: 0 };
+    const here = tabs.filter((t) => belongs(t, session, home));
+    return { tabs, ...arranged(here, saved), focus: 0 };
   });
   const { tabs, groups, focus, direction } = layout;
   const active = groups[focus]?.active ?? null;
@@ -118,25 +134,31 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     else keeping.current.set(path, window.setTimeout(write, 400));
   }, []);
 
-  // Another worktree: its own files, the same terminals and browser tabs, the same groups.
+  // Another session: its own tabs and groups, as it was left. The one left keeps its terminals, pages and diffs, hidden.
   const shownKey = useRef(key);
+  const shownSession = useRef(session);
+  const parked = useRef(new Map<string, Pick<Layout, 'groups' | 'focus' | 'direction'>>());
   useEffect(() => {
     if (shownKey.current === key) return;
+    const left = shownSession.current;
     shownKey.current = key;
+    shownSession.current = session;
     const next = stored(key);
     loaded.current.clear();
     setBuffers(new Map());
     setLayout((l) => {
-      const kept = l.tabs.filter((t) => !isFile(t));
-      const keep = (paths: string[]) => paths.filter((p) => kept.some((t) => t.path === p));
-      const shown = l.groups.map((g, i) => {
-        const paths = i === 0 ? [...next.tabs.map((t) => t.path), ...keep(g.paths)] : keep(g.paths);
-        const active = i === 0 && next.active ? next.active : g.active;
-        return { ...g, paths, active: active && paths.includes(active) ? active : (paths[0] ?? null) };
+      parked.current.set(left ?? '', { groups: l.groups, focus: l.focus, direction: l.direction });
+      // The tabs of every session but files: those come from the new session's list.
+      const kept = l.tabs.filter((t) => {
+        if (isFile(t)) return false;
+        return KEPT_KINDS.has(t.kind ?? '') || !belongs(t, left, home);
       });
-      return { ...l, tabs: [...next.tabs, ...kept], groups: shown };
+      const tabs = [...next.tabs, ...kept];
+      const here = tabs.filter((t) => belongs(t, session, home));
+      const back = parked.current.get(session ?? '');
+      return { tabs, ...shownFor(here, back, next) };
     });
-  }, [key]);
+  }, [key, session, home]);
 
   useEffect(() => {
     if (shownKey.current !== key) return;
@@ -150,7 +172,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     );
     const browsers = tabs
       .filter((t) => t.kind === 'browser')
-      .map((t) => ({ path: t.path, url: t.url, title: t.title }));
+      .map((t) => ({ path: t.path, url: t.url, title: t.title, session: t.session ?? null }));
     localStorage.setItem(`ava.browsers.${projectId}`, JSON.stringify(browsers));
   }, [key, projectId, tabs, active, groups, direction]);
 
@@ -264,15 +286,22 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     }
   }, []);
 
-  /** A new tab in the focused group. */
+  /**
+   * A new tab in the focused group, in the session on screen. A tab of another session (an agent resumed there) waits,
+   * hidden, for that session.
+   */
   const add = useCallback((tab: EditorTab) => {
+    const here = sessionRef.current;
+    const stamped: EditorTab =
+      tab.kind === 'terminal' ? { ...tab, workspace: tab.workspace ?? here } : { ...tab, session: tab.session ?? here };
     setLayout((l) => {
       const g = l.groups[l.focus];
       if (!g) return l;
+      if (!belongs(stamped, here, homeRef.current)) return { ...l, tabs: [...l.tabs, stamped] };
       return {
         ...l,
-        tabs: [...l.tabs, tab],
-        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, tab.path], active: tab.path }),
+        tabs: [...l.tabs, stamped],
+        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, stamped.path], active: stamped.path }),
       };
     });
   }, []);
@@ -423,7 +452,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     setLayout((l) => {
       const g =
         at ?? (l.groups[l.focus]?.paths.includes(path) ? l.focus : l.groups.findIndex((x) => x.paths.includes(path)));
-      return g < 0 ? l : without(l, g, path);
+      // A tab of another session (its agent ended there) is in no group: it just goes.
+      if (g < 0) return l.tabs.some((t) => t.path === path) ? { ...l, tabs: l.tabs.filter((t) => t.path !== path) } : l;
+      return without(l, g, path);
     });
   }, []);
 
@@ -806,6 +837,7 @@ function storedBrowsers(projectId: string): EditorTab[] {
               kind: 'browser' as const,
               url: t.url,
               title: 'title' in t && typeof t.title === 'string' ? t.title : t.url,
+              session: 'session' in t && typeof t.session === 'string' ? t.session : null,
             },
           ]
         : [],
@@ -821,6 +853,48 @@ type Stored = {
   groups?: { paths: string[]; active: string | null }[];
   direction?: SplitDirection;
 };
+
+/**
+ * Whether a tab shows in a session (null: the project's folder, `home`). Files always do: each session has its own
+ * list. A terminal goes with the folder it runs in, anything else with the session it was opened in.
+ */
+function belongs(tab: EditorTab, session: string | null, home: string | null): boolean {
+  if (isFile(tab)) return true;
+  const own = tab.kind === 'terminal' ? (tab.workspace ?? null) : (tab.session ?? null);
+  return (own === home ? null : own) === session;
+}
+
+/**
+ * A session's groups: as it was left in this run of AVA, else as remembered; tabs since closed go, and its tabs no
+ * group holds (an agent started for it meanwhile) join the first.
+ */
+function shownFor(
+  tabs: EditorTab[],
+  back: Pick<Layout, 'groups' | 'focus' | 'direction'> | undefined,
+  saved: Stored,
+): Pick<Layout, 'groups' | 'focus' | 'direction'> {
+  if (!back) return { ...arranged(tabs, saved), focus: 0 };
+  const open = new Set(tabs.map((t) => t.path));
+  const files = saved.tabs.map((t) => t.path);
+  let groups = back.groups
+    .map((g, i) => {
+      const paths = g.paths.filter((p) => open.has(p) && !isFilePath(p));
+      // The files of the session, as its list says, in the first group.
+      const all = i === 0 ? [...files, ...paths] : paths;
+      return { ...g, paths: all, active: g.active && all.includes(g.active) ? g.active : (all[0] ?? null) };
+    })
+    .filter((g, i) => i === 0 || g.paths.length > 0);
+  if (groups.length === 0) groups = [group([], null)];
+  const placed = new Set(groups.flatMap((g) => g.paths));
+  const first = groups[0];
+  if (first) {
+    const missing = tabs.map((t) => t.path).filter((p) => !placed.has(p));
+    first.paths = [...first.paths, ...missing];
+    if (saved.active && first.paths.includes(saved.active)) first.active = saved.active;
+    first.active ??= first.paths[0] ?? null;
+  }
+  return { groups, focus: Math.min(back.focus, groups.length - 1), direction: back.direction };
+}
 
 /** The groups as last left: each keeps the tabs still open; a tab in none goes to the first. */
 function arranged(tabs: EditorTab[], saved: Stored): { groups: EditorGroup[]; direction: SplitDirection } {

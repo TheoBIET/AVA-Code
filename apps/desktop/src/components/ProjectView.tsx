@@ -116,7 +116,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
-  const editorState = useEditor(project.id, project.workspace, project.path !== null);
+  const editorState = useEditor(project.id, project.workspace, project.path !== null, project.path);
   // Its unsaved files, for quitting AVA.
   const { unsaved, saveAll, discard, buffers: editorBuffers } = editorState;
   useEffect(() => {
