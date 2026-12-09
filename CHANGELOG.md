@@ -20,6 +20,44 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0 (2026-12-09)
+
+Everything tried on the experimental channel since 0.1.1.
+
+### New
+
+- **Tasks**: eight columns from backlog to done, priorities, versions offered from your services' releases, due dates,
+  links to the pull request and the issue, sub-tasks, several services per task, and its pull request's contributors
+  as assignees. Filters, a search, saved views and a list grouped by status, priority, version or service; change many
+  tasks at once; archive the ones you are done with. A task opens in a large window.
+- **Agents on your boards**: an MCP server lets Claude Code and Codex read and move tasks. An agent started in a
+  project writes to its board, and to the boards you link in Settings, Integrations. AVA's own skills (`/draft`,
+  `ava-board`, `ava-memory`) are installed for them from Settings or the Skills tab.
+- **Sessions**: every project's sessions in the list on the left, each with what its agent is doing and a sound when
+  one has news. Terminals and their agents keep running when you open another project. After a crash or an update,
+  each agent resumes its own conversation.
+- **Code**: split the editor into groups, Claude Code's proposed edits as a diff to accept or reject, Ctrl+K to
+  rewrite a selection with an agent, autocomplete from a local Ollama model, and Claude Code sees the open file.
+- **Commits**: a commit box with messages written by an agent in the gitmoji convention.
+- **Projects**: arrange the rail by drag and drop and group projects in folders; each project can have its own
+  settings; the MCP tab shows the project's servers as cards with their logos.
+- **Memory**: an Obsidian vault with a folder per project, backed up to GitHub and read by Claude Code.
+- **Hermes**: an optional Hermes Agent in Docker, with its persona, memory, conversations and model, and AVA's boards
+  to see every project's tasks.
+- **Your page**: your avatar opens a page filled from GitHub, which you arrange like Bento or Linktree.
+- **Dictation**: hold ⌘⇧D to talk; Whisper runs on your Mac.
+- **Appearance**: pick AVA's Dock icon, and a light and a dark theme for System to follow.
+- Settings → Patch notes, and AVA's website: https://theobiet.github.io/AVA-Code/.
+
+### Improved
+
+- Settings in short pages with a search; pages show their shape while they load and open from what was read last.
+
+### Fixed
+
+- A terminal's last line no longer hides under the status bar; the overview scrolls once; menus open above a task's
+  window; the title bar shows the current project's tabs only.
+
 ## 0.2.0-exp.14 (2026-12-09)
 
 ### Fixed
@@ -203,6 +241,12 @@ The first experimental version: everything since 0.1.0, before it reaches stable
 ### Improved
 
 - Pages show their shape while they load, and open faster from what was read last time.
+
+## 0.1.1 (2026-12-09)
+
+### New
+
+- An update channel, in Settings → About → Updates: stay on stable, or take the experimental versions first.
 
 ## 0.1.0 (2026-12-09)
 
