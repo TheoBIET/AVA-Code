@@ -30,6 +30,8 @@ export type EditorTab = {
   proposed?: string;
   /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
   staged?: boolean;
+  /** Pinned: first in its group, never closed with the others. */
+  pinned?: boolean;
 };
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
@@ -138,7 +140,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
 
   useEffect(() => {
     if (shownKey.current !== key) return;
-    const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false }));
+    const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false, pinned: t.pinned ?? false }));
     // The groups too, with what they show that outlives the app: files and pages.
     const kept = (p: string | null) => p !== null && (isFilePath(p) || p.startsWith('browser-'));
     const shape = groups.map((g) => ({ paths: g.paths.filter(kept), active: kept(g.active) ? g.active : null }));
@@ -425,29 +427,63 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
-  const closeOthers = useCallback(
-    (path: string) => {
-      setLayout((l) => {
-        const g = l.groups[l.focus];
-        if (!g) return l;
-        const id = g.id;
-        let next = l;
-        for (const p of g.paths) {
-          const t = l.tabs.find((x) => x.path === p);
-          if (p !== path && t?.kind !== 'terminal' && !dirty(buffersRef.current.get(p))) {
-            next = without(
-              next,
-              next.groups.findIndex((x) => x.id === id),
-              p,
-            );
-          }
-        }
-        return next;
+  /**
+   * Closes the tabs of group `at` that `which` picks: never a pinned one, a terminal (an agent may run there) or one
+   * with unsaved changes.
+   */
+  const closeWhere = useCallback((at: number, which: (path: string, index: number, paths: string[]) => boolean) => {
+    setLayout((l) => {
+      const g = l.groups[at];
+      if (!g) return l;
+      const id = g.id;
+      let next = l;
+      g.paths.forEach((p, index) => {
+        const t = l.tabs.find((x) => x.path === p);
+        if (!which(p, index, g.paths) || t?.pinned || t?.kind === 'terminal' || dirty(buffersRef.current.get(p)))
+          return;
+        next = without(
+          next,
+          next.groups.findIndex((x) => x.id === id),
+          p,
+        );
       });
-      setActive(path);
+      return next;
+    });
+  }, []);
+
+  /** Closes the other tabs of the group the tab is in (the one right-clicked). */
+  const closeOthers = useCallback(
+    (path: string, at: number) => {
+      closeWhere(at, (p) => p !== path);
+      activate(at, path);
     },
-    [setActive],
+    [closeWhere, activate],
   );
+
+  /** Pins a tab (first in its groups, kept by the bulk closes), or unpins it. */
+  const togglePinned = useCallback((path: string) => {
+    setLayout((l) => {
+      const tabs = l.tabs.map((t) => (t.path === path ? { ...t, pinned: !t.pinned, preview: false } : t));
+      const pinned = (p: string) => tabs.some((t) => t.path === p && t.pinned);
+      const groups = l.groups.map((g) =>
+        g.paths.includes(path) ? { ...g, paths: [...g.paths.filter(pinned), ...g.paths.filter((p) => !pinned(p))] } : g,
+      );
+      return { ...l, tabs, groups };
+    });
+  }, []);
+
+  // The tabs closed, newest last, for ⇧⌘T: files and pages (a new worktree's tabs are not closed ones).
+  const closed = useRef<EditorTab[]>([]);
+  const before = useRef<{ key: string; tabs: EditorTab[] }>({ key, tabs });
+  useEffect(() => {
+    const previous = before.current;
+    before.current = { key, tabs };
+    if (previous.key !== key) return;
+    const open = new Set(tabs.map((t) => t.path));
+    const gone = previous.tabs.filter((t) => !open.has(t.path) && (isFile(t) || t.kind === 'browser'));
+    if (gone.length > 0)
+      closed.current = [...closed.current.filter((t) => open.has(t.path) === false), ...gone].slice(-30);
+  }, [key, tabs]);
 
   /**
    * Splits the focused group: the new one, next to it, shows the same file, or a new terminal next to a terminal.
@@ -660,6 +696,18 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     reformat: (path: string, change: { encoding?: Encoding; eol?: Eol }) =>
       update(path, { ...change, reformatted: true }),
     cycle,
+    closeWhere,
+    togglePinned,
+    /** Opens the tab closed last again (⇧⌘T); false when there is none. */
+    reopen: () => {
+      const shown = new Set(layout.tabs.map((t) => t.path));
+      let tab = closed.current.pop();
+      while (tab && shown.has(tab.path)) tab = closed.current.pop();
+      if (!tab) return false;
+      if (tab.kind === 'browser') openBrowser(tab.url ?? 'about:blank', tab.title);
+      else open(tab.path, { pin: true });
+      return true;
+    },
   };
 }
 
@@ -801,7 +849,7 @@ function stored(key: string): Stored {
     return {
       tabs: tabs.flatMap((t: unknown) =>
         typeof t === 'object' && t !== null && 'path' in t && typeof t.path === 'string' && isFilePath(t.path)
-          ? [{ path: t.path, preview: false }]
+          ? [{ path: t.path, preview: false, pinned: 'pinned' in t && t.pinned === true }]
           : [],
       ),
       active,

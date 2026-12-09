@@ -51,6 +51,9 @@ export type CommandId =
   | 'saveAll'
   | 'formatDocument'
   | 'toggleWordWrap'
+  | 'reopenClosedEditor'
+  | 'closeAllEditors'
+  | 'pinEditor'
   | 'revertFile'
   | 'markdownPreview'
   | 'closeEditor'
@@ -125,6 +128,9 @@ export const COMMANDS: Command[] = [
   { id: 'saveAll', label: 'Save all', group: 'Editor', keys: ['mod+alt+s'] },
   { id: 'formatDocument', label: 'Format the document', group: 'Editor', keys: ['alt+shift+f'] },
   { id: 'toggleWordWrap', label: 'Toggle word wrap', group: 'Editor', keys: ['alt+z'] },
+  { id: 'reopenClosedEditor', label: 'Reopen the closed tab', group: 'Editor', keys: ['mod+shift+t'] },
+  { id: 'closeAllEditors', label: 'Close all tabs of the group', group: 'Editor', keys: [] },
+  { id: 'pinEditor', label: 'Pin or unpin the tab', group: 'Editor', keys: [] },
   { id: 'revertFile', label: 'Revert the file', group: 'Editor', keys: [] },
   { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
   { id: 'splitRight', label: 'Split the editor right', group: 'Editor', keys: ['mod+\\'] },

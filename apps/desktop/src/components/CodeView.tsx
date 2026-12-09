@@ -14,6 +14,8 @@ import {
   Sparkles,
   SquareTerminal,
   X,
+  Pin,
+  PinOff,
 } from 'lucide-react';
 import {
   type CSSProperties,
@@ -35,7 +37,7 @@ import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
-import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile } from '@/lib/native';
+import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile, serveFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import {
   dirty,
@@ -228,6 +230,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       'saveAll',
       'formatDocument',
       'toggleWordWrap',
+      'reopenClosedEditor',
+      'closeAllEditors',
+      'pinEditor',
       'revertFile',
       'closeEditor',
       'nextEditor',
@@ -240,6 +245,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (!visible) return;
       if (id === 'saveAll') void editor.saveAll();
       if (id === 'formatDocument' && active && fileActive) void format(active);
+      if (id === 'reopenClosedEditor') editor.reopen();
+      if (id === 'closeAllEditors') editor.closeWhere(editor.focus, () => true);
+      if (id === 'pinEditor' && active) editor.togglePinned(active);
       if (id === 'toggleWordWrap') void setSetting(WORD_WRAP_KEY, wordWrap ? 'off' : 'on');
       if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
@@ -368,10 +376,23 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         : [];
     const moves = [...splitting, ...others];
     const moving = moves.length > 0 ? ['separator' as const, ...moves] : [];
+    const index = editor.groups[at]?.paths.indexOf(path) ?? -1;
+    const closing = [
+      { label: 'Close others', onSelect: () => editor.closeOthers(path, at) },
+      { label: 'Close to the right', onSelect: () => editor.closeWhere(at, (_, i) => i > index) },
+      { label: 'Close saved', onSelect: () => editor.closeWhere(at, (p) => !dirty(buffers.get(p))) },
+      { label: 'Close all', onSelect: () => editor.closeWhere(at, () => true) },
+    ];
+    const pinning = {
+      label: tab?.pinned ? 'Unpin' : 'Pin',
+      icon: tab?.pinned ? PinOff : Pin,
+      onSelect: () => editor.togglePinned(path),
+    };
     if (tab && !isFilePath(path)) {
       openMenu(event, [
         { label: 'Close', onSelect: () => editor.close(path, at) },
-        { label: 'Close others', onSelect: () => editor.closeOthers(path) },
+        ...closing,
+        pinning,
         ...(tab.kind === 'browser'
           ? [
               'separator' as const,
@@ -385,8 +406,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     }
     openMenu(event, [
       { label: 'Close', onSelect: () => void close(path, at) },
-      { label: 'Close others', onSelect: () => editor.closeOthers(path) },
+      ...closing,
       'separator',
+      pinning,
       { label: 'Keep open', disabled: !tab?.preview, onSelect: () => editor.pin(path) },
       { label: 'Copy relative path', onSelect: () => void navigator.clipboard.writeText(path) },
       {
@@ -579,6 +601,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 buffers={buffers}
                 onActivate={(path) => editor.activate(at, path)}
                 onPin={(path) => editor.pin(path)}
+                onUnpin={(path) => editor.togglePinned(path)}
                 onClose={(path) => void close(path, at)}
                 onMenu={(e, path) => menu(e, path, at)}
                 onAdd={(e) => addMenu(e, at)}
@@ -936,6 +959,7 @@ function GroupStrip({
   buffers,
   onActivate,
   onPin,
+  onUnpin,
   onClose,
   onMenu,
   onAdd,
@@ -953,6 +977,7 @@ function GroupStrip({
   buffers: Editor['buffers'];
   onActivate: (path: string) => void;
   onPin: (path: string) => void;
+  onUnpin: (path: string) => void;
   onClose: (path: string) => void;
   onMenu: (event: MouseEvent, path: string) => void;
   onAdd: (event: MouseEvent) => void;
@@ -1020,20 +1045,35 @@ function GroupStrip({
               >
                 {tabLabel(tab)}
               </span>
-              <button
-                type="button"
-                aria-label={`Close ${tabLabel(tab)}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose(path);
-                }}
-                className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
-                  changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                }`}
-              >
-                {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
-                <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
-              </button>
+              {tab.pinned && !changed ? (
+                <button
+                  type="button"
+                  aria-label={`Unpin ${tabLabel(tab)}`}
+                  title="Pinned: click to unpin"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUnpin(path);
+                  }}
+                  className="grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground"
+                >
+                  <Pin className="size-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Close ${tabLabel(tab)}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose(path);
+                  }}
+                  className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
+                    changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  }`}
+                >
+                  {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
+                  <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
+                </button>
+              )}
             </div>
           );
         })}
@@ -1135,7 +1175,10 @@ function FileBody({
       </nav>
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
       {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
-      {buffer && (buffer.binary || buffer.tooLarge) && (
+      {buffer && (buffer.binary || buffer.tooLarge) && isImage(path) && (
+        <ImagePreview projectId={projectId} path={path} />
+      )}
+      {buffer && (buffer.binary || buffer.tooLarge) && !isImage(path) && (
         <div className="grid flex-1 place-items-center text-center text-muted">
           <p className="max-w-sm">
             {buffer.binary
@@ -1479,6 +1522,40 @@ function ChangesBody({
         </div>
       )}
     </>
+  );
+}
+
+const isImage = (path: string) => /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?)$/i.test(path);
+
+/** An image file, shown as it is, on a checkerboard so transparent pixels show. */
+function ImagePreview({ projectId, path }: { projectId: string; path: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void serveFile(projectId, path).then((served) => live && setUrl(served));
+    return () => {
+      live = false;
+    };
+  }, [projectId, path]);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="grid min-h-0 flex-1 place-items-center overflow-auto bg-[conic-gradient(var(--color-hover)_25%,transparent_0_50%,var(--color-hover)_0_75%,transparent_0)] bg-[length:16px_16px] p-6">
+        {url && (
+          <img
+            src={url}
+            alt={baseName(path)}
+            onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+            className="max-h-full max-w-full object-contain shadow-sm"
+          />
+        )}
+      </div>
+      {size && (
+        <p className="shrink-0 border-t border-border px-3 py-1 text-[11px] text-muted tabular-nums">
+          {size.width} × {size.height}
+        </p>
+      )}
+    </div>
   );
 }
 
