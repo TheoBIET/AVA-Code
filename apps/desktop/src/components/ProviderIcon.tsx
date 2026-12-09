@@ -12,11 +12,24 @@ const OPENAI =
 /** The provider's own colour: Claude's orange, OpenAI's in the text colour. */
 export const providerColor = (kind: AgentKind) => (kind === 'claude' ? '#D97757' : 'currentColor');
 
-const IMAGES = { cursor, antigravity, kilo } as const;
+const IMAGES = { cursor, antigravity } as const;
 
 /** Claude's mark for Claude Code, OpenAI's for Codex, Cursor's, Antigravity's and Kilo's own (Orca's icons, MIT). */
 export function ProviderIcon({ kind, className = 'size-3.5' }: { kind: AgentKind; className?: string }) {
-  if (kind === 'cursor' || kind === 'antigravity' || kind === 'kilo') {
+  // Kilo's mark is black on transparent: drawn as a mask in the text colour, so it shows in both themes.
+  if (kind === 'kilo') {
+    return (
+      <span
+        aria-hidden="true"
+        className={`inline-block shrink-0 bg-current ${className}`}
+        style={{
+          mask: `url(${kilo}) center / contain no-repeat`,
+          WebkitMask: `url(${kilo}) center / contain no-repeat`,
+        }}
+      />
+    );
+  }
+  if (kind === 'cursor' || kind === 'antigravity') {
     return (
       <img
         src={IMAGES[kind]}

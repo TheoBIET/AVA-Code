@@ -444,14 +444,31 @@ fn find_account(store: &Store, id: &str) -> Result<Account> {
         .ok_or_else(not_found)
 }
 
+/// Kilo keeps its logins in `$XDG_DATA_HOME/kilo/auth.json` (`~/.local/share/kilo`), one entry per provider: signed in
+/// when there is one. Only the provider names are read, never the tokens.
+fn kilo_identity() -> Identity {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/share"));
+    let providers: Vec<String> = fs::read_to_string(data.join("kilo/auth.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok())
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    Identity {
+        signed_in: !providers.is_empty(),
+        plan: (!providers.is_empty()).then(|| providers.join(", ")),
+        ..Identity::default()
+    }
+}
+
 fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView {
     let identity = match account.kind {
         AgentKind::Claude => claude_identity(&account.home, account.is_default),
         AgentKind::Codex => codex_identity(&account.home),
         AgentKind::Cursor => cursor_identity(),
         AgentKind::Antigravity => antigravity_identity(&account.home),
-        // Its login lives in `auth.json` under the data folder; AVA does not read it.
-        AgentKind::Kilo => Identity::default(),
+        AgentKind::Kilo => kilo_identity(),
     };
     AccountView {
         active: account.id == active_id,
