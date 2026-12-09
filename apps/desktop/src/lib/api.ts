@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { LintResult } from './diagnostics';
+import type { LspSession } from './lsp';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
 export type Repo = {
@@ -113,6 +114,7 @@ export type Scm = {
 export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
 export type ScmBranch = { name: string; current: boolean; remote: boolean };
 
+export type { LspSession };
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
 
 export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
@@ -839,6 +841,8 @@ export type Backend = {
   readImage: (projectId: string, path: string) => Promise<string>;
   /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
   formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
+  /** The language server for a file, started if needed (`lsp.rs`). */
+  lspStart: (projectId: string, path: string) => Promise<LspSession>;
   /** Source control: staged, unstaged and conflicted changes, the branch and its upstream; null outside a repository. */
   scmStatus: (projectId: string) => Promise<Scm | null>;
   scmStage: (projectId: string, paths: string[]) => Promise<void>;
@@ -1018,6 +1022,7 @@ const tauriBackend: Backend = {
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
+  lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
   scmStatus: (projectId) => invoke('scm_status', { projectId }),
   scmStage: (projectId, paths) => invoke('scm_stage', { projectId, paths }),
   scmUnstage: (projectId, paths) => invoke('scm_unstage', { projectId, paths }),

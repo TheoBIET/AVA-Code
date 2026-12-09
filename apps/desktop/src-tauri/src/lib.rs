@@ -21,6 +21,7 @@ mod hermes;
 mod ide;
 mod inline_edit;
 mod lint;
+mod lsp;
 mod manifest;
 mod mcp;
 mod memory;
@@ -182,6 +183,7 @@ pub fn run() {
             board::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(watch::Watches::default());
+            app.manage(lsp::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
@@ -345,6 +347,8 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             format::format_file,
+            lsp::lsp_start,
+            lsp::lsp_send,
             scm::scm_status,
             scm::scm_stage,
             scm::scm_unstage,

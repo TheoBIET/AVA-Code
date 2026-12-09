@@ -742,6 +742,11 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         .find(|path| is_executable(path))
 }
 
+/// A PATH with every folder `find_program` looks in, for a program that runs others (`node` for a script).
+pub fn program_path() -> std::ffi::OsString {
+    std::env::join_paths(search_dirs()).unwrap_or_default()
+}
+
 fn search_dirs() -> Vec<PathBuf> {
     let home = home();
     let mut dirs: Vec<PathBuf> = login_path().to_vec();

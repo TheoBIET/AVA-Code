@@ -806,6 +806,7 @@ export const browserBackend: Backend = {
     }
   },
   sttTranscribe: async () => 'Sample dictated text.',
+  lspStart: async () => ({ kind: 'none' }),
   scmStatus: async () => {
     await delay();
     return structuredClone(sampleScm);

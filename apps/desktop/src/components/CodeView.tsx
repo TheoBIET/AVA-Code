@@ -33,6 +33,7 @@ import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { type LspSession, setLspOpener } from '@/lib/lsp';
 import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import {
@@ -95,6 +96,17 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         })),
     );
   }, [visible, root, tabs, active, buffers]);
+  // Go to definition in another file: it opens here, when it is the project's.
+  const [servers, setServers] = useState<Map<string, LspSession>>(new Map());
+  useEffect(() => {
+    if (!visible || !root) return undefined;
+    setLspOpener((path) => {
+      if (!path.startsWith(`${root}/`)) return false;
+      editor.open(path.slice(root.length + 1), { pin: true });
+      return true;
+    });
+    return () => setLspOpener(null);
+  }, [visible, root, editor]);
   useEffect(() => {
     if (!visible || !root) return undefined;
     return onIdeOpenFile((path) => {
@@ -618,6 +630,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               )}
               {file !== null && (
                 <FileBody
+                  onLsp={(session) =>
+                    setServers((m) => (m.get(file)?.kind === session.kind ? m : new Map(m).set(file, session)))
+                  }
                   projectId={project.id}
                   path={file}
                   buffer={buffers.get(file)}
@@ -716,6 +731,10 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
           )}
           {many && <span className="text-faint">Group {focus + 1}</span>}
           <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
+          <ServerStatus
+            session={servers.get(active)}
+            onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
+          />
           {buffer.encoding && (
             <StatusSelect
               label="Encoding, applied at the next save"
@@ -1062,8 +1081,10 @@ function FileBody({
   onOpenFile,
   onInlineEdit,
   projectId,
+  onLsp,
 }: {
   projectId: string;
+  onLsp: (session: LspSession) => void;
   path: string;
   buffer: Editor['buffers'] extends Map<string, infer B> ? B | undefined : never;
   mode: MarkdownMode;
@@ -1128,6 +1149,8 @@ function FileBody({
               onSelect={onSelect}
               complete={complete}
               onInlineEdit={onInlineEdit}
+              lsp={projectId}
+              onLsp={onLsp}
             />
           </div>
           {mode !== 'code' && (
@@ -1444,6 +1467,34 @@ function ChangesBody({
         </div>
       )}
     </>
+  );
+}
+
+/** The file's language server in the status bar: its name, or a button that installs the missing one. */
+function ServerStatus({
+  session,
+  onInstall,
+}: {
+  session: LspSession | undefined;
+  onInstall: (name: string, install: string) => void;
+}) {
+  if (session?.kind === 'ready') {
+    return (
+      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename">
+        {session.name}
+      </span>
+    );
+  }
+  if (session?.kind !== 'missing') return null;
+  return (
+    <button
+      type="button"
+      title={`No ${session.name} on this Mac: runs “${session.install}” in a terminal; reopen the file after`}
+      onClick={() => onInstall(session.name, session.install)}
+      className="text-accent hover:underline"
+    >
+      Install {session.name}
+    </button>
   );
 }
 

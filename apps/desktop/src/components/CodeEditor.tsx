@@ -38,6 +38,7 @@ import { useEffect, useRef } from 'react';
 
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
 import { ghostText } from '@/lib/ghostText';
+import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
 
 /** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
 const highlight = HighlightStyle.define([
@@ -188,6 +189,8 @@ export function CodeEditor({
   complete,
   original,
   controls = 'review',
+  lsp,
+  onLsp,
 }: {
   path: string;
   text: string;
@@ -195,6 +198,10 @@ export function CodeEditor({
   original?: string;
   /** The buttons on each change of a diff: accept or reject (a proposal), revert only (git), or none. */
   controls?: 'review' | 'revert' | 'none';
+  /** The project whose language server this file talks to: hover, definition, completion, live problems. */
+  lsp?: string;
+  /** What the language server for this file is: running, missing (and how to install it), or none. */
+  onLsp?: (session: LspSession) => void;
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -213,6 +220,14 @@ export function CodeEditor({
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
+  const server = useRef(new Compartment());
+  // The problems shown: the linters' (after a save) and the language server's (while typing).
+  const lintList = useRef<CmDiagnostic[]>([]);
+  const serverUri = useRef<string | null>(null);
+  const showDiagnostics = (target: EditorView) => {
+    const live = serverUri.current ? lspDiagnostics(target, serverUri.current) : [];
+    target.dispatch(setDiagnostics(target.state, [...lintList.current, ...live]));
+  };
   const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
   callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
 
@@ -255,6 +270,7 @@ export function CodeEditor({
         ]),
         keymap.of([...editorKeys, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
+        server.current.of([]),
         ...(original === undefined
           ? []
           : [
@@ -285,8 +301,23 @@ export function CodeEditor({
     void languageOf(path).then((support) => {
       if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
     });
+    let unsubscribe = () => {};
+    if (lsp && !readOnly && original === undefined) {
+      void languageServer(lsp, path).then(({ session, extension, uri }) => {
+        if (cancelled) return;
+        onLsp?.(session);
+        if (!extension || !uri) return;
+        serverUri.current = uri;
+        created.dispatch({ effects: server.current.reconfigure(extension) });
+        unsubscribe = onLspDiagnostics(uri, () => showDiagnostics(created));
+      });
+    } else {
+      onLsp?.({ kind: 'none' });
+    }
     return () => {
       cancelled = true;
+      unsubscribe();
+      serverUri.current = null;
       onReady?.(null);
       created.destroy();
       view.current = null;
@@ -313,7 +344,7 @@ export function CodeEditor({
       const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
       return Math.min(l.from + Math.max(0, column - 1), l.to);
     };
-    const list: CmDiagnostic[] = diagnostics.map((d) => {
+    lintList.current = diagnostics.map((d) => {
       const from = at(d.line, d.column);
       return {
         from,
@@ -323,7 +354,8 @@ export function CodeEditor({
         source: d.source,
       };
     });
-    current.dispatch(setDiagnostics(current.state, list));
+    showDiagnostics(current);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- showDiagnostics reads refs only
   }, [diagnostics, path]);
 
   useEffect(
