@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.29 (2026-12-09)
+
+### New
+
+- Codex sees AVA's editor too: launched from AVA, it gets an `ava-ide` MCP server with the selection, the open files,
+  the problems in them and a way to open a file, as Claude Code does. Nothing to install. Any other MCP client can use
+  `http://127.0.0.1:9130/ide`.
+
 ## 0.3.0-exp.28 (2026-12-09)
 
 ### New
