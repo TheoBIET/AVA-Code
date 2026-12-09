@@ -447,6 +447,23 @@ export const browserBackend: Backend = {
       .map(([name, dir]) => ({ name, path: prefix + name, dir, symlink: false }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
+  hermesInstalls: async () => [
+    { id: 'docker:ava-hermes', name: 'ava-hermes', running: true, dashboard: 'http://127.0.0.1:9129' },
+  ],
+  hermesOverview: async () => {
+    await delay();
+    return {
+      soul: "# Ava\n\nI'm Ava, the team's orchestrator. I keep the projects moving and ask before anything irreversible.",
+      memory: ['Releases go out on Fridays after the checks pass.', 'The checkout uses Stripe Elements.'],
+      user: ['Prefers short answers.', 'Writes code and docs in English.'],
+      config: 'model:\n  default: claude-opus-5-5\n  provider: anthropic\nmemory:\n  memory_enabled: true\n',
+      model: 'claude-opus-5-5',
+      pendingSkills: [
+        { id: 'a1', action: 'create', summary: 'Release checklist for the checkout service' },
+        { id: 'b2', action: 'write_file', summary: 'Update the Stripe webhook notes' },
+      ],
+    };
+  },
   commitSkill: async () =>
     '# Gitmoji commits\n\n- Subject: `<emoji> <message>`, English, imperative, 50 characters at most.',
   generateCommitMessage: async () => {

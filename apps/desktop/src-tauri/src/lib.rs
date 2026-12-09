@@ -6,6 +6,7 @@ mod code;
 mod cover;
 mod commit;
 mod discord;
+mod hermes;
 mod docker;
 mod file_ops;
 mod files;
@@ -225,6 +226,8 @@ pub fn run() {
             commit::commit_skill,
             commit::generate_commit_message,
             commit::commit_changes,
+            hermes::hermes_installs,
+            hermes::hermes_overview,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,

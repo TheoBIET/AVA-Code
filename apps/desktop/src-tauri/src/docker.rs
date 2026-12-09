@@ -106,7 +106,7 @@ pub struct Network {
     pub in_project: bool,
 }
 
-fn docker(args: &[&str]) -> Result<String> {
+pub(crate) fn docker(args: &[&str]) -> Result<String> {
     let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
     let output = Command::new(program)
         .args(args)

@@ -1,32 +1,58 @@
-import { ChevronRight, Plus } from 'lucide-react';
+import { Bot, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
 import { baseName, formatDuration } from '@/lib/format';
 import { isStarted, shownServices } from '@/lib/tasks';
 
+import { HermesView } from './HermesView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { ProviderIcon } from './ProviderIcon';
 import { useInterval } from './statusbar/Segment';
 import { StatusIcon, statusColor } from './StatusIcon';
+import { type TabOption, Tabs } from './Tabs';
+import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
 
 /**
  * AVA's home, like Discord's: what is happening across every project. The agents working right now and where, the
  * tasks in progress, then the projects themselves.
  */
-export function HomeView({
-  projects,
-  loadingIcons,
-  onOpen,
-  onCreate,
-}: {
+type HomeProps = {
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
-}) {
+};
+
+type HomeTab = 'overview' | 'hermes';
+const HOME_TABS: TabOption<HomeTab>[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'hermes', label: 'Hermes', icon: Bot },
+];
+const HOME_TAB_KEY = 'ava.home.tab';
+
+/** The home's tabs: what happens across the projects, and Hermes, the agent that orchestrates them. */
+export function HomeView(props: HomeProps) {
+  const [tab, setTab] = useState<HomeTab>(() =>
+    localStorage.getItem(HOME_TAB_KEY) === 'hermes' ? 'hermes' : 'overview',
+  );
+  const choose = (next: HomeTab) => {
+    localStorage.setItem(HOME_TAB_KEY, next);
+    setTab(next);
+  };
+  return (
+    <>
+      <TitleBarSlot>
+        <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} className="ml-1" />
+      </TitleBarSlot>
+      {tab === 'hermes' ? <HermesView /> : <HomeOverview {...props} />}
+    </>
+  );
+}
+
+function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
   const [running, setRunning] = useState<AgentProcess[] | null>(null);
   const load = useCallback(() => {
     api.resources().then(

@@ -72,6 +72,17 @@ export type Service = {
 /** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
 export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
+/** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
+export type HermesInstall = { id: string; name: string; running: boolean; dashboard: string | null };
+export type HermesOverview = {
+  soul: string | null;
+  memory: string[];
+  user: string[];
+  config: string | null;
+  model: string | null;
+  pendingSkills: { id: string; action: string; summary: string }[];
+};
+
 export type TaskStatus =
   | 'backlog'
   | 'draft'
@@ -450,6 +461,8 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
+  hermesInstalls: () => Promise<HermesInstall[]>;
+  hermesOverview: (install: string) => Promise<HermesOverview>;
   openInEditor: (projectId: string, path: string) => Promise<void>;
   openWithDefault: (projectId: string, path: string) => Promise<void>;
   openInTerminal: (projectId: string, path: string) => Promise<void>;
@@ -557,6 +570,8 @@ const tauriBackend: Backend = {
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
+  hermesInstalls: () => invoke('hermes_installs'),
+  hermesOverview: (install) => invoke('hermes_overview', { install }),
   openInEditor: (projectId, path) => invoke('open_in_editor', { projectId, path }),
   openWithDefault: (projectId, path) => invoke('open_with_default', { projectId, path }),
   openInTerminal: (projectId, path) => invoke('open_in_terminal', { projectId, path }),
