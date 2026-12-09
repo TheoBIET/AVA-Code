@@ -71,17 +71,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const [layout, setLayout] = useState<Layout>(() => {
     const saved = stored(key);
     const tabs = [...saved.tabs, ...storedBrowsers(projectId)];
-    return {
-      tabs,
-      groups: [
-        group(
-          tabs.map((t) => t.path),
-          saved.active,
-        ),
-      ],
-      focus: 0,
-      direction: 'columns',
-    };
+    return { tabs, ...arranged(tabs, saved), focus: 0 };
   });
   const { tabs, groups, focus, direction } = layout;
   const active = groups[focus]?.active ?? null;
@@ -115,12 +105,18 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   useEffect(() => {
     if (shownKey.current !== key) return;
     const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false }));
-    localStorage.setItem(key, JSON.stringify({ tabs: files, active: active && isFilePath(active) ? active : null }));
+    // The groups too, with what they show that outlives the app: files and pages.
+    const kept = (p: string | null) => p !== null && (isFilePath(p) || p.startsWith('browser-'));
+    const shape = groups.map((g) => ({ paths: g.paths.filter(kept), active: kept(g.active) ? g.active : null }));
+    localStorage.setItem(
+      key,
+      JSON.stringify({ tabs: files, active: active && isFilePath(active) ? active : null, groups: shape, direction }),
+    );
     const browsers = tabs
       .filter((t) => t.kind === 'browser')
       .map((t) => ({ path: t.path, url: t.url, title: t.title }));
     localStorage.setItem(`ava.browsers.${projectId}`, JSON.stringify(browsers));
-  }, [key, projectId, tabs, active]);
+  }, [key, projectId, tabs, active, groups, direction]);
 
   // A tab no group shows any more: its text goes.
   useEffect(() => {
@@ -562,7 +558,32 @@ function storedBrowsers(projectId: string): EditorTab[] {
   }
 }
 
-function stored(key: string): { tabs: EditorTab[]; active: string | null } {
+type Stored = {
+  tabs: EditorTab[];
+  active: string | null;
+  groups?: { paths: string[]; active: string | null }[];
+  direction?: SplitDirection;
+};
+
+/** The groups as last left: each keeps the tabs still open; a tab in none goes to the first. */
+function arranged(tabs: EditorTab[], saved: Stored): { groups: EditorGroup[]; direction: SplitDirection } {
+  const open = new Set(tabs.map((t) => t.path));
+  const shapes = (saved.groups ?? []).slice(0, MAX_GROUPS);
+  const groups = shapes.map((g) => {
+    const paths = g.paths.filter((p) => open.has(p));
+    return group(paths, g.active && paths.includes(g.active) ? g.active : (paths[0] ?? null));
+  });
+  if (groups.length === 0) groups.push(group([], saved.active));
+  const placed = new Set(groups.flatMap((g) => g.paths));
+  const first = groups[0];
+  if (first) {
+    first.paths = [...first.paths, ...tabs.map((t) => t.path).filter((p) => !placed.has(p))];
+    first.active ??= saved.active && open.has(saved.active) ? saved.active : (first.paths[0] ?? null);
+  }
+  return { groups, direction: saved.direction === 'rows' ? 'rows' : 'columns' };
+}
+
+function stored(key: string): Stored {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (typeof value !== 'object' || value === null) return { tabs: [], active: null };
@@ -575,6 +596,20 @@ function stored(key: string): { tabs: EditorTab[]; active: string | null } {
           : [],
       ),
       active,
+      groups:
+        'groups' in value && Array.isArray(value.groups)
+          ? value.groups.flatMap((g: unknown) =>
+              typeof g === 'object' && g !== null && 'paths' in g && Array.isArray(g.paths)
+                ? [
+                    {
+                      paths: g.paths.filter((p: unknown): p is string => typeof p === 'string'),
+                      active: 'active' in g && typeof g.active === 'string' ? g.active : null,
+                    },
+                  ]
+                : [],
+            )
+          : undefined,
+      direction: 'direction' in value && value.direction === 'rows' ? 'rows' : 'columns',
     };
   } catch {
     return { tabs: [], active: null };

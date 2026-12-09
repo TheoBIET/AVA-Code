@@ -15,7 +15,16 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react';
-import { type CSSProperties, type DragEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type DragEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { AGENT_NAMES, type Project, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
@@ -354,7 +363,10 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   // The groups in one grid: a row for each group's tabs, a row for what it shows. Terminals and pages are children of
   // the grid itself, placed over their group, so moving them to another group never restarts them.
   const { groups, focus, direction } = editor;
-  const grid = gridOf(groups.length, direction);
+  const shapeKey = groups.length === 2 ? `2-${direction}` : String(groups.length);
+  const [sizes, setSizes] = useSizes(project.id, shapeKey);
+  const grid = gridOf(groups.length, direction, sizes);
+  const box = useRef<HTMLDivElement>(null);
   const many = groups.length > 1;
   const groupOf = (path: string) => {
     const at = groups.findIndex((g) => g.active === path);
@@ -380,7 +392,21 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 
   return (
     <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex animate-enter' : 'hidden'}`}>
-      <div className="grid min-h-0 flex-1" style={{ gridTemplateColumns: grid.columns, gridTemplateRows: grid.rows }}>
+      <div
+        ref={box}
+        className="relative grid min-h-0 flex-1"
+        style={{ gridTemplateColumns: grid.columns, gridTemplateRows: grid.rows }}
+      >
+        {/* The lines between groups: drag one to share the room differently, double-click to even it out. */}
+        {grid.splits.map((split) => (
+          <SplitHandle
+            key={`${split.axis}-${split.index}`}
+            split={split}
+            box={box}
+            sizes={sizes[split.axis]}
+            onSizes={(next) => setSizes((s) => ({ ...s, [split.axis]: next }))}
+          />
+        ))}
         {groups.map((group, at) => {
           const cell = grid.cell(at);
           const edges = `${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`;
@@ -543,20 +569,131 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 const TAB_DRAG = 'application/x-ava-tab';
 
 /** The grid for n groups: two side by side or stacked, three side by side, four in a square. */
-function gridOf(count: number, direction: SplitDirection) {
-  const rows = (n: number) => Array.from({ length: n }, () => 'auto minmax(0, 1fr)').join(' ');
-  const columns = (n: number) => Array.from({ length: n }, () => 'minmax(0, 1fr)').join(' ');
-  if (count === 4) {
-    return {
-      columns: columns(2),
-      rows: rows(2),
-      cell: (i: number) => ({ column: (i % 2) + 1, top: Math.floor(i / 2) * 2 + 1 }),
+type Sizes = { columns: number[]; rows: number[] };
+type Split = { axis: keyof Sizes; index: number; at: number };
+
+/** How many columns and rows each shape has. */
+function shapeOf(count: number, direction: SplitDirection): { columns: number; rows: number } {
+  if (count === 4) return { columns: 2, rows: 2 };
+  if (count === 2 && direction === 'rows') return { columns: 1, rows: 2 };
+  return { columns: count, rows: 1 };
+}
+
+/** The grid for n groups, each column and row its share of the room. */
+function gridOf(count: number, direction: SplitDirection, sizes: Sizes) {
+  const shape = shapeOf(count, direction);
+  const share = (list: number[], n: number) => Array.from({ length: n }, (_, i) => list[i] ?? 1);
+  const columns = share(sizes.columns, shape.columns);
+  const rows = share(sizes.rows, shape.rows);
+  const splits: Split[] = [];
+  const cumulative = (list: number[], axis: keyof Sizes) => {
+    const total = list.reduce((a, b) => a + b, 0);
+    let sum = 0;
+    for (let i = 0; i < list.length - 1; i++) {
+      sum += list[i] ?? 1;
+      splits.push({ axis, index: i, at: sum / total });
+    }
+  };
+  cumulative(columns, 'columns');
+  cumulative(rows, 'rows');
+  // A square of four, a stack of two, or side by side.
+  let cell = (i: number) => ({ column: i + 1, top: 1 });
+  if (shape.rows === 2) cell = (i: number) => ({ column: 1, top: i * 2 + 1 });
+  if (shape.rows === 2 && shape.columns === 2)
+    cell = (i: number) => ({ column: (i % 2) + 1, top: Math.floor(i / 2) * 2 + 1 });
+  return {
+    columns: columns.map((f) => `minmax(0, ${f}fr)`).join(' '),
+    rows: rows.map((f) => `auto minmax(0, ${f}fr)`).join(' '),
+    cell,
+    splits,
+  };
+}
+
+/** The shares of the room, per project and shape, remembered. */
+function useSizes(projectId: string, shape: string) {
+  const key = `ava.editorSizes.${projectId}.${shape}`;
+  const read = (): Sizes => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+      if (typeof value === 'object' && value !== null && 'columns' in value && 'rows' in value) {
+        const numbers = (list: unknown) =>
+          Array.isArray(list) ? list.filter((n): n is number => typeof n === 'number' && n > 0) : [];
+        return { columns: numbers(value.columns), rows: numbers(value.rows) };
+      }
+    } catch {
+      // Even shares.
+    }
+    return { columns: [], rows: [] };
+  };
+  const [state, setState] = useState<{ key: string; sizes: Sizes }>(() => ({ key, sizes: read() }));
+  const sizes = state.key === key ? state.sizes : read();
+  const set = (change: (sizes: Sizes) => Sizes) => {
+    const next = change(sizes);
+    localStorage.setItem(key, JSON.stringify(next));
+    setState({ key, sizes: next });
+  };
+  return [sizes, set] as const;
+}
+
+/** A line between two groups, dragged to resize them. */
+function SplitHandle({
+  split,
+  box,
+  sizes,
+  onSizes,
+}: {
+  split: Split;
+  box: RefObject<HTMLDivElement | null>;
+  sizes: number[];
+  onSizes: (sizes: number[]) => void;
+}) {
+  const vertical = split.axis === 'columns';
+  // Rows have a tab strip (36px) above each: the line sits after the first strip and its share of the rest.
+  const style: CSSProperties = vertical
+    ? { left: `calc(${split.at * 100}% - 3px)`, top: 0, bottom: 0, width: 6 }
+    : { top: `calc(36px + (100% - 72px) * ${split.at} - 3px)`, left: 0, right: 0, height: 6 };
+  function drag(event: PointerEvent<HTMLDivElement>) {
+    const rect = box.current?.getBoundingClientRect();
+    if (!rect) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const n = Math.max(sizes.length, split.index + 2);
+    const base = Array.from({ length: n }, (_, i) => sizes[i] ?? 1);
+    const total = base.reduce((a, b) => a + b, 0);
+    const before = base.slice(0, split.index).reduce((a, b) => a + b, 0);
+    const pair = (base[split.index] ?? 1) + (base[split.index + 1] ?? 1);
+    const move = (e: globalThis.PointerEvent) => {
+      const at = vertical ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top - 36) / (rect.height - 72);
+      const first = Math.min(pair * 0.85, Math.max(pair * 0.15, at * total - before));
+      const next = [...base];
+      next[split.index] = first;
+      next[split.index + 1] = pair - first;
+      onSizes(next);
     };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = vertical ? 'col-resize' : 'row-resize';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
   }
-  if (count === 2 && direction === 'rows') {
-    return { columns: columns(1), rows: rows(2), cell: (i: number) => ({ column: 1, top: i * 2 + 1 }) };
-  }
-  return { columns: columns(count), rows: rows(1), cell: (i: number) => ({ column: i + 1, top: 1 }) };
+  return (
+    <div
+      role="separator"
+      aria-orientation={vertical ? 'vertical' : 'horizontal'}
+      onPointerDown={drag}
+      onDoubleClick={() => onSizes([])}
+      style={style}
+      className={`group/split absolute z-10 ${vertical ? 'cursor-col-resize' : 'cursor-row-resize'}`}
+    >
+      <span
+        className={`absolute bg-accent opacity-0 transition-opacity duration-100 group-hover/split:opacity-100 ${
+          vertical ? 'inset-y-0 left-[2.5px] w-px' : 'inset-x-0 top-[2.5px] h-px'
+        }`}
+      />
+    </div>
+  );
 }
 
 function isMarkdown(path: string): boolean {
