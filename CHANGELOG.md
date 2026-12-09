@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.18 (2026-12-09)
+
+- **A Simulator tab**: iOS simulators and Android emulators from the + menu of a tab group (once Xcode or the Android SDK is there): list, boot and shut down devices, see their screen, open an address in the device's browser.
+- **Folders dropped from Finder** onto the file explorer are copied in, and undo puts them in the Trash.
+- **Skeletons instead of loading text** for the branches list, the petdex.dev catalogue and a service's repository badges.
+
 ## 0.4.0-exp.17 (2026-12-09)
 
 ### New
