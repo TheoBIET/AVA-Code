@@ -19,15 +19,18 @@ export type AppIconId = (typeof APP_ICONS)[number]['id'];
 
 type AppIcon = (typeof APP_ICONS)[number];
 
-/** The icon as an SVG on the macOS icon grid: an 824 squircle with a 100 margin, as `public/logo.svg`. */
+/**
+ * The icon as an SVG on the macOS icon grid: an 824 rounded square with a 100 margin, as `public/logo.svg`. A plain
+ * macOS app icon, not a squircle: squircles are AVA's own shape inside the app.
+ */
 export function appIconSvg(icon: AppIcon): string {
   const [top, bottom] = icon.ground;
   // A light ground needs a dark edge to stand out on a light Dock or settings page.
   const edge = icon.id === 'light' ? '#000000' : '#ffffff';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>
-<path d="M512 100C182.4 100 100 182.4 100 512s82.4 412 412 412 412-82.4 412-412S841.6 100 512 100Z" fill="url(#g)"/>
-<path d="M512 100.5C182.8 100.5 100.5 182.8 100.5 512s82.3 411.5 411.5 411.5 411.5-82.3 411.5-411.5S841.2 100.5 512 100.5Z" fill="none" stroke="${edge}" stroke-opacity="${icon.id === 'light' ? 0.14 : 0.1}"/>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+<rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="${edge}" stroke-opacity="${icon.id === 'light' ? 0.14 : 0.1}"/>
 <path d="M322 704 L512 300 L702 704" fill="none" stroke="${icon.mark}" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="436" y="560" width="152" height="60" rx="14" fill="${icon.bar}"/>
 </svg>`;
