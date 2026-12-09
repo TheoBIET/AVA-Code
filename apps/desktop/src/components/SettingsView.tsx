@@ -18,7 +18,9 @@ import {
   type LucideIcon,
   Palette,
   Plug,
+  RefreshCw,
   Search,
+  ShieldCheck,
   Smile,
   Sparkles,
   SquareTerminal,
@@ -33,6 +35,9 @@ import {
   type AppRelease,
   type BranchBuild,
   type KeepAwakeStatus,
+  type MacosPermission,
+  type MacosPermissionId,
+  type MacosPermissionStatus,
   type Project,
   type SpeechStatus,
   api,
@@ -88,6 +93,7 @@ export type SettingsSection =
   | 'gitmoji'
   | 'appearance'
   | 'awake'
+  | 'permissions'
   | 'discord'
   | 'updates'
   | 'patchNotes'
@@ -137,6 +143,12 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { id: 'appearance', label: 'Appearance', icon: Palette, keywords: 'theme dark light font zoom' },
       { id: 'awake', label: 'Keep awake', icon: Coffee, keywords: 'sleep caffeinate' },
+      {
+        id: 'permissions',
+        label: 'macOS permissions',
+        icon: ShieldCheck,
+        keywords: 'accessibility screen recording microphone full disk access automation privacy tcc',
+      },
       { id: 'discord', label: 'Discord', icon: Gamepad2, keywords: 'presence status' },
       { id: 'updates', label: 'Updates', icon: Download, keywords: 'channel experimental stable release notes' },
       { id: 'patchNotes', label: 'Patch notes', icon: ScrollText, keywords: 'changelog releases what is new versions' },
@@ -308,6 +320,7 @@ export function SettingsModal({
               {section === 'integrations' && <BoardsMcp projects={projects} />}
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
+              {section === 'permissions' && <MacosPermissionsSettings />}
               {section === 'editor' && <EditorSettings />}
               {section === 'ai' && <AiSettings />}
               {section === 'dictation' && <DictationSettings />}
@@ -499,6 +512,101 @@ function ResumeSettings({ set }: { set: (key: string, value: unknown) => void })
         </Group>
       )}
     </>
+  );
+}
+
+const MACOS_PERMISSIONS: {
+  id: MacosPermissionId;
+  label: string;
+  detail: string;
+}[] = [
+  {
+    id: 'accessibility',
+    label: 'Accessibility',
+    detail: 'Agents and automation that drive other apps.',
+  },
+  {
+    id: 'screenRecording',
+    label: 'Screen Recording',
+    detail: 'Screenshots the agents take of the Mac.',
+  },
+  {
+    id: 'microphone',
+    label: 'Microphone',
+    detail: 'Dictation with the local Whisper model.',
+  },
+  {
+    id: 'fullDiskAccess',
+    label: 'Full Disk Access',
+    detail: "Reading agents' and other apps' data on this Mac.",
+  },
+  {
+    id: 'automation',
+    label: 'Automation',
+    detail: 'Opening files and terminals in Terminal and Finder.',
+  },
+];
+
+function permissionStatusLabel(status: MacosPermissionStatus | undefined): string {
+  if (status === 'granted') return 'Granted';
+  if (status === 'notGranted') return 'Not granted';
+  return 'Unknown';
+}
+
+function permissionStatusClass(status: MacosPermissionStatus | undefined): string {
+  if (status === 'granted') return 'text-success';
+  if (status === 'notGranted') return 'text-warning';
+  return 'text-muted';
+}
+
+function MacosPermissionsSettings() {
+  const [list, setList] = useState<MacosPermission[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = () => {
+    setLoading(true);
+    setError(null);
+    void api.macosPermissions().then(
+      (next) => {
+        setList(next);
+        setLoading(false);
+      },
+      (e: unknown) => {
+        setError(errorMessage(e));
+        setLoading(false);
+      },
+    );
+  };
+  useEffect(refresh, []);
+  const byId = new Map((list ?? []).map((p) => [p.id, p.status]));
+  return (
+    <Group
+      title="macOS permissions"
+      detail="Privacy access AVA's features need on this Mac. Checking never asks macOS; open System Settings to grant one, then check again."
+    >
+      <div className="flex justify-end">
+        <Button onClick={refresh} disabled={loading}>
+          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Check again
+        </Button>
+      </div>
+      <div className="rounded-lg border border-border px-4">
+        {MACOS_PERMISSIONS.map((permission) => {
+          const status = byId.get(permission.id);
+          return (
+            <Row key={permission.id} label={permission.label} detail={permission.detail}>
+              <span className={`text-[13px] ${permissionStatusClass(status)}`}>
+                {list === null && loading ? '…' : permissionStatusLabel(status)}
+              </span>
+              <Button onClick={() => void api.openMacosPermission(permission.id).catch(() => {})}>
+                Open System Settings
+              </Button>
+            </Row>
+          );
+        })}
+      </div>
+      {error && <p className="text-[13px] text-warning">{error}</p>}
+    </Group>
   );
 }
 

@@ -15,6 +15,7 @@ import {
   type Manifest,
   type Service,
   type KeepAwakeStatus,
+  type MacosPermission,
   type Port,
   type Backend,
   type GitHubAccount,
@@ -1517,6 +1518,15 @@ export const browserBackend: Backend = {
     keepAwake = { mode, active: mode === 'on' };
     return keepAwake;
   },
+  // Halden's Mac: agents and dictation work; Full Disk Access still off (Safari bookmarks stay locked).
+  macosPermissions: async (): Promise<MacosPermission[]> => [
+    { id: 'accessibility', status: 'granted' },
+    { id: 'screenRecording', status: 'granted' },
+    { id: 'microphone', status: 'granted' },
+    { id: 'fullDiskAccess', status: 'notGranted' },
+    { id: 'automation', status: 'unknown' },
+  ],
+  openMacosPermission: async () => {},
   cliUpdates: async () => [
     { kind: 'codex', name: 'Codex', current: '0.169.0', latest: '0.174.0' },
     { kind: 'claude', name: 'Claude Code', current: '2.1.339', latest: '2.1.352' },

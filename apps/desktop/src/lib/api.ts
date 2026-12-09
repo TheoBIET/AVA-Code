@@ -918,6 +918,11 @@ export type UsageReport = {
 
 export type KeepAwakeMode = 'off' | 'on' | 'agent';
 export type KeepAwakeStatus = { mode: KeepAwakeMode; active: boolean };
+
+/** Privacy permissions AVA needs on macOS. Status is read without prompting. */
+export type MacosPermissionId = 'accessibility' | 'screenRecording' | 'microphone' | 'fullDiskAccess' | 'automation';
+export type MacosPermissionStatus = 'granted' | 'notGranted' | 'unknown';
+export type MacosPermission = { id: MacosPermissionId; status: MacosPermissionStatus };
 export type CliUpdate = { kind: AgentKind; name: string; current: string; latest: string };
 /** `cpu` in percent of one core, `memory` in bytes. */
 export type Load = { cpu: number; memory: number };
@@ -1264,6 +1269,10 @@ export type Backend = {
   usageReport: (days: number) => Promise<UsageReport>;
   keepAwakeStatus: () => Promise<KeepAwakeStatus>;
   setKeepAwake: (mode: KeepAwakeMode) => Promise<KeepAwakeStatus>;
+  /** macOS privacy permissions AVA's features need; never triggers a system prompt. */
+  macosPermissions: () => Promise<MacosPermission[]>;
+  /** Opens the System Settings privacy pane for this permission. */
+  openMacosPermission: (id: MacosPermissionId) => Promise<void>;
   cliUpdates: () => Promise<CliUpdate[]>;
   /** Runs the CLI's own update in Terminal. */
   cliUpdate: (kind: AgentKind) => Promise<void>;
@@ -1495,6 +1504,8 @@ const tauriBackend: Backend = {
   usageReport: (days) => invoke('usage_report', { days }),
   keepAwakeStatus: () => invoke('keep_awake_status'),
   setKeepAwake: (mode) => invoke('set_keep_awake', { mode }),
+  macosPermissions: () => invoke('macos_permissions'),
+  openMacosPermission: (id) => invoke('open_macos_permission', { id }),
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),
   resources: () => invoke('resources'),

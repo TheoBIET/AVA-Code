@@ -30,6 +30,7 @@ mod inline_edit;
 mod launch;
 mod lint;
 mod lsp;
+mod macos_permissions;
 mod manifest;
 mod mcp;
 mod memory;
@@ -272,6 +273,8 @@ pub fn run() {
             usage::usage_report,
             status::keep_awake_status,
             status::set_keep_awake,
+            macos_permissions::macos_permissions,
+            macos_permissions::open_macos_permission,
             status::cli_updates,
             status::cli_update,
             status::resources,
