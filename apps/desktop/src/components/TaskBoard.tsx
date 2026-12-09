@@ -1,5 +1,6 @@
 import {
   Archive,
+  Ban,
   Box,
   CalendarDays,
   CircleDashed,
@@ -42,6 +43,7 @@ import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
 import { TagChip } from './TaskActivity';
+import { openBlockers } from './TaskLinks';
 import { TaskList } from './TaskList';
 import { TaskModal } from './TaskModal';
 import { Button, IconButton, Input } from './ui';
@@ -650,6 +652,7 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
   const people = useTaskAssignees(project.tasks, task);
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
+  const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
 
   return (
     <button
@@ -670,6 +673,16 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
         {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
         <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
       </span>
+      {waiting.length > 0 && (
+        <span
+          className="flex min-w-0 items-center gap-1.5 text-xs text-warning"
+          title={`Waiting on ${waiting.map((t) => t.title).join(', ')}`}
+        >
+          <Ban className="size-3.5 shrink-0" />
+          <span className="truncate">Blocked by {waiting[0]?.title}</span>
+          {waiting.length > 1 && <span className="shrink-0">+{waiting.length - 1}</span>}
+        </span>
+      )}
       {task.tags && task.tags.length > 0 && (
         <span className="flex flex-wrap gap-1">
           {task.tags.slice(0, 4).map((tag) => (

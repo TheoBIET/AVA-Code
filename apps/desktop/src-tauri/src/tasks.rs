@@ -70,6 +70,9 @@ pub struct Task {
     /// Free labels, as written: `bug`, `design`…
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The tasks that must be done first: this one requires them, they block it.
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
     #[serde(default)]
     pub comments: Vec<Comment>,
     /// What happened to the task, oldest first: who changed what, from what to what.
@@ -197,6 +200,9 @@ pub struct TaskFields {
     /// When left out, the tags stay.
     #[serde(default)]
     pub(crate) tags: Option<Vec<String>>,
+    /// The tasks that block it; when left out, they stay.
+    #[serde(default)]
+    pub(crate) blocked_by: Option<Vec<String>>,
 }
 
 impl TaskFields {
@@ -215,6 +221,7 @@ impl TaskFields {
             due: task.due.clone(),
             archived: task.archived,
             tags: Some(task.tags.clone()),
+            blocked_by: Some(task.blocked_by.clone()),
         }
     }
 }
@@ -348,6 +355,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         due: None,
         archived: false,
         tags: Vec::new(),
+        blocked_by: Vec::new(),
         comments: Vec::new(),
         activity: vec![Activity {
             at: created_at,
@@ -378,6 +386,31 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     let issue = link(fields.issue)?;
     let version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     let due = day(fields.due)?;
+    let blocked_by = match fields.blocked_by {
+        Some(ids) => blockers(project, id, ids)?,
+        None => project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.blocked_by.clone())
+            .unwrap_or_default(),
+    };
+    let titles = |ids: &[String]| -> Option<String> {
+        let names: Vec<&str> = ids
+            .iter()
+            .filter_map(|b| project.tasks.iter().find(|t| &t.id == b).map(|t| t.title.as_str()))
+            .collect();
+        Some(names.join(", ")).filter(|n| !n.is_empty())
+    };
+    let blockers_before = titles(
+        &project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(not_found)?
+            .blocked_by,
+    );
+    let blockers_after = titles(&blocked_by);
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
     let archiving = task.archived != archived;
@@ -404,6 +437,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         Some(task.tags.join(", ")).filter(|t| !t.is_empty()),
         Some(tags.join(", ")).filter(|t| !t.is_empty()),
     );
+    differs("blockedBy", blockers_before, blockers_after);
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
     }
@@ -422,6 +456,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.version = version;
     task.due = due;
     task.tags = tags;
+    task.blocked_by = blocked_by;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
@@ -467,7 +502,62 @@ pub(crate) fn delete(project: &mut Project, id: &str) -> Result<()> {
     let mut doomed = descendants(project, id);
     doomed.push(id.to_owned());
     project.tasks.retain(|t| !doomed.contains(&t.id));
+    // What they blocked is free of them.
+    for task in &mut project.tasks {
+        task.blocked_by.retain(|b| !doomed.contains(b));
+    }
     Ok(())
+}
+
+/// The tasks that block `id`, checked: on the board, not itself, and no loop (a task waiting on itself through others).
+fn blockers(project: &Project, id: &str, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for blocker in ids {
+        if blocker == id {
+            return Err("A task cannot block itself.".into());
+        }
+        if !project.tasks.iter().any(|t| t.id == blocker) {
+            return Err(not_found());
+        }
+        if waits_on(project, &blocker, id) {
+            return Err("That task already waits on this one: they would block each other.".into());
+        }
+        if !out.contains(&blocker) {
+            out.push(blocker);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `task` waits on `other`, directly or through the tasks it waits on.
+fn waits_on(project: &Project, task: &str, other: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut todo = vec![task];
+    while let Some(next) = todo.pop() {
+        if seen.contains(&next) {
+            continue;
+        }
+        seen.push(next);
+        let Some(t) = project.tasks.iter().find(|t| t.id == next) else {
+            continue;
+        };
+        for b in &t.blocked_by {
+            if b == other {
+                return true;
+            }
+            todo.push(b);
+        }
+    }
+    false
+}
+
+/// The tasks blocking `task` that are not done yet.
+pub(crate) fn open_blockers<'a>(project: &'a Project, task: &Task) -> Vec<&'a Task> {
+    task.blocked_by
+        .iter()
+        .filter_map(|b| project.tasks.iter().find(|t| &t.id == b))
+        .filter(|t| t.status != Status::Done && !t.archived)
+        .collect()
 }
 
 /// The ids of a task's sub-tasks, theirs, and so on.
@@ -552,6 +642,44 @@ mod tests {
             ]
         );
         assert_eq!(task.comments[0].body, "Looks done");
+    }
+
+    #[test]
+    fn tasks_block_others_without_loops() {
+        let mut p = project();
+        let api = add(&mut p, "API", None, None).unwrap();
+        let ui = add(&mut p, "UI", None, None).unwrap();
+        let docs = add(&mut p, "Docs", None, None).unwrap();
+        let block = |p: &mut Project, id: &str, by: &[&str]| {
+            let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == id).unwrap());
+            fields.blocked_by = Some(by.iter().map(|b| (*b).to_owned()).collect());
+            update(p, id, fields, YOU)
+        };
+        block(&mut p, &ui, &[&api]).unwrap();
+        block(&mut p, &docs, &[&ui]).unwrap();
+        assert!(
+            block(&mut p, &api, &[&docs]).is_err(),
+            "API would wait on itself through Docs and UI"
+        );
+        assert!(block(&mut p, &api, &[&api]).is_err());
+        let docs_task = p.tasks.iter().find(|t| t.id == docs).unwrap().clone();
+        assert_eq!(open_blockers(&p, &docs_task).len(), 1);
+        assert_eq!(
+            p.tasks
+                .iter()
+                .find(|t| t.id == ui)
+                .unwrap()
+                .activity
+                .last()
+                .unwrap()
+                .action,
+            "blockedBy"
+        );
+        delete(&mut p, &ui).unwrap();
+        assert!(
+            p.tasks.iter().find(|t| t.id == docs).unwrap().blocked_by.is_empty(),
+            "a deleted blocker goes"
+        );
     }
 
     fn project() -> Project {

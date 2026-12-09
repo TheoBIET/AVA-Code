@@ -40,6 +40,7 @@ import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { NewTaskInput } from './TaskBoard';
+import { TaskLinks } from './TaskLinks';
 import { Button, IconButton } from './ui';
 
 type Props = {
@@ -203,6 +204,8 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   ))}
               </section>
             )}
+
+            <TaskLinks project={project} task={task} actions={actions} readOnly={false} onOpen={onOpen} />
 
             <TaskSessions project={project} taskId={task.id} />
 

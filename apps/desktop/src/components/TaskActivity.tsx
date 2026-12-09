@@ -136,6 +136,8 @@ function sentence({ action, from, to }: Activity): string {
       return to ? 'linked an issue' : 'unlinked the issue';
     case 'tags':
       return set('the tags', to ?? '');
+    case 'blockedBy':
+      return to ? `made it wait on ${to}` : 'removed what it waited on';
     case 'archived':
       return 'archived it';
     case 'restored':

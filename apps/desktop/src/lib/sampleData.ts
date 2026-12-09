@@ -53,7 +53,7 @@ function service(id: string, name: string, url: string): Service {
 }
 
 type Extra = Partial<
-  Pick<Task, 'priority' | 'version' | 'due' | 'pullRequest' | 'issue' | 'description' | 'parentId'>
+  Pick<Task, 'priority' | 'version' | 'due' | 'pullRequest' | 'issue' | 'description' | 'parentId' | 'blockedBy'>
 > & {
   services?: string[];
 };
@@ -253,6 +253,8 @@ export function sampleProjects(): Project[] {
         }),
         task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
           ...p('high'),
+          // Retries under load would charge twice without them.
+          blockedBy: ['t2'],
           version: '2.5.0',
           services: ['s2'],
         }),

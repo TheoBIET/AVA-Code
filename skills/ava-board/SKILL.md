@@ -15,6 +15,9 @@ this skill.
 project). `list_tasks` for that project; the task you work on is the one the user named, or the one whose title matches
 the work. If none does and the work is more than a quick fix, ask whether to create one.
 
+A task with `waitingOn` waits on unfinished tasks (`blockedBy`): do not start it before them unless the user asks. When
+a task you create needs another done first, say so with `update_task` and `blocked_by` (all the ids it waits on).
+
 ## Move it as the work goes
 
 | When                                  | `update_task`                                 |

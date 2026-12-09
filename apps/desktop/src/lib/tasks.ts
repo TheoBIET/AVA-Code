@@ -36,6 +36,7 @@ export function taskFields(task: Task): TaskFields {
     due: task.due,
     archived: task.archived ?? false,
     tags: task.tags ?? [],
+    blockedBy: task.blockedBy ?? [],
   };
 }
 

@@ -201,6 +201,8 @@ export type Task = {
   archived?: boolean;
   /** Free labels: `bug`, `design`… */
   tags?: string[];
+  /** The tasks that must be done first: this one requires them, they block it. */
+  blockedBy?: string[];
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
@@ -214,7 +216,7 @@ export type TaskComment = { id: string; author: TaskActor; body: string; created
 export type TaskActivity = {
   at: number;
   actor: TaskActor;
-  /** created, status, priority, title, version, due, pullRequest, issue, tags, archived, restored, commented. */
+  /** created, status, priority, title, version, due, pullRequest, issue, tags, blockedBy, archived, restored, commented. */
   action: string;
   from?: string | null;
   to?: string | null;
@@ -286,6 +288,7 @@ export type TaskFields = Pick<
   | 'due'
   | 'archived'
   | 'tags'
+  | 'blockedBy'
 >;
 
 export type Project = {

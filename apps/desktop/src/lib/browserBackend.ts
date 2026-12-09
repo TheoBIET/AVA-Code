@@ -1202,7 +1202,12 @@ export const browserBackend: Backend = {
   deleteTask: async (projectId, taskId) => {
     const project = find(projectId);
     const doomed = new Set([taskId, ...descendants(project.tasks, taskId)]);
-    return save({ ...project, tasks: project.tasks.filter((t) => !doomed.has(t.id)) });
+    const tasks = project.tasks
+      .filter((t) => !doomed.has(t.id))
+      .map((t) =>
+        t.blockedBy?.some((b) => doomed.has(b)) ? { ...t, blockedBy: t.blockedBy.filter((b) => !doomed.has(b)) } : t,
+      );
+    return save({ ...project, tasks });
   },
   agentsOverview: async () => {
     await delay();

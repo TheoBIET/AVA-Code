@@ -361,6 +361,12 @@ fn tools() -> Vec<Value> {
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
                     "services": services,
                     "tags": tags,
+                    "blocked_by": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "The ids of the tasks that must be done before this one (it requires them); \
+                            all of them, empty for none.",
+                    },
                 },
                 "required": ["project", "task_id"],
             },
@@ -458,6 +464,11 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                         let mut task = json!(t);
                         if let Some(task) = task.as_object_mut() {
                             task.remove("activity");
+                            // Not to be started yet: the tasks it waits on.
+                            let waiting: Vec<&str> = tasks::open_blockers(p, t).iter().map(|b| b.id.as_str()).collect();
+                            if !waiting.is_empty() {
+                                task.insert("waitingOn".into(), json!(waiting));
+                            }
                         }
                         task
                     })
@@ -549,6 +560,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 }
                 if let Some(tags) = tags_of(args.get("tags")) {
                     fields.tags = Some(tags);
+                }
+                if let Some(ids) = tags_of(args.get("blocked_by")) {
+                    fields.blocked_by = Some(ids);
                 }
                 tasks::update(p, &id, fields, tasks::AGENT)?;
                 Ok(p.clone())
