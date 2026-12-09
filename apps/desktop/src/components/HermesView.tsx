@@ -188,6 +188,7 @@ export function HermesView() {
               )}
             </div>
             <aside className="flex flex-col gap-6">
+              {install?.id.startsWith('docker:') && <BoardsCard install={install.id} />}
               {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
               <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
                 {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
@@ -210,6 +211,69 @@ export function HermesView() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * AVA's task boards as one of Hermes's MCP servers: with them, Hermes sees every project's board and can move the
+ * work along, as the orchestrator of all of them. It writes as agents started outside AVA may (Settings, Integrations).
+ */
+function BoardsCard({ install }: { install: string }) {
+  const [on, setOn] = useState<boolean | null>(() => peek(`hermes.boards:${install}`));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api.hermesBoards(install).then(
+      (has) => setOn(keep(`hermes.boards:${install}`, has)),
+      () => setOn(false),
+    );
+  }, [install]);
+
+  async function set(next: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.hermesConnectBoards(install, next);
+      setOn(keep(`hermes.boards:${install}`, next));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Card title="AVA's boards" detail="MCP">
+      <p className="text-[13px] text-muted">
+        {on
+          ? 'Hermes sees every project’s board: ask it what is in progress, or to plan and move tasks.'
+          : 'Give Hermes every project’s board, to ask it where things stand and have it plan and move tasks.'}
+      </p>
+      {on === null ? (
+        <Skeleton className="h-8 w-full" />
+      ) : (
+        <div className="flex items-center gap-2">
+          {on && (
+            <span className="flex flex-1 items-center gap-1.5 text-xs text-success">
+              <span className="size-1.5 rounded-full bg-success" /> Connected
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void set(!on)}
+            className={`h-8 rounded-md text-[13px] disabled:opacity-50 ${
+              on
+                ? 'px-2 text-muted hover:bg-hover hover:text-foreground'
+                : 'flex-1 bg-accent font-medium text-white hover:opacity-90'
+            }`}
+          >
+            {busy && 'Restarting Hermes…'}
+            {!busy && (on ? 'Disconnect' : 'Connect (restarts Hermes)')}
+          </button>
+        </div>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </Card>
   );
 }
 

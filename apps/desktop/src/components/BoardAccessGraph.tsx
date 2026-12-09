@@ -244,13 +244,13 @@ export function BoardAccessGraph({ projects }: { projects: Project[] }) {
 
       <div className="flex items-center gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="font-medium">Agents started outside AVA write to every board</span>
+          <span className="font-medium">Agents started outside AVA, and Hermes, write to every board</span>
           <span className="text-xs text-muted">
             A terminal of your own, another app. Off: they read the boards but cannot change them.
           </span>
         </div>
         <Toggle
-          label="Agents started outside AVA write to every board"
+          label="Agents started outside AVA, and Hermes, write to every board"
           on={access?.outside ?? true}
           onChange={(outside) => access && void save({ ...access, outside })}
         />

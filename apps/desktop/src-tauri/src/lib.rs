@@ -280,6 +280,8 @@ pub fn run() {
             hermes::local_model_servers,
             hermes::hermes_model,
             hermes::hermes_use_model,
+            hermes::hermes_boards,
+            hermes::hermes_connect_boards,
             memory::pick_vault,
             memory::project_memory,
             memory::read_note,

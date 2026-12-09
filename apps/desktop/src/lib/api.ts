@@ -762,6 +762,10 @@ export type Backend = {
   hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
   /** Sets Hermes's provider, endpoint and model, then restarts it. */
   hermesUseModel: (install: string, provider: string, baseUrl: string, model: string) => Promise<void>;
+  /** Whether Hermes has AVA's task boards among its MCP servers. */
+  hermesBoards: (install: string) => Promise<boolean>;
+  /** Gives Hermes AVA's task boards, or takes them away; restarts it. */
+  hermesConnectBoards: (install: string, on: boolean) => Promise<void>;
   pickVault: () => Promise<string | null>;
   /** Lays the vault and the project's folder out when missing, and lists its notes. */
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
@@ -925,6 +929,8 @@ const tauriBackend: Backend = {
   hermesModel: (install) => invoke('hermes_model', { install }),
   hermesUseModel: (install, provider, baseUrl, model) =>
     invoke('hermes_use_model', { install, provider, baseUrl, model }),
+  hermesBoards: (install) => invoke('hermes_boards', { install }),
+  hermesConnectBoards: (install, on) => invoke('hermes_connect_boards', { install, on }),
   pickVault: () => invoke('pick_vault'),
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),

@@ -185,7 +185,12 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
             _ => {}
         }
     }
-    let local = [format!("127.0.0.1:{PORT}"), format!("localhost:{PORT}")];
+    // This Mac, or Hermes in Docker reaching it (`host.docker.internal`). A page in a browser sends an Origin: refused.
+    let local = [
+        format!("127.0.0.1:{PORT}"),
+        format!("localhost:{PORT}"),
+        format!("host.docker.internal:{PORT}"),
+    ];
     if origin || !local.contains(&host) {
         return reply(&mut stream, "403 Forbidden", None);
     }

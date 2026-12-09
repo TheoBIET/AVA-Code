@@ -510,6 +510,39 @@ pub async fn hermes_use_model(install: String, provider: String, base_url: Strin
     .await
 }
 
+/// Whether Hermes has AVA's task boards among its MCP servers (`mcp_servers.ava-boards` in its config.yaml).
+#[tauri::command]
+pub async fn hermes_boards(install: String) -> Result<bool> {
+    crate::github::blocking(move || {
+        Ok(read(&install, "config.yaml").is_some_and(|config| {
+            config.lines().any(|l| l.trim_start().starts_with("ava-boards:")) && config.contains("host.docker.internal")
+        }))
+    })
+    .await
+}
+
+/// Gives Hermes AVA's task boards (or takes them away), then restarts it so its gateway connects: Hermes then sees
+/// every project's board, as the orchestrator of all of them. It writes as agents started outside AVA may.
+#[tauri::command]
+pub async fn hermes_connect_boards(install: String, on: bool) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    crate::github::blocking(move || {
+        let docker = crate::docker::docker;
+        if on {
+            let url = format!("http://host.docker.internal:{}/mcp", crate::board::PORT);
+            docker(&["exec", &container, "hermes", "config", "set", "mcp_servers.ava-boards.url", &url])?;
+        } else {
+            docker(&["exec", &container, "hermes", "config", "unset", "mcp_servers.ava-boards"])?;
+        }
+        docker(&["restart", &container])?;
+        Ok(())
+    })
+    .await
+}
+
 /// The host port published for the dashboard (9119 in the container).
 fn dashboard_port(ports: &str) -> Option<String> {
     ports.split(", ").find(|p| p.ends_with("->9119/tcp")).and_then(|p| {

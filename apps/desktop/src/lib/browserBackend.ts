@@ -357,6 +357,7 @@ function port(number: number, name: string, address: string, folder: string | nu
 const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 let boardAccess: BoardAccess = { links: [], outside: true };
+let hermesBoards = false;
 
 export const browserBackend: Backend = {
   listProjects: async () => structuredClone(projects),
@@ -547,6 +548,11 @@ export const browserBackend: Backend = {
     },
   ],
   hermesModel: async () => ({ provider: 'anthropic', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' }),
+  hermesBoards: async () => hermesBoards,
+  hermesConnectBoards: async (_install, on) => {
+    await delay();
+    hermesBoards = on;
+  },
   hermesUseModel: async () => {
     await delay();
   },
