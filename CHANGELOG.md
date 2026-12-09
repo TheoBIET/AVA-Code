@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.8 (2026-12-09)
+
+### New
+
+- ⇧⌘T reopens the tab closed last. A tab's menu closes the tabs to its right, the saved ones or all of them.
+- Pinned tabs: first in their group, with a pin instead of the close button, kept by every bulk close.
+- Images open in a preview with their size, instead of a "binary file" message.
+
+### Fixed
+
+- "Close others" closed the tabs of the focused group instead of the group right-clicked.
+
 ## 0.3.0-exp.7 (2026-12-09)
 
 ### New
