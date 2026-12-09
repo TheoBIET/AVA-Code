@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.12 (2026-12-09)
+
+### Fixed
+
+- After a crash or an update, each agent resumes its own conversation. Before, AVA resumed the folder's latest one,
+  which could belong to another agent working in the same folder. Agents started before this version start a new
+  conversation instead.
+
 ## 0.2.0-exp.11 (2026-12-09)
 
 ### New
