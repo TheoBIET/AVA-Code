@@ -38,6 +38,9 @@ fn defaults() -> Value {
         "editor.guides.indentation": true,
         "files.trimTrailingWhitespace": false,
         "files.insertFinalNewline": false,
+        "terminal.lineHeight": 1.25,
+        "terminal.copyOnSelection": false,
+        "terminal.enableMultiLinePasteWarning": "auto",
         "zoom": 1
     })
 }

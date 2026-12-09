@@ -63,7 +63,8 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
 import { SkeletonCode } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
-import { TerminalPane } from './TerminalPane';
+import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal } from './TerminalPane';
+import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
 
 /**
@@ -71,10 +72,27 @@ import { Button } from './ui';
  * next one until you edit it or double-click), a path above the text, line and column below. ⌘S saves, ⌘W closes,
  * ⌃Tab moves between files.
  */
-export function CodeView({ project, editor, visible }: { project: Project; editor: Editor; visible: boolean }) {
+export function CodeView({
+  project,
+  editor,
+  visible,
+  panel,
+  onPanel,
+}: {
+  project: Project;
+  editor: Editor;
+  visible: boolean;
+  /** The bottom panel's terminals (⌃`), kept by the project's view. */
+  panel: PanelState;
+  onPanel: (update: (state: PanelState) => PanelState) => void;
+}) {
   const { tabs, active, buffers } = editor;
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
   const openChangesOf = useCallback((path: string) => editor.openChanges(path, false), [editor]);
+  useCommand(['clearTerminal', 'findInTerminal'], (id) => {
+    if (id === 'clearTerminal') clearFocusedTerminal();
+    else findInFocusedTerminal();
+  });
   // Back and forward (⌃- / ⌃⇧-): the files shown before, and where the cursor was in them.
   const history = useRef<{ back: Place[]; forward: Place[]; travelling: boolean; shown: Place | null }>({
     back: [],
@@ -96,6 +114,20 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
+  // A `file:line` ⌘-clicked in a terminal: opened when it is in the project.
+  const openFromTerminal = useCallback(
+    (path: string, line: number) => {
+      if (!root) return;
+      const parts: string[] = [];
+      for (const part of (path.startsWith('/') ? path : `${root}/${path}`).split('/')) {
+        if (part === '..') parts.pop();
+        else if (part && part !== '.') parts.push(part);
+      }
+      const absolute = `/${parts.join('/')}`;
+      if (absolute.startsWith(`${root}/`)) editor.open(absolute.slice(root.length + 1), { pin: true, line });
+    },
+    [root, editor],
+  );
   useEffect(() => {
     if (!visible || !root) return;
     ideWorkspace(
@@ -779,6 +811,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                   workspace={tab.workspace ?? project.path ?? null}
                   visible={shown}
                   onTitle={(title) => editor.describe(tab.path, { title })}
+                  onOpenFile={openFromTerminal}
                 />
               ) : (
                 <BrowserPane
@@ -842,6 +875,14 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
           <span>{languageName(active)}</span>
         </footer>
       )}
+      <TerminalPanel
+        projectId={project.id}
+        dir={null}
+        state={panel}
+        visible={visible}
+        onState={onPanel}
+        onOpenFile={openFromTerminal}
+      />
     </div>
   );
 }

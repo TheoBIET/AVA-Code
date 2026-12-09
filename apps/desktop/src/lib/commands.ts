@@ -42,6 +42,10 @@ export type CommandId =
   | 'toggleProjects'
   | 'toggleSessions'
   | 'newTerminal'
+  | 'togglePanel'
+  | 'newPanelTerminal'
+  | 'clearTerminal'
+  | 'findInTerminal'
   | 'newBrowser'
   | 'showFiles'
   | 'showChanges'
@@ -130,7 +134,11 @@ export const COMMANDS: Command[] = [
   { id: 'toggleSessions', label: 'Toggle the sessions', group: 'Files', keys: ['ctrl+b'] },
   { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
-  { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
+  { id: 'newTerminal', label: 'New terminal (as a tab)', group: 'Editor', keys: ['ctrl+shift+`'] },
+  { id: 'togglePanel', label: 'Show or hide the terminal panel', group: 'Editor', keys: ['ctrl+`'] },
+  { id: 'newPanelTerminal', label: 'New terminal in the panel', group: 'Editor', keys: [] },
+  { id: 'clearTerminal', label: 'Terminal: clear', group: 'Editor', keys: [] },
+  { id: 'findInTerminal', label: 'Terminal: find', group: 'Editor', keys: [] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
   { id: 'gitCommit', label: 'Git: commit', group: 'Files', keys: [] },
   { id: 'gitSwitchBranch', label: 'Git: switch or create a branch', group: 'Files', keys: [] },

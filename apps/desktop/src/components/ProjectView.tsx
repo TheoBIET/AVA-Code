@@ -73,6 +73,7 @@ import { ServiceRow } from './ServiceRow';
 import { SkillsView } from './SkillsView';
 import { type TabOption, Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
+import { type PanelState, loadPanel, newPanelTerminal, savePanel } from './TerminalPanel';
 import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
@@ -213,6 +214,11 @@ export function ProjectView({
     const timer = window.setInterval(fetch, 3 * 60_000);
     return () => window.clearInterval(timer);
   }, [autofetch, project.id, project.path]);
+
+  // The bottom panel's terminals (⌃`): they keep running while the Code tab is not shown.
+  const [panel, setPanel] = useState<PanelState>(loadPanel);
+  const panelHeight = panel.height;
+  useEffect(() => savePanel(panelHeight), [panelHeight]);
 
   // The branch in the status bar, for the project on screen: read again when git's state moves.
   const [gitRead, setGitRead] = useState(0);
@@ -380,13 +386,22 @@ export function ProjectView({
       'newTerminal',
       'newBrowser',
       'toggleSessions',
+      'togglePanel',
+      'newPanelTerminal',
     ],
     (id) => {
       if (id === 'toggleSessions') {
         toggleRail();
         return;
       }
-      if (id === 'newTerminal') {
+      if (id === 'newPanelTerminal') {
+        setPanel(newPanelTerminal);
+        onTab('code');
+      } else if (id === 'togglePanel') {
+        // From another view, ⌃` brings the panel up rather than hiding it.
+        setPanel((s) => (s.terminals.length ? { ...s, open: tab === 'code' ? !s.open : true } : newPanelTerminal(s)));
+        onTab('code');
+      } else if (id === 'newTerminal') {
         editorState.openTerminal();
         onTab('code');
       } else if (id === 'newBrowser') {
@@ -496,8 +511,14 @@ export function ProjectView({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
-            {(tab === 'code' || editorState.tabs.length > 0) && (
-              <CodeView project={project} editor={editorState} visible={active && tab === 'code'} />
+            {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (
+              <CodeView
+                project={project}
+                editor={editorState}
+                visible={active && tab === 'code'}
+                panel={panel}
+                onPanel={setPanel}
+              />
             )}
             {tab === 'skills' && <SkillsView project={project} actions={actions} />}
             {tab === 'mcp' && <McpView project={project} actions={actions} />}
