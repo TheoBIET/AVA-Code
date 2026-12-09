@@ -425,6 +425,27 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
+  /** Moves a tab out of its group into a new one beside group `at`: dragged to that group's right or bottom edge. */
+  const splitWith = useCallback((path: string, from: number, at: number, how: SplitDirection) => {
+    setLayout((l) => {
+      const source = l.groups[from];
+      if (l.groups.length >= MAX_GROUPS || !source?.paths.includes(path)) return l;
+      if (from === at && source.paths.length === 1) return l;
+      const fresh = group([path], path);
+      const groups = [...l.groups];
+      groups.splice(at + 1, 0, fresh);
+      const direction = l.groups.length === 1 ? how : l.direction;
+      const next = without({ ...l, groups, direction }, from > at ? from + 1 : from, path);
+      return {
+        ...next,
+        focus: Math.max(
+          0,
+          next.groups.findIndex((g) => g.id === fresh.id),
+        ),
+      };
+    });
+  }, []);
+
   const edit = useCallback(
     (path: string, text: string) => {
       const buffer = buffersRef.current.get(path);
@@ -488,6 +509,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     split,
     closeGroup,
     move,
+    splitWith,
     edit,
     save,
     cycle,

@@ -372,23 +372,44 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     const at = groups.findIndex((g) => g.active === path);
     return at >= 0 ? at : groups.findIndex((g) => g.paths.includes(path));
   };
-  const [dropping, setDropping] = useState<number | null>(null);
-  const dropProps = (at: number) => ({
-    onDragOver: (e: DragEvent) => {
+  // A tab dragged over a group: dropped in the middle it moves there; at the right or bottom edge it opens a new
+  // group beside it, as in VS Code. Capture phase, so the editor (CodeMirror takes text drops) never sees it.
+  const [dropping, setDropping] = useState<{ at: number; zone: DropZone } | null>(null);
+  const zoneOf = (e: DragEvent, body: boolean): DropZone => {
+    if (!body || groups.length >= MAX_GROUPS) return 'center';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width;
+    const y = (e.clientY - rect.top) / rect.height;
+    if (x > 0.66 && x - 0.66 >= y - 0.66) return 'right';
+    if (y > 0.66) return 'bottom';
+    return 'center';
+  };
+  const dropProps = (at: number, body = true) => ({
+    onDragOverCapture: (e: DragEvent) => {
       if (!e.dataTransfer.types.includes(TAB_DRAG)) return;
       e.preventDefault();
-      setDropping(at);
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      const zone = zoneOf(e, body);
+      setDropping((d) => (d?.at === at && d.zone === zone ? d : { at, zone }));
     },
-    onDragLeave: () => setDropping((d) => (d === at ? null : d)),
-    onDrop: (e: DragEvent) => {
+    onDragLeave: (e: DragEvent) => {
+      if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+      setDropping((d) => (d?.at === at ? null : d));
+    },
+    onDropCapture: (e: DragEvent) => {
+      const zone = dropping?.at === at ? dropping.zone : 'center';
       setDropping(null);
       const data = e.dataTransfer.getData(TAB_DRAG);
       if (!data) return;
       e.preventDefault();
+      e.stopPropagation();
       const [from, path] = [Number(data.slice(0, data.indexOf(':'))), data.slice(data.indexOf(':') + 1)];
-      editor.move(path, from, at);
+      if (zone === 'center') editor.move(path, from, at);
+      else editor.splitWith(path, from, at, zone === 'right' ? 'columns' : 'rows');
     },
   });
+  const dropHint = (at: number) => (dropping?.at === at ? <DropHint zone={dropping.zone} /> : null);
 
   return (
     <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex animate-enter' : 'hidden'}`}>
@@ -431,8 +452,8 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 onAdd={(e) => addMenu(e, at)}
                 onSplit={(e) => splitMenu(e, at)}
                 onCloseGroup={many ? () => void closeGroup(at) : undefined}
-                drop={dropProps(at)}
-                dropping={dropping === at}
+                drop={dropProps(at, false)}
+                dropping={dropping?.at === at}
               />
             ),
             <div
@@ -443,8 +464,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               {...dropProps(at)}
               className={`relative min-h-0 min-w-0 flex-col ${edges} ${
                 shown?.kind === 'terminal' || shown?.kind === 'browser' ? 'hidden' : 'flex'
-              } ${dropping === at ? 'bg-accent/5' : ''}`}
+              }`}
             >
+              {dropHint(at)}
               {!group.active && (
                 <Empty
                   canOpen={project.path !== null}
@@ -528,8 +550,10 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               style={{ gridColumn: cell.column, gridRow: cell.top + 1 }}
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
-              className={`min-h-0 min-w-0 flex-col ${shown ? 'flex' : 'hidden'} ${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`}
+              {...(at >= 0 ? dropProps(at) : {})}
+              className={`relative min-h-0 min-w-0 flex-col ${shown ? 'flex' : 'hidden'} ${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`}
             >
+              {at >= 0 && dropHint(at)}
               {tab.kind === 'terminal' ? (
                 <TerminalPane
                   projectId={project.id}
@@ -568,6 +592,19 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 }
 
 const TAB_DRAG = 'application/x-ava-tab';
+
+type DropZone = 'center' | 'right' | 'bottom';
+
+/** Where a dragged tab would land: the whole group, or a new group on its right or below. */
+function DropHint({ zone }: { zone: DropZone }) {
+  const place = { center: 'inset-1', right: 'inset-y-1 right-1 left-1/2', bottom: 'inset-x-1 bottom-1 top-1/2' }[zone];
+  return (
+    <div
+      aria-hidden
+      className={`pointer-events-none absolute z-20 rounded-md border border-accent/50 bg-accent/10 transition-[inset] duration-100 ${place}`}
+    />
+  );
+}
 
 /** The grid for n groups: two side by side or stacked, three side by side, four in a square. */
 type Sizes = { columns: number[]; rows: number[] };
@@ -735,9 +772,9 @@ function GroupStrip({
   onSplit: (event: MouseEvent) => void;
   onCloseGroup?: () => void;
   drop: {
-    onDragOver: (e: DragEvent) => void;
-    onDragLeave: () => void;
-    onDrop: (e: DragEvent) => void;
+    onDragOverCapture: (e: DragEvent) => void;
+    onDragLeave: (e: DragEvent) => void;
+    onDropCapture: (e: DragEvent) => void;
   };
   dropping: boolean;
 }) {
