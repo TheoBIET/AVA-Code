@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.27 (2026-12-09)
+
+### New
+
+- Imports follow moved and renamed files, as in VS Code: rename or move a JavaScript or TypeScript file (or a folder) in
+  the explorer and AVA offers to update the imports that point to it, and the moved file's own. Relative paths and
+  tsconfig aliases (`@/…`) are kept in their style. `js/ts.updateImportsOnFileMove.enabled` in settings.json:
+  `prompt` (the default), `always` or `never`. ⌘Z puts them back with the files.
+
+### Fixed
+
+- A confirmation opened by Enter (renaming a file, say) no longer closes at once on that same key.
+
 ## 0.3.0-exp.26 (2026-12-09)
 
 ### New
