@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.5 (2026-12-09)
+
+### Fixes
+
+- **A split stays a split when you come back to a session.** Two tabs side by side in a session were merged into one group after switching to another session and back.
+
 ## 0.4.0-exp.4 (2026-12-09)
 
 ### Features
