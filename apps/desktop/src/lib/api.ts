@@ -641,6 +641,8 @@ export type Backend = {
   addMcp: (projectId: string, key: string, config: unknown) => Promise<void>;
   removeMcp: (projectId: string, key: string) => Promise<void>;
   readFile: (projectId: string, path: string) => Promise<FileContent>;
+  /** An image of the project's folder, as a `data:` URL. */
+  readImage: (projectId: string, path: string) => Promise<string>;
   writeFile: (projectId: string, path: string, text: string) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
@@ -785,6 +787,7 @@ const tauriBackend: Backend = {
   addMcp: (projectId, key, config) => invoke('add_mcp', { projectId, key, config }),
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
+  readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   writeFile: (projectId, path, text) => invoke('write_file', { projectId, path, text }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
   searchText: (projectId, options) => invoke('search_text', { projectId, options }),

@@ -124,7 +124,7 @@ async fn download(client: &reqwest::Client, url: Url) -> Option<String> {
 }
 
 /// The image type from the first bytes; servers often send icons as `text/plain` or `application/octet-stream`.
-fn sniff(bytes: &[u8]) -> Option<String> {
+pub(crate) fn sniff(bytes: &[u8]) -> Option<String> {
     let mime = if bytes.starts_with(b"\x89PNG") {
         "image/png"
     } else if bytes.starts_with(&[0, 0, 1, 0]) {

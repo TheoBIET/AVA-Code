@@ -211,6 +211,7 @@ pub fn run() {
             mcp::search_mcp,
             mcp::add_mcp,
             code::read_file,
+            code::read_image,
             code::write_file,
             code::list_files,
             code::search_text,

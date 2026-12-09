@@ -474,6 +474,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               )}
               {file !== null && (
                 <FileBody
+                  projectId={project.id}
                   path={file}
                   buffer={buffers.get(file)}
                   mode={isMarkdown(file) ? mdMode : 'code'}
@@ -859,7 +860,9 @@ function FileBody({
   onSelect,
   onOpenFile,
   onInlineEdit,
+  projectId,
 }: {
+  projectId: string;
   path: string;
   buffer: Editor['buffers'] extends Map<string, infer B> ? B | undefined : never;
   mode: MarkdownMode;
@@ -928,7 +931,7 @@ function FileBody({
           </div>
           {mode !== 'code' && (
             <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}>
-              <MarkdownPreview text={buffer.text} path={path} onOpenFile={onOpenFile} />
+              <MarkdownPreview projectId={projectId} text={buffer.text} path={path} onOpenFile={onOpenFile} />
             </div>
           )}
         </div>

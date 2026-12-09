@@ -387,6 +387,11 @@ export const browserBackend: Backend = {
     await new Promise((resolve) => setTimeout(resolve, 600));
     return sampleOverview(path);
   },
+  readImage: async () =>
+    'data:image/svg+xml;utf8,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80"><rect width="240" height="80" rx="8" fill="#5e6ad2"/></svg>',
+    ),
   readFile: async (_projectId, path) => {
     await delay();
     if (/\.(png|jpe?g|ico|svg)$/.test(path)) return { text: null, size: 2048, binary: true, tooLarge: false };
