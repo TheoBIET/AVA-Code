@@ -181,6 +181,7 @@ export function CodeEditor({
   onChange,
   onCursor,
   onReady,
+  onInlineEdit,
 }: {
   path: string;
   text: string;
@@ -192,12 +193,14 @@ export function CodeEditor({
   onChange: (text: string) => void;
   onCursor: (line: number, column: number) => void;
   onReady?: (view: EditorView | null) => void;
+  /** Ctrl+K: an instruction for the agent, on the selection or at the cursor. */
+  onInlineEdit?: (view: EditorView) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onCursor });
-  callbacks.current = { onChange, onCursor };
+  const callbacks = useRef({ onChange, onCursor, onInlineEdit });
+  callbacks.current = { onChange, onCursor, onInlineEdit };
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
@@ -223,6 +226,16 @@ export function CodeEditor({
         search({ top: true }),
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
+        keymap.of([
+          {
+            key: 'Ctrl-k',
+            run: (target) => {
+              if (!callbacks.current.onInlineEdit || readOnly) return false;
+              callbacks.current.onInlineEdit(target);
+              return true;
+            },
+          },
+        ]),
         keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
         chrome,

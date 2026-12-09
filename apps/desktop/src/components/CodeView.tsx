@@ -1,10 +1,25 @@
-import { ChevronRight, Code2, Columns2, Container, Eye, FileCode2, Globe, Plus, SquareTerminal, X } from 'lucide-react';
+import type { EditorView } from '@codemirror/view';
+import {
+  ChevronRight,
+  Code2,
+  Columns2,
+  Container,
+  Eye,
+  FileCode2,
+  Globe,
+  Plus,
+  Sparkles,
+  SquareTerminal,
+  X,
+} from 'lucide-react';
 import { type MouseEvent, useEffect, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type Project, api } from '@/lib/api';
+import { AGENT_NAMES, type Project, api, errorMessage } from '@/lib/api';
+import { useSettingValue } from '@/lib/appearance';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { baseName, formatBytes } from '@/lib/format';
+import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { browserGo } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { dirty, type Editor, type EditorTab, isFilePath } from '@/lib/useEditor';
@@ -26,6 +41,14 @@ import { TerminalPane } from './TerminalPane';
 export function CodeView({ project, editor, visible }: { project: Project; editor: Editor; visible: boolean }) {
   const { tabs, active, buffers } = editor;
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
+  // Ctrl+K: the instruction box, under the selection.
+  const [asking, setAsking] = useState<{
+    view: EditorView;
+    from: number;
+    to: number;
+    top: number;
+    left: number;
+  } | null>(null);
   const { openMenu, confirm } = useOverlay();
   const strip = useRef<HTMLDivElement>(null);
 
@@ -343,7 +366,30 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 diagnostics={lint?.path === active ? lint.result.diagnostics : undefined}
                 onChange={(text) => editor.edit(active, text)}
                 onCursor={(line, column) => setCursor({ line, column })}
+                onInlineEdit={(view) => {
+                  const { from, to } = view.state.selection.main;
+                  const at = view.coordsAtPos(to) ?? view.coordsAtPos(from);
+                  const box = view.dom.getBoundingClientRect();
+                  setAsking({
+                    view,
+                    from,
+                    to,
+                    top: (at?.bottom ?? box.top) - box.top + 6,
+                    left: Math.max(8, Math.min((at?.left ?? box.left) - box.left, box.width - 420)),
+                  });
+                }}
               />
+              {asking && (
+                <InlineEdit
+                  projectId={project.id}
+                  path={active}
+                  request={asking}
+                  onClose={() => {
+                    asking.view.focus();
+                    setAsking(null);
+                  }}
+                />
+              )}
             </div>
             {mode !== 'code' && (
               <div
@@ -467,4 +513,73 @@ function TabIcon({ tab }: { tab: EditorTab }) {
 
 function agentLabel(kind: string): string {
   return Object.entries(AGENT_NAMES).find(([id]) => id === kind)?.[1] ?? kind;
+}
+
+/** Ctrl+K's box: what to change; the agent's code replaces the selection, or goes in at the cursor, undoable. */
+function InlineEdit({
+  projectId,
+  path,
+  request,
+  onClose,
+}: {
+  projectId: string;
+  path: string;
+  request: { view: EditorView; from: number; to: number; top: number; left: number };
+  onClose: () => void;
+}) {
+  const [instruction, setInstruction] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const agent = useSettingValue(COMMIT_AGENT_KEY) === 'codex' ? 'codex' : 'claude';
+  const model = useSettingValue(COMMIT_MODEL_KEY);
+
+  async function run() {
+    const { view, from, to } = request;
+    const doc = view.state.doc.toString();
+    setBusy(true);
+    setError(null);
+    try {
+      const code = await api.inlineEdit(
+        projectId,
+        agent,
+        quickModel(agent, model),
+        path,
+        doc.slice(0, from),
+        doc.slice(from, to),
+        doc.slice(to),
+        instruction,
+      );
+      view.dispatch({ changes: { from, to, insert: code }, selection: { anchor: from, head: from + code.length } });
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="absolute z-20 w-[420px] animate-pop rounded-lg border border-border-strong bg-panel p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      style={{ top: request.top, left: request.left }}
+    >
+      <div className="flex items-center gap-2 px-1.5">
+        <Sparkles className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
+        <input
+          autoFocus
+          aria-label="What to change"
+          placeholder={request.from === request.to ? 'Write code here…' : 'Change the selection…'}
+          value={instruction}
+          disabled={busy}
+          onChange={(e) => setInstruction(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            if (e.key === 'Enter' && instruction.trim()) void run();
+          }}
+          className="h-7 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
+        />
+        <span className="shrink-0 text-[11px] text-faint">{busy ? 'Writing…' : '↵'}</span>
+      </div>
+      {error && <p className="px-1.5 pt-1 text-xs text-danger">{error}</p>}
+    </div>
+  );
 }

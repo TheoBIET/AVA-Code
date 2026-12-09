@@ -102,64 +102,77 @@ pub async fn generate_commit_message(
             instructions.trim(),
             body(&skill)
         );
-        let mut command = Command::new(&program);
-        command.current_dir(&dir);
-        for (key, value) in &env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
-        let file = std::env::temp_dir().join(format!("ava-commit-{}.txt", uuid::Uuid::new_v4()));
-        match agent {
-            AgentKind::Claude => {
-                command.args(["-p", "--output-format", "text"]);
-                if let Some(m) = model.as_deref().filter(|m| !m.trim().is_empty()) {
-                    command.args(["--model", m.trim()]);
-                }
-            }
-            _ => {
-                command.args([
-                    "exec",
-                    "--skip-git-repo-check",
-                    "--sandbox",
-                    "read-only",
-                    "--output-last-message",
-                ]);
-                command.arg(&file);
-                if let Some(m) = model.as_deref().filter(|m| !m.trim().is_empty()) {
-                    command.args(["--model", m.trim()]);
-                }
-                command.arg("-");
-            }
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("{} did not start: {e}", agent.name()))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
-        }
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        let text = match agent {
-            AgentKind::Claude => String::from_utf8_lossy(&output.stdout).into_owned(),
-            _ => std::fs::read_to_string(&file).unwrap_or_default(),
-        };
-        let _ = std::fs::remove_file(&file);
-        let message = clean(&text);
-        if !output.status.success() || message.is_empty() {
-            let error = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "{} wrote no message. {}",
-                agent.name(),
-                error.lines().last().unwrap_or_default()
-            ));
-        }
+        let message = ask(agent, &program, &env, &dir, model.as_deref(), &prompt)?;
         Ok(message)
     })
     .await
+}
+
+/// Runs the agent headless in `dir` on `prompt` (sent on stdin), and returns its answer without fences.
+pub(crate) fn ask(
+    agent: AgentKind,
+    program: &Path,
+    env: &[agents::EnvChange],
+    dir: &Path,
+    model: Option<&str>,
+    prompt: &str,
+) -> Result<String> {
+    let mut command = Command::new(program);
+    command.current_dir(dir);
+    for (key, value) in env {
+        match value {
+            Some(v) => command.env(key, v),
+            None => command.env_remove(key),
+        };
+    }
+    let file = std::env::temp_dir().join(format!("ava-ask-{}.txt", uuid::Uuid::new_v4()));
+    match agent {
+        AgentKind::Claude => {
+            command.args(["-p", "--output-format", "text"]);
+            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+                command.args(["--model", m.trim()]);
+            }
+        }
+        _ => {
+            command.args([
+                "exec",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "--output-last-message",
+            ]);
+            command.arg(&file);
+            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+                command.args(["--model", m.trim()]);
+            }
+            command.arg("-");
+        }
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{} did not start: {e}", agent.name()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    let text = match agent {
+        AgentKind::Claude => String::from_utf8_lossy(&output.stdout).into_owned(),
+        _ => std::fs::read_to_string(&file).unwrap_or_default(),
+    };
+    let _ = std::fs::remove_file(&file);
+    let message = clean(&text);
+    if !output.status.success() || message.is_empty() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "{} gave no answer. {}",
+            agent.name(),
+            error.lines().last().unwrap_or_default()
+        ));
+    }
+    Ok(message)
 }
 
 /// The message without fences or quotes an agent may wrap it in.

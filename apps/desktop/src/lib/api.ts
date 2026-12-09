@@ -485,6 +485,17 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
+  /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
+  inlineEdit: (
+    projectId: string,
+    agent: AgentKind,
+    model: string | null,
+    path: string,
+    before: string,
+    selection: string,
+    after: string,
+    instruction: string,
+  ) => Promise<string>;
   hermesInstalls: () => Promise<HermesInstall[]>;
   /** Hermes's own sessions and API spend, apart from the coding agents'. */
   hermesUsage: (days: number) => Promise<HermesUsage>;
@@ -610,6 +621,8 @@ const tauriBackend: Backend = {
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
+  inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
+    invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
   hermesInstalls: () => invoke('hermes_installs'),
   hermesUsage: (days) => invoke('hermes_usage', { days }),
   localModelServers: () => invoke('local_model_servers'),

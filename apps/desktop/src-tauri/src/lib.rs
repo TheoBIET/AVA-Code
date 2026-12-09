@@ -12,6 +12,7 @@ mod files;
 mod folders;
 mod github;
 mod hermes;
+mod inline_edit;
 mod lint;
 mod manifest;
 mod mcp;
@@ -227,6 +228,7 @@ pub fn run() {
             commit::commit_skill,
             commit::generate_commit_message,
             commit::commit_changes,
+            inline_edit::inline_edit,
             hermes::hermes_installs,
             hermes::hermes_overview,
             hermes::hermes_versions,

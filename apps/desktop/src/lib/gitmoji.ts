@@ -17,6 +17,12 @@ export const DEFAULT_COMMIT_PROMPT = `Write the commit message for the changes b
 - Say what the change does and, when it is not obvious, why: not how the code looks.
 - One subject line; a body only when the subject cannot carry the why.`;
 
+/** The model from settings, else Claude Code's fastest (enough for a message or an inline edit), else the agent's own. */
+export function quickModel(agent: 'claude' | 'codex', model: unknown): string | null {
+  if (typeof model === 'string' && model.trim()) return model;
+  return agent === 'claude' ? 'haiku' : null;
+}
+
 export type Gitmoji = {
   emoji: string;
   code: string;

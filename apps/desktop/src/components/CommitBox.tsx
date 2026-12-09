@@ -11,6 +11,7 @@ import {
   DEFAULT_COMMIT_PROMPT,
   DEFAULT_COMMIT_SKILL,
   GITMOJIS,
+  quickModel,
 } from '@/lib/gitmoji';
 
 const text = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value : fallback);
@@ -29,23 +30,12 @@ export function CommitBox({ projectId, onCommitted }: { projectId: string; onCom
   const prompt = text(useSettingValue(COMMIT_PROMPT_KEY), DEFAULT_COMMIT_PROMPT);
   const source = text(useSettingValue(COMMIT_SKILL_KEY), DEFAULT_COMMIT_SKILL);
 
-  // Claude Code's fastest model by default: a commit message needs no more.
-  const defaultModel = agent === 'claude' ? 'haiku' : null;
-
   async function generate() {
     setBusy('generate');
     setNote(null);
     try {
       const skill = await api.commitSkill(source);
-      setMessage(
-        await api.generateCommitMessage(
-          projectId,
-          agent,
-          typeof model === 'string' ? model : defaultModel,
-          prompt,
-          skill,
-        ),
-      );
+      setMessage(await api.generateCommitMessage(projectId, agent, quickModel(agent, model), prompt, skill));
     } catch (e) {
       setNote({ error: true, text: errorMessage(e) });
     }

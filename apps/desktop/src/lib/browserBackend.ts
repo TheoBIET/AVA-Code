@@ -537,6 +537,10 @@ export const browserBackend: Backend = {
     await delay();
     return '✨ add saved cards for returning buyers\n\nCards are kept by Stripe; only the last four digits are stored.';
   },
+  inlineEdit: async (_p, _a, _m, _path, _before, selection) => {
+    await delay();
+    return selection ? selection.toUpperCase() : '// written by the agent\n';
+  },
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';
