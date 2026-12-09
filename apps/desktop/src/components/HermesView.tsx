@@ -2,12 +2,20 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import DOMPurify from 'dompurify';
 import { Bot, Globe } from 'lucide-react';
 import { marked } from 'marked';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { HERMES_DEFAULT_VERSION, type HermesInstall, type HermesOverview, api, errorMessage } from '@/lib/api';
+import {
+  HERMES_DEFAULT_VERSION,
+  type HermesInstall,
+  type HermesOverview,
+  type LocalServer,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 
 import { BrowserPane } from './BrowserPane';
+import { Skeleton } from './Skeleton';
 
 const INSTALL_KEY = 'ava.hermes.install';
 
@@ -153,7 +161,7 @@ export function HermesView() {
             }
           />
         )}
-        {install && !overview && !error && <Skeleton />}
+        {install && !overview && !error && <PageSkeleton />}
 
         {overview && !dashboard && (
           <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -174,6 +182,7 @@ export function HermesView() {
               )}
             </div>
             <aside className="flex flex-col gap-6">
+              {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
               <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
                 {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
                 <ul className="flex flex-col gap-2">
@@ -195,6 +204,87 @@ export function HermesView() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The model Hermes thinks with, and the model servers running on this Mac (Ollama, LM Studio, LiteLLM) to switch it
+ * to one of theirs: local models, or any provider behind a LiteLLM proxy.
+ */
+function ProviderCard({ install }: { install: string }) {
+  const [current, setCurrent] = useState<{ provider: string; model: string; baseUrl: string } | null>(null);
+  const [servers, setServers] = useState<LocalServer[] | null>(null);
+  const [choice, setChoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    void api.hermesModel(install).then(setCurrent, () => setCurrent(null));
+    void api.localModelServers().then(setServers, () => setServers([]));
+  }, [install]);
+  useEffect(load, [load]);
+
+  const options = (servers ?? []).flatMap((server) =>
+    server.models.map((model) => ({ server, model, id: `${server.name}/${model}` })),
+  );
+  const picked = options.find((o) => o.id === choice);
+
+  async function use() {
+    if (!picked) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.hermesUseModel(install, picked.server.provider, picked.server.baseUrl, picked.model);
+      load();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Card title="Model" detail={current?.provider}>
+      {current ? (
+        <p className="font-mono text-xs break-all">{current.model || 'not set'}</p>
+      ) : (
+        <Skeleton className="h-3 w-40" />
+      )}
+      {servers === null && <Skeleton className="h-8 w-full" />}
+      {servers?.length === 0 && (
+        <p className="text-xs text-muted">
+          No Ollama, LM Studio or LiteLLM running on this Mac. Start one to offer its models to Hermes.
+        </p>
+      )}
+      {options.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <select
+            aria-label="Local model"
+            value={choice}
+            onChange={(e) => setChoice(e.target.value)}
+            className="h-8 rounded-md border border-border bg-panel px-2 font-mono text-xs"
+          >
+            <option value="">A local model…</option>
+            {(servers ?? []).map((server) => (
+              <optgroup key={server.name} label={server.name}>
+                {server.models.map((model) => (
+                  <option key={model} value={`${server.name}/${model}`}>
+                    {model}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!picked || busy}
+            onClick={() => void use()}
+            className="h-8 rounded-md border border-border text-[13px] hover:border-border-strong disabled:opacity-50"
+          >
+            {busy ? 'Restarting Hermes…' : 'Use it (restarts Hermes)'}
+          </button>
+        </div>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </Card>
   );
 }
 
@@ -289,7 +379,7 @@ function Card({ title, detail, children }: { title: string; detail?: string; chi
   );
 }
 
-function Skeleton() {
+function PageSkeleton() {
   return (
     <div className="grid gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]" aria-busy="true" aria-label="Reading Hermes">
       <div className="skeleton h-64 rounded-xl" />

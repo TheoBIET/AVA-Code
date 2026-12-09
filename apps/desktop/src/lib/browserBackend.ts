@@ -472,6 +472,18 @@ export const browserBackend: Backend = {
   writeNote: async () => {
     await delay();
   },
+  localModelServers: async () => [
+    {
+      name: 'Ollama',
+      provider: 'custom',
+      baseUrl: 'http://host.docker.internal:11434/v1',
+      models: ['qwen3:14b', 'llama3.3:70b'],
+    },
+  ],
+  hermesModel: async () => ({ provider: 'anthropic', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' }),
+  hermesUseModel: async () => {
+    await delay();
+  },
   hermesUsage: async () => ({
     sessions: 42,
     input: 1_840_000,

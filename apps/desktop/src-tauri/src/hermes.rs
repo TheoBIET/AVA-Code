@@ -398,6 +398,118 @@ pub async fn hermes_usage(days: u32) -> Result<HermesUsage> {
     .await
 }
 
+/// A model server running on this Mac that Hermes can use: Ollama, LM Studio, or a LiteLLM proxy.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalServer {
+    pub name: String,
+    /// Hermes's provider for it.
+    pub provider: String,
+    /// The OpenAI-compatible endpoint, as a container reaches it.
+    pub base_url: String,
+    pub models: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn local_model_servers() -> Result<Vec<LocalServer>> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(1200))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut found = Vec::new();
+    for (name, provider, port, path, key) in [
+        ("Ollama", "custom", 11434, "/api/tags", "models"),
+        ("LM Studio", "lmstudio", 1234, "/v1/models", "data"),
+        ("LiteLLM", "custom", 4000, "/v1/models", "data"),
+    ] {
+        let Ok(response) = client.get(format!("http://127.0.0.1:{port}{path}")).send().await else {
+            continue;
+        };
+        let Ok(body) = response.json::<Value>().await else {
+            continue;
+        };
+        let models = body
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                m.get("name")
+                    .or_else(|| m.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect();
+        found.push(LocalServer {
+            name: name.into(),
+            provider: provider.into(),
+            base_url: format!("http://host.docker.internal:{port}/v1"),
+            models,
+        });
+    }
+    Ok(found)
+}
+
+/// The model Hermes uses: provider, model and endpoint, from `hermes config get model`.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesModel {
+    pub provider: String,
+    pub model: String,
+    pub base_url: String,
+}
+
+#[tauri::command]
+pub async fn hermes_model(install: String) -> Result<HermesModel> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    crate::github::blocking(move || {
+        let text = crate::docker::docker(&["exec", &container, "hermes", "config", "get", "model"])?;
+        let mut model = HermesModel::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let value = value.trim().trim_matches(['"', '\'']).to_owned();
+            match key.trim() {
+                "default" => model.model = value,
+                "provider" => model.provider = value,
+                "base_url" => model.base_url = value,
+                _ => {}
+            }
+        }
+        Ok(model)
+    })
+    .await
+}
+
+/// Points Hermes at another model: sets its provider, endpoint and model, then restarts it so the gateway uses them.
+#[tauri::command]
+pub async fn hermes_use_model(install: String, provider: String, base_url: String, model: String) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    if model.trim().is_empty() || !base_url.starts_with("http") {
+        return Err("Pick a model.".into());
+    }
+    crate::github::blocking(move || {
+        let docker = crate::docker::docker;
+        for (key, value) in [
+            ("model.provider", &provider),
+            ("model.base_url", &base_url),
+            ("model.default", &model),
+        ] {
+            docker(&["exec", &container, "hermes", "config", "set", key, value.trim()])?;
+        }
+        docker(&["restart", &container])?;
+        Ok(())
+    })
+    .await
+}
+
 /// The host port published for the dashboard (9119 in the container).
 fn dashboard_port(ports: &str) -> Option<String> {
     ports.split(", ").find(|p| p.ends_with("->9119/tcp")).and_then(|p| {

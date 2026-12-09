@@ -72,6 +72,8 @@ export type Service = {
 /** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
 export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
+export type LocalServer = { name: string; provider: string; baseUrl: string; models: string[] };
+
 export type HermesUsage = {
   sessions: number;
   input: number;
@@ -486,6 +488,11 @@ export type Backend = {
   hermesInstalls: () => Promise<HermesInstall[]>;
   /** Hermes's own sessions and API spend, apart from the coding agents'. */
   hermesUsage: (days: number) => Promise<HermesUsage>;
+  /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
+  localModelServers: () => Promise<LocalServer[]>;
+  hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
+  /** Sets Hermes's provider, endpoint and model, then restarts it. */
+  hermesUseModel: (install: string, provider: string, baseUrl: string, model: string) => Promise<void>;
   pickVault: () => Promise<string | null>;
   /** Lays the vault and the project's folder out when missing, and lists its notes. */
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
@@ -605,6 +612,10 @@ const tauriBackend: Backend = {
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   hermesInstalls: () => invoke('hermes_installs'),
   hermesUsage: (days) => invoke('hermes_usage', { days }),
+  localModelServers: () => invoke('local_model_servers'),
+  hermesModel: (install) => invoke('hermes_model', { install }),
+  hermesUseModel: (install, provider, baseUrl, model) =>
+    invoke('hermes_use_model', { install, provider, baseUrl, model }),
   pickVault: () => invoke('pick_vault'),
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
