@@ -529,3 +529,27 @@ textarea {
     stroke-dashoffset: 0;
   }
 }
+
+/* Markdown on the user's page: a bio and notes, tighter than a README. */
+.profile-bio,
+.profile-note {
+  line-height: 1.55;
+
+  & p {
+    margin: 0 0 0.6em;
+  }
+  & > :last-child {
+    margin-bottom: 0;
+  }
+  & h1,
+  & h2,
+  & h3 {
+    margin: 0.8em 0 0.4em;
+    border-bottom: 0;
+    padding-bottom: 0;
+    font-size: 1.05em;
+  }
+}
+.profile-note {
+  font-size: 13px;
+}

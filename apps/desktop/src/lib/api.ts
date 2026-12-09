@@ -224,6 +224,110 @@ export type Banner =
   | { kind: 'pattern'; pattern: string; color: string }
   | { kind: 'image'; url: string; credit: string | null; creditUrl: string | null };
 
+/** Blocks the user's page can hold. */
+export type ProfileBlockKind =
+  | 'stats'
+  | 'contributions'
+  | 'pinned'
+  | 'languages'
+  | 'activeRepos'
+  | 'orgs'
+  | 'repo'
+  | 'link'
+  | 'links'
+  | 'socials'
+  | 'note'
+  | 'heading'
+  | 'image'
+  | 'location'
+  | 'qr'
+  | 'projects'
+  | 'time';
+
+export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
+
+/** One tile of the user's page; which fields matter depends on `kind`. */
+export type ProfileBlock = {
+  id: string;
+  kind: ProfileBlockKind;
+  /** Columns and rows it spans: 1 to 4, 1 to 3. */
+  w: number;
+  h: number;
+  hidden: boolean;
+  title: string | null;
+  /** A link's or an image's address, or a repository's `owner/name`. */
+  url: string | null;
+  /** A note's Markdown, a heading's or a caption's text. */
+  text: string | null;
+  /** The linked site's icon, a `data:` URL. */
+  icon: string | null;
+  links: ProfileLink[];
+};
+
+/** The user's page: their words in place of GitHub's, its look, and its blocks (`null` until first arranged). */
+export type Profile = {
+  name: string | null;
+  headline: string | null;
+  bio: string | null;
+  location: string | null;
+  cover: Banner | null;
+  accent: string | null;
+  layout: 'split' | 'centered';
+  columns: number;
+  cards: 'outline' | 'filled' | 'plain';
+  blocks: ProfileBlock[] | null;
+};
+
+export type GitHubRepoCard = {
+  name: string;
+  fullName: string;
+  description: string | null;
+  url: string;
+  stars: number;
+  forks: number;
+  language: string | null;
+  languageColor: string | null;
+  private: boolean;
+  pushedAt: string | null;
+};
+
+/** What GitHub knows about the linked account. */
+export type GitHubProfile = {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  url: string;
+  bio: string | null;
+  company: string | null;
+  location: string | null;
+  website: string | null;
+  twitter: string | null;
+  hireable: boolean;
+  createdAt: string;
+  status: { emoji: string | null; emojiUrl: string | null; message: string | null } | null;
+  followers: number;
+  following: number;
+  repositories: number;
+  gists: number;
+  stars: number;
+  socials: { provider: string; label: string | null; url: string }[];
+  orgs: { login: string; name: string | null; avatarUrl: string; url: string }[];
+  pinned: GitHubRepoCard[];
+  topRepos: GitHubRepoCard[];
+  active: { repo: GitHubRepoCard; commits: number }[];
+  languages: { name: string; color: string | null; bytes: number }[];
+  contributions: {
+    total: number;
+    commits: number;
+    pullRequests: number;
+    issues: number;
+    reviews: number;
+    private: number;
+    /** Every day of the last year, oldest first; weeks start on Sunday. */
+    days: { date: string; count: number }[];
+  };
+};
+
 /** A file or folder of a project's folder; `path` is relative to it, with `/`. */
 export type FileEntry = { name: string; path: string; dir: boolean; symlink: boolean };
 
@@ -718,6 +822,11 @@ export type Backend = {
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
+  gitHubProfile: () => Promise<GitHubProfile>;
+  profile: () => Promise<Profile>;
+  saveProfile: (profile: Profile) => Promise<Profile>;
+  /** Any site's icon as a `data:` URL, for a link on the user's page. */
+  linkIcon: (url: string) => Promise<string | null>;
 };
 
 const tauriBackend: Backend = {
@@ -847,6 +956,10 @@ const tauriBackend: Backend = {
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),
+  gitHubProfile: () => invoke('github_profile'),
+  profile: () => invoke('profile'),
+  saveProfile: (profile) => invoke('save_profile', { profile }),
+  linkIcon: (url) => invoke('link_icon', { url }),
 };
 
 /** The Rust backend in the app; an in-memory stand-in in a plain browser (`pnpm dev:web`), for UI work only. */

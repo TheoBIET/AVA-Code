@@ -17,6 +17,7 @@ export type CommandId =
   | 'commands'
   | 'home'
   | 'settings'
+  | 'profile'
   | 'newProject'
   | 'nextProject'
   | 'previousProject'
@@ -94,6 +95,7 @@ export const COMMANDS: Command[] = [
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
   { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
+  { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
   { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
   { id: 'previousProject', label: 'Previous project', group: 'Projects', keys: ['mod+alt+up', 'ctrl+alt+up'] },

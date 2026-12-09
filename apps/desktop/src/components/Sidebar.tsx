@@ -1,4 +1,4 @@
-import { Plus, Settings } from 'lucide-react';
+import { Plus, Settings, UserRound } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import type { Project } from '@/lib/api';
@@ -22,14 +22,17 @@ type Props = {
   onCreate: () => void;
   /** Whether the settings are open. */
   settingsOpen: boolean;
-  /** The GitHub account's avatar, on the settings button. */
-  avatarUrl: string | null;
   onOpenSettings: () => void;
+  /** Whether the user's page shows. */
+  profileOpen: boolean;
+  /** The GitHub account's avatar, on the button of the user's page. */
+  avatarUrl: string | null;
+  onOpenProfile: () => void;
 };
 
 /**
- * A narrow rail of squircles, like Discord's server list: home, a rule, the projects' logos, a button for a new one, then the settings,
- * shown as the GitHub account's avatar. Names show on hover; a pill on the left edge marks where you are.
+ * A narrow rail of squircles, like Discord's server list: home, a rule, the projects' logos, a button for a new one, then the settings
+ * and the user's page, shown as the GitHub account's avatar. Names show on hover; a pill on the left edge marks where you are.
  */
 export function Sidebar({
   loadingIcons,
@@ -41,8 +44,10 @@ export function Sidebar({
   onHome,
   onCreate,
   settingsOpen,
-  avatarUrl,
   onOpenSettings,
+  profileOpen,
+  avatarUrl,
+  onOpenProfile,
 }: Props) {
   // The tooltip lives outside the scrolling list, so the list never clips it.
   const [tip, setTip] = useState<{ label: string; top: number } | null>(null);
@@ -63,11 +68,11 @@ export function Sidebar({
   return (
     <aside className="flex w-14 shrink-0 flex-col items-center">
       <div className="flex w-full flex-col items-center gap-2 pt-1">
-        <RailItem selected={home && !settingsOpen}>
+        <RailItem selected={home && !settingsOpen && !profileOpen}>
           <button
             type="button"
             aria-label="Home"
-            aria-current={home && !settingsOpen ? 'page' : undefined}
+            aria-current={home && !settingsOpen && !profileOpen ? 'page' : undefined}
             onClick={onHome}
             className="block transition-[transform,opacity] duration-100 hover:opacity-85 active:translate-y-px"
             {...tipProps('Home')}
@@ -80,7 +85,7 @@ export function Sidebar({
 
       <nav aria-label="Projects" className="flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1">
         {projects.map((project) => {
-          const selected = !settingsOpen && !home && project.id === selectedId;
+          const selected = !settingsOpen && !profileOpen && !home && project.id === selectedId;
           return (
             <RailItem key={project.id} selected={selected}>
               <button
@@ -114,10 +119,21 @@ export function Sidebar({
       <div className="flex w-full flex-col items-center gap-2 border-t border-border pt-2 pb-3">
         <RailItem selected={settingsOpen}>
           <RailButton label="Settings" current={settingsOpen} onClick={onOpenSettings} tip={tipProps}>
+            <Settings className="size-[18px]" />
+          </RailButton>
+        </RailItem>
+        <RailItem selected={profileOpen && !settingsOpen}>
+          <RailButton
+            label="Your profile"
+            current={profileOpen && !settingsOpen}
+            onClick={onOpenProfile}
+            tip={tipProps}
+            bare={Boolean(avatarUrl)}
+          >
             {avatarUrl ? (
               <img src={avatarUrl} alt="" className="size-full object-cover" draggable={false} />
             ) : (
-              <Settings className="size-[18px]" />
+              <UserRound className="size-[18px]" />
             )}
           </RailButton>
         </RailItem>
@@ -154,25 +170,28 @@ function RailItem({ selected, children }: { selected: boolean; children: ReactNo
 function RailButton({
   label,
   current = false,
+  bare = false,
   onClick,
   tip,
   children,
 }: {
   label: string;
   current?: boolean;
+  /** An image fills it: no tint behind, a ring when current. */
+  bare?: boolean;
   onClick: () => void;
   tip: (label: string) => object;
   children: ReactNode;
 }) {
+  let tone = current ? 'bg-foreground text-panel' : 'bg-active text-muted hover:bg-border-strong hover:text-foreground';
+  if (bare) tone = `bg-active ${current ? '' : 'opacity-85 hover:opacity-100'}`;
   return (
     <button
       type="button"
       aria-label={label}
       aria-current={current ? 'page' : undefined}
       onClick={onClick}
-      className={`grid size-9 place-items-center squircle transition-colors duration-100 active:translate-y-px ${
-        current ? 'bg-foreground text-panel' : 'bg-active text-muted hover:bg-border-strong hover:text-foreground'
-      }`}
+      className={`grid size-9 place-items-center overflow-hidden squircle transition-[color,background-color,opacity] duration-100 active:translate-y-px ${tone}`}
       {...tip(label)}
     >
       {children}

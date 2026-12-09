@@ -16,7 +16,10 @@ import {
   type Port,
   type Backend,
   type GitHubAccount,
+  type GitHubProfile,
   type GitHubRepo,
+  type GitHubRepoCard,
+  type Profile,
   MAX_TASK_DEPTH,
   type Project,
   type Repo,
@@ -1056,7 +1059,122 @@ export const browserBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return structuredClone(sampleRepos);
   },
+  gitHubProfile: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return sampleGitHubProfile();
+  },
+  profile: async () => structuredClone(profile),
+  saveProfile: async (next) => {
+    profile = structuredClone(next);
+    return structuredClone(profile);
+  },
+  linkIcon: async () => {
+    await delay();
+    return sampleIcon;
+  },
 };
+
+let profile: Profile = {
+  name: null,
+  headline: null,
+  bio: null,
+  location: null,
+  cover: null,
+  accent: null,
+  layout: 'split',
+  columns: 4,
+  cards: 'outline',
+  blocks: null,
+};
+
+function repoCard(name: string, stars: number, language: string | null, color: string | null): GitHubRepoCard {
+  return {
+    name,
+    fullName: `octo-pm/${name}`,
+    description: `${name.replace(/-/g, ' ')}: a sample repository for the browser preview.`,
+    url: `https://github.com/octo-pm/${name}`,
+    stars,
+    forks: Math.round(stars / 7),
+    language,
+    languageColor: color,
+    private: false,
+    pushedAt: new Date(Date.now() - stars * hour).toISOString(),
+  };
+}
+
+function sampleGitHubProfile(): GitHubProfile {
+  const start = new Date();
+  start.setDate(start.getDate() - 364 - start.getDay());
+  const days = Array.from({ length: 371 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const count = (i * 7919) % 13 > (weekend ? 10 : 4) ? ((i * 31) % 9) + 1 : 0;
+    return { date: d.toISOString().slice(0, 10), count };
+  }).filter((d) => d.date <= new Date().toISOString().slice(0, 10));
+  const storeWeb = repoCard('store-web', 312, 'TypeScript', '#3178c6');
+  const paymentsApi = repoCard('payments-api', 128, 'Rust', '#dea584');
+  const pinned = [
+    storeWeb,
+    paymentsApi,
+    repoCard('design-tokens', 64, 'CSS', '#663399'),
+    repoCard('release-bot', 41, 'Go', '#00ADD8'),
+  ];
+  return {
+    login: account?.login ?? 'octo-pm',
+    name: account?.name ?? 'Octo PM',
+    avatarUrl: account?.avatarUrl ?? '',
+    url: 'https://github.com/octo-pm',
+    bio: 'Product manager who ships. Running three teams on payments and checkout.',
+    company: '@acme',
+    location: 'Paris, France',
+    website: 'https://octo.example',
+    twitter: 'octopm',
+    hireable: true,
+    createdAt: '2016-03-02T10:00:00Z',
+    status: { emoji: '🚀', emojiUrl: null, message: 'Shipping the checkout revamp' },
+    followers: 248,
+    following: 51,
+    repositories: 37,
+    gists: 6,
+    stars: 612,
+    socials: [
+      { provider: 'twitter', label: '@octopm', url: 'https://twitter.com/octopm' },
+      { provider: 'bluesky', label: '@octo.pm', url: 'https://bsky.app/profile/octo.pm' },
+      { provider: 'linkedin', label: 'octo-pm', url: 'https://www.linkedin.com/in/octo-pm' },
+    ],
+    orgs: ['acme', 'acme-labs', 'open-payments'].map((login) => ({
+      login,
+      name: login,
+      avatarUrl: '',
+      url: `https://github.com/${login}`,
+    })),
+    pinned,
+    topRepos: pinned,
+    active: [
+      { repo: storeWeb, commits: 412 },
+      { repo: paymentsApi, commits: 233 },
+      { repo: { ...repoCard('internal-tools', 0, 'Python', '#3572A5'), private: true }, commits: 98 },
+    ],
+    languages: [
+      { name: 'TypeScript', color: '#3178c6', bytes: 920_000 },
+      { name: 'Rust', color: '#dea584', bytes: 410_000 },
+      { name: 'Go', color: '#00ADD8', bytes: 120_000 },
+      { name: 'CSS', color: '#663399', bytes: 60_000 },
+      { name: 'Shell', color: '#89e051', bytes: 12_000 },
+    ],
+    contributions: {
+      total: days.reduce((sum, d) => sum + d.count, 0),
+      commits: 1210,
+      pullRequests: 184,
+      issues: 61,
+      reviews: 240,
+      private: 380,
+      days,
+    },
+  };
+}
 
 function lockedSkill(name: string, source: string): LockedSkill {
   return { name, source, sourceType: 'github', skillPath: `skills/${name}/SKILL.md`, commit: 'd2dfc782ccdd79d2' };
