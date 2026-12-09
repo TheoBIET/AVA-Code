@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.4 (2026-12-09)
+
+### New
+
+- Drag a file from the explorer into the editor: onto a group to open it there, onto an edge to open it beside.
+- Drag a tab onto any of a group's four edges, reorder tabs within a group, and split a group's only file in two.
+
+### Fixed
+
+- The same file open in two groups: typing in one no longer moves the other's cursor, and ⌘Z undoes only what was
+  typed in that group.
+- ⇧⌘\ splits the editor down even when the editor has focus.
+
 ## 0.3.0-exp.3 (2026-12-09)
 
 ### New
