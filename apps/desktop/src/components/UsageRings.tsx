@@ -5,6 +5,8 @@ import { formatDuration } from '@/lib/format';
 import type { Agents } from '@/lib/useAgents';
 
 import { ProviderIcon, providerColor } from './ProviderIcon';
+import { QuotaPanel } from './statusbar/QuotaSegment';
+import { Segment } from './statusbar/Segment';
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 const until = (at: number) => formatDuration((at - Date.now()) / 1000);
@@ -36,20 +38,28 @@ export function UsageRings({ agents, onOpenAgents }: { agents: Agents; onOpenAge
   const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
   if (installed.length === 0) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1 text-xs">
-      {installed.map((agent) => (
-        <Counter
-          key={agent.kind}
-          agent={agent}
-          today={cost?.[agent.kind === 'claude' ? 'claude' : 'codex'] ?? null}
-          onClick={onOpenAgents}
-        />
-      ))}
+    <div className="text-xs">
+      <Segment
+        label="Usage limits"
+        width={360}
+        align="right"
+        below
+        buttonClass="h-7 gap-3 rounded-md"
+        button={installed.map((agent) => (
+          <Counter
+            key={agent.kind}
+            agent={agent}
+            today={cost?.[agent.kind === 'claude' ? 'claude' : 'codex'] ?? null}
+          />
+        ))}
+      >
+        {(close) => <QuotaPanel agents={agents} onOpenAgents={onOpenAgents} close={close} today={cost} />}
+      </Segment>
     </div>
   );
 }
 
-function Counter({ agent, today, onClick }: { agent: Agent; today: number | null; onClick: () => void }) {
+function Counter({ agent, today }: { agent: Agent; today: number | null }) {
   const account = agent.accounts.find((a) => a.active) ?? agent.accounts[0];
   const windows = account?.quota?.windows ?? [];
   const tightest = windows.reduce<QuotaWindow | null>((m, w) => (m && m.usedPercent >= w.usedPercent ? m : w), null);
@@ -64,19 +74,13 @@ function Counter({ agent, today, onClick }: { agent: Agent; today: number | null
     ...(today !== null ? [`Today: ${money(today)} estimated API cost`] : []),
   ].join('\n');
   return (
-    <button
-      type="button"
-      title={tip}
-      aria-label={tip.replaceAll('\n', '. ')}
-      onClick={onClick}
-      className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-foreground"
-    >
+    <span title={tip} className="flex items-center gap-1.5">
       <Ring percent={percent} kind={agent.kind} />
       <span className={`tabular-nums ${percent !== null && percent >= 90 ? 'text-danger' : 'text-foreground'}`}>
         {percent !== null ? `${Math.round(percent)}%` : '–'}
       </span>
       {today !== null && <span className="text-muted tabular-nums">{money(today)}</span>}
-    </button>
+    </span>
   );
 }
 

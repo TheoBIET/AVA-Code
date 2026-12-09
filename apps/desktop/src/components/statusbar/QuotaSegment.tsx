@@ -15,15 +15,8 @@ import { PanelHeader, Segment } from './Segment';
  * the panel lists every account of every agent.
  */
 export function QuotaSegments({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
-  const [refreshing, setRefreshing] = useState(false);
   const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
   if (installed.length === 0) return null;
-
-  async function refresh() {
-    setRefreshing(true);
-    await agents.reload();
-    setRefreshing(false);
-  }
 
   return (
     <Segment
@@ -37,49 +30,79 @@ export function QuotaSegments({ agents, onOpenAgents }: { agents: Agents; onOpen
         </span>
       }
     >
-      {(close) => (
-        <>
-          <PanelHeader title="Usage limits">
-            <button
-              type="button"
-              title="Refresh"
-              aria-label="Refresh usage limits"
-              onClick={() => void refresh()}
-              className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
-            >
-              <RotateCw className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          </PanelHeader>
-          <div className="flex flex-col overflow-y-auto">
-            {installed.map((agent) => (
-              <section key={agent.kind} className="flex flex-col border-b border-border last:border-b-0">
-                <h3 className="flex items-center gap-2 px-3 pt-3 text-xs text-muted">
-                  <ProviderIcon kind={agent.kind} className="size-3.5" />
-                  <span className="font-medium text-foreground">{agent.name}</span>
-                  {agent.version && <span className="tabular-nums">{agent.version}</span>}
-                </h3>
-                <div className="flex flex-col divide-y divide-border">
-                  {agent.accounts.map((a) => (
-                    <AccountQuota key={a.id} account={a} />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-          <footer className="flex justify-end border-t border-border px-2 py-2">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                close();
-                onOpenAgents();
-              }}
-            >
-              Manage accounts
-            </Button>
-          </footer>
-        </>
-      )}
+      {(close) => <QuotaPanel agents={agents} onOpenAgents={onOpenAgents} close={close} />}
     </Segment>
+  );
+}
+
+/** The panel's body: every account of every agent with its limits, a refresh, and a way to manage accounts. */
+export function QuotaPanel({
+  agents,
+  onOpenAgents,
+  close,
+  today,
+}: {
+  agents: Agents;
+  onOpenAgents: () => void;
+  close: () => void;
+  /** Today's estimated API cost per provider, shown in each agent's header. */
+  today?: { claude: number; codex: number } | null;
+}) {
+  const [refreshing, setRefreshing] = useState(false);
+  const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
+
+  async function refresh() {
+    setRefreshing(true);
+    await agents.reload();
+    setRefreshing(false);
+  }
+
+  return (
+    <>
+      <PanelHeader title="Usage limits">
+        <button
+          type="button"
+          title="Refresh"
+          aria-label="Refresh usage limits"
+          onClick={() => void refresh()}
+          className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+        >
+          <RotateCw className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+        </button>
+      </PanelHeader>
+      <div className="flex flex-col overflow-y-auto">
+        {installed.map((agent) => (
+          <section key={agent.kind} className="flex flex-col border-b border-border last:border-b-0">
+            <h3 className="flex items-center gap-2 px-3 pt-3 text-xs text-muted">
+              <ProviderIcon kind={agent.kind} className="size-3.5" />
+              <span className="font-medium text-foreground">{agent.name}</span>
+              {agent.version && <span className="tabular-nums">{agent.version}</span>}
+              {today && (
+                <span className="ml-auto tabular-nums">
+                  ${today[agent.kind === 'claude' ? 'claude' : 'codex'].toFixed(2)} today
+                </span>
+              )}
+            </h3>
+            <div className="flex flex-col divide-y divide-border">
+              {agent.accounts.map((a) => (
+                <AccountQuota key={a.id} account={a} />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+      <footer className="flex justify-end border-t border-border px-2 py-2">
+        <Button
+          variant="ghost"
+          onClick={() => {
+            close();
+            onOpenAgents();
+          }}
+        >
+          Manage accounts
+        </Button>
+      </footer>
+    </>
   );
 }
 
