@@ -478,7 +478,7 @@ function Verdict({ audit }: { audit: AuditState }) {
 }
 
 function Report({ audit }: { audit: AuditState }) {
-  if (audit === 'loading') return <p className="text-muted">Asking skills.sh…</p>;
+  if (audit === 'loading') return <SkeletonList rows={3} icon={false} label="Asking skills.sh" />;
   if (audit instanceof Error) return <p className="text-muted">{audit.message}</p>;
   if (audit.audits.length === 0) {
     return <p className="text-muted">skills.sh has not scanned this skill. Read its files before adding it.</p>;

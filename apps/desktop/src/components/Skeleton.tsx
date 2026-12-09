@@ -40,3 +40,21 @@ export function SkeletonList({
     </ul>
   );
 }
+
+/** Lines of code that load: indented runs of varying length, as a file looks before it opens. */
+export function SkeletonCode({ label, lines = 14 }: { label: string; lines?: number }) {
+  return (
+    <div aria-busy="true" aria-label={label} className="flex flex-col gap-2.5 px-4 py-3">
+      {Array.from({ length: lines }, (_, i) => {
+        const indent = [0, 1, 2, 2, 1, 2, 3, 2, 1, 0][i % 10] ?? 0;
+        return (
+          <Skeleton
+            key={i}
+            className="h-2.5"
+            style={{ marginLeft: `${indent * 1.25}rem`, width: `${18 + ((i * 29) % 45)}%` }}
+          />
+        );
+      })}
+    </div>
+  );
+}

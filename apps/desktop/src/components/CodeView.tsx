@@ -51,6 +51,7 @@ import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
+import { SkeletonCode } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane } from './TerminalPane';
 import { Button } from './ui';
@@ -938,7 +939,7 @@ function FileBody({
           />
         )}
       </nav>
-      {buffer?.loading && <p className="px-4 py-3 text-muted">Opening {baseName(path)}…</p>}
+      {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
       {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
       {buffer && (buffer.binary || buffer.tooLarge) && (
         <div className="grid flex-1 place-items-center text-center text-muted">
@@ -1182,7 +1183,7 @@ function DiffBody({
         </div>
       </div>
       {original === null ? (
-        <p className="px-4 py-3 text-muted">Opening {baseName(file)}…</p>
+        <SkeletonCode label={`Opening ${baseName(file)}`} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           <CodeEditor

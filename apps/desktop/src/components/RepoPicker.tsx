@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage, type GitHubRepo, type NewService } from '@/lib/api';
 import { timeAgo } from '@/lib/time';
 
+import { SkeletonList } from './Skeleton';
 import { Button } from './ui';
 
 type Props = {
@@ -102,7 +103,7 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
                 <Button onClick={retry}>Try again</Button>
               </div>
             )}
-            {!repos && !error && <p className="px-3 py-2 text-muted">Loading your repositories…</p>}
+            {!repos && !error && <SkeletonList rows={8} dense label="Loading your repositories" />}
             {repos && shown.length === 0 && <p className="px-3 py-2 text-muted">No repository matches “{query}”.</p>}
             {shown.map((repo) => {
               const linked = linkedUrls.has(repo.url);
