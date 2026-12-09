@@ -20,6 +20,20 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.7 (2026-12-09)
+
+### New
+
+- **AI providers in the Code tab: Cursor and GitHub Copilot, on your own plan.** Settings → AI picks who writes ghost
+  text and answers Ctrl+K: Cursor by default (through its official CLI), GitHub Copilot (through GitHub's official
+  language server, Free included), Claude Code, Codex, or a local Ollama model for ghost text. Sign in to Cursor and
+  Copilot right there; AVA Code stores no token. Each provider shows what it can do and what it sends.
+- **Copilot ghost text.** Suggestions in grey as you type, several lines at once; Tab takes one, Escape drops it, ⌥]
+  and ⌥[ go through several, ⌥\ asks. Typing what it suggests keeps it. Cursor has no public API for its Tab
+  completions, so with Cursor as the provider pick Copilot under "Comes from" (or turn on the fallback).
+- **Ctrl+K shows its answer before it changes anything.** The code streams in as it is written, then shows as a diff:
+  ↵ or Tab accepts it (one ⌘Z undoes it), ⌘↵ writes it again, Esc rejects it.
+
 ## 0.4.0-exp.6 (2026-12-09)
 
 ### Features
