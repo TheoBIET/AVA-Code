@@ -70,6 +70,9 @@ pub struct Project {
     /// The worktree the explorer, the Code tab and the terminals work in: the project's folder when `None`.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Time spent on the project in AVA: day (`YYYY-MM-DD`, local) → seconds.
+    #[serde(default)]
+    pub time: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +187,7 @@ mod tests {
                     banner: None,
                     sessions: vec![],
                     workspace: None,
+                    time: Default::default(),
                 });
                 Ok(())
             })

@@ -179,6 +179,8 @@ export type Project = {
   banner: Banner | null;
   /** The session (git worktree) the explorer, the Code tab and the terminals work in; null is `path`. */
   workspace: string | null;
+  /** Time spent on the project in AVA: day (YYYY-MM-DD) → seconds. */
+  time?: Record<string, number>;
 };
 
 export type Banner =
@@ -510,6 +512,8 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
+  /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
+  trackTime: (projectId: string, day: string, seconds: number) => Promise<void>;
   /** `git fetch --all`, without asking for credentials. */
   gitFetch: (projectId: string) => Promise<void>;
   /** Autocomplete from a local Ollama model: what goes between `before` and `after`. */
@@ -662,6 +666,7 @@ const tauriBackend: Backend = {
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
+  trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
   gitFetch: (projectId) => invoke('git_fetch', { projectId }),
   codeComplete: (model, before, after) => invoke('code_complete', { model, before, after }),
   vaultSyncStatus: (vault) => invoke('vault_sync_status', { vault }),

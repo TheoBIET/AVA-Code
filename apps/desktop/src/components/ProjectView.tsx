@@ -35,6 +35,7 @@ import {
 } from '@/lib/resume';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
+import { useTimeTracking } from '@/lib/timeTracking';
 import { dirty, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
@@ -69,6 +70,7 @@ import { SessionsView } from './SessionsView';
 import { SkillsView } from './SkillsView';
 import { type TabOption, Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
+import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
 import { WebsiteField } from './WebsiteField';
@@ -132,6 +134,9 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     await actions.setWorkspace(project.id, path);
     if (path) startAgent(path);
   }
+
+  // Time spent on the project, while it is on screen.
+  useTimeTracking(project.id, true);
 
   // git.autofetch: the remotes, fetched now and every three minutes while the project is open.
   const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
@@ -460,6 +465,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
 
                 {repoPath && (
                   <aside className="flex min-w-0 flex-col gap-3 @3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100vh-7rem)] @3xl:[scrollbar-width:none] @3xl:overflow-y-auto">
+                    <TimeCard project={project} />
                     {repo.overview ? (
                       <>
                         <RepoNumbers repo={repo.overview} />

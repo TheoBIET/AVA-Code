@@ -236,6 +236,7 @@ pub fn run() {
             inline_edit::inline_edit,
             ide::ide_selection,
             board::board_mcp_url,
+            projects::track_time,
             sessions::git_fetch,
             complete::code_complete,
             board::board_mcp_install,

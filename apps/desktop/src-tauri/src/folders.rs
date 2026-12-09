@@ -363,6 +363,7 @@ mod tests {
             banner: None,
             sessions: vec![],
             workspace: None,
+            time: Default::default(),
         }
     }
 

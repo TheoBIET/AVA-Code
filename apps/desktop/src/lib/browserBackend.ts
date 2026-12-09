@@ -37,6 +37,16 @@ let projects: Project[] = [
   {
     id: 'sample-checkout',
     name: 'Checkout revamp',
+    time: Object.fromEntries(
+      Array.from({ length: 14 }, (_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        return [
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+          i % 6 === 5 ? 0 : 1800 + ((i * 2731) % 9000),
+        ];
+      }),
+    ),
     description:
       'New payment flow for the web store, shipping **before the spring sale**.\n\n## Milestones\n\n- [x] Checkout mockups signed off\n- [ ] Payments API in staging\n- [ ] Load test with `k6`',
     createdAt: Date.now(),
@@ -603,6 +613,7 @@ export const browserBackend: Backend = {
     return before.endsWith(' ') ? '' : ' // suggested by the local model';
   },
   gitFetch: async () => {},
+  trackTime: async () => {},
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';

@@ -51,6 +51,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             banner: None,
             sessions: vec![],
             workspace: None,
+            time: Default::default(),
         };
         d.projects.push(project.clone());
         Ok(project)
@@ -296,6 +297,38 @@ pub(crate) fn required(value: String, what: &str) -> Result<String> {
 
 pub(crate) fn not_found() -> String {
     "Not found: it may have been deleted.".to_owned()
+}
+
+/// Adds time spent on a project, as AVA counts it (active and focused); at most 15 minutes a call.
+#[tauri::command]
+pub fn track_time(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    day: String,
+    seconds: u64,
+) -> Result<()> {
+    let valid = day.len() == 10
+        && day.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if !valid {
+        return Err("A day is YYYY-MM-DD.".into());
+    }
+    store
+        .write(|d| {
+            let project = find(d, &project_id)?;
+            *project.time.entry(day).or_default() += seconds.min(900);
+            Ok(project.clone())
+        })
+        .map(|project| {
+            use tauri::Emitter;
+            let _ = app.emit("project-changed", &project);
+        })
 }
 
 pub(crate) fn now() -> u64 {
