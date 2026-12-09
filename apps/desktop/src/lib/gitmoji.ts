@@ -18,7 +18,14 @@ export const DEFAULT_COMMIT_PROMPT = `Write the commit message for the changes b
 - One subject line; a body only when the subject cannot carry the why.`;
 
 /** The model from settings, else Claude Code's fastest (enough for a message or an inline edit), else the agent's own. */
-export function quickModel(agent: 'claude' | 'codex', model: unknown): string | null {
+/** The agent that writes commit messages and answers Ctrl+K (`commits.agent`): Claude Code, Codex or Cursor. */
+export type QuickAgent = 'claude' | 'codex' | 'cursor';
+
+export function quickAgent(value: unknown): QuickAgent {
+  return value === 'codex' || value === 'cursor' ? value : 'claude';
+}
+
+export function quickModel(agent: QuickAgent, model: unknown): string | null {
   if (typeof model === 'string' && model.trim()) return model;
   return agent === 'claude' ? 'haiku' : null;
 }

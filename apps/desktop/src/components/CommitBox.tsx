@@ -5,6 +5,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import {
   COMMIT_AGENT_KEY,
+  quickAgent,
   COMMIT_MODEL_KEY,
   COMMIT_PROMPT_KEY,
   COMMIT_SKILL_KEY,
@@ -45,7 +46,7 @@ export function CommitBox({
   const [busy, setBusy] = useState<'generate' | 'commit' | null>(null);
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
   const [picking, setPicking] = useState(false);
-  const agent = useSettingValue(COMMIT_AGENT_KEY) === 'codex' ? 'codex' : 'claude';
+  const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
   const model = useSettingValue(COMMIT_MODEL_KEY);
   const prompt = text(useSettingValue(COMMIT_PROMPT_KEY), DEFAULT_COMMIT_PROMPT);
   const source = text(useSettingValue(COMMIT_SKILL_KEY), DEFAULT_COMMIT_SKILL);

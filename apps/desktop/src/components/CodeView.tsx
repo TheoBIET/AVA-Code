@@ -38,7 +38,7 @@ import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
-import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
 import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile, serveFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
@@ -1473,7 +1473,7 @@ function InlineEdit({
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const agent = useSettingValue(COMMIT_AGENT_KEY) === 'codex' ? 'codex' : 'claude';
+  const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
   const model = useSettingValue(COMMIT_MODEL_KEY);
 
   async function run() {

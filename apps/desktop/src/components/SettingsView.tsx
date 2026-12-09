@@ -37,7 +37,7 @@ import {
 } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
-import { COMMIT_AGENT_KEY } from '@/lib/gitmoji';
+import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
 import {
@@ -908,7 +908,7 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
     agent: sessionAgent(useUserSettingValue(AGENT_KEY)),
     claude: useUserSettingValue(CLAUDE_PERMISSIONS_KEY),
     codex: useUserSettingValue(CODEX_APPROVAL_KEY),
-    commits: useUserSettingValue(COMMIT_AGENT_KEY) === 'codex' ? ('codex' as const) : ('claude' as const),
+    commits: quickAgent(useUserSettingValue(COMMIT_AGENT_KEY)),
   };
   const accounts = (kind: 'claude' | 'codex') => agents.overview?.agents.find((a) => a.kind === kind)?.accounts ?? [];
   const activeLabel = (kind: 'claude' | 'codex') => {
