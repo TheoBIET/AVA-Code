@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.21 (2026-12-09)
+
+### New
+
+- Keyboard shortcuts can be changed in `keybindings.json`, beside settings.json (Settings → Appearance, or "Open keyboard
+  shortcuts" in the palette): `{ "key": "mod+shift+t", "command": "reopenClosedEditor" }` gives a command a key, and
+  `"-command"` takes one away. AVA follows the file as you save it.
+
 ## 0.3.0-exp.20 (2026-12-09)
 
 ### Changed
