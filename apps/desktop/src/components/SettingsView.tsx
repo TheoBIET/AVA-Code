@@ -19,7 +19,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type KeepAwakeStatus, type Project, api, errorMessage } from '@/lib/api';
-import { loadSettings, useSettingValue } from '@/lib/appearance';
+import { AUTOCOMPLETE_KEY, loadSettings, useSettingValue } from '@/lib/appearance';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import {
   AGENT_KEY,
@@ -35,7 +35,7 @@ import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
-import { CommitSettings, CommitWriting } from './CommitSettings';
+import { CommitSettings, CommitWriting, Field } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
@@ -420,14 +420,27 @@ function EditorSettings() {
     void api.preferredEditor().then(setEditor, () => setEditor(null));
   }, []);
   return (
-    <Group
-      title="Opening files"
-      detail="Files and folders open in the first of these found on this Mac: Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA. Without any, macOS picks the app."
-    >
-      <Row label="Editor">
-        <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
-      </Row>
-    </Group>
+    <>
+      <Group
+        title="Opening files"
+        detail="Files and folders open in the first of these found on this Mac: Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA. Without any, macOS picks the app."
+      >
+        <Row label="Editor">
+          <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
+        </Row>
+      </Group>
+      <Group
+        title="Autocomplete"
+        detail="Suggestions in grey as you type in the Code tab; Tab takes one. They come from a model on this Mac, served by Ollama: free and private, the coding agents' plans are never spent on it."
+      >
+        <Field
+          label="Ollama model"
+          detail="Empty: no autocomplete. A small code model is quick, e.g. qwen2.5-coder:1.5b (ollama pull qwen2.5-coder:1.5b)."
+          settingKey={AUTOCOMPLETE_KEY}
+          placeholder="qwen2.5-coder:1.5b"
+        />
+      </Group>
+    </>
   );
 }
 

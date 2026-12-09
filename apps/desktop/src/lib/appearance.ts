@@ -275,3 +275,6 @@ export function previewFont(kind: 'ui' | 'code', name: string | null) {
 export function useSettingValue(key: string): unknown {
   return useSyncExternalStore(subscribe, () => state.file?.values[key]);
 }
+
+/** The Ollama model that completes code as you type; unset: no autocomplete. */
+export const AUTOCOMPLETE_KEY = 'editor.autocomplete';

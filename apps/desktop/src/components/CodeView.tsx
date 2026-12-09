@@ -15,7 +15,7 @@ import {
 import { type MouseEvent, useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type Project, api, errorMessage } from '@/lib/api';
-import { useSettingValue } from '@/lib/appearance';
+import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { baseName, formatBytes } from '@/lib/format';
@@ -75,6 +75,12 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       if (path.startsWith(`${root}/`)) editor.open(path.slice(root.length + 1), { pin: true });
     });
   }, [visible, root, editor]);
+  // Autocomplete from a local model (settings: editor.autocomplete), off without one.
+  const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
+  const autocomplete =
+    typeof completeModel === 'string' && completeModel.trim()
+      ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
+      : undefined;
   const selectionTimer = useRef<number | undefined>(undefined);
   function reportSelection(view: EditorView) {
     if (!root || !active) return;
@@ -410,6 +416,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 onChange={(text) => editor.edit(active, text)}
                 onCursor={(line, column) => setCursor({ line, column })}
                 onSelect={reportSelection}
+                complete={autocomplete}
                 onInlineEdit={(view) => {
                   const { from, to } = view.state.selection.main;
                   const at = view.coordsAtPos(to) ?? view.coordsAtPos(from);

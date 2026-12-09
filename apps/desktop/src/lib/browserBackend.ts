@@ -597,6 +597,11 @@ export const browserBackend: Backend = {
     await delay();
     return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
   },
+  codeComplete: async (_model, before) => {
+    await delay();
+    if (before.endsWith('(')) return 'value)';
+    return before.endsWith(' ') ? '' : ' // suggested by the local model';
+  },
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';

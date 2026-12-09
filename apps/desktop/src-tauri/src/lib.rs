@@ -5,6 +5,7 @@ mod board;
 mod browser;
 mod code;
 mod commit;
+mod complete;
 mod cover;
 mod discord;
 mod docker;
@@ -235,6 +236,7 @@ pub fn run() {
             inline_edit::inline_edit,
             ide::ide_selection,
             board::board_mcp_url,
+            complete::code_complete,
             board::board_mcp_install,
             ide::ide_workspace,
             hermes::hermes_installs,

@@ -20,7 +20,7 @@ import { MarkdownEditor } from './MarkdownEditor';
 const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
 
 /** A one-line setting saved as it loses focus; empty goes back to the default. */
-function Field({
+export function Field({
   label,
   detail,
   settingKey,

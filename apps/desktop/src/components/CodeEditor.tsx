@@ -36,6 +36,7 @@ import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
+import { ghostText } from '@/lib/ghostText';
 
 /** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
 const highlight = HighlightStyle.define([
@@ -183,6 +184,7 @@ export function CodeEditor({
   onReady,
   onInlineEdit,
   onSelect,
+  complete,
 }: {
   path: string;
   text: string;
@@ -198,12 +200,14 @@ export function CodeEditor({
   onInlineEdit?: (view: EditorView) => void;
   /** The selection or the cursor moved. */
   onSelect?: (view: EditorView) => void;
+  /** Autocomplete: what goes at the cursor, from the code around it; empty for nothing. */
+  complete?: (before: string, after: string) => Promise<string>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect });
-  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect };
+  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
+  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
@@ -229,6 +233,9 @@ export function CodeEditor({
         search({ top: true }),
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
+        ...(readOnly
+          ? []
+          : [ghostText((before, after) => callbacks.current.complete?.(before, after) ?? Promise.resolve(''))]),
         keymap.of([
           {
             key: 'Ctrl-k',

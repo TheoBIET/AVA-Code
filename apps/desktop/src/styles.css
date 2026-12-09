@@ -506,3 +506,8 @@ textarea {
     white-space: pre-wrap;
   }
 }
+
+/* Autocomplete: the suggestion, in grey after the cursor. */
+.cm-ghost {
+  color: var(--color-faint);
+}
