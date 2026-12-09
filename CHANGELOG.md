@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.2 (2026-12-09)
+
+### New
+
+- Open files, the explorer and git status follow the disk: what an agent writes shows at once, without leaving AVA.
+  A file you are editing that changes on disk asks, when you save it, which version to keep; a deleted file's tab is
+  struck through.
+
 ## 0.3.0-exp.1 (2026-12-09)
 
 ### New
