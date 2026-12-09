@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.4 (2026-12-09)
+
+### Features
+
+- **A project's history: who changed what, and when.** Settings > History (under the project) lists every change, newest first and by day: its tasks' activity, by you or an agent, and changes to the project itself (name, description, services, its own settings). Filter by who, and by tasks or project.
+
 ## 0.4.0-exp.3 (2026-12-09)
 
 ### Features
