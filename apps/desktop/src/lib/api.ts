@@ -201,6 +201,13 @@ export type VaultSync = { git: boolean; remote: string | null; changes: number; 
 
 /** A note of the memory vault: its path from the folder listed, and when it last changed (seconds). */
 export type VaultNote = { path: string; title: string; modified: number };
+/** A note of the vault's graph: the project folder it lives in, and its `#tags`. */
+export type GraphNode = { path: string; title: string; project: string | null; tags: string[] };
+/** A link from one note to another (a `[[wikilink]]` or a Markdown link that names a note of the vault). */
+export type GraphEdge = { from: string; to: string };
+export type VaultGraph = { nodes: GraphNode[]; edges: GraphEdge[] };
+/** A search result: the line that matched when the match is in the contents. */
+export type VaultHit = { path: string; title: string; snippet: string | null };
 /** A project's folder in the vault: absolute, and from the vault's root (`projects/<slug>`). */
 export type ProjectMemory = { folder: string; relative: string; notes: VaultNote[] };
 
@@ -1195,6 +1202,10 @@ export type Backend = {
   /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
   vaultNotes: (vault: string) => Promise<VaultNote[]>;
   readVaultNote: (vault: string, path: string) => Promise<string>;
+  /** Every note, the links between them and their tags, read in one call. */
+  vaultGraph: (vault: string) => Promise<VaultGraph>;
+  /** Notes whose name or contents contain the query, names first. */
+  vaultSearch: (vault: string, query: string) => Promise<VaultHit[]>;
   /** Refused for Hermes's core memory (agents/<role>/MEMORY.md, USER.md), which only its memory tool writes. */
   writeVaultNote: (vault: string, path: string, text: string) => Promise<void>;
   /** The Mac folder Hermes sees as /vault, or null. */
@@ -1499,6 +1510,8 @@ const tauriBackend: Backend = {
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
   vaultNotes: (vault) => invoke('vault_notes', { vault }),
   readVaultNote: (vault, path) => invoke('read_vault_note', { vault, path }),
+  vaultGraph: (vault) => invoke('vault_graph', { vault }),
+  vaultSearch: (vault, query) => invoke('vault_search', { vault, query }),
   writeVaultNote: (vault, path, text) => invoke('write_vault_note', { vault, path, text }),
   hermesVault: (install) => invoke('hermes_vault', { install }),
   hermesLinkVault: (install, vault) => invoke('hermes_link_vault', { install, vault }),

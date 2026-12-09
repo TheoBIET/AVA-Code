@@ -6,6 +6,8 @@ import {
   type AiProvider,
   type BoardAccess,
   type McpHit,
+  type VaultGraph,
+  type VaultHit,
   type McpServer,
   type AgentsOverview,
   type RepoOverview,
@@ -118,17 +120,76 @@ const sampleIcon = ICONS.store;
 let rail: RailEntry[] = [];
 
 /** As the backend keeps it: each project once, folders of two or more. */
-/** Sample notes of the memory vault, by path. */
+/** Sample notes of the memory vault, by path: a small linked vault for Halden. */
+const sampleNotes: Record<string, string> = {
+  'shared/MEMORY.md':
+    '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals\n- [[language-and-tone]] — English, plain, no emojis\n\n## Decisions\n\n- [[ADR-0001-obsidian-vault-as-shared-memory]] — why the vault\n\n## References\n\n- [[ava-environment]] — where agents run #infra',
+  'shared/conventions/writing-in-the-vault.md':
+    '# Writing in the vault\n\nOne fact per file. Link with [[shared/MEMORY]] so Hermes finds it. Journals are append-only. #convention',
+  'shared/conventions/language-and-tone.md':
+    '# Language and tone\n\nEnglish, plain sentences. See [[writing-in-the-vault]]. #convention',
+  'shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md':
+    '# ADR-0001: an Obsidian vault as shared memory\n\nEvery agent reads and writes the same Markdown files, linked with [[shared/MEMORY]]. Hermes consolidates the [[inbox/2026-12-09-claude-code-release-day]] every night. #decision',
+  'shared/references/ava-environment.md':
+    '# AVA environment\n\nAgents run in AVA terminals with `AVA_PROJECT_ID` set; the boards are an MCP server. See [[agents/hermes/MEMORY]]. #infra',
+  'projects/halden-store/MEMORY.md':
+    '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout\n- [[checkout-flow]] — the three steps\n- [[inventory-sync]] — nightly stock from the warehouse\n- [[shipping-rates]] — carrier tables\n- [[launch-checklist]] — what blocks the Friday release\n\nConventions: [[shared/MEMORY]].',
+  'projects/halden-store/notes/stripe-elements.md':
+    '# Stripe Elements\n\nWe pay with Stripe Elements, not hosted Checkout: the form stays on our page so [[checkout-flow]] keeps its layout. Cards only for now. #payments #decision',
+  'projects/halden-store/notes/checkout-flow.md':
+    '# Checkout flow\n\nCart, address, payment ([[stripe-elements]]). Shipping prices come from [[shipping-rates]]. Stock is checked against [[inventory-sync]] before the last step. #payments',
+  'projects/halden-store/notes/inventory-sync.md':
+    '# Inventory sync\n\nThe warehouse exports stock at 02:00; a job imports it. A sold-out item hides its button. Related: [[checkout-flow]]. #ops',
+  'projects/halden-store/notes/shipping-rates.md':
+    '# Shipping rates\n\nThree carriers, tables by weight. Free above 80 EUR. Used by [[checkout-flow]]. #ops',
+  'projects/halden-store/notes/launch-checklist.md':
+    '# Launch checklist\n\n- [ ] [[stripe-elements]] live keys\n- [ ] [[inventory-sync]] first run\n- [ ] [[shipping-rates]] reviewed\n\nReleases go out on Fridays, see [[release-process]]. #release',
+  'projects/halden-store/log/2026-12-09.md':
+    '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to [[stripe-elements]].\n- 10:40 [hermes] index: Stripe Elements decision',
+  'projects/tidewater/MEMORY.md':
+    '# Tidewater — project index\n\n- [[tidewater-booking]] — the booking engine\n\nConventions: [[shared/MEMORY]].',
+  'projects/tidewater/notes/tidewater-booking.md':
+    '# Booking engine\n\nSlots are held for ten minutes. Payments reuse the pattern of [[stripe-elements]]. #payments',
+  'journal/2026-12-09.md':
+    '# 2026-12-09\n\nHermes: consolidated [[inbox/2026-12-09-claude-code-release-day]] into [[projects/halden-store/MEMORY]].',
+  'inbox/2026-12-09-claude-code-release-day.md':
+    '# Release day\n\nProposal: ship [[launch-checklist]] items before Friday. #release',
+  'agents/hermes/MEMORY.md': 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.',
+  'agents/hermes/USER.md': 'Jules prefers short answers.\n§\nWorks from Lyon.',
+  'research/multi-agent-memory-hermes-obsidian.md':
+    '# Multi-agent memory\n\nNotes on Hermes and Obsidian. Leads to [[ADR-0001-obsidian-vault-as-shared-memory]]. #research',
+  'Home.md': '# Halden vault\n\n[[shared/MEMORY]] · [[projects/halden-store/MEMORY]] · [[projects/tidewater/MEMORY]]',
+  'AGENTS.md': '# How agents use this vault\n\nStart from [[shared/MEMORY]], then your project index.',
+};
+
 function sampleNote(path: string): string {
-  if (path.endsWith('MEMORY.md') && path.startsWith('agents/'))
-    return 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.';
-  if (path === 'shared/MEMORY.md')
-    return '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals';
-  if (path.endsWith('MEMORY.md'))
-    return '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout';
-  if (path.includes('log/') || path.startsWith('journal/'))
-    return '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to Stripe Elements.\n- 10:40 [hermes] index: Stripe Elements decision';
-  return `# ${path.split('/').pop()?.replace(/\.md$/, '')}\n\nOne fact, decision or lesson.`;
+  return sampleNotes[path] ?? `# ${path.split('/').pop()?.replace(/\.md$/, '')}\n\nOne fact, decision or lesson.`;
+}
+
+/** The demo vault's links, read as the Rust backend does: path or name, `|alias` and `#heading` taken off. */
+function sampleGraph(): VaultGraph {
+  const paths = Object.keys(sampleNotes).sort();
+  const stem = (p: string) => p.split('/').pop()?.replace(/\.md$/, '').toLowerCase() ?? p;
+  const find = (target: string) => {
+    const wanted = `${target.replace(/\.md$/, '')}.md`;
+    if (paths.includes(wanted)) return wanted;
+    return paths.filter((p) => stem(p) === stem(wanted)).sort((a, b) => a.length - b.length)[0];
+  };
+  const edges: VaultGraph['edges'] = [];
+  const nodes = paths.map((path) => {
+    const text = sampleNote(path);
+    for (const m of text.matchAll(/\[\[([^\]|#]+)/g)) {
+      const to = find((m[1] ?? '').trim());
+      if (to && to !== path && !edges.some((e) => e.from === path && e.to === to)) edges.push({ from: path, to });
+    }
+    return {
+      path,
+      title: path.split('/').pop()?.replace(/\.md$/, '') ?? path,
+      project: /^projects\/([^/]+)\//.exec(path)?.[1] ?? null,
+      tags: [...new Set([...text.matchAll(/(?:^|\s)#([a-z][\w/-]*)/g)].map((m) => m[1] ?? ''))],
+    };
+  });
+  return { nodes, edges };
 }
 
 function railOf(entries: RailEntry[]): RailEntry[] {
@@ -500,6 +561,12 @@ const vaultHours: [string, number][] = [
   ['projects/halden-store/log/2026-12-09.md', 2],
   ['projects/halden-store/MEMORY.md', 3],
   ['projects/halden-store/notes/stripe-elements.md', 30],
+  ['projects/halden-store/notes/checkout-flow.md', 32],
+  ['projects/halden-store/notes/inventory-sync.md', 60],
+  ['projects/halden-store/notes/shipping-rates.md', 90],
+  ['projects/halden-store/notes/launch-checklist.md', 5],
+  ['projects/tidewater/MEMORY.md', 200],
+  ['projects/tidewater/notes/tidewater-booking.md', 220],
   ['inbox/2026-12-09-claude-code-release-day.md', 4],
   ['shared/MEMORY.md', 50],
   ['shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md', 300],
@@ -735,7 +802,7 @@ export const browserBackend: Backend = {
       ],
     };
   },
-  readNote: async (_projectId, _vault, path) => sampleNote(path),
+  readNote: async (_projectId, _vault, path) => sampleNote(`projects/halden-store/${path}`),
   vaultNotes: async () => {
     await delay();
     const now = Date.now() / 1000;
@@ -746,6 +813,25 @@ export const browserBackend: Backend = {
     }));
   },
   readVaultNote: async (_vault, path) => sampleNote(path),
+  vaultGraph: async () => {
+    await delay();
+    return sampleGraph();
+  },
+  vaultSearch: async (_vault, query) => {
+    await delay();
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits: VaultHit[] = [];
+    for (const path of Object.keys(sampleNotes)) {
+      const title = path.split('/').pop()?.replace(/\.md$/, '') ?? path;
+      const line = sampleNote(path)
+        .split('\n')
+        .find((l) => l.toLowerCase().includes(q));
+      if (title.toLowerCase().includes(q)) hits.push({ path, title, snippet: null });
+      else if (line) hits.push({ path, title, snippet: line.trim() });
+    }
+    return hits.slice(0, 40);
+  },
   writeVaultNote: async () => {
     await delay();
   },

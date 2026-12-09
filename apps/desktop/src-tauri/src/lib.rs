@@ -35,6 +35,7 @@ mod macos_permissions;
 mod manifest;
 mod mcp;
 mod memory;
+mod memory_graph;
 mod pricing;
 mod profile;
 mod projects;
@@ -408,6 +409,8 @@ pub fn run() {
             memory::read_note,
             memory::write_note,
             memory::vault_notes,
+            memory_graph::vault_graph,
+            memory_graph::vault_search,
             memory::read_vault_note,
             memory::write_vault_note,
             memory::vault_sync_status,
