@@ -51,24 +51,26 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
-  # One universal build (Apple silicon and Intel): the release holds the .dmg, and the three files the updater reads.
+  # Stable and release candidates: one universal build (Apple silicon and Intel) on an Intel runner (GitHub's Apple
+  # silicon runners were out of capacity for hours in December 2026). Experimental: Apple silicon only, on an Apple
+  # silicon runner, about half the time, for quick iterations. The release holds the .dmg, and the files the updater reads.
   build:
-    name: Build (macOS universal)
+    name: Build (macOS)
     needs: release
-    # Intel: GitHub's Apple silicon runners were out of capacity for hours (December 2026). The build is universal
-    # either way.
-    runs-on: macos-15-intel
+    runs-on: ${{ contains(github.ref_name, '-exp.') && 'macos-15' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ contains(github.ref_name, '-exp.') && 'aarch64-apple-darwin' || 'aarch64-apple-darwin,x86_64-apple-darwin' }}
+      # A tag's run cannot read another tag's cache: saving one only costs minutes.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
       - run: pnpm install --frozen-lockfile
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -85,7 +87,7 @@ jobs:
           releaseDraft: true
           prerelease: ${{ needs.release.outputs.prerelease == 'true' }}
           includeUpdaterJson: true
-          args: --target universal-apple-darwin
+          args: --target ${{ contains(github.ref_name, '-exp.') && 'aarch64-apple-darwin' || 'universal-apple-darwin' }}
 
   publish:
     name: Publish the release
@@ -106,7 +108,8 @@ jobs:
             echo
             echo '### Install'
             echo
-            echo 'Download the `.dmg` (Apple silicon and Intel). Builds are not notarized yet: the first time, open AVA'
+            case "$GITHUB_REF_NAME" in *-exp.*) macs='Apple silicon only' ;; *) macs='Apple silicon and Intel' ;; esac
+            echo "Download the \`.dmg\` ($macs). Builds are not notarized yet: the first time, open AVA"
             echo 'Code, then System Settings, Privacy & Security, "Open Anyway". Installed copies update themselves; the'
             echo 'other files are for those updates.'
             echo
