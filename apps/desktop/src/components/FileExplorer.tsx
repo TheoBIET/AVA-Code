@@ -27,6 +27,7 @@ import {
   ListCollapse,
   type LucideIcon,
   PanelTop,
+  Play,
   Pencil,
   RotateCw,
   Scissors,
@@ -61,6 +62,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 
 import { DockerPanel } from './DockerPanel';
 import { type MenuItem, useOverlay } from './Overlay';
+import { RunPanel } from './RunPanel';
 import { SearchPanel } from './SearchPanel';
 import { SourceControl } from './SourceControl';
 import { Tabs } from './Tabs';
@@ -98,7 +100,7 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search' | 'docker';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
 /** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
@@ -156,7 +158,7 @@ export function FileExplorer({
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
-    return saved === 'changes' || saved === 'search' || saved === 'docker' ? saved : 'files';
+    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'docker' ? saved : 'files';
   });
   const [focusSearch, setFocusSearch] = useState(0);
   function show(next: ExplorerView) {
@@ -704,6 +706,7 @@ export function FileExplorer({
               { id: 'files', label: 'Files', icon: Files },
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
+              { id: 'run', label: 'Run', icon: Play },
               { id: 'docker', label: 'Docker', icon: Container },
             ]}
             onChange={show}
@@ -749,6 +752,10 @@ export function FileExplorer({
           onOpenFile={(path) => onOpenFile(path, { pin: true })}
           onDashboard={onDocker}
         />
+      )}
+
+      {view === 'run' && root && (
+        <RunPanel project={project} onRun={(command, title, dir) => onTerminal(command, title, dir || null)} />
       )}
 
       {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}

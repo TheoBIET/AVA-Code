@@ -258,7 +258,7 @@ pub async fn workspace_settings(
 }
 
 /// JSON with comments, as VS Code writes its settings, made plain JSON: no comments, no trailing commas.
-fn strip_jsonc(text: &str) -> String {
+pub(crate) fn strip_jsonc(text: &str) -> String {
     let text = strip_comments(text);
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());

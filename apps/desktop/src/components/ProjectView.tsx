@@ -375,6 +375,7 @@ export function ProjectView({
       'gitSync',
       'gitSwitchBranch',
       'gitCommit',
+      'runTask',
       'nextView',
       'previousView',
       'view.overview',
@@ -410,6 +411,7 @@ export function ProjectView({
       } else if (id === 'toggleExplorer') setExplorer(!explorer);
       else if (id === 'showFiles') showExplorer('files', false);
       else if (id === 'showChanges' || id === 'gitCommit') showExplorer('changes', false);
+      else if (id === 'runTask') showExplorer('run', false);
       else if (id === 'gitFetch') void gitSync('fetch');
       else if (id === 'gitPull') void gitSync('pull');
       else if (id === 'gitPush') void gitSync('push');

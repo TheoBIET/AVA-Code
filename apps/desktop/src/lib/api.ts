@@ -377,6 +377,9 @@ export type GitHubProfile = {
 };
 
 /** A file or folder of a project's folder; `path` is relative to it, with `/`. */
+/** A script or task of the project (Run view): `source` is where it is defined, `dir` where it runs. */
+export type Script = { source: string; name: string; command: string; dir: string; detail: string };
+
 export type FileEntry = { name: string; path: string; dir: boolean; symlink: boolean };
 
 export type GitStatus = {
@@ -884,6 +887,8 @@ export type Backend = {
   trashEntries: (projectId: string, paths: string[]) => Promise<void>;
   /** Moves each `[from, to]` to exactly `to`: undoing a move or a rename. */
   moveEntries: (projectId: string, moves: [string, string][]) => Promise<void>;
+  /** The project's scripts and tasks, for the Run view. */
+  projectScripts: (projectId: string) => Promise<Script[]>;
   /** A file dropped from Finder, written into `dir`; resolves to its path. */
   importFile: (projectId: string, dir: string, name: string, bytes: Uint8Array) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
@@ -1063,6 +1068,7 @@ const tauriBackend: Backend = {
   pasteEntries: (projectId, paths, dir, cut) => invoke('paste_entries', { projectId, paths, dir, cut }),
   trashEntries: (projectId, paths) => invoke('trash_entries', { projectId, paths }),
   moveEntries: (projectId, moves) => invoke('move_entries', { projectId, moves }),
+  projectScripts: (projectId) => invoke('project_scripts', { projectId }),
   importFile: (projectId, dir, name, bytes) =>
     invoke('import_file', bytes, {
       headers: {

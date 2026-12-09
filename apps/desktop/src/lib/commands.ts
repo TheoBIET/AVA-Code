@@ -58,6 +58,7 @@ export type CommandId =
   | 'reopenClosedEditor'
   | 'navigateBack'
   | 'gitFetch'
+  | 'runTask'
   | 'gitPull'
   | 'gitPush'
   | 'gitSync'
@@ -140,6 +141,7 @@ export const COMMANDS: Command[] = [
   { id: 'clearTerminal', label: 'Terminal: clear', group: 'Editor', keys: [] },
   { id: 'findInTerminal', label: 'Terminal: find', group: 'Editor', keys: [] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
+  { id: 'runTask', label: 'Run a script or task', group: 'Files', keys: [] },
   { id: 'gitCommit', label: 'Git: commit', group: 'Files', keys: [] },
   { id: 'gitSwitchBranch', label: 'Git: switch or create a branch', group: 'Files', keys: [] },
   { id: 'gitSync', label: 'Git: sync (pull, then push)', group: 'Files', keys: [] },

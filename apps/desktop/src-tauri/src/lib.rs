@@ -34,6 +34,7 @@ mod rail;
 mod repo;
 mod repo_overview;
 mod scm;
+mod scripts;
 mod sessions;
 mod skills;
 mod status;
@@ -204,6 +205,7 @@ pub fn run() {
             file_ops::trash_entries,
             file_ops::move_entries,
             file_ops::import_file,
+            scripts::project_scripts,
             user_settings::settings_file,
             user_settings::set_setting,
             app_icon::set_app_icon,

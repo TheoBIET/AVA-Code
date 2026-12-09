@@ -481,6 +481,12 @@ export const browserBackend: Backend = {
   pasteEntries: async (_projectId, paths, dir) => paths.map((p) => `${dir}/${p.split('/').pop() ?? p}`),
   trashEntries: async () => {},
   moveEntries: async () => {},
+  projectScripts: async () => [
+    { source: 'package.json', name: 'dev', command: 'pnpm run dev', dir: '', detail: 'turbo dev' },
+    { source: 'package.json', name: 'build', command: 'pnpm run build', dir: '', detail: 'turbo build' },
+    { source: 'apps/web/package.json', name: 'dev', command: 'pnpm run dev', dir: 'apps/web', detail: 'vite' },
+    { source: 'Makefile', name: 'deploy', command: 'make deploy', dir: '', detail: 'make deploy' },
+  ],
   importFile: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   lintFile: async (_projectId, path) => {
     await delay();
