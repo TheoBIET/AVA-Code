@@ -15,6 +15,7 @@ mod docker;
 mod file_ops;
 mod files;
 mod folders;
+mod format;
 mod github;
 mod hermes;
 mod ide;
@@ -343,6 +344,7 @@ pub fn run() {
             profile::save_profile,
             set_unsaved,
             watch::watch_folder,
+            format::format_file,
             quit_app,
             profile::github_profile,
             website::link_icon,

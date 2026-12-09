@@ -39,7 +39,7 @@ pub struct LintResult {
 }
 
 /// The nearest `node_modules/.bin/<name>` from the file's folder up to the project's folder, and where it lives.
-fn node_bin(root: &Path, file: &Path, name: &str) -> Option<(PathBuf, PathBuf)> {
+pub(crate) fn node_bin(root: &Path, file: &Path, name: &str) -> Option<(PathBuf, PathBuf)> {
     let mut dir = file.parent()?;
     loop {
         let bin = dir.join("node_modules/.bin").join(name);
@@ -53,7 +53,7 @@ fn node_bin(root: &Path, file: &Path, name: &str) -> Option<(PathBuf, PathBuf)> 
     }
 }
 
-fn nearest(root: &Path, file: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn nearest(root: &Path, file: &Path, name: &str) -> Option<PathBuf> {
     let mut dir = file.parent()?;
     loop {
         if dir.join(name).exists() {
@@ -66,7 +66,7 @@ fn nearest(root: &Path, file: &Path, name: &str) -> Option<PathBuf> {
     }
 }
 
-fn found(name: &str) -> Option<PathBuf> {
+pub(crate) fn found(name: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     [
         home.join(".local/bin"),

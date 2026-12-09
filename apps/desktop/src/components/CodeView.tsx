@@ -112,6 +112,36 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   }, [root, editor]);
   // Autocomplete from a local model (settings: editor.autocomplete), off without one.
   const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
+  // On save, as VS Code's settings say.
+  const formatOnSave = useSettingValue('editor.formatOnSave') === true;
+  const trimTrailing = useSettingValue('files.trimTrailingWhitespace') === true;
+  const finalNewline = useSettingValue('files.insertFinalNewline') === true;
+  const [formatError, setFormatError] = useState<string | null>(null);
+
+  /** The file's text formatted by the project's formatter, put in the editor; null when it could not. */
+  async function format(path: string): Promise<string | null> {
+    const text = buffers.get(path)?.text;
+    if (text === null || text === undefined) return null;
+    setFormatError(null);
+    try {
+      const formatted = await api.formatFile(project.id, path, text);
+      if (formatted.text !== text) editor.edit(path, formatted.text);
+      return formatted.text;
+    } catch (e) {
+      setFormatError(errorMessage(e));
+      return null;
+    }
+  }
+
+  /** The text to save: formatted, trailing spaces trimmed, a final newline, as settings.json asks. */
+  async function prepared(path: string): Promise<string | undefined> {
+    let text = buffers.get(path)?.text;
+    if (text === null || text === undefined) return undefined;
+    if (formatOnSave) text = (await format(path)) ?? text;
+    if (trimTrailing) text = text.replace(/[ \t]+$/gm, '');
+    if (finalNewline && text.length > 0 && !text.endsWith('\n')) text += '\n';
+    return text;
+  }
   const autocomplete =
     typeof completeModel === 'string' && completeModel.trim()
       ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
@@ -172,6 +202,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     [
       'save',
       'saveAll',
+      'formatDocument',
       'revertFile',
       'closeEditor',
       'nextEditor',
@@ -183,6 +214,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     (id) => {
       if (!visible) return;
       if (id === 'saveAll') void editor.saveAll();
+      if (id === 'formatDocument' && active && fileActive) void format(active);
       if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
@@ -211,9 +243,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         editor.revert(path);
         return;
       }
-      await editor.save(path, true);
+      await editor.save(path, true, await prepared(path));
     } else {
-      await editor.save(path);
+      await editor.save(path, false, await prepared(path));
     }
     for (const tab of tabs) {
       if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
@@ -624,6 +656,16 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border px-3 text-[11px] text-muted tabular-nums">
           <span>{dirty(buffer) ? 'Unsaved changes' : 'Saved'}</span>
           {editor.error && <span className="text-danger">{editor.error}</span>}
+          {formatError && (
+            <button
+              type="button"
+              className="truncate text-danger"
+              title={formatError}
+              onClick={() => setFormatError(null)}
+            >
+              {formatError}
+            </button>
+          )}
           {many && <span className="text-faint">Group {focus + 1}</span>}
           <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
           {buffer.encoding && (

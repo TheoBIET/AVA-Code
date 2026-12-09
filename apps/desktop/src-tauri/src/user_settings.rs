@@ -27,6 +27,9 @@ fn defaults() -> Value {
         "editor.fontSize": 12.5,
         "editor.ligatures": true,
         "files.autoSave": "off",
+        "editor.formatOnSave": false,
+        "files.trimTrailingWhitespace": false,
+        "files.insertFinalNewline": false,
         "zoom": 1
     })
 }

@@ -450,6 +450,10 @@ export const browserBackend: Backend = {
     const text = sampleText.get(path) ?? sampleSource(path);
     return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
   },
+  formatFile: async (_projectId, _path, text) => {
+    await delay();
+    return { text: text.replace(/[ \t]+$/gm, ''), formatter: 'oxfmt' };
+  },
   writeFile: async (_projectId, path, text) => {
     sampleText.set(path, text);
   },

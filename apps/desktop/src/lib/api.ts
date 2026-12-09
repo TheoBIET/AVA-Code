@@ -823,6 +823,8 @@ export type Backend = {
   readFile: (projectId: string, path: string) => Promise<FileContent>;
   /** An image of the project's folder, as a `data:` URL. */
   readImage: (projectId: string, path: string) => Promise<string>;
+  /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
+  formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
   /** Saves with the file's own encoding and line endings, or the ones given. */
   writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
@@ -989,6 +991,7 @@ const tauriBackend: Backend = {
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
+  formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   writeFile: (projectId, path, text, encoding, eol) =>
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),

@@ -510,18 +510,18 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   );
 
   const save = useCallback(
-    async (path: string, overwrite = false): Promise<boolean> => {
+    async (path: string, overwrite = false, prepared?: string): Promise<boolean> => {
       const buffer = buffersRef.current.get(path);
-      if (!buffer || buffer.text === null || (buffer.text === buffer.saved && !buffer.reformatted)) return true;
+      const text = prepared ?? buffer?.text ?? null;
+      if (!buffer || text === null || (text === buffer.saved && !buffer.reformatted)) return true;
       // Changed on disk meanwhile: never overwritten without being asked.
       if (buffer.conflict && !overwrite) {
         setError(`${path} changed on disk: save it with ⌘S to choose which version to keep.`);
         return false;
       }
-      const text = buffer.text;
       try {
         await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
-        update(path, { saved: text, reformatted: false, conflict: false, deleted: false });
+        update(path, { text, saved: text, reformatted: false, conflict: false, deleted: false });
         keep(path, null);
         setError(null);
         return true;
