@@ -447,22 +447,45 @@ export function FileExplorer({
     } else void change(() => api.trashEntries(project.id, last.paths));
   }
 
-  /** Files dropped from Finder: copied into the folder. Folders are not (the drop holds their name only). */
-  async function importDropped(files: File[], folders: number, dir: string) {
+  /** Files and folders dropped from Finder, copied into the folder (a folder with everything inside it). */
+  async function importDropped(entries: FileSystemEntry[], dir: string) {
     if (dir) toggle(dir, true);
     const made: string[] = [];
     try {
-      for (const file of files)
-        made.push(await api.importFile(project.id, dir, file.name, new Uint8Array(await file.arrayBuffer())));
+      for (const entry of entries) made.push(...(await importEntry(entry, dir)));
     } catch (e) {
       setActionError(errorMessage(e));
     }
-    if (folders) setActionError(`Folders from Finder are not copied yet (${folders} skipped): copy them in Finder.`);
     refresh();
     if (made.length) {
       undo.current = [...undo.current.slice(-49), { kind: 'create', paths: made }];
       select(made[0] ?? '');
     }
+  }
+
+  /** One dropped entry; resolves to the top path it made (a folder counts once, undo trashes it whole). */
+  async function importEntry(entry: FileSystemEntry, dir: string): Promise<string[]> {
+    if (entry.isFile) {
+      const file = await new Promise<File>((ok, fail) => (entry as FileSystemFileEntry).file(ok, fail));
+      return [await api.importFile(project.id, dir, file.name, new Uint8Array(await file.arrayBuffer()))];
+    }
+    const top = await api.importFolder(project.id, dir, entry.name);
+    const children = await new Promise<FileSystemEntry[]>((ok, fail) => {
+      const reader = (entry as FileSystemDirectoryEntry).createReader();
+      const all: FileSystemEntry[] = [];
+      // readEntries returns its results in batches until it gives an empty one.
+      const next = () =>
+        reader.readEntries((batch) => {
+          if (batch.length === 0) ok(all);
+          else {
+            all.push(...batch);
+            next();
+          }
+        }, fail);
+      next();
+    });
+    for (const child of children) await importEntry(child, top);
+    return [top];
   }
 
   /** A drag over a row or the tree: where it would land, highlighted; a closed folder opens after a moment. */
@@ -499,13 +522,12 @@ export function FileExplorer({
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
     event.stopPropagation();
-    const items = [...event.dataTransfer.items];
-    const folders = items.filter((item) => item.webkitGetAsEntry()?.isDirectory).length;
-    const files = items
-      .filter((item) => item.kind === 'file' && !item.webkitGetAsEntry()?.isDirectory)
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    void importDropped(files, folders, dir);
+    // Entries must be taken during the event: the drop's items are gone afterwards.
+    const entries = [...event.dataTransfer.items]
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.webkitGetAsEntry())
+      .filter((entry): entry is FileSystemEntry => entry !== null);
+    void importDropped(entries, dir);
   }
 
   function openInItems(path: string, dir: boolean): MenuItem[] {

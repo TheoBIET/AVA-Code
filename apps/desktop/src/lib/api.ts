@@ -1378,6 +1378,7 @@ export type Backend = {
   projectScripts: (projectId: string) => Promise<Script[]>;
   /** A file dropped from Finder, written into `dir`; resolves to its path. */
   importFile: (projectId: string, dir: string, name: string, bytes: Uint8Array) => Promise<string>;
+  importFolder: (projectId: string, dir: string, name: string) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
   settingsFile: () => Promise<SettingsFile>;
@@ -1661,6 +1662,7 @@ const tauriBackend: Backend = {
   updateImports: (projectId, moves, apply) => invoke('update_imports', { projectId, moves, apply }),
   moveEntries: (projectId, moves) => invoke('move_entries', { projectId, moves }),
   projectScripts: (projectId) => invoke('project_scripts', { projectId }),
+  importFolder: (projectId, dir, name) => invoke('import_folder', { projectId, dir, name }),
   importFile: (projectId, dir, name, bytes) =>
     invoke('import_file', bytes, {
       headers: {

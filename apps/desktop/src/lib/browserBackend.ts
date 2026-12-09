@@ -749,6 +749,7 @@ export const browserBackend: Backend = {
     { source: 'apps/web/package.json', name: 'dev', command: 'pnpm run dev', dir: 'apps/web', detail: 'vite' },
     { source: 'Makefile', name: 'deploy', command: 'make deploy', dir: '', detail: 'make deploy' },
   ],
+  importFolder: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   importFile: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   lintFile: async (_projectId, path) => {
     await delay();

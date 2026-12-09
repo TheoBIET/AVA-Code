@@ -240,6 +240,7 @@ pub fn run() {
             file_ops::trash_entries,
             file_ops::move_entries,
             file_ops::import_file,
+            file_ops::import_folder,
             scripts::project_scripts,
             user_settings::settings_file,
             user_settings::set_setting,
