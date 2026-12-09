@@ -1,7 +1,7 @@
-import { Check, FileJson, Minus, Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Check, FileJson, Loader2, Minus, Plus, Sparkles, X } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 
-import { api } from '@/lib/api';
+import { type IconBackground, api, errorMessage } from '@/lib/api';
 import {
   THEMES,
   type ThemeId,
@@ -11,11 +11,11 @@ import {
   useSettingsFile,
   zoom,
 } from '@/lib/appearance';
-import { APP_ICONS, appIconUrl } from '@/lib/appIcon';
+import { APP_ICONS, type AppIconId, appIconUrl, backgroundIcon, rememberBackgrounds } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 
 import { FontPicker } from './FontPicker';
-import { Button, IconButton } from './ui';
+import { Button, IconButton, Input } from './ui';
 
 /** Settings › Appearance: the theme, the fonts, the text sizes, the zoom. Kept in settings.json, applied at once. */
 export function AppearanceSettings() {
@@ -72,36 +72,17 @@ export function AppearanceSettings() {
           </p>
         </div>
         <div role="radiogroup" aria-label="App icon" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
-          {APP_ICONS.map((icon) => {
-            const selected = appearance.appIcon === icon.id;
-            return (
-              <button
-                key={icon.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => set({ appIcon: icon.id })}
-                className="group flex w-[72px] flex-col items-center gap-1.5 rounded-lg text-xs"
-              >
-                <span
-                  className={`relative flex size-16 items-center justify-center rounded-[15px] ring-offset-2 ring-offset-panel transition-[box-shadow,transform] duration-150 group-active:scale-95 ${
-                    selected ? 'ring-2 ring-accent' : 'group-hover:ring-1 group-hover:ring-border-strong'
-                  }`}
-                >
-                  <img src={appIconUrl(icon)} alt="" draggable={false} className="size-20 max-w-none" />
-                  {selected && (
-                    <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
-                      <Check className="size-3" strokeWidth={3} />
-                    </span>
-                  )}
-                </span>
-                <span className={selected ? 'text-foreground' : 'text-muted group-hover:text-foreground'}>
-                  {icon.name}
-                </span>
-              </button>
-            );
-          })}
+          {APP_ICONS.map((icon) => (
+            <IconChoice
+              key={icon.id}
+              name={icon.name}
+              url={appIconUrl(icon)}
+              selected={appearance.appIcon === icon.id}
+              onSelect={() => set({ appIcon: icon.id })}
+            />
+          ))}
         </div>
+        <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
       </section>
 
       <section className="flex flex-col gap-3">
@@ -353,5 +334,148 @@ function PreferredTheme({
         </select>
       </span>
     </label>
+  );
+}
+
+/** One icon to pick: its picture, its name, a tick when chosen; `onRemove` adds a cross on hover. */
+function IconChoice({
+  name,
+  url,
+  selected,
+  onSelect,
+  onRemove,
+}: {
+  name: string;
+  url: string;
+  selected: boolean;
+  onSelect: () => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="group relative w-[72px]">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={selected}
+        title={onRemove ? name : undefined}
+        onClick={onSelect}
+        className="flex w-full flex-col items-center gap-1.5 rounded-lg text-xs"
+      >
+        <span
+          className={`relative flex size-16 items-center justify-center rounded-[15px] ring-offset-2 ring-offset-panel transition-[box-shadow,transform] duration-150 group-active:scale-95 ${
+            selected ? 'ring-2 ring-accent' : 'group-hover:ring-1 group-hover:ring-border-strong'
+          }`}
+        >
+          <img src={url} alt="" draggable={false} className="size-20 max-w-none" />
+          {selected && (
+            <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
+              <Check className="size-3" strokeWidth={3} />
+            </span>
+          )}
+        </span>
+        <span
+          className={`w-full truncate text-center ${selected ? 'text-foreground' : 'text-muted group-hover:text-foreground'}`}
+        >
+          {name}
+        </span>
+      </button>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Delete ${name}`}
+          onClick={onRemove}
+          className="absolute -top-1.5 right-0.5 hidden size-5 items-center justify-center rounded-full border border-border bg-panel text-muted group-hover:flex hover:text-foreground focus-visible:flex"
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Grounds Codex generates from a description, with AVA's mark over them: only when asked, it takes a minute. */
+function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect: (id: AppIconId) => void }) {
+  const [list, setList] = useState<IconBackground[]>([]);
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const keep = (next: IconBackground[]) => {
+    rememberBackgrounds(next);
+    setList(next);
+  };
+  useEffect(() => {
+    void api.iconBackgrounds().then(keep, () => {});
+  }, []);
+
+  async function generate() {
+    if (!prompt.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const made = await api.generateIconBackground(prompt.trim());
+      keep([made, ...list]);
+      setPrompt('');
+      onSelect(`bg:${made.id}`);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    await api.deleteIconBackground(id).catch(() => {});
+    keep(list.filter((b) => b.id !== id));
+    if (selected === `bg:${id}`) onSelect('default');
+  }
+
+  return (
+    <div className="flex max-w-xl flex-col gap-3 border-t border-border pt-4">
+      <div className="flex flex-col gap-1">
+        <span className="text-[13px] font-medium">Your own background</span>
+        <span className="text-[13px] text-muted">
+          Describe one and Codex draws it with its image generation, on your Codex account; AVA’s mark goes on top.
+          About a minute.
+        </span>
+      </div>
+      {list.length > 0 && (
+        <div role="radiogroup" aria-label="Generated app icons" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
+          {list.map((b) => {
+            const icon = backgroundIcon(b.id, b.url);
+            return (
+              <IconChoice
+                key={b.id}
+                name={b.prompt || 'Generated'}
+                url={appIconUrl(icon)}
+                selected={selected === icon.id}
+                onSelect={() => onSelect(`bg:${b.id}`)}
+                onRemove={() => void remove(b.id)}
+              />
+            );
+          })}
+        </div>
+      )}
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void generate();
+        }}
+      >
+        <Input
+          aria-label="Describe a background"
+          value={prompt}
+          disabled={busy}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="A soft aurora of indigo and teal light"
+          className="flex-1"
+        />
+        <Button type="submit" disabled={busy || !prompt.trim()}>
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+          {busy ? 'Generating…' : 'Generate'}
+        </Button>
+      </form>
+      {error && <p className="text-[13px] text-warning">{error}</p>}
+    </div>
   );
 }

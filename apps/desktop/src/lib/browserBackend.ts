@@ -22,6 +22,7 @@ import {
   type GitHubRepoCard,
   type Profile,
   MAX_TASK_DEPTH,
+  type IconBackground,
   type Project,
   type Repo,
   type Session,
@@ -72,6 +73,8 @@ function railOf(entries: RailEntry[]): RailEntry[] {
   for (const p of projects) if (!seen.has(p.id)) out.push({ kind: 'project', id: p.id });
   return structuredClone(out);
 }
+
+let sampleBackgrounds: IconBackground[] = [];
 
 let projects: Project[] = [
   {
@@ -580,6 +583,18 @@ export const browserBackend: Backend = {
     };
   },
   settingsFile: async () => sampleSettings(),
+  iconBackgrounds: async () => sampleBackgrounds,
+  generateIconBackground: async (prompt) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    const hue = Math.floor(Math.random() * 360);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g" cx="30%" cy="25%" r="90%"><stop offset="0" stop-color="hsl(${hue} 80% 65%)"/><stop offset="1" stop-color="hsl(${(hue + 80) % 360} 70% 18%)"/></radialGradient></defs><rect width="64" height="64" fill="url(#g)"/></svg>`;
+    const made = { id: crypto.randomUUID(), prompt, url: `data:image/svg+xml,${encodeURIComponent(svg)}` };
+    sampleBackgrounds = [made, ...sampleBackgrounds];
+    return made;
+  },
+  deleteIconBackground: async (id) => {
+    sampleBackgrounds = sampleBackgrounds.filter((b) => b.id !== id);
+  },
   setAppIcon: async () => {
     await delay();
   },

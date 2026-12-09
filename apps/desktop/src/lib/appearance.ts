@@ -1,7 +1,13 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { type SettingsFile, api } from './api';
-import { APP_ICONS, type AppIconId, applyAppIcon } from './appIcon';
+import { APP_ICONS, type AppIconId, BACKGROUND_PREFIX, applyAppIcon } from './appIcon';
+
+function appIconOf(value: unknown): AppIconId {
+  if (typeof value === 'string' && value.startsWith(BACKGROUND_PREFIX))
+    return `bg:${value.slice(BACKGROUND_PREFIX.length)}`;
+  return APP_ICONS.find((i) => i.id === value)?.id ?? 'default';
+}
 import { loadKeybindings } from './keybindings';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
@@ -164,7 +170,7 @@ function parse(values: Record<string, unknown>): Appearance {
     codeSize: num(KEYS.codeSize, DEFAULTS.codeSize, 8, 32),
     ligatures: typeof ligatures === 'boolean' ? ligatures : DEFAULTS.ligatures,
     zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
-    appIcon: APP_ICONS.find((i) => i.id === values[KEYS.appIcon])?.id ?? DEFAULTS.appIcon,
+    appIcon: appIconOf(values[KEYS.appIcon]),
   };
 }
 
