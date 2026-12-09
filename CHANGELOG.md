@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.6 (2026-12-09)
+
+### Features
+
+- **A Releases tab in each project.** Every version the project names, from its services' GitHub releases and its tasks' Version field: versions not released yet first, then the releases, newest first. A version shows its release notes (one per service, as published on GitHub) and the tasks that ship in it, to open in a click.
+- **The + of a tab group opens your coding agents too.** Besides a terminal and a browser tab, it lists the agents installed on this Mac (Claude Code, Codex, Cursor, Antigravity) and opens the one you pick in a new terminal tab of that group, with the project's agent settings.
+- **Changes by an agent say which one.** In a task's activity and in History, an agent AVA started shows as Claude Code or Codex instead of "An agent". For Claude Code, update the boards connection once in Settings > Integrations (it shows as outdated); agents started before this version still show as "An agent".
+
+### Fixes
+
+- A lint warning in Settings > History's filter.
+
 ## 0.4.0-exp.5 (2026-12-09)
 
 ### Fixes
