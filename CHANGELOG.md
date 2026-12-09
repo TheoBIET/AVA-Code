@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.8 (2026-12-09)
+
+### New
+
+- AVA's own skills for agents: `/draft` turns a raw idea into a draft task on the board (rewritten by Haiku),
+  `ava-board` keeps the board in step with the work, `ava-memory` keeps the project's memory. Install them for Claude
+  Code and Codex from Settings, Integrations, or the Skills tab; AVA updates them when it updates.
+- The boards MCP knows which project an agent works in: an agent started in a project writes to its board, and to
+  the boards you link in Settings, Integrations, drawn as a graph of projects. Agents started elsewhere follow one
+  setting. Click Update for Claude Code there once.
+- The MCP tab shows the project's servers as cards with their logos, each with a page: how it starts, what it needs,
+  the check, the configuration.
+- An update no longer looks like a crash: the resume prompt and the agents are told AVA updated, and installing asks
+  first when agents are at work.
+
 ## 0.2.0-exp.7 (2026-12-09)
 
 ### New
