@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.23 (2026-12-09)
+
+### Changed
+
+- A task shows the people of its sub-tasks too: whoever worked on a sub-task's pull request appears on the parent
+  task's card and in its window, each person once.
+
 ## 0.3.0-exp.22 (2026-12-09)
 
 ### Changed
