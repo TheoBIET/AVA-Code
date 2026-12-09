@@ -184,7 +184,23 @@ pub async fn cli_updates() -> Result<Vec<CliUpdate>> {
 #[tauri::command]
 pub fn cli_update(store: State<'_, Store>, kind: AgentKind) -> Result<()> {
     let path = agents::find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
-    agents::open_in_terminal(&store.dir(), kind, &kind.default_home(), true, None, &path, &["update"])
+    agents::open_in_terminal(
+        &store.dir(),
+        kind,
+        &kind.default_home(),
+        true,
+        None,
+        &path,
+        &[update_command(kind)],
+    )
+}
+
+/// The CLI's own subcommand that updates it: Kilo calls it `upgrade`.
+fn update_command(kind: AgentKind) -> &'static str {
+    match kind {
+        AgentKind::Kilo => "upgrade",
+        _ => "update",
+    }
 }
 
 async fn latest_version(client: &reqwest::Client, kind: AgentKind) -> Option<String> {
@@ -192,6 +208,7 @@ async fn latest_version(client: &reqwest::Client, kind: AgentKind) -> Option<Str
         AgentKind::Claude => "@anthropic-ai/claude-code",
         AgentKind::Codex => "@openai/codex",
         // Not on npm: their own `update` keeps them current.
+        AgentKind::Kilo => "@kilocode/cli",
         AgentKind::Cursor | AgentKind::Antigravity => return None,
     };
     let url = format!("https://registry.npmjs.org/{package}/latest");
@@ -502,6 +519,9 @@ fn agent_kind(command: &str) -> Option<AgentKind> {
     if name == "agy" {
         return Some(AgentKind::Antigravity);
     }
+    if name == "kilo" {
+        return Some(AgentKind::Kilo);
+    }
     if matches!(name, "node" | "bun") {
         let script = words.next()?;
         if script.contains("claude-code/") {
@@ -558,6 +578,16 @@ fn cwds(pids: &[u32]) -> HashMap<u32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run by hand on a Mac with Kilo installed: `cargo test finds_kilo -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn finds_kilo() {
+        let path = agents::find_command(AgentKind::Kilo).expect("kilo is on this Mac");
+        let version = agents::version_of(&path).expect("kilo answers --version");
+        println!("{} {version}", path.display());
+        assert!(is_newer("99.0.0", &version));
+    }
 
     #[test]
     fn recognises_agents() {

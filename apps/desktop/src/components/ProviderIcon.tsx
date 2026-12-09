@@ -1,5 +1,6 @@
 import antigravity from '@/assets/agents/antigravity.png';
 import cursor from '@/assets/agents/cursor.png';
+import kilo from '@/assets/agents/kilo.png';
 import type { AgentKind } from '@/lib/api';
 
 // The providers' marks, as Orca (MIT) draws them: Claude's in its orange, OpenAI's in the text colour.
@@ -11,12 +12,14 @@ const OPENAI =
 /** The provider's own colour: Claude's orange, OpenAI's in the text colour. */
 export const providerColor = (kind: AgentKind) => (kind === 'claude' ? '#D97757' : 'currentColor');
 
-/** Claude's mark for Claude Code, OpenAI's for Codex, Cursor's and Antigravity's own (Orca's icons, MIT). */
+const IMAGES = { cursor, antigravity, kilo } as const;
+
+/** Claude's mark for Claude Code, OpenAI's for Codex, Cursor's, Antigravity's and Kilo's own (Orca's icons, MIT). */
 export function ProviderIcon({ kind, className = 'size-3.5' }: { kind: AgentKind; className?: string }) {
-  if (kind === 'cursor' || kind === 'antigravity') {
+  if (kind === 'cursor' || kind === 'antigravity' || kind === 'kilo') {
     return (
       <img
-        src={kind === 'cursor' ? cursor : antigravity}
+        src={IMAGES[kind]}
         alt=""
         aria-hidden="true"
         draggable={false}

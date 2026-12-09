@@ -147,7 +147,9 @@ pub(crate) fn ask(
             }
             command.arg(prompt);
         }
-        AgentKind::Antigravity => return Err(format!("{} cannot answer headless here.", agent.name())),
+        AgentKind::Antigravity | AgentKind::Kilo => {
+            return Err(format!("{} cannot answer headless here.", agent.name()));
+        }
         _ => {
             command.args([
                 "exec",

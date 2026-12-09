@@ -139,7 +139,7 @@ impl UsageState {
                 .or_insert_with(|| match kind {
                     AgentKind::Claude => pricing::claude(&entry.model),
                     AgentKind::Codex => pricing::codex(&entry.model),
-                    AgentKind::Cursor | AgentKind::Antigravity => None,
+                    AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
                 });
             let cost = price.map_or(0.0, |p| p.cost(&entry.tokens));
             if price.is_none() {
@@ -151,7 +151,7 @@ impl UsageState {
             match kind {
                 AgentKind::Claude => day.0 += cost,
                 AgentKind::Codex => day.1 += cost,
-                AgentKind::Cursor | AgentKind::Antigravity => {}
+                AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {}
             }
             models
                 .entry((*kind, entry.model.clone()))
@@ -213,7 +213,7 @@ impl UsageState {
         let roots: &[&str] = match kind {
             AgentKind::Claude => &["projects"],
             AgentKind::Codex => &["sessions", "archived_sessions"],
-            AgentKind::Cursor | AgentKind::Antigravity => &[],
+            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => &[],
         };
         let mut files = Vec::new();
         for root in roots {
@@ -227,7 +227,9 @@ impl UsageState {
                 current.is_none().then(|| {
                     let mut scan = match kind {
                         AgentKind::Claude => parse_claude(path),
-                        AgentKind::Codex | AgentKind::Cursor | AgentKind::Antigravity => parse_codex(path),
+                        AgentKind::Codex | AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {
+                            parse_codex(path)
+                        }
                     };
                     scan.len = *len;
                     scan.modified = *modified;

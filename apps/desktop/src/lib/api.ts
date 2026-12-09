@@ -818,20 +818,21 @@ export type McpHit = {
   options: McpInstall[];
 };
 
-export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity';
+export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
 
 export const AGENT_NAMES: Record<AgentKind, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
+  kilo: 'Kilo',
 };
 
 /** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
 export const tracksUsage = (kind: AgentKind) => kind === 'claude' || kind === 'codex';
 
-/** Cursor's CLI has no setting for another login folder: one account only. */
-export const hasAccounts = (kind: AgentKind) => kind !== 'cursor';
+/** Cursor's and Kilo's CLIs have no setting for another login folder: one account only. */
+export const hasAccounts = (kind: AgentKind) => kind !== 'cursor' && kind !== 'kilo';
 
 export type QuotaWindow = {
   label: string;

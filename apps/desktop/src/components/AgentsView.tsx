@@ -15,6 +15,7 @@ const INSTALL: Record<Agent['kind'], string> = {
   codex: 'https://github.com/openai/codex',
   cursor: 'https://cursor.com/cli',
   antigravity: 'https://antigravity.google/',
+  kilo: 'https://kilo.ai/docs/cli',
 };
 
 /** The coding agents on this Mac, with their accounts and quotas: a section of the settings. */

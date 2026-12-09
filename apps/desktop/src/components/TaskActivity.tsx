@@ -110,6 +110,7 @@ const AGENT_NAMES: Record<string, string> = {
   codex: 'Codex',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
+  kilo: 'Kilo',
 };
 
 /** Who did it: `you`, `agent`, or `agent/claude` for an agent AVA started, which says which one it is. */

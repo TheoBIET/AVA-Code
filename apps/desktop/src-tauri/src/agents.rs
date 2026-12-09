@@ -35,10 +35,12 @@ pub enum AgentKind {
     Cursor,
     /// Google Antigravity's CLI, `agy`.
     Antigravity,
+    /// Kilo Code's CLI, `kilo`.
+    Kilo,
 }
 
 impl AgentKind {
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity];
+    pub const ALL: [Self; 5] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity, Self::Kilo];
 
     /// Its id as the rest of AVA writes it (`claude`, `codex`…): the `AVA_AGENT` variable, authors of board changes.
     pub fn slug(self) -> &'static str {
@@ -47,6 +49,7 @@ impl AgentKind {
             Self::Codex => "codex",
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
+            Self::Kilo => "kilo",
         }
     }
 
@@ -56,6 +59,7 @@ impl AgentKind {
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
             Self::Antigravity => "Antigravity",
+            Self::Kilo => "Kilo",
         }
     }
 
@@ -65,6 +69,7 @@ impl AgentKind {
             Self::Codex => "codex",
             Self::Cursor => "cursor-agent",
             Self::Antigravity => "agy",
+            Self::Kilo => "kilo",
         }
     }
 
@@ -73,7 +78,7 @@ impl AgentKind {
         match self {
             Self::Claude => Some("CLAUDE_CONFIG_DIR"),
             Self::Codex => Some("CODEX_HOME"),
-            Self::Cursor => None,
+            Self::Cursor | Self::Kilo => None,
             Self::Antigravity => Some("ANTIGRAVITY_APP_DATA_DIR"),
         }
     }
@@ -90,6 +95,7 @@ impl AgentKind {
             Self::Codex => ".codex",
             Self::Cursor => ".cursor",
             Self::Antigravity => ".gemini/antigravity-cli",
+            Self::Kilo => ".config/kilo",
         })
     }
 
@@ -99,6 +105,7 @@ impl AgentKind {
             Self::Codex => "codex-default",
             Self::Cursor => "cursor-default",
             Self::Antigravity => "antigravity-default",
+            Self::Kilo => "kilo-default",
         }
     }
 
@@ -108,6 +115,7 @@ impl AgentKind {
             Self::Codex | Self::Cursor => &["login"],
             // `agy` signs in on its first run.
             Self::Antigravity => &[],
+            Self::Kilo => &["auth", "login"],
         }
     }
 
@@ -133,7 +141,7 @@ impl AgentKind {
                 "plugins",
                 "hooks.json",
             ],
-            Self::Cursor => &[],
+            Self::Cursor | Self::Kilo => &[],
             Self::Antigravity => &["builtin"],
         }
     }
@@ -169,7 +177,7 @@ impl ActiveAccounts {
             AgentKind::Codex => self.codex.as_ref(),
             AgentKind::Antigravity => self.antigravity.as_ref(),
             // A single account.
-            AgentKind::Cursor => None,
+            AgentKind::Cursor | AgentKind::Kilo => None,
         }
     }
 
@@ -178,7 +186,7 @@ impl ActiveAccounts {
             AgentKind::Claude => self.claude = id,
             AgentKind::Codex => self.codex = id,
             AgentKind::Antigravity => self.antigravity = id,
-            AgentKind::Cursor => {}
+            AgentKind::Cursor | AgentKind::Kilo => {}
         }
     }
 }
@@ -378,7 +386,7 @@ fn overview(accounts: &[AgentAccount], active: &ActiveAccounts, data_dir: &Path,
                     let quota = match kind {
                         AgentKind::Claude => quota::claude(data_dir, account.is_default, &account.home),
                         AgentKind::Codex => usage.codex_quota(&account.home),
-                        AgentKind::Cursor | AgentKind::Antigravity => None,
+                        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
                     };
                     view(account, active_id, quota)
                 })
@@ -442,6 +450,8 @@ fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView 
         AgentKind::Codex => codex_identity(&account.home),
         AgentKind::Cursor => cursor_identity(),
         AgentKind::Antigravity => antigravity_identity(&account.home),
+        // Its login lives in `auth.json` under the data folder; AVA does not read it.
+        AgentKind::Kilo => Identity::default(),
     };
     AccountView {
         active: account.id == active_id,
@@ -837,9 +847,10 @@ fn login_path() -> &'static [PathBuf] {
     })
 }
 
-/// `2.1.339 (Claude Code)` or `codex-cli 0.169.0`: the first word that starts with a digit.
+/// `2.1.339 (Claude Code)` or `codex-cli 0.169.0`: the first word that starts with a digit. Kilo's launcher takes
+/// five seconds or more to answer, hence the long timeout.
 pub fn version_of(program: &Path) -> Option<String> {
-    let output = run(Command::new(program).arg("--version"), Duration::from_secs(5))?;
+    let output = run(Command::new(program).arg("--version"), Duration::from_secs(15))?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.split_whitespace()
         .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))

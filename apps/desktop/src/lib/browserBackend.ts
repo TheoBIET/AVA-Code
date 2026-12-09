@@ -274,6 +274,27 @@ let agents: AgentsOverview = {
       ],
     },
     { kind: 'antigravity', name: 'Antigravity', path: null, version: null, accounts: [] },
+    {
+      kind: 'kilo',
+      name: 'Kilo',
+      path: '/Users/jules/.nvm/versions/node/v24.13.0/bin/kilo',
+      version: '7.0.46',
+      accounts: [
+        {
+          id: 'kilo-default',
+          kind: 'kilo',
+          label: 'Default',
+          home: '/Users/jules/.config/kilo',
+          isDefault: true,
+          active: true,
+          signedIn: false,
+          email: null,
+          plan: null,
+          organization: null,
+          quota: null,
+        },
+      ],
+    },
   ],
 };
 
@@ -1543,6 +1564,7 @@ export const browserBackend: Backend = {
   openMacosPermission: async () => {},
   cliUpdates: async () => [
     { kind: 'codex', name: 'Codex', current: '0.169.0', latest: '0.174.0' },
+    { kind: 'kilo', name: 'Kilo', current: '7.0.46', latest: '7.0.52' },
     { kind: 'claude', name: 'Claude Code', current: '2.1.339', latest: '2.1.352' },
   ],
   cliUpdate: async () => {},

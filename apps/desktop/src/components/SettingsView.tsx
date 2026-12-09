@@ -328,7 +328,7 @@ export function SettingsModal({
               {section === 'agents' && (
                 <Group
                   title="Coding agents"
-                  detail="Claude Code, Codex, Cursor and Antigravity as installed on this Mac. Add an account to switch between logins; each one signs in through its own CLI, in Terminal. Usage and limits are read for Claude Code and Codex."
+                  detail="Claude Code, Codex, Cursor, Antigravity and Kilo as installed on this Mac. Add an account to switch between logins; each one signs in through its own CLI, in Terminal. Usage and limits are read for Claude Code and Codex."
                 >
                   <AgentList agents={agents} />
                 </Group>
