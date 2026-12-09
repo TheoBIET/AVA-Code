@@ -158,7 +158,12 @@ jobs:
           PY
           )
           if [ "$newer" = yes ]; then
-            gh release upload experimental-channel new/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+            # Two builds finishing together upload at once and GitHub refuses one (422): try again.
+            for attempt in 1 2 3 4 5; do
+              gh release upload experimental-channel new/latest.json --repo "$GITHUB_REPOSITORY" --clobber && break
+              [ "$attempt" = 5 ] && exit 1
+              sleep $((attempt * 15))
+            done
             echo "The experimental channel now offers $GITHUB_REF_NAME"
           fi
       # A stable vX.Y.Z replaces its candidates: the vX.Y.Z-exp.N releases and tags go, now that the channel above
