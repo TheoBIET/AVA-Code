@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.24 (2026-12-09)
+
+### Changed
+
+- Settings → Patch notes shows stable and experimental releases apart, in two tabs with their counts; the one you
+  update on opens first.
+
 ## 0.3.0-exp.23 (2026-12-09)
 
 ### Changed
