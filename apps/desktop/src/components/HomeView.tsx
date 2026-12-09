@@ -7,6 +7,7 @@ import { baseName, formatDuration } from '@/lib/format';
 import { isStarted, shownServices } from '@/lib/tasks';
 
 import { HermesConversations, HermesView } from './HermesView';
+import { HomeStats } from './HomeStats';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { ProviderIcon } from './ProviderIcon';
@@ -19,8 +20,8 @@ import { Button } from './ui';
 import { VaultView } from './VaultView';
 
 /**
- * AVA's home, like Discord's: what is happening across every project. The agents working right now and where, the
- * tasks in progress, then the projects themselves.
+ * AVA's home, like Discord's: what is happening across every project. Your stats first (time, streak, level, badges),
+ * then the agents working right now and where, the tasks in progress, then the projects themselves.
  */
 type HomeProps = {
   projects: Project[];
@@ -101,11 +102,13 @@ function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
 
   return (
     <div className="min-h-0 flex-1 animate-enter overflow-y-auto">
-      <div className="mx-auto flex max-w-4xl flex-col gap-10 px-10 py-10">
+      <div className="mx-auto flex max-w-6xl flex-col gap-10 px-10 py-10">
         <header className="flex flex-col gap-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">{greeting()}</h1>
           <p className="text-muted">{summary(working.length, inProgress.length, projects.length)}</p>
         </header>
+
+        <HomeStats projects={projects} onOpen={(id) => onOpen(id, 'overview')} />
 
         <Section title="Agents at work" count={running === null ? null : working.length}>
           {running === null && <SkeletonList rows={2} label="Looking for running agents" />}

@@ -31,6 +31,8 @@ export function useTimeTracking(projectId: string, active: boolean) {
     let pending = 0;
     // The same seconds, by file, language and branch.
     let detail = new Map<string, TimeSpent>();
+    // And by hour of the day, for the time-of-day chart.
+    let hours: Record<string, number> = {};
     const touch = () => {
       last = Date.now();
     };
@@ -39,6 +41,8 @@ export function useTimeTracking(projectId: string, active: boolean) {
     const tick = window.setInterval(() => {
       if (!document.hasFocus() || Date.now() - last >= IDLE) return;
       pending += TICK;
+      const hour = String(new Date().getHours());
+      hours[hour] = (hours[hour] ?? 0) + TICK;
       if (!editing) return;
       const branch = currentBranch();
       const key = `${editing.file}\u0000${editing.language}\u0000${branch ?? ''}`;
@@ -48,9 +52,10 @@ export function useTimeTracking(projectId: string, active: boolean) {
     }, TICK * 1000);
     const flush = () => {
       if (pending === 0) return;
-      void api.trackTime(projectId, localDay(), pending, [...detail.values()]).catch(() => {});
+      void api.trackTime(projectId, localDay(), pending, [...detail.values()], hours).catch(() => {});
       pending = 0;
       detail = new Map();
+      hours = {};
     };
     const saver = window.setInterval(flush, 5 * 60_000);
     window.addEventListener('beforeunload', flush);

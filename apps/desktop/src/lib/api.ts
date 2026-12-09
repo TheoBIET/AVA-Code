@@ -168,6 +168,8 @@ export type TimeDetail = {
   languages: Record<string, number>;
   files: Record<string, number>;
   branches: Record<string, number>;
+  /** All tracked seconds of the day by local hour, `"0"` to `"23"`. */
+  hours?: Record<string, number>;
 };
 
 /** Time spent on one file, as the editor saw it. */
@@ -816,7 +818,13 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
-  trackTime: (projectId: string, day: string, seconds: number, detail?: TimeSpent[]) => Promise<void>;
+  trackTime: (
+    projectId: string,
+    day: string,
+    seconds: number,
+    detail?: TimeSpent[],
+    hours?: Record<string, number>,
+  ) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
@@ -1085,7 +1093,8 @@ const tauriBackend: Backend = {
   commitSkill: (source) => invoke('commit_skill', { source }),
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
-  trackTime: (projectId, day, seconds, detail) => invoke('track_time', { projectId, day, seconds, detail }),
+  trackTime: (projectId, day, seconds, detail, hours) =>
+    invoke('track_time', { projectId, day, seconds, detail, hours }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
   appBranchBuilds: () => invoke('app_branch_builds'),

@@ -40,6 +40,12 @@
      pair is close for protanopia, so a logo or a legend always goes with it. */
   --ava-series-claude: #d97757;
   --ava-series-codex: #10a37f;
+  /* Categorical series (projects on the Home charts): the accent, then these, in this order. The order is validated for
+     colour-blind readers (adjacent pairs) on both surfaces; past five, the rest fold into "Other". */
+  --ava-series-2: #e76624;
+  --ava-series-3: #00a888;
+  --ava-series-4: #d28e05;
+  --ava-series-5: #e24d8b;
 }
 
 @media (prefers-color-scheme: light) {
@@ -60,6 +66,10 @@
     --ava-warning: #b7791f;
     --ava-series-claude: #d97757;
     --ava-series-codex: #10a37f;
+    --ava-series-2: #f47230;
+    --ava-series-3: #00b894;
+    --ava-series-4: #f2a600;
+    --ava-series-5: #ee7fac;
   }
 }
 
@@ -87,4 +97,8 @@
   --color-warning: var(--ava-warning);
   --color-series-claude: var(--ava-series-claude);
   --color-series-codex: var(--ava-series-codex);
+  --color-series-2: var(--ava-series-2);
+  --color-series-3: var(--ava-series-3);
+  --color-series-4: var(--ava-series-4);
+  --color-series-5: var(--ava-series-5);
 }

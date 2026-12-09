@@ -58,9 +58,16 @@ type Extra = Partial<
   services?: string[];
 };
 
+/** A small stable number from a string, to spread the sample dates. */
+const spread = (text: string, mod: number) => [...text].reduce((sum, c) => sum * 31 + c.charCodeAt(0), 7) % mod;
+
 function task(id: string, title: string, status: TaskStatus, extra: Extra = {}): Task {
   const { services = [], ...fields } = extra;
+  // Done tasks say when they got there, for the Home overview's "Tasks shipped" and the XP.
+  const doneAt = Date.now() - spread(id, 12) * day - spread(title, 8) * hour;
   return {
+    activity:
+      status === 'done' ? [{ at: doneAt, actor: 'you', action: 'status', from: 'inReview', to: 'done' }] : undefined,
     id,
     title,
     description: '',
@@ -81,30 +88,64 @@ function task(id: string, title: string, status: TaskStatus, extra: Extra = {}):
 const p = (priority: TaskPriority) => ({ priority });
 const inDays = (n: number) => new Date(Date.now() + n * day).toISOString().slice(0, 10);
 
-/** Time spent in AVA on a project, for the last two weeks. */
+const dayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Time spent in AVA on a project over the last ten months: weekdays mostly, a quiet stretch in the summer, more
+ * lately. Project 1 also has weekend sessions lately, so the demo shows a streak going.
+ */
 function timeLog(seed: number): Record<string, number> {
   return Object.fromEntries(
-    Array.from({ length: 14 }, (_, i) => {
+    Array.from({ length: 300 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const weekend = d.getDay() === 0 || d.getDay() === 6;
-      return [key, weekend ? 0 : 1800 + ((i * 2731 * seed) % 9000)];
-    }),
+      const noise = (i * 2731 * seed + seed * 977) % 9000;
+      const recent = i < 60 ? 1.3 : 1;
+      let seconds = weekend ? 0 : (900 + noise * 0.6) * recent;
+      if (seed === 1) seconds *= 1.6;
+      if (seed === 1 && i < 16) seconds = Math.max(seconds, 2400 + noise / 3);
+      if (d.getMonth() === 7 && seed !== 1) seconds = 0; // August off
+      if (noise % 7 === seed) seconds = 0; // a day elsewhere
+      if (seed > 2 && i % seed !== 0 && i > 20) seconds /= 3;
+      return [dayKey(d), Math.round(seconds)];
+    }).filter(([, seconds]) => Number(seconds) > 0),
+  );
+}
+
+/** A day's time spread over the hours it happened: mornings and afternoons, a late evening now and then. */
+function hoursOf(seconds: number, seed: number): Record<string, number> {
+  const weights: Record<string, number> = { 9: 2, 10: 4, 11: 4, 12: 1, 14: 3, 15: 4, 16: 4, 17: 2, 18: 1 };
+  if (seed % 3 === 0) Object.assign(weights, { 21: 2, 22: 2, 23: 1 });
+  if (seed % 5 === 0) Object.assign(weights, { 7: 1, 8: 2 });
+  const sum = Object.values(weights).reduce((a, b) => a + b, 0);
+  return Object.fromEntries(Object.entries(weights).map(([h, w]) => [h, Math.round((seconds * w) / sum)]));
+}
+
+/** The hours of a project's time log, for the last month. */
+function hoursLog(seed: number): Project['timeDetail'] {
+  return Object.fromEntries(
+    Object.entries(timeLog(seed))
+      .slice(0, 30)
+      .map(([key, seconds], i) => [key, { languages: {}, files: {}, branches: {}, hours: hoursOf(seconds, seed + i) }]),
   );
 }
 
 /** Where the time went on the days the Code tab was used: by language, file and branch. */
 function timeDetailLog(): Project['timeDetail'] {
+  const hours = hoursLog(1) ?? {};
   return Object.fromEntries(
-    Array.from({ length: 5 }, (_, i) => {
+    Array.from({ length: 24 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const s = 600 + i * 240;
+      const s = 600 + ((i * 377) % 900);
+      const extra: Record<string, number> = i % 4 === 0 ? { Rust: s / 2, YAML: s / 5 } : {};
       return [
-        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+        dayKey(d),
         {
-          languages: { TypeScript: 4 * s, CSS: s, JSON: s / 3, Markdown: s / 2 },
+          hours: hours[dayKey(d)]?.hours ?? {},
+          languages: { TypeScript: 4 * s, CSS: s, JSON: s / 3, Markdown: s / 2, ...extra },
           files: {
             'apps/web/src/checkout/CheckoutForm.tsx': 2 * s,
             'apps/web/src/checkout/useCart.ts': s,
@@ -245,6 +286,7 @@ export function sampleProjects(): Project[] {
         'The surf school booking app: lessons, board rentals and the tide charts, on iOS and Android. **1.0 in the App Store on January 15.**',
       createdAt: Date.now() - 50 * day,
       time: timeLog(2),
+      timeDetail: hoursLog(2),
       services: [
         service('m1', 'Mobile app', 'https://github.com/halden/tidewater-app'),
         service('m2', 'Bookings API', 'https://github.com/halden/bookings-api'),
@@ -288,6 +330,7 @@ export function sampleProjects(): Project[] {
       description: 'Halden’s developer portal: the guides, the API reference and the search across both.',
       createdAt: Date.now() - 120 * day,
       time: timeLog(3),
+      timeDetail: hoursLog(3),
       services: [
         service('a1', 'Docs site', 'https://github.com/halden/atlas'),
         service('a2', 'Search indexer', 'https://github.com/halden/atlas-search'),
@@ -319,6 +362,7 @@ export function sampleProjects(): Project[] {
       description: 'The platform under every Halden product: environments, deploys and the release bot.',
       createdAt: Date.now() - 200 * day,
       time: timeLog(4),
+      timeDetail: hoursLog(4),
       services: [
         service('r1', 'Infrastructure', 'https://gitlab.com/halden/platform/infra'),
         service('r2', 'Release bot', 'https://github.com/halden/release-bot'),

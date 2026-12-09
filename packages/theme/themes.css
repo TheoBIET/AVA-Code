@@ -61,6 +61,14 @@
   }
 }
 
+:root[data-theme] {
+  /* Chart series follow the chosen theme, not macOS: the dark steps here, the light ones in each light theme. */
+  --ava-series-2: #e76624;
+  --ava-series-3: #00a888;
+  --ava-series-4: #d28e05;
+  --ava-series-5: #e24d8b;
+}
+
 :root[data-theme='dark'] {
   color-scheme: dark;
   --ava-window: #0c0c0d;
@@ -91,6 +99,10 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
+  --ava-series-2: #f47230;
+  --ava-series-3: #00b894;
+  --ava-series-4: #f2a600;
+  --ava-series-5: #ee7fac;
   --ava-window: #f4f4f5;
   --ava-panel: #ffffff;
   --ava-hover: #f0f0f2;
@@ -147,6 +159,10 @@
 
 :root[data-theme='catppuccin-latte'] {
   color-scheme: light;
+  --ava-series-2: #f47230;
+  --ava-series-3: #00b894;
+  --ava-series-4: #f2a600;
+  --ava-series-5: #ee7fac;
   --ava-window: #e6e9ef;
   --ava-panel: #eff1f5;
   --ava-hover: #e6e9ef;
@@ -287,6 +303,10 @@
 
 :root[data-theme='github-light'] {
   color-scheme: light;
+  --ava-series-2: #f47230;
+  --ava-series-3: #00b894;
+  --ava-series-4: #f2a600;
+  --ava-series-5: #ee7fac;
   --ava-window: #f6f8fa;
   --ava-panel: #ffffff;
   --ava-hover: #f3f4f6;
@@ -427,6 +447,10 @@
 
 :root[data-theme='solarized-light'] {
   color-scheme: light;
+  --ava-series-2: #f47230;
+  --ava-series-3: #00b894;
+  --ava-series-4: #f2a600;
+  --ava-series-5: #ee7fac;
   --ava-window: #eee8d5;
   --ava-panel: #fdf6e3;
   --ava-hover: #f5efdc;

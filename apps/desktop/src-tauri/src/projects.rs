@@ -338,6 +338,9 @@ pub struct TimeDetail {
     pub files: std::collections::BTreeMap<String, u64>,
     #[serde(default)]
     pub branches: std::collections::BTreeMap<String, u64>,
+    /// Every tracked second of the day, by local hour (`"0"` to `"23"`), in the Code tab or not.
+    #[serde(default)]
+    pub hours: std::collections::BTreeMap<String, u64>,
 }
 
 /// Time spent on one file, as the editor saw it.
@@ -354,11 +357,23 @@ pub struct TimeSpent {
 /// The days of detail kept: the card shows a week, a quarter is plenty.
 const DETAIL_DAYS: usize = 90;
 
-fn add_detail(detail: &mut std::collections::BTreeMap<String, TimeDetail>, day: &str, spent: Vec<TimeSpent>) {
-    if spent.is_empty() {
+fn add_detail(
+    detail: &mut std::collections::BTreeMap<String, TimeDetail>,
+    day: &str,
+    spent: Vec<TimeSpent>,
+    hours: std::collections::BTreeMap<String, u64>,
+) {
+    let hours: Vec<(String, u64)> = hours
+        .into_iter()
+        .filter(|(hour, _)| hour.parse::<u8>().is_ok_and(|h| h < 24))
+        .collect();
+    if spent.is_empty() && hours.is_empty() {
         return;
     }
     let today = detail.entry(day.to_owned()).or_default();
+    for (hour, seconds) in hours {
+        *today.hours.entry(hour).or_default() += seconds.min(3600);
+    }
     for item in spent {
         let seconds = item.seconds.min(900);
         *today.languages.entry(item.language).or_default() += seconds;
@@ -382,6 +397,7 @@ pub fn track_time(
     day: String,
     seconds: u64,
     detail: Option<Vec<TimeSpent>>,
+    hours: Option<std::collections::BTreeMap<String, u64>>,
 ) -> Result<()> {
     let valid = day.len() == 10
         && day.bytes().enumerate().all(|(i, b)| {
@@ -397,7 +413,12 @@ pub fn track_time(
     store
         .write(|d| {
             let project = find(d, &project_id)?;
-            add_detail(&mut project.time_detail, &day, detail.unwrap_or_default());
+            add_detail(
+                &mut project.time_detail,
+                &day,
+                detail.unwrap_or_default(),
+                hours.unwrap_or_default(),
+            );
             *project.time.entry(day).or_default() += seconds.min(900);
             Ok(project.clone())
         })
@@ -430,13 +451,20 @@ mod tests {
             &mut detail,
             "2026-12-09",
             vec![spent("a.rs", Some("main")), spent("b.rs", None)],
+            std::collections::BTreeMap::from([("14".to_owned(), 120), ("99".to_owned(), 5)]),
         );
         let day = &detail["2026-12-09"];
         assert_eq!(day.languages["Rust"], 120);
+        assert_eq!(day.hours.len(), 1, "a bad hour is dropped");
         assert_eq!(day.files["a.rs"], 60);
         assert_eq!(day.branches.len(), 1);
         for n in 0..100 {
-            super::add_detail(&mut detail, &format!("2026-01-{n:03}"), vec![spent("a.rs", None)]);
+            super::add_detail(
+                &mut detail,
+                &format!("2026-01-{n:03}"),
+                vec![spent("a.rs", None)],
+                Default::default(),
+            );
         }
         assert_eq!(detail.len(), super::DETAIL_DAYS);
         assert!(detail.contains_key("2026-12-09"), "the newest days stay");
