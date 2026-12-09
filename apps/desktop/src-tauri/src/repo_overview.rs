@@ -129,6 +129,8 @@ struct ApiReadme {
 struct ApiRelease {
     tag_name: String,
     name: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
     published_at: Option<String>,
     html_url: String,
     prerelease: bool,
@@ -521,6 +523,68 @@ mod tests {
             o.activity.map(|a| a.len())
         );
     }
+}
+
+/// A release of one of a project's services, with its notes.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceRelease {
+    pub service_id: String,
+    pub tag: String,
+    pub name: String,
+    /// Markdown, as written on GitHub.
+    pub body: String,
+    pub published_at: Option<String>,
+    pub prerelease: bool,
+    pub url: String,
+}
+
+/// The published releases of a project's GitHub services, newest first: the Releases tab.
+#[tauri::command]
+pub async fn project_releases(
+    store: tauri::State<'_, crate::store::Store>,
+    project_id: String,
+) -> Result<Vec<ServiceRelease>> {
+    let repos: Vec<(String, String)> = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| {
+                p.services
+                    .iter()
+                    .filter_map(|s| s.repo.as_ref().map(|r| (s.id.clone(), r)))
+                    .filter(|(_, r)| r.provider == crate::repo::Provider::Github)
+                    .map(|(id, r)| (id, r.path.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    if repos.is_empty() {
+        return Ok(vec![]);
+    }
+    let token = github::blocking(github::gh_token).await?;
+    let client = github::client()?;
+    let mut out = Vec::new();
+    let mut done = std::collections::HashSet::new();
+    for (service_id, path) in repos {
+        // Two services on one repository share its releases: listed once, under the first.
+        if !done.insert(path.clone()) {
+            continue;
+        }
+        let list =
+            github::get::<Vec<ApiRelease>>(&client, &token, &format!("/repos/{path}/releases?per_page=50")).await?;
+        out.extend(list.into_iter().filter(|r| !r.draft).map(|r| ServiceRelease {
+            service_id: service_id.clone(),
+            name: r.name.filter(|n| !n.is_empty()).unwrap_or_else(|| r.tag_name.clone()),
+            tag: r.tag_name,
+            body: r.body.unwrap_or_default(),
+            published_at: r.published_at,
+            prerelease: r.prerelease,
+            url: r.html_url,
+        }));
+    }
+    out.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    Ok(out)
 }
 
 /// The versions a project's GitHub services name: their releases' and tags' names, newest first, without repeats.

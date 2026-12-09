@@ -313,6 +313,7 @@ pub fn run() {
             rail::project_rail,
             rail::set_project_rail,
             repo_overview::project_versions,
+            repo_overview::project_releases,
             tasks::save_task_view,
             tasks::delete_task_view,
             sessions::git_fetch,

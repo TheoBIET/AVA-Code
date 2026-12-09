@@ -25,6 +25,7 @@ import {
   type IconBackground,
   type Project,
   type Repo,
+  type ServiceRelease,
   type Session,
   type SettingsFile,
   type Task,
@@ -263,6 +264,38 @@ function repo(url: string): Repo | null {
     host,
     path: match[2],
   };
+}
+
+/** The demo projects' GitHub releases: what their services shipped before the version on the board. */
+function sampleReleases(project: Project): ServiceRelease[] {
+  const web = project.services.find((s) => s.repo?.path === 'halden/store-web');
+  const api = project.services.find((s) => s.repo?.path === 'halden/payments-api');
+  if (!web || !api) return [];
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const release = (service: typeof web, tag: string, days: number, body: string): ServiceRelease => ({
+    serviceId: service.id,
+    tag,
+    name: tag,
+    body,
+    publishedAt: at(days),
+    prerelease: false,
+    url: `https://github.com/${service.repo?.path ?? ''}/releases/tag/${tag}`,
+  });
+  return [
+    release(
+      web,
+      'v2.4.0',
+      9,
+      '### Features\n\n- Order history shows refunds.\n- Gift messages at checkout.\n\n### Fixes\n\n- The basket keeps its coupon after sign-in.',
+    ),
+    release(
+      api,
+      'v2.4.0',
+      9,
+      '### Features\n\n- Refund webhooks are retried for 72 hours.\n\n### Changes\n\n- Amounts are integers in minor units everywhere.',
+    ),
+    release(web, 'v2.3.1', 31, '### Fixes\n\n- Safari no longer loses the shipping address on back.'),
+  ];
 }
 
 function find(id: string): Project {
@@ -803,6 +836,10 @@ export const browserBackend: Backend = {
   },
   trackTime: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
+  projectReleases: async (projectId) => {
+    await delay();
+    return sampleReleases(find(projectId));
+  },
   appBranchBuilds: async () => [
     {
       branch: 'feat/dark-board',

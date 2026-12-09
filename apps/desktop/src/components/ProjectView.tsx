@@ -1,20 +1,21 @@
 import {
-  Brain,
   BookOpen,
+  Brain,
   Code2,
   FileCode2,
   GitBranch,
   LayoutGrid,
-  SquareTerminal,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
   PanelRightClose,
   Pencil,
-  Plus,
   Plug,
+  Plus,
+  Rocket,
   Sparkles,
   SquareKanban,
+  SquareTerminal,
   Trash2,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -56,6 +57,7 @@ import { MonorepoSplit } from './MonorepoSplit';
 import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
+import { ReleasesView } from './ReleasesView';
 import {
   Activity,
   Commits,
@@ -85,7 +87,7 @@ import { WorkspaceRail } from './WorkspaceRail';
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab = 'overview' | 'tasks' | 'sessions' | 'code' | 'memory' | 'skills' | 'mcp';
+export type ProjectTab = 'overview' | 'tasks' | 'releases' | 'sessions' | 'code' | 'memory' | 'skills' | 'mcp';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;
@@ -100,6 +102,7 @@ type ViewProps = Props & {
 const TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
+  { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
@@ -517,6 +520,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
+            {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
             {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (
               <CodeView

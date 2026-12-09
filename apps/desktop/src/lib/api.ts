@@ -474,6 +474,18 @@ export type RepoOverview = {
   activity: { week: number; total: number }[] | null;
 };
 
+/** A release of one of a project's services, as published on GitHub. */
+export type ServiceRelease = {
+  serviceId: string;
+  tag: string;
+  name: string;
+  /** Markdown. */
+  body: string;
+  publishedAt: string | null;
+  prerelease: boolean;
+  url: string;
+};
+
 /** An Openverse image. */
 export type Cover = {
   id: string;
@@ -838,6 +850,8 @@ export type Backend = {
   appBranchBuilds: () => Promise<BranchBuild[]>;
   /** The names of the releases and tags of the project's GitHub services, newest first. */
   projectVersions: (projectId: string) => Promise<string[]>;
+  /** The published releases of the project's GitHub services, newest first, with their notes. */
+  projectReleases: (projectId: string) => Promise<ServiceRelease[]>;
   sttStatus: () => Promise<SpeechStatus>;
   /** Installs whisper.cpp with Homebrew, in Terminal. */
   sttInstall: () => Promise<void>;
@@ -1104,6 +1118,7 @@ const tauriBackend: Backend = {
   appReleases: () => invoke('app_releases'),
   appBranchBuilds: () => invoke('app_branch_builds'),
   projectVersions: (projectId) => invoke('project_versions', { projectId }),
+  projectReleases: (projectId) => invoke('project_releases', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
   sttDownload: (model, onProgress) => {

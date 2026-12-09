@@ -86,7 +86,10 @@ export function ProjectHistory({ project }: { project: Project }) {
         <select
           aria-label="What"
           value={what}
-          onChange={(e) => setWhat(e.target.value as typeof what)}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (value === '' || value === 'tasks' || value === 'project') setWhat(value);
+          }}
           className={select}
         >
           <option value="">Tasks and project</option>
