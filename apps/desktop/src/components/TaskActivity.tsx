@@ -105,7 +105,7 @@ export function tagsOf(tasks: Task[]): string[] {
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
 }
 
-const actorName = (actor: TaskActor) => {
+export const actorName = (actor: TaskActor) => {
   if (actor === 'you') return 'You';
   if (actor === 'agent') return 'An agent';
   return actor;
@@ -115,7 +115,7 @@ const statusLabel = (id?: string | null) => STATUSES.find((s) => s.id === id)?.l
 const priorityLabel = (id?: string | null) => PRIORITIES.find((p) => p.id === id)?.label ?? id ?? '';
 
 /** What an entry of the log says, after its actor's name. */
-function sentence({ action, from, to }: Activity): string {
+export function sentence({ action, from, to }: Activity): string {
   const set = (what: string, value: string) => (to ? `set ${what} to ${value}` : `removed ${what}`);
   switch (action) {
     case 'created':
@@ -227,7 +227,7 @@ export function TaskActivityFeed({
   );
 }
 
-function ActorMark({ actor }: { actor: TaskActor }) {
+export function ActorMark({ actor }: { actor: TaskActor }) {
   if (actor === 'you') return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
   return <Bot className="size-3.5 shrink-0 text-accent" aria-hidden />;
 }

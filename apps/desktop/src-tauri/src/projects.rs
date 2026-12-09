@@ -61,6 +61,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             time_detail: Default::default(),
             settings: Default::default(),
             views: vec![],
+            history: vec![],
         };
         d.projects.push(project.clone());
         Ok(project)
@@ -121,8 +122,16 @@ pub fn update_project(store: State<'_, Store>, id: String, name: String, descrip
     let name = required(name, "project name")?;
     store.write(|d| {
         let project = find(d, &id)?;
+        let description = description.trim().to_owned();
+        if project.name != name {
+            let from = Some(project.name.clone());
+            record(project, "renamed", from, Some(name.clone()));
+        }
+        if project.description != description {
+            record(project, "description", None, None);
+        }
         project.name = name;
-        project.description = description.trim().to_owned();
+        project.description = description;
         Ok(project.clone())
     })
 }
@@ -151,6 +160,7 @@ pub fn add_service(
     let repo = parse_repo(repo_url)?;
     store.write(|d| {
         let project = find(d, &project_id)?;
+        record(project, "serviceAdded", None, Some(name.clone()));
         project.services.push(Service {
             id: Uuid::new_v4().to_string(),
             name,
@@ -197,6 +207,9 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
         .collect::<Result<Vec<_>>>()?;
     store.write(|d| {
         let project = find(d, &project_id)?;
+        for service in &services {
+            record(project, "serviceAdded", None, Some(service.name.clone()));
+        }
         project.services.extend(services);
         Ok(project.clone())
     })
@@ -244,6 +257,20 @@ pub fn update_service(
     let repo = parse_repo(repo_url)?;
     store.write(|d| {
         let project = find(d, &project_id)?;
+        let before = project
+            .services
+            .iter()
+            .find(|s| s.id == service_id)
+            .ok_or_else(not_found)?;
+        let renamed = (before.name != name).then(|| before.name.clone());
+        let moved = before.repo.as_ref().map(|r| &r.url) != repo.as_ref().map(|r| &r.url);
+        if let Some(from) = renamed {
+            record(project, "serviceRenamed", Some(from), Some(name.clone()));
+        }
+        if moved {
+            let url = repo.as_ref().map(|r| r.url.clone());
+            record(project, "serviceRepo", Some(name.clone()), url);
+        }
         let service = project
             .services
             .iter_mut()
@@ -272,6 +299,15 @@ pub fn remove_service(store: State<'_, Store>, project_id: String, service_id: S
             .filter(|s| s.id == service_id || s.parent_id.as_deref() == Some(&service_id))
             .map(|s| s.id.clone())
             .collect();
+        let names: Vec<String> = project
+            .services
+            .iter()
+            .filter(|s| removed.contains(&s.id))
+            .map(|s| s.name.clone())
+            .collect();
+        for name in names {
+            record(project, "serviceRemoved", Some(name), None);
+        }
         project.services.retain(|s| !removed.contains(&s.id));
         // Their tasks stay, unlinked.
         for task in &mut project.tasks {
@@ -280,6 +316,24 @@ pub fn remove_service(store: State<'_, Store>, project_id: String, service_id: S
         }
         Ok(project.clone())
     })
+}
+
+/// The project keeps its last changes, not all of them.
+const HISTORY_KEPT: usize = 500;
+
+/// A change to the project itself, by the user (the tasks log theirs).
+fn record(project: &mut Project, action: &str, from: Option<String>, to: Option<String>) {
+    project.history.push(crate::tasks::Activity {
+        at: now(),
+        actor: crate::tasks::YOU.to_owned(),
+        action: action.to_owned(),
+        from,
+        to,
+    });
+    if project.history.len() > HISTORY_KEPT {
+        let extra = project.history.len() - HISTORY_KEPT;
+        project.history.drain(..extra);
+    }
 }
 
 pub(crate) fn find<'a>(data: &'a mut Data, id: &str) -> Result<&'a mut Project> {
@@ -318,6 +372,18 @@ pub fn set_project_setting(
 ) -> Result<()> {
     let project = store.write(|d| {
         let project = find(d, &project_id)?;
+        let shown = |v: &serde_json::Value| -> String {
+            match v {
+                serde_json::Value::String(s) => s.chars().take(120).collect(),
+                other => other.to_string().chars().take(120).collect(),
+            }
+        };
+        let from = project.settings.get(&key).map(shown);
+        let to = value.as_ref().filter(|v| !v.is_null()).map(shown);
+        if from != to {
+            // The key, then what it went to: `agent.default: codex`.
+            record(project, "setting", Some(key.clone()), to.map(|t| format!("{key}: {t}")));
+        }
         match value.filter(|v| !v.is_null()) {
             Some(value) => project.settings.insert(key, value),
             None => project.settings.remove(&key),
@@ -437,6 +503,19 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_keeps_the_last_changes() {
+        // A project saved before it had a history loads with an empty one.
+        let mut project: Project = serde_json::from_str(r#"{"id":"p","name":"P","createdAt":1}"#).unwrap();
+        assert!(project.history.is_empty());
+        for n in 0..HISTORY_KEPT + 20 {
+            record(&mut project, "renamed", None, Some(format!("P{n}")));
+        }
+        assert_eq!(project.history.len(), HISTORY_KEPT);
+        assert_eq!(project.history.last().unwrap().to.as_deref(), Some("P519"));
+        assert_eq!(project.history[0].actor, crate::tasks::YOU);
+    }
 
     #[test]
     fn breaks_time_down_and_keeps_a_quarter() {

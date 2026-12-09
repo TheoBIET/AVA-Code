@@ -92,6 +92,9 @@ pub struct Project {
     /// Saved views of the board.
     #[serde(default)]
     pub views: Vec<crate::tasks::TaskView>,
+    /// What changed on the project itself, oldest first: its name, services and settings. The tasks keep their own.
+    #[serde(default)]
+    pub history: Vec<crate::tasks::Activity>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,6 +214,7 @@ mod tests {
                     time_detail: Default::default(),
                     settings: Default::default(),
                     views: vec![],
+                    history: vec![],
                 });
                 Ok(())
             })

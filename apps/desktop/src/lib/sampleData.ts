@@ -197,6 +197,19 @@ export function sampleProjects(): Project[] {
       createdAt: Date.now() - 80 * day,
       time: timeLog(1),
       timeDetail: timeDetailLog(),
+      history: [
+        { at: Date.now() - 60 * day, actor: 'you', action: 'serviceAdded', to: 'Web app' },
+        { at: Date.now() - 60 * day, actor: 'you', action: 'serviceAdded', to: 'Payments API' },
+        { at: Date.now() - 41 * day, actor: 'you', action: 'serviceAdded', to: 'Email worker' },
+        { at: Date.now() - 12 * day, actor: 'you', action: 'description' },
+        {
+          at: Date.now() - 2 * day,
+          actor: 'you',
+          action: 'setting',
+          from: 'agent.default',
+          to: 'agent.default: claude',
+        },
+      ],
       services: [
         service('s1', 'Web app', 'https://github.com/halden/store-web'),
         service('s2', 'Payments API', 'https://github.com/halden/payments-api'),

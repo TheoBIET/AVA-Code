@@ -22,6 +22,7 @@ import {
   Smile,
   SquareTerminal,
   X,
+  History,
 } from 'lucide-react';
 import { marked } from 'marked';
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
@@ -63,6 +64,7 @@ import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
+import { ProjectHistory } from './ProjectHistory';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Tabs } from './Tabs';
@@ -71,6 +73,7 @@ import { UsageStats } from './UsageStats';
 
 export type SettingsSection =
   | 'project'
+  | 'history'
   | 'accounts'
   | 'agents'
   | 'sessions'
@@ -175,6 +178,12 @@ export function SettingsModal({
               icon: FolderCog,
               keywords: 'this project override own default agent account',
             },
+            {
+              id: 'history' as const,
+              label: 'History',
+              icon: History,
+              keywords: 'audit log activity who changed what when',
+            },
           ],
         },
         ...NAV,
@@ -267,6 +276,7 @@ export function SettingsModal({
           <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
             <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
               {section === 'project' && project && <ProjectSettingsPage project={project} agents={agents} />}
+              {section === 'history' && project && <ProjectHistory project={project} />}
               {section === 'accounts' && (
                 <Group
                   title="GitHub"

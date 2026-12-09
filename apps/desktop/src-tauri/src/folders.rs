@@ -373,6 +373,7 @@ mod tests {
             time_detail: Default::default(),
             settings: Default::default(),
             views: vec![],
+            history: vec![],
         }
     }
 

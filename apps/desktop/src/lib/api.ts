@@ -316,6 +316,8 @@ export type Project = {
   settings?: Record<string, unknown>;
   /** Saved views of the board. */
   views?: TaskView[];
+  /** What changed on the project itself (name, services, settings), oldest first; the tasks keep their own. */
+  history?: TaskActivity[];
 };
 
 export type Banner =
