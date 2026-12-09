@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.9 (2026-12-09)
+
+### Features
+
+- **Usage limits in the title bar.** Each coding agent's usage limit is now a ring in its colour at the top right, with the percent and today's estimated API cost (midnight to midnight). A click opens the limits of every account, as the bottom bar did.
+- **Terminal and Browser settings.** Two new pages in Settings: the terminal's font, line height, cursor, scrollback, copy on select, Option as Meta, bell and shell; the browser's home page, search engine and where links clicked in a terminal open (in AVA or your default browser).
+- **Sessions show where their branch stands.** In the Sessions rail and tab, a session merged into the default branch shows a merge icon in green, one with no commit for 14 days is dimmed, with a tooltip saying which. The Sessions tab can remove the merged sessions at once, skipping those with uncommitted changes.
+- **A macOS permissions page.** Settings > macOS permissions lists what AVA's features need (Accessibility, Screen Recording, Microphone, Full Disk Access, Automation), whether each is granted, read without any macOS prompt, and opens the right pane of System Settings.
+- **Drop a file on a terminal.** Dropping a file from Finder on a terminal types its path, quoted, without pressing Enter: drop an image on Claude Code to attach it. The path is that of a copy in a temporary folder.
+- **A task manager with charts.** The memory figure in the bottom bar opens a panel in the Docker view's style: memory and CPU over the last minutes, then AVA Code and each agent with its own chart, sorted by memory or CPU.
+
+### Changes
+
+- Experimental builds are now for Apple silicon only, and come out in about half the time.
+
 ## 0.4.0-exp.8 (2026-12-09)
 
 ### New
