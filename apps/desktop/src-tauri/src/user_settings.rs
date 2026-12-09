@@ -40,6 +40,7 @@ fn defaults() -> Value {
         "files.insertFinalNewline": false,
         "explorer.autoReveal": true,
         "explorer.sortOrder": "default",
+        "js/ts.updateImportsOnFileMove.enabled": "prompt",
         "files.exclude": {},
         "terminal.lineHeight": 1.25,
         "terminal.copyOnSelection": false,

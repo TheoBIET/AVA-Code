@@ -73,7 +73,14 @@ type Listing = FileEntry[] | 'loading' | { error: string };
 type Row = { entry: FileEntry; depth: number };
 
 /** A change the explorer can take back: files moved (or renamed), or new ones. */
-type Undo = { kind: 'move'; moves: [string, string][] } | { kind: 'create'; paths: string[] };
+type Undo =
+  | {
+      kind: 'move';
+      moves: [string, string][];
+      /** Whether the imports followed, so undoing puts them back too. */
+      imports?: boolean;
+    }
+  | { kind: 'create'; paths: string[] };
 
 /** Rows dragged inside the explorer: their paths, as JSON. */
 const ENTRIES_DRAG = 'application/x-ava-entries';
@@ -153,6 +160,7 @@ export function FileExplorer({
   const settingsExclude = useSettingValue('files.exclude');
   const sortOrder = useSettingValue('explorer.sortOrder');
   const autoReveal = useSettingValue('explorer.autoReveal') !== false;
+  const importsOnMove = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
   const [dropDir, setDropDir] = useState<string | null>(null);
   const openTimer = useRef(-1);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -324,10 +332,43 @@ export function FileExplorer({
       refresh();
       const done = record?.(result);
       if (done) undo.current = [...undo.current.slice(-49), done];
+      if (done?.kind === 'move')
+        void followImports(done.moves, false).then((followed) => {
+          done.imports = followed;
+        });
       const path = pick?.(result);
       if (path) select(path);
     } catch (e) {
       setActionError(errorMessage(e));
+    }
+  }
+
+  /**
+   * After a move or a rename, the imports that pointed to the files (and theirs) follow, as VS Code's
+   * `js/ts.updateImportsOnFileMove.enabled`: `prompt` (the default) asks first, `always` does not, `never` leaves them.
+   * Undoing a move puts them back without asking.
+   */
+  async function followImports(moves: [string, string][], undoing: boolean): Promise<boolean> {
+    if (importsOnMove === 'never' || moves.length === 0) return false;
+    try {
+      if (importsOnMove !== 'always' && !undoing) {
+        const found = await api.updateImports(project.id, moves, false);
+        if (found.length === 0) return false;
+        const imports = found.reduce((n, f) => n + f.count, 0);
+        const files = found.length === 1 ? baseName(found[0]?.path ?? '') : `${found.length} files`;
+        const ok = await confirm({
+          title: `Update ${imports === 1 ? 'the import' : `${imports} imports`} in ${files}?`,
+          body: 'They point to what you moved. Set js/ts.updateImportsOnFileMove.enabled to "always" or "never" in settings.json to stop asking.',
+          confirmLabel: 'Update imports',
+        });
+        if (!ok) return false;
+      }
+      const changed = await api.updateImports(project.id, moves, true);
+      if (changed.length) refresh();
+      return true;
+    } catch (e) {
+      setActionError(errorMessage(e));
+      return false;
     }
   }
 
@@ -398,10 +439,11 @@ export function FileExplorer({
     }
     undo.current = undo.current.slice(0, -1);
     if (last.kind === 'move') {
+      const back = last.moves.map(([from, to]): [string, string] => [to, from]).reverse();
       void change(
-        () => api.moveEntries(project.id, last.moves.map(([from, to]): [string, string] => [to, from]).reverse()),
+        () => api.moveEntries(project.id, back),
         () => last.moves[0]?.[0],
-      );
+      ).then(() => (last.imports ? followImports(back, true) : false));
     } else void change(() => api.trashEntries(project.id, last.paths));
   }
 

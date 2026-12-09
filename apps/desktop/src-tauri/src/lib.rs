@@ -20,6 +20,7 @@ mod format;
 mod github;
 mod hermes;
 mod ide;
+mod imports;
 mod inline_edit;
 mod lint;
 mod lsp;
@@ -373,6 +374,7 @@ pub fn run() {
             scm::scm_base,
             user_settings::workspace_settings,
             user_settings::keybindings_file,
+            imports::update_imports,
             user_settings::sync_settings,
             user_settings::open_keybindings_file,
             scm::scm_blame,

@@ -920,6 +920,12 @@ export type Backend = {
   pasteEntries: (projectId: string, paths: string[], dir: string, cut: boolean) => Promise<string[]>;
   /** To the Trash. */
   trashEntries: (projectId: string, paths: string[]) => Promise<void>;
+  /** The imports that moves already made change, in each file; written when `apply`. */
+  updateImports: (
+    projectId: string,
+    moves: [string, string][],
+    apply: boolean,
+  ) => Promise<{ path: string; count: number }[]>;
   /** Moves each `[from, to]` to exactly `to`: undoing a move or a rename. */
   moveEntries: (projectId: string, moves: [string, string][]) => Promise<void>;
   /** The project's scripts and tasks, for the Run view. */
@@ -1115,6 +1121,7 @@ const tauriBackend: Backend = {
   duplicateEntry: (projectId, path) => invoke('duplicate_entry', { projectId, path }),
   pasteEntries: (projectId, paths, dir, cut) => invoke('paste_entries', { projectId, paths, dir, cut }),
   trashEntries: (projectId, paths) => invoke('trash_entries', { projectId, paths }),
+  updateImports: (projectId, moves, apply) => invoke('update_imports', { projectId, moves, apply }),
   moveEntries: (projectId, moves) => invoke('move_entries', { projectId, moves }),
   projectScripts: (projectId) => invoke('project_scripts', { projectId }),
   importFile: (projectId, dir, name, bytes) =>

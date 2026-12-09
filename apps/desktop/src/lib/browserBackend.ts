@@ -520,6 +520,7 @@ export const browserBackend: Backend = {
   duplicateEntry: async (_projectId, path) => `${path} copy`,
   pasteEntries: async (_projectId, paths, dir) => paths.map((p) => `${dir}/${p.split('/').pop() ?? p}`),
   trashEntries: async () => {},
+  updateImports: async () => [{ path: 'apps/web/src/main.tsx', count: 2 }],
   moveEntries: async () => {},
   projectScripts: async () => [
     { source: 'package.json', name: 'dev', command: 'pnpm run dev', dir: '', detail: 'turbo dev' },

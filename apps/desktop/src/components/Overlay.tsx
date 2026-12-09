@@ -82,12 +82,15 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     <T extends string>(options: ChooseOptions<T>) =>
       new Promise<T | null>((resolve) => {
         setMenu(null);
-        setDialog({
-          title: options.title,
-          body: options.body,
-          choices: options.choices,
-          resolve: (id) => resolve(options.choices.find((c) => c.id === id)?.id ?? null),
-        });
+        // On the next frame: the Enter that led here (renaming a file, say) would otherwise press its focused button.
+        requestAnimationFrame(() =>
+          setDialog({
+            title: options.title,
+            body: options.body,
+            choices: options.choices,
+            resolve: (id) => resolve(options.choices.find((c) => c.id === id)?.id ?? null),
+          }),
+        );
       }),
     [],
   );
