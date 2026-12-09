@@ -29,6 +29,7 @@ import { type ComponentProps, type ReactNode, useEffect, useState } from 'react'
 import {
   AGENT_NAMES,
   type AppRelease,
+  type BranchBuild,
   type KeepAwakeStatus,
   type Project,
   type SpeechStatus,
@@ -48,7 +49,7 @@ import {
   CODEX_MODES,
   sessionAgent,
 } from '@/lib/sessionAgent';
-import { CHANNEL_KEY, ON_LAUNCH_KEY, type UpdateChannel, updateChannel } from '@/lib/updates';
+import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 
@@ -667,7 +668,9 @@ function PatchNotes() {
     void getVersion().then(setInstalled, () => setInstalled(null));
   }, []);
   // The channel AVA updates on picks the list shown first.
-  const [kind, setKind] = useState<UpdateChannel>(updateChannel(useSettingValue(CHANNEL_KEY)));
+  const [kind, setKind] = useState<'stable' | 'experimental'>(
+    updateChannel(useSettingValue(CHANNEL_KEY)) === 'stable' ? 'stable' : 'experimental',
+  );
   const latest = releases?.find((r) => !r.prerelease)?.tag;
   const shown = releases?.filter((r) => r.prerelease === (kind === 'experimental'));
   const count = (experimental: boolean) => releases?.filter((r) => r.prerelease === experimental).length;
@@ -898,30 +901,77 @@ function UpdateSettings() {
               onChange={(on) => void api.setSetting(ON_LAUNCH_KEY, on ? null : false).then(loadSettings)}
             />
           </Row>
-          <Row
-            label="Channel"
-            detail="Stable: the tested versions. Experimental: the newest work, before it reaches stable; it may break. Going back to stable waits for a stable version newer than the one installed."
-          >
+          <Row label="Channel" detail={CHANNEL_DETAILS[channel]}>
             <Select
               className="h-8 border-border! bg-window px-2.5"
               aria-label="Update channel"
               value={channel}
-              onChange={(e) =>
-                void api
-                  .setSetting(CHANNEL_KEY, e.target.value === 'experimental' ? 'experimental' : null)
-                  .then(loadSettings)
-              }
+              onChange={(e) => {
+                const next = updateChannel(e.target.value);
+                void api.setSetting(CHANNEL_KEY, next === 'stable' ? null : next).then(loadSettings);
+              }}
             >
               <option value="stable">Stable</option>
+              <option value="rc">Release candidate</option>
               <option value="experimental">Experimental</option>
+              <option value="develop">Develop (a branch)</option>
             </Select>
           </Row>
+          {channel === 'develop' && <BranchPicker />}
           <Row label="Release notes" detail="What changed in each version.">
             <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>
           </Row>
         </div>
       </Group>
     </>
+  );
+}
+
+const CHANNEL_DETAILS: Record<ReturnType<typeof updateChannel>, string> = {
+  stable: 'The tested versions. Coming from another channel waits for a stable version newer than the one installed.',
+  rc: 'The candidates for the next stable version, a few days ahead of it, then the stable one.',
+  experimental: 'The newest work, before it reaches stable, several times a week; it may break.',
+  develop:
+    'The build of one branch, to try a feature before it is merged. Each new build of it installs, even an older version; it may break.',
+};
+
+/** The branch the develop channel follows: one of those built, or a name typed before its first build. */
+function BranchPicker() {
+  const value = useSettingValue(BRANCH_KEY);
+  const branch = typeof value === 'string' ? value : '';
+  const [builds, setBuilds] = useState<BranchBuild[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api.appBranchBuilds().then(setBuilds, (e: unknown) => setError(errorMessage(e)));
+  }, []);
+  const save = (next: string) => void api.setSetting(BRANCH_KEY, next.trim() || null).then(loadSettings);
+  const current = builds?.find((b) => b.branch === branch);
+  let detail = 'Built from the Actions tab of the repository (Branch build), by its maintainers.';
+  if (error) detail = `Could not list the builds: ${error}`;
+  else if (current)
+    detail = `${current.version ?? 'A build'}${current.publishedAt ? `, ${new Date(current.publishedAt).toLocaleString()}` : ''}.`;
+  else if (branch) detail = 'No build of this branch yet: it installs once there is one.';
+  return (
+    <Row label="Branch" detail={detail}>
+      <Input
+        key={branch}
+        aria-label="Branch to follow"
+        list="ava-branch-builds"
+        defaultValue={branch}
+        placeholder="feat/my-feature"
+        spellCheck={false}
+        onBlur={(e) => e.target.value.trim() !== branch && save(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        className="w-56 font-mono text-xs"
+      />
+      <datalist id="ava-branch-builds">
+        {builds?.map((b) => (
+          <option key={b.branch} value={b.branch}>
+            {b.version ?? ''}
+          </option>
+        ))}
+      </datalist>
+    </Row>
   );
 }
 

@@ -300,6 +300,7 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             updates::app_releases,
+            updates::app_branch_builds,
             projects::track_time,
             stt::stt_status,
             stt::stt_install,

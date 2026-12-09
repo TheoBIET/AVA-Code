@@ -677,6 +677,9 @@ export type RailEntry =
   | { kind: 'project'; id: string }
   | { kind: 'folder'; id: string; name: string; open: boolean; projects: string[] };
 
+/** A branch built for the develop channel by the Branch build workflow. */
+export type BranchBuild = { branch: string; version: string | null; publishedAt: string | null; url: string };
+
 export type AppRelease = {
   tag: string;
   name: string;
@@ -816,6 +819,7 @@ export type Backend = {
   /** whisper.cpp and the speech models on this Mac. */
   /** AVA Code's releases on GitHub, newest first. */
   appReleases: () => Promise<AppRelease[]>;
+  appBranchBuilds: () => Promise<BranchBuild[]>;
   /** The names of the releases and tags of the project's GitHub services, newest first. */
   projectVersions: (projectId: string) => Promise<string[]>;
   sttStatus: () => Promise<SpeechStatus>;
@@ -1078,6 +1082,7 @@ const tauriBackend: Backend = {
   trackTime: (projectId, day, seconds, detail) => invoke('track_time', { projectId, day, seconds, detail }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
+  appBranchBuilds: () => invoke('app_branch_builds'),
   projectVersions: (projectId) => invoke('project_versions', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),

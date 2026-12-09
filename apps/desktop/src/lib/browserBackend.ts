@@ -863,6 +863,20 @@ export const browserBackend: Backend = {
   },
   trackTime: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
+  appBranchBuilds: async () => [
+    {
+      branch: 'feat/dark-board',
+      version: '0.3.0-dev.12',
+      publishedAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+      url: 'https://github.com/TheoBIET/AVA-Code/releases',
+    },
+    {
+      branch: 'fix/terminal-paste',
+      version: '0.3.0-dev.9',
+      publishedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      url: 'https://github.com/TheoBIET/AVA-Code/releases',
+    },
+  ],
   appReleases: async () => [
     {
       tag: 'v0.2.0-exp.2',
