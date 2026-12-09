@@ -61,6 +61,7 @@ let projects: Project[] = [
     icon: sampleIcon,
     path: '/Users/pm/work/store-web',
     banner: null,
+    workspace: null,
   },
   {
     id: 'sample-mobile',
@@ -73,6 +74,7 @@ let projects: Project[] = [
     icon: null,
     path: null,
     banner: null,
+    workspace: null,
   },
 ];
 
@@ -310,6 +312,7 @@ export const browserBackend: Backend = {
       icon: null,
       path: `/Users/pm/Development/${folderSlug(name)}`,
       banner: null,
+      workspace: null,
     };
     projects = [...projects, project];
     return structuredClone(project);
@@ -555,6 +558,7 @@ export const browserBackend: Backend = {
   },
   sessionAgent: async () => {},
   openSession: async () => {},
+  setWorkspace: async (projectId, path) => save({ ...find(projectId), workspace: path }),
   removeSession: async (_projectId, path) => {
     const at = sampleSessions.findIndex((s) => s.path === path);
     if (at >= 0) sampleSessions.splice(at, 1);

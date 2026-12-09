@@ -1,0 +1,141 @@
+import { FolderGit2, GitBranch, Plus } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+
+import { type Project, type ProjectSessions, api } from '@/lib/api';
+
+import { ProviderIcon } from './ProviderIcon';
+import { IconButton } from './ui';
+
+/**
+ * The project's worktrees on the left, as Orca lists its workspaces: the project's folder, then each session. The one
+ * chosen is where the explorer, the Code tab, search, problems and new terminals work.
+ */
+export function WorkspaceRail({
+  project,
+  onChoose,
+  onNewSession,
+}: {
+  project: Project;
+  onChoose: (path: string | null) => void;
+  onNewSession: () => void;
+}) {
+  const [data, setData] = useState<ProjectSessions | null>(null);
+
+  const load = useCallback(async () => {
+    if (!project.path) return;
+    try {
+      setData(await api.projectSessions(project.id));
+    } catch {
+      setData(null);
+    }
+  }, [project.id, project.path]);
+
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(() => document.hasFocus() && void load(), 15_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(timer);
+    };
+  }, [load]);
+
+  const current = project.workspace;
+  const sessions = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
+
+  return (
+    <aside aria-label="Sessions" className="flex w-56 shrink-0 flex-col border-r border-border bg-window/40">
+      <header className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+        <span className="flex-1 text-xs font-medium text-muted">Sessions</span>
+        <IconButton label="New session" onClick={onNewSession}>
+          <Plus className="size-4" />
+        </IconButton>
+      </header>
+      <div
+        role="listbox"
+        aria-label="Where to work"
+        className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-1.5 pb-2"
+      >
+        <Item
+          selected={current === null}
+          onSelect={() => onChoose(null)}
+          icon={<FolderGit2 className="size-4 text-muted" />}
+          name={project.path?.split('/').pop() ?? project.name}
+          branch={data?.branch ?? null}
+          detail="Project folder"
+        />
+        {sessions.map((session) => (
+          <Item
+            key={session.path}
+            selected={current === session.path}
+            onSelect={() => onChoose(session.path)}
+            icon={
+              session.agent ? (
+                <ProviderIcon kind={session.agent} className="size-4" />
+              ) : (
+                <GitBranch className="size-4 text-muted" />
+              )
+            }
+            name={session.name}
+            branch={session.branch}
+            changes={session.changes}
+            ahead={session.ahead}
+            behind={session.behind}
+          />
+        ))}
+        {data && sessions.length === 0 && (
+          <p className="px-2 pt-3 text-xs leading-relaxed text-faint">
+            No session yet. A session is a branch in a folder of its own, where an agent works without touching the
+            project&rsquo;s folder.
+          </p>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function Item({
+  selected,
+  onSelect,
+  icon,
+  name,
+  branch,
+  detail,
+  changes = 0,
+  ahead = 0,
+  behind = 0,
+}: {
+  selected: boolean;
+  onSelect: () => void;
+  icon: React.ReactNode;
+  name: string;
+  branch: string | null;
+  detail?: string;
+  changes?: number;
+  ahead?: number;
+  behind?: number;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      onClick={onSelect}
+      className={`flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 ${
+        selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+      }`}
+    >
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[13px] font-medium">{name}</span>
+        <span className="flex items-center gap-1.5 text-[11px] text-faint tabular-nums">
+          <span className="truncate">{branch ?? detail ?? 'detached'}</span>
+          {changes > 0 && <span className="shrink-0 text-warning">{changes}●</span>}
+          {ahead > 0 && <span className="shrink-0">↑{ahead}</span>}
+          {behind > 0 && <span className="shrink-0">↓{behind}</span>}
+        </span>
+      </span>
+    </button>
+  );
+}

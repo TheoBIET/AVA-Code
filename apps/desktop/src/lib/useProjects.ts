@@ -139,6 +139,9 @@ export function useProjects() {
       const saved = await run(async () => replace(await api.setProjectBanner(projectId, banner)));
       if (!saved) replace(before);
     },
+    /** The worktree the explorer, the Code tab and the terminals work in; null is the project's folder. */
+    setWorkspace: (projectId: string, path: string | null) =>
+      run(async () => replace(await api.setWorkspace(projectId, path))),
     pickProjectPath: (projectId: string) => run(async () => replace(await api.pickProjectPath(projectId))),
     clearProjectPath: (projectId: string) => run(async () => replace(await api.clearProjectPath(projectId))),
     /** Fetches the website's logo again. */

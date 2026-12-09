@@ -5,6 +5,14 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { type KeepAwakeStatus, type Project, api } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
+import {
+  AGENT_KEY,
+  CLAUDE_MODES,
+  CLAUDE_PERMISSIONS_KEY,
+  CODEX_APPROVAL_KEY,
+  CODEX_MODES,
+  sessionAgent,
+} from '@/lib/sessionAgent';
 import { ON_LAUNCH_KEY } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
@@ -166,6 +174,7 @@ export function SettingsModal({
                   <AgentList agents={agents} />
                 </Group>
               )}
+              {section === 'agents' && <SessionAgentSettings />}
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
@@ -201,6 +210,87 @@ function Row({ label, detail, children }: { label: string; detail?: string; chil
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
+  );
+}
+
+/** Choices as radio cards, like Keep awake's. */
+function Choices<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly { id: T; label: string; detail: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-col gap-1.5">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          role="radio"
+          aria-checked={value === option.id}
+          onClick={() => onChange(option.id)}
+          className="flex items-center gap-3 rounded-lg border border-border px-3.5 py-2.5 text-left transition-colors duration-100 hover:border-border-strong aria-checked:border-accent aria-checked:bg-accent/6"
+        >
+          <span
+            className={`grid size-4 shrink-0 place-items-center rounded-full border ${value === option.id ? 'border-accent' : 'border-border-strong'}`}
+          >
+            {value === option.id && <span className="size-2 rounded-full bg-accent" />}
+          </span>
+          <span className="flex flex-1 flex-col">
+            <span>{option.label}</span>
+            <span className="text-xs text-muted">{option.detail}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const SESSION_AGENTS = [
+  { id: 'claude', label: 'Claude Code', detail: 'Starts in a terminal tab when you arrive on a session.' },
+  { id: 'codex', label: 'Codex', detail: 'Starts in a terminal tab when you arrive on a session.' },
+  { id: 'none', label: 'None', detail: 'Sessions open on their files; start an agent yourself.' },
+] as const;
+
+function SessionAgentSettings() {
+  const agent = sessionAgent(useSettingValue(AGENT_KEY));
+  const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
+  const codex = useSettingValue(CODEX_APPROVAL_KEY);
+  const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+  return (
+    <>
+      <Group
+        title="Session agent"
+        detail="The agent that opens when you arrive on a session, in its folder, with the account it launches with."
+      >
+        <Choices label="Session agent" value={agent} options={SESSION_AGENTS} onChange={(v) => set(AGENT_KEY, v)} />
+      </Group>
+      {agent === 'claude' && (
+        <Group title="Claude Code permissions" detail="What Claude Code may do in a session without asking.">
+          <Choices
+            label="Claude Code permissions"
+            value={CLAUDE_MODES.find((m) => m.id === claude)?.id ?? 'default'}
+            options={CLAUDE_MODES}
+            onChange={(v) => set(CLAUDE_PERMISSIONS_KEY, v)}
+          />
+        </Group>
+      )}
+      {agent === 'codex' && (
+        <Group title="Codex approvals" detail="What Codex may do in a session without asking.">
+          <Choices
+            label="Codex approvals"
+            value={CODEX_MODES.find((m) => m.id === codex)?.id ?? 'on-request'}
+            options={CODEX_MODES}
+            onChange={(v) => set(CODEX_APPROVAL_KEY, v)}
+          />
+        </Group>
+      )}
+    </>
   );
 }
 

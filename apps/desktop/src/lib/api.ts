@@ -104,6 +104,8 @@ export type Project = {
   path: string | null;
   /** The cover above its overview; null draws the default pattern. */
   banner: Banner | null;
+  /** The session (git worktree) the explorer, the Code tab and the terminals work in; null is `path`. */
+  workspace: string | null;
 };
 
 export type Banner =
@@ -468,6 +470,8 @@ export type Backend = {
   openSession: (projectId: string, path: string, app: 'editor' | 'terminal') => Promise<void>;
   /** Removes the worktree and its uncommitted changes; the branch too when `deleteBranch`. */
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
+  /** Chooses the worktree the explorer works in; null is the project's folder. */
+  setWorkspace: (projectId: string, path: string | null) => Promise<Project>;
   addService: (projectId: string, name: string, repoUrl: string) => Promise<Project>;
   /** Reads the service's repository: its manifest and, for a monorepo, its packages. */
   inspectService: (projectId: string, serviceId: string) => Promise<Project>;
@@ -555,6 +559,7 @@ const tauriBackend: Backend = {
   sessionAgent: (projectId, path, kind) => invoke('session_agent', { projectId, path, kind }),
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
+  setWorkspace: (projectId, path) => invoke('set_workspace', { projectId, path }),
   addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
   inspectService: (projectId, serviceId) => invoke('inspect_service', { projectId, serviceId }),
   splitService: (projectId, serviceId, paths) => invoke('split_service', { projectId, serviceId, paths }),

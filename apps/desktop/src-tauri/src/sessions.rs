@@ -238,7 +238,11 @@ pub async fn remove_session(
 /// Chooses the worktree the explorer, the Code tab and the terminals work in; `None` is the project's folder. Only a
 /// worktree git lists for the project is accepted.
 #[tauri::command]
-pub async fn set_workspace(store: State<'_, Store>, project_id: String, path: Option<String>) -> Result<()> {
+pub async fn set_workspace(
+    store: State<'_, Store>,
+    project_id: String,
+    path: Option<String>,
+) -> Result<crate::store::Project> {
     let root = store
         .read(|d| {
             d.projects
@@ -269,7 +273,7 @@ pub async fn set_workspace(store: State<'_, Store>, project_id: String, path: Op
             .find(|p| p.id == project_id)
             .ok_or_else(crate::projects::not_found)?;
         project.workspace = path;
-        Ok(())
+        Ok(project.clone())
     })
 }
 

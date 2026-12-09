@@ -33,6 +33,7 @@ export type CommandId =
   | 'view.mcp'
   | 'toggleExplorer'
   | 'toggleProjects'
+  | 'toggleSessions'
   | 'newTerminal'
   | 'newBrowser'
   | 'showFiles'
@@ -96,7 +97,8 @@ export const COMMANDS: Command[] = [
   { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
   { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
   { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
-  { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['mod+b'] },
+  { id: 'toggleSessions', label: 'Toggle the sessions', group: 'Files', keys: ['ctrl+b'] },
+  { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+shift+o'] },

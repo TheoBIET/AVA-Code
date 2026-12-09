@@ -5,6 +5,8 @@ import {
   GitBranch,
   LayoutGrid,
   SquareTerminal,
+  PanelLeft,
+  PanelLeftClose,
   PanelRight,
   PanelRightClose,
   Pencil,
@@ -16,10 +18,12 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { type Project, api } from '@/lib/api';
-import { useCommand, useOpenFileRequest } from '@/lib/commands';
+import { AGENT_NAMES, type Project, api } from '@/lib/api';
+import { useSettingValue } from '@/lib/appearance';
+import { shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
-import { type OpenOptions, useEditor } from '@/lib/useEditor';
+import { dirty, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -30,6 +34,7 @@ import { GitHubMark } from './GitHubMark';
 import { MarkdownEditor } from './MarkdownEditor';
 import { McpView } from './McpView';
 import { MonorepoSplit } from './MonorepoSplit';
+import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import {
@@ -53,6 +58,7 @@ import { TaskBoard } from './TaskBoard';
 import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
 import { WebsiteField } from './WebsiteField';
+import { WorkspaceRail } from './WorkspaceRail';
 
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
@@ -81,8 +87,48 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
-  const editorState = useEditor(project.id, project.path !== null);
+  const editorState = useEditor(project.id, project.workspace, project.path !== null);
   const [explorerRequest, setExplorerRequest] = useState<ExplorerRequest | null>(null);
+  // The sessions on the left of the Code tab.
+  const [rail, setRail] = useState(() => localStorage.getItem('ava.rail') !== 'hidden');
+  function toggleRail() {
+    localStorage.setItem('ava.rail', rail ? 'hidden' : 'shown');
+    setRail(!rail);
+  }
+  const { confirm } = useOverlay();
+  async function chooseWorkspace(path: string | null) {
+    if (path === project.workspace) return;
+    const unsaved = editorState.tabs.filter((t) => dirty(editorState.buffers.get(t.path)));
+    if (unsaved.length > 0) {
+      const ok = await confirm({
+        title: 'Switch with unsaved changes?',
+        body: `${unsaved.length === 1 ? 'One file has' : `${unsaved.length} files have`} unsaved changes; they will be lost.`,
+        confirmLabel: 'Switch',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await actions.setWorkspace(project.id, path);
+    if (path) startAgent(path);
+  }
+
+  // Arriving on a session opens its agent (settings: sessions.agent), unless one already runs there.
+  const agentSetting = sessionAgent(useSettingValue(AGENT_KEY));
+  const claudeMode = useSettingValue(CLAUDE_PERMISSIONS_KEY);
+  const codexMode = useSettingValue(CODEX_APPROVAL_KEY);
+  function startAgent(workspace: string) {
+    if (agentSetting === 'none') return;
+    if (editorState.tabs.some((t) => t.agent && t.workspace === workspace)) {
+      const existing = editorState.tabs.find((t) => t.agent && t.workspace === workspace);
+      if (existing) editorState.setActive(existing.path);
+      onTab('code');
+      return;
+    }
+    const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
+    const name = workspace.split('/').pop() ?? '';
+    editorState.openTerminal(args, `${AGENT_NAMES[agentSetting]} · ${name}`, null, agentSetting, workspace);
+    onTab('code');
+  }
   const openFile = (path: string, options?: OpenOptions) => {
     editorState.open(path, options);
     onTab('code');
@@ -107,9 +153,22 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       'view.code',
       'view.skills',
       'view.mcp',
+      'newTerminal',
+      'newBrowser',
+      'toggleSessions',
     ],
     (id) => {
-      if (id === 'toggleExplorer') setExplorer(!explorer);
+      if (id === 'toggleSessions') {
+        toggleRail();
+        return;
+      }
+      if (id === 'newTerminal') {
+        editorState.openTerminal();
+        onTab('code');
+      } else if (id === 'newBrowser') {
+        editorState.openBrowser('https://duckduckgo.com', 'New tab');
+        onTab('code');
+      } else if (id === 'toggleExplorer') setExplorer(!explorer);
       else if (id === 'showFiles') showExplorer('files', false);
       else if (id === 'showChanges') showExplorer('changes', false);
       else if (id === 'search') showExplorer('search', true);
@@ -165,6 +224,14 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
           </IconButton>
           <span className="mx-1 h-4 w-px bg-border" />
           <IconButton
+            label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
+            aria-pressed={rail}
+            className={rail ? 'text-foreground' : ''}
+            onClick={toggleRail}
+          >
+            {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
+          </IconButton>
+          <IconButton
             label={explorer ? 'Hide files' : 'Show files'}
             aria-pressed={explorer}
             className={explorer ? 'text-foreground' : ''}
@@ -176,6 +243,13 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       </TitleBarSlot>
 
       <div className="flex min-h-0 flex-1">
+        {rail && project.path && (
+          <WorkspaceRail
+            project={project}
+            onChoose={(path) => void chooseWorkspace(path)}
+            onNewSession={() => onTab('sessions')}
+          />
+        )}
         <div className="flex min-w-0 flex-1 flex-col">
           {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
           {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
@@ -331,7 +405,21 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
           </div>
         </div>
         {explorer && (
-          <FileExplorer project={project} actions={actions} request={explorerRequest} onOpenFile={openFile} />
+          <FileExplorer
+            key={project.workspace ?? 'project'}
+            project={project}
+            actions={actions}
+            request={explorerRequest}
+            onOpenFile={openFile}
+            onTerminal={(command, title, dir) => {
+              editorState.openTerminal(command, title, dir ?? null);
+              onTab('code');
+            }}
+            onBrowser={(url, title) => {
+              editorState.openBrowser(url, title);
+              onTab('code');
+            }}
+          />
         )}
       </div>
 

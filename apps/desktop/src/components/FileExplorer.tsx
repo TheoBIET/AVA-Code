@@ -2,6 +2,8 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   ClipboardPaste,
+  Container,
+  Globe,
   Copy,
   CopyPlus,
   ExternalLink,
@@ -49,9 +51,11 @@ import { type FileEntry, type GitStatus, type Project, api, errorMessage } from 
 import { shortcutLabel } from '@/lib/commands';
 import { useIconUrl } from '@/lib/fileIcons';
 import { baseName } from '@/lib/format';
+import { serveFile } from '@/lib/native';
 import type { OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { DockerPanel } from './DockerPanel';
 import { type MenuItem, useOverlay } from './Overlay';
 import { SearchPanel } from './SearchPanel';
 import { Tabs } from './Tabs';
@@ -83,7 +87,7 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
 export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number };
@@ -93,11 +97,16 @@ export function FileExplorer({
   actions,
   request,
   onOpenFile,
+  onTerminal,
+  onBrowser,
 }: {
   project: Project;
   actions: ProjectActions;
   request: ExplorerRequest | null;
   onOpenFile: (path: string, options?: OpenOptions) => void;
+  /** A terminal tab: a command (or the shell) in a folder of the project. */
+  onTerminal: (command: string[] | null, title: string, dir?: string | null) => void;
+  onBrowser: (url: string, title?: string) => void;
 }) {
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => stored(`ava.explorer.open.${project.id}`));
@@ -109,7 +118,7 @@ export function FileExplorer({
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
-    return saved === 'changes' || saved === 'search' ? saved : 'files';
+    return saved === 'changes' || saved === 'search' || saved === 'docker' ? saved : 'files';
   });
   const [focusSearch, setFocusSearch] = useState(0);
   function show(next: ExplorerView) {
@@ -127,7 +136,8 @@ export function FileExplorer({
   const tree = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const { openMenu, confirm } = useOverlay();
-  const root = project.path;
+  // The session chosen on the left, or the project's folder.
+  const root = project.workspace ?? project.path;
 
   const load = useCallback(
     async (path: string) => {
@@ -333,6 +343,8 @@ export function FileExplorer({
       item('Copy relative path', Link, () => void navigator.clipboard.writeText(entry.path), 'mod+alt+shift+c'),
       'separator',
       ...(entry.dir ? [] : [item('Open', PanelTop, () => onOpenFile(entry.path, { pin: true }))]),
+      ...(/\.html?$/i.test(entry.name) ? [item('Open in browser', Globe, () => void openServed(entry.path))] : []),
+      ...(entry.dir ? [item('Open in terminal', SquareTerminal, () => onTerminal(null, entry.name, entry.path))] : []),
       { label: 'Open in', icon: ExternalLink, submenu: openInItems(entry.path, entry.dir) },
       item('Reveal in Finder', FolderSearch, () => void revealItemInDir(absolute), 'mod+alt+r'),
       'separator',
@@ -353,12 +365,22 @@ export function FileExplorer({
         : []),
       'separator',
       { label: 'Reveal in Finder', icon: FolderSearch, onSelect: () => void revealItemInDir(root) },
+      { label: 'Open in terminal', icon: SquareTerminal, onSelect: () => onTerminal(null, 'Terminal') },
       {
-        label: 'Open in Terminal',
+        label: 'Open in Terminal.app',
         icon: SquareTerminal,
         onSelect: () => void run(() => api.openInTerminal(project.id, '')),
       },
     ]);
+  }
+
+  /** An HTML file over http, from AVA's small server, in a browser tab. */
+  async function openServed(path: string) {
+    try {
+      onBrowser(await serveFile(project.id, path), baseName(path));
+    } catch (e) {
+      setActionError(errorMessage(e));
+    }
   }
 
   function commitName(value: string) {
@@ -483,6 +505,7 @@ export function FileExplorer({
               { id: 'files', label: 'Files', icon: Files },
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
+              { id: 'docker', label: 'Docker', icon: Container },
             ]}
             onChange={show}
             compact
@@ -490,7 +513,7 @@ export function FileExplorer({
         </div>
       )}
 
-      <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+      <div className={`h-9 shrink-0 items-center gap-1 pr-1.5 pl-3 ${view === 'docker' ? 'hidden' : 'flex'}`}>
         <span className="max-w-[60%] shrink-0 truncate text-xs font-medium" title={root ?? undefined}>
           {root ? baseName(root) : 'Files'}
         </span>
@@ -518,6 +541,10 @@ export function FileExplorer({
           </span>
         )}
       </div>
+
+      {view === 'docker' && (
+        <DockerPanel onTerminal={(command, title) => onTerminal(command, title)} onBrowser={onBrowser} />
+      )}
 
       {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}
 

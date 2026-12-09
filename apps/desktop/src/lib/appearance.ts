@@ -9,6 +9,8 @@ export const THEMES = [
   { id: 'light', name: 'AVA Light', scheme: 'light', swatch: ['#ffffff', '#1a1a1e', '#5e6ad2'] },
   { id: 'github-dark', name: 'GitHub Dark', scheme: 'dark', swatch: ['#0d1117', '#e6edf3', '#2f81f7'] },
   { id: 'github-light', name: 'GitHub Light', scheme: 'light', swatch: ['#ffffff', '#1f2328', '#0969da'] },
+  { id: 'veles-dark', name: 'Veles Dark', scheme: 'dark', swatch: ['#151720', '#a6accd', '#717cb4'] },
+  { id: 'palenight', name: 'Palenight (Mild Contrast)', scheme: 'dark', swatch: ['#292d3e', '#bfc7d5', '#7e57c2'] },
   { id: 'catppuccin-mocha', name: 'Catppuccin Mocha', scheme: 'dark', swatch: ['#1e1e2e', '#cdd6f4', '#cba6f7'] },
   {
     id: 'catppuccin-macchiato',
@@ -156,6 +158,11 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
 }
 
 let appliedScale = 0;
+
+/** How many window points a CSS pixel of the page takes: native views laid over the page (browser tabs) need it. */
+export function pageScale(): number {
+  return appliedScale || 1;
+}
 
 /** The webview's own zoom in the app (it scales pixel sizes too); CSS zoom in a browser. */
 async function setScale(scale: number) {

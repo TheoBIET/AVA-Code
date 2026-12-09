@@ -2,8 +2,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, errorMessage } from './api';
 
-/** An open file. A preview tab (one click in the explorer) gives way to the next file opened, as in VS Code. */
-export type EditorTab = { path: string; preview: boolean };
+/**
+ * A tab of the Code tab: a file (a preview tab, from one click in the explorer, gives way to the next file opened, as
+ * in VS Code), a terminal or a browser page. `path` is the tab's key: the file's path, `terminal:…` or `browser-…`
+ * (also the browser's webview label).
+ */
+export type EditorTab = {
+  path: string;
+  preview: boolean;
+  kind?: 'file' | 'terminal' | 'browser';
+  title?: string;
+  /** A browser tab's address. */
+  url?: string;
+  /** A terminal's command; none runs the shell. */
+  command?: string[] | null;
+  /** A terminal's folder, relative to the project's; none is the project's folder. */
+  dir?: string | null;
+  /** A terminal running an agent (`command` is then its arguments), and the worktree it started in. */
+  agent?: string | null;
+  workspace?: string | null;
+};
+
+export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
+export const isFilePath = (path: string) => !path.startsWith('terminal:') && !path.startsWith('browser-');
 
 export type Buffer = {
   /** What the editor holds. */
@@ -26,9 +47,10 @@ export type Editor = ReturnType<typeof useEditor>;
  * The Code tab's open files, for one project: tabs, their text, unsaved changes, saving. The list is remembered per
  * project; files are read again when AVA comes back to the front, unless they have unsaved changes.
  */
-export function useEditor(projectId: string, canRead: boolean) {
-  const key = `ava.editor.${projectId}`;
-  const [tabs, setTabs] = useState<EditorTab[]>(() => stored(key).tabs);
+export function useEditor(projectId: string, workspace: string | null, canRead: boolean) {
+  // Files are remembered per worktree; browser tabs per project; terminals end with the app.
+  const key = `ava.editor.${projectId}${workspace ? `:${workspace}` : ''}`;
+  const [tabs, setTabs] = useState<EditorTab[]>(() => [...stored(key).tabs, ...storedBrowsers(projectId)]);
   const [active, setActive] = useState<string | null>(() => stored(key).active);
   const [buffers, setBuffers] = useState<Map<string, Buffer>>(new Map());
   const [reveal, setReveal] = useState<Reveal | null>(null);
@@ -37,9 +59,27 @@ export function useEditor(projectId: string, canRead: boolean) {
   const buffersRef = useRef(buffers);
   buffersRef.current = buffers;
 
+  // Another worktree: its own files, the same terminals and browser tabs.
+  const shownKey = useRef(key);
   useEffect(() => {
-    localStorage.setItem(key, JSON.stringify({ tabs: tabs.map((t) => ({ ...t, preview: false })), active }));
-  }, [key, tabs, active]);
+    if (shownKey.current === key) return;
+    shownKey.current = key;
+    const next = stored(key);
+    loaded.current.clear();
+    setBuffers(new Map());
+    setTabs((list) => [...next.tabs, ...list.filter((t) => !isFile(t))]);
+    setActive(next.active);
+  }, [key]);
+
+  useEffect(() => {
+    if (shownKey.current !== key) return;
+    const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false }));
+    localStorage.setItem(key, JSON.stringify({ tabs: files, active: active && isFilePath(active) ? active : null }));
+    const browsers = tabs
+      .filter((t) => t.kind === 'browser')
+      .map((t) => ({ path: t.path, url: t.url, title: t.title }));
+    localStorage.setItem(`ava.browsers.${projectId}`, JSON.stringify(browsers));
+  }, [key, projectId, tabs, active]);
 
   const update = useCallback((path: string, change: Partial<Buffer>) => {
     setBuffers((map) => {
@@ -50,7 +90,7 @@ export function useEditor(projectId: string, canRead: boolean) {
 
   const read = useCallback(
     async (path: string) => {
-      if (!canRead) return;
+      if (!canRead || !isFilePath(path)) return;
       loaded.current.add(path);
       if (!buffersRef.current.has(path)) update(path, { loading: true });
       try {
@@ -78,7 +118,7 @@ export function useEditor(projectId: string, canRead: boolean) {
 
   // The tabs remembered from last time.
   useEffect(() => {
-    for (const tab of tabs) if (!loaded.current.has(tab.path)) void read(tab.path);
+    for (const tab of tabs) if (isFile(tab) && !loaded.current.has(tab.path)) void read(tab.path);
   }, [tabs, read]);
 
   useEffect(() => {
@@ -97,7 +137,7 @@ export function useEditor(projectId: string, canRead: boolean) {
       }
       const tab = { path, preview: !options.pin };
       // The preview tab gives way, unless it has unsaved changes.
-      const preview = list.findIndex((t) => t.preview && !dirty(buffersRef.current.get(t.path)));
+      const preview = list.findIndex((t) => isFile(t) && t.preview && !dirty(buffersRef.current.get(t.path)));
       if (preview >= 0) return list.map((t, i) => (i === preview ? tab : t));
       return [...list, tab];
     });
@@ -105,6 +145,44 @@ export function useEditor(projectId: string, canRead: boolean) {
     if (options.line) {
       setReveal({ line: options.line, column: options.column ?? 1, length: options.length, at: Date.now() });
     }
+  }, []);
+
+  /** A terminal in the current folder: the shell, or `command` (docker logs -f, say). */
+  const openTerminal = useCallback(
+    (
+      command: string[] | null = null,
+      title = 'Terminal',
+      dir: string | null = null,
+      agent: string | null = null,
+      inWorkspace: string | null = null,
+    ) => {
+      const path = `terminal:${crypto.randomUUID()}`;
+      setTabs((list) => [
+        ...list,
+        { path, preview: false, kind: 'terminal', title, command, dir, agent, workspace: inWorkspace },
+      ]);
+      setActive(path);
+      return path;
+    },
+    [],
+  );
+
+  const openBrowser = useCallback((url: string, title?: string) => {
+    const path = `browser-${crypto.randomUUID().slice(0, 8)}`;
+    setTabs((list) => [...list, { path, preview: false, kind: 'browser', url, title: title ?? url }]);
+    setActive(path);
+    return path;
+  }, []);
+
+  /** A terminal's or a browser page's title, a page's address. */
+  const describe = useCallback((path: string, info: Pick<EditorTab, 'title' | 'url'>) => {
+    setTabs((list) =>
+      list.map((t) =>
+        t.path === path && (t.title !== (info.title ?? t.title) || t.url !== (info.url ?? t.url))
+          ? { ...t, ...info }
+          : t,
+      ),
+    );
   }, []);
 
   const pin = useCallback((path: string) => {
@@ -127,7 +205,9 @@ export function useEditor(projectId: string, canRead: boolean) {
   }, []);
 
   const closeOthers = useCallback((path: string) => {
-    setTabs((list) => list.filter((t) => t.path === path || dirty(buffersRef.current.get(t.path))));
+    setTabs((list) =>
+      list.filter((t) => t.path === path || t.kind === 'terminal' || dirty(buffersRef.current.get(t.path))),
+    );
     setActive(path);
   }, []);
 
@@ -176,6 +256,9 @@ export function useEditor(projectId: string, canRead: boolean) {
     dismissError: () => setError(null),
     setActive,
     open,
+    openTerminal,
+    openBrowser,
+    describe,
     pin,
     close,
     closeOthers,
@@ -193,6 +276,34 @@ function empty(): Buffer {
   return { text: null, saved: null, loading: false, error: null, binary: false, tooLarge: false };
 }
 
+function storedBrowsers(projectId: string): EditorTab[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(`ava.browsers.${projectId}`) ?? '[]');
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((t: unknown) =>
+      typeof t === 'object' &&
+      t !== null &&
+      'path' in t &&
+      typeof t.path === 'string' &&
+      t.path.startsWith('browser-') &&
+      'url' in t &&
+      typeof t.url === 'string'
+        ? [
+            {
+              path: t.path,
+              preview: false,
+              kind: 'browser' as const,
+              url: t.url,
+              title: 'title' in t && typeof t.title === 'string' ? t.title : t.url,
+            },
+          ]
+        : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
 function stored(key: string): { tabs: EditorTab[]; active: string | null } {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
@@ -201,7 +312,7 @@ function stored(key: string): { tabs: EditorTab[]; active: string | null } {
     const active = 'active' in value && typeof value.active === 'string' ? value.active : null;
     return {
       tabs: tabs.flatMap((t: unknown) =>
-        typeof t === 'object' && t !== null && 'path' in t && typeof t.path === 'string'
+        typeof t === 'object' && t !== null && 'path' in t && typeof t.path === 'string' && isFilePath(t.path)
           ? [{ path: t.path, preview: false }]
           : [],
       ),

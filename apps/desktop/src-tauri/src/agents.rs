@@ -623,6 +623,30 @@ pub fn open_with_active(store: &Store, kind: AgentKind, cwd: &Path, args: &[&str
     )
 }
 
+/// A variable to set (`Some`) or to clear (`None`).
+pub type EnvChange = (String, Option<String>);
+
+/// How to start the agent with the account it launches with (the default one if that is gone): its program, and the
+/// environment to set (`Some`) or clear (`None`). For AVA's own terminals.
+pub fn active_launch(store: &Store, kind: AgentKind) -> Result<(PathBuf, Vec<EnvChange>)> {
+    let id = store
+        .read(|d| d.settings.active_agents.get(kind).cloned())
+        .unwrap_or_else(|| kind.default_account_id().to_owned());
+    let account = find_account(store, &id).or_else(|_| find_account(store, kind.default_account_id()))?;
+    let program = find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
+    let mut env = Vec::new();
+    if let Some(variable) = kind.home_variable() {
+        let value = (!account.is_default).then(|| account.home.to_string_lossy().into_owned());
+        env.push((variable.to_owned(), value));
+    }
+    if !account.is_default && kind == AgentKind::Claude {
+        for variable in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] {
+            env.push((variable.to_owned(), None));
+        }
+    }
+    Ok((program, env))
+}
+
 /// Runs a command in a new Terminal window, in `cwd`, so the person sees it and can answer its questions.
 pub fn run_in_terminal(data_dir: &Path, cwd: &Path, program: &Path, args: &[&str]) -> Result<()> {
     let script = format!(

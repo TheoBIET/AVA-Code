@@ -65,13 +65,36 @@ pub fn terminal_open(
     terminals: State<'_, Terminals>,
     project_id: String,
     command: Option<Vec<String>>,
+    agent: Option<crate::agents::AgentKind>,
+    dir: Option<String>,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
 ) -> Result<u32> {
-    let cwd = crate::files::root(&store, &project_id)?;
+    let root = crate::files::root(&store, &project_id)?;
+    // A folder of the project, or the project's (or session's) folder itself.
+    let cwd = match dir.as_deref().filter(|d| !d.is_empty()) {
+        Some(dir) => crate::files::inside(&root, dir)?,
+        None => root,
+    };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let mut cmd = CommandBuilder::new(&shell);
+    // An agent: its program and its account's environment, `command` being its arguments.
+    let command = match agent {
+        Some(kind) => {
+            let (program, env) = crate::agents::active_launch(&store, kind)?;
+            for (variable, value) in env {
+                match value {
+                    Some(value) => cmd.env(variable, value),
+                    None => cmd.env_remove(variable),
+                }
+            }
+            let mut line = vec![program.to_string_lossy().into_owned()];
+            line.extend(command.unwrap_or_default());
+            Some(line)
+        }
+        None => command,
+    };
     match command.filter(|c| !c.is_empty()) {
         Some(command) => {
             let line = command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");

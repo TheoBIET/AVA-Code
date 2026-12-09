@@ -1,17 +1,20 @@
-import { ChevronRight, Code2, Columns2, Eye, FileCode2, X } from 'lucide-react';
+import { ChevronRight, Code2, Columns2, Eye, FileCode2, Globe, Plus, SquareTerminal, X } from 'lucide-react';
 import { type MouseEvent, useEffect, useRef, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { baseName, formatBytes } from '@/lib/format';
-import { dirty, type Editor } from '@/lib/useEditor';
+import { browserGo } from '@/lib/native';
+import { dirty, type Editor, type EditorTab, isFilePath } from '@/lib/useEditor';
 
+import { BrowserPane } from './BrowserPane';
 import { CodeEditor } from './CodeEditor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
 import { type TabOption, Tabs } from './Tabs';
+import { TerminalPane } from './TerminalPane';
 
 /**
  * The Code tab, VS Code-like: the files opened from the explorer in tabs (a preview tab in italics gives way to the
@@ -45,17 +48,45 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     setMdMode(mode);
     localStorage.setItem('ava.markdown.mode', mode);
   }
-  const markdown = active !== null && /\.(md|mdx|markdown)$/i.test(active);
+  const fileActive = active !== null && isFilePath(active);
+  const markdown = fileActive && /\.(md|mdx|markdown)$/i.test(active);
   const mode: MarkdownMode = markdown ? mdMode : 'code';
 
   useCommand(['save', 'closeEditor', 'nextEditor', 'previousEditor', 'markdownPreview'], (id) => {
     if (!visible) return;
     if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
-    if (id === 'save' && active) void editor.save(active);
+    if (id === 'save' && active && fileActive) void saveAndReload(active);
     if (id === 'closeEditor' && active) void close(active);
     if (id === 'nextEditor') editor.cycle(1);
     if (id === 'previousEditor') editor.cycle(-1);
   });
+
+  // A page AVA serves reloads when one of its files is saved.
+  async function saveAndReload(path: string) {
+    await editor.save(path);
+    for (const tab of tabs) {
+      if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
+        void browserGo(tab.path, 'reload').catch(() => {});
+      }
+    }
+  }
+
+  function addMenu(event: MouseEvent) {
+    openMenu(event, [
+      {
+        label: 'New terminal',
+        icon: SquareTerminal,
+        shortcut: shortcutLabel('newTerminal'),
+        onSelect: () => editor.openTerminal(),
+      },
+      {
+        label: 'New browser tab',
+        icon: Globe,
+        shortcut: shortcutLabel('newBrowser'),
+        onSelect: () => editor.openBrowser('https://duckduckgo.com', 'New tab'),
+      },
+    ]);
+  }
 
   // The active tab stays in sight.
   useEffect(() => {
@@ -64,6 +95,21 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   }, [active]);
 
   function menu(event: MouseEvent, path: string) {
+    const tab = tabs.find((t) => t.path === path);
+    if (tab && !isFilePath(path)) {
+      openMenu(event, [
+        { label: 'Close', onSelect: () => editor.close(path) },
+        { label: 'Close others', onSelect: () => editor.closeOthers(path) },
+        ...(tab.kind === 'browser'
+          ? [
+              'separator' as const,
+              { label: 'Reload', onSelect: () => void browserGo(path, 'reload') },
+              { label: 'Copy address', onSelect: () => void navigator.clipboard.writeText(tab.url ?? '') },
+            ]
+          : []),
+      ]);
+      return;
+    }
     openMenu(event, [
       { label: 'Close', onSelect: () => void close(path) },
       { label: 'Close others', onSelect: () => editor.closeOthers(path) },
@@ -121,7 +167,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     });
   }, [visible, active, lint]);
   useEffect(() => () => setProblems(null), []);
-  const parts = active?.split('/') ?? [];
+  const parts = fileActive ? active.split('/') : [];
 
   return (
     <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex animate-enter' : 'hidden'}`}>
@@ -142,7 +188,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 role="tab"
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
-                title={tab.path}
+                title={tabTitle(tab)}
                 onClick={() => editor.setActive(tab.path)}
                 onDoubleClick={() => editor.pin(tab.path)}
                 onAuxClick={(e) => e.button === 1 && void close(tab.path)}
@@ -152,11 +198,11 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 }`}
               >
                 {selected && <span className="absolute inset-x-0 top-0 h-px bg-accent" />}
-                <FileIcon name={baseName(tab.path)} className="size-4" />
-                <span className={`truncate ${tab.preview ? 'italic' : ''}`}>{baseName(tab.path)}</span>
+                <TabIcon tab={tab} />
+                <span className={`truncate ${tab.preview ? 'italic' : ''}`}>{tabLabel(tab)}</span>
                 <button
                   type="button"
-                  aria-label={`Close ${baseName(tab.path)}`}
+                  aria-label={`Close ${tabLabel(tab)}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     void close(tab.path);
@@ -171,10 +217,19 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               </div>
             );
           })}
+          <button
+            type="button"
+            aria-label="New terminal or browser tab"
+            title="New terminal or browser tab"
+            onClick={addMenu}
+            className="grid w-9 shrink-0 place-items-center text-muted hover:bg-hover/60 hover:text-foreground"
+          >
+            <Plus className="size-4" />
+          </button>
         </div>
       )}
 
-      {active && (
+      {fileActive && (
         <nav
           aria-label="Path"
           className="flex h-7 shrink-0 items-center gap-1 overflow-hidden px-3 text-xs whitespace-nowrap text-muted"
@@ -199,7 +254,39 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       )}
 
       <div className="flex min-h-0 flex-1 flex-col">
-        {!active && <Empty canOpen={project.path !== null} />}
+        {!active && (
+          <Empty
+            canOpen={project.path !== null}
+            onTerminal={() => editor.openTerminal()}
+            onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
+          />
+        )}
+        {tabs.map((tab) => {
+          if (tab.kind === 'terminal') {
+            return (
+              <TerminalPane
+                key={tab.path}
+                projectId={project.id}
+                command={tab.command ?? null}
+                dir={tab.dir ?? null}
+                agent={tab.agent ?? null}
+                visible={visible && tab.path === active}
+                onTitle={(title) => editor.describe(tab.path, { title })}
+              />
+            );
+          }
+          if (tab.kind !== 'browser') return null;
+          return (
+            <BrowserPane
+              key={tab.path}
+              label={tab.path}
+              url={tab.url ?? 'about:blank'}
+              visible={visible && tab.path === active}
+              onDescribe={(info) => editor.describe(tab.path, info)}
+              onNewTab={(url) => editor.openBrowser(url)}
+            />
+          );
+        })}
         {active && buffer?.loading && <p className="px-4 py-3 text-muted">Opening {baseName(active)}…</p>}
         {active && buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
         {active && buffer && (buffer.binary || buffer.tooLarge) && (
@@ -252,7 +339,15 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   );
 }
 
-function Empty({ canOpen }: { canOpen: boolean }) {
+function Empty({
+  canOpen,
+  onTerminal,
+  onBrowser,
+}: {
+  canOpen: boolean;
+  onTerminal: () => void;
+  onBrowser: () => void;
+}) {
   return (
     <div className="grid flex-1 place-items-center">
       <div className="flex max-w-xs flex-col items-center gap-3 text-center">
@@ -267,6 +362,8 @@ function Empty({ canOpen }: { canOpen: boolean }) {
             <Hint label="Go to file" keys="mod+p" onClick={() => runCommand('quickOpen')} />
             <Hint label="Search in files" keys="mod+shift+f" onClick={() => runCommand('search')} />
             <Hint label="Toggle the explorer" keys="mod+b" onClick={() => runCommand('toggleExplorer')} />
+            <Hint label="New terminal" keys="ctrl+`" onClick={onTerminal} />
+            <Hint label="New browser tab" keys="mod+shift+o" onClick={onBrowser} />
           </div>
         )}
       </div>
@@ -314,3 +411,21 @@ const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
   { id: 'split', label: 'Side by side', icon: Columns2 },
   { id: 'preview', label: 'Preview', icon: Eye },
 ];
+
+function tabLabel(tab: EditorTab): string {
+  if (tab.kind === 'terminal') return tab.title || 'Terminal';
+  if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
+  return baseName(tab.path);
+}
+
+function tabTitle(tab: EditorTab): string {
+  if (tab.kind === 'browser') return `${tab.title ?? ''}\n${tab.url ?? ''}`.trim();
+  if (tab.kind === 'terminal') return tab.command?.join(' ') ?? tab.title ?? 'Terminal';
+  return tab.path;
+}
+
+function TabIcon({ tab }: { tab: EditorTab }) {
+  if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
+  return <FileIcon name={baseName(tab.path)} className="size-4" />;
+}
