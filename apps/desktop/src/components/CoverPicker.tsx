@@ -2,7 +2,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { Search } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { type Banner, type Cover, type Project, api, errorMessage } from '@/lib/api';
+import { type Banner, type Cover, api, errorMessage } from '@/lib/api';
 
 import { COLORS, PATTERNS, PatternArt, inkFor } from './ProjectBanner';
 import { type TabOption, Tabs } from './Tabs';
@@ -20,12 +20,13 @@ const SUGGESTIONS = ['mountains', 'ocean', 'forest', 'architecture', 'abstract',
 
 /** Like Notion's cover menu: a pattern and its colour, an image found on Openverse, or an image's address. */
 export function CoverPicker({
-  project,
+  seed,
   current,
   onPick,
   onClose,
 }: {
-  project: Project;
+  /** What the automatic colour is drawn from: the project id, the GitHub login. */
+  seed: string;
   current: Banner;
   onPick: (banner: Banner | null) => void;
   onClose: () => void;
@@ -60,22 +61,14 @@ export function CoverPicker({
           Reset
         </Button>
       </div>
-      {tab === 'patterns' && <Patterns project={project} current={current} onPick={onPick} />}
+      {tab === 'patterns' && <Patterns seed={seed} current={current} onPick={onPick} />}
       {tab === 'images' && <Images onPick={onPick} />}
       {tab === 'link' && <Link current={current} onPick={onPick} />}
     </div>
   );
 }
 
-function Patterns({
-  project,
-  current,
-  onPick,
-}: {
-  project: Project;
-  current: Banner;
-  onPick: (banner: Banner) => void;
-}) {
+function Patterns({ seed, current, onPick }: { seed: string; current: Banner; onPick: (banner: Banner) => void }) {
   const pattern = current.kind === 'pattern' ? current.pattern : 'rings';
   const color = current.kind === 'pattern' ? current.color : 'auto';
   return (
@@ -95,7 +88,7 @@ function Patterns({
             >
               <span
                 className="grid size-full place-items-center text-[11px] font-semibold text-white/80"
-                style={{ background: inkFor(c.id, project.id)(70) }}
+                style={{ background: inkFor(c.id, seed)(70) }}
               >
                 {c.id === 'auto' ? 'A' : ''}
               </span>
@@ -115,7 +108,7 @@ function Patterns({
               onClick={() => onPick({ kind: 'pattern', pattern: p, color })}
               className={`flex flex-col gap-1 rounded-md p-1 text-left text-xs capitalize transition-colors duration-100 ${pattern === p ? 'bg-active text-foreground' : 'text-muted hover:bg-hover'}`}
             >
-              <PatternArt pattern={p} color={color} seed={project.id} className="block h-12 w-full rounded" />
+              <PatternArt pattern={p} color={color} seed={seed} className="block h-12 w-full rounded" />
               {p}
             </button>
           ))}

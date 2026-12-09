@@ -62,7 +62,7 @@ export function ProjectBanner({ project, onChange }: { project: Project; onChang
           </button>
           {picking && (
             <CoverPicker
-              project={project}
+              seed={project.id}
               current={banner}
               onPick={(next) => onChange(next)}
               onClose={() => setPicking(false)}
