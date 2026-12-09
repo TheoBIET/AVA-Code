@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api, errorMessage } from './api';
+import { api, type Encoding, type Eol, errorMessage } from './api';
 
 /**
  * A tab of the Code tab: a file (a preview tab, from one click in the explorer, gives way to the next file opened, as
@@ -46,6 +46,11 @@ export type Buffer = {
   error: string | null;
   binary: boolean;
   tooLarge: boolean;
+  /** How the file is stored, as read; changed from the status bar, it applies at the next save. */
+  encoding: Encoding | null;
+  eol: Eol | null;
+  /** The encoding or the line endings changed since the last save. */
+  reformatted: boolean;
 };
 
 export type Reveal = { line: number; column: number; length?: number; at: number };
@@ -162,6 +167,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
           error: null,
           binary: file.binary,
           tooLarge: file.tooLarge,
+          encoding: file.encoding,
+          eol: file.eol,
+          reformatted: false,
         });
       } catch (e) {
         update(path, { loading: false, error: errorMessage(e) });
@@ -477,11 +485,11 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const save = useCallback(
     async (path: string) => {
       const buffer = buffersRef.current.get(path);
-      if (!buffer || buffer.text === null || buffer.text === buffer.saved) return;
+      if (!buffer || buffer.text === null || (buffer.text === buffer.saved && !buffer.reformatted)) return;
       const text = buffer.text;
       try {
-        await api.writeFile(projectId, path, text);
-        update(path, { saved: text });
+        await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
+        update(path, { saved: text, reformatted: false });
         setError(null);
       } catch (e) {
         setError(errorMessage(e));
@@ -529,6 +537,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     splitWith,
     edit,
     save,
+    /** Saves the file with another encoding or other line endings, at the next save. */
+    reformat: (path: string, change: { encoding?: Encoding; eol?: Eol }) =>
+      update(path, { ...change, reformatted: true }),
     cycle,
   };
 }
@@ -562,11 +573,23 @@ function without(l: Layout, at: number, path: string): Layout {
 }
 
 export function dirty(buffer: Buffer | undefined): boolean {
-  return Boolean(buffer && buffer.text !== null && buffer.saved !== null && buffer.text !== buffer.saved);
+  return Boolean(
+    buffer && buffer.text !== null && buffer.saved !== null && (buffer.text !== buffer.saved || buffer.reformatted),
+  );
 }
 
 function empty(): Buffer {
-  return { text: null, saved: null, loading: false, error: null, binary: false, tooLarge: false };
+  return {
+    text: null,
+    saved: null,
+    loading: false,
+    error: null,
+    binary: false,
+    tooLarge: false,
+    encoding: null,
+    eol: null,
+    reformatted: false,
+  };
 }
 
 function storedBrowsers(projectId: string): EditorTab[] {

@@ -508,7 +508,27 @@ export type ProjectSessions = {
 export type NewSession = { name: string; base: string | null; taskId: string | null; agent: AgentKind | null };
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
-export type FileContent = { text: string | null; size: number; binary: boolean; tooLarge: boolean };
+/** How a file is stored, kept when AVA saves it. A file neither UTF-8 nor UTF-16 reads as ISO-8859-1, losslessly. */
+export type Encoding = 'utf-8' | 'utf-8-bom' | 'utf-16le' | 'utf-16be' | 'latin-1';
+export type Eol = 'lf' | 'crlf';
+
+export const ENCODINGS: { id: Encoding; label: string }[] = [
+  { id: 'utf-8', label: 'UTF-8' },
+  { id: 'utf-8-bom', label: 'UTF-8 with BOM' },
+  { id: 'utf-16le', label: 'UTF-16 LE' },
+  { id: 'utf-16be', label: 'UTF-16 BE' },
+  { id: 'latin-1', label: 'ISO-8859-1' },
+];
+
+export type FileContent = {
+  /** With `\n` line endings, whatever the file has. */
+  text: string | null;
+  size: number;
+  binary: boolean;
+  tooLarge: boolean;
+  encoding: Encoding | null;
+  eol: Eol | null;
+};
 
 export type SearchOptions = {
   query: string;
@@ -803,7 +823,8 @@ export type Backend = {
   readFile: (projectId: string, path: string) => Promise<FileContent>;
   /** An image of the project's folder, as a `data:` URL. */
   readImage: (projectId: string, path: string) => Promise<string>;
-  writeFile: (projectId: string, path: string, text: string) => Promise<void>;
+  /** Saves with the file's own encoding and line endings, or the ones given. */
+  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
   searchText: (projectId: string, options: SearchOptions) => Promise<SearchResult>;
@@ -968,7 +989,8 @@ const tauriBackend: Backend = {
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
-  writeFile: (projectId, path, text) => invoke('write_file', { projectId, path, text }),
+  writeFile: (projectId, path, text, encoding, eol) =>
+    invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
   searchText: (projectId, options) => invoke('search_text', { projectId, options }),
   createEntry: (projectId, dir, name, folder) => invoke('create_entry', { projectId, dir, name, folder }),

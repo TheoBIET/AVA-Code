@@ -26,7 +26,7 @@ import {
   useState,
 } from 'react';
 
-import { AGENT_NAMES, type Project, api, errorMessage } from '@/lib/api';
+import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
@@ -585,6 +585,28 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
           {editor.error && <span className="text-danger">{editor.error}</span>}
           {many && <span className="text-faint">Group {focus + 1}</span>}
           <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
+          {buffer.encoding && (
+            <StatusSelect
+              label="Encoding, applied at the next save"
+              value={buffer.encoding}
+              options={ENCODINGS.map((e) => ({ value: e.id, label: e.label }))}
+              onChange={(encoding) => {
+                const picked = ENCODINGS.find((e) => e.id === encoding);
+                if (picked) editor.reformat(active, { encoding: picked.id });
+              }}
+            />
+          )}
+          {buffer.eol && (
+            <StatusSelect
+              label="Line endings, applied at the next save"
+              value={buffer.eol}
+              options={[
+                { value: 'lf', label: 'LF' },
+                { value: 'crlf', label: 'CRLF' },
+              ]}
+              onChange={(eol) => editor.reformat(active, { eol: eol === 'crlf' ? 'crlf' : 'lf' })}
+            />
+          )}
           <span>{languageName(active)}</span>
         </footer>
       )}
@@ -1197,5 +1219,34 @@ function DiffBody({
         </div>
       )}
     </>
+  );
+}
+
+/** A setting of the open file in the status bar: its value as text, a menu to change it. */
+function StatusSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      title={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="cursor-pointer appearance-none rounded bg-transparent px-1 hover:bg-hover hover:text-foreground"
+    >
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
   );
 }

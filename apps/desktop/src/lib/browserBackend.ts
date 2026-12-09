@@ -444,9 +444,11 @@ export const browserBackend: Backend = {
     ),
   readFile: async (_projectId, path) => {
     await delay();
-    if (/\.(png|jpe?g|ico|svg)$/.test(path)) return { text: null, size: 2048, binary: true, tooLarge: false };
+    if (/\.(png|jpe?g|ico|svg)$/.test(path)) {
+      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null };
+    }
     const text = sampleText.get(path) ?? sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
   },
   writeFile: async (_projectId, path, text) => {
     sampleText.set(path, text);
