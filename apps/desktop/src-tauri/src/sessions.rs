@@ -553,6 +553,52 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     }
 }
 
+/// The Codex conversation an agent tab started: Codex takes no id at launch, so the first rollout written in `cwd` at
+/// or after `since` (an ISO time, as JavaScript writes it), in any Codex account. `None` when there is none.
+#[tauri::command]
+pub async fn codex_conversation(store: State<'_, Store>, cwd: String, since: String) -> Result<Option<String>> {
+    let added = store.read(|d| d.settings.agent_accounts.clone());
+    let homes: Vec<PathBuf> = agents::usage_sources(&added)
+        .into_iter()
+        .filter(|(_, kind, _)| *kind == AgentKind::Codex)
+        .map(|(_, _, home)| home)
+        .collect();
+    crate::github::blocking(move || Ok(first_rollout(&homes, &cwd, &since))).await
+}
+
+/// The earliest Codex rollout in `cwd` started at or after `since`: its id.
+fn first_rollout(homes: &[PathBuf], cwd: &str, since: &str) -> Option<String> {
+    let mut files = Vec::new();
+    for home in homes {
+        collect_jsonl(&home.join("sessions"), 0, &mut files);
+    }
+    files
+        .into_iter()
+        .filter_map(|file| {
+            let line = std::io::BufRead::lines(std::io::BufReader::new(std::fs::File::open(file).ok()?)).next()?.ok()?;
+            let meta: serde_json::Value = serde_json::from_str(&line).ok()?;
+            let payload = meta.get("payload")?;
+            let started = payload.get("timestamp")?.as_str()?.to_owned();
+            (payload.get("cwd")?.as_str()? == cwd && started.as_str() >= since)
+                .then(|| Some((started, payload.get("id")?.as_str()?.to_owned())))?
+        })
+        .min()
+        .map(|(_, id)| id)
+}
+
+/// `sessions/YYYY/MM/DD/*.jsonl`.
+fn collect_jsonl(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if depth < 3 && path.is_dir() {
+            collect_jsonl(&path, depth + 1, out);
+        } else if path.extension().is_some_and(|e| e == "jsonl") {
+            out.push(path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +614,25 @@ mod tests {
         assert_eq!(trees[2].branch, None);
         assert!(trees[2].prunable);
         assert!(!trees[0].prunable);
+    }
+
+    #[test]
+    fn finds_the_codex_conversation_a_tab_started() {
+        let home = std::env::temp_dir().join(format!("ava-codex-{}", Uuid::new_v4()));
+        let day = home.join("sessions/2026/12/09");
+        std::fs::create_dir_all(&day).unwrap();
+        let rollout = |name: &str, id: &str, cwd: &str, at: &str| {
+            let meta = serde_json::json!({ "type": "session_meta", "payload": { "id": id, "cwd": cwd, "timestamp": at } });
+            std::fs::write(day.join(name), format!("{meta}\n{{}}\n")).unwrap();
+        };
+        rollout("a.jsonl", "before", "/work/app", "2026-12-09T09:00:00.000Z");
+        rollout("b.jsonl", "elsewhere", "/work/other", "2026-12-09T10:00:01.000Z");
+        rollout("c.jsonl", "later", "/work/app", "2026-12-09T10:05:00.000Z");
+        rollout("d.jsonl", "ours", "/work/app", "2026-12-09T10:00:02.000Z");
+        let homes = [home.clone()];
+        assert_eq!(first_rollout(&homes, "/work/app", "2026-12-09T10:00:00.000Z").as_deref(), Some("ours"));
+        assert_eq!(first_rollout(&homes, "/work/app", "2026-12-09T11:00:00.000Z"), None);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

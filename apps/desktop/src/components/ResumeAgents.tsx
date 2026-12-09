@@ -3,7 +3,15 @@ import { useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type Project } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
-import { type CutOff, cutOff, dismissCutOff, queueResume, RESUME_MODE_KEY, resumeMode } from '@/lib/resume';
+import {
+  type CutOff,
+  cutOff,
+  dismissCutOff,
+  knowsConversation,
+  queueResume,
+  RESUME_MODE_KEY,
+  resumeMode,
+} from '@/lib/resume';
 
 import { ProviderIcon } from './ProviderIcon';
 import { Button } from './ui';
@@ -99,6 +107,7 @@ export function ResumeAgents({
                   <span className="truncate">{a.workspace ? a.workspace.split('/').pop() : 'Project folder'}</span>
                   <span className="truncate text-xs text-muted">
                     {AGENT_NAMES[a.agent]} · {name(a.projectId)}
+                    {!knowsConversation(a) && ' · starts a new conversation'}
                   </span>
                 </span>
               </label>

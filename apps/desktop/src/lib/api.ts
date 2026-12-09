@@ -829,6 +829,8 @@ export type Backend = {
   /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
   createSession: (projectId: string, session: NewSession) => Promise<string>;
   sessionAgent: (projectId: string, path: string, kind: AgentKind) => Promise<void>;
+  /** The Codex conversation started in `cwd` at or after `since` (ISO), if any. */
+  codexConversation: (cwd: string, since: string) => Promise<string | null>;
   openSession: (projectId: string, path: string, app: 'editor' | 'terminal') => Promise<void>;
   /** Removes the worktree and its uncommitted changes; the branch too when `deleteBranch`. */
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
@@ -983,6 +985,7 @@ const tauriBackend: Backend = {
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),
   sessionAgent: (projectId, path, kind) => invoke('session_agent', { projectId, path, kind }),
+  codexConversation: (cwd, since) => invoke('codex_conversation', { cwd, since }),
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),

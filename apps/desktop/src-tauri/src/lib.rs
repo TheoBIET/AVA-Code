@@ -225,6 +225,7 @@ pub fn run() {
             sessions::project_sessions,
             sessions::create_session,
             sessions::session_agent,
+            sessions::codex_conversation,
             sessions::open_session,
             sessions::remove_session,
             sessions::set_workspace,

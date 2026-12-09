@@ -902,6 +902,7 @@ export const browserBackend: Backend = {
     });
     return id;
   },
+  codexConversation: async () => null,
   sessionAgent: async () => {},
   openSession: async () => {},
   setWorkspace: async (projectId, path) => save({ ...find(projectId), workspace: path }),

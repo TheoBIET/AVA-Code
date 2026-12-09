@@ -39,6 +39,10 @@ export type LiveAgent = {
   title: string;
   /** Where to resume it: the session's folder, or the project's. */
   cwd: string;
+  /** Its conversation id, when known; never `--continue`, which takes the folder's latest, maybe not this agent's. */
+  conversation?: string | null;
+  /** When its tab opened (ISO), to find a Codex conversation. */
+  started?: string | null;
 };
 
 export type CutOff = LiveAgent & { projectId: string };
@@ -171,9 +175,33 @@ export function resumePrompt(
   return template.replace(/\{(\w+)\}/g, (all, name: string) => values[name] ?? all).trim();
 }
 
-/** The agent's arguments to continue its last conversation in the folder, with the prompt. */
-export function resumeArgs(kind: AgentKind, mode: unknown, prompt: string): string[] {
-  if (kind === 'claude') return [...agentArgs(kind, mode), '--continue', prompt];
-  if (kind === 'codex') return [...agentArgs(kind, mode), 'resume', '--last', prompt];
-  return [prompt];
+/** Whether AVA knows which conversation to resume; otherwise the agent starts a new one. */
+export const knowsConversation = (agent: LiveAgent) => Boolean(agent.conversation ?? agent.started);
+
+/** Launching Claude Code with an id of AVA's own, so a crash resumes this conversation and no other. */
+export function claudeLaunch(args: string[]): { args: string[]; conversation: string } {
+  const conversation = crypto.randomUUID();
+  return { args: [...args, '--session-id', conversation], conversation };
+}
+
+/**
+ * The agent's arguments to resume its own conversation, by id, with the prompt; with no id, a new conversation.
+ * Never the folder's latest (`--continue`, `resume --last`): another agent may have worked there since.
+ */
+export function resumeArgs(
+  kind: AgentKind,
+  mode: unknown,
+  prompt: string,
+  conversation: string | null,
+): { args: string[]; conversation: string | null } {
+  const base = agentArgs(kind, mode);
+  if (kind === 'claude') {
+    if (conversation) return { args: [...base, '--resume', conversation, prompt], conversation };
+    const fresh = claudeLaunch(base);
+    return { args: [...fresh.args, prompt], conversation: fresh.conversation };
+  }
+  if (kind === 'codex') {
+    return { args: conversation ? [...base, 'resume', conversation, prompt] : [...base, prompt], conversation };
+  }
+  return { args: [prompt], conversation: null };
 }

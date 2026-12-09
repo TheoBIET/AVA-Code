@@ -28,6 +28,7 @@ import {
   onQueued,
   recordLive,
   RESUME_PROMPT_KEY,
+  claudeLaunch,
   resumeArgs,
   resumePrompt,
   takeQueued,
@@ -200,8 +201,16 @@ export function ProjectView({
       return;
     }
     const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
+    const launch = agentSetting === 'claude' ? claudeLaunch(args) : { args, conversation: null };
     const name = workspace.split('/').pop() ?? '';
-    editorState.openTerminal(args, `${AGENT_NAMES[agentSetting]} · ${name}`, null, agentSetting, workspace);
+    editorState.openTerminal(
+      launch.args,
+      `${AGENT_NAMES[agentSetting]} · ${name}`,
+      null,
+      agentSetting,
+      workspace,
+      launch.conversation,
+    );
     onTab('code');
   }
   // The agents at work, written down so a crash or a restart can resume them.
@@ -217,6 +226,8 @@ export function ProjectView({
                 dir: t.dir ?? null,
                 title: t.title ?? AGENT_NAMES[t.agent],
                 cwd: t.workspace ?? project.path ?? '',
+                conversation: t.conversation ?? null,
+                started: t.started ?? null,
               },
             ]
           : [],
@@ -234,8 +245,13 @@ export function ProjectView({
           typeof resumeTemplate === 'string' && resumeTemplate.trim() ? resumeTemplate : DEFAULT_RESUME_PROMPT;
         const prompt = resumePrompt(template, a, project.name, null, crashed, stopped, updated);
         const mode = a.agent === 'claude' ? claudeMode : codexMode;
-        editorState.openTerminal(resumeArgs(a.agent, mode, prompt), a.title, a.dir, a.agent, a.workspace);
-        onTab('code');
+        const open = (conversation: string | null) => {
+          const resumed = resumeArgs(a.agent, mode, prompt, conversation);
+          editorState.openTerminal(resumed.args, a.title, a.dir, a.agent, a.workspace, resumed.conversation);
+          onTab('code');
+        };
+        if (a.conversation || a.agent !== 'codex' || !a.started) open(a.conversation ?? null);
+        else void api.codexConversation(a.cwd, a.started).then(open, () => open(null));
       }
     };
     resumeQueued();

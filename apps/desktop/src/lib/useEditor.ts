@@ -21,6 +21,10 @@ export type EditorTab = {
   /** A terminal running an agent (`command` is then its arguments), and the worktree it started in. */
   agent?: string | null;
   workspace?: string | null;
+  /** An agent's conversation id, to resume that one after a crash (Claude Code takes it at launch, Codex's is found). */
+  conversation?: string | null;
+  /** When an agent tab opened (ISO), to find the conversation Codex started. */
+  started?: string | null;
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
@@ -232,9 +236,22 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       dir: string | null = null,
       agent: string | null = null,
       inWorkspace: string | null = null,
+      conversation: string | null = null,
     ) => {
       const path = `terminal:${crypto.randomUUID()}`;
-      add({ path, preview: false, kind: 'terminal', title, command, dir, agent, workspace: inWorkspace });
+      const started = agent ? new Date().toISOString() : null;
+      add({
+        path,
+        preview: false,
+        kind: 'terminal',
+        title,
+        command,
+        dir,
+        agent,
+        workspace: inWorkspace,
+        conversation,
+        started,
+      });
       return path;
     },
     [add],
