@@ -906,6 +906,8 @@ export type Backend = {
   /** keybindings.json, beside settings.json: the user's shortcuts. */
   keybindingsFile: () => Promise<{ path: string; entries: unknown[]; error: string | null; modified: number }>;
   openKeybindingsFile: () => Promise<void>;
+  /** settings.json changed: keep awake, quota tracking and agent accounts take its values. */
+  syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
@@ -1091,6 +1093,7 @@ const tauriBackend: Backend = {
   openSettingsFile: () => invoke('open_settings_file'),
   keybindingsFile: () => invoke('keybindings_file'),
   openKeybindingsFile: () => invoke('open_keybindings_file'),
+  syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),

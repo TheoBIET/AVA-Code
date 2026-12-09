@@ -229,6 +229,8 @@ export async function loadSettings() {
     const before = state.file;
     if (before && file.modified === before.modified && file.error === before.error) return;
     publish({ file, appearance: file.error ? state.appearance : parse(file.values) });
+    // Keep awake, quota tracking and agent accounts follow the file too.
+    if (before && !file.error) void api.syncSettings().catch(() => {});
   } catch {
     // Keeps what is shown.
   }

@@ -58,21 +58,29 @@ pub struct TapStatus {
 }
 
 #[tauri::command]
-pub fn claude_quota_enable(store: State<'_, Store>) -> Result<()> {
+pub fn claude_quota_enable(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+) -> Result<()> {
     enable(&store.dir(), &settings_file()).map_err(|e| format!("could not set up quota tracking: {e}"))?;
     store.write(|d| {
         d.settings.claude_quota_off = false;
         Ok(())
-    })
+    })?;
+    crate::user_settings::publish(&settings, &store)
 }
 
 #[tauri::command]
-pub fn claude_quota_disable(store: State<'_, Store>) -> Result<()> {
+pub fn claude_quota_disable(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+) -> Result<()> {
     disable(&store.dir(), &settings_file()).map_err(|e| format!("could not turn quota tracking off: {e}"))?;
     store.write(|d| {
         d.settings.claude_quota_off = true;
         Ok(())
-    })
+    })?;
+    crate::user_settings::publish(&settings, &store)
 }
 
 /// Turns tracking on at launch when Claude Code is installed, unless the user turned it off: Claude Code only

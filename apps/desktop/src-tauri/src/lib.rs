@@ -174,9 +174,12 @@ pub fn run() {
             std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
             let store = store::Store::open(dir.join("ava.json"))?;
-            let keep_awake = store.read(|d| d.settings.keep_awake);
+            let settings = user_settings::SettingsPath(dir.join("settings.json"));
+            // Keep awake, quota tracking and agent accounts live in settings.json: moved there once, then read.
+            let keep_awake =
+                user_settings::migrate(&settings, &store).unwrap_or_else(|| store.read(|d| d.settings.keep_awake));
             app.manage(store);
-            app.manage(user_settings::SettingsPath(dir.join("settings.json")));
+            app.manage(settings);
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
             app.manage(updates::Pending::default());
@@ -363,6 +366,7 @@ pub fn run() {
             scm::scm_base,
             user_settings::workspace_settings,
             user_settings::keybindings_file,
+            user_settings::sync_settings,
             user_settings::open_keybindings_file,
             scm::scm_blame,
             scm::scm_commit,
