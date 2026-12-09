@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.2 (2026-12-09)
+
+0.4.0-exp.1 never reached anyone: GitHub had no Mac free to build it. This is the same version.
+
+### Features
+
+- **Home: a gamified overview, WakaTime style.** Today against a daily goal you pick, your streak, a level that grows with the hours and the tasks you ship, this week against the last. Then time per day by project (7 or 30 days), languages, time of day, the last 12 months as a heatmap, agents' cost, tasks shipped and twelve achievements to earn.
+- Tracked time is now also kept by hour of the day, for the time-of-day chart.
+
+### Changes
+
+- **The Sessions tab is back.** The rail lists the open project's sessions again, instead of every project's.
+
 ## 0.4.0-exp.1 (2026-12-09)
 
 ### Features
