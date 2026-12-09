@@ -1,6 +1,6 @@
 [package]
 name = "ava"
-version = "0.3.0-exp.15"
+version = "0.3.0-exp.16"
 description = "Ava desktop app"
 authors = ["Théo BIET"]
 edition = "2024"

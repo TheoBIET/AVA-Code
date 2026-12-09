@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.16 (2026-12-09)
+
+### New
+
+- Service tags recognize about a hundred more frameworks and libraries (databases, UI kits, state, auth, payments, AI
+  and data libraries, testing and build tools), with their logos. A tag without a logo shows a default icon.
+
 ## 0.3.0-exp.15 (2026-12-09)
 
 ### New
