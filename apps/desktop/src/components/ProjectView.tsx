@@ -18,10 +18,20 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type Project, api } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { reportActivity } from '@/lib/presence';
+import {
+  cutOff,
+  DEFAULT_RESUME_PROMPT,
+  onQueued,
+  recordLive,
+  RESUME_PROMPT_KEY,
+  resumeArgs,
+  resumePrompt,
+  takeQueued,
+} from '@/lib/resume';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
 import { dirty, type OpenOptions, useEditor } from '@/lib/useEditor';
@@ -137,6 +147,46 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     editorState.openTerminal(args, `${AGENT_NAMES[agentSetting]} · ${name}`, null, agentSetting, workspace);
     onTab('code');
   }
+  // The agents at work, written down so a crash or a restart can resume them.
+  useEffect(() => {
+    recordLive(
+      project.id,
+      editorState.tabs.flatMap((t) =>
+        t.kind === 'terminal' && t.agent && isAgentKind(t.agent)
+          ? [
+              {
+                agent: t.agent,
+                workspace: t.workspace ?? null,
+                dir: t.dir ?? null,
+                title: t.title ?? AGENT_NAMES[t.agent],
+                cwd: t.workspace ?? project.path ?? '',
+              },
+            ]
+          : [],
+      ),
+    );
+  }, [editorState.tabs, project.id, project.path]);
+
+  // Agents cut off by AVA's last stop, resumed here when asked.
+  const resumeTemplate = useSettingValue(RESUME_PROMPT_KEY);
+  useEffect(() => {
+    const resumeQueued = () => {
+      const { crashed, stopped } = cutOff();
+      for (const a of takeQueued(project.id)) {
+        const template =
+          typeof resumeTemplate === 'string' && resumeTemplate.trim() ? resumeTemplate : DEFAULT_RESUME_PROMPT;
+        const prompt = resumePrompt(template, a, project.name, null, crashed, stopped);
+        const mode = a.agent === 'claude' ? claudeMode : codexMode;
+        editorState.openTerminal(resumeArgs(a.agent, mode, prompt), a.title, a.dir, a.agent, a.workspace);
+        onTab('code');
+      }
+    };
+    resumeQueued();
+    return onQueued(resumeQueued);
+    // The queue is read when it changes; the settings at that moment.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+
   const openFile = (path: string, options?: OpenOptions) => {
     editorState.open(path, options);
     onTab('code');
@@ -503,4 +553,8 @@ function AsideSkeleton() {
       ))}
     </div>
   );
+}
+
+function isAgentKind(value: string): value is AgentKind {
+  return value in AGENT_NAMES;
 }

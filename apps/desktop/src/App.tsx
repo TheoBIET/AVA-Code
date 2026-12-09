@@ -8,6 +8,7 @@ import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
+import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/statusbar/StatusBar';
@@ -262,6 +263,7 @@ export function App() {
       )}
 
       <LaunchUpdate />
+      <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
       <StatusBar
         agents={agents}

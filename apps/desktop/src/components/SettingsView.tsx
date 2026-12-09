@@ -17,6 +17,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { type KeepAwakeStatus, type Project, api } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
+import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import {
   AGENT_KEY,
   CLAUDE_MODES,
@@ -34,6 +35,7 @@ import { AppearanceSettings, Toggle } from './AppearanceSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
+import { MarkdownEditor } from './MarkdownEditor';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
@@ -303,6 +305,46 @@ function SessionAgentSettings() {
             options={CODEX_MODES}
             onChange={(v) => set(CODEX_APPROVAL_KEY, v)}
           />
+        </Group>
+      )}
+      <ResumeSettings set={set} />
+    </>
+  );
+}
+
+/** After a crash or a restart: whether the agents cut off resume, and the note they get. */
+function ResumeSettings({ set }: { set: (key: string, value: unknown) => void }) {
+  const mode = resumeMode(useSettingValue(RESUME_MODE_KEY));
+  const saved = useSettingValue(RESUME_PROMPT_KEY);
+  const prompt = typeof saved === 'string' && saved.trim() ? saved : DEFAULT_RESUME_PROMPT;
+  return (
+    <>
+      <Group
+        title="After a crash or a restart"
+        detail="Agents working in AVA Code stop with it. They can pick their conversation up again in their session."
+      >
+        <Choices
+          label="Resume the agents"
+          value={mode}
+          options={RESUME_MODES}
+          onChange={(v) => set(RESUME_MODE_KEY, v)}
+        />
+      </Group>
+      {mode !== 'never' && (
+        <Group
+          title="Resume note"
+          detail="Sent to each agent as it resumes. {reason}, {project}, {session}, {branch} and {stopped} are filled in."
+        >
+          <MarkdownEditor
+            label="Resume note"
+            value={prompt}
+            onSave={(text) => set(RESUME_PROMPT_KEY, text.trim() === DEFAULT_RESUME_PROMPT.trim() ? null : text)}
+          />
+          {prompt !== DEFAULT_RESUME_PROMPT && (
+            <Button className="self-start" onClick={() => set(RESUME_PROMPT_KEY, null)}>
+              Back to the default note
+            </Button>
+          )}
         </Group>
       )}
     </>
