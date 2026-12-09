@@ -420,6 +420,7 @@ pub fn run() {
             editorconfig::editor_config,
             lsp::lsp_start,
             lsp::lsp_send,
+            lsp::lsp_stop,
             scm::scm_status,
             scm::scm_stage,
             scm::scm_unstage,

@@ -220,11 +220,14 @@ pub fn terminal_open(
 
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
+        // The page is gone (closed, reloaded): nobody reads this terminal any more.
+        let mut abandoned = false;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                        abandoned = true;
                         break;
                     }
                 }
@@ -232,7 +235,15 @@ pub fn terminal_open(
         }
         let terminals = tauri::Manager::state::<Terminals>(&app);
         let ended = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        let code = ended.and_then(|mut t| t.child.wait().ok()).map(|s| s.exit_code());
+        let code = ended
+            .and_then(|mut t| {
+                // Waiting on a live process would keep this thread, the PTY and the process for good.
+                if abandoned {
+                    let _ = t.child.kill();
+                }
+                t.child.wait().ok()
+            })
+            .map(|s| s.exit_code());
         let _ = app.emit("terminal-exit", Exit { id, code });
         if let Some(event) = started {
             crate::events::record(
@@ -320,12 +331,19 @@ pub fn terminal_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows
     })
 }
 
-/// Ends the terminal's process; its reader then reports the exit.
+/// Ends the terminal's process and closes its PTY. Killing the shell alone is not enough: a background process it
+/// started (a dev server) keeps the PTY open, so its reader thread would never see the end and the terminal would
+/// stay in the table. The reader then reports the exit.
 #[tauri::command]
 pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
-    let mut open = terminals.open.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = open.get_mut(&id) {
+    let closed = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    if let Some(mut t) = closed {
         let _ = t.child.kill();
+        // Reaped off the command's thread, so the process does not stay a zombie.
+        std::thread::spawn(move || {
+            let _ = t.child.wait();
+            drop(t.master);
+        });
     }
     Ok(())
 }

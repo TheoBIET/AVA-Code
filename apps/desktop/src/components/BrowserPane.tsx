@@ -62,7 +62,8 @@ export function BrowserPane({
   }, [label]);
 
   // Closing the tab closes the view.
-  useEffect(() => () => void browserClose(label), [label]);
+  // After a view still opening has opened, or it would be left behind with no tab.
+  useEffect(() => () => void (opened.current ?? Promise.resolve()).then(() => browserClose(label)), [label]);
 
   // Keeps the view over the pane: opened the first time it shows, then moved, resized, hidden.
   useEffect(() => {
@@ -89,10 +90,11 @@ export function BrowserPane({
       void opened.current.then(() => browserBounds(label, box ?? { x: 0, y: 0, width: 1, height: 1 }, shown));
     };
     sync();
-    const timer = window.setInterval(sync, 150);
+    // A hidden pane has nothing to follow: it was hidden above, and showing it runs this effect again.
+    const timer = visible ? window.setInterval(sync, 150) : null;
     window.addEventListener('resize', sync);
     return () => {
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
       window.removeEventListener('resize', sync);
       if (opened.current)
         void opened.current.then(() => browserBounds(label, { x: 0, y: 0, width: 1, height: 1 }, false));

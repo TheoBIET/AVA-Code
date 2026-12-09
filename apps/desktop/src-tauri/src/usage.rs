@@ -239,6 +239,10 @@ impl UsageState {
             .collect();
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.extend(fresh);
+        // Logs the agent deleted no longer count: forget them, or their entries stay in memory for good.
+        let live: HashSet<&PathBuf> = files.iter().map(|(path, ..)| path).collect();
+        let dirs: Vec<PathBuf> = roots.iter().map(|root| home.join(root)).collect();
+        state.retain(|path, _| live.contains(path) || !dirs.iter().any(|dir| path.starts_with(dir)));
         files.iter().filter_map(|(path, ..)| state.get(path).cloned()).collect()
     }
 }

@@ -258,6 +258,20 @@ fn read_message(reader: &mut impl BufRead) -> Option<String> {
     String::from_utf8(body).ok()
 }
 
+/// Stops a server nobody uses: rust-analyzer or tsserver hold hundreds of MB while they run.
+#[tauri::command]
+pub fn lsp_stop(servers: State<'_, Servers>, id: String) -> Result<()> {
+    let stopped = servers.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    if let Some(mut server) = stopped {
+        let _ = server.child.kill();
+        // Reaped off the command's thread, so the process does not stay a zombie.
+        std::thread::spawn(move || {
+            let _ = server.child.wait();
+        });
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn lsp_send(servers: State<'_, Servers>, id: String, message: String) -> Result<()> {
     let stdin = {
