@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- AVA Code: an "A" drawn as a prompt caret, its crossbar a text cursor. macOS icon grid: an 824 squircle, 100 margin. -->
+  <path d="M512 100C182.4 100 100 182.4 100 512s82.4 412 412 412 412-82.4 412-412S841.6 100 512 100Z" fill="#16171b"/>
+  <path d="M512 100.5C182.8 100.5 100.5 182.8 100.5 512s82.3 411.5 411.5 411.5 411.5-82.3 411.5-411.5S841.2 100.5 512 100.5Z" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+  <path d="M322 704 L512 300 L702 704" fill="none" stroke="#f4f4f5" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="436" y="560" width="152" height="60" rx="14" fill="#5e6ad2"/>
+</svg>

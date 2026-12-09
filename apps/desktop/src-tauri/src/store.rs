@@ -1,0 +1,186 @@
+//! The app's data: one JSON file in the app data dir, loaded at start and rewritten after every change.
+
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use crate::agents::{ActiveAccounts, AgentAccount};
+use crate::github;
+use crate::manifest::{Manifest, Workspace};
+use crate::repo::Repo;
+use crate::status::KeepAwake;
+use crate::tasks::Task;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Data {
+    #[serde(default)]
+    pub projects: Vec<Project>,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+/// The user's settings. No secrets: GitHub tokens come from the GitHub CLI when needed.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub github: Option<github::Account>,
+    /// Coding agent accounts added in Ava; the default ones are not stored.
+    #[serde(default)]
+    pub agent_accounts: Vec<AgentAccount>,
+    #[serde(default)]
+    pub active_agents: ActiveAccounts,
+    /// Set when the user turns Claude quota tracking off; it is on by default.
+    #[serde(default)]
+    pub claude_quota_off: bool,
+    #[serde(default)]
+    pub keep_awake: KeepAwake,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Milliseconds since the Unix epoch.
+    pub created_at: u64,
+    #[serde(default)]
+    pub services: Vec<Service>,
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+    /// The project's website.
+    #[serde(default)]
+    pub website: Option<String>,
+    /// The website's favicon, as a `data:` URL: the project's logo.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The project's folder on this Mac, where its agents run and its skills are installed.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The cover above its overview; `None` draws the default pattern.
+    #[serde(default)]
+    pub banner: Option<crate::cover::Banner>,
+    /// Its sessions: git worktrees where agents work on a branch of their own.
+    #[serde(default)]
+    pub sessions: Vec<crate::sessions::Session>,
+    /// The worktree the explorer, the Code tab and the terminals work in: the project's folder when `None`.
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Service {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub repo: Option<Repo>,
+    pub created_at: u64,
+    /// The service it is part of: a package of that service's monorepo.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// Its folder in the repository, for a package of a monorepo.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// What its manifest says: name, version, description, stack.
+    #[serde(default)]
+    pub manifest: Option<Manifest>,
+    /// The packages, when its repository is a monorepo.
+    #[serde(default)]
+    pub workspace: Option<Workspace>,
+    /// When the repository was last read, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub inspected_at: Option<u64>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    data: Mutex<Data>,
+}
+
+impl Store {
+    /// Loads `path`, or starts empty when it does not exist yet.
+    pub fn open(path: PathBuf) -> io::Result<Self> {
+        let data = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Data::default(),
+            Err(err) => return Err(err),
+        };
+        Ok(Self {
+            path,
+            data: Mutex::new(data),
+        })
+    }
+
+    /// The app data folder the file is in.
+    pub fn dir(&self) -> PathBuf {
+        self.path.parent().map(PathBuf::from).unwrap_or_default()
+    }
+
+    pub fn read<T>(&self, f: impl FnOnce(&Data) -> T) -> T {
+        f(&self.data.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Runs `f` on the data and saves it when `f` succeeds.
+    pub fn write<T>(&self, f: impl FnOnce(&mut Data) -> Result<T, String>) -> Result<T, String> {
+        let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let out = f(&mut data)?;
+        self.save(&data)
+            .map_err(|e| format!("could not save {}: {e}", self.path.display()))?;
+        Ok(out)
+    }
+
+    /// Writes a temporary file then renames it, so a crash never leaves half a file.
+    fn save(&self, data: &Data) -> io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(data).map_err(io::Error::other)?)?;
+        fs::rename(tmp, &self.path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_reloads() {
+        let dir = std::env::temp_dir().join(format!("ava-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("ava.json");
+        let store = Store::open(path.clone()).unwrap();
+        store
+            .write(|d| {
+                d.projects.push(Project {
+                    id: "p".into(),
+                    name: "Alpha".into(),
+                    description: String::new(),
+                    created_at: 1,
+                    services: vec![],
+                    tasks: vec![],
+                    website: None,
+                    icon: None,
+                    path: None,
+                    banner: None,
+                    sessions: vec![],
+                    workspace: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        let reopened = Store::open(path).unwrap();
+        assert_eq!(reopened.read(|d| d.projects[0].name.clone()), "Alpha");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn loads_files_missing_new_fields() {
+        let data: Data = serde_json::from_str(r#"{"projects":[{"id":"p","name":"A","createdAt":1}]}"#).unwrap();
+        assert!(data.projects[0].services.is_empty());
+    }
+}

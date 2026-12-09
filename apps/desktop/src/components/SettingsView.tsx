@@ -1,0 +1,385 @@
+import { getVersion } from '@tauri-apps/api/app';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { Bot, ChartColumn, Code2, Coffee, Info, Link2, type LucideIcon, Palette, Search, X } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
+
+import { type KeepAwakeStatus, type Project, api } from '@/lib/api';
+import { loadSettings, useSettingValue } from '@/lib/appearance';
+import { ON_LAUNCH_KEY } from '@/lib/updates';
+import type { Agents } from '@/lib/useAgents';
+import type { GitHub } from '@/lib/useGitHub';
+
+import { AgentList } from './AgentsView';
+import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { GitHubMark } from './GitHubMark';
+import { Logo } from './Logo';
+import { MODES } from './statusbar/KeepAwakeSegment';
+import { Button, IconButton, Input } from './ui';
+import { UsageStats } from './UsageStats';
+
+export type SettingsSection = 'accounts' | 'appearance' | 'agents' | 'usage' | 'awake' | 'editor' | 'about';
+
+const NAV: { group: string; items: { id: SettingsSection; label: string; icon: LucideIcon }[] }[] = [
+  { group: 'Account', items: [{ id: 'accounts', label: 'Connected accounts', icon: Link2 }] },
+  {
+    group: 'App',
+    items: [
+      { id: 'appearance', label: 'Appearance', icon: Palette },
+      { id: 'agents', label: 'Agents', icon: Bot },
+      { id: 'usage', label: 'Usage and costs', icon: ChartColumn },
+      { id: 'awake', label: 'Keep awake', icon: Coffee },
+      { id: 'editor', label: 'Editor', icon: Code2 },
+    ],
+  },
+  { group: 'AVA Code', items: [{ id: 'about', label: 'About', icon: Info }] },
+];
+
+/**
+ * Settings, as Discord shows them: a modal over nearly the whole window, the account and the sections on the left,
+ * the chosen section on the right. Escape or the close button leave it.
+ */
+export function SettingsModal({
+  github,
+  agents,
+  projects,
+  initial = 'accounts',
+  onClose,
+}: {
+  github: GitHub;
+  agents: Agents;
+  projects: Project[];
+  initial?: SettingsSection;
+  onClose: () => void;
+}) {
+  const [section, setSection] = useState<SettingsSection>(initial);
+  const [query, setQuery] = useState('');
+  const { account } = github;
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [onClose]);
+
+  const q = query.trim().toLowerCase();
+  const title = NAV.flatMap((g) => g.items).find((i) => i.id === section)?.label ?? '';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 animate-fade bg-black/55 p-[max(24px,4vh)_max(24px,4vw)]"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        className="flex size-full animate-pop overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.4)]"
+      >
+        <nav
+          aria-label="Settings sections"
+          className="flex w-64 shrink-0 flex-col gap-3 border-r border-border bg-window/60 p-3"
+        >
+          <div className="flex items-center gap-3 px-1.5 py-1.5">
+            {account?.avatarUrl ? (
+              <img src={account.avatarUrl} alt="" className="size-10 squircle" />
+            ) : (
+              <span className="grid size-10 place-items-center bg-active squircle">
+                <GitHubMark className="size-5" />
+              </span>
+            )}
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">
+                {account ? (account.name ?? account.login) : 'Not connected'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSection('accounts')}
+                className="truncate text-left text-xs text-muted hover:text-foreground"
+              >
+                {account ? `@${account.login}` : 'Connect GitHub'}
+              </button>
+            </span>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+            <Input
+              aria-label="Search settings"
+              placeholder="Search"
+              className="w-full pl-8"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+            {NAV.map((group) => {
+              const items = group.items.filter((i) => !q || i.label.toLowerCase().includes(q));
+              if (items.length === 0) return null;
+              return (
+                <div key={group.group} className="flex flex-col gap-0.5">
+                  <span className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
+                    {group.group}
+                  </span>
+                  {items.map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-current={section === id ? 'page' : undefined}
+                      onClick={() => setSection(id)}
+                      className={`flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left transition-colors duration-100 ${
+                        section === id ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+                      }`}
+                    >
+                      <Icon className="size-4" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </nav>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center border-b border-border pr-3 pl-8">
+            <h2 className="font-medium">{title}</h2>
+            <IconButton label="Close settings" className="ml-auto" onClick={onClose}>
+              <X className="size-4" />
+            </IconButton>
+          </header>
+          <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
+            <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+              {section === 'accounts' && (
+                <Group
+                  title="GitHub"
+                  detail="Through the GitHub CLI: AVA Code stores no token, it asks gh for one each time. Repositories, READMEs and activity come from this account."
+                >
+                  <div className="rounded-lg border border-border">
+                    <GitHubAccountRow github={github} />
+                  </div>
+                </Group>
+              )}
+              {section === 'agents' && (
+                <Group
+                  title="Coding agents"
+                  detail="Claude Code, Codex, Cursor and Antigravity as installed on this Mac. Add an account to switch between logins; each one signs in through its own CLI, in Terminal. Usage and limits are read for Claude Code and Codex."
+                >
+                  <AgentList agents={agents} />
+                </Group>
+              )}
+              {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
+              {section === 'awake' && <KeepAwakeSettings />}
+              {section === 'editor' && <EditorSettings />}
+              {section === 'appearance' && <AppearanceSettings />}
+              {section === 'about' && <About />}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Group({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-[15px] font-semibold">{title}</h3>
+        {detail && <p className="max-w-[65ch] text-muted">{detail}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** A setting's row: what it is on the left, its control on the right. */
+function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-6 border-b border-border py-3.5 last:border-b-0">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="font-medium">{label}</span>
+        {detail && <span className="text-xs text-muted">{detail}</span>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+function KeepAwakeSettings() {
+  const [status, setStatus] = useState<KeepAwakeStatus | null>(null);
+  useEffect(() => {
+    void api.keepAwakeStatus().then(setStatus, () => {});
+  }, []);
+  return (
+    <Group
+      title="Keep this Mac awake"
+      detail="Long agent runs stop when the Mac sleeps. AVA Code can keep it awake, the screen still turning off as usual."
+    >
+      <div role="radiogroup" aria-label="Keep awake" className="flex flex-col gap-1.5">
+        {MODES.map(({ mode, label, detail }) => (
+          <button
+            key={mode}
+            type="button"
+            role="radio"
+            aria-checked={status?.mode === mode}
+            onClick={() => void api.setKeepAwake(mode).then(setStatus, () => {})}
+            className="flex items-center gap-3 rounded-lg border border-border px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong aria-checked:border-accent aria-checked:bg-accent/6"
+          >
+            <span
+              className={`grid size-4 shrink-0 place-items-center rounded-full border ${status?.mode === mode ? 'border-accent' : 'border-border-strong'}`}
+            >
+              {status?.mode === mode && <span className="size-2 rounded-full bg-accent" />}
+            </span>
+            <span className="flex flex-1 flex-col">
+              <span>{label}</span>
+              <span className="text-xs text-muted">{detail}</span>
+            </span>
+            {status?.mode === mode && mode !== 'off' && (
+              <span className={`text-xs ${status.active ? 'text-success' : 'text-muted'}`}>
+                {status.active ? 'Awake now' : 'Idle'}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+    </Group>
+  );
+}
+
+function EditorSettings() {
+  const [editor, setEditor] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    void api.preferredEditor().then(setEditor, () => setEditor(null));
+  }, []);
+  return (
+    <Group
+      title="Opening files"
+      detail="Files and folders open in the first of these found on this Mac: Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA. Without any, macOS picks the app."
+    >
+      <Row label="Editor">
+        <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
+      </Row>
+    </Group>
+  );
+}
+
+function About() {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    void getVersion().then(setVersion, () => setVersion(null));
+  }, []);
+  const onLaunch = useSettingValue(ON_LAUNCH_KEY) !== false;
+  return (
+    <>
+      <Group title="AVA Code">
+        <div className="flex items-center gap-4 rounded-lg border border-border px-4 py-4">
+          <Logo className="size-10" />
+          <div className="flex flex-col">
+            <span className="font-medium">AVA Code</span>
+            <span className="text-xs text-muted">{version ? `Version ${version}` : 'Development build'}</span>
+          </div>
+        </div>
+        <p className="max-w-[65ch] text-muted">
+          A hub for the projects you run with coding agents: their services, tasks, skills and files, and what Claude
+          Code and Codex spend on them.
+        </p>
+      </Group>
+      <Group title="Updates">
+        <div className="rounded-lg border border-border px-4">
+          <Row
+            label="Update when AVA Code opens"
+            detail="Looks for a new version at launch and installs it before the window opens, as Discord does. Off, the status bar still offers each new version."
+          >
+            <Toggle
+              label="Update when AVA Code opens"
+              on={onLaunch}
+              onChange={(on) => void api.setSetting(ON_LAUNCH_KEY, on ? null : false).then(loadSettings)}
+            />
+          </Row>
+          <Row label="Release notes" detail="What changed in each version.">
+            <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>
+          </Row>
+        </div>
+      </Group>
+    </>
+  );
+}
+
+function GitHubAccountRow({ github }: { github: GitHub }) {
+  const { account, busy, error } = github;
+
+  if (account) {
+    return (
+      <div className="flex h-16 items-center gap-3 px-4">
+        {account.avatarUrl ? (
+          <img src={account.avatarUrl} alt="" className="size-8 squircle" />
+        ) : (
+          <GitHubMark className="size-8 p-1.5" />
+        )}
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate font-medium">{account.name ?? account.login}</span>
+          <span className="truncate text-muted">GitHub · @{account.login} · through the GitHub CLI</span>
+        </div>
+        <Button className="ml-auto" disabled={busy} onClick={() => void github.disconnect()}>
+          Disconnect
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex items-center gap-3">
+        <GitHubMark className="size-5 shrink-0" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="font-medium">GitHub</span>
+          <CliMessage github={github} />
+        </div>
+        <CliAction github={github} />
+      </div>
+      {error && <p className="text-danger">{error}</p>}
+    </div>
+  );
+}
+
+function CliMessage({ github }: { github: GitHub }) {
+  switch (github.cli) {
+    case 'ready':
+      return <span className="text-muted">The GitHub CLI is signed in. Connect to use its account.</span>;
+    case 'signedOut':
+      return (
+        <span className="text-muted">
+          The GitHub CLI is installed but signed out. Run <code className="font-mono text-xs">gh auth login</code> in a
+          terminal, then check again.
+        </span>
+      );
+    case 'notInstalled':
+      return (
+        <span className="text-muted">
+          The GitHub CLI (<code className="font-mono text-xs">gh</code>) is not installed. Install it, sign in with{' '}
+          <code className="font-mono text-xs">gh auth login</code>, then check again.
+        </span>
+      );
+    default:
+      return <span className="text-muted">Looking for the GitHub CLI…</span>;
+  }
+}
+
+function CliAction({ github }: { github: GitHub }) {
+  const { cli, busy } = github;
+  if (cli === null) return null;
+  if (cli === 'ready') {
+    return (
+      <Button variant="primary" disabled={busy} onClick={() => void github.connect()}>
+        {busy ? 'Connecting…' : 'Connect'}
+      </Button>
+    );
+  }
+  return (
+    <div className="flex shrink-0 gap-2">
+      {cli === 'notInstalled' && <Button onClick={() => void openUrl('https://cli.github.com')}>Install</Button>}
+      <Button disabled={busy} onClick={() => void github.checkCli()}>
+        {busy ? 'Checking…' : 'Check again'}
+      </Button>
+    </div>
+  );
+}

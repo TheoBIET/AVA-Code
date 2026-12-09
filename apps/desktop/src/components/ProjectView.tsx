@@ -1,0 +1,388 @@
+import {
+  BookOpen,
+  Code2,
+  FileCode2,
+  GitBranch,
+  LayoutGrid,
+  SquareTerminal,
+  PanelRight,
+  PanelRightClose,
+  Pencil,
+  Plus,
+  Plug,
+  Sparkles,
+  SquareKanban,
+  Trash2,
+} from 'lucide-react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
+
+import { type Project, api } from '@/lib/api';
+import { useCommand, useOpenFileRequest } from '@/lib/commands';
+import { shownServices } from '@/lib/tasks';
+import { type OpenOptions, useEditor } from '@/lib/useEditor';
+import type { GitHub } from '@/lib/useGitHub';
+import type { ProjectActions } from '@/lib/useProjects';
+
+import { CodeView } from './CodeView';
+import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
+import { FolderField } from './FolderField';
+import { GitHubMark } from './GitHubMark';
+import { MarkdownEditor } from './MarkdownEditor';
+import { McpView } from './McpView';
+import { MonorepoSplit } from './MonorepoSplit';
+import { ProjectBanner } from './ProjectBanner';
+import { ProjectLogo } from './ProjectLogo';
+import {
+  Activity,
+  Commits,
+  Contributors,
+  Languages,
+  Readme,
+  Releases,
+  RepoStats,
+  Topics,
+  useRepoOverview,
+} from './RepoOverview';
+import { RepoPicker } from './RepoPicker';
+import { ServiceForm } from './ServiceForm';
+import { ServiceRow } from './ServiceRow';
+import { SessionsView } from './SessionsView';
+import { SkillsView } from './SkillsView';
+import { type TabOption, Tabs } from './Tabs';
+import { TaskBoard } from './TaskBoard';
+import { TitleBarSlot } from './TitleBar';
+import { Button, IconButton, Input } from './ui';
+import { WebsiteField } from './WebsiteField';
+
+type Props = { project: Project; actions: ProjectActions };
+const synced = new Set<string>();
+
+export type ProjectTab = 'overview' | 'tasks' | 'sessions' | 'code' | 'skills' | 'mcp';
+type ViewProps = Props & {
+  github: GitHub;
+  onOpenSettings: () => void;
+  tab: ProjectTab;
+  onTab: (tab: ProjectTab) => void;
+  /** Asks, then deletes the project. */
+  onDelete: () => void;
+};
+
+const TABS: TabOption<ProjectTab>[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'tasks', label: 'Tasks', icon: SquareKanban },
+  { id: 'sessions', label: 'Sessions', icon: GitBranch },
+  { id: 'code', label: 'Code', icon: FileCode2 },
+  { id: 'skills', label: 'Skills', icon: Sparkles },
+  { id: 'mcp', label: 'MCP', icon: Plug },
+];
+
+export function ProjectView({ project, actions, github, onOpenSettings, tab, onTab, onDelete }: ViewProps) {
+  const [adding, setAdding] = useState(false);
+  const services = shownServices(project.services);
+  const [picking, setPicking] = useState(false);
+  const [explorer, setExplorer] = useExplorerOpen();
+  const editorState = useEditor(project.id, project.path !== null);
+  const [explorerRequest, setExplorerRequest] = useState<ExplorerRequest | null>(null);
+  const openFile = (path: string, options?: OpenOptions) => {
+    editorState.open(path, options);
+    onTab('code');
+  };
+  useOpenFileRequest((path, line) => openFile(path, { pin: true, line }));
+  function showExplorer(view: ExplorerView, focus: boolean) {
+    setExplorer(true);
+    setExplorerRequest({ view, focus, at: Date.now() });
+  }
+  useCommand(
+    [
+      'toggleExplorer',
+      'showFiles',
+      'showChanges',
+      'search',
+      'findInExplorer',
+      'nextView',
+      'previousView',
+      'view.overview',
+      'view.tasks',
+      'view.sessions',
+      'view.code',
+      'view.skills',
+      'view.mcp',
+    ],
+    (id) => {
+      if (id === 'toggleExplorer') setExplorer(!explorer);
+      else if (id === 'showFiles') showExplorer('files', false);
+      else if (id === 'showChanges') showExplorer('changes', false);
+      else if (id === 'search') showExplorer('search', true);
+      else if (id === 'findInExplorer') showExplorer('files', true);
+      else if (id === 'nextView' || id === 'previousView') {
+        const at = TABS.findIndex((t) => t.id === tab);
+        const step = id === 'nextView' ? 1 : -1;
+        onTab(TABS[(at + step + TABS.length) % TABS.length]?.id ?? 'overview');
+      } else {
+        const view = TABS.find((t) => `view.${t.id}` === id);
+        if (view) onTab(view.id);
+      }
+    },
+  );
+  const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.path] : [])))];
+  const [repoChoice, setRepoChoice] = useState<string | null>(null);
+  const repoPath = repoChoice && repoPaths.includes(repoChoice) ? repoChoice : (repoPaths[0] ?? null);
+  const repo = useRepoOverview(repoPath);
+  // Once a session per project: its folder's repository becomes its service, with the monorepo's packages.
+  const { syncProjectRepo } = actions;
+  useEffect(() => {
+    if (!project.path || synced.has(`${project.id}:${project.path}`)) return;
+    synced.add(`${project.id}:${project.path}`);
+    void syncProjectRepo(project.id);
+  }, [project.id, project.path, syncProjectRepo]);
+  const [editor, setEditor] = useState<string | null>(null);
+  useEffect(() => {
+    void api.preferredEditor().then(setEditor);
+  }, []);
+  const [editing, setEditing] = useState(false);
+
+  // A GitHub repository is read once, when first seen: its manifest and, for a monorepo, its packages.
+  const attempted = useRef(new Set<string>());
+  useEffect(() => {
+    for (const service of project.services) {
+      if (service.repo?.provider !== 'github' || service.inspectedAt !== null || service.parentId !== null) continue;
+      if (attempted.current.has(service.id)) continue;
+      attempted.current.add(service.id);
+      void actions.inspectService(project.id, service.id, true);
+    }
+  }, [project.services, project.id, actions]);
+
+  return (
+    <>
+      <TitleBarSlot>
+        <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
+        <div className="ml-auto flex items-center gap-0.5">
+          <IconButton label="Rename project" onClick={() => setEditing(true)}>
+            <Pencil className="size-4" />
+          </IconButton>
+          <IconButton label="Delete project" onClick={onDelete}>
+            <Trash2 className="size-4" />
+          </IconButton>
+          <span className="mx-1 h-4 w-px bg-border" />
+          <IconButton
+            label={explorer ? 'Hide files' : 'Show files'}
+            aria-pressed={explorer}
+            className={explorer ? 'text-foreground' : ''}
+            onClick={() => setExplorer(!explorer)}
+          >
+            {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
+          </IconButton>
+        </div>
+      </TitleBarSlot>
+
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
+          {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
+          {(tab === 'code' || editorState.tabs.length > 0) && (
+            <CodeView project={project} editor={editorState} visible={tab === 'code'} />
+          )}
+          {tab === 'skills' && <SkillsView project={project} actions={actions} />}
+          {tab === 'mcp' && <McpView project={project} actions={actions} />}
+
+          <div className={`flex-1 overflow-y-auto ${tab === 'overview' ? 'animate-enter' : 'hidden'}`}>
+            <ProjectBanner project={project} onChange={(banner) => void actions.setProjectBanner(project.id, banner)} />
+            <div className="@container mx-auto flex max-w-6xl flex-col gap-8 px-10 pb-12">
+              <div className="flex flex-col gap-3">
+                <ProjectLogo
+                  project={project}
+                  loading={actions.loadingIcons.has(project.id)}
+                  className="-mt-8 size-16 bg-panel p-[5px] text-2xl"
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  {editing ? (
+                    <ProjectNameEditor project={project} actions={actions} onDone={() => setEditing(false)} />
+                  ) : (
+                    <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance">{project.name}</h1>
+                  )}
+                  {project.path && (
+                    <div className="ml-auto flex items-center gap-1.5">
+                      <Button onClick={() => void api.openInEditor(project.id, '')}>
+                        <Code2 className="size-3.5" /> {editor ? `Open in ${editor}` : 'Open folder'}
+                      </Button>
+                      <IconButton label="Open in Terminal" onClick={() => void api.openInTerminal(project.id, '')}>
+                        <SquareTerminal className="size-4" />
+                      </IconButton>
+                    </div>
+                  )}
+                </div>
+                {repo.overview?.description && (
+                  <p className="text-[15px] text-pretty text-muted">{repo.overview.description}</p>
+                )}
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <WebsiteField key={project.website} project={project} actions={actions} />
+                  <FolderField project={project} actions={actions} />
+                </div>
+                {repoPaths.length > 1 && (
+                  <Tabs
+                    label="Repository"
+                    value={repoPath ?? ''}
+                    options={repoPaths.map((p) => ({ id: p, label: p }))}
+                    onChange={setRepoChoice}
+                    className="self-start"
+                  />
+                )}
+                {repo.overview && <RepoStats repo={repo.overview} state={repo} />}
+                {repo.overview && <Topics topics={repo.overview.topics} />}
+                {repo.error && !repo.overview && <p className="text-xs text-muted">GitHub: {repo.error}</p>}
+              </div>
+
+              <div className="grid gap-10 @4xl:grid-cols-[minmax(0,1fr)_240px]">
+                <div className="flex min-w-0 flex-col gap-10">
+                  {repo.overview?.readmeHtml ? (
+                    <section className="flex flex-col gap-2">
+                      <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <BookOpen className="size-3.5" /> {repo.overview.readmePath ?? 'README'}
+                      </h2>
+                      <div className="rounded-xl border border-border px-7 py-6">
+                        <Readme repo={repo.overview} />
+                      </div>
+                    </section>
+                  ) : (
+                    <MarkdownEditor
+                      label="Project description"
+                      placeholder="Add a description…"
+                      value={project.description}
+                      onSave={(description) => void actions.updateProject(project.id, project.name, description)}
+                    />
+                  )}
+
+                  <section className="flex flex-col gap-3">
+                    <div className="flex h-7 items-center gap-2">
+                      <h2 className="font-medium">Services</h2>
+                      <span className="text-muted tabular-nums">{services.length}</span>
+                      <div className="ml-auto flex gap-2">
+                        <Button onClick={() => setPicking(true)}>
+                          <GitHubMark className="size-3.5" /> From GitHub
+                        </Button>
+                        {!adding && (
+                          <Button onClick={() => setAdding(true)}>
+                            <Plus className="size-3.5" /> Add service
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {services.length > 0 || adding ? (
+                      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                        {services.map((s) => (
+                          <ServiceRow
+                            key={s.id}
+                            service={s}
+                            inspecting={actions.inspecting.has(s.id)}
+                            onUpdate={(name, repoUrl) => actions.updateService(project.id, s.id, name, repoUrl)}
+                            onRemove={() => void actions.removeService(project.id, s.id)}
+                            onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
+                          />
+                        ))}
+                        {project.services
+                          .filter((s) => s.workspace !== null)
+                          .map((monorepo) => (
+                            <MonorepoSplit
+                              key={monorepo.id}
+                              service={monorepo}
+                              subServices={project.services.filter((s) => s.parentId === monorepo.id)}
+                              onSplit={(paths) => actions.splitService(project.id, monorepo.id, paths)}
+                            />
+                          ))}
+                        {adding && (
+                          <ServiceForm
+                            submitLabel="Add service"
+                            onSubmit={async (name, repoUrl) => {
+                              const ok = await actions.addService(project.id, name, repoUrl);
+                              if (ok) setAdding(false);
+                              return ok;
+                            }}
+                            onCancel={() => setAdding(false)}
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <p className="max-w-[65ch] text-muted">
+                        No services yet. A service is one part of the project, like an API, a web app or a worker, and
+                        can be linked to its GitHub or GitLab repository.
+                      </p>
+                    )}
+                  </section>
+                </div>
+
+                {repoPath && (
+                  <aside className="flex min-w-0 flex-col gap-8">
+                    {repo.overview ? (
+                      <>
+                        <Activity repo={repo.overview} />
+                        <Releases repo={repo.overview} />
+                        <Languages repo={repo.overview} />
+                        <Contributors repo={repo.overview} />
+                        <Commits repo={repo.overview} />
+                      </>
+                    ) : (
+                      repo.loading && <p className="text-xs text-faint">Reading {repoPath} on GitHub…</p>
+                    )}
+                  </aside>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+        {explorer && (
+          <FileExplorer project={project} actions={actions} request={explorerRequest} onOpenFile={openFile} />
+        )}
+      </div>
+
+      {picking && (
+        <RepoPicker
+          connected={Boolean(github.account)}
+          linkedUrls={new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url] : [])))}
+          onAdd={(services) => actions.addServices(project.id, services)}
+          onClose={() => setPicking(false)}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
+    </>
+  );
+}
+
+function ProjectNameEditor({ project, actions, onDone }: Props & { onDone: () => void }) {
+  const [name, setName] = useState(project.name);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (await actions.updateProject(project.id, name, project.description)) onDone();
+  }
+
+  return (
+    <form onSubmit={submit} onKeyDown={(e) => e.key === 'Escape' && onDone()} className="flex gap-2">
+      <Input
+        autoFocus
+        aria-label="Project name"
+        className="h-10 flex-1 text-xl font-semibold tracking-[-0.02em]"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <Button variant="ghost" className="h-10" onClick={onDone}>
+        Cancel
+      </Button>
+      <Button type="submit" variant="primary" className="h-10" disabled={name.trim() === ''}>
+        Save
+      </Button>
+    </form>
+  );
+}
+
+/** Whether the file explorer shows, remembered across projects and launches. */
+function useExplorerOpen(): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(() => localStorage.getItem('ava.explorer') !== 'closed');
+  return [
+    open,
+    (next) => {
+      setOpen(next);
+      localStorage.setItem('ava.explorer', next ? 'open' : 'closed');
+    },
+  ];
+}

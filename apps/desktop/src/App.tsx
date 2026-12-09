@@ -1,0 +1,287 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+
+import { CommandPalette, type PaletteMode } from './components/CommandPalette';
+import { HomeView } from './components/HomeView';
+import { LaunchUpdate } from './components/LaunchUpdate';
+import { NewProjectDialog } from './components/NewProjectDialog';
+import { type MenuItem, useOverlay } from './components/Overlay';
+import { type ProjectTab, ProjectView } from './components/ProjectView';
+import { SettingsModal, type SettingsSection } from './components/SettingsView';
+import { Sidebar } from './components/Sidebar';
+import { StatusBar } from './components/statusbar/StatusBar';
+import { TitleBar } from './components/TitleBar';
+import type { Project } from './lib/api';
+import { zoom } from './lib/appearance';
+import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
+import { useAgents } from './lib/useAgents';
+import { useGitHub } from './lib/useGitHub';
+import { useProjects } from './lib/useProjects';
+
+const TABS: ProjectTab[] = ['overview', 'tasks', 'sessions', 'code', 'skills', 'mcp'];
+
+function lastPage(): { projectId: string | null; home: boolean; tab: ProjectTab } {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem('ava.page') ?? 'null');
+    if (typeof value !== 'object' || value === null) throw new Error('no page');
+    const projectId = 'projectId' in value && typeof value.projectId === 'string' ? value.projectId : null;
+    const home = 'home' in value && typeof value.home === 'boolean' ? value.home : projectId === null;
+    const tab = TABS.find((t) => 'tab' in value && t === value.tab) ?? 'overview';
+    return { projectId, home, tab };
+  } catch {
+    return { projectId: null, home: true, tab: 'overview' };
+  }
+}
+
+const PROJECT_COMMANDS: CommandId[] = [
+  'project1',
+  'project2',
+  'project3',
+  'project4',
+  'project5',
+  'project6',
+  'project7',
+  'project8',
+  'project9',
+];
+
+export function App() {
+  const actions = useProjects();
+  const { projects } = actions;
+  const github = useGitHub();
+  // The page open when AVA last closed, so a relaunch (or a rebuild) lands back on it.
+  const [selectedId, setSelectedId] = useState<string | null>(() => lastPage().projectId);
+  const [home, setHome] = useState(() => lastPage().home);
+  const agents = useAgents();
+  const [settings, setSettings] = useState<SettingsSection | null>(null);
+  const [projectTab, setProjectTab] = useState<ProjectTab>(() => lastPage().tab);
+  useEffect(() => {
+    localStorage.setItem('ava.page', JSON.stringify({ projectId: selectedId, home, tab: projectTab }));
+  }, [selectedId, home, projectTab]);
+
+  const { confirm } = useOverlay();
+
+  async function deleteProject(project: Project) {
+    const ok = await confirm({
+      title: `Delete ${project.name}?`,
+      body: 'Its services, tasks and website go with it. This cannot be undone.',
+      confirmLabel: 'Delete project',
+      danger: true,
+    });
+    if (ok) await actions.deleteProject(project.id);
+  }
+
+  function projectMenu(project: Project): MenuItem[] {
+    const { website } = project;
+    return [
+      { label: 'Open', onSelect: () => openProject(project.id, 'overview') },
+      { label: 'Open tasks', onSelect: () => openProject(project.id, 'tasks') },
+      ...(website
+        ? ([
+            'separator',
+            {
+              label: 'Open website',
+              hint: website.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+              onSelect: () => void openUrl(website),
+            },
+            { label: 'Fetch the logo again', onSelect: () => void actions.refreshProjectIcon(project.id) },
+            { label: 'Copy website link', onSelect: () => void navigator.clipboard.writeText(website) },
+          ] satisfies MenuItem[])
+        : []),
+      'separator',
+      { label: 'Copy project ID', onSelect: () => void navigator.clipboard.writeText(project.id) },
+      'separator',
+      { label: 'Delete project…', danger: true, onSelect: () => void deleteProject(project) },
+    ];
+  }
+
+  function openProject(id: string, tab?: ProjectTab) {
+    setSelectedId(id);
+    setHome(false);
+    setSettings(null);
+    if (tab) setProjectTab(tab);
+  }
+
+  // Falls back to the first project when none is chosen or the chosen one was deleted.
+  const selected = projects?.find((p) => p.id === selectedId) ?? projects?.[0] ?? null;
+
+  useShortcuts();
+  const [palette, setPalette] = useState<PaletteMode | null>(null);
+  // The projects' bar, hidden to keep to one project.
+  const [sidebar, setSidebar] = useState(() => localStorage.getItem('ava.sidebar') !== 'hidden');
+  function toggleSidebar() {
+    setSidebar((shown) => {
+      localStorage.setItem('ava.sidebar', shown ? 'hidden' : 'shown');
+      return !shown;
+    });
+  }
+  useCommand(['toggleProjects'], toggleSidebar);
+  useCommand(['palette', 'quickOpen', 'commands'], (id) => {
+    const modes: Partial<Record<CommandId, PaletteMode>> = { quickOpen: 'files', commands: 'commands' };
+    const mode = modes[id] ?? 'all';
+    setPalette((open) => (open === mode ? null : mode));
+  });
+  useCommand(
+    [
+      'home',
+      'settings',
+      'newProject',
+      'nextProject',
+      'previousProject',
+      ...PROJECT_COMMANDS,
+      'zoomIn',
+      'zoomOut',
+      'zoomReset',
+    ],
+    (id) => {
+      const list = projects ?? [];
+      if (id === 'home') {
+        setHome(true);
+        setSettings(null);
+      } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
+      else if (id === 'newProject') setCreating(true);
+      else if (id === 'zoomIn') zoom(1);
+      else if (id === 'zoomOut') zoom(-1);
+      else if (id === 'zoomReset') zoom(0);
+      else if (id === 'nextProject' || id === 'previousProject') {
+        if (list.length === 0) return;
+        const at = home ? -1 : list.findIndex((p) => p.id === selected?.id);
+        const step = id === 'nextProject' ? 1 : -1;
+        const next = list[(at + step + list.length) % list.length];
+        if (next) openProject(next.id);
+      } else {
+        const next = list[PROJECT_COMMANDS.indexOf(id)];
+        if (next) openProject(next.id);
+      }
+    },
+  );
+
+  const [creating, setCreating] = useState(false);
+
+  async function createProject(name: string) {
+    const project = await actions.createProject(name, '');
+    if (project) openProject(project.id);
+    return project !== null;
+  }
+
+  async function openFolder() {
+    const project = await actions.openProjectFolder();
+    if (!project) return;
+    setCreating(false);
+    openProject(project.id);
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <TitleBar />
+      <div className="flex min-h-0 flex-1">
+        {projects && sidebar && (
+          <Sidebar
+            loadingIcons={actions.loadingIcons}
+            projectMenu={projectMenu}
+            projects={projects}
+            selectedId={selected?.id ?? null}
+            onSelect={openProject}
+            home={home || !selected}
+            onHome={() => {
+              setHome(true);
+              setSettings(null);
+            }}
+            onCreate={() => setCreating(true)}
+            settingsOpen={settings !== null}
+            onOpenSettings={() => setSettings('accounts')}
+            avatarUrl={github.account?.avatarUrl ?? null}
+          />
+        )}
+
+        <main
+          className={`mr-2 ${sidebar ? '' : 'ml-2'} flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel`}
+        >
+          {selected && !home && (
+            <ProjectView
+              key={selected.id}
+              onDelete={() => void deleteProject(selected)}
+              project={selected}
+              actions={actions}
+              github={github}
+              onOpenSettings={() => setSettings('accounts')}
+              tab={projectTab}
+              onTab={setProjectTab}
+            />
+          )}
+          {(home || !selected) && projects && (
+            <HomeView
+              projects={projects}
+              loadingIcons={actions.loadingIcons}
+              onOpen={openProject}
+              onCreate={() => setCreating(true)}
+            />
+          )}
+        </main>
+      </div>
+
+      {creating && (
+        <NewProjectDialog onCreate={createProject} onOpenFolder={openFolder} onClose={() => setCreating(false)} />
+      )}
+
+      {palette && projects && (
+        <CommandPalette
+          mode={palette}
+          projects={projects}
+          current={selected}
+          onOpenProject={(id) => openProject(id)}
+          onOpenTask={(id) => openProject(id, 'tasks')}
+          onOpenFile={(path) => {
+            if (!selected) return;
+            openProject(selected.id, 'code');
+            // After the project view is on screen.
+            requestAnimationFrame(() => requestOpenFile(path));
+          }}
+          onClose={() => setPalette(null)}
+        />
+      )}
+
+      {settings && (
+        <SettingsModal
+          github={github}
+          agents={agents}
+          projects={projects ?? []}
+          initial={settings}
+          onClose={() => setSettings(null)}
+        />
+      )}
+
+      <LaunchUpdate />
+
+      <StatusBar
+        agents={agents}
+        projects={projects ?? []}
+        onOpenAgents={() => setSettings('agents')}
+        sidebar={sidebar}
+        onToggleSidebar={toggleSidebar}
+      />
+
+      {(actions.error ?? agents.error) && (
+        <div
+          role="alert"
+          className="fixed right-4 bottom-12 flex max-w-sm items-start gap-3 rounded-lg border border-border-strong bg-panel px-3 py-2.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
+        >
+          <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger" />
+          <span className="flex-1">{actions.error ?? agents.error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => {
+              actions.dismissError();
+              agents.dismissError();
+            }}
+            className="mt-0.5 text-muted hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

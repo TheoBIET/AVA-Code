@@ -1,0 +1,47 @@
+# AVA Code
+
+Desktop project hub for project managers, in the spirit of Orca, Linear and Jira but narrower and cleaner.
+Tauri 2 app, Rust backend, React 19 + Tailwind 4 UI, pnpm + turbo monorepo. Architecture copied from OpenVI.
+
+**Stage: MVP to find the product.** Ship fast, iterate fast. No prod-readiness work (auth, sync, migrations,
+packaging) until the product is clear. Prefer the smallest change that lets us try an idea.
+
+## Where things are
+
+- `apps/desktop/src/`: React UI. Components in `components/`, Tauri calls and types in `lib/`.
+- `apps/desktop/src-tauri/src/`: Rust backend, one module per concern (`store.rs`: JSON persistence,
+  `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing, `github.rs`: GitHub account
+  through the GitHub CLI, and API, `tasks.rs`: kanban tasks, `website.rs`: project website and favicon, `agents.rs`:
+  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter, `usage.rs` and
+  `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
+  CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
+  packages, `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
+  agent skills (`skills-lock.json`, skills.sh search and audits), `cover.rs`: the project's cover (patterns, Openverse
+  images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `mcp.rs`: the project's
+  `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
+  branch of their own, where agents work),
+  `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
+  `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
+  rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
+  `user_settings.rs`: `settings.json`, the user's settings as a file, and the Mac's fonts).
+- Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings); appearance (themes, fonts,
+  zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.
+- `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
+- `docs/HANDOFF.md`: current state and next ideas. Read it first when you pick up the work.
+- `DESIGN.md`: the visual direction (very sober, Linear-like). Read it before touching the UI.
+- `packages/theme/theme.css`: colour tokens, light and dark.
+- `pnpm dev:web`: the UI alone in a browser, on an in-memory sample backend (`lib/browserBackend.ts`), for fast UI
+  iteration without rebuilding Rust.
+- `docker-compose.yml`: a separate Hermes Agent container (`ava-hermes`), not part of the app build.
+- Commands: root `package.json` scripts; Rust: `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
+- Agent skills are not committed: after cloning, `npx skills install` restores them from `skills-lock.json`.
+
+## Rules
+
+- Data lives in one JSON file in the app data dir (`ava.json`). New fields get `#[serde(default)]` so old files load.
+- The Rust backend owns the data; the UI never writes files itself. Ava stores no token: GitHub calls take one from
+  `gh auth token` each time.
+- Every multi-line text field is a `MarkdownEditor` (Tiptap), stored as Markdown. No `<textarea>`.
+- Visual identity follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
+- English for code, comments, docs and commits. Commits follow the `gitmoji` skill.
+- Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, clippy and `cargo test` all pass.

@@ -1,0 +1,591 @@
+//! The status bar's backend: keeping the Mac awake, CLI updates, the agents' processes and the listening ports.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::agents::{self, AgentKind, run};
+use crate::store::Store;
+
+type Result<T> = std::result::Result<T, String>;
+
+const PS: &str = "/bin/ps";
+const LSOF: &str = "/usr/sbin/lsof";
+
+// ---------------------------------------------------------------------------------------------------------------
+// Keep awake
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeepAwake {
+    /// The Mac sleeps as usual.
+    #[default]
+    Off,
+    /// Always awake while AVA Code runs.
+    On,
+    /// Awake while Claude Code or Codex runs.
+    Agent,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepAwakeStatus {
+    mode: KeepAwake,
+    /// Whether the Mac is being kept awake right now.
+    active: bool,
+}
+
+/// `caffeinate`, started and stopped as the mode asks. It watches AVA's pid, so it never outlives the app.
+#[derive(Clone, Default)]
+pub struct Awake(Arc<Mutex<AwakeState>>);
+
+#[derive(Default)]
+struct AwakeState {
+    mode: KeepAwake,
+    caffeinate: Option<Child>,
+}
+
+impl Awake {
+    /// Applies the saved mode, then checks every 15 seconds whether an agent still runs.
+    pub fn start(mode: KeepAwake) -> Self {
+        let awake = Self::default();
+        awake.lock().mode = mode;
+        let worker = awake.clone();
+        std::thread::spawn(move || {
+            loop {
+                worker.apply();
+                std::thread::sleep(Duration::from_secs(15));
+            }
+        });
+        awake
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, AwakeState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, mode: KeepAwake) {
+        self.lock().mode = mode;
+        self.apply();
+    }
+
+    fn apply(&self) {
+        let mode = self.lock().mode;
+        let wanted = match mode {
+            KeepAwake::Off => false,
+            KeepAwake::On => true,
+            KeepAwake::Agent => agent_running(),
+        };
+        let mut state = self.lock();
+        if let Some(child) = &mut state.caffeinate
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            state.caffeinate = None;
+        }
+        if wanted && state.caffeinate.is_none() {
+            state.caffeinate = Command::new("/usr/bin/caffeinate")
+                .args(["-i", "-w", &std::process::id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok();
+        } else if !wanted && let Some(mut child) = state.caffeinate.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn status(&self) -> KeepAwakeStatus {
+        let state = self.lock();
+        KeepAwakeStatus {
+            mode: state.mode,
+            active: state.caffeinate.is_some(),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn keep_awake_status(awake: State<'_, Awake>) -> KeepAwakeStatus {
+    awake.status()
+}
+
+#[tauri::command]
+pub fn set_keep_awake(store: State<'_, Store>, awake: State<'_, Awake>, mode: KeepAwake) -> Result<KeepAwakeStatus> {
+    store.write(|d| {
+        d.settings.keep_awake = mode;
+        Ok(())
+    })?;
+    awake.set(mode);
+    Ok(awake.status())
+}
+
+fn agent_running() -> bool {
+    processes().iter().any(|p| agent_kind(&p.command).is_some())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CLI updates
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliUpdate {
+    kind: AgentKind,
+    name: &'static str,
+    current: String,
+    latest: String,
+}
+
+/// The installed agents that have a newer release, from the npm registry the CLIs are published to.
+#[tauri::command]
+pub async fn cli_updates() -> Result<Vec<CliUpdate>> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut updates = Vec::new();
+    for kind in AgentKind::ALL {
+        let Some(path) = agents::find_command(kind) else {
+            continue;
+        };
+        let current = tauri::async_runtime::spawn_blocking(move || agents::version_of(&path))
+            .await
+            .ok()
+            .flatten();
+        let Some(current) = current else { continue };
+        let Some(latest) = latest_version(&client, kind).await else {
+            continue;
+        };
+        if is_newer(&latest, &current) {
+            updates.push(CliUpdate {
+                kind,
+                name: kind.name(),
+                current,
+                latest,
+            });
+        }
+    }
+    Ok(updates)
+}
+
+/// Runs the CLI's own `update` in Terminal, where its progress and questions show.
+#[tauri::command]
+pub fn cli_update(store: State<'_, Store>, kind: AgentKind) -> Result<()> {
+    let path = agents::find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
+    agents::open_in_terminal(&store.dir(), kind, &kind.default_home(), true, None, &path, &["update"])
+}
+
+async fn latest_version(client: &reqwest::Client, kind: AgentKind) -> Option<String> {
+    let package = match kind {
+        AgentKind::Claude => "@anthropic-ai/claude-code",
+        AgentKind::Codex => "@openai/codex",
+        // Not on npm: their own `update` keeps them current.
+        AgentKind::Cursor | AgentKind::Antigravity => return None,
+    };
+    let url = format!("https://registry.npmjs.org/{package}/latest");
+    let body: serde_json::Value = client.get(url).send().await.ok()?.json().await.ok()?;
+    body["version"].as_str().map(str::to_owned)
+}
+
+/// Compares the numbers of two versions, `2.1.339` against `2.1.40`; a pre-release suffix is ignored.
+fn is_newer(latest: &str, current: &str) -> bool {
+    fn numbers(version: &str) -> Vec<u64> {
+        version
+            .trim_start_matches('v')
+            .split(['-', '+'])
+            .next()
+            .unwrap_or_default()
+            .split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    numbers(latest) > numbers(current)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Resources
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Load {
+    /// Percent of one core, summed over the process tree.
+    cpu: f64,
+    /// Resident memory in bytes.
+    memory: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentProcess {
+    pid: u32,
+    kind: AgentKind,
+    cwd: Option<String>,
+    /// The repository the agent works in: the nearest folder above `cwd` with a `.git`.
+    folder: Option<String>,
+    /// The agent and everything it started.
+    load: Load,
+    processes: usize,
+    /// Seconds since it started.
+    elapsed: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resources {
+    /// AVA Code itself.
+    app: Load,
+    agents: Vec<AgentProcess>,
+}
+
+/// What the running agents and AVA Code use, each with the processes they started.
+#[tauri::command]
+pub async fn resources() -> Result<Resources> {
+    tauri::async_runtime::spawn_blocking(scan_resources)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn scan_resources() -> Resources {
+    let procs = processes();
+    let by_pid: HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for p in &procs {
+        children.entry(p.ppid).or_default().push(p.pid);
+    }
+    let tree = |root: u32| -> (Load, usize) {
+        let mut load = Load::default();
+        let mut count = 0;
+        let mut stack = vec![root];
+        let mut seen = HashSet::new();
+        while let Some(pid) = stack.pop() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if let Some(p) = by_pid.get(&pid) {
+                load.cpu += p.cpu;
+                load.memory += p.rss_kb * 1024;
+                count += 1;
+            }
+            stack.extend(children.get(&pid).into_iter().flatten());
+        }
+        (load, count)
+    };
+    // An agent started by another agent counts in its parent's tree.
+    let has_agent_ancestor = |p: &Proc| {
+        let mut pid = p.ppid;
+        for _ in 0..64 {
+            match by_pid.get(&pid) {
+                Some(parent) if parent.pid != parent.ppid => {
+                    if agent_kind(&parent.command).is_some() {
+                        return true;
+                    }
+                    pid = parent.ppid;
+                }
+                _ => return false,
+            }
+        }
+        false
+    };
+    let roots: Vec<(&Proc, AgentKind)> = procs
+        .iter()
+        .filter_map(|p| Some((p, agent_kind(&p.command)?)))
+        .filter(|(p, _)| !has_agent_ancestor(p))
+        .collect();
+    let cwds = cwds(&roots.iter().map(|(p, _)| p.pid).collect::<Vec<_>>());
+    let mut agents: Vec<AgentProcess> = roots
+        .into_iter()
+        .map(|(p, kind)| {
+            let (load, processes) = tree(p.pid);
+            AgentProcess {
+                pid: p.pid,
+                kind,
+                folder: cwds.get(&p.pid).map(|c| folder_of(c)),
+                cwd: cwds.get(&p.pid).cloned(),
+                load,
+                processes,
+                elapsed: p.elapsed,
+            }
+        })
+        .collect();
+    agents.sort_by(|a, b| b.load.memory.cmp(&a.load.memory));
+    Resources {
+        app: tree(std::process::id()).0,
+        agents,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ports
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Port {
+    port: u16,
+    pid: u32,
+    /// The program, or the agent's name.
+    name: String,
+    address: String,
+    cwd: Option<String>,
+    /// See [`AgentProcess::folder`].
+    folder: Option<String>,
+    /// Not started from a folder of yours: system services and apps.
+    external: bool,
+}
+
+/// The TCP ports your processes listen on.
+#[tauri::command]
+pub async fn listening_ports() -> Result<Vec<Port>> {
+    tauri::async_runtime::spawn_blocking(scan_ports)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn scan_ports() -> Vec<Port> {
+    let Some(output) = run(
+        Command::new(LSOF).args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]),
+        Duration::from_secs(5),
+    ) else {
+        return vec![];
+    };
+    let mut ports = parse_lsof_listen(&String::from_utf8_lossy(&output.stdout));
+    let agents: HashMap<u32, AgentKind> = processes()
+        .iter()
+        .filter_map(|p| Some((p.pid, agent_kind(&p.command)?)))
+        .collect();
+    let pids: Vec<u32> = ports
+        .iter()
+        .map(|p| p.pid)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let cwds = cwds(&pids);
+    for port in &mut ports {
+        if let Some(kind) = agents.get(&port.pid) {
+            port.name = kind.name().to_owned();
+        }
+        port.cwd = cwds.get(&port.pid).cloned();
+        port.folder = port.cwd.as_deref().map(folder_of);
+        port.external = !port.cwd.as_deref().is_some_and(is_users_folder);
+    }
+    ports
+}
+
+/// `lsof -F pcn` output: a `p` line per process, then its `c` command and an `n` line per socket.
+fn parse_lsof_listen(text: &str) -> Vec<Port> {
+    let mut ports: Vec<Port> = Vec::new();
+    let mut seen = HashSet::new();
+    let (mut pid, mut command) = (0, String::new());
+    for line in text.lines() {
+        let (tag, value) = line.split_at(line.len().min(1));
+        match tag {
+            "p" => pid = value.parse().unwrap_or(0),
+            "c" => command = value.to_owned(),
+            "n" => {
+                let Some(port) = value.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else {
+                    continue;
+                };
+                if seen.insert((pid, port)) {
+                    ports.push(Port {
+                        port,
+                        pid,
+                        name: command.clone(),
+                        address: value.to_owned(),
+                        cwd: None,
+                        folder: None,
+                        external: true,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    ports.sort_by_key(|p| p.port);
+    ports
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Processes
+
+struct Proc {
+    pid: u32,
+    ppid: u32,
+    cpu: f64,
+    rss_kb: u64,
+    elapsed: u64,
+    command: String,
+}
+
+fn processes() -> Vec<Proc> {
+    let Some(output) = run(
+        Command::new(PS).args(["-axww", "-o", "pid=,ppid=,pcpu=,rss=,etime=,command="]),
+        Duration::from_secs(5),
+    ) else {
+        return vec![];
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(parse_ps_line)
+        .collect()
+}
+
+fn parse_ps_line(line: &str) -> Option<Proc> {
+    let mut rest = line.trim_start();
+    let mut fields = [""; 5];
+    for field in &mut fields {
+        let end = rest.find(char::is_whitespace)?;
+        *field = &rest[..end];
+        rest = rest[end..].trim_start();
+    }
+    Some(Proc {
+        pid: fields[0].parse().ok()?,
+        ppid: fields[1].parse().ok()?,
+        cpu: fields[2].parse().unwrap_or(0.0),
+        rss_kb: fields[3].parse().unwrap_or(0),
+        elapsed: parse_elapsed(fields[4]),
+        command: rest.to_owned(),
+    })
+}
+
+/// `ps` elapsed time: `[[dd-]hh:]mm:ss`.
+fn parse_elapsed(text: &str) -> u64 {
+    let (days, clock) = text.split_once('-').unwrap_or(("0", text));
+    let clock = clock
+        .split(':')
+        .fold(0, |total, part| total * 60 + part.parse::<u64>().unwrap_or(0));
+    days.parse::<u64>().unwrap_or(0) * 86_400 + clock
+}
+
+/// Claude Code or Codex, from a process's command line: the native binaries, or the npm packages run by Node.
+fn agent_kind(command: &str) -> Option<AgentKind> {
+    let mut words = command.split_whitespace();
+    let program = words.next()?;
+    let name = program.rsplit('/').next()?;
+    // The native Claude Code binary is named after its version: `~/.local/share/claude/versions/2.1.339`.
+    if name == "claude" || program.contains("/claude/versions/") {
+        return Some(AgentKind::Claude);
+    }
+    if name == "codex" {
+        return Some(AgentKind::Codex);
+    }
+    if name == "cursor-agent" {
+        return Some(AgentKind::Cursor);
+    }
+    if name == "agy" {
+        return Some(AgentKind::Antigravity);
+    }
+    if matches!(name, "node" | "bun") {
+        let script = words.next()?;
+        if script.contains("claude-code/") {
+            return Some(AgentKind::Claude);
+        }
+        if script.contains("@openai/codex/") {
+            return Some(AgentKind::Codex);
+        }
+    }
+    None
+}
+
+/// The nearest folder at or above `cwd` holding a `.git` (a repository or a worktree), else `cwd`.
+fn folder_of(cwd: &str) -> String {
+    let home = agents::home();
+    Path::new(cwd)
+        .ancestors()
+        .take_while(|dir| *dir != home && dir.starts_with(&home))
+        .find(|dir| dir.join(".git").exists())
+        .map_or_else(|| cwd.to_owned(), |dir| dir.to_string_lossy().into_owned())
+}
+
+/// A folder in the home folder, but not the home folder itself nor `~/Library`.
+fn is_users_folder(cwd: &str) -> bool {
+    let home = agents::home();
+    let path = Path::new(cwd);
+    path.starts_with(&home) && path != home && !path.starts_with(home.join("Library"))
+}
+
+/// The working folder of each process, from one `lsof` call.
+fn cwds(pids: &[u32]) -> HashMap<u32, String> {
+    let mut cwds = HashMap::new();
+    if pids.is_empty() {
+        return cwds;
+    }
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let Some(output) = run(
+        Command::new(LSOF).args(["-a", "-d", "cwd", "-Fn", "-p", &list]),
+        Duration::from_secs(5),
+    ) else {
+        return cwds;
+    };
+    let mut pid = 0;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some(value) = line.strip_prefix('p') {
+            pid = value.parse().unwrap_or(0);
+        } else if let Some(path) = line.strip_prefix('n') {
+            cwds.insert(pid, path.to_owned());
+        }
+    }
+    cwds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognises_agents() {
+        assert_eq!(
+            agent_kind("/Users/me/.local/share/claude/versions/2.1.339 --resume"),
+            Some(AgentKind::Claude)
+        );
+        assert_eq!(agent_kind("claude"), Some(AgentKind::Claude));
+        assert_eq!(agent_kind("/opt/homebrew/bin/codex exec"), Some(AgentKind::Codex));
+        assert_eq!(
+            agent_kind("node /usr/local/lib/node_modules/@openai/codex/bin/codex.js"),
+            Some(AgentKind::Codex)
+        );
+        assert_eq!(agent_kind("/Applications/Claude.app/Contents/MacOS/Claude"), None);
+        assert_eq!(agent_kind("node server.js"), None);
+    }
+
+    #[test]
+    fn parses_ps_and_elapsed_times() {
+        let p = parse_ps_line("  812     1   3.5  204800 1-02:03:04 /bin/zsh -l -c echo hi").unwrap();
+        assert_eq!((p.pid, p.ppid, p.rss_kb), (812, 1, 204_800));
+        assert_eq!(p.elapsed, 86_400 + 2 * 3600 + 3 * 60 + 4);
+        assert_eq!(p.command, "/bin/zsh -l -c echo hi");
+        assert_eq!(parse_elapsed("05:09"), 309);
+    }
+
+    #[test]
+    fn reads_listening_ports_once_per_process() {
+        let ports = parse_lsof_listen("p42\ncnode\nn*:3000\nn[::1]:3000\np7\ncpostgres\nn127.0.0.1:5432\n");
+        assert_eq!(
+            ports.iter().map(|p| (p.pid, p.port)).collect::<Vec<_>>(),
+            [(42, 3000), (7, 5432)]
+        );
+        assert_eq!(ports[0].name, "node");
+    }
+
+    #[test]
+    fn compares_versions_by_number() {
+        assert!(is_newer("2.1.340", "2.1.339"));
+        assert!(is_newer("0.174.0", "0.169.0"));
+        assert!(!is_newer("2.1.40", "2.1.339"));
+        assert!(!is_newer("1.0.0", "1.0.0"));
+    }
+
+    /// The real machine: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "reads this Mac's processes"]
+    fn scans_this_mac() {
+        let resources = scan_resources();
+        assert!(resources.app.memory > 0);
+        println!("{resources:#?}");
+        println!("{:#?}", scan_ports());
+    }
+}

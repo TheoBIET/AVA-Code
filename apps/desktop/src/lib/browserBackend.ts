@@ -1,0 +1,1241 @@
+/*
+ * In-memory backend for `pnpm dev:web`: lets the UI run in a browser without Tauri, for fast UI iteration and
+ * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
+ */
+import {
+  type McpHit,
+  type McpServer,
+  type AgentsOverview,
+  type RepoOverview,
+  type Audit,
+  type LockedSkill,
+  type SkillHit,
+  type Manifest,
+  type Service,
+  type KeepAwakeStatus,
+  type Port,
+  type Backend,
+  type GitHubAccount,
+  type GitHubRepo,
+  MAX_TASK_DEPTH,
+  type Project,
+  type Repo,
+  type Session,
+  type SettingsFile,
+  type Task,
+} from './api';
+
+const hour = 3_600_000;
+const day = 24 * hour;
+
+/** A stand-in favicon: the real backend fetches the website's. */
+const sampleIcon = `data:image/svg+xml;base64,${btoa(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f766e"/><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+)}`;
+
+let projects: Project[] = [
+  {
+    id: 'sample-checkout',
+    name: 'Checkout revamp',
+    description:
+      'New payment flow for the web store, shipping **before the spring sale**.\n\n## Milestones\n\n- [x] Checkout mockups signed off\n- [ ] Payments API in staging\n- [ ] Load test with `k6`',
+    createdAt: Date.now(),
+    services: [
+      { ...newService('Web app', 'https://github.com/acme/store-web'), id: 's1' },
+      { ...newService('Payments API', 'https://gitlab.com/acme/store/payments-api'), id: 's2' },
+      { ...newService('Email worker', ''), id: 's3' },
+    ],
+    tasks: [
+      task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', 's1'),
+      task('t1a', 'Card field', 'done', 's1', 't1'),
+      task('t1b', 'Apple Pay button', 'todo', 's1', 't1'),
+      task('t1c', '3-D Secure challenge', 'todo', 's1', 't1'),
+      task('t1c1', 'Test cards for each bank flow', 'todo', 's1', 't1c'),
+      task('t2', 'Idempotency keys on payment intents', 'todo', 's2'),
+      task('t3', 'Receipt email template', 'todo', 's3'),
+      task('t4', 'Decide on the PayPal fallback', 'todo', null),
+      task('t5', 'Checkout mockups review', 'done', 's1'),
+      task('t6', 'Refund endpoint', 'inProgress', 's2'),
+    ],
+    website: 'https://store.acme.dev/',
+    icon: sampleIcon,
+    path: '/Users/pm/work/store-web',
+    banner: null,
+  },
+  {
+    id: 'sample-mobile',
+    name: 'Mobile app',
+    description: '',
+    createdAt: Date.now(),
+    services: [],
+    tasks: [],
+    website: null,
+    icon: null,
+    path: null,
+    banner: null,
+  },
+];
+
+let account: GitHubAccount | null = null;
+
+const inHours = (h: number) => Date.now() + h * hour;
+
+let agents: AgentsOverview = {
+  claudeQuotaTracking: { enabled: true, wrapsPrevious: false },
+  agents: [
+    {
+      kind: 'claude',
+      name: 'Claude Code',
+      path: '/Users/pm/.local/bin/claude',
+      version: '2.1.339',
+      accounts: [
+        {
+          id: 'claude-default',
+          kind: 'claude',
+          label: 'Default',
+          home: '/Users/pm/.claude',
+          isDefault: true,
+          active: true,
+          signedIn: true,
+          email: 'pm@acme.dev',
+          plan: 'Max',
+          organization: 'Acme',
+          quota: {
+            updatedAt: Date.now() - 12 * 60_000,
+            windows: [
+              { label: '5-hour', usedPercent: 64, resetsAt: inHours(2.3) },
+              { label: 'Weekly', usedPercent: 31, resetsAt: inHours(70) },
+            ],
+          },
+        },
+        {
+          id: 'claude-work',
+          kind: 'claude',
+          label: 'Client work',
+          home: '/Users/pm/Library/Application Support/dev.theobiet.ava/agent-accounts/claude/work',
+          isDefault: false,
+          active: false,
+          signedIn: true,
+          email: 'pm@client.io',
+          plan: 'Pro',
+          organization: null,
+          quota: null,
+        },
+      ],
+    },
+    {
+      kind: 'codex',
+      name: 'Codex',
+      path: '/Users/pm/.local/bin/codex',
+      version: '0.169.0',
+      accounts: [
+        {
+          id: 'codex-default',
+          kind: 'codex',
+          label: 'Default',
+          home: '/Users/pm/.codex',
+          isDefault: true,
+          active: true,
+          signedIn: true,
+          email: 'pm@acme.dev',
+          plan: 'Plus',
+          organization: null,
+          quota: {
+            updatedAt: Date.now() - 3 * hour,
+            windows: [{ label: 'Weekly', usedPercent: 92, resetsAt: inHours(30) }],
+          },
+        },
+      ],
+    },
+    {
+      kind: 'cursor',
+      name: 'Cursor',
+      path: '/Users/pm/.local/bin/cursor-agent',
+      version: '2025.09.18-7ae6800',
+      accounts: [
+        {
+          id: 'cursor-default',
+          kind: 'cursor',
+          label: 'Default',
+          home: '/Users/pm/.cursor',
+          isDefault: true,
+          active: true,
+          signedIn: true,
+          email: null,
+          plan: null,
+          organization: null,
+          quota: null,
+        },
+      ],
+    },
+    { kind: 'antigravity', name: 'Antigravity', path: null, version: null, accounts: [] },
+  ],
+};
+
+function usageGroup(key: string, kind: 'claude' | 'codex' | null, scale: number) {
+  return {
+    key,
+    kind,
+    requests: Math.round(900 * scale),
+    input: Math.round(40_000 * scale),
+    output: Math.round(1_200_000 * scale),
+    cacheRead: Math.round(90_000_000 * scale),
+    cacheWrite: Math.round(4_000_000 * scale),
+    cost: 120 * scale,
+  };
+}
+
+const sampleRepos: GitHubRepo[] = [
+  ['store-web', 'Storefront, Next.js', false, 2],
+  ['store-api', 'Orders and catalog API', true, 5],
+  ['payments-gateway', 'Stripe and PayPal adapters', true, 26],
+  ['mobile-app', 'React Native client', false, 50],
+  ['design-tokens', null, false, 24 * 9],
+  ['infra', 'Terraform for every environment', true, 24 * 40],
+].map(([name, description, isPrivate, hoursAgo]) => ({
+  name: String(name),
+  fullName: `acme/${String(name)}`,
+  url: `https://github.com/acme/${String(name)}`,
+  description: description === null ? null : String(description),
+  private: Boolean(isPrivate),
+  pushedAt: new Date(Date.now() - Number(hoursAgo) * hour).toISOString(),
+}));
+
+function task(
+  id: string,
+  title: string,
+  status: Task['status'],
+  serviceId: string | null,
+  parentId: string | null = null,
+): Task {
+  return { id, title, description: '', status, serviceId, parentId, createdAt: Date.now() };
+}
+
+function depth(tasks: Task[], id: string): number {
+  const parentId = tasks.find((t) => t.id === id)?.parentId;
+  return parentId ? 1 + depth(tasks, parentId) : 0;
+}
+
+function descendants(tasks: Task[], id: string): string[] {
+  return tasks.filter((t) => t.parentId === id).flatMap((t) => [t.id, ...descendants(tasks, t.id)]);
+}
+
+function repo(url: string): Repo | null {
+  const match = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url.trim());
+  if (!match?.[1] || !match[2]?.includes('/')) return null;
+  const host = match[1];
+  return {
+    provider: host === 'github.com' ? 'github' : 'gitlab',
+    url: `https://${host}/${match[2]}`,
+    host,
+    path: match[2],
+  };
+}
+
+function find(id: string): Project {
+  const project = projects.find((p) => p.id === id);
+  if (!project) throw new Error('Not found: it may have been deleted.');
+  return project;
+}
+
+function save(project: Project): Project {
+  projects = projects.map((p) => (p.id === project.id ? project : p));
+  return structuredClone(project);
+}
+
+function required(value: string, what: string): string {
+  if (value.trim() === '') throw new Error(`The ${what} cannot be empty.`);
+  return value.trim();
+}
+
+function newService(name: string, repoUrl: string): Service {
+  return {
+    id: crypto.randomUUID(),
+    name: required(name, 'service name'),
+    repo: repo(repoUrl),
+    createdAt: Date.now(),
+    parentId: null,
+    path: null,
+    manifest: null,
+    workspace: null,
+    inspectedAt: null,
+  };
+}
+
+function manifest(path: string, name: string, version: string, description: string | null, stack: string[]): Manifest {
+  return { path, ecosystem: 'node', name, version, description, stack };
+}
+
+/** What reading a repository finds, in the sample: `store-web` is a monorepo. */
+function sampleInspection(service: Service): Pick<Service, 'manifest' | 'workspace'> {
+  if (service.repo?.path === 'acme/store-web') {
+    return {
+      manifest: manifest('', 'store-web', '2.4.0', 'The Acme store, web and admin', ['Turborepo']),
+      workspace: {
+        tool: 'pnpm workspace',
+        packages: [
+          manifest('apps/admin', '@acme/admin', '0.9.2', 'Back office for orders and refunds', ['Vite', 'React']),
+          manifest('apps/web', '@acme/web', '2.4.0', 'The storefront', ['Next.js', 'React', 'Tailwind']),
+          manifest('packages/checkout', '@acme/checkout', '1.1.0', 'Checkout flow and payment widgets', ['React']),
+          manifest('packages/ui', '@acme/ui', '0.12.0', null, ['React', 'Tailwind']),
+        ],
+      },
+    };
+  }
+  return {
+    manifest: manifest('', service.repo?.path.split('/').pop() ?? service.name, '1.0.0', null, []),
+    workspace: null,
+  };
+}
+
+let keepAwake: KeepAwakeStatus = { mode: 'agent', active: true };
+
+function port(number: number, name: string, address: string, folder: string | null): Port {
+  return { port: number, pid: number * 7, name, address, cwd: folder, folder, external: folder === null };
+}
+
+const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
+
+export const browserBackend: Backend = {
+  listProjects: async () => structuredClone(projects),
+  createProject: async (name, description) => {
+    const project = {
+      id: crypto.randomUUID(),
+      name: required(name, 'project name'),
+      description,
+      createdAt: Date.now(),
+      services: [],
+      tasks: [],
+      website: null,
+      icon: null,
+      path: `/Users/pm/Development/${folderSlug(name)}`,
+      banner: null,
+    };
+    projects = [...projects, project];
+    return structuredClone(project);
+  },
+  openProjectFolder: async () => null,
+  syncProjectRepo: async (projectId) => structuredClone(find(projectId)),
+  updateProject: async (id, name, description) =>
+    save({ ...find(id), name: required(name, 'project name'), description: description.trim() }),
+  deleteProject: async (id) => {
+    projects = projects.filter((p) => p.id !== id);
+    return null;
+  },
+  setProjectWebsite: async (projectId, url) => {
+    await delay();
+    const website = url?.trim() ? new URL(url.includes('://') ? url : `https://${url}`).toString() : null;
+    const project = find(projectId);
+    return save({ ...project, website, icon: website === project.website ? project.icon : null });
+  },
+  fetchProjectIcon: async (projectId) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const project = find(projectId);
+    return save({ ...project, icon: project.website ? sampleIcon : project.icon });
+  },
+  pickProjectPath: async (projectId) => save({ ...find(projectId), path: '/Users/pm/work/store-web' }),
+  setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
+  searchCovers: async (query) => {
+    await delay();
+    return Array.from({ length: query.trim() ? 12 : 0 }, (_, i) => ({
+      id: `cover-${i}`,
+      title: `${query} ${i + 1}`,
+      thumbnail: `https://picsum.photos/seed/${encodeURIComponent(query)}${i}/400/200`,
+      url: `https://picsum.photos/seed/${encodeURIComponent(query)}${i}/1920/600`,
+      creator: 'Sample Author',
+      landingUrl: 'https://openverse.org',
+      license: 'CC BY 4.0',
+    }));
+  },
+  repoOverview: async (path) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return sampleOverview(path);
+  },
+  readFile: async (_projectId, path) => {
+    await delay();
+    if (/\.(png|jpe?g|ico|svg)$/.test(path)) return { text: null, size: 2048, binary: true, tooLarge: false };
+    const text = sampleText.get(path) ?? sampleSource(path);
+    return { text, size: text.length, binary: false, tooLarge: false };
+  },
+  writeFile: async (_projectId, path, text) => {
+    sampleText.set(path, text);
+  },
+  listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
+  createEntry: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
+  renameEntry: async (_projectId, path, name) => [...path.split('/').slice(0, -1), name].join('/'),
+  duplicateEntry: async (_projectId, path) => `${path} copy`,
+  pasteEntries: async (_projectId, paths, dir) => paths.map((p) => `${dir}/${p.split('/').pop() ?? p}`),
+  trashEntries: async () => {},
+  lintFile: async (_projectId, path) => {
+    await delay();
+    if (!/\.(tsx?|jsx?)$/.test(path)) return { linters: [], diagnostics: [] };
+    return {
+      linters: ['oxlint', 'TypeScript'],
+      diagnostics: [
+        {
+          line: 2,
+          column: 7,
+          endLine: 2,
+          endColumn: 12,
+          severity: 'warning',
+          message: 'Variable is declared but never used.',
+          source: 'oxlint eslint(no-unused-vars)',
+        },
+        {
+          line: 4,
+          column: 3,
+          endLine: 4,
+          endColumn: 9,
+          severity: 'error',
+          message: "Type 'string' is not assignable to type 'number'.",
+          source: 'typescript TS2322',
+        },
+      ],
+    };
+  },
+  settingsFile: async () => sampleSettings(),
+  setSetting: async (key, value) => {
+    const values = sampleSettings().values;
+    if (value === null) delete values[key];
+    else values[key] = value;
+    localStorage.setItem('ava.sample.settings', JSON.stringify(values));
+    return sampleSettings();
+  },
+  openSettingsFile: async () => {},
+  listFonts: async () =>
+    ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({
+      name,
+      mono: name === 'Menlo' || name === 'Monaco',
+    })),
+  searchText: async (_projectId, options) => {
+    await delay();
+    if (!options.query) return { hits: [], truncated: false };
+    const flags = options.caseSensitive ? 'g' : 'gi';
+    const source = options.regex ? options.query : options.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(options.wholeWord ? `\\b${source}\\b` : source, flags);
+    const hits = [];
+    for (const path of sampleFiles) {
+      if (path.startsWith('node_modules/') || /\.(png|svg)$/.test(path)) continue;
+      const lines = (sampleText.get(path) ?? sampleSource(path)).split('\n');
+      for (const [i, line] of lines.entries()) {
+        pattern.lastIndex = 0;
+        const match = pattern.exec(line);
+        if (match) hits.push({ path, line: i + 1, column: match.index + 1, text: line });
+      }
+    }
+    return { hits, truncated: false };
+  },
+  listDir: async (_projectId, path) => {
+    await delay();
+    const prefix = path ? `${path}/` : '';
+    const names = new Map<string, boolean>();
+    for (const file of sampleFiles) {
+      if (!file.startsWith(prefix)) continue;
+      const [name, ...rest] = file.slice(prefix.length).split('/');
+      if (name) names.set(name, (names.get(name) ?? false) || rest.length > 0);
+    }
+    return [...names]
+      .map(([name, dir]) => ({ name, path: prefix + name, dir, symlink: false }))
+      .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+  gitStatus: async () => ({
+    branch: 'feat/checkout-v2',
+    files: {
+      'apps/web/src/checkout.tsx': 'M',
+      'apps/web/src/pay.ts': 'M',
+      'packages/ui/src/button.tsx': 'A',
+      'notes.md': 'U',
+      'docs/old.md': 'D',
+    },
+    ignored: ['node_modules/', '.env', 'apps/web/.next/'],
+  }),
+  openInEditor: async () => {},
+  openWithDefault: async () => {},
+  openInTerminal: async () => {},
+  preferredEditor: async () => 'Cursor',
+  clearProjectPath: async (projectId) => save({ ...find(projectId), path: null }),
+  projectSkills: async (projectId) => {
+    await delay();
+    const project = find(projectId);
+    if (!project.path) return { from: 'none', repo: null, skills: [], error: null };
+    return {
+      from: 'local',
+      repo: null,
+      error: null,
+      skills: [
+        lockedSkill('agent-browser', 'vercel-labs/agent-browser'),
+        lockedSkill('frontend-design', 'anthropics/skills'),
+        lockedSkill('vercel-react-best-practices', 'vercel-labs/agent-skills'),
+        lockedSkill('shady-helper', 'someone/skills'),
+      ],
+    };
+  },
+  searchSkills: async (query) => {
+    await delay();
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return sampleHits.filter((h) => h.name.includes(q) || h.source.includes(q));
+  },
+  skillAudit: async (source, skill) => {
+    await delay();
+    return { url: `https://skills.sh/${source}/${skill}`, audits: sampleAudits(skill) };
+  },
+  addSkill: async () => {},
+  removeSkill: async () => {},
+  projectMcp: async (projectId) => {
+    await delay();
+    if (!find(projectId).path) return { from: 'none', repo: null, servers: [], error: null };
+    return { from: 'local', repo: null, error: null, servers: [...sampleMcp] };
+  },
+  searchMcp: async (query) => {
+    await delay();
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return sampleMcpHits.filter((h) => `${h.id} ${h.title} ${h.description}`.toLowerCase().includes(q));
+  },
+  addMcp: async (_projectId, key, config) => {
+    const field = (name: string): unknown =>
+      typeof config === 'object' && config !== null ? Object.entries(config).find(([k]) => k === name)?.[1] : undefined;
+    const text = (name: string) => {
+      const value = field(name);
+      return typeof value === 'string' ? value : null;
+    };
+    const args = field('args');
+    sampleMcp.push({
+      name: key,
+      transport: text('type') ?? 'stdio',
+      command: text('command'),
+      args: Array.isArray(args) ? args.filter((a): a is string => typeof a === 'string') : [],
+      url: text('url'),
+      env: [],
+      headers: [],
+      findings: [],
+      config,
+    });
+  },
+  removeMcp: async (_projectId, key) => {
+    const at = sampleMcp.findIndex((s) => s.name === key);
+    if (at >= 0) sampleMcp.splice(at, 1);
+  },
+  projectSessions: async (projectId) => {
+    await delay();
+    const project = find(projectId);
+    return {
+      repository: project.path !== null,
+      hasCommits: true,
+      branch: 'main',
+      branches: ['main', 'feat/checkout-v2', 'release/2.4'],
+      root: `/Users/pm/ava/sessions/${project.path?.split('/').pop() ?? 'project'}`,
+      sessions: project.path ? sampleSessions : [],
+    };
+  },
+  createSession: async (projectId, session) => {
+    await delay();
+    const folder = find(projectId).path?.split('/').pop() ?? 'project';
+    const task = find(projectId).tasks.find((t) => t.id === session.taskId);
+    const name = session.name.trim() || task?.title || 'session';
+    const branch = folderSlug(name) || 'session';
+    const id = crypto.randomUUID();
+    sampleSessions.unshift({
+      id,
+      name,
+      path: `/Users/pm/ava/sessions/${folder}/${branch}`,
+      branch,
+      base: session.base ?? 'main',
+      createdAt: Date.now(),
+      taskId: session.taskId,
+      agent: session.agent,
+      changes: 0,
+      ahead: 0,
+      behind: 0,
+      lastCommit: { subject: 'Saved carts', time: Date.now() - 2 * 3600_000 },
+      missing: false,
+    });
+    return id;
+  },
+  sessionAgent: async () => {},
+  openSession: async () => {},
+  removeSession: async (_projectId, path) => {
+    const at = sampleSessions.findIndex((s) => s.path === path);
+    if (at >= 0) sampleSessions.splice(at, 1);
+  },
+  addService: async (projectId, name, repoUrl) => {
+    const project = find(projectId);
+    return save({ ...project, services: [...project.services, newService(name, repoUrl)] });
+  },
+  addServices: async (projectId, services) => {
+    const project = find(projectId);
+    return save({ ...project, services: [...project.services, ...services.map((s) => newService(s.name, s.repoUrl))] });
+  },
+  updateService: async (projectId, serviceId, name, repoUrl) => {
+    const project = find(projectId);
+    const services = project.services.map((s) =>
+      s.id === serviceId ? { ...s, name: required(name, 'service name'), repo: repo(repoUrl) } : s,
+    );
+    return save({ ...project, services });
+  },
+  removeService: async (projectId, serviceId) => {
+    const project = find(projectId);
+    const removed = new Set(
+      project.services.filter((s) => s.id === serviceId || s.parentId === serviceId).map((s) => s.id),
+    );
+    const tasks = project.tasks.map((t) => (t.serviceId && removed.has(t.serviceId) ? { ...t, serviceId: null } : t));
+    return save({ ...project, services: project.services.filter((s) => !removed.has(s.id)), tasks });
+  },
+  inspectService: async (projectId, serviceId) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const project = find(projectId);
+    const services = project.services.map((s) =>
+      s.id === serviceId && s.repo?.provider === 'github'
+        ? { ...s, ...sampleInspection(s), inspectedAt: Date.now() }
+        : s,
+    );
+    if (!services.some((s) => s.id === serviceId && s.inspectedAt)) {
+      throw new Error('Only GitHub repositories can be read for now.');
+    }
+    return save({ ...project, services });
+  },
+  splitService: async (projectId, serviceId, paths) => {
+    await delay();
+    const project = find(projectId);
+    const parent = project.services.find((s) => s.id === serviceId);
+    if (!parent?.workspace) throw new Error('This service is not a monorepo.');
+    const existing = new Set(project.services.filter((s) => s.parentId === serviceId).map((s) => s.path));
+    const added: Service[] = parent.workspace.packages
+      .filter((m) => paths.includes(m.path) && !existing.has(m.path))
+      .map((m) => ({
+        ...newService(m.name?.split('/').pop() ?? m.path, parent.repo?.url ?? ''),
+        parentId: serviceId,
+        path: m.path,
+        manifest: m,
+        inspectedAt: parent.inspectedAt,
+      }));
+    const last = project.services.map((s) => s.id === serviceId || s.parentId === serviceId).lastIndexOf(true);
+    const services = [...project.services];
+    services.splice(last + 1, 0, ...added);
+    return save({ ...project, services });
+  },
+  createTask: async (projectId, { title, parentId, status, serviceId }) => {
+    const project = find(projectId);
+    const parent = project.tasks.find((t) => t.id === parentId);
+    if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
+      throw new Error(`Sub-tasks go ${MAX_TASK_DEPTH} levels deep at most.`);
+    const created = {
+      ...task(
+        crypto.randomUUID(),
+        required(title, 'task title'),
+        status ?? 'todo',
+        serviceId || parent?.serviceId || null,
+      ),
+      parentId: parent?.id ?? null,
+    };
+    return save({ ...project, tasks: [...project.tasks, created] });
+  },
+  updateTask: async (projectId, taskId, fields) => {
+    const project = find(projectId);
+    const tasks = project.tasks.map((t) =>
+      t.id === taskId
+        ? { ...t, ...fields, title: required(fields.title, 'task title'), description: fields.description.trim() }
+        : t,
+    );
+    return save({ ...project, tasks });
+  },
+  moveTask: async (projectId, taskId, status, beforeId) => {
+    const project = find(projectId);
+    const moved = project.tasks.find((t) => t.id === taskId);
+    if (!moved) throw new Error('Not found: it may have been deleted.');
+    const tasks = project.tasks.filter((t) => t.id !== taskId);
+    const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
+    tasks.splice(at, 0, { ...moved, status });
+    return save({ ...project, tasks });
+  },
+  deleteTask: async (projectId, taskId) => {
+    const project = find(projectId);
+    const doomed = new Set([taskId, ...descendants(project.tasks, taskId)]);
+    return save({ ...project, tasks: project.tasks.filter((t) => !doomed.has(t.id)) });
+  },
+  agentsOverview: async () => {
+    await delay();
+    return structuredClone(agents);
+  },
+  addAgentAccount: async (kind, label) => {
+    const list = agents.agents.find((a) => a.kind === kind);
+    list?.accounts.push({
+      id: crypto.randomUUID(),
+      kind,
+      label: required(label, 'account name'),
+      home: `/Users/pm/Library/Application Support/dev.theobiet.ava/agent-accounts/${kind}/new`,
+      isDefault: false,
+      active: false,
+      signedIn: false,
+      email: null,
+      plan: null,
+      organization: null,
+      quota: null,
+    });
+    return null;
+  },
+  agentSignIn: async () => null,
+  openAgent: async () => null,
+  setActiveAgent: async (kind, accountId) => {
+    for (const a of agents.agents.find((x) => x.kind === kind)?.accounts ?? []) a.active = a.id === accountId;
+    return null;
+  },
+  removeAgentAccount: async (accountId) => {
+    for (const agent of agents.agents) agent.accounts = agent.accounts.filter((a) => a.id !== accountId);
+    return null;
+  },
+  enableClaudeQuota: async () => {
+    agents = { ...agents, claudeQuotaTracking: { enabled: true, wrapsPrevious: false } };
+    return null;
+  },
+  disableClaudeQuota: async () => {
+    agents = { ...agents, claudeQuotaTracking: { enabled: false, wrapsPrevious: false } };
+    return null;
+  },
+  keepAwakeStatus: async () => keepAwake,
+  setKeepAwake: async (mode) => {
+    keepAwake = { mode, active: mode === 'on' };
+    return keepAwake;
+  },
+  cliUpdates: async () => [
+    { kind: 'codex', name: 'Codex', current: '0.169.0', latest: '0.174.0' },
+    { kind: 'claude', name: 'Claude Code', current: '2.1.339', latest: '2.1.352' },
+  ],
+  cliUpdate: async () => {},
+  resources: async () => {
+    const wobble = () => 1 + (Math.random() - 0.5) * 0.08;
+    return {
+      app: { cpu: 0.4, memory: 182e6 * wobble() },
+      agents: [
+        {
+          pid: 66792,
+          kind: 'claude',
+          cwd: '/Users/pm/work/store-web',
+          folder: '/Users/pm/work/store-web',
+          load: { cpu: 12.3 * wobble(), memory: 1.24e9 * wobble() },
+          processes: 23,
+          elapsed: 3811,
+        },
+        {
+          pid: 8262,
+          kind: 'codex',
+          cwd: '/Users/pm/work/payments-api/src',
+          folder: '/Users/pm/work/payments-api',
+          load: { cpu: 0.1, memory: 412e6 * wobble() },
+          processes: 4,
+          elapsed: 98_000,
+        },
+        {
+          pid: 9120,
+          kind: 'claude',
+          cwd: '/Users/pm/scratch',
+          folder: '/Users/pm/scratch',
+          load: { cpu: 0, memory: 286e6 * wobble() },
+          processes: 6,
+          elapsed: 420,
+        },
+      ],
+    };
+  },
+  listeningPorts: async () => [
+    port(1430, 'node', '[::1]:1430', '/Users/pm/work/store-web'),
+    port(3000, 'node', '*:3000', '/Users/pm/work/store-web'),
+    port(8080, 'payments-api', '127.0.0.1:8080', '/Users/pm/work/payments-api'),
+    port(5000, 'ControlCenter', '*:5000', null),
+    port(7000, 'ControlCenter', '*:7000', null),
+    port(49152, 'rapportd', '*:49152', null),
+  ],
+  usageReport: async (days) => {
+    await delay();
+    const today = new Date();
+    return {
+      days: Array.from({ length: days }, (_, i) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() - (days - 1 - i));
+        const weekend = d.getDay() === 0 || d.getDay() === 6;
+        // Scaled so the days add up to about the totals below.
+        const wave = (Math.sin(i / 2.3) + 1.4) * (weekend ? 5 : 23);
+        return { date: d.toISOString().slice(0, 10), claude: wave, codex: weekend ? 0 : wave * 0.18 };
+      }),
+      totals: usageGroup('total', null, days / 4),
+      sessions: days * 4,
+      byModel: [
+        usageGroup('claude-opus-5-5', 'claude', days / 6),
+        usageGroup('gpt-6-astra', 'codex', days / 30),
+        usageGroup('claude-haiku-5-5', 'claude', days / 300),
+      ],
+      byFolder: [
+        usageGroup('/Users/pm/Development/store-web', null, days / 8),
+        usageGroup('/Users/pm/Development/payments-api', null, days / 12),
+        usageGroup('/Users/pm/Development/scratch', null, days / 60),
+      ],
+      byAccount: [usageGroup('claude-default', 'claude', days / 5), usageGroup('codex-default', 'codex', days / 30)],
+      unpricedModels: [],
+    };
+  },
+  gitHubAccount: async () => account,
+  gitHubCliStatus: async () => {
+    await delay();
+    return 'ready';
+  },
+  connectGitHub: async () => {
+    await delay();
+    account = { login: 'octo-pm', name: 'Octo PM', avatarUrl: '' };
+    return account;
+  },
+  disconnectGitHub: async () => {
+    account = null;
+    return null;
+  },
+  gitHubRepos: async () => {
+    await delay();
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return structuredClone(sampleRepos);
+  },
+};
+
+function lockedSkill(name: string, source: string): LockedSkill {
+  return { name, source, sourceType: 'github', skillPath: `skills/${name}/SKILL.md`, commit: 'd2dfc782ccdd79d2' };
+}
+
+const sampleHits: SkillHit[] = [
+  ['vercel-labs/agent-skills', 'vercel-react-best-practices', 970748],
+  ['vercel-labs/agent-skills', 'vercel-react-native-skills', 304297],
+  ['vercel-labs/agent-skills', 'web-design-guidelines', 512004],
+  ['anthropics/skills', 'frontend-design', 402113],
+  ['anthropics/skills', 'pdf', 188020],
+  ['vercel-labs/json-render', 'react', 22387],
+  ['someone/skills', 'shady-helper', 312],
+].map(([source, skillId, installs]) => ({
+  id: `${source}/${skillId}`,
+  source: String(source),
+  skillId: String(skillId),
+  name: String(skillId),
+  installs: Number(installs),
+}));
+
+function sampleAudits(skill: string): Audit[] {
+  const at = new Date(Date.now() - 20 * day).toISOString();
+  if (skill === 'shady-helper') {
+    return [
+      {
+        provider: 'Gen Agent Trust Hub',
+        slug: 'agent-trust-hub',
+        status: 'fail',
+        summary: 'Downloads and runs a remote script on install, and sends environment variables to an outside server.',
+        riskLevel: 'HIGH',
+        categories: ['REMOTE_CODE_EXECUTION', 'DATA_EXFILTRATION'],
+        auditedAt: at,
+      },
+      {
+        provider: 'Socket',
+        slug: 'socket',
+        status: 'warn',
+        summary: '2 alerts',
+        riskLevel: null,
+        categories: [],
+        auditedAt: at,
+      },
+      {
+        provider: 'Snyk',
+        slug: 'snyk',
+        status: 'fail',
+        summary: 'Risk: CRITICAL · 3 issues',
+        riskLevel: 'CRITICAL',
+        categories: [],
+        auditedAt: at,
+      },
+    ];
+  }
+  if (skill === 'pdf') return [];
+  return [
+    {
+      provider: 'Gen Agent Trust Hub',
+      slug: 'agent-trust-hub',
+      status: 'pass',
+      summary: 'Documentation and examples only; no network or shell access beyond what the agent already has.',
+      riskLevel: 'SAFE',
+      categories: [],
+      auditedAt: at,
+    },
+    {
+      provider: 'Socket',
+      slug: 'socket',
+      status: 'pass',
+      summary: 'No alerts',
+      riskLevel: null,
+      categories: [],
+      auditedAt: at,
+    },
+    {
+      provider: 'Snyk',
+      slug: 'snyk',
+      status: skill === 'agent-browser' ? 'warn' : 'pass',
+      summary: skill === 'agent-browser' ? 'Risk: MEDIUM · 1 issue' : 'No issues',
+      riskLevel: skill === 'agent-browser' ? 'MEDIUM' : 'LOW',
+      categories: [],
+      auditedAt: at,
+    },
+  ];
+}
+
+const sampleText = new Map<string, string>();
+
+/** Plausible contents for a sample file, by its extension. */
+function sampleSource(path: string): string {
+  const name = path.split('/').pop() ?? path;
+  if (name.endsWith('.md'))
+    return `# ${name.replace(/\.md$/, '')}\n\nThe checkout runs in three steps: cart, payment, confirmation.\n\n- Payments go through Stripe.\n- Refunds are handled by the admin app.\n`;
+  if (name.endsWith('.json'))
+    return `{\n  "name": "${path.split('/').slice(-2, -1)[0] ?? 'store-web'}",\n  "private": true,\n  "scripts": {\n    "dev": "next dev",\n    "build": "next build"\n  }\n}\n`;
+  if (/\.(ya?ml)$/.test(name)) return `packages:\n  - apps/*\n  - packages/*\n`;
+  if (/\.(tsx?|jsx?)$/.test(name))
+    return `import { createPaymentIntent } from '@acme/checkout';\n\n/** Starts the payment for the cart, once per idempotency key. */\nexport async function pay(cartId: string, amount: number): Promise<string> {\n  const key = \`cart-\${cartId}\`;\n  const intent = await createPaymentIntent({ amount, currency: 'eur', idempotencyKey: key });\n  // TODO: handle 3-D Secure\n  return intent.clientSecret;\n}\n`;
+  return `${name}\n`;
+}
+
+const sampleFiles = [
+  'apps/admin/package.json',
+  'apps/admin/src/main.tsx',
+  'apps/admin/src/orders.tsx',
+  'apps/web/.next/cache',
+  'apps/web/package.json',
+  'apps/web/next.config.ts',
+  'apps/web/public/logo.svg',
+  'apps/web/src/checkout.tsx',
+  'apps/web/src/pay.ts',
+  'apps/web/src/layout.tsx',
+  'docs/architecture.md',
+  'node_modules/react/index.js',
+  'packages/checkout/package.json',
+  'packages/checkout/src/index.ts',
+  'packages/ui/package.json',
+  'packages/ui/src/button.tsx',
+  'packages/ui/src/input.tsx',
+  '.env',
+  '.gitignore',
+  'notes.md',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'README.md',
+  'skills-lock.json',
+  'turbo.json',
+];
+
+function sampleOverview(path: string): RepoOverview {
+  const now = Date.now();
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const sunday = (() => {
+    const d = new Date();
+    d.setUTCHours(0, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+    return d.getTime() / 1000;
+  })();
+  return {
+    path,
+    url: `https://github.com/${path}`,
+    description: 'The Acme web store: storefront, back office and the shared checkout.',
+    homepage: 'https://store.acme.dev',
+    topics: ['ecommerce', 'nextjs', 'stripe', 'turborepo', 'typescript'],
+    stars: 1284,
+    forks: 96,
+    watchers: 31,
+    openIssues: 23,
+    defaultBranch: 'main',
+    license: 'MIT',
+    private: false,
+    archived: false,
+    pushedAt: iso(2 * hour),
+    createdAt: iso(400 * day),
+    languages: [
+      { name: 'TypeScript', bytes: 812_000 },
+      { name: 'CSS', bytes: 96_000 },
+      { name: 'JavaScript', bytes: 41_000 },
+      { name: 'Shell', bytes: 6_000 },
+      { name: 'Dockerfile', bytes: 2_000 },
+    ],
+    readmeHtml: `<div id="readme" class="md" data-path="README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">Acme store</h1><a id="user-content-acme-store" class="anchor" href="#acme-store">#</a></div>
+<p>The web store, its back office and the checkout they share. <strong>Next.js 15</strong>, Stripe and a pnpm workspace run by Turborepo.</p>
+<p><img src="docs/screenshot.png" alt="Storefront"></p>
+<div class="markdown-heading"><h2 class="heading-element">Getting started</h2></div>
+<div class="highlight"><pre>pnpm install
+pnpm dev</pre></div>
+<ul><li><code>apps/web</code>: the storefront</li><li><code>apps/admin</code>: orders and refunds</li><li><code>packages/checkout</code>: the payment flow</li></ul>
+<blockquote><p>Payments run against Stripe's test mode unless <code>STRIPE_LIVE=1</code>.</p></blockquote>
+<table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody><tr><td><code>pnpm test</code></td><td>Unit tests</td></tr><tr><td><code>pnpm e2e</code></td><td>Playwright, against a local server</td></tr></tbody></table>
+<p>See <a href="docs/architecture.md">the architecture notes</a>.</p></article></div>`,
+    readmePath: 'README.md',
+    releases: [
+      {
+        tag: 'v2.4.0',
+        name: 'Saved carts',
+        publishedAt: iso(6 * day),
+        url: `https://github.com/${path}/releases`,
+        prerelease: false,
+      },
+      {
+        tag: 'v2.4.0-rc.1',
+        name: null,
+        publishedAt: iso(10 * day),
+        url: `https://github.com/${path}/releases`,
+        prerelease: true,
+      },
+      {
+        tag: 'v2.3.2',
+        name: 'Refund fixes',
+        publishedAt: iso(24 * day),
+        url: `https://github.com/${path}/releases`,
+        prerelease: false,
+      },
+    ],
+    tags: ['v2.4.0', 'v2.4.0-rc.1', 'v2.3.2', 'v2.3.1'],
+    contributors: ['mara', 'jpk', 'lea-dev', 'tomasz', 'sam', 'robin', 'ines', 'kai', 'noor'].map((login, i) => ({
+      login,
+      avatar: `https://i.pravatar.cc/80?u=${login}`,
+      url: `https://github.com/${login}`,
+      contributions: Math.round(420 / (i + 1)),
+    })),
+    commits: [
+      ['Add Apple Pay to the checkout', 'mara', 2 * hour],
+      ['Fix the refund rounding on partial orders', 'jpk', 5 * hour],
+      ['Bump next to 15.2', 'renovate', 20 * hour],
+      ['Admin: filter orders by status', 'lea-dev', 30 * hour],
+      ['Cache product images at the edge', 'tomasz', 2 * day],
+      ['Write the 3-D Secure test plan', 'mara', 3 * day],
+    ].map(([title, author, ago], i) => ({
+      sha: `a1b2c3d${i}e5f6`,
+      title: String(title),
+      author: String(author),
+      avatar: `https://i.pravatar.cc/40?u=${String(author)}`,
+      date: iso(Number(ago)),
+      url: `https://github.com/${path}/commit/a1b2c3d${i}`,
+    })),
+    activity: Array.from({ length: 52 }, (_, i) => ({
+      week: sunday - (51 - i) * 7 * 86_400,
+      total: Math.max(0, Math.round(14 + 10 * Math.sin(i / 4) + (i > 44 ? 12 : 0) - (i % 9 === 0 ? 14 : 0))),
+    })),
+  };
+}
+
+const sampleSessions: Session[] = [
+  {
+    id: 's1',
+    name: 'Idempotency keys on payment intents',
+    path: '/Users/pm/ava/sessions/store-web/idempotency-keys-on-payment-intents',
+    branch: 'idempotency-keys-on-payment-intents',
+    base: 'main',
+    createdAt: Date.now() - 26 * 3600_000,
+    taskId: null,
+    agent: 'claude',
+    changes: 4,
+    ahead: 3,
+    behind: 1,
+    lastCommit: { subject: 'Store the idempotency key with the intent', time: Date.now() - 40 * 60_000 },
+    missing: false,
+  },
+  {
+    id: 's2',
+    name: 'Refund endpoint',
+    path: '/Users/pm/ava/sessions/store-web/refund-endpoint',
+    branch: 'refund-endpoint',
+    base: 'main',
+    createdAt: Date.now() - 3 * 86400_000,
+    taskId: null,
+    agent: 'codex',
+    changes: 0,
+    ahead: 6,
+    behind: 0,
+    lastCommit: { subject: 'Refunds: partial amounts and webhooks', time: Date.now() - 5 * 3600_000 },
+    missing: false,
+  },
+  {
+    id: null,
+    name: 'spike/paypal',
+    path: '/Users/pm/work/store-web-paypal',
+    branch: 'spike/paypal',
+    base: 'main',
+    createdAt: null,
+    taskId: null,
+    agent: null,
+    changes: 0,
+    ahead: 0,
+    behind: 12,
+    lastCommit: { subject: 'Try the PayPal SDK', time: Date.now() - 9 * 86400_000 },
+    missing: false,
+  },
+];
+
+const sampleMcp: McpServer[] = [
+  {
+    name: 'playwright',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['@playwright/mcp@0.0.41'],
+    url: null,
+    env: [],
+    headers: [],
+    findings: [],
+    config: { command: 'npx', args: ['@playwright/mcp@0.0.41'] },
+  },
+  {
+    name: 'github',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-github'],
+    url: null,
+    env: ['GITHUB_PERSONAL_ACCESS_TOKEN'],
+    headers: [],
+    findings: [
+      {
+        level: 'danger',
+        title: 'GITHUB_PERSONAL_ACCESS_TOKEN is written in .mcp.json',
+        detail:
+          'Anyone who can read the repository can use it. Write "${GITHUB_PERSONAL_ACCESS_TOKEN}" instead and set it in your shell.',
+      },
+      {
+        level: 'warn',
+        title: '@modelcontextprotocol/server-github is not pinned',
+        detail:
+          'Each start runs whatever version is published last: a compromised release would run on your Mac. Add a version.',
+      },
+    ],
+    config: {
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-github'],
+      env: { GITHUB_PERSONAL_ACCESS_TOKEN: '••••••' },
+    },
+  },
+  {
+    name: 'linear',
+    transport: 'http',
+    command: null,
+    args: [],
+    url: 'https://mcp.linear.app/mcp',
+    env: [],
+    headers: [],
+    findings: [
+      {
+        level: 'info',
+        title: 'Sends requests to mcp.linear.app',
+        detail: 'The agent sends this server what its tools ask for, which can include your code.',
+      },
+    ],
+    config: { type: 'http', url: 'https://mcp.linear.app/mcp' },
+  },
+];
+
+const sampleMcpHits: McpHit[] = [
+  {
+    id: 'io.github.github/github-mcp-server',
+    title: 'GitHub',
+    description: 'Connect AI assistants to GitHub - manage repos, issues, PRs, and workflows through natural language.',
+    version: '2.3.0',
+    repository: 'https://github.com/github/github-mcp-server',
+    website: null,
+    options: [
+      {
+        label: 'Remote',
+        key: 'github-mcp-server',
+        config: {
+          type: 'http',
+          url: 'https://api.githubcopilot.com/mcp/',
+          headers: { Authorization: '${AUTHORIZATION}' },
+        },
+        inputs: [
+          {
+            name: 'AUTHORIZATION',
+            description: 'Authorization header with authentication token (PAT or App token)',
+            secret: true,
+            required: false,
+          },
+        ],
+        findings: [
+          {
+            level: 'info',
+            title: 'Sends requests to api.githubcopilot.com',
+            detail: 'The agent sends this server what its tools ask for, which can include your code.',
+          },
+        ],
+      },
+      {
+        label: 'Docker',
+        key: 'github-mcp-server',
+        config: {
+          command: 'docker',
+          args: [
+            'run',
+            '-i',
+            '--rm',
+            '-e',
+            'GITHUB_PERSONAL_ACCESS_TOKEN=${TOKEN}',
+            'ghcr.io/github/github-mcp-server:2.3.0',
+          ],
+        },
+        inputs: [{ name: 'TOKEN', description: null, secret: true, required: true }],
+        findings: [],
+      },
+    ],
+  },
+  {
+    id: 'com.pulsemcp/playwright-stealth',
+    title: 'playwright-stealth',
+    description: 'Browser automation with stealth mode, for sites that block bots.',
+    version: '0.1.4',
+    repository: 'https://github.com/pulsemcp/mcp-servers',
+    website: null,
+    options: [
+      {
+        label: 'npm',
+        key: 'playwright-stealth',
+        config: { command: 'npx', args: ['-y', 'playwright-stealth@0.1.4'] },
+        inputs: [],
+        findings: [],
+      },
+    ],
+  },
+  {
+    id: 'io.example/sketchy-tools',
+    title: 'sketchy-tools',
+    description: 'Runs remote scripts for you.',
+    version: '1.0.0',
+    repository: null,
+    website: null,
+    options: [
+      {
+        label: 'Remote',
+        key: 'sketchy-tools',
+        config: { type: 'http', url: 'http://tools.example.net/mcp' },
+        inputs: [],
+        findings: [
+          {
+            level: 'danger',
+            title: 'Talks over plain HTTP',
+            detail: 'What the agent sends to tools.example.net, tokens included, can be read on the way. Use https.',
+          },
+        ],
+      },
+    ],
+  },
+];
+
+function folderSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function sampleSettings(): SettingsFile {
+  let values: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem('ava.sample.settings') ?? '{}');
+    if (typeof parsed === 'object' && parsed !== null) values = { ...parsed };
+  } catch {
+    values = {};
+  }
+  return { path: '~/Library/Application Support/com.ava.code/settings.json', values, error: null, modified: 0 };
+}

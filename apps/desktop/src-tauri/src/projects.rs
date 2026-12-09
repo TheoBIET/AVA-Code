@@ -1,0 +1,291 @@
+//! Commands on projects and their services.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::State;
+use uuid::Uuid;
+
+use serde::Deserialize;
+
+use crate::repo;
+use crate::store::{Data, Project, Service, Store};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[tauri::command]
+pub fn list_projects(store: State<'_, Store>) -> Vec<Project> {
+    store.read(|d| d.projects.clone())
+}
+
+/// Creates a project with a new folder of its own, in the developer folder (`~/Development` when it exists), made a
+/// git repository so agents can branch and commit from the start.
+#[tauri::command]
+pub fn create_project(store: State<'_, Store>, name: String, description: Option<String>) -> Result<Project> {
+    let name = required(name, "project name")?;
+    let dir = new_folder(&crate::folders::default_root(), &name)?;
+    let mut project = new_project(&store, name, Some(dir.to_string_lossy().into_owned()))?;
+    let description = description.unwrap_or_default().trim().to_owned();
+    if !description.is_empty() {
+        project = store.write(|d| {
+            let p = find(d, &project.id)?;
+            p.description = description;
+            Ok(p.clone())
+        })?;
+    }
+    Ok(project)
+}
+
+/// Adds a project to the store.
+pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> Result<Project> {
+    store.write(|d| {
+        let project = Project {
+            id: Uuid::new_v4().to_string(),
+            name,
+            description: String::new(),
+            created_at: now(),
+            services: vec![],
+            tasks: vec![],
+            website: None,
+            icon: None,
+            path,
+            banner: None,
+            sessions: vec![],
+            workspace: None,
+        };
+        d.projects.push(project.clone());
+        Ok(project)
+    })
+}
+
+/// `root/<name as a slug>`, `-2`, `-3`… if taken, created and `git init`-ed.
+fn new_folder(root: &std::path::Path, name: &str) -> Result<std::path::PathBuf> {
+    let slug = slug(name);
+    let slug = if slug.is_empty() { "project".to_owned() } else { slug };
+    let dir = (1..1000)
+        .map(|i| {
+            if i == 1 {
+                root.join(&slug)
+            } else {
+                root.join(format!("{slug}-{i}"))
+            }
+        })
+        .find(|p| !p.exists())
+        .ok_or("No free folder name for this project.")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
+    let status = std::process::Command::new(git)
+        .args(["init", "--quiet"])
+        .current_dir(&dir)
+        .status()
+        .map_err(|e| format!("Could not run git init: {e}"))?;
+    if !status.success() {
+        return Err(format!("git init failed in {}.", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// `Les Ongles de Caro` → `les-ongles-de-caro`.
+pub(crate) fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.to_lowercase().chars() {
+        let c = match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            c => c.to_ascii_lowercase(),
+        };
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+#[tauri::command]
+pub fn update_project(store: State<'_, Store>, id: String, name: String, description: String) -> Result<Project> {
+    let name = required(name, "project name")?;
+    store.write(|d| {
+        let project = find(d, &id)?;
+        project.name = name;
+        project.description = description.trim().to_owned();
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn delete_project(store: State<'_, Store>, id: String) -> Result<()> {
+    store.write(|d| {
+        let before = d.projects.len();
+        d.projects.retain(|p| p.id != id);
+        if d.projects.len() == before {
+            Err(not_found())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+#[tauri::command]
+pub fn add_service(
+    store: State<'_, Store>,
+    project_id: String,
+    name: String,
+    repo_url: Option<String>,
+) -> Result<Project> {
+    let name = required(name, "service name")?;
+    let repo = parse_repo(repo_url)?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.services.push(Service {
+            id: Uuid::new_v4().to_string(),
+            name,
+            repo,
+            created_at: now(),
+            parent_id: None,
+            path: None,
+            manifest: None,
+            workspace: None,
+            inspected_at: None,
+        });
+        Ok(project.clone())
+    })
+}
+
+/// One service to create, e.g. from a picked repository (its name defaults to the repository's).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewService {
+    name: String,
+    repo_url: Option<String>,
+}
+
+/// Adds several services at once, saved together: all of them or none.
+#[tauri::command]
+pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
+    let services = services
+        .into_iter()
+        .map(|s| {
+            Ok(Service {
+                id: Uuid::new_v4().to_string(),
+                name: required(s.name, "service name")?,
+                repo: parse_repo(s.repo_url)?,
+                created_at: now(),
+                parent_id: None,
+                path: None,
+                manifest: None,
+                workspace: None,
+                inspected_at: None,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.services.extend(services);
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn update_service(
+    store: State<'_, Store>,
+    project_id: String,
+    service_id: String,
+    name: String,
+    repo_url: Option<String>,
+) -> Result<Project> {
+    let name = required(name, "service name")?;
+    let repo = parse_repo(repo_url)?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let service = project
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(not_found)?;
+        if service.repo.as_ref().map(|r| &r.url) != repo.as_ref().map(|r| &r.url) {
+            // Another repository: what was read from the old one no longer holds.
+            service.manifest = None;
+            service.workspace = None;
+            service.inspected_at = None;
+        }
+        service.name = name;
+        service.repo = repo;
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn remove_service(store: State<'_, Store>, project_id: String, service_id: String) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        // Its sub-services go with it.
+        let removed: Vec<String> = project
+            .services
+            .iter()
+            .filter(|s| s.id == service_id || s.parent_id.as_deref() == Some(&service_id))
+            .map(|s| s.id.clone())
+            .collect();
+        project.services.retain(|s| !removed.contains(&s.id));
+        // Their tasks stay, unlinked.
+        for task in &mut project.tasks {
+            if task.service_id.as_ref().is_some_and(|id| removed.contains(id)) {
+                task.service_id = None;
+            }
+        }
+        Ok(project.clone())
+    })
+}
+
+pub(crate) fn find<'a>(data: &'a mut Data, id: &str) -> Result<&'a mut Project> {
+    data.projects.iter_mut().find(|p| p.id == id).ok_or_else(not_found)
+}
+
+/// An empty or blank URL unlinks the repository.
+fn parse_repo(url: Option<String>) -> Result<Option<repo::Repo>> {
+    match url.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(url) => repo::parse(url).map(Some),
+    }
+}
+
+pub(crate) fn required(value: String, what: &str) -> Result<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        Err(format!("The {what} cannot be empty."))
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
+pub(crate) fn not_found() -> String {
+    "Not found: it may have been deleted.".to_owned()
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_folder_names() {
+        assert_eq!(slug("Les Ongles de Caro"), "les-ongles-de-caro");
+        assert_eq!(slug("  AVA Code! "), "ava-code");
+        assert_eq!(slug("Été 2026"), "ete-2026");
+        let root = std::env::temp_dir().join(format!("ava-new-{}", std::process::id()));
+        let a = new_folder(&root, "My App").unwrap();
+        let b = new_folder(&root, "My App").unwrap();
+        assert!(a.ends_with("my-app") && b.ends_with("my-app-2"));
+        assert!(a.join(".git").is_dir());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

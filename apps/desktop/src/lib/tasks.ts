@@ -1,0 +1,33 @@
+import type { Service, Task, TaskStatus } from './api';
+
+/** The board's columns, in order. */
+export const STATUSES: { id: TaskStatus; label: string }[] = [
+  { id: 'todo', label: 'Todo' },
+  { id: 'inProgress', label: 'In progress' },
+  { id: 'done', label: 'Done' },
+];
+
+export function subTasks(tasks: Task[], id: string): Task[] {
+  return tasks.filter((t) => t.parentId === id);
+}
+
+/** The task's parents, the board task first. */
+export function ancestors(tasks: Task[], task: Task): Task[] {
+  const parent = tasks.find((t) => t.id === task.parentId);
+  return parent ? [...ancestors(tasks, parent), parent] : [];
+}
+
+/** Direct sub-tasks done, out of all of them. */
+export function progress(tasks: Task[], id: string): { done: number; total: number } {
+  const subs = subTasks(tasks, id);
+  return { done: subs.filter((t) => t.status === 'done').length, total: subs.length };
+}
+
+/**
+ * The services a project shows: a monorepo split into sub-services is replaced by them, so its own row is hidden
+ * while it has any.
+ */
+export function shownServices(services: Service[]): Service[] {
+  const split = new Set(services.flatMap((s) => (s.parentId === null ? [] : [s.parentId])));
+  return services.filter((s) => !split.has(s.id));
+}

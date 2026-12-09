@@ -1,0 +1,90 @@
+/*
+ * Ava's visual identity (DESIGN.md): quiet neutrals, one indigo accent, Inter. Light or dark follows the system.
+ * Import it right after 'tailwindcss'.
+ */
+
+/* Fonts are bundled, never fetched: Inter for text, Geist Mono for repository paths and ids. */
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
+/* The other bundled fonts: a browser loads a font file only once a page uses it. */
+@import '@fontsource-variable/schibsted-grotesk/wght.css';
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/space-grotesk/wght.css';
+@import '@fontsource-variable/fira-code/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+/* The colour themes: each one a set of the tokens below. */
+@import './themes.css';
+
+:root {
+  color-scheme: light dark;
+
+  --ava-font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --ava-font-mono: 'Fira Code Variable', ui-monospace, monospace;
+
+  --ava-window: #0c0c0d;
+  --ava-panel: #121214;
+  --ava-hover: #1c1c1f;
+  --ava-active: #232327;
+  --ava-border: #232327;
+  --ava-border-strong: #2f2f34;
+  --ava-fg: #ededf0;
+  --ava-muted: #8d8d97;
+  --ava-faint: #5f5f68;
+  --ava-accent: #5e6ad2;
+  --ava-accent-hover: #6c77d8;
+  --ava-on-accent: #ffffff;
+  --ava-danger: #eb5f5f;
+  --ava-success: #4cb782;
+  --ava-warning: #e2a336;
+  /* Chart series, one per agent, in its provider's colour: Claude's orange, OpenAI's green. Validated on both surfaces; the
+     pair is close for protanopia, so a logo or a legend always goes with it. */
+  --ava-series-claude: #d97757;
+  --ava-series-codex: #10a37f;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --ava-window: #f4f4f5;
+    --ava-panel: #ffffff;
+    --ava-hover: #f0f0f2;
+    --ava-active: #e8e8eb;
+    --ava-border: #e7e7ea;
+    --ava-border-strong: #d6d6db;
+    --ava-fg: #1a1a1e;
+    --ava-muted: #67676f;
+    --ava-faint: #a3a3ab;
+    --ava-accent: #5e6ad2;
+    --ava-accent-hover: #4f5bc4;
+    --ava-danger: #d63c3c;
+    --ava-success: #1f9d63;
+    --ava-warning: #b7791f;
+    --ava-series-claude: #d97757;
+    --ava-series-codex: #10a37f;
+  }
+}
+
+@theme inline {
+  /* Variables, so the appearance settings can change them. */
+  --font-sans: var(--ava-font-sans);
+  --font-mono: var(--ava-font-mono);
+
+  /* The window and the sidebar sit on --window; the content panel is one step lighter (darker in light mode). */
+  --color-window: var(--ava-window);
+  --color-panel: var(--ava-panel);
+  --color-hover: var(--ava-hover);
+  --color-active: var(--ava-active);
+  --color-border: var(--ava-border);
+  --color-border-strong: var(--ava-border-strong);
+  --color-foreground: var(--ava-fg);
+  --color-muted: var(--ava-muted);
+  /* Icons and decoration only: below text contrast. */
+  --color-faint: var(--ava-faint);
+  --color-accent: var(--ava-accent);
+  --color-accent-hover: var(--ava-accent-hover);
+  --color-on-accent: var(--ava-on-accent);
+  --color-danger: var(--ava-danger);
+  --color-success: var(--ava-success);
+  --color-warning: var(--ava-warning);
+  --color-series-claude: var(--ava-series-claude);
+  --color-series-codex: var(--ava-series-codex);
+}

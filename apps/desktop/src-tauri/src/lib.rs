@@ -1,0 +1,233 @@
+//! Ava desktop backend: Tauri commands the React frontend calls.
+
+mod agents;
+mod browser;
+mod code;
+mod cover;
+mod docker;
+mod file_ops;
+mod files;
+mod folders;
+mod github;
+mod lint;
+mod manifest;
+mod mcp;
+mod pricing;
+mod projects;
+mod quota;
+mod repo;
+mod repo_overview;
+mod sessions;
+mod skills;
+mod status;
+mod store;
+mod tasks;
+mod terminal;
+mod usage;
+mod user_settings;
+mod website;
+
+use tauri::Manager;
+use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+
+/// The macOS menu bar, without the default Close Window item: ⌘W closes the open file, as in an editor. Edit keeps
+/// copy and paste working in the web view.
+fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let separator = || PredefinedMenuItem::separator(app);
+    let app_menu = Submenu::with_items(
+        app,
+        "AVA Code",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &separator()?,
+            &PredefinedMenuItem::services(app, None)?,
+            &separator()?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &separator()?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &separator()?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &separator()?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
+}
+
+static WINDOW_MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Saves the window's size and place half a second after it stops moving.
+fn save_window_soon(app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    let generation = WINDOW_MOVES.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if WINDOW_MOVES.load(Ordering::SeqCst) == generation {
+            use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+            let _ = app.save_window_state(StateFlags::all());
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .menu(menu)
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        // The window opens at the size and place it was closed at.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED
+                        | tauri_plugin_window_state::StateFlags::FULLSCREEN,
+                )
+                .build(),
+        )
+        // Saved as soon as the window moves or resizes: `tauri dev` kills the app on each rebuild, and a killed app
+        // never gets to save on close.
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                save_window_soon(window.app_handle().clone());
+            }
+        })
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let store = store::Store::open(dir.join("ava.json"))?;
+            let keep_awake = store.read(|d| d.settings.keep_awake);
+            app.manage(store);
+            app.manage(user_settings::SettingsPath(dir.join("settings.json")));
+            app.manage(usage::UsageState::default());
+            app.manage(terminal::Terminals::default());
+            app.manage(browser::Servers::default());
+            app.manage(status::Awake::start(keep_awake));
+            // Finding Claude Code reads the login shell's PATH: off the main thread.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let store = handle.state::<store::Store>();
+                quota::enable_by_default(&store);
+                folders::detect_paths(&store);
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            lint::lint_file,
+            file_ops::create_entry,
+            file_ops::rename_entry,
+            file_ops::duplicate_entry,
+            file_ops::paste_entries,
+            file_ops::trash_entries,
+            user_settings::settings_file,
+            user_settings::set_setting,
+            user_settings::open_settings_file,
+            user_settings::list_fonts,
+            projects::list_projects,
+            projects::create_project,
+            projects::update_project,
+            projects::delete_project,
+            website::set_project_website,
+            website::fetch_project_icon,
+            projects::add_service,
+            manifest::inspect_service,
+            manifest::split_service,
+            projects::add_services,
+            projects::update_service,
+            projects::remove_service,
+            tasks::create_task,
+            tasks::update_task,
+            tasks::move_task,
+            tasks::delete_task,
+            agents::agents_overview,
+            agents::agent_add_account,
+            agents::agent_sign_in,
+            agents::agent_open,
+            agents::agent_set_active,
+            agents::agent_remove_account,
+            quota::claude_quota_enable,
+            quota::claude_quota_disable,
+            usage::usage_report,
+            status::keep_awake_status,
+            status::set_keep_awake,
+            status::cli_updates,
+            status::cli_update,
+            status::resources,
+            status::listening_ports,
+            cover::set_project_banner,
+            cover::search_covers,
+            repo_overview::repo_overview,
+            files::list_dir,
+            files::git_status,
+            files::open_in_editor,
+            files::open_with_default,
+            files::open_in_terminal,
+            files::preferred_editor,
+            folders::pick_project_path,
+            folders::open_project_folder,
+            folders::sync_project_repo,
+            folders::clear_project_path,
+            mcp::project_mcp,
+            mcp::search_mcp,
+            mcp::add_mcp,
+            code::read_file,
+            code::write_file,
+            code::list_files,
+            code::search_text,
+            sessions::project_sessions,
+            sessions::create_session,
+            sessions::session_agent,
+            sessions::open_session,
+            sessions::remove_session,
+            sessions::set_workspace,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            browser::browser_open,
+            browser::browser_bounds,
+            browser::browser_go,
+            browser::browser_close,
+            browser::serve_file,
+            docker::docker_overview,
+            docker::docker_action,
+            mcp::remove_mcp,
+            skills::project_skills,
+            skills::search_skills,
+            skills::skill_audit,
+            skills::add_skill,
+            skills::remove_skill,
+            github::github_account,
+            github::github_cli_status,
+            github::github_connect,
+            github::github_disconnect,
+            github::github_repos,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Ava");
+}

@@ -1,0 +1,270 @@
+//! A project's tasks: a kanban board. A sub-task is a task with a parent, nested at most `MAX_DEPTH` levels below a
+//! board task. The order of `Project::tasks` is the order on the board and in sub-task lists.
+
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use uuid::Uuid;
+
+use crate::projects::{find, not_found, now, required};
+use crate::store::{Project, Store};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// How many levels of sub-tasks a board task can have: sub-tasks, and their own sub-tasks.
+pub const MAX_DEPTH: usize = 2;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    #[default]
+    Todo,
+    InProgress,
+    Done,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    /// Markdown.
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub status: Status,
+    /// The project service the task is about.
+    #[serde(default)]
+    pub service_id: Option<String>,
+    /// `None` for a task on the board, else the task it belongs to.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    pub created_at: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTask {
+    title: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    status: Option<Status>,
+    /// Defaults to the parent's service.
+    #[serde(default)]
+    service_id: Option<String>,
+}
+
+/// The editable fields of a task, all of them: the UI sends the task as it now is.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFields {
+    title: String,
+    description: String,
+    status: Status,
+    service_id: Option<String>,
+}
+
+#[tauri::command]
+pub fn create_task(store: State<'_, Store>, project_id: String, task: NewTask) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        create(project, task, now())?;
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn update_task(
+    store: State<'_, Store>,
+    project_id: String,
+    task_id: String,
+    fields: TaskFields,
+) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        update(project, &task_id, fields)?;
+        Ok(project.clone())
+    })
+}
+
+/// Drops a task in a board column, before `before_id`, or last when `None`.
+#[tauri::command]
+pub fn move_task(
+    store: State<'_, Store>,
+    project_id: String,
+    task_id: String,
+    status: Status,
+    before_id: Option<String>,
+) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        move_to(project, &task_id, status, before_id.as_deref())?;
+        Ok(project.clone())
+    })
+}
+
+/// Deletes a task and all its sub-tasks.
+#[tauri::command]
+pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        delete(project, &task_id)?;
+        Ok(project.clone())
+    })
+}
+
+fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
+    let title = required(task.title, "task title")?;
+    let mut service_id = check_service(project, task.service_id)?;
+    if let Some(parent_id) = &task.parent_id {
+        let parent = project
+            .tasks
+            .iter()
+            .find(|t| &t.id == parent_id)
+            .ok_or_else(not_found)?;
+        if depth(&project.tasks, parent_id) >= MAX_DEPTH {
+            return Err(format!("Sub-tasks go {MAX_DEPTH} levels deep at most."));
+        }
+        service_id = service_id.or_else(|| parent.service_id.clone());
+    }
+    project.tasks.push(Task {
+        id: Uuid::new_v4().to_string(),
+        title,
+        description: String::new(),
+        status: task.status.unwrap_or_default(),
+        service_id,
+        parent_id: task.parent_id,
+        created_at,
+    });
+    Ok(())
+}
+
+fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
+    let title = required(fields.title, "task title")?;
+    let service_id = check_service(project, fields.service_id)?;
+    let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    task.title = title;
+    task.description = fields.description.trim().to_owned();
+    task.status = fields.status;
+    task.service_id = service_id;
+    Ok(())
+}
+
+fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>) -> Result<()> {
+    let from = project.tasks.iter().position(|t| t.id == id).ok_or_else(not_found)?;
+    let mut task = project.tasks.remove(from);
+    task.status = status;
+    let to = match before {
+        Some(before) => project
+            .tasks
+            .iter()
+            .position(|t| t.id == before)
+            .ok_or_else(not_found)?,
+        None => project.tasks.len(),
+    };
+    project.tasks.insert(to, task);
+    Ok(())
+}
+
+fn delete(project: &mut Project, id: &str) -> Result<()> {
+    if !project.tasks.iter().any(|t| t.id == id) {
+        return Err(not_found());
+    }
+    let mut doomed = vec![id.to_owned()];
+    // Parents come before their sub-tasks in `doomed`, so one pass per level finds every descendant.
+    let mut i = 0;
+    while i < doomed.len() {
+        let children = project
+            .tasks
+            .iter()
+            .filter(|t| t.parent_id.as_ref() == Some(&doomed[i]))
+            .map(|t| t.id.clone())
+            .collect::<Vec<_>>();
+        doomed.extend(children);
+        i += 1;
+    }
+    project.tasks.retain(|t| !doomed.contains(&t.id));
+    Ok(())
+}
+
+/// 0 for a task on the board, 1 for its sub-tasks, and so on.
+fn depth(tasks: &[Task], id: &str) -> usize {
+    let mut depth = 0;
+    let mut current = tasks.iter().find(|t| t.id == id);
+    while let Some(parent_id) = current.and_then(|t| t.parent_id.as_deref()) {
+        depth += 1;
+        current = tasks.iter().find(|t| t.id == parent_id);
+    }
+    depth
+}
+
+/// An empty id means no service.
+fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>> {
+    match id.filter(|id| !id.is_empty()) {
+        Some(id) if !project.services.iter().any(|s| s.id == id) => Err(not_found()),
+        id => Ok(id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> Project {
+        serde_json::from_str(
+            r#"{"id":"p","name":"P","createdAt":1,"services":[{"id":"api","name":"API","createdAt":1}]}"#,
+        )
+        .unwrap()
+    }
+
+    fn add(project: &mut Project, title: &str, parent: Option<&str>, service: Option<&str>) -> Result<String> {
+        let task = NewTask {
+            title: title.into(),
+            parent_id: parent.map(Into::into),
+            status: None,
+            service_id: service.map(Into::into),
+        };
+        create(project, task, 1)?;
+        Ok(project.tasks.last().unwrap().id.clone())
+    }
+
+    fn titles(project: &Project) -> Vec<&str> {
+        project.tasks.iter().map(|t| t.title.as_str()).collect()
+    }
+
+    #[test]
+    fn sub_tasks_go_two_levels_deep_and_inherit_the_service() {
+        let mut p = project();
+        let top = add(&mut p, "Top", None, Some("api")).unwrap();
+        let sub = add(&mut p, "Sub", Some(&top), None).unwrap();
+        let subsub = add(&mut p, "Sub-sub", Some(&sub), None).unwrap();
+        assert_eq!(p.tasks[2].service_id.as_deref(), Some("api"));
+        assert!(add(&mut p, "Too deep", Some(&subsub), None).is_err());
+        assert!(add(&mut p, "Unknown service", None, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn moves_before_a_task_or_last() {
+        let mut p = project();
+        let a = add(&mut p, "A", None, None).unwrap();
+        add(&mut p, "B", None, None).unwrap();
+        let c = add(&mut p, "C", None, None).unwrap();
+        move_to(&mut p, &c, Status::InProgress, Some(&a)).unwrap();
+        assert_eq!(titles(&p), ["C", "A", "B"]);
+        assert_eq!(p.tasks[0].status, Status::InProgress);
+        move_to(&mut p, &c, Status::Done, None).unwrap();
+        assert_eq!(titles(&p), ["A", "B", "C"]);
+    }
+
+    #[test]
+    fn deleting_a_task_deletes_its_sub_tasks() {
+        let mut p = project();
+        let top = add(&mut p, "Top", None, None).unwrap();
+        let sub = add(&mut p, "Sub", Some(&top), None).unwrap();
+        add(&mut p, "Sub-sub", Some(&sub), None).unwrap();
+        add(&mut p, "Other", None, None).unwrap();
+        delete(&mut p, &top).unwrap();
+        assert_eq!(titles(&p), ["Other"]);
+    }
+}

@@ -1,0 +1,137 @@
+# Handoff
+
+## State
+
+Projects and services persisted in `ava.json` (app data dir). A service links a GitHub or GitLab repository by URL.
+Settings link a GitHub account through the GitHub CLI only: Ava detects `gh` (PATH, then Homebrew and system
+folders), checks it is signed in, and stores only the account (login, name, avatar) in `ava.json`. No token is
+stored: each GitHub call takes one from `gh auth token`, so signing out of `gh` cuts Ava off. The project page's
+"From GitHub" picker lists the account's repositories (`/user/repos`, most recently pushed first, up to 1000) and adds
+one service per picked repository, named after it. Live API check: `cargo test --workspace -- --ignored`.
+
+Project descriptions are Markdown, edited in place with `MarkdownEditor` (Tiptap 3 + `@tiptap/markdown`) and saved on
+blur.
+
+Each project has two tabs. Overview holds the description and services. Tasks is a kanban: tasks live in
+`Project::tasks` (`tasks.rs`); their order in that list is the board order, and dragging a card calls `move_task`
+(native HTML5 drag and drop, so the window has `dragDropEnabled: false`). A sub-task is a task with a `parentId`, two
+levels deep at most (`tasks::MAX_DEPTH`, mirrored as `MAX_TASK_DEPTH`); it shows in its parent's side panel, not on the
+board. Removing a service unlinks its tasks; deleting a task deletes its sub-tasks.
+
+The app is named AVA Code; the logo is `apps/desktop/brand/logo.svg` (icons regenerated from `brand/logo-1024.png`
+with `pnpm tauri icon`). The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
+
+A project's website is set on its overview; `website.rs` fetches the favicon (the largest touch icon or icon link,
+else `/favicon.ico`) once and stores it as a `data:` URL in `Project::icon`. The banner (`ProjectBanner`) is drawn from
+the project id: contour rings on a flat tint mixed into the panel colour. No stored banner yet: customisation is next.
+
+The Agents screen ports Orca's (MIT) agent logic:
+
+- Detection: the login shell's PATH (read once), then the usual install folders; `--version` for the version.
+- Accounts: an account is a folder, `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. The default account is `~/.claude` or
+  `~/.codex`; added ones live in `<app data>/agent-accounts/` and symlink settings, skills and plugins to the
+  default. Sign-in and "Open in Terminal" run the CLI in Terminal through a throwaway `.command` script. Removing a
+  Claude account also deletes its macOS keychain item (`Claude Code-credentials-<sha256(dir)[..8]>`).
+- Quota: Codex logs its limits in its session files. Claude Code hands them to its status line command, so "Track
+  quota" puts a script in `~/.claude/settings.json` `statusLine` that saves the payload to
+  `<app data>/claude-quota/limits/` and then runs the previous status line unchanged; "Turn off" restores it (a
+  backup is kept as `settings.json.ava-backup`). On this Mac the slot holds Orca's status line, which keeps working.
+- Usage: `usage.rs` parses `projects/**/*.jsonl` (Claude Code) and `sessions/**/*.jsonl` (Codex) of every account,
+  deduplicates requests, and prices each one with `pricing.rs` (API list prices, long-context tiers). Files are
+  cached in memory by size and mtime: the first scan of 6 GB takes about 3 s, later ones a fraction of a second.
+  Dev builds are optimised (`[profile.dev]` in the root `Cargo.toml`) because unoptimised parsing is far slower.
+
+The status bar (`components/statusbar/`, `status.rs`): quotas of each agent's active account (Claude's tap is on by
+default now; turning it off is remembered in `Settings::claude_quota_off`), keep awake (`caffeinate -i -w <pid>`,
+always or while a `claude`/`codex` process runs, checked every 15 s), CLI updates (npm registry `latest`, the update
+runs the CLI's own `update` in Terminal), resources (`ps` trees of AVA and of each agent, cwd from `lsof`, grouped by
+project) and listening ports (`lsof -iTCP -sTCP:LISTEN`, grouped by project, the rest under "Other ports").
+
+Services read their GitHub repository (`manifest.rs`, through the GitHub API with `gh`'s token): the root manifest
+(`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`) gives name, version, description and a few framework
+labels; a monorepo (pnpm/npm/Lerna/Cargo/Go workspaces, or several manifests under `apps/`, `packages/`, …) lists
+its packages, which "Split into sub-services" adds as services with `parent_id` and `path`. A repository is read
+once, when the project view first shows the service; the row's refresh button reads it again. GitLab is not read yet.
+
+A project has a folder on this Mac (`Project::path`), like Orca: at launch, a project without one gets the folder
+below `~/Development` (and the usual code folders) whose git `origin` is one of its services' repositories, else the
+one named like its website's host, else like the project. The overview shows it; its menu changes or forgets it
+(AppleScript `choose folder`, no plugin). The status bar groups processes and ports by it first.
+
+The Skills tab reads `skills-lock.json` in that folder (or, without a folder, on the first GitHub repository, read
+only), shows each skill's security report from skills.sh (`/api/v1/skills/audit/<source>/<skill>`: Gen, Socket,
+Snyk…; worst result wins: Clean, Review, Flagged, Not scanned), and searches skills.sh (`/api/search`; there is no
+public leaderboard). Adding and removing open Terminal on `npx skills add|remove` in the folder, so the CLI asks
+which agents; the list reloads when AVA comes back to the front.
+
+A monorepo split into sub-services is replaced by them in the list: the parent stays in the data, hidden, and shows
+again if every sub-service is removed. Covers: `Project::banner` (`cover.rs`), images searched on Openverse (no key;
+Unsplash needs an API key, which AVA would have to store).
+
+A file explorer sits on the right of a project with a folder (`files.rs`, `FileExplorer.tsx`): lazy tree, git
+colours from `git status --porcelain`, filter, resizable, context menu (editor, default app, Terminal, Finder, paths).
+The editor is the first of Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA found. Two tabs, like Orca: Files (the
+tree) and Changes (the changed files, conflicts first, a click opens the file; no staging or diff yet).
+
+The MCP tab (`mcp.rs`, `McpView.tsx`) works like Skills on the folder's `.mcp.json`: each server gets local checks
+(literal secrets, unpinned `npx`/`uvx`/`docker` packages, privileged containers, `sh -c`, plain HTTP), and the MCP
+Registry (`registry.modelcontextprotocol.io/v0/servers`) is searched to add one; secrets are written as `${VAR}`.
+
+A project is linked to its folder, the folder to its `origin` repository, the repository to its services
+(`folders::link_repo`, run once per project when it opens): a new project creates `~/Development/<slug>` with
+`git init`; "Open an existing folder…" adds or reopens a project from a folder. The window keeps its size and place
+(`tauri-plugin-window-state`). `Cargo.toml` sets `incremental = false` in the dev profile: incremental builds at
+opt-level 1 sometimes failed to link and killed `tauri dev`.
+
+The window has one light title bar (`TitleBar.tsx`): logo and "AVA", then each view's tabs and actions, put there with
+`TitleBarSlot`. Tabs (`Tabs.tsx`) have a sliding pill with a slight overshoot; motion tokens (`animate-enter`, `-pop`,
+`-fade`, `-slide-in`) live in `styles.css` and respect reduced motion.
+
+The overview reads the project's GitHub repository (`repo_overview.rs`, `RepoOverview.tsx`; a selector when there
+are several): description, topics, stars, forks, issues, license, then the README (sanitised, relative links and
+images pointed at GitHub; it replaces the project description, which shows only without a README), and a side column
+with weekly activity, releases or tags, languages, contributors and recent commits. Cached for the session, read again
+after ten minutes or with the sync button. GitHub computes the activity on first request: it is asked again after 4s.
+
+Settings are a modal over nearly the whole window, Discord-like (`SettingsModal`): the GitHub account and a search
+over the sections on the left (Connected accounts, Agents, Usage and costs, Keep awake, Editor, About); agents and
+usage moved there from the rail. The rail's settings button shows
+the gh account's avatar. The usage-limit segments of the status bar are one popup for both agents.
+
+Sessions (`sessions.rs`, `SessionsView.tsx`) are Orca's workspaces: a git worktree on a new branch in
+`~/ava/sessions/<folder>/<name>`, made with `git worktree add --no-track -b`. Git lists them (worktrees made elsewhere
+show too); `Project::sessions` keeps only the name, base, task and agent. A session can start from a task, whose title
+and description become the agent's first prompt. Removing one deletes the worktree, and the branch if asked.
+
+Agents: Claude Code, Codex, Cursor (`cursor-agent`, one account) and Antigravity (`agy`, accounts through
+`ANTIGRAVITY_APP_DATA_DIR`). Usage, costs and limits are read for Claude Code and Codex only.
+
+The rail starts with a home button (the AVA logo) above a rule: the home page (`HomeView.tsx`) shows the agents
+running now and where, the tasks in progress across projects, and the projects. The title bar has no name anymore;
+the traffic lights sit at (20, 22) in a 44px bar.
+
+## Next ideas (unordered, to try)
+
+- Read repository metadata (default branch, last pipeline, open PRs/MRs) with the linked account.
+- Link a GitLab account too, with the same picker.
+- Service kinds (web, API, worker, DB) and environments.
+- Project overview page: health of every service at a glance.
+- Hook agents (Hermes, `docker-compose.yml`) to a service.
+
+## Code tab, palette, appearance (December 2026)
+
+- **Code tab**: CodeMirror 6, VS Code-like tabs (a preview tab in italics until edited or double-clicked), ⌘S, ⌘W,
+  ⌃Tab. Problems from the project's linters (`lint.rs`) underline the code; the status bar counts them.
+- **Explorer**: Files, Changes and Search (⇧⌘F, git grep with case, word and regex toggles). Material Icon Theme
+  icons, with custom mappings in settings.json (`icons.files.associations`, `icons.folders.associations`,
+  `icons.theme: "minimal"`). Context menu in Orca's manner: new file or folder, copy, cut, paste, duplicate, paths, open
+  in, reveal, rename (Enter), delete to the Trash (⌘⌫).
+- **⌘K palette** (⌘P files, ⇧⌘P commands), Matepedia-style. All shortcuts in `lib/commands.ts`; the macOS menu has no
+  Close Window, so ⌘W closes the file.
+- **Appearance**: 18 themes (`packages/theme/themes.css`), bundled fonts (Schibsted Grotesk and Fira Code by default),
+  a font picker listing the Mac's fonts, text and code sizes, ligatures, zoom (⌘= ⌘- ⌘0).
+- **settings.json** in the app data dir holds the settings; AVA reads it again every 2 s while in front, comments
+  allowed. Keep-awake and agent settings still live in `ava.json`.
+- The window saves its size and place as it moves (a `tauri dev` rebuild kills the app); the open page is remembered.
+- Next: internal browser and HTML preview server, Discord rich presence (vscord-like), the Hermes orchestrator on Home,
+  the global task-board MCP.

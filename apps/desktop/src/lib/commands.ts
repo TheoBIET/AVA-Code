@@ -1,0 +1,258 @@
+import { useEffect, useRef } from 'react';
+
+/**
+ * AVA's commands: each has a name, a shortcut and a place in the ⌘K palette. A key press or the palette emits the
+ * command; the component that owns it listens with `useCommand`. So shortcuts live in one table, like VS Code's
+ * keybindings, and no component needs to know who triggered it.
+ */
+export type CommandId =
+  | 'palette'
+  | 'quickOpen'
+  | 'commands'
+  | 'home'
+  | 'settings'
+  | 'newProject'
+  | 'nextProject'
+  | 'previousProject'
+  | 'project1'
+  | 'project2'
+  | 'project3'
+  | 'project4'
+  | 'project5'
+  | 'project6'
+  | 'project7'
+  | 'project8'
+  | 'project9'
+  | 'nextView'
+  | 'previousView'
+  | 'view.overview'
+  | 'view.tasks'
+  | 'view.sessions'
+  | 'view.code'
+  | 'view.skills'
+  | 'view.mcp'
+  | 'toggleExplorer'
+  | 'toggleProjects'
+  | 'newTerminal'
+  | 'newBrowser'
+  | 'showFiles'
+  | 'showChanges'
+  | 'search'
+  | 'findInExplorer'
+  | 'save'
+  | 'markdownPreview'
+  | 'closeEditor'
+  | 'nextEditor'
+  | 'previousEditor'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'zoomReset';
+
+export type Command = {
+  id: CommandId;
+  label: string;
+  group: 'General' | 'Navigation' | 'Projects' | 'Views' | 'Files' | 'Editor' | 'Appearance';
+  /** In the `mod+shift+k` form: `mod` is ⌘ on a Mac, and Ctrl works too. */
+  keys: string[];
+  /** Left out of the palette. */
+  hidden?: boolean;
+};
+
+const PROJECT_SLOTS = [
+  'project1',
+  'project2',
+  'project3',
+  'project4',
+  'project5',
+  'project6',
+  'project7',
+  'project8',
+  'project9',
+] as const satisfies CommandId[];
+
+const projectSlots: Command[] = PROJECT_SLOTS.map((id, i) => ({
+  id,
+  label: `Go to project ${i + 1}`,
+  group: 'Projects',
+  keys: [`mod+${i + 1}`],
+  hidden: true,
+}));
+
+export const COMMANDS: Command[] = [
+  { id: 'palette', label: 'Search everything', group: 'General', keys: ['mod+k'], hidden: true },
+  { id: 'quickOpen', label: 'Go to file…', group: 'Files', keys: ['mod+p'] },
+  { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
+  { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
+  { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
+  { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
+  { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
+  { id: 'previousProject', label: 'Previous project', group: 'Projects', keys: ['mod+alt+up', 'ctrl+alt+up'] },
+  ...projectSlots,
+  { id: 'nextView', label: 'Next tab', group: 'Views', keys: ['mod+shift+]', 'mod+alt+right'] },
+  { id: 'previousView', label: 'Previous tab', group: 'Views', keys: ['mod+shift+[', 'mod+alt+left'] },
+  { id: 'view.overview', label: 'Show overview', group: 'Views', keys: ['ctrl+1'] },
+  { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: ['ctrl+2'] },
+  { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: ['ctrl+3'] },
+  { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
+  { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
+  { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
+  { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['mod+b'] },
+  { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
+  { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
+  { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+shift+o'] },
+  { id: 'showFiles', label: 'Show files', group: 'Files', keys: ['mod+shift+e'] },
+  { id: 'showChanges', label: 'Show changes', group: 'Files', keys: ['mod+shift+g', 'ctrl+shift+g'] },
+  { id: 'search', label: 'Search in files', group: 'Files', keys: ['mod+shift+f'] },
+  { id: 'findInExplorer', label: 'Find in the explorer', group: 'Files', keys: ['mod+alt+f'] },
+  { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
+  { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
+  { id: 'closeEditor', label: 'Close the file', group: 'Editor', keys: ['mod+w'] },
+  { id: 'nextEditor', label: 'Next file', group: 'Editor', keys: ['ctrl+tab', 'mod+alt+pagedown'] },
+  { id: 'previousEditor', label: 'Previous file', group: 'Editor', keys: ['ctrl+shift+tab', 'mod+alt+pageup'] },
+  { id: 'zoomIn', label: 'Zoom in', group: 'Appearance', keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'] },
+  { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
+  { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
+];
+
+const EVENT = 'ava:command';
+
+const known = new Set<string>(COMMANDS.map((c) => c.id));
+const isCommand = (value: unknown): value is CommandId => typeof value === 'string' && known.has(value);
+
+export function runCommand(id: CommandId) {
+  window.dispatchEvent(new CustomEvent<CommandId>(EVENT, { detail: id }));
+}
+
+/** Calls `handler` when the command runs; the latest handler, without re-subscribing. */
+export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId) => void) {
+  const latest = useRef(handler);
+  latest.current = handler;
+  const ids = Array.isArray(id) ? id.join(' ') : id;
+  useEffect(() => {
+    const wanted = new Set(ids.split(' '));
+    const listener = (event: Event) => {
+      if (!(event instanceof CustomEvent) || !isCommand(event.detail)) return;
+      if (wanted.has(event.detail)) latest.current(event.detail);
+    };
+    window.addEventListener(EVENT, listener);
+    return () => window.removeEventListener(EVENT, listener);
+  }, [ids]);
+}
+
+const isMac = navigator.platform.toLowerCase().includes('mac');
+
+/** The key press as `mod+shift+k`; ⌘ and Ctrl both count as `mod`, and Ctrl alone as `ctrl` too. */
+function chords(event: KeyboardEvent): string[] {
+  const key = KEYS[event.key] ?? (event.code.startsWith('Digit') ? event.code.slice(5) : event.key.toLowerCase());
+  const shift = event.shiftKey ? 'shift+' : '';
+  const alt = event.altKey ? 'alt+' : '';
+  const out: string[] = [];
+  // Ctrl alone first reads as `ctrl`, so ⌃1 shows a tab while ⌘1 opens a project.
+  if (event.ctrlKey && !event.metaKey) out.push(`ctrl+${alt}${shift}${key}`);
+  if (event.metaKey || event.ctrlKey) out.push(`mod+${alt}${shift}${key}`);
+  if (!event.metaKey && !event.ctrlKey) out.push(`${alt}${shift}${key}`);
+  return out;
+}
+
+const KEYS: Record<string, string> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  PageUp: 'pageup',
+  PageDown: 'pagedown',
+  Tab: 'tab',
+  '}': ']',
+  '{': '[',
+  '+': '+',
+  _: '-',
+};
+
+const byChord = new Map<string, CommandId>();
+for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
+
+/**
+ * Runs the command of each key press, in the whole window. In rich text ⌘B stays bold; elsewhere fields keep their
+ * plain keys, since every command needs a modifier but Ctrl+Tab.
+ */
+export function useShortcuts() {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const id = commandFor(event);
+      if (!id) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (id === 'toggleExplorer' && target?.closest('.ProseMirror')) return;
+      event.preventDefault();
+      runCommand(id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+}
+
+/** The command a key press runs, if any. */
+export function commandFor(event: KeyboardEvent): CommandId | null {
+  // On a Mac, Alt changes the character: read the physical key for Alt chords.
+  if (isMac && event.altKey && event.code.startsWith('Key')) {
+    const key = event.code.slice(3).toLowerCase();
+    const mod = event.metaKey || event.ctrlKey ? 'mod+' : '';
+    return byChord.get(`${mod}alt+${event.shiftKey ? 'shift+' : ''}${key}`) ?? null;
+  }
+  for (const chord of chords(event)) {
+    const id = byChord.get(chord);
+    if (id) return id;
+  }
+  return null;
+}
+
+/** `mod+shift+k` as the Mac writes it: ⇧⌘K. */
+export function shortcutLabel(keys: string): string {
+  const parts = keys.split('+');
+  const key = parts.pop() ?? '';
+  const symbols: Record<string, string> = {
+    mod: isMac ? '⌘' : 'Ctrl+',
+    ctrl: isMac ? '⌃' : 'Ctrl+',
+    shift: isMac ? '⇧' : 'Shift+',
+    alt: isMac ? '⌥' : 'Alt+',
+  };
+  const names: Record<string, string> = {
+    up: '↑',
+    down: '↓',
+    left: '←',
+    right: '→',
+    tab: 'Tab',
+    pageup: 'PgUp',
+    pagedown: 'PgDn',
+    backspace: '⌫',
+    enter: '↩',
+    ',': ',',
+  };
+  const order = ['ctrl', 'alt', 'shift', 'mod'];
+  const mods = parts.sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((m) => symbols[m] ?? m);
+  return mods.join('') + (names[key] ?? key.toUpperCase());
+}
+
+const OPEN_FILE = 'ava:open-file';
+
+/** Asks the open project to show a file in its Code tab (from the palette, say). */
+export function requestOpenFile(path: string, line?: number) {
+  window.dispatchEvent(new CustomEvent(OPEN_FILE, { detail: { path, line } }));
+}
+
+export function useOpenFileRequest(handler: (path: string, line?: number) => void) {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => {
+    const listener = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      const detail: unknown = event.detail;
+      if (typeof detail !== 'object' || detail === null || !('path' in detail) || typeof detail.path !== 'string')
+        return;
+      const line = 'line' in detail && typeof detail.line === 'number' ? detail.line : undefined;
+      latest.current(detail.path, line);
+    };
+    window.addEventListener(OPEN_FILE, listener);
+    return () => window.removeEventListener(OPEN_FILE, listener);
+  }, []);
+}

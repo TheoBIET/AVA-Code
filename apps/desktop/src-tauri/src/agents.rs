@@ -1,0 +1,845 @@
+//! Coding agents installed on the machine (Claude Code, Codex) and the accounts they run with.
+//!
+//! An account is a folder the CLI keeps its login in: `CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex,
+//! as Orca (MIT) does. The user's own login (`~/.claude`, `~/.codex`) is the default account; each added account
+//! gets a folder in the app data dir, sharing settings, skills and plugins with the default one through symlinks.
+//! Signing in and launching run the CLI in Terminal, so its own interactive login flow works unchanged.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tauri::State;
+use uuid::Uuid;
+
+use crate::projects::{not_found, now, required};
+use crate::quota::{self, Quota, TapStatus};
+use crate::store::Store;
+use crate::usage::UsageState;
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentKind {
+    Claude,
+    Codex,
+    /// Cursor's CLI, `cursor-agent`.
+    Cursor,
+    /// Google Antigravity's CLI, `agy`.
+    Antigravity,
+}
+
+impl AgentKind {
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Cursor => "cursor-agent",
+            Self::Antigravity => "agy",
+        }
+    }
+
+    /// The variable that points the CLI at another login folder; `None` when it has none, so one account only.
+    fn home_variable(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => Some("CLAUDE_CONFIG_DIR"),
+            Self::Codex => Some("CODEX_HOME"),
+            Self::Cursor => None,
+            Self::Antigravity => Some("ANTIGRAVITY_APP_DATA_DIR"),
+        }
+    }
+
+    /// Whether AVA reads its logs for usage, costs and limits.
+    pub fn tracks_usage(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
+    /// Where the CLI keeps its login when no folder is set.
+    pub fn default_home(self) -> PathBuf {
+        home().join(match self {
+            Self::Claude => ".claude",
+            Self::Codex => ".codex",
+            Self::Cursor => ".cursor",
+            Self::Antigravity => ".gemini/antigravity-cli",
+        })
+    }
+
+    pub fn default_account_id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude-default",
+            Self::Codex => "codex-default",
+            Self::Cursor => "cursor-default",
+            Self::Antigravity => "antigravity-default",
+        }
+    }
+
+    fn login_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &["auth", "login"],
+            Self::Codex | Self::Cursor => &["login"],
+            // `agy` signs in on its first run.
+            Self::Antigravity => &[],
+        }
+    }
+
+    /// What an added account shares with the default one.
+    fn shared(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &[
+                "settings.json",
+                "CLAUDE.md",
+                "commands",
+                "agents",
+                "skills",
+                "plugins",
+                "output-styles",
+                "keybindings.json",
+            ],
+            Self::Codex => &[
+                "config.toml",
+                "AGENTS.md",
+                "prompts",
+                "skills",
+                "rules",
+                "plugins",
+                "hooks.json",
+            ],
+            Self::Cursor => &[],
+            Self::Antigravity => &["builtin"],
+        }
+    }
+}
+
+/// An account added in Ava. The default accounts are not stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccount {
+    pub id: String,
+    pub kind: AgentKind,
+    pub label: String,
+    /// The folder the CLI keeps this account's login in.
+    pub home: PathBuf,
+    pub created_at: u64,
+}
+
+/// The account each agent launches with; `None` is the default account.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ActiveAccounts {
+    #[serde(default)]
+    pub claude: Option<String>,
+    #[serde(default)]
+    pub codex: Option<String>,
+    #[serde(default)]
+    pub antigravity: Option<String>,
+}
+
+impl ActiveAccounts {
+    fn get(&self, kind: AgentKind) -> Option<&String> {
+        match kind {
+            AgentKind::Claude => self.claude.as_ref(),
+            AgentKind::Codex => self.codex.as_ref(),
+            AgentKind::Antigravity => self.antigravity.as_ref(),
+            // A single account.
+            AgentKind::Cursor => None,
+        }
+    }
+
+    fn set(&mut self, kind: AgentKind, id: Option<String>) {
+        match kind {
+            AgentKind::Claude => self.claude = id,
+            AgentKind::Codex => self.codex = id,
+            AgentKind::Antigravity => self.antigravity = id,
+            AgentKind::Cursor => {}
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub agents: Vec<AgentInfo>,
+    pub claude_quota_tracking: TapStatus,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    pub kind: AgentKind,
+    pub name: &'static str,
+    /// `None` when the CLI is not installed.
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub accounts: Vec<AccountView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    pub id: String,
+    pub kind: AgentKind,
+    pub label: String,
+    pub home: String,
+    /// The user's own login, not an account added in Ava.
+    pub is_default: bool,
+    pub active: bool,
+    pub signed_in: bool,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    pub organization: Option<String>,
+    pub quota: Option<Quota>,
+}
+
+/// One account to show: the default one or an added one.
+struct Account {
+    id: String,
+    kind: AgentKind,
+    label: String,
+    home: PathBuf,
+    is_default: bool,
+}
+
+#[tauri::command]
+pub async fn agents_overview(store: State<'_, Store>, usage: State<'_, UsageState>) -> Result<Overview> {
+    let (accounts, active) = store.read(|d| (d.settings.agent_accounts.clone(), d.settings.active_agents.clone()));
+    let data_dir = store.dir();
+    let usage = usage.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || overview(&accounts, &active, &data_dir, &usage))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Adds an account and opens Terminal on its sign-in.
+#[tauri::command]
+pub fn agent_add_account(store: State<'_, Store>, kind: AgentKind, label: String) -> Result<()> {
+    let label = required(label, "account name")?;
+    if kind.home_variable().is_none() {
+        return Err(format!(
+            "{} has a single account: sign in again to change it.",
+            kind.name()
+        ));
+    }
+    let program = find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
+    let id = Uuid::new_v4().to_string();
+    let home = store.dir().join("agent-accounts").join(kind.command()).join(&id);
+    fs::create_dir_all(&home).map_err(|e| format!("could not create {}: {e}", home.display()))?;
+    share_with_default(kind, &home);
+    let account = AgentAccount {
+        id,
+        kind,
+        label,
+        home: home.clone(),
+        created_at: now(),
+    };
+    store.write(|d| {
+        d.settings.agent_accounts.push(account);
+        Ok(())
+    })?;
+    open_in_terminal(&store.dir(), kind, &home, false, None, &program, kind.login_args())
+}
+
+/// Opens Terminal on the account's sign-in, to sign in again or into another account.
+#[tauri::command]
+pub fn agent_sign_in(store: State<'_, Store>, account_id: String) -> Result<()> {
+    let account = find_account(&store, &account_id)?;
+    let program = find_command(account.kind).ok_or_else(|| format!("{} is not installed.", account.kind.name()))?;
+    open_in_terminal(
+        &store.dir(),
+        account.kind,
+        &account.home,
+        account.is_default,
+        None,
+        &program,
+        account.kind.login_args(),
+    )
+}
+
+/// Opens the agent in Terminal with this account, in `cwd` (the home folder by default).
+#[tauri::command]
+pub fn agent_open(store: State<'_, Store>, account_id: String, cwd: Option<String>) -> Result<()> {
+    let account = find_account(&store, &account_id)?;
+    let program = find_command(account.kind).ok_or_else(|| format!("{} is not installed.", account.kind.name()))?;
+    let cwd = cwd.map(PathBuf::from).unwrap_or_else(home);
+    open_in_terminal(
+        &store.dir(),
+        account.kind,
+        &account.home,
+        account.is_default,
+        Some(&cwd),
+        &program,
+        &[],
+    )
+}
+
+#[tauri::command]
+pub fn agent_set_active(store: State<'_, Store>, kind: AgentKind, account_id: String) -> Result<()> {
+    store.write(|d| {
+        let id = if account_id == kind.default_account_id() {
+            None
+        } else if d
+            .settings
+            .agent_accounts
+            .iter()
+            .any(|a| a.id == account_id && a.kind == kind)
+        {
+            Some(account_id)
+        } else {
+            return Err(not_found());
+        };
+        d.settings.active_agents.set(kind, id);
+        Ok(())
+    })
+}
+
+/// Forgets an added account and deletes its folder and, for Claude Code on macOS, its keychain login.
+#[tauri::command]
+pub fn agent_remove_account(store: State<'_, Store>, account_id: String) -> Result<()> {
+    let account = store.write(|d| {
+        let at = d
+            .settings
+            .agent_accounts
+            .iter()
+            .position(|a| a.id == account_id)
+            .ok_or_else(not_found)?;
+        let account = d.settings.agent_accounts.remove(at);
+        if d.settings.active_agents.get(account.kind) == Some(&account.id) {
+            d.settings.active_agents.set(account.kind, None);
+        }
+        Ok(account)
+    })?;
+    if account.kind == AgentKind::Claude && cfg!(target_os = "macos") {
+        let _ = run(
+            Command::new("/usr/bin/security").args(["delete-generic-password", "-s", &keychain_service(&account.home)]),
+            Duration::from_secs(5),
+        );
+    }
+    // Only ever a folder Ava created for the account.
+    if account.home.starts_with(store.dir()) {
+        let _ = fs::remove_dir_all(&account.home);
+    }
+    Ok(())
+}
+
+fn overview(accounts: &[AgentAccount], active: &ActiveAccounts, data_dir: &Path, usage: &UsageState) -> Overview {
+    let agents = AgentKind::ALL
+        .iter()
+        .map(|&kind| {
+            let path = find_command(kind);
+            let version = path.as_deref().and_then(version_of);
+            let active_id = active.get(kind).map_or(kind.default_account_id(), String::as_str);
+            let accounts = all_accounts(kind, accounts)
+                .into_iter()
+                .map(|account| {
+                    let quota = match kind {
+                        AgentKind::Claude => quota::claude(data_dir, account.is_default, &account.home),
+                        AgentKind::Codex => usage.codex_quota(&account.home),
+                        AgentKind::Cursor | AgentKind::Antigravity => None,
+                    };
+                    view(account, active_id, quota)
+                })
+                .collect();
+            AgentInfo {
+                kind,
+                name: kind.name(),
+                path: path.map(|p| p.display().to_string()),
+                version,
+                accounts,
+            }
+        })
+        .collect();
+    Overview {
+        agents,
+        claude_quota_tracking: quota::tap_status(data_dir),
+    }
+}
+
+/// The default account, then the added ones.
+fn all_accounts(kind: AgentKind, added: &[AgentAccount]) -> Vec<Account> {
+    let default = Account {
+        id: kind.default_account_id().to_owned(),
+        kind,
+        label: "Default".to_owned(),
+        home: kind.default_home(),
+        is_default: true,
+    };
+    let added = added.iter().filter(|a| a.kind == kind).map(|a| Account {
+        id: a.id.clone(),
+        kind,
+        label: a.label.clone(),
+        home: a.home.clone(),
+        is_default: false,
+    });
+    std::iter::once(default).chain(added).collect()
+}
+
+/// Every account's agent and folder, for the usage scan.
+pub fn usage_sources(added: &[AgentAccount]) -> Vec<(String, AgentKind, PathBuf)> {
+    AgentKind::ALL
+        .iter()
+        .filter(|kind| kind.tracks_usage())
+        .flat_map(|&kind| all_accounts(kind, added))
+        .map(|a| (a.id, a.kind, a.home))
+        .collect()
+}
+
+fn find_account(store: &Store, id: &str) -> Result<Account> {
+    let added = store.read(|d| d.settings.agent_accounts.clone());
+    AgentKind::ALL
+        .iter()
+        .flat_map(|&kind| all_accounts(kind, &added))
+        .find(|a| a.id == id)
+        .ok_or_else(not_found)
+}
+
+fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView {
+    let identity = match account.kind {
+        AgentKind::Claude => claude_identity(&account.home, account.is_default),
+        AgentKind::Codex => codex_identity(&account.home),
+        AgentKind::Cursor => cursor_identity(),
+        AgentKind::Antigravity => antigravity_identity(&account.home),
+    };
+    AccountView {
+        active: account.id == active_id,
+        id: account.id,
+        kind: account.kind,
+        label: account.label,
+        home: account.home.display().to_string(),
+        is_default: account.is_default,
+        signed_in: identity.signed_in,
+        email: identity.email,
+        plan: identity.plan,
+        organization: identity.organization,
+        quota,
+    }
+}
+
+#[derive(Default)]
+struct Identity {
+    signed_in: bool,
+    email: Option<String>,
+    plan: Option<String>,
+    organization: Option<String>,
+}
+
+/// Claude Code keeps the signed-in account in `.claude.json`: next to `~/.claude` by default, inside the folder
+/// otherwise.
+fn claude_identity(home_dir: &Path, is_default: bool) -> Identity {
+    let file = if is_default {
+        home().join(".claude.json")
+    } else {
+        home_dir.join(".claude.json")
+    };
+    let Some(json) = read_json(&file) else {
+        return Identity::default();
+    };
+    let account = &json["oauthAccount"];
+    let text = |key: &str| account[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    let email = text("emailAddress");
+    Identity {
+        signed_in: email.is_some(),
+        email,
+        plan: text("planDisplayName"),
+        organization: text("organizationName"),
+    }
+}
+
+/// Cursor keeps its login in the keychain: `cursor-agent status` says whether there is one.
+fn cursor_identity() -> Identity {
+    let Some(program) = find_command(AgentKind::Cursor) else {
+        return Identity::default();
+    };
+    let output = run(Command::new(program).arg("status"), Duration::from_secs(5));
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    Identity {
+        signed_in: text.contains("Logged in") && !text.contains("Not logged in"),
+        ..Identity::default()
+    }
+}
+
+/// Antigravity's CLI leaves its sign-in state in `cache/` and names the account in its login logs.
+fn antigravity_identity(home_dir: &Path) -> Identity {
+    if !home_dir.join("cache").join("acp-auth-state.json").exists() {
+        return Identity::default();
+    }
+    let mut logs: Vec<PathBuf> = fs::read_dir(home_dir.join("log"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("acp-login-"))
+        })
+        .collect();
+    logs.sort();
+    let email = logs.last().and_then(|log| {
+        let text = fs::read_to_string(log).ok()?;
+        let line = text
+            .lines()
+            .rev()
+            .find(|l| l.contains("authenticated successfully as "))?;
+        Some(line.rsplit("authenticated successfully as ").next()?.trim().to_owned())
+    });
+    Identity {
+        signed_in: true,
+        email,
+        ..Identity::default()
+    }
+}
+
+/// Codex keeps its login in `auth.json`: a ChatGPT sign-in (an OpenID token naming the account) or an API key.
+fn codex_identity(home_dir: &Path) -> Identity {
+    let Some(auth) = read_json(&home_dir.join("auth.json")) else {
+        return Identity::default();
+    };
+    if let Some(claims) = auth["tokens"]["id_token"].as_str().and_then(jwt_claims) {
+        let email = claims["email"]
+            .as_str()
+            .or_else(|| claims["https://api.openai.com/profile"]["email"].as_str())
+            .map(str::to_owned);
+        let plan = claims["https://api.openai.com/auth"]["chatgpt_plan_type"]
+            .as_str()
+            .map(capitalize);
+        return Identity {
+            signed_in: true,
+            email,
+            plan,
+            organization: None,
+        };
+    }
+    let api_key = auth["OPENAI_API_KEY"].as_str().is_some_and(|k| !k.is_empty());
+    Identity {
+        signed_in: api_key,
+        plan: api_key.then(|| "API key".to_owned()),
+        ..Identity::default()
+    }
+}
+
+/// The claims of a JWT, unverified: only to show who is signed in.
+fn jwt_claims(token: &str) -> Option<Value> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+pub fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// Links the default account's settings, skills and plugins into a new account's folder.
+fn share_with_default(kind: AgentKind, account_home: &Path) {
+    let default = kind.default_home();
+    for name in kind.shared() {
+        let (source, target) = (default.join(name), account_home.join(name));
+        if source.exists() && fs::symlink_metadata(&target).is_err() {
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&source, &target);
+        }
+    }
+}
+
+/// Claude Code's macOS keychain item for a config folder: its path's SHA-256, first 8 hex digits.
+fn keychain_service(config_dir: &Path) -> String {
+    let digest = Sha256::digest(config_dir.to_string_lossy().as_bytes());
+    let hex: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    format!("Claude Code-credentials-{hex}")
+}
+
+/// Runs the agent in a new Terminal window through a throwaway `.command` script (it deletes itself).
+pub fn open_in_terminal(
+    data_dir: &Path,
+    kind: AgentKind,
+    account_home: &Path,
+    is_default: bool,
+    cwd: Option<&Path>,
+    program: &Path,
+    args: &[&str],
+) -> Result<()> {
+    let mut script = String::from("#!/bin/sh\nrm -f -- \"$0\"\n");
+    match (kind.home_variable(), is_default) {
+        (Some(variable), true) => script.push_str(&format!("unset {variable}\n")),
+        (Some(variable), false) => script.push_str(&format!(
+            "export {variable}={}\n",
+            quote(&account_home.to_string_lossy())
+        )),
+        (None, _) => {}
+    }
+    if !is_default && kind == AgentKind::Claude {
+        // A key in the environment would win over the account's login.
+        script.push_str("unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN\n");
+    }
+    if let Some(cwd) = cwd {
+        script.push_str(&format!("cd {} || exit 1\n", quote(&cwd.to_string_lossy())));
+    }
+    script.push_str(&exec_line(program, args));
+    launch(data_dir, &script)
+}
+
+/// Opens the agent in Terminal, in `cwd`, with the account it launches with (the default one if that is gone).
+pub fn open_with_active(store: &Store, kind: AgentKind, cwd: &Path, args: &[&str]) -> Result<()> {
+    let id = store
+        .read(|d| d.settings.active_agents.get(kind).cloned())
+        .unwrap_or_else(|| kind.default_account_id().to_owned());
+    let account = find_account(store, &id).or_else(|_| find_account(store, kind.default_account_id()))?;
+    let program = find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
+    open_in_terminal(
+        &store.dir(),
+        kind,
+        &account.home,
+        account.is_default,
+        Some(cwd),
+        &program,
+        args,
+    )
+}
+
+/// Runs a command in a new Terminal window, in `cwd`, so the person sees it and can answer its questions.
+pub fn run_in_terminal(data_dir: &Path, cwd: &Path, program: &Path, args: &[&str]) -> Result<()> {
+    let script = format!(
+        "#!/bin/sh\nrm -f -- \"$0\"\ncd {} || exit 1\n{}",
+        quote(&cwd.to_string_lossy()),
+        exec_line(program, args)
+    );
+    launch(data_dir, &script)
+}
+
+fn exec_line(program: &Path, args: &[&str]) -> String {
+    let mut line = format!("exec {}", quote(&program.to_string_lossy()));
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote(arg));
+    }
+    line.push('\n');
+    line
+}
+
+/// Writes the script as a `.command` file, which deletes itself, and opens it in Terminal.
+fn launch(data_dir: &Path, script: &str) -> Result<()> {
+    let dir = data_dir.join("launch");
+    let file = dir.join(format!("{}.command", Uuid::new_v4()));
+    let write = || -> std::io::Result<()> {
+        fs::create_dir_all(&dir)?;
+        fs::write(&file, script)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let status = Command::new("/usr/bin/open")
+        .args(["-a", "Terminal"])
+        .arg(&file)
+        .status()
+        .map_err(|e| format!("could not open Terminal: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Terminal did not open.".to_owned())
+    }
+}
+
+/// Single-quotes a word for `sh`.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+/// The agent's CLI: on the login shell's PATH, then in the usual install folders. Apps started from the Dock get a
+/// minimal PATH, so the login shell is asked for the real one once.
+pub fn find_command(kind: AgentKind) -> Option<PathBuf> {
+    find_program(kind.command())
+}
+
+/// A program on the login shell's PATH or in the usual install folders, e.g. `npx`.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    search_dirs()
+        .iter()
+        .map(|dir| dir.join(name))
+        .find(|path| is_executable(path))
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    let home = home();
+    let mut dirs: Vec<PathBuf> = login_path().to_vec();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    // Version managers before system folders, as Orca orders them.
+    for dir in [
+        ".local/bin",
+        ".claude/local",
+        ".volta/bin",
+        ".asdf/shims",
+        ".local/share/mise/shims",
+        "Library/pnpm",
+        ".local/share/pnpm",
+        ".yarn/bin",
+        ".npm-global/bin",
+        ".bun/bin",
+    ] {
+        dirs.push(home.join(dir));
+    }
+    if let Ok(versions) = fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut nodes: Vec<PathBuf> = versions.flatten().map(|e| e.path().join("bin")).collect();
+        nodes.sort();
+        dirs.extend(nodes.into_iter().rev());
+    }
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    dirs
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
+/// The PATH the user's login shell sets up, read once.
+fn login_path() -> &'static [PathBuf] {
+    static PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        const MARK: &str = "__AVA_PATH__";
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+        let output = run(
+            Command::new(shell).args(["-ilc", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")]),
+            Duration::from_secs(5),
+        );
+        let text = output
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        text.split(MARK)
+            .nth(1)
+            .map(|path| std::env::split_paths(path).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// `2.1.339 (Claude Code)` or `codex-cli 0.169.0`: the first word that starts with a digit.
+pub fn version_of(program: &Path) -> Option<String> {
+    let output = run(Command::new(program).arg("--version"), Duration::from_secs(5))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split_whitespace()
+        .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+        .map(str::to_owned)
+}
+
+/// Runs a command, killing it after `timeout`.
+pub fn run(command: &mut Command, timeout: Duration) -> Option<Output> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Drain stdout meanwhile, so a chatty command never blocks on a full pipe.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    Some(Output {
+        status,
+        stdout: reader.join().ok()?,
+        stderr: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quotes_for_sh() {
+        assert_eq!(quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn names_the_keychain_item_like_claude_code() {
+        let service = keychain_service(Path::new("/tmp/x"));
+        assert!(service.starts_with("Claude Code-credentials-"));
+        assert_eq!(service.len(), "Claude Code-credentials-".len() + 8);
+    }
+
+    #[test]
+    fn reads_a_codex_login() {
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"email":"a@b.c","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}"#);
+        let dir = std::env::temp_dir().join(format!("ava-codex-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("auth.json"),
+            format!(r#"{{"tokens":{{"id_token":"h.{claims}.s"}}}}"#),
+        )
+        .unwrap();
+        let id = codex_identity(&dir);
+        assert!(id.signed_in);
+        assert_eq!(id.email.as_deref(), Some("a@b.c"));
+        assert_eq!(id.plan.as_deref(), Some("Plus"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Detection on this machine: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs Claude Code and Codex installed"]
+    fn finds_the_installed_agents() {
+        for kind in AgentKind::ALL {
+            let path = find_command(kind).expect("installed");
+            assert!(version_of(&path).is_some(), "{}", path.display());
+        }
+    }
+}

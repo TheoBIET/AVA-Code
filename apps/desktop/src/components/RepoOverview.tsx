@@ -1,0 +1,509 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { Archive, CircleDot, Eye, GitFork, GitPullRequest, Lock, RotateCw, Scale, Star, Tag } from 'lucide-react';
+import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
+
+import { type RepoOverview, api, errorMessage } from '@/lib/api';
+import { formatCount } from '@/lib/format';
+import { timeAgo } from '@/lib/time';
+
+import { GitHubMark } from './GitHubMark';
+
+/** Overviews are kept for the session and read again after ten minutes, or on demand. */
+const cache = new Map<string, { at: number; value: RepoOverview }>();
+const STALE = 10 * 60_000;
+
+export type RepoState = {
+  overview: RepoOverview | null;
+  error: string | null;
+  loading: boolean;
+  syncedAt: number | null;
+  reload: () => void;
+};
+
+export function useRepoOverview(path: string | null): RepoState {
+  const cached = path ? cache.get(path) : undefined;
+  const [state, setState] = useState<{ path: string | null; value: RepoOverview | null; at: number | null }>({
+    path,
+    value: cached?.value ?? null,
+    at: cached?.at ?? null,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(
+    async (force: boolean) => {
+      if (!path) return;
+      const hit = cache.get(path);
+      if (hit) setState({ path, value: hit.value, at: hit.at });
+      if (!force && hit && Date.now() - hit.at < STALE) return;
+      setLoading(true);
+      try {
+        const value = await api.repoOverview(path);
+        const at = Date.now();
+        cache.set(path, { at, value });
+        setState({ path, value, at });
+        setError(null);
+        // GitHub computes the weekly counts on first request: ask again once it has had a moment.
+        if (value.activity === null) {
+          setTimeout(() => {
+            cache.delete(path);
+            void api.repoOverview(path).then((v) => {
+              cache.set(path, { at: Date.now(), value: v });
+              setState((s) => (s.path === path ? { path, value: v, at: Date.now() } : s));
+            });
+          }, 4000);
+        }
+      } catch (e) {
+        setError(errorMessage(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [path],
+  );
+
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+
+  const current = state.path === path;
+  return {
+    overview: current ? state.value : null,
+    error,
+    loading,
+    syncedAt: current ? state.at : null,
+    reload: () => void load(true),
+  };
+}
+
+/** The numbers and links under the project's name: one quiet row, each a link to its page on GitHub. */
+export function RepoStats({ repo, state }: { repo: RepoOverview; state: RepoState }) {
+  const items: { icon: typeof Star; label: string; title: string; href: string }[] = [
+    { icon: Star, label: formatCount(repo.stars), title: `${repo.stars} stars`, href: `${repo.url}/stargazers` },
+    { icon: GitFork, label: formatCount(repo.forks), title: `${repo.forks} forks`, href: `${repo.url}/forks` },
+    { icon: Eye, label: formatCount(repo.watchers), title: `${repo.watchers} watching`, href: `${repo.url}/watchers` },
+    {
+      icon: CircleDot,
+      label: `${formatCount(repo.openIssues)} open`,
+      title: 'Open issues and pull requests',
+      href: `${repo.url}/issues`,
+    },
+    { icon: GitPullRequest, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 text-muted">
+      <Chip href={repo.url} title={`Open ${repo.path} on GitHub`}>
+        <GitHubMark className="size-4" />
+        <span className="font-mono text-xs text-foreground">{repo.path}</span>
+        {repo.private && <Lock className="size-3.5" aria-label="Private" />}
+        {repo.archived && <Archive className="size-3.5" aria-label="Archived" />}
+      </Chip>
+      {items.map(({ icon: Icon, label, title, href }) => (
+        <Chip key={title} href={href} title={title}>
+          <Icon className="size-4" />
+          <span className="tabular-nums">{label}</span>
+        </Chip>
+      ))}
+      {repo.license && (
+        <Chip href={`${repo.url}/blob/${repo.defaultBranch}/LICENSE`} title="License">
+          <Scale className="size-4" />
+          {repo.license}
+        </Chip>
+      )}
+      <span className="ml-1 flex items-center gap-1.5 text-xs text-faint">
+        {repo.pushedAt && <>Pushed {timeAgo(repo.pushedAt)}</>}
+        <button
+          type="button"
+          title={state.syncedAt ? `Synced with GitHub ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
+          aria-label="Sync with GitHub"
+          onClick={state.reload}
+          className="grid size-5 place-items-center rounded text-faint hover:bg-hover hover:text-foreground"
+        >
+          <RotateCw className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function Chip({ href, title, children }: { href: string; title: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={() => void openUrl(href)}
+      className="flex h-7 items-center gap-1.5 rounded-md px-2 transition-colors duration-100 hover:bg-hover hover:text-foreground"
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Topics({ topics }: { topics: string[] }) {
+  if (topics.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {topics.map((t) => (
+        <button
+          key={t}
+          type="button"
+          onClick={() => void openUrl(`https://github.com/topics/${t}`)}
+          className="rounded-full bg-accent/12 px-2.5 py-0.5 text-xs text-accent transition-colors duration-100 hover:bg-accent/20"
+        >
+          {t}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The README as GitHub renders it, cleaned of anything active, with its relative links pointed at GitHub. */
+export function Readme({ repo }: { repo: RepoOverview }) {
+  const html = useMemo(() => (repo.readmeHtml ? clean(repo.readmeHtml, repo) : null), [repo]);
+  if (!html) return null;
+
+  function onClick(event: MouseEvent) {
+    const link = event.target instanceof Element ? event.target.closest('a') : null;
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute('href') ?? '';
+    if (href.startsWith('#')) {
+      const id = decodeURIComponent(href.slice(1));
+      event.currentTarget
+        .querySelector(`[id="user-content-${CSS.escape(id)}"], [id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (/^https?:/.test(href)) void openUrl(href);
+  }
+
+  return (
+    <article
+      className="readme"
+      onClick={onClick}
+      // Sanitised by `clean`: no scripts, frames, forms, styles or event handlers survive.
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+function clean(source: string, repo: RepoOverview): string {
+  const doc = new DOMParser().parseFromString(source, 'text/html');
+  doc
+    .querySelectorAll('script, style, iframe, object, embed, form, link, meta, base, frame, frameset')
+    .forEach((e) => e.remove());
+  // GitHub puts a heading's id on the permalink next to it: move it to the heading, so the table of contents works.
+  doc.querySelectorAll('a.anchor').forEach((anchor) => {
+    const heading =
+      anchor.closest('.markdown-heading')?.querySelector('h1, h2, h3, h4, h5, h6') ??
+      anchor.closest('h1, h2, h3, h4, h5, h6');
+    if (heading && anchor.id && !heading.id) heading.id = anchor.id;
+    anchor.remove();
+  });
+  const dir = repo.readmePath?.includes('/') ? repo.readmePath.replace(/\/[^/]*$/, '/') : '';
+  const absolute = (url: string, raw: boolean) => {
+    if (/^(https?:|mailto:|#|data:image\/)/i.test(url)) return url;
+    if (/^[a-z]+:/i.test(url)) return null;
+    const path = url.startsWith('/') ? url.slice(1) : dir + url;
+    return raw
+      ? `https://raw.githubusercontent.com/${repo.path}/${repo.defaultBranch}/${path}`
+      : `${repo.url}/blob/${repo.defaultBranch}/${path}`;
+  };
+  doc.body.querySelectorAll('*').forEach((el) => {
+    for (const attr of [...el.attributes]) {
+      if (attr.name.startsWith('on') || attr.name === 'style' || attr.name === 'srcdoc') el.removeAttribute(attr.name);
+    }
+    if (el instanceof HTMLAnchorElement) {
+      const href = absolute(el.getAttribute('href') ?? '', false);
+      if (href) el.setAttribute('href', href);
+      else el.removeAttribute('href');
+    }
+    if (el instanceof HTMLImageElement || el instanceof HTMLSourceElement) {
+      for (const name of ['src', 'srcset']) {
+        const value = el.getAttribute(name);
+        if (!value) continue;
+        const next = absolute(value, true);
+        if (next) el.setAttribute(name, next);
+        else el.removeAttribute(name);
+      }
+      el.setAttribute('loading', 'lazy');
+    }
+  });
+  return doc.body.innerHTML;
+}
+
+/** A side card: a small title, then its content. */
+export function Card({
+  title,
+  aside,
+  children,
+}: {
+  title: string;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="flex items-baseline gap-2 text-xs font-medium text-muted">
+        {title}
+        {aside && <span className="ml-auto font-normal text-faint">{aside}</span>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/** Commits per week over a year: one bar a week, the hovered week named below. */
+export function Activity({ repo }: { repo: RepoOverview }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const weeks = repo.activity;
+  if (weeks === null) {
+    return (
+      <Card title="Activity">
+        <p className="text-xs text-muted">GitHub is counting the commits; they show in a moment.</p>
+      </Card>
+    );
+  }
+  const max = Math.max(1, ...weeks.map((w) => w.total));
+  const total = weeks.reduce((sum, w) => sum + w.total, 0);
+  const recent = weeks.slice(-4).reduce((sum, w) => sum + w.total, 0);
+  const shown = hover === null ? null : weeks[hover];
+  return (
+    <Card title="Activity" aside={`${formatCount(total)} commits this year`}>
+      <figure className="flex flex-col gap-2">
+        <div
+          role="img"
+          aria-label={`${total} commits over the last 52 weeks, ${recent} in the last 4.`}
+          className="flex h-14 items-end gap-px"
+          onMouseLeave={() => setHover(null)}
+        >
+          {weeks.map((w, i) => (
+            <span key={w.week} onMouseEnter={() => setHover(i)} className="flex h-full flex-1 items-end">
+              <span
+                className={`w-full rounded-t-[2px] transition-[height,opacity] duration-300 ${w.total ? 'bg-accent' : 'bg-border'} ${hover !== null && hover !== i ? 'opacity-45' : ''}`}
+                style={{ height: w.total ? `${Math.max(8, (w.total / max) * 100)}%` : 2 }}
+              />
+            </span>
+          ))}
+        </div>
+        <figcaption className="flex justify-between text-[11px] text-faint tabular-nums">
+          {shown ? (
+            <span className="text-muted">
+              Week of {weekLabel(shown.week)}: {shown.total} {shown.total === 1 ? 'commit' : 'commits'}
+            </span>
+          ) : (
+            <>
+              <span>{weeks[0] ? weekLabel(weeks[0].week) : ''}</span>
+              <span>{recent} in the last 4 weeks</span>
+            </>
+          )}
+        </figcaption>
+      </figure>
+    </Card>
+  );
+}
+
+const weekLabel = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+/** GitHub's own colours for the common languages, so a repository looks as it does there. */
+const LANGUAGE_COLORS: Record<string, string> = {
+  TypeScript: '#3178c6',
+  JavaScript: '#f1e05a',
+  Rust: '#dea584',
+  Python: '#3572a5',
+  Go: '#00add8',
+  Java: '#b07219',
+  Kotlin: '#a97bff',
+  Swift: '#f05138',
+  'C++': '#f34b7d',
+  C: '#555555',
+  'C#': '#178600',
+  Ruby: '#701516',
+  PHP: '#4f5d95',
+  HTML: '#e34c26',
+  CSS: '#663399',
+  SCSS: '#c6538c',
+  Vue: '#41b883',
+  Svelte: '#ff3e00',
+  Astro: '#ff5a03',
+  Shell: '#89e051',
+  Dockerfile: '#384d54',
+  Lua: '#000080',
+  Dart: '#00b4ab',
+  MDX: '#fcb32c',
+};
+
+export function Languages({ repo }: { repo: RepoOverview }) {
+  const total = repo.languages.reduce((sum, l) => sum + l.bytes, 0);
+  if (total === 0) return null;
+  // Under 1% folds into "Other".
+  const major = repo.languages.filter((l) => l.bytes / total >= 0.01);
+  const other = total - major.reduce((sum, l) => sum + l.bytes, 0);
+  const parts = [...major, ...(other > 0 ? [{ name: 'Other', bytes: other }] : [])];
+  const color = (name: string) => LANGUAGE_COLORS[name] ?? 'var(--color-faint)';
+  return (
+    <Card title="Languages">
+      <div className="flex h-2 gap-0.5 overflow-hidden rounded-full">
+        {parts.map((l) => (
+          <span key={l.name} style={{ flexGrow: l.bytes, background: color(l.name) }} title={l.name} />
+        ))}
+      </div>
+      <ul className="flex flex-col gap-1 text-xs">
+        {parts.map((l) => (
+          <li key={l.name} className="flex items-center gap-1.5">
+            <span className="size-2 shrink-0 rounded-full" style={{ background: color(l.name) }} />
+            <span className="truncate">{l.name}</span>
+            <span className="ml-auto text-muted tabular-nums">{((l.bytes / total) * 100).toFixed(1)}%</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export function Releases({ repo }: { repo: RepoOverview }) {
+  const [latest, ...older] = repo.releases
+    .filter((r) => !r.prerelease)
+    .concat(repo.releases.filter((r) => r.prerelease));
+  if (!latest) {
+    if (repo.tags.length === 0) return null;
+    return (
+      <Card title="Tags">
+        <div className="flex flex-wrap gap-1.5">
+          {repo.tags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => void openUrl(`${repo.url}/releases/tag/${encodeURIComponent(t)}`)}
+              className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted hover:border-border-strong hover:text-foreground"
+            >
+              <Tag className="size-3.5" />
+              {t}
+            </button>
+          ))}
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <Card
+      title="Releases"
+      aside={
+        <button type="button" className="hover:text-foreground" onClick={() => void openUrl(`${repo.url}/releases`)}>
+          All
+        </button>
+      }
+    >
+      <button
+        type="button"
+        onClick={() => void openUrl(latest.url)}
+        className="flex items-center gap-2.5 rounded-lg border border-border px-3 py-2 text-left transition-colors duration-100 hover:border-border-strong"
+      >
+        <Tag className="size-4 shrink-0 text-success" />
+        <span className="flex min-w-0 flex-col">
+          <span className="flex items-center gap-2">
+            <span className="font-mono text-[13px] font-medium">{latest.tag}</span>
+            <span className="rounded-full border border-success/40 px-1.5 text-[10px] text-success">Latest</span>
+          </span>
+          <span className="truncate text-xs text-muted">
+            {[latest.name, latest.publishedAt && timeAgo(latest.publishedAt)].filter(Boolean).join(' · ')}
+          </span>
+        </span>
+      </button>
+      {older.length > 0 && (
+        <ul className="flex flex-col gap-1 text-xs">
+          {older.slice(0, 4).map((r) => (
+            <li key={r.tag}>
+              <button
+                type="button"
+                onClick={() => void openUrl(r.url)}
+                className="flex w-full items-center gap-2 text-muted hover:text-foreground"
+              >
+                <span className="font-mono">{r.tag}</span>
+                {r.prerelease && <span className="text-[10px] text-warning">pre-release</span>}
+                <span className="ml-auto text-faint">{r.publishedAt && timeAgo(r.publishedAt)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+export function Contributors({ repo }: { repo: RepoOverview }) {
+  if (repo.contributors.length === 0) return null;
+  const shown = repo.contributors.slice(0, 8);
+  return (
+    <Card
+      title="Contributors"
+      aside={
+        <button
+          type="button"
+          className="hover:text-foreground"
+          onClick={() => void openUrl(`${repo.url}/graphs/contributors`)}
+        >
+          {repo.contributors.length >= 12 ? '12+' : repo.contributors.length}
+        </button>
+      }
+    >
+      <ul className="flex flex-col gap-1.5">
+        {shown.map((c) => (
+          <li key={c.login}>
+            <button
+              type="button"
+              onClick={() => void openUrl(c.url)}
+              className="flex w-full items-center gap-2 text-left text-xs hover:text-foreground"
+            >
+              <img src={c.avatar} alt="" className="size-5 shrink-0 squircle" loading="lazy" />
+              <span className="truncate">{c.login}</span>
+              <span className="ml-auto text-faint tabular-nums">{formatCount(c.contributions)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export function Commits({ repo }: { repo: RepoOverview }) {
+  if (repo.commits.length === 0) return null;
+  return (
+    <Card
+      title="Recent commits"
+      aside={
+        <button
+          type="button"
+          className="hover:text-foreground"
+          onClick={() => void openUrl(`${repo.url}/commits/${repo.defaultBranch}`)}
+        >
+          {repo.defaultBranch}
+        </button>
+      }
+    >
+      <ul className="flex flex-col gap-2.5">
+        {repo.commits.slice(0, 6).map((c) => (
+          <li key={c.sha}>
+            <button
+              type="button"
+              onClick={() => void openUrl(c.url)}
+              className="group flex w-full items-start gap-2 text-left"
+            >
+              {c.avatar ? (
+                <img src={c.avatar} alt="" className="mt-0.5 size-4 shrink-0 squircle" loading="lazy" />
+              ) : (
+                <span className="mt-0.5 size-4 shrink-0 bg-active squircle" />
+              )}
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-xs group-hover:underline">{c.title}</span>
+                <span className="truncate text-[11px] text-faint">
+                  {c.author}
+                  {c.date && ` · ${timeAgo(c.date)}`} · <span className="font-mono">{c.sha.slice(0, 7)}</span>
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}

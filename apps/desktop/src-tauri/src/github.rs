@@ -1,0 +1,341 @@
+//! The user's GitHub account, linked through the GitHub CLI (`gh`). Ava stores no token: it asks `gh` for one on every
+//! call, so signing out of `gh` also cuts Ava off.
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::store::Store;
+
+type Result<T> = std::result::Result<T, String>;
+
+const API: &str = "https://api.github.com";
+/// 10 pages of 100, fetched together: enough for an MVP picker; most recently pushed first.
+const MAX_PAGES: usize = 10;
+/// Apps started from the Dock get a minimal PATH, so the usual install folders are tried after it.
+const GH_CANDIDATES: [&str; 4] = ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
+
+/// The linked account, as the settings show it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub login: String,
+    pub name: Option<String>,
+    pub avatar_url: String,
+}
+
+/// Whether the GitHub CLI can link an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CliStatus {
+    NotInstalled,
+    SignedOut,
+    Ready,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepo {
+    pub name: String,
+    pub full_name: String,
+    pub url: String,
+    pub description: Option<String>,
+    pub private: bool,
+    /// ISO 8601.
+    pub pushed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiUser {
+    login: String,
+    name: Option<String>,
+    avatar_url: String,
+}
+
+#[derive(Deserialize)]
+struct ApiRepo {
+    name: String,
+    full_name: String,
+    html_url: String,
+    description: Option<String>,
+    private: bool,
+    pushed_at: Option<String>,
+}
+
+#[tauri::command]
+pub fn github_account(store: State<'_, Store>) -> Option<Account> {
+    store.read(|d| d.settings.github.clone())
+}
+
+#[tauri::command]
+pub async fn github_cli_status() -> Result<CliStatus> {
+    blocking(|| {
+        Ok(match gh_path() {
+            None => CliStatus::NotInstalled,
+            Some(gh) if gh_token_at(&gh).is_some() => CliStatus::Ready,
+            Some(_) => CliStatus::SignedOut,
+        })
+    })
+    .await
+}
+
+/// Links the account the GitHub CLI is signed in to.
+#[tauri::command]
+pub async fn github_connect(store: State<'_, Store>) -> Result<Account> {
+    let token = blocking(gh_token).await?;
+    let user: ApiUser = get(&client()?, &token, "/user").await?;
+    let account = Account {
+        login: user.login,
+        name: user.name,
+        avatar_url: user.avatar_url,
+    };
+    store.write(|d| {
+        d.settings.github = Some(account.clone());
+        Ok(account)
+    })
+}
+
+/// Unlinks the account in Ava; the GitHub CLI stays signed in.
+#[tauri::command]
+pub fn github_disconnect(store: State<'_, Store>) -> Result<()> {
+    store.write(|d| {
+        d.settings.github = None;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub async fn github_repos(store: State<'_, Store>) -> Result<Vec<GitHubRepo>> {
+    if store.read(|d| d.settings.github.is_none()) {
+        return Err("Connect your GitHub account in Settings first.".into());
+    }
+    let token = blocking(gh_token).await?;
+    fetch_repos(&token).await
+}
+
+/// The first page, then the others at once: GitHub's `Link` header names the last page.
+async fn fetch_repos(token: &str) -> Result<Vec<GitHubRepo>> {
+    let client = client()?;
+    let (mut repos, last) = repos_page(&client, token, 1).await?;
+    let pages = (2..=last.min(MAX_PAGES))
+        .map(|page| {
+            let (client, token) = (client.clone(), token.to_owned());
+            tauri::async_runtime::spawn(async move { repos_page(&client, &token, page).await })
+        })
+        .collect::<Vec<_>>();
+    for page in pages {
+        repos.extend(page.await.map_err(|e| e.to_string())??.0);
+    }
+    Ok(repos)
+}
+
+/// One page of the user's repositories, and the number of the last page.
+async fn repos_page(client: &reqwest::Client, token: &str, page: usize) -> Result<(Vec<GitHubRepo>, usize)> {
+    let path =
+        format!("/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page={page}");
+    let response = send(client, token, &path).await?;
+    let last = response
+        .headers()
+        .get("link")
+        .and_then(|v| v.to_str().ok())
+        .and_then(last_page)
+        .unwrap_or(page);
+    let batch: Vec<ApiRepo> = read(response).await?;
+    let repos = batch
+        .into_iter()
+        .map(|r| GitHubRepo {
+            name: r.name,
+            full_name: r.full_name,
+            url: r.html_url,
+            description: r.description,
+            private: r.private,
+            pushed_at: r.pushed_at,
+        })
+        .collect();
+    Ok((repos, last))
+}
+
+/// `<…&page=3>; rel="last"` in a `Link` header gives 3.
+fn last_page(link: &str) -> Option<usize> {
+    let last = link.split(',').find(|part| part.contains(r#"rel="last""#))?;
+    let url = last.split(['<', '>']).nth(1)?;
+    url.split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("page=")?.parse().ok())
+}
+
+/// Runs a short blocking call (spawning `gh`) off the async runtime.
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The first `gh` that runs.
+fn gh_path() -> Option<PathBuf> {
+    GH_CANDIDATES.iter().map(PathBuf::from).find(|gh| {
+        Command::new(gh)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
+}
+
+fn gh_token_at(gh: &PathBuf) -> Option<String> {
+    let output = Command::new(gh)
+        .args(["auth", "token", "--hostname", "github.com"])
+        .output()
+        .ok()?;
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !token.is_empty()).then_some(token)
+}
+
+pub(crate) fn gh_token() -> Result<String> {
+    let gh = gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
+    gh_token_at(&gh).ok_or_else(|| "The GitHub CLI is signed out: run `gh auth login` in a terminal.".to_owned())
+}
+
+pub(crate) fn client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("Ava")
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) async fn get<T: DeserializeOwned>(client: &reqwest::Client, token: &str, path: &str) -> Result<T> {
+    read(send(client, token, path).await?).await
+}
+
+/// `None` while GitHub is still computing a statistic: it answers 202 and asks to come back.
+pub(crate) async fn get_computed<T: DeserializeOwned>(
+    client: &reqwest::Client,
+    token: &str,
+    path: &str,
+) -> Result<Option<T>> {
+    let response = send(client, token, path).await?;
+    if response.status().as_u16() == 202 {
+        return Ok(None);
+    }
+    read(response).await.map(Some)
+}
+
+/// A file rendered to HTML by GitHub, as on its site (a README); `None` when there is none.
+pub(crate) async fn get_html(client: &reqwest::Client, token: &str, path: &str) -> Result<Option<String>> {
+    let response = client
+        .get(format!("{API}{path}"))
+        .bearer_auth(token)
+        .header("Accept", "application/vnd.github.html+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub: {}", chain(&e)))?;
+    match response.status().as_u16() {
+        404 => Ok(None),
+        200..=299 => response.text().await.map(Some).map_err(|e| e.to_string()),
+        status => Err(format!("GitHub answered with an error ({status}).")),
+    }
+}
+
+/// A file's bytes, through the contents API so that private repositories work too; `None` when it is not there.
+pub(crate) async fn get_raw(client: &reqwest::Client, token: &str, path: &str) -> Result<Option<Vec<u8>>> {
+    let response = client
+        .get(format!("{API}{path}"))
+        .bearer_auth(token)
+        .header("Accept", "application/vnd.github.raw")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub: {}", chain(&e)))?;
+    match response.status().as_u16() {
+        200..=299 => response
+            .bytes()
+            .await
+            .map(|b| Some(b.to_vec()))
+            .map_err(|e| e.to_string()),
+        _ => Ok(None),
+    }
+}
+
+/// Sends a GET, once more if the first try could not connect or timed out: some connections to GitHub stall.
+async fn send(client: &reqwest::Client, token: &str, path: &str) -> Result<reqwest::Response> {
+    let request = || {
+        client
+            .get(format!("{API}{path}"))
+            .bearer_auth(token)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+    };
+    let response = match request().await {
+        Err(e) if e.is_connect() || e.is_timeout() => request().await,
+        other => other,
+    };
+    response.map_err(|e| format!("Could not reach GitHub: {}", chain(&e)))
+}
+
+async fn read<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    match response.status().as_u16() {
+        200..=299 => response
+            .json()
+            .await
+            .map_err(|e| format!("Unexpected answer from GitHub: {e}")),
+        401 => Err("GitHub rejected the token: it may be wrong, expired or revoked.".into()),
+        403 | 429 => Err("GitHub refused the request (rate limit or missing permission). Try again later.".into()),
+        status => Err(format!("GitHub answered with an error ({status}).")),
+    }
+}
+
+/// An error and its causes, e.g. "error sending request: connection timed out", not just the outer message.
+fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_last_page_from_the_link_header() {
+        let link = r#"<https://api.github.com/user/repos?per_page=100&page=2>; rel="next", <https://api.github.com/user/repos?per_page=100&page=3>; rel="last""#;
+        assert_eq!(last_page(link), Some(3));
+        assert_eq!(last_page(r#"<https://x/?page=1>; rel="prev""#), None);
+    }
+
+    /// Live check against the GitHub API with the GitHub CLI's token: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "network: needs `gh auth login`"]
+    fn reads_the_account_and_repos_live() {
+        assert_eq!(
+            tauri::async_runtime::block_on(github_cli_status()),
+            Ok(CliStatus::Ready)
+        );
+        let token = gh_token().unwrap();
+        tauri::async_runtime::block_on(async {
+            let client = client().unwrap();
+            let user: ApiUser = get(&client, &token, "/user").await.unwrap();
+            assert!(!user.login.is_empty());
+            let repos: Vec<ApiRepo> = get(&client, &token, "/user/repos?per_page=5&sort=pushed")
+                .await
+                .unwrap();
+            for repo in &repos {
+                assert_eq!(crate::repo::parse(&repo.html_url).unwrap().url, repo.html_url);
+            }
+            let all = fetch_repos(&token).await.unwrap();
+            assert!(!all.is_empty());
+            let rejected = get::<ApiUser>(&client, "not-a-token", "/user").await.unwrap_err();
+            assert!(rejected.contains("rejected"), "{rejected}");
+        });
+    }
+}

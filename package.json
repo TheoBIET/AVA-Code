@@ -1,0 +1,33 @@
+{
+  "name": "ava",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Project hub for project managers: projects, their services and the repositories behind them",
+  "license": "UNLICENSED",
+  "author": "Théo BIET",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --filter=@ava/desktop",
+    "dev:web": "turbo run dev:web --filter=@ava/desktop",
+    "check-types": "turbo run check-types",
+    "lint": "turbo run lint --ui stream",
+    "test": "cargo test --workspace",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "prepare": "husky",
+    "bump": "node scripts/bump-version.mjs"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "husky": "^9.1.7",
+    "oxfmt": "0.75.0",
+    "oxlint": "1.90.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "turbo": "^2.11.10",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  },
+  "engines": {
+    "node": "26.13.0"
+  },
+  "packageManager": "pnpm@12.16.1+sha512.091d1dee7927575661b25dab3c2ae31cafc1c54d6b71ed6a6600cf0c1cb10434a447eae14015f1b23e2e6bedeed79df94a932e2164d2832280dce3fb32f656d1"
+}

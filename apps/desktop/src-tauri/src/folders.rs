@@ -1,0 +1,422 @@
+//! A project's folder on this Mac: found among the developer folders of the home folder, or picked by the person.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tauri::State;
+
+use crate::agents;
+use uuid::Uuid;
+
+use crate::projects::{find, now};
+use crate::repo::{self, Provider, Repo};
+use crate::store::{Project, Service, Store};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// Where people keep their code, below the home folder.
+const ROOTS: [&str; 8] = [
+    "Development",
+    "Developer",
+    "Projects",
+    "projects",
+    "code",
+    "dev",
+    "src",
+    "repos",
+];
+
+/// Gives a folder to the projects that have none, when one clearly belongs to them. Runs at launch.
+pub fn detect_paths(store: &Store) {
+    let projects = store.read(|d| d.projects.clone());
+    if projects.iter().all(|p| p.path.is_some()) {
+        return;
+    }
+    let folders = candidate_folders();
+    let found: Vec<(String, String)> = projects
+        .iter()
+        .filter(|p| p.path.is_none())
+        .filter_map(|p| best_folder(p, &folders).map(|f| (p.id.clone(), f.path.to_string_lossy().into_owned())))
+        .collect();
+    if found.is_empty() {
+        return;
+    }
+    let _ = store.write(|d| {
+        for (id, path) in &found {
+            if let Some(project) = d.projects.iter_mut().find(|p| &p.id == id) {
+                project.path.get_or_insert_with(|| path.clone());
+            }
+        }
+        Ok(())
+    });
+}
+
+/// Asks for the project's folder with the system's folder picker; keeps the current one when cancelled.
+#[tauri::command]
+pub async fn pick_project_path(store: State<'_, Store>, project_id: String) -> Result<Project> {
+    let start = store
+        .read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .and_then(|p| p.path.clone())
+        })
+        .map_or_else(default_root, PathBuf::from);
+    let picked = crate::github::blocking(move || Ok(choose_folder(&start))).await?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        if let Some(path) = picked {
+            project.path = Some(path);
+        }
+        Ok(())
+    })?;
+    link_repo(&store, &project_id).await
+}
+
+/// Makes a project of a folder already on this Mac, picked with the system's folder picker: named after the folder, its
+/// repository and services read from it. A folder that is already a project opens that project. `None` when cancelled.
+#[tauri::command]
+pub async fn open_project_folder(store: State<'_, Store>) -> Result<Option<Project>> {
+    let picked = crate::github::blocking(move || Ok(choose_folder(&default_root()))).await?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let existing = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.path.as_deref() == Some(path.as_str()))
+            .cloned()
+    });
+    if let Some(project) = existing {
+        return Ok(Some(project));
+    }
+    let name = Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Project".to_owned());
+    let project = crate::projects::new_project(&store, name, Some(path))?;
+    link_repo(&store, &project.id).await.map(Some)
+}
+
+/// Links the project to the repository its folder pushes to (see [`link_repo`]).
+#[tauri::command]
+pub async fn sync_project_repo(store: State<'_, Store>, project_id: String) -> Result<Project> {
+    link_repo(&store, &project_id).await
+}
+
+/// The repository the folder pushes to: its `origin`, else its first remote.
+pub fn folder_repo(dir: &Path) -> Option<Repo> {
+    let config = fs::read_to_string(dir.join(".git/config")).ok()?;
+    let url = origin_url(&config).or_else(|| remote_urls(&config).into_iter().next())?;
+    repo::parse(&url).ok()
+}
+
+/// The `url` of the `[remote "origin"]` section.
+fn origin_url(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line == "[remote \"origin\"]";
+        } else if in_origin && let Some(url) = line.strip_prefix("url").and_then(|r| r.trim_start().strip_prefix('=')) {
+            return Some(url.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// Gives the project the repository of its folder: a service for it when none has it yet, read on GitHub for its
+/// manifest; a monorepo gets one service per package (the parent then stays hidden). Leaves the project as it is when
+/// its folder has no remote or a service already has that repository.
+pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
+    let project = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned());
+    let project = project.ok_or_else(crate::projects::not_found)?;
+    let Some(repo) = project.path.as_deref().and_then(|p| folder_repo(Path::new(p))) else {
+        return Ok(project);
+    };
+    let linked = project
+        .services
+        .iter()
+        .filter_map(|s| s.repo.as_ref())
+        .any(|r| r.host == repo.host && r.path.eq_ignore_ascii_case(&repo.path));
+    if linked {
+        return Ok(project);
+    }
+    // Read before writing, so the project gets its services in one step; offline, the service still gets added.
+    let (manifest, workspace) = if repo.provider == Provider::Github {
+        crate::manifest::read_repo(&repo, "").await.unwrap_or((None, None))
+    } else {
+        (None, None)
+    };
+    let service_id = Uuid::new_v4().to_string();
+    let name = repo.path.rsplit('/').next().unwrap_or(&repo.path).to_owned();
+    let inspected = (repo.provider == Provider::Github).then(now);
+    store.write(|d| {
+        let project = find(d, project_id)?;
+        let paths: Vec<String> = workspace
+            .as_ref()
+            .map(|w| w.packages.iter().map(|m| m.path.clone()).collect())
+            .unwrap_or_default();
+        project.services.push(Service {
+            id: service_id.clone(),
+            name,
+            repo: Some(repo),
+            created_at: now(),
+            parent_id: None,
+            path: None,
+            manifest,
+            workspace,
+            inspected_at: inspected,
+        });
+        if !paths.is_empty() {
+            crate::manifest::split(project, &service_id, &paths)?;
+        }
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn clear_project_path(store: State<'_, Store>, project_id: String) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.path = None;
+        Ok(project.clone())
+    })
+}
+
+pub(crate) fn default_root() -> PathBuf {
+    let home = agents::home();
+    ROOTS.iter().map(|r| home.join(r)).find(|p| p.is_dir()).unwrap_or(home)
+}
+
+/// `choose folder` through AppleScript, which needs no plugin.
+fn choose_folder(start: &Path) -> Option<String> {
+    let script = format!(
+        "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
+        start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    let output = Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8(output.stdout).ok()?;
+    let path = path.trim().trim_end_matches('/');
+    (!path.is_empty()).then(|| path.to_owned())
+}
+
+struct Folder {
+    path: PathBuf,
+    name: String,
+    remotes: Vec<String>,
+}
+
+/// The folders right below the developer folders, and one level deeper inside those that are not repositories.
+fn candidate_folders() -> Vec<Folder> {
+    let home = agents::home();
+    let mut out = Vec::new();
+    for root in ROOTS {
+        let root = home.join(root);
+        for dir in subfolders(&root) {
+            let remotes = remotes_of(&dir);
+            let is_repo = dir.join(".git").exists();
+            if !is_repo {
+                for inner in subfolders(&dir).into_iter().filter(|d| d.join(".git").exists()) {
+                    out.push(folder(inner));
+                }
+            }
+            out.push(Folder {
+                name: name_of(&dir),
+                path: dir,
+                remotes,
+            });
+        }
+    }
+    out
+}
+
+fn folder(path: PathBuf) -> Folder {
+    Folder {
+        name: name_of(&path),
+        remotes: remotes_of(&path),
+        path,
+    }
+}
+
+fn subfolders(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn remotes_of(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join(".git/config"))
+        .map(|config| remote_urls(&config))
+        .unwrap_or_default()
+}
+
+/// The folder whose repository is one of the project's services', else the one named like its website or itself.
+fn best_folder<'a>(project: &Project, folders: &'a [Folder]) -> Option<&'a Folder> {
+    let repos: Vec<&Repo> = project.services.iter().filter_map(|s| s.repo.as_ref()).collect();
+    if let Some(f) = folders.iter().find(|f| {
+        f.remotes
+            .iter()
+            .any(|remote| repos.iter().any(|r| same_repo(remote, r)))
+    }) {
+        return Some(f);
+    }
+    if let Some(host) = project.website.as_deref().and_then(website_host)
+        && let Some(f) = folders.iter().find(|f| f.name.eq_ignore_ascii_case(&host))
+    {
+        return Some(f);
+    }
+    let name = squash(&project.name);
+    (!name.is_empty())
+        .then(|| folders.iter().find(|f| squash(&f.name) == name))
+        .flatten()
+}
+
+/// `https://www.acme.dev/shop` reads `acme.dev`.
+fn website_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+/// Letters and digits only, lowercased: `Les Ongles de Caro` and `les-ongles-de-caro` read the same.
+fn squash(text: &str) -> String {
+    text.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+pub fn remote_urls(config: &str) -> Vec<String> {
+    config
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("url"))
+        .filter_map(|rest| rest.trim_start().strip_prefix('='))
+        .map(|url| url.trim().to_owned())
+        .collect()
+}
+
+/// `git@github.com:acme/web.git` and `https://github.com/acme/web` are the same repository.
+pub fn same_repo(remote: &str, repo: &Repo) -> bool {
+    let rest = remote
+        .strip_prefix("https://")
+        .or_else(|| remote.strip_prefix("http://"))
+        .or_else(|| remote.strip_prefix("ssh://"))
+        .unwrap_or(remote);
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    let rest = rest.replacen(':', "/", 1);
+    let rest = rest.trim_end_matches('/').trim_end_matches(".git");
+    rest.eq_ignore_ascii_case(&format!("{}/{}", repo.host, repo.path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_origin_remote() {
+        let config = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://github.com/up/x.git\n[remote \"origin\"]\n\turl = git@github.com:me/x.git\n";
+        assert_eq!(origin_url(config).as_deref(), Some("git@github.com:me/x.git"));
+        assert_eq!(origin_url("[core]\n"), None);
+    }
+    use crate::repo::Provider;
+
+    fn repo(path: &str) -> Repo {
+        Repo {
+            provider: Provider::Github,
+            url: format!("https://github.com/{path}"),
+            host: "github.com".to_owned(),
+            path: path.to_owned(),
+        }
+    }
+
+    fn project(name: &str, website: Option<&str>) -> Project {
+        Project {
+            id: "p".into(),
+            name: name.into(),
+            description: String::new(),
+            created_at: 0,
+            services: vec![],
+            tasks: vec![],
+            website: website.map(Into::into),
+            icon: None,
+            path: None,
+            banner: None,
+            sessions: vec![],
+            workspace: None,
+        }
+    }
+
+    fn at(name: &str, remotes: &[&str]) -> Folder {
+        Folder {
+            path: PathBuf::from(format!("/dev/{name}")),
+            name: name.into(),
+            remotes: remotes.iter().map(|r| (*r).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn matches_remotes_in_every_form() {
+        let r = repo("Acme/Web");
+        assert!(same_repo("git@github.com:acme/web.git", &r));
+        assert!(same_repo("https://github.com/acme/web", &r));
+        assert!(same_repo("https://user@github.com/acme/web.git/", &r));
+        assert!(same_repo("ssh://git@github.com/acme/web.git", &r));
+        assert!(!same_repo("git@github.com:acme/web-admin.git", &r));
+        assert!(!same_repo("git@gitlab.com:acme/web.git", &r));
+    }
+
+    #[test]
+    fn reads_remote_urls_from_git_config() {
+        let config = "[remote \"origin\"]\n\turl = git@github.com:acme/web.git\n\tfetch = +refs/heads/*\n";
+        assert_eq!(remote_urls(config), vec!["git@github.com:acme/web.git"]);
+    }
+
+    #[test]
+    fn finds_the_folder_by_repository_website_then_name() {
+        let folders = [
+            at("lesonglesdecaro.com", &[]),
+            at("theobiet.dev", &[]),
+            at("matepedia-old", &[]),
+            at("Matepedia", &["git@github.com:TheoBIET/matepedia.git"]),
+        ];
+        let mut matepedia = project("Wiki", None);
+        matepedia.services.push(crate::store::Service {
+            id: "s".into(),
+            name: "web".into(),
+            repo: Some(repo("TheoBIET/matepedia")),
+            created_at: 0,
+            parent_id: None,
+            path: None,
+            manifest: None,
+            workspace: None,
+            inspected_at: None,
+        });
+        assert_eq!(best_folder(&matepedia, &folders).unwrap().name, "Matepedia");
+        let portfolio = project("Portfolio", Some("https://www.theobiet.dev/"));
+        assert_eq!(best_folder(&portfolio, &folders).unwrap().name, "theobiet.dev");
+        let caro = project("Les Ongles de Caro", None);
+        assert!(best_folder(&caro, &folders).is_none());
+        let caro = project("lesonglesdecaro.com", None);
+        assert_eq!(best_folder(&caro, &folders).unwrap().name, "lesonglesdecaro.com");
+        assert!(best_folder(&project("AVA Code", None), &folders).is_none());
+    }
+}

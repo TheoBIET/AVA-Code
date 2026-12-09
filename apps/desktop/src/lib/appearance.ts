@@ -1,0 +1,270 @@
+import { useSyncExternalStore } from 'react';
+
+import { type SettingsFile, api } from './api';
+
+/** The themes in `packages/theme/themes.css`; `system` follows macOS between AVA Light and AVA Dark. */
+export const THEMES = [
+  { id: 'system', name: 'System', scheme: 'auto', swatch: ['#121214', '#ffffff', '#5e6ad2'] },
+  { id: 'dark', name: 'AVA Dark', scheme: 'dark', swatch: ['#121214', '#ededf0', '#5e6ad2'] },
+  { id: 'light', name: 'AVA Light', scheme: 'light', swatch: ['#ffffff', '#1a1a1e', '#5e6ad2'] },
+  { id: 'github-dark', name: 'GitHub Dark', scheme: 'dark', swatch: ['#0d1117', '#e6edf3', '#2f81f7'] },
+  { id: 'github-light', name: 'GitHub Light', scheme: 'light', swatch: ['#ffffff', '#1f2328', '#0969da'] },
+  { id: 'catppuccin-mocha', name: 'Catppuccin Mocha', scheme: 'dark', swatch: ['#1e1e2e', '#cdd6f4', '#cba6f7'] },
+  {
+    id: 'catppuccin-macchiato',
+    name: 'Catppuccin Macchiato',
+    scheme: 'dark',
+    swatch: ['#24273a', '#cad3f5', '#c6a0f6'],
+  },
+  { id: 'catppuccin-frappe', name: 'Catppuccin Frappé', scheme: 'dark', swatch: ['#303446', '#c6d0f5', '#ca9ee6'] },
+  { id: 'catppuccin-latte', name: 'Catppuccin Latte', scheme: 'light', swatch: ['#eff1f5', '#4c4f69', '#8839ef'] },
+  { id: 'dracula', name: 'Dracula', scheme: 'dark', swatch: ['#282a36', '#f8f8f2', '#bd93f9'] },
+  { id: 'one-dark', name: 'One Dark Pro', scheme: 'dark', swatch: ['#282c34', '#abb2bf', '#61afef'] },
+  { id: 'tokyo-night', name: 'Tokyo Night', scheme: 'dark', swatch: ['#1a1b26', '#c0caf5', '#7aa2f7'] },
+  { id: 'nord', name: 'Nord', scheme: 'dark', swatch: ['#2e3440', '#d8dee9', '#88c0d0'] },
+  { id: 'rose-pine', name: 'Rosé Pine', scheme: 'dark', swatch: ['#1f1d2e', '#e0def4', '#c4a7e7'] },
+  { id: 'gruvbox-dark', name: 'Gruvbox Dark', scheme: 'dark', swatch: ['#282828', '#ebdbb2', '#fe8019'] },
+  { id: 'monokai', name: 'Monokai', scheme: 'dark', swatch: ['#272822', '#f8f8f2', '#a6e22e'] },
+  { id: 'solarized-dark', name: 'Solarized Dark', scheme: 'dark', swatch: ['#002b36', '#93a1a1', '#268bd2'] },
+  { id: 'solarized-light', name: 'Solarized Light', scheme: 'light', swatch: ['#fdf6e3', '#586e75', '#268bd2'] },
+] as const;
+
+export type ThemeId = (typeof THEMES)[number]['id'];
+
+/** Fonts that ship with AVA, under the name settings.json uses; any other name is a font of this Mac. */
+export const BUNDLED_FONTS = {
+  ui: [
+    { name: 'Schibsted Grotesk', family: 'Schibsted Grotesk Variable', note: 'Default' },
+    { name: 'Inter', family: 'Inter Variable', note: 'Neutral' },
+    { name: 'Geist', family: 'Geist Variable', note: 'Geometric' },
+    { name: 'Space Grotesk', family: 'Space Grotesk Variable', note: 'Quirky' },
+  ],
+  code: [
+    { name: 'Fira Code', family: 'Fira Code Variable', note: 'Default · ligatures' },
+    { name: 'JetBrains Mono', family: 'JetBrains Mono Variable', note: 'Ligatures' },
+    { name: 'Geist Mono', family: 'Geist Mono Variable', note: 'Plain' },
+  ],
+} as const;
+
+export type Appearance = {
+  theme: ThemeId;
+  uiFont: string;
+  codeFont: string;
+  /** The interface's text size in pixels: 13 is AVA's own; the whole interface scales with it. */
+  textSize: number;
+  /** The editor's text size in pixels. */
+  codeSize: number;
+  ligatures: boolean;
+  /** ⌘+ and ⌘−, on top of the text size: 1 is 100%. */
+  zoom: number;
+};
+
+export const DEFAULTS: Appearance = {
+  theme: 'system',
+  uiFont: 'Schibsted Grotesk',
+  codeFont: 'Fira Code',
+  textSize: 13,
+  codeSize: 12.5,
+  ligatures: true,
+  zoom: 1,
+};
+
+/** Each appearance field's key in settings.json. */
+export const KEYS: Record<keyof Appearance, string> = {
+  theme: 'theme',
+  uiFont: 'font.ui',
+  codeFont: 'font.code',
+  textSize: 'font.size',
+  codeSize: 'editor.fontSize',
+  ligatures: 'editor.ligatures',
+  zoom: 'zoom',
+};
+
+const FIELDS: (keyof Appearance)[] = ['theme', 'uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'];
+
+/** VS Code's steps, roughly: 50% to 200%. */
+const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+
+type State = { appearance: Appearance; file: SettingsFile | null };
+
+let state: State = { appearance: cached(), file: null };
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+function publish(next: State) {
+  state = next;
+  // The last values, so the next launch paints with them before the file is read.
+  localStorage.setItem('ava.appearance', JSON.stringify(state.appearance));
+  applyAppearance(state.appearance);
+  notify();
+}
+
+function cached(): Appearance {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem('ava.appearance') ?? 'null');
+    if (typeof value !== 'object' || value === null) return DEFAULTS;
+    const values: Record<string, unknown> = {};
+    for (const field of FIELDS) values[KEYS[field]] = Reflect.get(value, field);
+    return parse(values);
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+/** The appearance from settings.json's values, each one checked; a wrong value gives the default. */
+function parse(values: Record<string, unknown>): Appearance {
+  const num = (key: string, fallback: number, min: number, max: number) => {
+    const v = values[key];
+    return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  };
+  const str = (key: string, fallback: string) => {
+    const v = values[key];
+    return typeof v === 'string' && v.trim() ? v.trim() : fallback;
+  };
+  const ligatures = values[KEYS.ligatures];
+  return {
+    theme: THEMES.find((t) => t.id === values[KEYS.theme])?.id ?? DEFAULTS.theme,
+    uiFont: str(KEYS.uiFont, DEFAULTS.uiFont),
+    codeFont: str(KEYS.codeFont, DEFAULTS.codeFont),
+    textSize: num(KEYS.textSize, DEFAULTS.textSize, 9, 24),
+    codeSize: num(KEYS.codeSize, DEFAULTS.codeSize, 8, 32),
+    ligatures: typeof ligatures === 'boolean' ? ligatures : DEFAULTS.ligatures,
+    zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
+  };
+}
+
+/** The CSS font stack of a font name: a bundled family, or the Mac's. */
+export function fontStack(name: string, kind: 'ui' | 'code'): string {
+  const bundled = BUNDLED_FONTS[kind].find((f) => f.name.toLowerCase() === name.toLowerCase());
+  const family = `'${(bundled?.family ?? name).replace(/'/g, '')}'`;
+  return kind === 'ui' ? `${family}, ui-sans-serif, system-ui, sans-serif` : `${family}, ui-monospace, monospace`;
+}
+
+/** Puts the appearance on the page: the theme's tokens, the fonts, the scale. */
+export function applyAppearance(appearance: Appearance = state.appearance) {
+  const root = document.documentElement;
+  if (appearance.theme === 'system') delete root.dataset.theme;
+  else root.dataset.theme = appearance.theme;
+  root.style.setProperty('--ava-font-sans', fontStack(appearance.uiFont, 'ui'));
+  root.style.setProperty('--ava-font-mono', fontStack(appearance.codeFont, 'code'));
+  root.style.setProperty('--ava-code-size', `${appearance.codeSize}px`);
+  root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
+  void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
+}
+
+let appliedScale = 0;
+
+/** The webview's own zoom in the app (it scales pixel sizes too); CSS zoom in a browser. */
+async function setScale(scale: number) {
+  if (scale === appliedScale) return;
+  appliedScale = scale;
+  if ('__TAURI_INTERNALS__' in window) {
+    try {
+      const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+      await getCurrentWebview().setZoom(scale);
+      return;
+    } catch {
+      // Falls back to CSS below.
+    }
+  }
+  document.documentElement.style.setProperty('zoom', String(scale));
+}
+
+/** Reads settings.json again, if it changed since the last read. */
+export async function loadSettings() {
+  try {
+    const file = await api.settingsFile();
+    const before = state.file;
+    if (before && file.modified === before.modified && file.error === before.error) return;
+    publish({ file, appearance: file.error ? state.appearance : parse(file.values) });
+  } catch {
+    // Keeps what is shown.
+  }
+}
+
+/** Follows settings.json: read at launch, when AVA comes to the front, and every few seconds while it is. */
+export function watchSettings() {
+  void loadSettings();
+  window.addEventListener('focus', () => void loadSettings());
+  setInterval(() => {
+    if (document.hasFocus()) void loadSettings();
+  }, 2000);
+}
+
+/** Writes appearance settings to settings.json; shown at once, before the file is written. */
+export function setAppearance(change: Partial<Appearance>) {
+  publish({ ...state, appearance: { ...state.appearance, ...change } });
+  void (async () => {
+    for (const field of FIELDS) {
+      if (!(field in change)) continue;
+      try {
+        state = { ...state, file: await api.setSetting(KEYS[field], change[field]) };
+      } catch (e) {
+        console.warn(`settings.json: ${KEYS[field]}`, e);
+      }
+    }
+    notify();
+  })();
+}
+
+/** Back to the defaults: the keys leave settings.json. */
+export function resetAppearance(fields: (keyof Appearance)[]) {
+  const appearance = { ...state.appearance };
+  for (const field of fields) Object.assign(appearance, { [field]: DEFAULTS[field] });
+  publish({ ...state, appearance });
+  void (async () => {
+    for (const field of fields) {
+      try {
+        state = { ...state, file: await api.setSetting(KEYS[field], null) };
+      } catch (e) {
+        console.warn(`settings.json: ${KEYS[field]}`, e);
+      }
+    }
+    notify();
+  })();
+}
+
+export function zoom(direction: 1 | -1 | 0) {
+  if (direction === 0) {
+    setAppearance({ zoom: 1 });
+    return;
+  }
+  const z = state.appearance.zoom;
+  const next =
+    direction > 0 ? ZOOM_STEPS.find((s) => s > z + 0.001) : [...ZOOM_STEPS].reverse().find((s) => s < z - 0.001);
+  if (next) setAppearance({ zoom: next });
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useAppearance(): [Appearance, (change: Partial<Appearance>) => void] {
+  const value = useSyncExternalStore(subscribe, () => state.appearance);
+  return [value, setAppearance];
+}
+
+/** settings.json as last read: its path, and why it does not parse. */
+export function useSettingsFile(): SettingsFile | null {
+  return useSyncExternalStore(subscribe, () => state.file);
+}
+
+/** Shows a font for a moment, while the picker hovers it; `null` puts the chosen one back. */
+export function previewFont(kind: 'ui' | 'code', name: string | null) {
+  const chosen = kind === 'ui' ? state.appearance.uiFont : state.appearance.codeFont;
+  document.documentElement.style.setProperty(
+    kind === 'ui' ? '--ava-font-sans' : '--ava-font-mono',
+    fontStack(name ?? chosen, kind),
+  );
+}
+
+/** One value of settings.json, as last read; undefined when it is not set. */
+export function useSettingValue(key: string): unknown {
+  return useSyncExternalStore(subscribe, () => state.file?.values[key]);
+}

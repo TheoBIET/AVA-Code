@@ -1,0 +1,370 @@
+import { CircleDashed, CornerDownLeft, type LucideIcon, Search, SquareCheck, SquareSlash, X } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+
+import { type Project, api } from '@/lib/api';
+import { COMMANDS, runCommand, shortcutLabel } from '@/lib/commands';
+import { baseName } from '@/lib/format';
+
+import { FileIcon } from './FileExplorer';
+import { ProjectLogo } from './ProjectLogo';
+
+export type PaletteMode = 'all' | 'projects' | 'files' | 'tasks' | 'commands';
+
+const FILTERS: { id: PaletteMode; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'files', label: 'Files' },
+  { id: 'tasks', label: 'Tasks' },
+  { id: 'commands', label: 'Commands' },
+];
+
+type Item = {
+  key: string;
+  group: Exclude<PaletteMode, 'all'>;
+  label: string;
+  hint?: string;
+  icon: ReactNode;
+  run: () => void;
+  /** Ranks ties: recent and open things first. */
+  weight?: number;
+};
+
+const GROUP_TITLES: Record<Item['group'], string> = {
+  projects: 'Projects',
+  files: 'Files',
+  tasks: 'Tasks',
+  commands: 'Commands',
+};
+
+/** How many rows a group shows in All; its own filter shows them all. */
+const PER_GROUP = 6;
+
+/**
+ * ⌘K, as Matepedia's spotlight: one field that finds projects, files of the open project, tasks and commands. Letters
+ * match in order (`pvw` finds ProjectView), the matched ones marked. ↑↓ move, ↵ opens, ⇥ changes the filter.
+ */
+export function CommandPalette({
+  mode,
+  projects,
+  current,
+  onOpenProject,
+  onOpenTask,
+  onOpenFile,
+  onClose,
+}: {
+  mode: PaletteMode;
+  projects: Project[];
+  current: Project | null;
+  onOpenProject: (id: string) => void;
+  onOpenTask: (projectId: string) => void;
+  onOpenFile: (path: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<PaletteMode>(mode);
+  const [active, setActive] = useState(0);
+  const [files, setFiles] = useState<string[]>([]);
+  const list = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setFilter(mode), [mode]);
+
+  useEffect(() => {
+    if (!current?.path) return;
+    let cancelled = false;
+    void api.listFiles(current.id).then(
+      (f) => !cancelled && setFiles(f),
+      () => !cancelled && setFiles([]),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [current?.id, current?.path]);
+
+  const items = useMemo<Item[]>(() => {
+    const all: Item[] = [];
+    for (const project of projects) {
+      all.push({
+        key: `p:${project.id}`,
+        group: 'projects',
+        label: project.name,
+        hint:
+          project.id === current?.id ? 'Open' : `${project.tasks.filter((t) => t.status !== 'done').length} open tasks`,
+        icon: <ProjectLogo project={project} className="size-6 text-[10px]" />,
+        run: () => onOpenProject(project.id),
+        weight: project.id === current?.id ? 1 : 0,
+      });
+    }
+    for (const path of files) {
+      all.push({
+        key: `f:${path}`,
+        group: 'files',
+        label: baseName(path),
+        hint: path.slice(0, path.length - baseName(path).length).replace(/\/$/, '') || current?.name,
+        icon: <FileIcon name={baseName(path)} className="size-4" />,
+        run: () => onOpenFile(path),
+      });
+    }
+    for (const project of projects) {
+      for (const task of project.tasks) {
+        if (task.status === 'done') continue;
+        all.push({
+          key: `t:${task.id}`,
+          group: 'tasks',
+          label: task.title,
+          hint: project.name,
+          icon:
+            task.status === 'inProgress' ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
+          run: () => onOpenTask(project.id),
+          weight: task.status === 'inProgress' ? 1 : 0,
+        });
+      }
+    }
+    for (const command of COMMANDS) {
+      if (command.hidden) continue;
+      if (!current && ['Views', 'Files', 'Editor'].includes(command.group)) continue;
+      all.push({
+        key: `c:${command.id}`,
+        group: 'commands',
+        label: command.label,
+        hint: command.keys[0] ? shortcutLabel(command.keys[0]) : undefined,
+        icon: <TileIcon icon={SquareSlash} />,
+        run: () => runCommand(command.id),
+      });
+    }
+    return all;
+  }, [projects, files, current, onOpenProject, onOpenFile, onOpenTask]);
+
+  const results = useMemo(() => {
+    const q = query.trim();
+    const scored = items
+      .filter((item) => filter === 'all' || item.group === filter)
+      .map((item) => ({ item, match: match(item.label, q) ?? (item.hint ? hintMatch(item.hint, q) : null) }))
+      .filter((r): r is { item: Item; match: Match } => r.match !== null)
+      .sort((a, b) => b.match.score - a.match.score || (b.item.weight ?? 0) - (a.item.weight ?? 0));
+    // Without a query, All shows a few of each; files only once something is typed.
+    const groups = new Map<Item['group'], { item: Item; match: Match }[]>();
+    for (const result of scored) {
+      if (filter === 'all' && !q && result.item.group === 'files') continue;
+      const group = groups.get(result.item.group) ?? [];
+      if (filter === 'all' && group.length >= PER_GROUP) continue;
+      if (group.length >= 200) continue;
+      group.push(result);
+      groups.set(result.item.group, group);
+    }
+    const order: Item['group'][] = q ? bestFirst(groups) : ['projects', 'tasks', 'files', 'commands'];
+    return order.flatMap((g) => groups.get(g) ?? []);
+  }, [items, query, filter]);
+
+  useEffect(() => setActive(0), [query, filter]);
+
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  function choose(index: number) {
+    const result = results[index];
+    if (!result) return;
+    onClose();
+    result.item.run();
+  }
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setActive((a) => (results.length ? (a + step + results.length) % results.length : 0));
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      choose(active);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      const at = FILTERS.findIndex((f) => f.id === filter);
+      const step = event.shiftKey ? -1 : 1;
+      setFilter(FILTERS[(at + step + FILTERS.length) % FILTERS.length]?.id ?? 'all');
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex animate-[fade-in_120ms_ease-out] items-start justify-center bg-black/40 pt-[12vh]"
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-label="Search everything"
+        className="flex max-h-[70vh] w-[min(680px,92vw)] animate-enter flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.45)]"
+      >
+        <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+          <Search className="size-4 shrink-0 text-muted" />
+          <input
+            autoFocus
+            role="combobox"
+            aria-expanded
+            aria-controls="palette-results"
+            aria-activedescendant={results[active] ? `palette-${active}` : undefined}
+            aria-label="Search projects, files, tasks and commands"
+            placeholder={PLACEHOLDERS[filter]}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onKeyDown}
+            className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-faint"
+          />
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div ref={list} id="palette-results" role="listbox" className="min-h-0 flex-1 overflow-y-auto p-2">
+          {results.length === 0 && (
+            <p className="px-3 py-8 text-center text-muted">
+              {query ? `Nothing matches “${query}”.` : 'Type to search.'}
+            </p>
+          )}
+          {results.map(({ item, match: m }, i) => {
+            const header = i === 0 || results[i - 1]?.item.group !== item.group;
+            return (
+              <div key={item.key}>
+                {header && (
+                  <div className="px-3 pt-3 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase first:pt-1">
+                    {GROUP_TITLES[item.group]}
+                  </div>
+                )}
+                <div
+                  id={`palette-${i}`}
+                  data-index={i}
+                  role="option"
+                  aria-selected={i === active}
+                  onPointerMove={() => i !== active && setActive(i)}
+                  onClick={() => choose(i)}
+                  className={`flex h-10 cursor-pointer items-center gap-3 rounded-lg px-2 ${i === active ? 'bg-active' : ''}`}
+                >
+                  <span className="grid size-7 shrink-0 place-items-center rounded-md bg-window">{item.icon}</span>
+                  <span className="min-w-0 flex-1 truncate">{highlight(item.label, m.label ? m.ranges : [])}</span>
+                  {item.hint && (
+                    <span
+                      className={`max-w-[40%] shrink-0 truncate text-xs ${item.group === 'commands' ? 'font-sans tracking-wider' : ''} text-muted`}
+                    >
+                      {item.group === 'commands' ? item.hint : highlight(item.hint, m.label ? [] : m.ranges)}
+                    </span>
+                  )}
+                  {i === active && <CornerDownLeft className="size-3.5 shrink-0 text-faint" />}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex h-11 shrink-0 items-center gap-1 border-t border-border bg-window px-2">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilter(f.id)}
+              className={`h-7 rounded-md px-2.5 text-xs ${
+                filter === f.id ? 'bg-active text-foreground' : 'text-muted hover:text-foreground'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+          <span className="ml-auto flex items-center gap-3 pr-1 text-[11px] text-faint">
+            <Kbd keys="↑↓">navigate</Kbd>
+            <Kbd keys="↵">open</Kbd>
+            <Kbd keys="⇥">filter</Kbd>
+            <Kbd keys="esc">close</Kbd>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PLACEHOLDERS: Record<PaletteMode, string> = {
+  all: 'Search projects, files, tasks and commands',
+  projects: 'Go to a project',
+  files: 'Go to a file',
+  tasks: 'Find a task',
+  commands: 'Run a command',
+};
+
+function TileIcon({ icon: Icon, accent = false }: { icon: LucideIcon; accent?: boolean }) {
+  return <Icon className={`size-4 ${accent ? 'text-accent' : 'text-muted'}`} />;
+}
+
+function Kbd({ keys, children }: { keys: string; children: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      <kbd className="rounded border border-border px-1 font-sans text-[10px] text-muted">{keys}</kbd>
+      {children}
+    </span>
+  );
+}
+
+type Range = { start: number; end: number };
+type Match = { score: number; ranges: Range[]; label: boolean };
+
+/** The query's letters in order in the text: a whole run scores best, then a run at a word's start. */
+function match(text: string, query: string): Match | null {
+  if (!query) return { score: 0, ranges: [], label: true };
+  const lower = text.toLowerCase();
+  const q = query.toLowerCase().replace(/\s+/g, '');
+  const at = lower.indexOf(q);
+  if (at >= 0) {
+    const wordStart = at === 0 || /[\s/._-]/.test(lower[at - 1] ?? '');
+    return {
+      score: 100 + (wordStart ? 50 : 0) - at * 0.5 - text.length * 0.1,
+      ranges: [{ start: at, end: at + q.length }],
+      label: true,
+    };
+  }
+  const ranges: Range[] = [];
+  let cursor = 0;
+  for (const char of q) {
+    const i = lower.indexOf(char, cursor);
+    if (i < 0) return null;
+    const last = ranges[ranges.length - 1];
+    if (last && last.end === i) last.end += 1;
+    else ranges.push({ start: i, end: i + 1 });
+    cursor = i + 1;
+  }
+  return { score: 50 - ranges.length * 5 - text.length * 0.1, ranges, label: true };
+}
+
+/** A file's folder or a task's project matches too, below a match in the name. */
+function hintMatch(hint: string, query: string): Match | null {
+  const lower = hint.toLowerCase();
+  const q = query.toLowerCase().trim();
+  const at = lower.indexOf(q);
+  return at >= 0 ? { score: 10, ranges: [{ start: at, end: at + q.length }], label: false } : null;
+}
+
+function bestFirst(groups: Map<Item['group'], { match: Match }[]>): Item['group'][] {
+  return [...groups.entries()]
+    .sort((a, b) => (b[1][0]?.match.score ?? 0) - (a[1][0]?.match.score ?? 0))
+    .map(([g]) => g);
+}
+
+function highlight(text: string, ranges: Range[]): ReactNode {
+  if (ranges.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const range of ranges) {
+    if (range.start > cursor) parts.push(text.slice(cursor, range.start));
+    parts.push(
+      <mark key={range.start} className="rounded-sm bg-accent/30 text-foreground">
+        {text.slice(range.start, range.end)}
+      </mark>,
+    );
+    cursor = range.end;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
+}

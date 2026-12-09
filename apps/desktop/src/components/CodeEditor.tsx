@@ -1,0 +1,309 @@
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { jsonParseLinter } from '@codemirror/lang-json';
+import {
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  HighlightStyle,
+  indentOnInput,
+  LanguageDescription,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
+import {
+  type Diagnostic as CmDiagnostic,
+  linter,
+  lintGutter,
+  lintKeymap,
+  openLintPanel,
+  setDiagnostics,
+} from '@codemirror/lint';
+import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import {
+  crosshairCursor,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from '@codemirror/view';
+import { tags as t } from '@lezer/highlight';
+import { useEffect, useRef } from 'react';
+
+import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
+
+/** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
+const highlight = HighlightStyle.define([
+  { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword], color: 'var(--ava-syntax-keyword)' },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character], color: 'var(--ava-syntax-string)' },
+  { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--ava-syntax-number)' },
+  {
+    tag: [t.comment, t.lineComment, t.blockComment, t.docComment],
+    color: 'var(--ava-syntax-comment)',
+    fontStyle: 'italic',
+  },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: 'var(--ava-syntax-function)' },
+  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: 'var(--ava-syntax-type)' },
+  { tag: [t.propertyName, t.attributeName, t.definition(t.propertyName)], color: 'var(--ava-syntax-property)' },
+  { tag: [t.operator, t.punctuation, t.separator, t.bracket], color: 'var(--ava-syntax-punctuation)' },
+  { tag: [t.variableName, t.definition(t.variableName)], color: 'var(--ava-syntax-variable)' },
+  { tag: [t.heading], color: 'var(--ava-syntax-keyword)', fontWeight: '600' },
+  { tag: [t.link, t.url], color: 'var(--ava-syntax-string)', textDecoration: 'underline' },
+  { tag: [t.emphasis], fontStyle: 'italic' },
+  { tag: [t.strong], fontWeight: '600' },
+  { tag: [t.meta, t.annotation], color: 'var(--ava-syntax-comment)' },
+  { tag: t.invalid, color: 'var(--ava-danger)' },
+]);
+
+const chrome = EditorView.theme({
+  '&': { height: '100%', backgroundColor: 'var(--ava-panel)', color: 'var(--ava-fg)' },
+  '.cm-scroller': {
+    fontFamily: 'var(--font-mono)',
+    fontSize: 'var(--ava-code-size, 12.5px)',
+    fontVariantLigatures: 'var(--ava-code-ligatures, normal)',
+    lineHeight: '1.6',
+  },
+  '.cm-content': { caretColor: 'var(--ava-accent)', paddingBlock: '8px' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ava-accent)', borderLeftWidth: '2px' },
+  '.cm-gutters': {
+    backgroundColor: 'var(--ava-panel)',
+    color: 'var(--ava-faint)',
+    border: 'none',
+    paddingLeft: '8px',
+  },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--ava-muted)' },
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--ava-hover) 60%, transparent)' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
+    backgroundColor: 'color-mix(in srgb, var(--ava-accent) 28%, transparent) !important',
+  },
+  '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--ava-accent) 14%, transparent)' },
+  '.cm-matchingBracket': { backgroundColor: 'var(--ava-active)', outline: '1px solid var(--ava-border-strong)' },
+  '.cm-foldGutter span': { color: 'var(--ava-faint)' },
+  '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--ava-warning) 30%, transparent)' },
+  '.cm-searchMatch.cm-searchMatch-selected': {
+    backgroundColor: 'color-mix(in srgb, var(--ava-warning) 55%, transparent)',
+  },
+  // The find widget, VS Code-like: at the top, compact.
+  '.cm-panels': { backgroundColor: 'var(--ava-window)', color: 'var(--ava-fg)', fontFamily: 'var(--font-sans)' },
+  '.cm-panels-top': { borderBottom: '1px solid var(--ava-border)' },
+  '.cm-panel.cm-search': { padding: '6px 10px', fontSize: '12px' },
+  '.cm-panel.cm-search input, .cm-panel.cm-search button': { fontSize: '12px' },
+  '.cm-textfield': {
+    backgroundColor: 'var(--ava-panel)',
+    border: '1px solid var(--ava-border-strong)',
+    borderRadius: '6px',
+    padding: '3px 6px',
+    color: 'var(--ava-fg)',
+  },
+  '.cm-textfield:focus': { outline: 'none', borderColor: 'var(--ava-accent)' },
+  '.cm-button': {
+    backgroundImage: 'none',
+    backgroundColor: 'var(--ava-active)',
+    border: '1px solid var(--ava-border-strong)',
+    borderRadius: '6px',
+    color: 'var(--ava-fg)',
+    padding: '2px 8px',
+  },
+  '.cm-panel.cm-search label': { color: 'var(--ava-muted)' },
+  '.cm-panel button[name=close]': { color: 'var(--ava-muted)', fontSize: '16px' },
+  // Problems: wavy lines under the code, a mark in the gutter, the message on hover.
+  '.cm-lintRange-error': {
+    backgroundImage: 'none',
+    textDecoration: 'underline wavy var(--ava-danger)',
+    textDecorationSkipInk: 'none',
+    textUnderlineOffset: '3px',
+  },
+  '.cm-lintRange-warning': {
+    backgroundImage: 'none',
+    textDecoration: 'underline wavy var(--ava-warning)',
+    textDecorationSkipInk: 'none',
+    textUnderlineOffset: '3px',
+  },
+  '.cm-lintRange-info': {
+    backgroundImage: 'none',
+    textDecoration: 'underline dotted var(--ava-accent)',
+    textUnderlineOffset: '3px',
+  },
+  '.cm-gutter-lint': { width: '14px' },
+  '.cm-lint-marker': { width: '8px', height: '8px', borderRadius: '50%', content: 'none' },
+  '.cm-lint-marker-error': { backgroundColor: 'var(--ava-danger)' },
+  '.cm-lint-marker-warning': { backgroundColor: 'var(--ava-warning)' },
+  '.cm-lint-marker-info': { backgroundColor: 'var(--ava-accent)' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--ava-panel)',
+    border: '1px solid var(--ava-border-strong)',
+    borderRadius: '8px',
+    boxShadow: '0 8px 24px rgb(0 0 0 / 0.25)',
+    overflow: 'hidden',
+  },
+  '.cm-tooltip-lint': { padding: '2px', maxWidth: '520px' },
+  '.cm-diagnostic': {
+    fontFamily: 'var(--font-sans)',
+    fontSize: '12px',
+    padding: '6px 10px',
+    whiteSpace: 'pre-wrap',
+    borderLeft: '3px solid transparent',
+  },
+  '.cm-diagnostic-error': { borderLeftColor: 'var(--ava-danger)' },
+  '.cm-diagnostic-warning': { borderLeftColor: 'var(--ava-warning)' },
+  '.cm-diagnostic-info': { borderLeftColor: 'var(--ava-accent)' },
+  '.cm-diagnosticSource': { color: 'var(--ava-faint)', fontSize: '11px', marginTop: '2px' },
+  '.cm-panel.cm-panel-lint': { fontFamily: 'var(--font-sans)', fontSize: '12px' },
+  '.cm-panel.cm-panel-lint ul': { maxHeight: '180px' },
+  '.cm-panel.cm-panel-lint [aria-selected]': { backgroundColor: 'var(--ava-active)', color: 'var(--ava-fg)' },
+  '.cm-panel.cm-panel-lint ul:focus [aria-selected]': { backgroundColor: 'var(--ava-active)' },
+});
+
+/** The language of a file, from its name: loaded on demand. */
+async function languageOf(path: string) {
+  const name = path.split('/').pop() ?? path;
+  const description = LanguageDescription.matchFilename(languages, name);
+  return description ? description.load() : null;
+}
+
+export type EditorHandle = { view: EditorView };
+
+/**
+ * One file in CodeMirror: VS Code's usual keys (find with ⌘F, replace with ⌥⌘F, go to line with ⌃G, ⌘D, multiple
+ * cursors…), syntax colours from the theme. `onChange` reports each edit; ⌘S is the app's.
+ */
+export function CodeEditor({
+  path,
+  text,
+  reveal,
+  diagnostics,
+  readOnly = false,
+  onChange,
+  onCursor,
+  onReady,
+}: {
+  path: string;
+  text: string;
+  /** Moves the cursor there, from 1, when it changes. */
+  reveal: { line: number; column: number; length?: number; at: number } | null;
+  /** The linters' problems, for the file as saved. */
+  diagnostics?: Diagnostic[];
+  readOnly?: boolean;
+  onChange: (text: string) => void;
+  onCursor: (line: number, column: number) => void;
+  onReady?: (view: EditorView | null) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const language = useRef(new Compartment());
+  const callbacks = useRef({ onChange, onCursor });
+  callbacks.current = { onChange, onCursor };
+
+  // One view per file: its own undo history, like an editor tab.
+  useEffect(() => {
+    if (!host.current) return;
+    const state = EditorState.create({
+      doc: text,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        history(),
+        foldGutter(),
+        drawSelection(),
+        dropCursor(),
+        EditorState.allowMultipleSelections.of(true),
+        indentOnInput(),
+        syntaxHighlighting(highlight),
+        bracketMatching(),
+        rectangularSelection(),
+        crosshairCursor(),
+        highlightActiveLine(),
+        highlightSelectionMatches(),
+        search({ top: true }),
+        lintGutter(),
+        ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
+        keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
+        language.current.of([]),
+        chrome,
+        EditorState.readOnly.of(readOnly),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
+          if (update.selectionSet || update.docChanged) {
+            const head = update.state.selection.main.head;
+            const line = update.state.doc.lineAt(head);
+            callbacks.current.onCursor(line.number, head - line.from + 1);
+          }
+        }),
+      ],
+    });
+    const created = new EditorView({ state, parent: host.current });
+    view.current = created;
+    onReady?.(created);
+    let cancelled = false;
+    void languageOf(path).then((support) => {
+      if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
+    });
+    return () => {
+      cancelled = true;
+      onReady?.(null);
+      created.destroy();
+      view.current = null;
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new view only for another file
+  }, [path, readOnly]);
+
+  // The file was read again from disk: replace the text, keeping the cursor where it can stay.
+  useEffect(() => {
+    const current = view.current;
+    if (!current || current.state.doc.toString() === text) return;
+    const head = Math.min(current.state.selection.main.head, text.length);
+    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: text }, selection: { anchor: head } });
+  }, [text]);
+
+  // The linters' problems, mapped from lines and columns to the text; edits since then move them along.
+  useEffect(() => {
+    const current = view.current;
+    if (!current || !diagnostics || /\.json$/i.test(path)) return;
+    const doc = current.state.doc;
+    const at = (line: number, column: number) => {
+      const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
+      return Math.min(l.from + Math.max(0, column - 1), l.to);
+    };
+    const list: CmDiagnostic[] = diagnostics.map((d) => {
+      const from = at(d.line, d.column);
+      return {
+        from,
+        to: Math.max(from, at(d.endLine, d.endColumn)),
+        severity: d.severity,
+        message: d.message,
+        source: d.source,
+      };
+    });
+    current.dispatch(setDiagnostics(current.state, list));
+  }, [diagnostics, path]);
+
+  useEffect(
+    () =>
+      onOpenProblems(() => {
+        if (view.current) openLintPanel(view.current);
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    const current = view.current;
+    if (!current || !reveal) return;
+    const doc = current.state.doc;
+    const line = doc.line(Math.max(1, Math.min(reveal.line, doc.lines)));
+    const from = Math.min(line.from + reveal.column - 1, line.to);
+    const to = Math.min(from + (reveal.length ?? 0), line.to);
+    current.dispatch({
+      selection: EditorSelection.single(from, to),
+      effects: EditorView.scrollIntoView(from, { y: 'center' }),
+    });
+    current.focus();
+  }, [reveal]);
+
+  return <div ref={host} className="min-h-0 flex-1 overflow-hidden" />;
+}

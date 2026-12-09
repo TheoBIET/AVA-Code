@@ -1,0 +1,367 @@
+//! The browser in the Code tab, as in Orca: each browser tab is a native webview laid over the page where the tab's
+//! content goes, moved and resized as the page lays out, hidden when another tab shows. And a small static server, so
+//! an HTML file of the project opens over http (scripts, modules and relative links then work).
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl};
+
+use crate::store::Store;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// What a browser tab tells the page: where it is, its title, whether it is loading, a link that asked for a new tab.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+enum BrowserEvent {
+    Url { label: String, url: String, loading: bool },
+    Title { label: String, title: String },
+    NewTab { label: String, url: String },
+}
+
+fn parse_url(url: &str) -> Result<Url> {
+    let url = url.trim();
+    let full = if url.contains("://") || url.starts_with("about:") {
+        url.to_owned()
+    } else if url.starts_with("localhost") || url.starts_with("127.0.0.1") {
+        format!("http://{url}")
+    } else if url.contains('.') && !url.contains(' ') {
+        format!("https://{url}")
+    } else {
+        format!("https://duckduckgo.com/?q={}", encode(url))
+    };
+    let parsed = Url::parse(&full).map_err(|e| format!("{url} is not an address: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" | "about" => Ok(parsed),
+        other => Err(format!("{other}: addresses do not open here.")),
+    }
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b' ' => "+".into(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn webview(app: &AppHandle, label: &str) -> Result<tauri::Webview> {
+    app.get_webview(label)
+        .ok_or_else(|| "This browser tab has closed.".into())
+}
+
+/// Opens a browser tab's webview at `x, y` (logical pixels in the window), `width` by `height`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn browser_open(
+    app: AppHandle,
+    label: String,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<String> {
+    if !label.starts_with("browser-") {
+        return Err("A browser tab's label starts with browser-.".into());
+    }
+    if let Some(existing) = app.get_webview(&label) {
+        return Ok(existing.url().map(|u| u.to_string()).unwrap_or_default());
+    }
+    let url = parse_url(&url)?;
+    let window = app.get_window("main").ok_or("The window is gone.")?;
+    let (load_app, title_app, new_app) = (app.clone(), app.clone(), app.clone());
+    let (load_label, title_label, new_label) = (label.clone(), label.clone(), label.clone());
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(url.clone()))
+        .on_page_load(move |_, payload| {
+            let _ = load_app.emit(
+                "browser",
+                BrowserEvent::Url {
+                    label: load_label.clone(),
+                    url: payload.url().to_string(),
+                    loading: matches!(payload.event(), PageLoadEvent::Started),
+                },
+            );
+        })
+        .on_document_title_changed(move |_, title| {
+            let _ = title_app.emit(
+                "browser",
+                BrowserEvent::Title {
+                    label: title_label.clone(),
+                    title,
+                },
+            );
+        })
+        // A link for a new window opens in a new tab.
+        .on_new_window(move |url, _| {
+            let _ = new_app.emit(
+                "browser",
+                BrowserEvent::NewTab {
+                    label: new_label.clone(),
+                    url: url.to_string(),
+                },
+            );
+            NewWindowResponse::Deny
+        })
+        .devtools(true);
+    window
+        .add_child(
+            builder,
+            LogicalPosition::new(x, y),
+            LogicalSize::new(width.max(1.0), height.max(1.0)),
+        )
+        .map_err(|e| format!("Could not open the browser: {e}"))?;
+    Ok(url.to_string())
+}
+
+/// Moves and resizes a browser tab, and shows or hides it.
+#[tauri::command]
+pub fn browser_bounds(
+    app: AppHandle,
+    label: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+) -> Result<()> {
+    let view = webview(&app, &label)?;
+    if visible {
+        view.set_bounds(tauri::Rect {
+            position: LogicalPosition::new(x, y).into(),
+            size: LogicalSize::new(width.max(1.0), height.max(1.0)).into(),
+        })
+        .map_err(|e| e.to_string())?;
+        view.show().map_err(|e| e.to_string())
+    } else {
+        view.hide().map_err(|e| e.to_string())
+    }
+}
+
+/// Back, forward, reload, stop, devtools, or going to an address.
+#[tauri::command]
+pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<String>) -> Result<()> {
+    let view = webview(&app, &label)?;
+    let result = match action.as_str() {
+        "back" => view.eval("history.back()"),
+        "forward" => view.eval("history.forward()"),
+        "reload" => view.reload(),
+        "stop" => view.eval("window.stop()"),
+        "devtools" => {
+            view.open_devtools();
+            Ok(())
+        }
+        "navigate" => view.navigate(parse_url(url.as_deref().unwrap_or_default())?),
+        other => return Err(format!("Unknown browser action {other}.")),
+    };
+    result.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn browser_close(app: AppHandle, label: String) -> Result<()> {
+    if let Some(view) = app.get_webview(&label) {
+        view.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The folders served over http, each on a port of its own, for as long as AVA runs.
+#[derive(Default)]
+pub struct Servers(Mutex<HashMap<PathBuf, u16>>);
+
+/// The address of a file of the project (its current folder), served over http on this Mac only.
+#[tauri::command]
+pub fn serve_file(
+    store: State<'_, Store>,
+    servers: State<'_, Servers>,
+    project_id: String,
+    path: String,
+) -> Result<String> {
+    let root = crate::files::root(&store, &project_id)?;
+    crate::files::inside(&root, &path)?;
+    let mut map = servers.0.lock().unwrap_or_else(|e| e.into_inner());
+    let port = match map.get(&root) {
+        Some(port) => *port,
+        None => {
+            let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Could not start a server: {e}"))?;
+            let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+            let served = root.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let root = served.clone();
+                    std::thread::spawn(move || {
+                        let _ = answer(stream, &root);
+                    });
+                }
+            });
+            map.insert(root, port);
+            port
+        }
+    };
+    let encoded: Vec<String> = path.split('/').map(encode_segment).collect();
+    Ok(format!("http://127.0.0.1:{port}/{}", encoded.join("/")))
+}
+
+fn encode_segment(segment: &str) -> String {
+    segment
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+            if let Some(b) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The file a request asks for, never outside the folder: a folder gives its index.html.
+fn resolve(root: &Path, target: &str) -> Option<PathBuf> {
+    let path = decode(target.split(['?', '#']).next().unwrap_or(""));
+    let mut file = root.to_path_buf();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            part => file.push(part),
+        }
+    }
+    if file.is_dir() {
+        file.push("index.html");
+    }
+    file.is_file().then_some(file)
+}
+
+fn mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "xml" => "application/xml",
+        _ => "application/octet-stream",
+    }
+}
+
+fn answer(stream: TcpStream, root: &Path) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    // The headers, read and dropped.
+    let mut header = String::new();
+    while reader.read_line(&mut header)? > 2 {
+        header.clear();
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("/");
+    let mut stream = stream;
+    if method != "GET" && method != "HEAD" {
+        return write!(
+            stream,
+            "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+    match resolve(root, target).and_then(|file| std::fs::read(&file).ok().map(|body| (file, body))) {
+        Some((file, body)) => {
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                mime(&file),
+                body.len()
+            )?;
+            if method == "GET" {
+                stream.write_all(&body)?;
+            }
+        }
+        None => {
+            let body = b"Not found";
+            write!(
+                stream,
+                "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )?;
+            stream.write_all(body)?;
+        }
+    }
+    stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_addresses() {
+        assert_eq!(parse_url("example.com").unwrap().as_str(), "https://example.com/");
+        assert_eq!(parse_url("localhost:3000").unwrap().as_str(), "http://localhost:3000/");
+        assert!(
+            parse_url("rust traits")
+                .unwrap()
+                .as_str()
+                .starts_with("https://duckduckgo.com/?q=rust+traits")
+        );
+        assert!(parse_url("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn serves_only_inside_the_folder() {
+        let dir = std::env::temp_dir().join(format!("ava-serve-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("site")).unwrap();
+        std::fs::write(dir.join("site/index.html"), "hi").unwrap();
+        std::fs::write(dir.join("a b.css"), "x").unwrap();
+        assert_eq!(resolve(&dir, "/site/"), Some(dir.join("site/index.html")));
+        assert_eq!(resolve(&dir, "/a%20b.css?v=1"), Some(dir.join("a b.css")));
+        assert_eq!(resolve(&dir, "/../etc/passwd"), None);
+        assert_eq!(resolve(&dir, "/missing.html"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

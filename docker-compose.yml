@@ -1,0 +1,27 @@
+# Hermes Agent (Nous Research) — conteneur isolé "ava-hermes"
+# Doc : https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/docker.md
+name: ava-agent
+
+services:
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: ava-hermes
+    restart: unless-stopped
+    command: gateway run # gateway supervisé par s6 (auto-restart)
+    ports:
+      - '127.0.0.1:9129:9119' # dashboard web, accessible uniquement depuis ce Mac
+    volumes:
+      - ava-hermes-data:/opt/data # config, .env (clés API), mémoire, skills, sessions
+    environment:
+      - HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD}
+      - HERMES_DASHBOARD_BASIC_AUTH_SECRET=${HERMES_DASHBOARD_BASIC_AUTH_SECRET}
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2.0'
+
+volumes:
+  ava-hermes-data: # volume Docker natif (SQLite WAL fiable, contrairement au bind-mount macOS)

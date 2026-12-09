@@ -1,0 +1,177 @@
+//! Terminals in the Code tab, as in VS Code: a login shell (or one command, `docker logs -f` say) in a pseudo-terminal,
+//! in the project's current folder. Output goes to the page as raw bytes through a channel; xterm.js draws it.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::store::Store;
+
+type Result<T> = std::result::Result<T, String>;
+
+struct Terminal {
+    writer: Box<dyn Write + Send>,
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+}
+
+#[derive(Default)]
+pub struct Terminals {
+    next: AtomicU32,
+    open: Mutex<HashMap<u32, Terminal>>,
+}
+
+impl Terminals {
+    fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
+        f(terminal)
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Exit {
+    id: u32,
+    code: Option<u32>,
+}
+
+/// Quotes an argument for a POSIX shell.
+fn quote(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c))
+    {
+        arg.to_owned()
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''"))
+    }
+}
+
+/// Opens a terminal in the project's current folder: the user's shell, or `command` run by it (a login shell, so the
+/// PATH is the one of a terminal, not of an app). Bytes arrive on `output`; `terminal-exit` says when it ends.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn terminal_open(
+    app: AppHandle,
+    store: State<'_, Store>,
+    terminals: State<'_, Terminals>,
+    project_id: String,
+    command: Option<Vec<String>>,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> Result<u32> {
+    let cwd = crate::files::root(&store, &project_id)?;
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let mut cmd = CommandBuilder::new(&shell);
+    match command.filter(|c| !c.is_empty()) {
+        Some(command) => {
+            let line = command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+            cmd.args(["-l", "-c", &line]);
+        }
+        None => cmd.arg("-l"),
+    }
+    cmd.cwd(&cwd);
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    cmd.env("TERM_PROGRAM", "AVA");
+    cmd.env_remove("NO_COLOR");
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: rows.max(2),
+            cols: cols.max(10),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("Could not open a terminal: {e}"))?;
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("Could not start {shell}: {e}"))?;
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+
+    let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
+    terminals.open.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        id,
+        Terminal {
+            writer,
+            master: pair.master,
+            child,
+        },
+    );
+
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let terminals = tauri::Manager::state::<Terminals>(&app);
+        let ended = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        let code = ended.and_then(|mut t| t.child.wait().ok()).map(|s| s.exit_code());
+        let _ = app.emit("terminal-exit", Exit { id, code });
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn terminal_write(terminals: State<'_, Terminals>, id: u32, data: String) -> Result<()> {
+    terminals.with(id, |t| {
+        t.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+        t.writer.flush().map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+pub fn terminal_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows: u16) -> Result<()> {
+    terminals.with(id, |t| {
+        t.master
+            .resize(PtySize {
+                rows: rows.max(2),
+                cols: cols.max(10),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Ends the terminal's process; its reader then reports the exit.
+#[tauri::command]
+pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
+    let mut open = terminals.open.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = open.get_mut(&id) {
+        let _ = t.child.kill();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote;
+
+    #[test]
+    fn quotes_for_the_shell() {
+        assert_eq!(quote("docker"), "docker");
+        assert_eq!(quote("a b"), "'a b'");
+        assert_eq!(quote("it's"), r"'it'\''s'");
+        assert_eq!(quote(""), "''");
+    }
+}

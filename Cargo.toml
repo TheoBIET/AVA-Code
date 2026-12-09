@@ -1,0 +1,13 @@
+[workspace]
+members = ["apps/desktop/src-tauri"]
+resolver = "3"
+
+# Scanning gigabytes of agent logs is unusable unoptimised: optimise dependencies, and Ava itself a little, in dev.
+[profile.dev]
+opt-level = 1
+# Incremental builds at opt-level 1 sometimes fail to link (undefined `_anon.*.llvm.*` symbols), which kills
+# `tauri dev`: build Ava whole each time instead.
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 3

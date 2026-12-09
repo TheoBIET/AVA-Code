@@ -1,0 +1,455 @@
+@import 'tailwindcss';
+@import '@ava/theme/theme.css';
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* A desktop window: only its panels scroll, never the page. */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Everything that acts on a click shows the hand; utilities such as `cursor-default` still win (a later layer). */
+@layer base {
+  button:not(:disabled),
+  [role='button'],
+  [role='tab'],
+  [role='menuitem'],
+  [role='menuitemcheckbox'],
+  [role='option'],
+  [role='radio'],
+  a[href],
+  select,
+  summary,
+  label:has(> input[type='checkbox']) {
+    cursor: pointer;
+  }
+}
+
+body {
+  @apply bg-window font-sans text-foreground antialiased select-none;
+  font-size: 13px;
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+@layer base {
+  /* In the base layer so a component's own focus style (an input's accent border) can replace it. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+
+  input::placeholder {
+    color: var(--color-muted);
+  }
+}
+
+/* Rich text written with MarkdownEditor (Tiptap). Preflight strips lists and headings, so they are set here. */
+@layer components {
+  .markdown {
+    max-width: 65ch;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-foreground);
+    user-select: text;
+    cursor: text;
+
+    &:focus-visible {
+      outline: none;
+    }
+    & > * + * {
+      margin-top: 0.6em;
+    }
+    & h1,
+    & h2,
+    & h3 {
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.3;
+      margin-top: 1.2em;
+    }
+    & h1 {
+      font-size: 1.25rem;
+    }
+    & h2 {
+      font-size: 1.1rem;
+    }
+    & h3 {
+      font-size: 1rem;
+    }
+    & > :first-child {
+      margin-top: 0;
+    }
+    & ul {
+      list-style: disc;
+      padding-left: 1.25rem;
+    }
+    & ol {
+      list-style: decimal;
+      padding-left: 1.25rem;
+    }
+    & li + li {
+      margin-top: 0.2em;
+    }
+    & a {
+      color: var(--color-accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    & code {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      padding: 0.1em 0.3em;
+      border-radius: 4px;
+      background: var(--color-hover);
+    }
+    & pre {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      background: var(--color-hover);
+      overflow-x: auto;
+      & code {
+        padding: 0;
+        background: none;
+      }
+    }
+    & blockquote {
+      padding-left: 0.75rem;
+      border-left: 2px solid var(--color-border-strong);
+      color: var(--color-muted);
+    }
+    & hr {
+      border-color: var(--color-border);
+    }
+    & ul[data-type='taskList'] {
+      list-style: none;
+      padding-left: 0;
+      & li {
+        display: flex;
+        gap: 0.5rem;
+      }
+      & li > label {
+        margin-top: 0.15em;
+      }
+      & li > div {
+        flex: 1;
+      }
+      & input[type='checkbox'] {
+        accent-color: var(--color-accent);
+      }
+      & li[data-checked='true'] > div {
+        color: var(--color-muted);
+        text-decoration: line-through;
+      }
+    }
+    & p.is-editor-empty:first-child::before {
+      content: attr(data-placeholder);
+      float: left;
+      height: 0;
+      color: var(--color-muted);
+      pointer-events: none;
+    }
+  }
+}
+
+/*
+ * Icons, logos and avatars are squircles, never circles or rounded squares: the same superellipse mask as Matepedia's
+ * `mask-squircle`. Borders and padding inside the element follow the curve.
+ */
+@utility squircle {
+  -webkit-mask-image: url("data:image/svg+xml,%3csvg width='200' height='200' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M100 0C20 0 0 20 0 100s20 100 100 100 100-20 100-100S180 0 100 0Z'/%3e%3c/svg%3e");
+  mask-image: url("data:image/svg+xml,%3csvg width='200' height='200' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M100 0C20 0 0 20 0 100s20 100 100 100 100-20 100-100S180 0 100 0Z'/%3e%3c/svg%3e");
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/*
+ * Motion: short and quiet, never in the way. Views rise in, menus and popovers pop from where they open, side
+ * panels slide in. One easing for all of it; nothing longer than 220ms.
+ */
+@theme {
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-enter: ava-enter 200ms var(--ease-out-soft) both;
+  --animate-pop: ava-pop 140ms var(--ease-out-soft) both;
+  --animate-fade: ava-fade 160ms ease-out both;
+  --animate-slide-in: ava-slide-in 220ms var(--ease-out-soft) both;
+
+  @keyframes ava-enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  @keyframes ava-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  @keyframes ava-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes ava-slide-in {
+    from {
+      opacity: 0;
+      transform: translateX(10px);
+    }
+  }
+  /* An indefinite progress bar's moving third. */
+  @keyframes ava-slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* A README as GitHub renders it, in AVA's type and colours. */
+.readme {
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  user-select: text;
+
+  & > :first-child,
+  & article > :first-child,
+  & article > .markdown-heading:first-child > * {
+    margin-top: 0;
+  }
+  & h1,
+  & h2,
+  & h3,
+  & h4 {
+    margin: 1.6em 0 0.6em;
+    scroll-margin-top: 16px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+  }
+  & h1 {
+    font-size: 1.6em;
+  }
+  & h2 {
+    font-size: 1.3em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid var(--color-border);
+  }
+  & h3 {
+    font-size: 1.1em;
+  }
+  & p,
+  & ul,
+  & ol,
+  & pre,
+  & table,
+  & blockquote,
+  & details {
+    margin: 0 0 1em;
+  }
+  & ul,
+  & ol {
+    padding-left: 1.5em;
+  }
+  & ul {
+    list-style: disc;
+  }
+  & ol {
+    list-style: decimal;
+  }
+  & li + li {
+    margin-top: 0.25em;
+  }
+  & li.task-list-item {
+    list-style: none;
+  }
+  & a {
+    color: var(--color-accent);
+    text-underline-offset: 2px;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+  & strong {
+    font-weight: 600;
+  }
+  & code {
+    padding: 0.15em 0.35em;
+    border-radius: 4px;
+    background: var(--color-active);
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+  }
+  & pre {
+    padding: 12px 14px;
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-window);
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.55;
+    & code {
+      padding: 0;
+      background: none;
+      font-size: inherit;
+    }
+  }
+  & .highlight pre {
+    margin: 0;
+  }
+  & .highlight {
+    margin-bottom: 1em;
+  }
+  & blockquote {
+    padding: 0 1em;
+    border-left: 3px solid var(--color-border-strong);
+    color: var(--color-muted);
+  }
+  & table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  & th,
+  & td {
+    padding: 6px 12px;
+    border: 1px solid var(--color-border);
+    text-align: left;
+  }
+  & th {
+    background: var(--color-window);
+    font-weight: 600;
+  }
+  & img {
+    display: inline;
+    max-width: 100%;
+    border-radius: 6px;
+  }
+  & p > a > img,
+  & p > img {
+    vertical-align: middle;
+  }
+  & hr {
+    margin: 1.5em 0;
+    border: 0;
+    border-top: 1px solid var(--color-border);
+  }
+  & details > summary {
+    cursor: pointer;
+  }
+  & .markdown-heading {
+    position: relative;
+  }
+  & svg.octicon {
+    display: none;
+  }
+}
+
+/* Code in a Markdown preview, coloured by the theme's syntax tokens (Lezer's class highlighter). */
+.readme {
+  & .tok-keyword,
+  & .tok-heading {
+    color: var(--ava-syntax-keyword);
+  }
+  & .tok-string,
+  & .tok-string2,
+  & .tok-url,
+  & .tok-inserted {
+    color: var(--ava-syntax-string);
+  }
+  & .tok-number,
+  & .tok-bool,
+  & .tok-atom,
+  & .tok-literal {
+    color: var(--ava-syntax-number);
+  }
+  & .tok-comment,
+  & .tok-meta {
+    color: var(--ava-syntax-comment);
+    font-style: italic;
+  }
+  & .tok-typeName,
+  & .tok-className,
+  & .tok-namespace {
+    color: var(--ava-syntax-type);
+  }
+  & .tok-propertyName,
+  & .tok-labelName {
+    color: var(--ava-syntax-property);
+  }
+  & .tok-definition,
+  & .tok-macroName {
+    color: var(--ava-syntax-function);
+  }
+  & .tok-operator,
+  & .tok-punctuation {
+    color: var(--ava-syntax-punctuation);
+  }
+  & .tok-deleted,
+  & .tok-invalid {
+    color: var(--ava-danger);
+  }
+
+  /* A Mermaid diagram, centred, scaled down to fit. */
+  & .mermaid-diagram {
+    display: flex;
+    justify-content: center;
+    margin: 0 0 1em;
+    padding: 16px;
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    & svg {
+      max-width: 100%;
+      height: auto;
+    }
+  }
+  & .mermaid-error {
+    justify-content: flex-start;
+    color: var(--color-danger);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+}

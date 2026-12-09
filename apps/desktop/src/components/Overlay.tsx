@@ -1,0 +1,310 @@
+import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
+import {
+  createContext,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import { Button } from './ui';
+
+/** One line of a context menu, or `'separator'`. */
+export type MenuItem =
+  | 'separator'
+  | {
+      label: string;
+      /** A second, quieter line, e.g. the current value. */
+      hint?: string;
+      icon?: LucideIcon;
+      /** A shortcut written on the right, as the Mac writes it: ⌘⌥C. */
+      shortcut?: string;
+      onSelect?: () => void;
+      /** Opens a second menu beside this one instead. */
+      submenu?: MenuItem[];
+      danger?: boolean;
+      disabled?: boolean;
+      /** Shows a checkbox, ticked or not. */
+      checked?: boolean;
+    };
+
+type ConfirmOptions = {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  danger?: boolean;
+};
+
+type Overlay = {
+  /** Opens a menu at the pointer instead of the system's. Call it from `onContextMenu`. */
+  openMenu: (event: ReactMouseEvent, items: MenuItem[]) => void;
+  /** Asks before something that cannot be undone; resolves to whether the user confirmed. */
+  confirm: (options: ConfirmOptions) => Promise<boolean>;
+};
+
+const OverlayContext = createContext<Overlay | null>(null);
+
+export function useOverlay(): Overlay {
+  const overlay = useContext(OverlayContext);
+  if (!overlay) throw new Error('useOverlay needs an <OverlayProvider>');
+  return overlay;
+}
+
+/**
+ * The app's context menus and confirmation dialogs. The system menu never shows, except in text fields, where its
+ * spelling and text services are worth keeping; elsewhere a right click on selected text offers Copy.
+ */
+export function OverlayProvider({ children }: { children: ReactNode }) {
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [dialog, setDialog] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
+
+  const openMenu = useCallback((event: ReactMouseEvent, items: MenuItem[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY, items });
+  }, []);
+
+  const confirm = useCallback(
+    (options: ConfirmOptions) =>
+      new Promise<boolean>((resolve) => {
+        setMenu(null);
+        setDialog({ ...options, resolve });
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      const selected = window.getSelection()?.toString() ?? '';
+      setMenu(
+        selected.trim()
+          ? {
+              x: event.clientX,
+              y: event.clientY,
+              items: [{ label: 'Copy', onSelect: () => void navigator.clipboard.writeText(selected) }],
+            }
+          : null,
+      );
+    };
+    document.addEventListener('contextmenu', onContextMenu);
+    return () => document.removeEventListener('contextmenu', onContextMenu);
+  }, []);
+
+  const value = useMemo(() => ({ openMenu, confirm }), [openMenu, confirm]);
+  const close = (ok: boolean) => {
+    dialog?.resolve(ok);
+    setDialog(null);
+  };
+
+  return (
+    <OverlayContext.Provider value={value}>
+      {children}
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {dialog && <ConfirmDialog {...dialog} onClose={close} />}
+    </OverlayContext.Provider>
+  );
+}
+
+function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: x, top: y });
+
+  // Kept inside the window: flipped left or up when it would overflow.
+  useLayoutEffect(() => {
+    const box = ref.current?.getBoundingClientRect();
+    if (!box) return;
+    const margin = 8;
+    setPosition({
+      left: x + box.width + margin > window.innerWidth ? Math.max(margin, x - box.width) : x,
+      top: Math.max(margin, Math.min(y, window.innerHeight - box.height - margin)),
+    });
+  }, [x, y]);
+
+  useEffect(() => {
+    const outside = (e: MouseEvent) => {
+      if (e.target instanceof Node && !ref.current?.contains(e.target)) onClose();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      // The menu the focus is in: the main one or an open submenu.
+      const menu =
+        document.activeElement instanceof HTMLElement
+          ? (document.activeElement.closest<HTMLElement>('[role="menu"]') ?? ref.current)
+          : ref.current;
+      const buttons = [...(menu?.querySelectorAll<HTMLElement>(':scope > [role^="menuitem"]:not(:disabled)') ?? [])];
+      const at = buttons.findIndex((b) => b === document.activeElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const next = at < 0 && step > 0 ? 0 : at + step;
+      buttons[(next + buttons.length) % buttons.length]?.focus();
+    };
+    document.addEventListener('mousedown', outside);
+    document.addEventListener('keydown', key);
+    window.addEventListener('blur', onClose);
+    window.addEventListener('resize', onClose);
+    document.addEventListener('scroll', onClose, true);
+    return () => {
+      document.removeEventListener('mousedown', outside);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('blur', onClose);
+      window.removeEventListener('resize', onClose);
+      document.removeEventListener('scroll', onClose, true);
+    };
+  }, [onClose]);
+
+  return (
+    <div ref={ref} style={position} className="fixed z-50" onContextMenu={(e) => e.preventDefault()}>
+      <MenuList items={items} onClose={onClose} />
+    </div>
+  );
+}
+
+const MENU_CLASS =
+  'flex min-w-48 origin-top-left animate-pop flex-col rounded-lg border border-border-strong bg-panel p-1 text-[13px] shadow-[0_8px_24px_rgb(0_0_0/0.22),0_1px_3px_rgb(0_0_0/0.12)]';
+
+/** Menu rows, Orca-sized: one line each, an icon, the label, a shortcut or an arrow to a submenu. */
+function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClose: () => void; className?: string }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  // A submenu opens after a short rest, so crossing rows on the way to it does not flicker.
+  function hover(index: number | null) {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(index), index === null ? 250 : 120);
+  }
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  return (
+    <div role="menu" className={`${MENU_CLASS} ${className}`}>
+      {items.map((item, i) => {
+        if (item === 'separator') {
+          // oxlint-disable-next-line no-array-index-key -- separators have nothing else to tell them apart
+          return <div key={`separator-${i}`} role="separator" className="mx-1 my-1 h-px bg-border" />;
+        }
+        const Icon = item.icon;
+        const sub = item.submenu;
+        return (
+          <div key={item.label} className="relative" role="none" onPointerEnter={() => hover(sub ? i : null)}>
+            <button
+              type="button"
+              role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={item.checked}
+              aria-haspopup={sub ? 'menu' : undefined}
+              aria-expanded={sub ? open === i : undefined}
+              disabled={item.disabled}
+              onClick={() => {
+                if (sub) {
+                  setOpen(i);
+                  return;
+                }
+                onClose();
+                item.onSelect?.();
+              }}
+              onKeyDown={(e) => {
+                if (sub && e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  setOpen(i);
+                  requestAnimationFrame(() =>
+                    e.currentTarget.parentElement
+                      ?.querySelector<HTMLElement>('[role="menu"] [role^="menuitem"]:not(:disabled)')
+                      ?.focus(),
+                  );
+                }
+              }}
+              className={`flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none disabled:opacity-40 ${
+                item.danger
+                  ? 'text-danger hover:bg-danger/10 focus-visible:bg-danger/10'
+                  : 'hover:bg-hover focus-visible:bg-hover'
+              } ${open === i ? 'bg-hover' : ''}`}
+            >
+              {Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} strokeWidth={1.75} />}
+              <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                <span className="truncate">{item.label}</span>
+                {item.hint && <span className="truncate text-xs text-faint">{item.hint}</span>}
+              </span>
+              {item.shortcut && (
+                <span className="ml-4 shrink-0 text-xs tracking-wider text-faint">{item.shortcut}</span>
+              )}
+              {sub && <ChevronRight className="ml-2 size-3.5 shrink-0 text-faint" />}
+              {item.checked !== undefined && (
+                <span
+                  className={`grid size-4 place-items-center rounded-[4px] border ${item.checked ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
+                >
+                  {item.checked && <Check className="size-3" strokeWidth={3} />}
+                </span>
+              )}
+            </button>
+            {sub && open === i && (
+              <div
+                className="absolute top-0 left-full pl-1"
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setOpen(null);
+                  }
+                }}
+              >
+                <MenuList items={sub} onClose={onClose} className="-mt-1" />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  title,
+  body,
+  confirmLabel,
+  danger = false,
+  onClose,
+}: ConfirmOptions & { onClose: (ok: boolean) => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose(false);
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid animate-fade place-items-center bg-black/50 p-6"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose(false)}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-body"
+        className="flex w-full max-w-sm animate-pop flex-col gap-2 rounded-xl border border-border-strong bg-panel p-5 shadow-[0_16px_48px_rgb(0_0_0/0.3)]"
+      >
+        <h2 id="confirm-title" className="text-[15px] font-semibold">
+          {title}
+        </h2>
+        <p id="confirm-body" className="text-muted">
+          {body}
+        </p>
+        <div className="mt-3 flex justify-end gap-2">
+          <Button autoFocus onClick={() => onClose(false)}>
+            Cancel
+          </Button>
+          <Button variant={danger ? 'destructive' : 'primary'} onClick={() => onClose(true)}>
+            {confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

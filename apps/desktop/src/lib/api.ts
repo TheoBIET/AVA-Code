@@ -1,0 +1,599 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
+
+import { browserBackend } from './browserBackend';
+import type { LintResult } from './diagnostics';
+
+/** A code repository a service is linked to: GitHub, or GitLab on any host. */
+export type Repo = {
+  provider: 'github' | 'gitlab';
+  /** The repository's web page. */
+  url: string;
+  host: string;
+  /** Owner or group(s), then the repository, e.g. `acme/platform/api`. */
+  path: string;
+};
+
+/** The linked GitHub account. Its token stays with the GitHub CLI; the backend asks `gh` for it. */
+export type GitHubAccount = {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+};
+
+/** Whether the GitHub CLI (`gh`) can link an account. */
+export type GitHubCliStatus = 'notInstalled' | 'signedOut' | 'ready';
+
+export type GitHubRepo = {
+  name: string;
+  fullName: string;
+  url: string;
+  description: string | null;
+  private: boolean;
+  /** ISO 8601. */
+  pushedAt: string | null;
+};
+
+export type NewService = { name: string; repoUrl: string };
+
+export type Ecosystem = 'node' | 'rust' | 'python' | 'go';
+
+/** What a `package.json`, `Cargo.toml`, `pyproject.toml` or `go.mod` says. */
+export type Manifest = {
+  /** The folder in the repository, `''` at its root. */
+  path: string;
+  ecosystem: Ecosystem;
+  name: string | null;
+  version: string | null;
+  description: string | null;
+  /** Frameworks found in the dependencies. */
+  stack: string[];
+};
+
+/** A monorepo's tool and packages. */
+export type Workspace = { tool: string; packages: Manifest[] };
+
+export type Service = {
+  id: string;
+  name: string;
+  repo: Repo | null;
+  createdAt: number;
+  /** Set on a sub-service: a package of that service's monorepo. */
+  parentId: string | null;
+  /** The sub-service's folder in the repository. */
+  path: string | null;
+  manifest: Manifest | null;
+  workspace: Workspace | null;
+  /** When the repository was last read; null when never. */
+  inspectedAt: number | null;
+};
+
+export type TaskStatus = 'todo' | 'inProgress' | 'done';
+
+/** A board task, or a sub-task when it has a parent (same model, at most `MAX_TASK_DEPTH` levels below the board). */
+export type Task = {
+  id: string;
+  title: string;
+  /** Markdown. */
+  description: string;
+  status: TaskStatus;
+  serviceId: string | null;
+  parentId: string | null;
+  createdAt: number;
+};
+
+/** Mirrors `tasks::MAX_DEPTH` in the backend. */
+export const MAX_TASK_DEPTH = 2;
+
+/** `serviceId` defaults to the parent's. */
+export type NewTask = { title: string; parentId?: string; status?: TaskStatus; serviceId?: string };
+
+export type TaskFields = Pick<Task, 'title' | 'description' | 'status' | 'serviceId'>;
+
+export type Project = {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: number;
+  services: Service[];
+  /** In board order. */
+  tasks: Task[];
+  website: string | null;
+  /** The website's favicon as a `data:` URL: the project's logo. */
+  icon: string | null;
+  /** The project's folder on this Mac, where its skills are installed. */
+  path: string | null;
+  /** The cover above its overview; null draws the default pattern. */
+  banner: Banner | null;
+};
+
+export type Banner =
+  | { kind: 'pattern'; pattern: string; color: string }
+  | { kind: 'image'; url: string; credit: string | null; creditUrl: string | null };
+
+/** A file or folder of a project's folder; `path` is relative to it, with `/`. */
+export type FileEntry = { name: string; path: string; dir: boolean; symlink: boolean };
+
+export type GitStatus = {
+  branch: string | null;
+  /** Path to M, A, D, R, U (untracked) or C (conflict). */
+  files: Record<string, string>;
+  /** Ignored paths; a folder ends with `/`. */
+  ignored: string[];
+};
+
+/** What GitHub knows about a repository, for the overview. */
+export type RepoOverview = {
+  path: string;
+  url: string;
+  description: string | null;
+  homepage: string | null;
+  topics: string[];
+  stars: number;
+  forks: number;
+  watchers: number;
+  /** Issues and pull requests together. */
+  openIssues: number;
+  defaultBranch: string;
+  license: string | null;
+  private: boolean;
+  archived: boolean;
+  pushedAt: string | null;
+  createdAt: string | null;
+  languages: { name: string; bytes: number }[];
+  /** Rendered by GitHub; links are relative to `readmePath`. */
+  readmeHtml: string | null;
+  readmePath: string | null;
+  releases: { tag: string; name: string | null; publishedAt: string | null; url: string; prerelease: boolean }[];
+  tags: string[];
+  contributors: { login: string; avatar: string; url: string; contributions: number }[];
+  commits: { sha: string; title: string; author: string; avatar: string | null; date: string | null; url: string }[];
+  /** Commits per week over a year, oldest first; null while GitHub computes it. */
+  activity: { week: number; total: number }[] | null;
+};
+
+/** An Openverse image. */
+export type Cover = {
+  id: string;
+  title: string;
+  thumbnail: string;
+  url: string;
+  creator: string | null;
+  landingUrl: string | null;
+  license: string;
+};
+
+export type LockedSkill = {
+  name: string;
+  /** Where it comes from, e.g. `vercel-labs/agent-skills`. */
+  source: string;
+  sourceType: string;
+  skillPath: string | null;
+  commit: string | null;
+};
+
+export type ProjectSkills = {
+  /** `local`: the project's folder; `github`: its repository, read only; `none`: no lock file. */
+  from: 'local' | 'github' | 'none';
+  repo: Repo | null;
+  skills: LockedSkill[];
+  error: string | null;
+};
+
+export type SkillHit = { id: string; source: string; skillId: string; name: string; installs: number };
+
+export type Audit = {
+  provider: string;
+  slug: string;
+  status: 'pass' | 'warn' | 'fail' | string;
+  summary: string | null;
+  /** NONE, SAFE, LOW, MEDIUM, HIGH or CRITICAL. */
+  riskLevel: string | null;
+  categories: string[];
+  auditedAt: string | null;
+};
+
+/** What the scanners skills.sh runs said about a skill; no audits when it was never scanned. */
+export type SkillAudit = { url: string; audits: Audit[] };
+
+/** One thing AVA's check noticed about an MCP server, worst first: `danger`, `warn` or `info`. */
+export type McpFinding = { level: 'danger' | 'warn' | 'info'; title: string; detail: string };
+
+/** A server of the project's `.mcp.json`. Values of its variables and headers stay out of the page. */
+export type McpServer = {
+  name: string;
+  transport: string;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  env: string[];
+  headers: string[];
+  findings: McpFinding[];
+  config: unknown;
+};
+
+export type ProjectMcp = {
+  from: 'local' | 'github' | 'none';
+  repo: Repo | null;
+  servers: McpServer[];
+  error: string | null;
+};
+
+export type McpInput = { name: string; description: string | null; secret: boolean; required: boolean };
+
+/** One way to run a registry server: a package (npm, PyPI, Docker) or a remote URL, as `.mcp.json` would hold it. */
+export type McpInstall = { label: string; key: string; config: unknown; inputs: McpInput[]; findings: McpFinding[] };
+
+/** A git worktree of the project on a branch of its own, where an agent works: Orca's workspace. */
+export type Session = {
+  /** `null` for a worktree made outside AVA. */
+  id: string | null;
+  name: string;
+  path: string;
+  /** `null` on a detached head. */
+  branch: string | null;
+  base: string | null;
+  createdAt: number | null;
+  taskId: string | null;
+  agent: AgentKind | null;
+  /** Uncommitted changes. */
+  changes: number;
+  ahead: number;
+  behind: number;
+  lastCommit: { subject: string; time: number } | null;
+  /** Its folder is gone. */
+  missing: boolean;
+};
+
+export type ProjectSessions = {
+  repository: boolean;
+  hasCommits: boolean;
+  /** The project folder's branch, the default base. */
+  branch: string | null;
+  branches: string[];
+  /** Where new sessions go. */
+  root: string;
+  sessions: Session[];
+};
+
+export type NewSession = { name: string; base: string | null; taskId: string | null; agent: AgentKind | null };
+
+/** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
+export type FileContent = { text: string | null; size: number; binary: boolean; tooLarge: boolean };
+
+export type SearchOptions = {
+  query: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+  /** Globs such as `src/` or `*.ts`; empty for every file. */
+  include: string[];
+};
+/** `line` and `column` count from 1. */
+export type SearchHit = { path: string; line: number; column: number; text: string };
+export type SearchResult = { hits: SearchHit[]; truncated: boolean };
+
+/** `settings.json`, the user's settings as a file they can edit. */
+export type SettingsFile = {
+  path: string;
+  values: Record<string, unknown>;
+  /** Why the file did not parse; the values are then empty. */
+  error: string | null;
+  modified: number;
+};
+
+/** A server of the official MCP Registry. */
+export type McpHit = {
+  id: string;
+  title: string;
+  description: string;
+  version: string;
+  repository: string | null;
+  website: string | null;
+  options: McpInstall[];
+};
+
+export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity';
+
+export const AGENT_NAMES: Record<AgentKind, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+};
+
+/** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
+export const tracksUsage = (kind: AgentKind) => kind === 'claude' || kind === 'codex';
+
+/** Cursor's CLI has no setting for another login folder: one account only. */
+export const hasAccounts = (kind: AgentKind) => kind !== 'cursor';
+
+export type QuotaWindow = {
+  label: string;
+  /** 0 to 100. */
+  usedPercent: number;
+  /** Milliseconds since the Unix epoch. */
+  resetsAt: number | null;
+};
+
+/** The agent's last reported usage limits. */
+export type Quota = { windows: QuotaWindow[]; updatedAt: number };
+
+export type AgentAccount = {
+  id: string;
+  kind: AgentKind;
+  label: string;
+  /** The folder the CLI keeps this account's login in. */
+  home: string;
+  /** The user's own login (`~/.claude`, `~/.codex`), not an account added in Ava. */
+  isDefault: boolean;
+  /** The account the agent launches with. */
+  active: boolean;
+  signedIn: boolean;
+  email: string | null;
+  plan: string | null;
+  organization: string | null;
+  quota: Quota | null;
+};
+
+export type Agent = {
+  kind: AgentKind;
+  name: string;
+  /** Null when the CLI is not installed. */
+  path: string | null;
+  version: string | null;
+  accounts: AgentAccount[];
+};
+
+export type AgentsOverview = {
+  agents: Agent[];
+  /** Whether Ava reads Claude Code's usage limits through its status line. */
+  claudeQuotaTracking: { enabled: boolean; wrapsPrevious: boolean };
+};
+
+/** Requests and tokens, with their estimated API cost in USD. */
+export type UsageGroup = {
+  key: string;
+  kind: AgentKind | null;
+  requests: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: number;
+};
+
+export type UsageReport = {
+  /** One per day of the range, oldest first. */
+  days: { date: string; claude: number; codex: number }[];
+  totals: UsageGroup;
+  sessions: number;
+  byModel: UsageGroup[];
+  /** By working folder. */
+  byFolder: UsageGroup[];
+  /** By account id. */
+  byAccount: UsageGroup[];
+  unpricedModels: string[];
+};
+
+export type KeepAwakeMode = 'off' | 'on' | 'agent';
+export type KeepAwakeStatus = { mode: KeepAwakeMode; active: boolean };
+export type CliUpdate = { kind: AgentKind; name: string; current: string; latest: string };
+/** `cpu` in percent of one core, `memory` in bytes. */
+export type Load = { cpu: number; memory: number };
+export type AgentProcess = {
+  pid: number;
+  kind: AgentKind;
+  cwd: string | null;
+  /** The repository the agent works in. */
+  folder: string | null;
+  load: Load;
+  processes: number;
+  /** Seconds. */
+  elapsed: number;
+};
+export type Resources = { app: Load; agents: AgentProcess[] };
+export type Port = {
+  port: number;
+  pid: number;
+  name: string;
+  address: string;
+  cwd: string | null;
+  folder: string | null;
+  /** System services and apps, not started from one of the user's folders. */
+  external: boolean;
+};
+
+export type Backend = {
+  listProjects: () => Promise<Project[]>;
+  createProject: (name: string, description: string) => Promise<Project>;
+  updateProject: (id: string, name: string, description: string) => Promise<Project>;
+  deleteProject: (id: string) => Promise<null>;
+  /** Links a website (null unlinks it) and fetches its favicon as the project's logo. */
+  setProjectWebsite: (projectId: string, url: string | null) => Promise<Project>;
+  /** Slow: downloads the website's favicon. */
+  fetchProjectIcon: (projectId: string) => Promise<Project>;
+  /** The system's folder picker; the project is unchanged when it is cancelled. */
+  pickProjectPath: (projectId: string) => Promise<Project>;
+  /** Makes a project of a folder picked on this Mac; `null` when cancelled. An existing project of that folder comes back. */
+  openProjectFolder: () => Promise<Project | null>;
+  /** Links the project to its folder's repository and adds its services, when not done yet. */
+  syncProjectRepo: (projectId: string) => Promise<Project>;
+  setProjectBanner: (projectId: string, banner: Banner | null) => Promise<Project>;
+  searchCovers: (query: string) => Promise<Cover[]>;
+  repoOverview: (path: string) => Promise<RepoOverview>;
+  listDir: (projectId: string, path: string) => Promise<FileEntry[]>;
+  /** null when the folder is not a git repository. */
+  gitStatus: (projectId: string) => Promise<GitStatus | null>;
+  openInEditor: (projectId: string, path: string) => Promise<void>;
+  openWithDefault: (projectId: string, path: string) => Promise<void>;
+  openInTerminal: (projectId: string, path: string) => Promise<void>;
+  /** The editor openInEditor uses (Cursor, VS Code, Zed…), or null for the default app. */
+  preferredEditor: () => Promise<string | null>;
+  clearProjectPath: (projectId: string) => Promise<Project>;
+  projectSkills: (projectId: string) => Promise<ProjectSkills>;
+  searchSkills: (query: string) => Promise<SkillHit[]>;
+  skillAudit: (source: string, skill: string) => Promise<SkillAudit>;
+  /** Opens Terminal in the project's folder on `npx skills add`. */
+  addSkill: (projectId: string, source: string, skill: string) => Promise<void>;
+  removeSkill: (projectId: string, skill: string) => Promise<void>;
+  projectMcp: (projectId: string) => Promise<ProjectMcp>;
+  searchMcp: (query: string) => Promise<McpHit[]>;
+  addMcp: (projectId: string, key: string, config: unknown) => Promise<void>;
+  removeMcp: (projectId: string, key: string) => Promise<void>;
+  readFile: (projectId: string, path: string) => Promise<FileContent>;
+  writeFile: (projectId: string, path: string, text: string) => Promise<void>;
+  /** Every file git would show, relative to the folder: quick open. */
+  listFiles: (projectId: string) => Promise<string[]>;
+  searchText: (projectId: string, options: SearchOptions) => Promise<SearchResult>;
+  /** A new empty file or folder in `dir`; resolves to its path. */
+  createEntry: (projectId: string, dir: string, name: string, folder: boolean) => Promise<string>;
+  renameEntry: (projectId: string, path: string, name: string) => Promise<string>;
+  duplicateEntry: (projectId: string, path: string) => Promise<string>;
+  /** Copies, or moves when `cut`, into `dir`. */
+  pasteEntries: (projectId: string, paths: string[], dir: string, cut: boolean) => Promise<string[]>;
+  /** To the Trash. */
+  trashEntries: (projectId: string, paths: string[]) => Promise<void>;
+  /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
+  lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
+  settingsFile: () => Promise<SettingsFile>;
+  /** `null` takes the setting out of the file, back to its default. */
+  setSetting: (key: string, value: unknown) => Promise<SettingsFile>;
+  openSettingsFile: () => Promise<void>;
+  /** The font families installed on this Mac. */
+  listFonts: () => Promise<{ name: string; mono: boolean }[]>;
+  projectSessions: (projectId: string) => Promise<ProjectSessions>;
+  /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
+  createSession: (projectId: string, session: NewSession) => Promise<string>;
+  sessionAgent: (projectId: string, path: string, kind: AgentKind) => Promise<void>;
+  openSession: (projectId: string, path: string, app: 'editor' | 'terminal') => Promise<void>;
+  /** Removes the worktree and its uncommitted changes; the branch too when `deleteBranch`. */
+  removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
+  addService: (projectId: string, name: string, repoUrl: string) => Promise<Project>;
+  /** Reads the service's repository: its manifest and, for a monorepo, its packages. */
+  inspectService: (projectId: string, serviceId: string) => Promise<Project>;
+  /** Adds the monorepo packages at `paths` as sub-services. */
+  splitService: (projectId: string, serviceId: string, paths: string[]) => Promise<Project>;
+  updateService: (projectId: string, serviceId: string, name: string, repoUrl: string) => Promise<Project>;
+  addServices: (projectId: string, services: NewService[]) => Promise<Project>;
+  removeService: (projectId: string, serviceId: string) => Promise<Project>;
+  createTask: (projectId: string, task: NewTask) => Promise<Project>;
+  updateTask: (projectId: string, taskId: string, fields: TaskFields) => Promise<Project>;
+  /** Puts the task in `status`, before `beforeId`, or last. */
+  moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => Promise<Project>;
+  /** Deletes the task and its sub-tasks. */
+  deleteTask: (projectId: string, taskId: string) => Promise<Project>;
+  agentsOverview: () => Promise<AgentsOverview>;
+  /** Adds an account and opens Terminal on its sign-in. */
+  addAgentAccount: (kind: AgentKind, label: string) => Promise<null>;
+  agentSignIn: (accountId: string) => Promise<null>;
+  /** Opens the agent in Terminal with this account. */
+  openAgent: (accountId: string, cwd: string | null) => Promise<null>;
+  setActiveAgent: (kind: AgentKind, accountId: string) => Promise<null>;
+  removeAgentAccount: (accountId: string) => Promise<null>;
+  enableClaudeQuota: () => Promise<null>;
+  disableClaudeQuota: () => Promise<null>;
+  usageReport: (days: number) => Promise<UsageReport>;
+  keepAwakeStatus: () => Promise<KeepAwakeStatus>;
+  setKeepAwake: (mode: KeepAwakeMode) => Promise<KeepAwakeStatus>;
+  cliUpdates: () => Promise<CliUpdate[]>;
+  /** Runs the CLI's own update in Terminal. */
+  cliUpdate: (kind: AgentKind) => Promise<void>;
+  resources: () => Promise<Resources>;
+  listeningPorts: () => Promise<Port[]>;
+  gitHubAccount: () => Promise<GitHubAccount | null>;
+  gitHubCliStatus: () => Promise<GitHubCliStatus>;
+  connectGitHub: () => Promise<GitHubAccount>;
+  disconnectGitHub: () => Promise<null>;
+  gitHubRepos: () => Promise<GitHubRepo[]>;
+};
+
+const tauriBackend: Backend = {
+  listProjects: () => invoke('list_projects'),
+  createProject: (name, description) => invoke('create_project', { name, description }),
+  updateProject: (id, name, description) => invoke('update_project', { id, name, description }),
+  deleteProject: (id) => invoke('delete_project', { id }),
+  setProjectWebsite: (projectId, url) => invoke('set_project_website', { projectId, url }),
+  fetchProjectIcon: (projectId) => invoke('fetch_project_icon', { projectId }),
+  pickProjectPath: (projectId) => invoke('pick_project_path', { projectId }),
+  openProjectFolder: () => invoke('open_project_folder'),
+  syncProjectRepo: (projectId) => invoke('sync_project_repo', { projectId }),
+  setProjectBanner: (projectId, banner) => invoke('set_project_banner', { projectId, banner }),
+  searchCovers: (query) => invoke('search_covers', { query }),
+  repoOverview: (path) => invoke('repo_overview', { path }),
+  listDir: (projectId, path) => invoke('list_dir', { projectId, path }),
+  gitStatus: (projectId) => invoke('git_status', { projectId }),
+  openInEditor: (projectId, path) => invoke('open_in_editor', { projectId, path }),
+  openWithDefault: (projectId, path) => invoke('open_with_default', { projectId, path }),
+  openInTerminal: (projectId, path) => invoke('open_in_terminal', { projectId, path }),
+  preferredEditor: () => invoke('preferred_editor'),
+  clearProjectPath: (projectId) => invoke('clear_project_path', { projectId }),
+  projectSkills: (projectId) => invoke('project_skills', { projectId }),
+  searchSkills: (query) => invoke('search_skills', { query }),
+  skillAudit: (source, skill) => invoke('skill_audit', { source, skill }),
+  addSkill: (projectId, source, skill) => invoke('add_skill', { projectId, source, skill }),
+  removeSkill: (projectId, skill) => invoke('remove_skill', { projectId, skill }),
+  projectMcp: (projectId) => invoke('project_mcp', { projectId }),
+  searchMcp: (query) => invoke('search_mcp', { query }),
+  addMcp: (projectId, key, config) => invoke('add_mcp', { projectId, key, config }),
+  removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
+  readFile: (projectId, path) => invoke('read_file', { projectId, path }),
+  writeFile: (projectId, path, text) => invoke('write_file', { projectId, path, text }),
+  listFiles: (projectId) => invoke('list_files', { projectId }),
+  searchText: (projectId, options) => invoke('search_text', { projectId, options }),
+  createEntry: (projectId, dir, name, folder) => invoke('create_entry', { projectId, dir, name, folder }),
+  renameEntry: (projectId, path, name) => invoke('rename_entry', { projectId, path, name }),
+  duplicateEntry: (projectId, path) => invoke('duplicate_entry', { projectId, path }),
+  pasteEntries: (projectId, paths, dir, cut) => invoke('paste_entries', { projectId, paths, dir, cut }),
+  trashEntries: (projectId, paths) => invoke('trash_entries', { projectId, paths }),
+  lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
+  settingsFile: () => invoke('settings_file'),
+  setSetting: (key, value) => invoke('set_setting', { key, value }),
+  openSettingsFile: () => invoke('open_settings_file'),
+  listFonts: () => invoke('list_fonts'),
+  projectSessions: (projectId) => invoke('project_sessions', { projectId }),
+  createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),
+  sessionAgent: (projectId, path, kind) => invoke('session_agent', { projectId, path, kind }),
+  openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
+  removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
+  addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
+  inspectService: (projectId, serviceId) => invoke('inspect_service', { projectId, serviceId }),
+  splitService: (projectId, serviceId, paths) => invoke('split_service', { projectId, serviceId, paths }),
+  updateService: (projectId, serviceId, name, repoUrl) =>
+    invoke('update_service', { projectId, serviceId, name, repoUrl }),
+  addServices: (projectId, services) => invoke('add_services', { projectId, services }),
+  removeService: (projectId, serviceId) => invoke('remove_service', { projectId, serviceId }),
+  createTask: (projectId, task) => invoke('create_task', { projectId, task }),
+  updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
+  moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
+  deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
+  agentsOverview: () => invoke('agents_overview'),
+  addAgentAccount: (kind, label) => invoke('agent_add_account', { kind, label }),
+  agentSignIn: (accountId) => invoke('agent_sign_in', { accountId }),
+  openAgent: (accountId, cwd) => invoke('agent_open', { accountId, cwd }),
+  setActiveAgent: (kind, accountId) => invoke('agent_set_active', { kind, accountId }),
+  removeAgentAccount: (accountId) => invoke('agent_remove_account', { accountId }),
+  enableClaudeQuota: () => invoke('claude_quota_enable'),
+  disableClaudeQuota: () => invoke('claude_quota_disable'),
+  usageReport: (days) => invoke('usage_report', { days }),
+  keepAwakeStatus: () => invoke('keep_awake_status'),
+  setKeepAwake: (mode) => invoke('set_keep_awake', { mode }),
+  cliUpdates: () => invoke('cli_updates'),
+  cliUpdate: (kind) => invoke('cli_update', { kind }),
+  resources: () => invoke('resources'),
+  listeningPorts: () => invoke('listening_ports'),
+  gitHubAccount: () => invoke('github_account'),
+  gitHubCliStatus: () => invoke('github_cli_status'),
+  connectGitHub: () => invoke('github_connect'),
+  disconnectGitHub: () => invoke('github_disconnect'),
+  gitHubRepos: () => invoke('github_repos'),
+};
+
+/** The Rust backend in the app; an in-memory stand-in in a plain browser (`pnpm dev:web`), for UI work only. */
+export const api: Backend = isTauri() ? tauriBackend : browserBackend;
+
+/** Tauri commands reject with the backend's message as a string. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message;
+  return 'Something went wrong.';
+}

@@ -1,0 +1,37 @@
+[package]
+name = "ava"
+version = "0.1.0"
+description = "Ava desktop app"
+authors = ["Théo BIET"]
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[lib]
+name = "ava_lib"
+# Desktop only: the mobile library types (staticlib, cdylib) cost hundreds of MB per build.
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+# unstable: child webviews, for the browser tabs.
+tauri = { version = "2.12.7", features = ["unstable"] }
+tauri-plugin-opener = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4"] }
+# GitHub API calls (rustls by default).
+reqwest = { version = "0.13", features = ["json"] }
+# Agent usage: local days, parallel log scans, fast line filters, Codex JWTs, Claude keychain names.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rayon = "1"
+memchr = "2"
+base64 = "0.22"
+sha2 = "0.10"
+portable-pty = "0.9"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"

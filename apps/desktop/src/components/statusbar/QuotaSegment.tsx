@@ -1,0 +1,154 @@
+import { RotateCw } from 'lucide-react';
+import { useState } from 'react';
+
+import { type Agent, type AgentAccount, type QuotaWindow, tracksUsage } from '@/lib/api';
+import { formatDuration } from '@/lib/format';
+import { timeAgo } from '@/lib/time';
+import type { Agents } from '@/lib/useAgents';
+
+import { ProviderIcon } from '../ProviderIcon';
+import { Button } from '../ui';
+import { PanelHeader, Segment } from './Segment';
+
+/**
+ * One status bar item for every installed agent: each one's logo and its active account's tightest usage limit;
+ * the panel lists every account of every agent.
+ */
+export function QuotaSegments({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
+  const [refreshing, setRefreshing] = useState(false);
+  const installed = agents.overview?.agents.filter((a) => a.path !== null && tracksUsage(a.kind)) ?? [];
+  if (installed.length === 0) return null;
+
+  async function refresh() {
+    setRefreshing(true);
+    await agents.reload();
+    setRefreshing(false);
+  }
+
+  return (
+    <Segment
+      label="Usage limits"
+      width={360}
+      button={
+        <span className="flex items-center gap-3">
+          {installed.map((agent) => (
+            <Tightest key={agent.kind} agent={agent} />
+          ))}
+        </span>
+      }
+    >
+      {(close) => (
+        <>
+          <PanelHeader title="Usage limits">
+            <button
+              type="button"
+              title="Refresh"
+              aria-label="Refresh usage limits"
+              onClick={() => void refresh()}
+              className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+            >
+              <RotateCw className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </PanelHeader>
+          <div className="flex flex-col overflow-y-auto">
+            {installed.map((agent) => (
+              <section key={agent.kind} className="flex flex-col border-b border-border last:border-b-0">
+                <h3 className="flex items-center gap-2 px-3 pt-3 text-xs text-muted">
+                  <ProviderIcon kind={agent.kind} className="size-3.5" />
+                  <span className="font-medium text-foreground">{agent.name}</span>
+                  {agent.version && <span className="tabular-nums">{agent.version}</span>}
+                </h3>
+                <div className="flex flex-col divide-y divide-border">
+                  {agent.accounts.map((a) => (
+                    <AccountQuota key={a.id} account={a} />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+          <footer className="flex justify-end border-t border-border px-2 py-2">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                close();
+                onOpenAgents();
+              }}
+            >
+              Manage accounts
+            </Button>
+          </footer>
+        </>
+      )}
+    </Segment>
+  );
+}
+
+function Tightest({ agent }: { agent: Agent }) {
+  const account = agent.accounts.find((a) => a.active) ?? agent.accounts[0];
+  const windows = account?.quota?.windows ?? [];
+  const tightest = windows.reduce<QuotaWindow | null>((m, w) => (m && m.usedPercent >= w.usedPercent ? m : w), null);
+  return (
+    <span className="flex items-center gap-1.5">
+      <ProviderIcon kind={agent.kind} />
+      {tightest ? (
+        <>
+          <Meter percent={tightest.usedPercent} className="w-8" />
+          <span className={`tabular-nums ${tightest.usedPercent >= 90 ? 'text-danger' : ''}`}>
+            {Math.round(tightest.usedPercent)}%
+          </span>
+          {tightest.resetsAt !== null && <span className="text-faint tabular-nums">{until(tightest.resetsAt)}</span>}
+        </>
+      ) : (
+        <span className="text-faint">–</span>
+      )}
+    </span>
+  );
+}
+
+function AccountQuota({ account }: { account: AgentAccount }) {
+  return (
+    <section className="flex flex-col gap-2 px-3 py-3">
+      <div className="flex items-baseline gap-2">
+        <span className="font-medium">{account.label}</span>
+        {account.active && <span className="text-xs text-muted">In use</span>}
+        <span className="ml-auto truncate text-xs text-muted">{account.email ?? account.plan}</span>
+      </div>
+      {account.quota ? (
+        <>
+          {account.quota.windows.map((w) => (
+            <div key={w.label} className="grid grid-cols-[96px_1fr_36px] items-center gap-2 text-xs">
+              <span className="text-muted">{w.label}</span>
+              <div className="flex flex-col gap-1">
+                <Meter percent={w.usedPercent} />
+                {w.resetsAt !== null && <span className="text-[11px] text-faint">Resets in {until(w.resetsAt)}</span>}
+              </div>
+              <span className={`self-start text-right tabular-nums ${w.usedPercent >= 90 ? 'text-danger' : ''}`}>
+                {Math.round(w.usedPercent)}%
+              </span>
+            </div>
+          ))}
+          <span className="text-[11px] text-faint">
+            Reported {timeAgo(new Date(account.quota.updatedAt).toISOString())}
+          </span>
+        </>
+      ) : (
+        <span className="text-xs text-muted">
+          {account.signedIn ? 'No limits reported yet: they show after the next run.' : 'Not signed in.'}
+        </span>
+      )}
+    </section>
+  );
+}
+
+function Meter({ percent, className = '' }: { percent: number; className?: string }) {
+  return (
+    <span className={`block h-1 overflow-hidden rounded-full bg-active ${className}`}>
+      <span
+        className={`block h-full rounded-full ${percent >= 90 ? 'bg-danger' : 'bg-muted'}`}
+        style={{ width: `${Math.min(100, percent)}%` }}
+      />
+    </span>
+  );
+}
+
+const until = (at: number) => formatDuration((at - Date.now()) / 1000);

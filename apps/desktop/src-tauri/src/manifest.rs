@@ -1,0 +1,790 @@
+//! What a service's repository says about it: its manifest (name, version, description, stack) and, for a monorepo,
+//! the packages it holds, which can become sub-services.
+//!
+//! Read through the GitHub API with the GitHub CLI's token: the repository's file list, then only the manifests.
+
+use std::collections::{BTreeMap, HashSet};
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::State;
+use uuid::Uuid;
+
+use crate::github;
+use crate::projects::{find, not_found, now};
+use crate::repo::{Provider, Repo};
+use crate::store::{Project, Service, Store};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// At most this many package manifests are read in one repository.
+const MAX_PACKAGES: usize = 40;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ecosystem {
+    Node,
+    Rust,
+    Python,
+    Go,
+}
+
+/// One manifest: `package.json`, `Cargo.toml`, `pyproject.toml` or `go.mod`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Manifest {
+    /// The folder in the repository, `""` at the root.
+    pub path: String,
+    pub ecosystem: Ecosystem,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    /// Frameworks found in its dependencies, e.g. `Next.js`, `Tauri`.
+    #[serde(default)]
+    pub stack: Vec<String>,
+}
+
+/// A monorepo: the tool that declares its packages, and the packages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workspace {
+    /// `pnpm workspace`, `Cargo workspace`, or `Several packages` when nothing declares them.
+    pub tool: String,
+    pub packages: Vec<Manifest>,
+}
+
+/// Reads the service's repository and saves what it found on the service.
+#[tauri::command]
+pub async fn inspect_service(store: State<'_, Store>, project_id: String, service_id: String) -> Result<Project> {
+    let repo = store
+        .read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)?
+                .services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| (s.repo.clone(), s.path.clone()))
+        })
+        .ok_or_else(not_found)?;
+    let (Some(repo), path) = repo else {
+        return Err("This service has no repository to read.".to_owned());
+    };
+    if repo.provider != Provider::Github {
+        return Err("Only GitHub repositories can be read for now.".to_owned());
+    }
+    let (manifest, workspace) = read_repo(&repo, path.as_deref().unwrap_or("")).await?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let service = project
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(not_found)?;
+        service.manifest = manifest;
+        service.workspace = workspace;
+        service.inspected_at = Some(now());
+        Ok(project.clone())
+    })
+}
+
+/// Adds the monorepo's packages at `paths` as sub-services of the service.
+#[tauri::command]
+pub fn split_service(
+    store: State<'_, Store>,
+    project_id: String,
+    service_id: String,
+    paths: Vec<String>,
+) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        split(project, &service_id, &paths)?;
+        Ok(project.clone())
+    })
+}
+
+/// Adds the monorepo packages at `paths` of the service as its sub-services, skipping those already there.
+pub(crate) fn split(project: &mut Project, service_id: &str, paths: &[String]) -> Result<()> {
+    let parent = project
+        .services
+        .iter()
+        .find(|s| s.id == service_id)
+        .ok_or_else(not_found)?
+        .clone();
+    let workspace = parent.workspace.as_ref().ok_or("This service is not a monorepo.")?;
+    let existing: HashSet<&str> = project
+        .services
+        .iter()
+        .filter(|s| s.parent_id.as_deref() == Some(service_id))
+        .filter_map(|s| s.path.as_deref())
+        .collect();
+    let added: Vec<Service> = workspace
+        .packages
+        .iter()
+        .filter(|m| paths.contains(&m.path) && !existing.contains(m.path.as_str()))
+        .map(|m| Service {
+            id: Uuid::new_v4().to_string(),
+            name: service_name(m),
+            repo: parent.repo.clone(),
+            created_at: now(),
+            parent_id: Some(service_id.to_owned()),
+            path: Some(m.path.clone()),
+            manifest: Some(m.clone()),
+            workspace: None,
+            inspected_at: parent.inspected_at,
+        })
+        .collect();
+    // Sub-services go right after their parent and its existing sub-services.
+    let at = project
+        .services
+        .iter()
+        .rposition(|s| s.id == service_id || s.parent_id.as_deref() == Some(service_id))
+        .map_or(project.services.len(), |i| i + 1);
+    project.services.splice(at..at, added);
+    Ok(())
+}
+
+/// `@acme/web` reads `web`; a package without a name takes its folder's.
+fn service_name(manifest: &Manifest) -> String {
+    manifest
+        .name
+        .as_deref()
+        .map(|n| n.rsplit('/').next().unwrap_or(n).to_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| manifest.path.rsplit('/').next().unwrap_or(&manifest.path).to_owned())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading a repository
+
+#[derive(Deserialize)]
+struct ApiRepo {
+    default_branch: String,
+}
+
+#[derive(Deserialize)]
+struct ApiTree {
+    tree: Vec<ApiEntry>,
+}
+
+#[derive(Deserialize)]
+struct ApiEntry {
+    path: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct ApiFile {
+    content: String,
+}
+
+/// The manifest at `root` (a folder of the repository) and, if `root` holds a monorepo, its packages.
+pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifest>, Option<Workspace>)> {
+    let token = github::blocking(github::gh_token).await?;
+    let client = github::client()?;
+    let base = format!("/repos/{}", repo.path);
+    let info: ApiRepo = github::get(&client, &token, &base).await?;
+    let tree: ApiTree = github::get(
+        &client,
+        &token,
+        &format!("{base}/git/trees/{}?recursive=1", info.default_branch),
+    )
+    .await?;
+    let prefix = if root.is_empty() {
+        String::new()
+    } else {
+        format!("{root}/")
+    };
+    let files: Vec<String> = tree
+        .tree
+        .into_iter()
+        .filter(|e| e.kind == "blob")
+        .filter_map(|e| e.path.strip_prefix(&prefix).map(str::to_owned))
+        .collect();
+
+    let read = |path: String| {
+        let (client, token, base, prefix) = (client.clone(), token.clone(), base.clone(), prefix.clone());
+        async move {
+            let file: ApiFile = github::get(&client, &token, &format!("{base}/contents/{prefix}{path}"))
+                .await
+                .ok()?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(file.content.replace('\n', ""))
+                .ok()?;
+            Some((path, String::from_utf8(bytes).ok()?))
+        }
+    };
+
+    // The root's manifests and workspace files first: they say where the packages are.
+    let wanted: Vec<String> = ROOT_FILES
+        .iter()
+        .filter(|f| files.iter().any(|p| p == *f))
+        .map(|f| (*f).to_owned())
+        .collect();
+    let root_files: BTreeMap<String, String> = futures_join(wanted.into_iter().map(read))
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+
+    let root_manifest = manifest_in(&root_files, "");
+    let plan = plan_packages(&files, &root_files);
+    let workspace = match plan {
+        Some((tool, manifests)) => {
+            let contents: BTreeMap<String, String> = futures_join(manifests.into_iter().map(read))
+                .await
+                .into_iter()
+                .flatten()
+                .collect();
+            let mut packages: Vec<Manifest> = package_dirs(&contents)
+                .into_iter()
+                .filter_map(|dir| manifest_in(&contents, &dir))
+                .map(|mut m| {
+                    inherit_versions(&mut m, &root_files);
+                    m
+                })
+                .collect();
+            packages.sort_by(|a, b| a.path.cmp(&b.path));
+            (!packages.is_empty()).then_some(Workspace { tool, packages })
+        }
+        None => None,
+    };
+    Ok((root_manifest, workspace))
+}
+
+/// Runs the futures at the same time; the ones that panicked are left out.
+async fn futures_join<F>(futures: impl Iterator<Item = F>) -> Vec<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let handles: Vec<_> = futures.map(tauri::async_runtime::spawn).collect();
+    let mut out = Vec::with_capacity(handles.len());
+    for handle in handles {
+        if let Ok(value) = handle.await {
+            out.push(value);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pure part: which files to read, and what they say
+
+const MANIFESTS: [&str; 4] = ["package.json", "Cargo.toml", "pyproject.toml", "go.mod"];
+const ROOT_FILES: [&str; 7] = [
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+    "go.mod",
+    "pnpm-workspace.yaml",
+    "lerna.json",
+    "go.work",
+];
+/// Folders that hold packages by convention, when nothing declares them.
+const PACKAGE_DIRS: [&str; 12] = [
+    "apps", "packages", "services", "crates", "libs", "modules", "backend", "frontend", "api", "web", "server",
+    "client",
+];
+const IGNORED: [&str; 12] = [
+    "node_modules",
+    "vendor",
+    "dist",
+    "build",
+    "target",
+    "out",
+    "fixtures",
+    "__tests__",
+    "test",
+    "tests",
+    "examples",
+    "example",
+];
+
+/// The monorepo's tool and the package manifests to read, or `None` for a single-package repository.
+fn plan_packages(files: &[String], root: &BTreeMap<String, String>) -> Option<(String, Vec<String>)> {
+    let manifests: Vec<&String> = files
+        .iter()
+        .filter(|path| {
+            let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+            !dir.is_empty()
+                && MANIFESTS.contains(&file)
+                && dir.split('/').count() <= 3
+                && !dir.split('/').any(|seg| seg.starts_with('.') || IGNORED.contains(&seg))
+        })
+        .collect();
+    let in_dirs = |patterns: &[String]| -> Vec<String> {
+        let (exclude, include): (Vec<&String>, Vec<&String>) = patterns.iter().partition(|p| p.starts_with('!'));
+        manifests
+            .iter()
+            .filter(|path| {
+                let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+                include
+                    .iter()
+                    .any(|p| glob(p.trim_start_matches("./").trim_end_matches('/'), dir))
+                    && !exclude
+                        .iter()
+                        .any(|p| glob(p[1..].trim_start_matches("./").trim_end_matches('/'), dir))
+            })
+            .map(|p| (*p).clone())
+            .collect()
+    };
+
+    let declared = workspace_patterns(root);
+    if let Some((tool, patterns)) = declared {
+        let found = in_dirs(&patterns);
+        if !found.is_empty() {
+            return Some((tool, found.into_iter().take(MAX_PACKAGES).collect()));
+        }
+    }
+    // Nothing declared: several manifests in the usual package folders still make a monorepo.
+    let conventional: Vec<String> = manifests
+        .iter()
+        .filter(|p| p.split('/').next().is_some_and(|top| PACKAGE_DIRS.contains(&top)))
+        .map(|p| (*p).clone())
+        .collect();
+    let dirs: HashSet<&str> = conventional
+        .iter()
+        .map(|p| p.rsplit_once('/').map_or("", |(d, _)| d))
+        .collect();
+    (dirs.len() >= 2).then(|| {
+        (
+            "Several packages".to_owned(),
+            conventional.into_iter().take(MAX_PACKAGES).collect(),
+        )
+    })
+}
+
+/// The tools and their package globs, from the root's workspace files: a repository can have several, like a pnpm
+/// workspace next to a Cargo one.
+fn workspace_patterns(root: &BTreeMap<String, String>) -> Option<(String, Vec<String>)> {
+    let mut tools: Vec<&str> = Vec::new();
+    let mut patterns: Vec<String> = Vec::new();
+    let json = |name: &str| root.get(name).and_then(|t| serde_json::from_str::<Value>(t).ok());
+
+    if let Some(yaml) = root.get("pnpm-workspace.yaml") {
+        tools.push("pnpm");
+        patterns.extend(yaml_list(yaml, "packages"));
+    } else if let Some(package) = json("package.json")
+        && let Some(list) = package["workspaces"]
+            .as_array()
+            .or_else(|| package["workspaces"]["packages"].as_array())
+    {
+        tools.push(if root.contains_key("lerna.json") {
+            "Lerna"
+        } else {
+            "npm"
+        });
+        patterns.extend(strings(list));
+    } else if let Some(lerna) = json("lerna.json") {
+        tools.push("Lerna");
+        patterns.extend(
+            lerna["packages"]
+                .as_array()
+                .map_or_else(|| vec!["packages/*".to_owned()], |l| strings(l)),
+        );
+    }
+    if let Some(cargo) = root.get("Cargo.toml").and_then(|t| t.parse::<toml::Table>().ok())
+        && let Some(members) = cargo
+            .get("workspace")
+            .and_then(|w| w.get("members"))
+            .and_then(|m| m.as_array())
+    {
+        tools.push("Cargo");
+        patterns.extend(members.iter().filter_map(|m| m.as_str().map(str::to_owned)));
+    }
+    if let Some(work) = root.get("go.work") {
+        tools.push("Go");
+        patterns.extend(
+            work.lines()
+                .map(|l| {
+                    l.trim()
+                        .trim_start_matches("use")
+                        .trim()
+                        .trim_matches(['(', ')'])
+                        .trim()
+                })
+                .filter(|l| l.starts_with("./"))
+                .map(str::to_owned),
+        );
+    }
+    (!tools.is_empty()).then(|| (format!("{} workspace", tools.join(" + ")), patterns))
+}
+
+/// The items of a top-level YAML list: `packages:` then `  - 'apps/*'` lines.
+fn yaml_list(yaml: &str, key: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut inside = false;
+    for line in yaml.lines() {
+        let trimmed = line.trim();
+        if !line.starts_with([' ', '\t', '-']) && !trimmed.is_empty() {
+            inside = trimmed.trim_end_matches(':') == key && trimmed.ends_with(':');
+            continue;
+        }
+        if inside && let Some(item) = trimmed.strip_prefix('-') {
+            let item = item.split(" #").next().unwrap_or(item).trim().trim_matches(['\'', '"']);
+            if !item.is_empty() {
+                items.push(item.to_owned());
+            }
+        }
+    }
+    items
+}
+
+fn strings(list: &[Value]) -> Vec<String> {
+    list.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// `*` is one folder, `**` any number of them.
+fn glob(pattern: &str, path: &str) -> bool {
+    fn matches(pattern: &[&str], path: &[&str]) -> bool {
+        match (pattern.first(), path.first()) {
+            (None, None) => true,
+            (Some(&"**"), _) => matches(&pattern[1..], path) || (!path.is_empty() && matches(pattern, &path[1..])),
+            (Some(p), Some(s)) => segment(p, s) && matches(&pattern[1..], &path[1..]),
+            _ => false,
+        }
+    }
+    fn segment(pattern: &str, text: &str) -> bool {
+        match pattern.split_once('*') {
+            None => pattern == text,
+            Some((before, after)) => {
+                text.len() >= before.len() + after.len() && text.starts_with(before) && text.ends_with(after)
+            }
+        }
+    }
+    let pattern: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let path: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    matches(&pattern, &path)
+}
+
+/// The folders of the manifests read, each once.
+fn package_dirs(contents: &BTreeMap<String, String>) -> Vec<String> {
+    let mut dirs: Vec<String> = contents
+        .keys()
+        .map(|p| p.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_owned()))
+        .collect();
+    dirs.dedup();
+    dirs
+}
+
+/// The folder's manifest, the first of `package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod` there.
+fn manifest_in(files: &BTreeMap<String, String>, dir: &str) -> Option<Manifest> {
+    MANIFESTS.iter().find_map(|file| {
+        let path = if dir.is_empty() {
+            (*file).to_owned()
+        } else {
+            format!("{dir}/{file}")
+        };
+        parse_manifest(file, files.get(&path)?, dir)
+    })
+}
+
+fn parse_manifest(file: &str, text: &str, dir: &str) -> Option<Manifest> {
+    let mut manifest = Manifest {
+        path: dir.to_owned(),
+        ecosystem: Ecosystem::Node,
+        name: None,
+        version: None,
+        description: None,
+        stack: vec![],
+    };
+    match file {
+        "package.json" => {
+            let json: Value = serde_json::from_str(text).ok()?;
+            manifest.name = text_of(&json["name"]);
+            manifest.version = text_of(&json["version"]);
+            manifest.description = text_of(&json["description"]);
+            let deps = ["dependencies", "devDependencies", "peerDependencies"]
+                .iter()
+                .filter_map(|k| json[*k].as_object())
+                .flat_map(|o| o.keys().cloned())
+                .collect::<Vec<_>>();
+            manifest.stack = stack(&deps, NODE_STACK);
+        }
+        "Cargo.toml" => {
+            let toml: toml::Table = text.parse().ok()?;
+            manifest.ecosystem = Ecosystem::Rust;
+            let package = toml.get("package");
+            manifest.name = package
+                .and_then(|p| p.get("name"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            manifest.version = package
+                .and_then(|p| p.get("version"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            manifest.description = package
+                .and_then(|p| p.get("description"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let deps: Vec<String> = ["dependencies", "dev-dependencies", "build-dependencies"]
+                .iter()
+                .filter_map(|k| toml.get(*k).and_then(|d| d.as_table()))
+                .flat_map(|t| t.keys().cloned())
+                .collect();
+            manifest.stack = stack(&deps, RUST_STACK);
+            if package.is_none() && toml.contains_key("workspace") {
+                return None;
+            }
+        }
+        "pyproject.toml" => {
+            let toml: toml::Table = text.parse().ok()?;
+            manifest.ecosystem = Ecosystem::Python;
+            let project = toml.get("project");
+            let poetry = toml.get("tool").and_then(|t| t.get("poetry"));
+            let field = |key: &str| {
+                project
+                    .and_then(|p| p.get(key))
+                    .or_else(|| poetry.and_then(|p| p.get(key)))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            };
+            manifest.name = field("name");
+            manifest.version = field("version");
+            manifest.description = field("description");
+            let mut deps: Vec<String> = project
+                .and_then(|p| p.get("dependencies"))
+                .and_then(|d| d.as_array())
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|d| d.as_str())
+                        .map(|d| {
+                            d.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+                                .next()
+                                .unwrap_or(d)
+                                .to_lowercase()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(table) = poetry.and_then(|p| p.get("dependencies")).and_then(|d| d.as_table()) {
+                deps.extend(table.keys().map(|k| k.to_lowercase()));
+            }
+            manifest.stack = stack(&deps, PYTHON_STACK);
+        }
+        "go.mod" => {
+            manifest.ecosystem = Ecosystem::Go;
+            let module = text.lines().find_map(|l| l.trim().strip_prefix("module "))?.trim();
+            manifest.name = Some(module.rsplit('/').next().unwrap_or(module).to_owned());
+            let deps: Vec<String> = text
+                .lines()
+                .filter_map(|l| l.split_whitespace().next().map(str::to_owned))
+                .collect();
+            manifest.stack = stack(&deps, GO_STACK);
+        }
+        _ => return None,
+    }
+    Some(manifest)
+}
+
+/// A Cargo package can take its version from the workspace: `version.workspace = true`.
+fn inherit_versions(manifest: &mut Manifest, root: &BTreeMap<String, String>) {
+    if manifest.ecosystem != Ecosystem::Rust || manifest.version.is_some() {
+        return;
+    }
+    manifest.version = root
+        .get("Cargo.toml")
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            t.get("workspace")?
+                .get("package")?
+                .get("version")?
+                .as_str()
+                .map(str::to_owned)
+        });
+}
+
+fn text_of(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+const NODE_STACK: &[(&str, &str)] = &[
+    ("next", "Next.js"),
+    ("@sveltejs/kit", "SvelteKit"),
+    ("nuxt", "Nuxt"),
+    ("astro", "Astro"),
+    ("@remix-run/react", "Remix"),
+    ("expo", "Expo"),
+    ("react-native", "React Native"),
+    ("@tauri-apps/api", "Tauri"),
+    ("electron", "Electron"),
+    ("@nestjs/core", "NestJS"),
+    ("express", "Express"),
+    ("fastify", "Fastify"),
+    ("hono", "Hono"),
+    ("react", "React"),
+    ("vue", "Vue"),
+    ("svelte", "Svelte"),
+    ("vite", "Vite"),
+    ("@prisma/client", "Prisma"),
+    ("drizzle-orm", "Drizzle"),
+    ("tailwindcss", "Tailwind"),
+];
+const RUST_STACK: &[(&str, &str)] = &[
+    ("tauri", "Tauri"),
+    ("axum", "Axum"),
+    ("actix-web", "Actix"),
+    ("leptos", "Leptos"),
+    ("bevy", "Bevy"),
+    ("sqlx", "SQLx"),
+    ("tokio", "Tokio"),
+];
+const PYTHON_STACK: &[(&str, &str)] = &[
+    ("django", "Django"),
+    ("fastapi", "FastAPI"),
+    ("flask", "Flask"),
+    ("streamlit", "Streamlit"),
+    ("torch", "PyTorch"),
+    ("pydantic", "Pydantic"),
+];
+const GO_STACK: &[(&str, &str)] = &[
+    ("github.com/gin-gonic/gin", "Gin"),
+    ("github.com/labstack/echo/v4", "Echo"),
+    ("github.com/gofiber/fiber/v2", "Fiber"),
+];
+
+/// The known frameworks among `deps`, in the table's order (the most telling first), four at most.
+fn stack(deps: &[String], known: &[(&str, &str)]) -> Vec<String> {
+    let deps: HashSet<&str> = deps.iter().map(String::as_str).collect();
+    known
+        .iter()
+        .filter(|(dep, _)| deps.contains(dep))
+        .map(|(_, label)| (*label).to_owned())
+        .take(4)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn matches_workspace_globs() {
+        assert!(glob("apps/*", "apps/web"));
+        assert!(!glob("apps/*", "apps/web/src"));
+        assert!(glob("packages/**", "packages/ui/icons"));
+        assert!(glob("crates/ava-*", "crates/ava-core"));
+        assert!(!glob("crates/ava-*", "crates/other"));
+    }
+
+    #[test]
+    fn finds_pnpm_workspace_packages() {
+        let root = BTreeMap::from([(
+            "pnpm-workspace.yaml".to_owned(),
+            "packages:\n  - 'apps/*'\n  - \"packages/*\" # shared\n  - '!packages/legacy'\ncatalog:\n  - nope\n"
+                .to_owned(),
+        )]);
+        let tree = files(&[
+            "package.json",
+            "apps/web/package.json",
+            "apps/desktop/package.json",
+            "apps/desktop/src-tauri/Cargo.toml",
+            "packages/ui/package.json",
+            "packages/legacy/package.json",
+            "node_modules/x/package.json",
+            "docs/package.json",
+        ]);
+        let (tool, manifests) = plan_packages(&tree, &root).unwrap();
+        assert_eq!(tool, "pnpm workspace");
+        assert_eq!(
+            manifests,
+            [
+                "apps/web/package.json",
+                "apps/desktop/package.json",
+                "packages/ui/package.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_cargo_workspace_members() {
+        let root = BTreeMap::from([(
+            "Cargo.toml".to_owned(),
+            "[workspace]\nmembers = [\"crates/*\"]\n[workspace.package]\nversion = \"0.4.0\"\n".to_owned(),
+        )]);
+        let tree = files(&["Cargo.toml", "crates/core/Cargo.toml", "crates/cli/Cargo.toml"]);
+        let (tool, manifests) = plan_packages(&tree, &root).unwrap();
+        assert_eq!((tool.as_str(), manifests.len()), ("Cargo workspace", 2));
+
+        let both = BTreeMap::from([
+            (
+                "pnpm-workspace.yaml".to_owned(),
+                "packages:\n  - packages/*\n".to_owned(),
+            ),
+            (
+                "Cargo.toml".to_owned(),
+                "[workspace]\nmembers = [\"crates/*\"]\n".to_owned(),
+            ),
+        ]);
+        let tree = files(&["packages/ui/package.json", "crates/core/Cargo.toml"]);
+        let (tool, manifests) = plan_packages(&tree, &both).unwrap();
+        assert_eq!((tool.as_str(), manifests.len()), ("pnpm + Cargo workspace", 2));
+
+        let mut m = parse_manifest(
+            "Cargo.toml",
+            "[package]\nname = \"core\"\nversion.workspace = true\n[dependencies]\naxum = \"0.7\"\ntokio = \"1\"\n",
+            "crates/core",
+        )
+        .unwrap();
+        inherit_versions(&mut m, &root);
+        assert_eq!(m.version.as_deref(), Some("0.4.0"));
+        assert_eq!(m.stack, ["Axum", "Tokio"]);
+        assert!(parse_manifest("Cargo.toml", "[workspace]\nmembers = []\n", "").is_none());
+    }
+
+    #[test]
+    fn spots_undeclared_monorepos_and_single_packages() {
+        let none = BTreeMap::new();
+        let tree = files(&["backend/pyproject.toml", "frontend/package.json", "README.md"]);
+        assert_eq!(plan_packages(&tree, &none).unwrap().0, "Several packages");
+        assert!(plan_packages(&files(&["package.json", "src/index.ts"]), &none).is_none());
+    }
+
+    #[test]
+    fn reads_manifests() {
+        let node = parse_manifest(
+            "package.json",
+            r#"{"name":"@acme/web","version":"1.2.0","description":"Storefront","dependencies":{"next":"15","react":"19"}}"#,
+            "apps/web",
+        )
+        .unwrap();
+        assert_eq!(
+            (node.name.as_deref(), node.version.as_deref()),
+            (Some("@acme/web"), Some("1.2.0"))
+        );
+        assert_eq!(node.stack, ["Next.js", "React"]);
+        assert_eq!(service_name(&node), "web");
+
+        let py = parse_manifest(
+            "pyproject.toml",
+            "[project]\nname = \"api\"\nversion = \"0.3.1\"\ndependencies = [\"fastapi>=0.110\", \"pydantic\"]\n",
+            "services/api",
+        )
+        .unwrap();
+        assert_eq!(py.stack, ["FastAPI", "Pydantic"]);
+
+        let go = parse_manifest("go.mod", "module github.com/acme/worker\n\ngo 1.22\n", "worker").unwrap();
+        assert_eq!(go.name.as_deref(), Some("worker"));
+    }
+
+    /// A real repository: `cargo test -- --ignored`, with the GitHub CLI signed in.
+    #[test]
+    #[ignore = "network and GitHub CLI"]
+    fn reads_a_real_monorepo() {
+        let repo = crate::repo::parse("https://github.com/tauri-apps/tauri").unwrap();
+        let (root, workspace) = tauri::async_runtime::block_on(read_repo(&repo, "")).unwrap();
+        println!("{root:#?}\n{workspace:#?}");
+        assert!(workspace.is_some_and(|w| w.packages.len() > 3));
+    }
+}

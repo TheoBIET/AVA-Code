@@ -1,0 +1,862 @@
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import {
+  ChevronRight,
+  ClipboardPaste,
+  Copy,
+  CopyPlus,
+  ExternalLink,
+  File,
+  FilePlus2,
+  FileCode2,
+  FileCog,
+  FileImage,
+  FileJson,
+  FileLock,
+  FileText,
+  FileTerminal,
+  Files,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  FolderSearch,
+  GitBranch,
+  GitCompareArrows,
+  Link,
+  ListCollapse,
+  type LucideIcon,
+  PanelTop,
+  Pencil,
+  RotateCw,
+  Scissors,
+  Search,
+  SquareTerminal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  Fragment,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
+import { shortcutLabel } from '@/lib/commands';
+import { useIconUrl } from '@/lib/fileIcons';
+import { baseName } from '@/lib/format';
+import type { OpenOptions } from '@/lib/useEditor';
+import type { ProjectActions } from '@/lib/useProjects';
+
+import { type MenuItem, useOverlay } from './Overlay';
+import { SearchPanel } from './SearchPanel';
+import { Tabs } from './Tabs';
+import { Button, IconButton } from './ui';
+
+type Listing = FileEntry[] | 'loading' | { error: string };
+
+type Row = { entry: FileEntry; depth: number };
+
+/** A name being typed in the tree: a rename, or a new file or folder in `dir`. */
+type Editing = { kind: 'rename'; path: string } | { kind: 'new'; dir: string; folder: boolean };
+
+/** What ⌘C or ⌘X took, for ⌘V: shared by every project's explorer. */
+let clipboard: { projectId: string; paths: string[]; cut: boolean } | null = null;
+
+const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
+
+/** The folder an action on an entry works in: the folder itself, a file's own folder, or the root. */
+function folderOf(target: FileEntry | null): string {
+  if (!target) return '';
+  return target.dir ? target.path : parentOf(target.path);
+}
+
+const MIN_WIDTH = 200;
+const MAX_WIDTH = 520;
+
+/**
+ * The project's folder, like Orca's explorer: folders open one level at a time, names take the colour of their git
+ * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
+ * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
+ */
+export type ExplorerView = 'files' | 'changes' | 'search';
+
+/** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
+export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number };
+
+export function FileExplorer({
+  project,
+  actions,
+  request,
+  onOpenFile,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  request: ExplorerRequest | null;
+  onOpenFile: (path: string, options?: OpenOptions) => void;
+}) {
+  const [listings, setListings] = useState<Map<string, Listing>>(new Map());
+  const [expanded, setExpanded] = useState<Set<string>>(() => stored(`ava.explorer.open.${project.id}`));
+  const [status, setStatus] = useState<GitStatus | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [editor, setEditor] = useState<string | null>(null);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
+  const [view, setView] = useState<ExplorerView>(() => {
+    const saved = localStorage.getItem('ava.explorer.view');
+    return saved === 'changes' || saved === 'search' ? saved : 'files';
+  });
+  const [focusSearch, setFocusSearch] = useState(0);
+  function show(next: ExplorerView) {
+    setView(next);
+    localStorage.setItem('ava.explorer.view', next);
+  }
+
+  useEffect(() => {
+    if (!request) return;
+    show(request.view);
+    if (request.focus && request.view === 'files') setFilter((f) => f ?? '');
+    if (request.view === 'search') setFocusSearch(request.at);
+    if (!request.focus && request.view === 'files') tree.current?.focus();
+  }, [request]);
+  const tree = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const { openMenu, confirm } = useOverlay();
+  const root = project.path;
+
+  const load = useCallback(
+    async (path: string) => {
+      setListings((m) => (m.has(path) ? m : new Map(m).set(path, 'loading')));
+      try {
+        const entries = await api.listDir(project.id, path);
+        setListings((m) => new Map(m).set(path, entries));
+      } catch (e) {
+        setListings((m) => new Map(m).set(path, { error: errorMessage(e) }));
+      }
+    },
+    [project.id],
+  );
+
+  const refresh = useCallback(() => {
+    if (!root) return;
+    for (const path of ['', ...expanded]) void load(path);
+    api
+      .gitStatus(project.id)
+      .then(setStatus)
+      .catch(() => setStatus(null));
+  }, [root, expanded, load, project.id]);
+
+  // The first listing, and again when the folder changes.
+  useEffect(() => {
+    setListings(new Map());
+    refresh();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only on a new folder; `refresh` changes as folders open
+  }, [root]);
+
+  useEffect(() => {
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refresh]);
+
+  useEffect(() => {
+    void api.preferredEditor().then(setEditor);
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(`ava.explorer.open.${project.id}`, JSON.stringify([...expanded]));
+  }, [expanded, project.id]);
+
+  function toggle(path: string, open?: boolean) {
+    setExpanded((set) => {
+      const next = new Set(set);
+      const opening = open ?? !set.has(path);
+      if (opening) {
+        next.add(path);
+        if (!listings.has(path)) void load(path);
+      } else {
+        for (const p of set) if (p === path || p.startsWith(`${path}/`)) next.delete(p);
+      }
+      return next;
+    });
+  }
+
+  const query = filter?.trim().toLowerCase() ?? '';
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    const walk = (path: string, depth: number) => {
+      const listing = listings.get(path);
+      if (!Array.isArray(listing)) return;
+      for (const entry of listing) {
+        out.push({ entry, depth });
+        if (entry.dir && expanded.has(entry.path)) walk(entry.path, depth + 1);
+      }
+    };
+    walk('', 0);
+    if (!query) return out;
+    // A match keeps the folders above it.
+    const keep = new Set<string>();
+    for (const { entry } of out) {
+      if (!entry.name.toLowerCase().includes(query)) continue;
+      const parts = entry.path.split('/');
+      for (let i = 1; i <= parts.length; i++) keep.add(parts.slice(0, i).join('/'));
+    }
+    return out.filter((r) => keep.has(r.entry.path));
+  }, [listings, expanded, query]);
+
+  const decorations = useMemo(() => decorate(status), [status]);
+  const changeCount = Object.keys(status?.files ?? {}).length;
+
+  function open(entry: FileEntry) {
+    if (entry.dir) toggle(entry.path);
+    else onOpenFile(entry.path, { pin: true });
+  }
+
+  async function run(task: () => Promise<void>) {
+    try {
+      await task();
+    } catch (e) {
+      setListings((m) => new Map(m).set('', { error: errorMessage(e) }));
+    }
+  }
+
+  /** Runs a change to the files, then lists again what it touched. */
+  async function change(task: () => Promise<unknown>, select?: (result: unknown) => string | undefined) {
+    try {
+      const result = await task();
+      refresh();
+      const path = select?.(result);
+      if (path) setSelected(path);
+    } catch (e) {
+      setActionError(errorMessage(e));
+    }
+  }
+
+  /** Where a new file goes: inside a folder, beside a file. */
+  function startNew(target: FileEntry | null, folder: boolean) {
+    const dir = folderOf(target);
+    if (dir) toggle(dir, true);
+    setEditing({ kind: 'new', dir, folder });
+  }
+
+  function copyTo(paths: string[], cut: boolean) {
+    clipboard = { projectId: project.id, paths, cut };
+  }
+
+  function paste(target: FileEntry | null) {
+    const taken = clipboard;
+    if (!taken || taken.projectId !== project.id) return;
+    const dir = folderOf(target);
+    if (taken.cut) clipboard = null;
+    void change(
+      () => api.pasteEntries(project.id, taken.paths, dir, taken.cut),
+      (r) => (Array.isArray(r) && typeof r[0] === 'string' ? r[0] : undefined),
+    );
+  }
+
+  async function remove(entry: FileEntry) {
+    const ok = await confirm({
+      title: `Move ${entry.name} to the Trash?`,
+      body: entry.dir ? 'The folder and everything in it go to the Trash.' : 'You can put it back from the Trash.',
+      confirmLabel: 'Move to Trash',
+      danger: true,
+    });
+    if (ok) void change(() => api.trashEntries(project.id, [entry.path]));
+  }
+
+  function openInItems(path: string, dir: boolean): MenuItem[] {
+    return [
+      ...(dir
+        ? []
+        : [
+            {
+              label: editor ?? 'Default editor',
+              icon: ExternalLink,
+              onSelect: () => void run(() => api.openInEditor(project.id, path)),
+            },
+            {
+              label: 'Default app',
+              icon: ExternalLink,
+              onSelect: () => void run(() => api.openWithDefault(project.id, path)),
+            },
+          ]),
+      ...(dir && editor
+        ? [{ label: editor, icon: ExternalLink, onSelect: () => void run(() => api.openInEditor(project.id, path)) }]
+        : []),
+      {
+        label: 'Terminal',
+        icon: SquareTerminal,
+        onSelect: () => void run(() => api.openInTerminal(project.id, dir ? path : parentOf(path))),
+      },
+    ];
+  }
+
+  function menu(event: ReactMouseEvent, entry: FileEntry) {
+    if (!root) return;
+    setSelected(entry.path);
+    const absolute = `${root}/${entry.path}`;
+    const canPaste = clipboard?.projectId === project.id;
+    const item = (
+      label: string,
+      icon: LucideIcon,
+      onSelect: () => void,
+      keys?: string,
+    ): Exclude<MenuItem, 'separator'> => ({
+      label,
+      icon,
+      onSelect,
+      shortcut: keys ? shortcutLabel(keys) : undefined,
+    });
+    openMenu(event, [
+      item('New file', FilePlus2, () => startNew(entry, false)),
+      item('New folder', FolderPlus, () => startNew(entry, true)),
+      'separator',
+      item('Copy', Copy, () => copyTo([entry.path], false), 'mod+c'),
+      item('Cut', Scissors, () => copyTo([entry.path], true), 'mod+x'),
+      ...(canPaste ? [item('Paste', ClipboardPaste, () => paste(entry), 'mod+v')] : []),
+      item(
+        'Duplicate',
+        CopyPlus,
+        () =>
+          void change(
+            () => api.duplicateEntry(project.id, entry.path),
+            (r) => (typeof r === 'string' ? r : undefined),
+          ),
+        'mod+d',
+      ),
+      'separator',
+      item('Copy path', Link, () => void navigator.clipboard.writeText(absolute), 'mod+alt+c'),
+      item('Copy relative path', Link, () => void navigator.clipboard.writeText(entry.path), 'mod+alt+shift+c'),
+      'separator',
+      ...(entry.dir ? [] : [item('Open', PanelTop, () => onOpenFile(entry.path, { pin: true }))]),
+      { label: 'Open in', icon: ExternalLink, submenu: openInItems(entry.path, entry.dir) },
+      item('Reveal in Finder', FolderSearch, () => void revealItemInDir(absolute), 'mod+alt+r'),
+      'separator',
+      { ...item('Rename', Pencil, () => setEditing({ kind: 'rename', path: entry.path })), shortcut: '↩' },
+      { ...item('Delete', Trash2, () => void remove(entry), 'mod+backspace'), danger: true },
+    ]);
+  }
+
+  /** The tree's empty space: the folder itself. */
+  function rootMenu(event: ReactMouseEvent) {
+    if (!root || event.target !== event.currentTarget) return;
+    const canPaste = clipboard?.projectId === project.id;
+    openMenu(event, [
+      { label: 'New file', icon: FilePlus2, onSelect: () => startNew(null, false) },
+      { label: 'New folder', icon: FolderPlus, onSelect: () => startNew(null, true) },
+      ...(canPaste
+        ? [{ label: 'Paste', icon: ClipboardPaste, shortcut: shortcutLabel('mod+v'), onSelect: () => paste(null) }]
+        : []),
+      'separator',
+      { label: 'Reveal in Finder', icon: FolderSearch, onSelect: () => void revealItemInDir(root) },
+      {
+        label: 'Open in Terminal',
+        icon: SquareTerminal,
+        onSelect: () => void run(() => api.openInTerminal(project.id, '')),
+      },
+    ]);
+  }
+
+  function commitName(value: string) {
+    const current = editing;
+    setEditing(null);
+    tree.current?.focus();
+    const name = value.trim();
+    if (!current || !name) return;
+    if (current.kind === 'rename') {
+      if (name === baseName(current.path)) return;
+      void change(
+        () => api.renameEntry(project.id, current.path, name),
+        (r) => (typeof r === 'string' ? r : undefined),
+      );
+    } else {
+      void change(
+        () => api.createEntry(project.id, current.dir, name, current.folder),
+        (r) => {
+          if (typeof r !== 'string') return undefined;
+          if (!current.folder) onOpenFile(r, { pin: true });
+          return r;
+        },
+      );
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      setFilter((f) => f ?? '');
+      return;
+    }
+    const at = rows.findIndex((r) => r.entry.path === selected);
+    const row = rows[at];
+    const move = (i: number) => {
+      const next = rows[Math.max(0, Math.min(rows.length - 1, i))];
+      if (!next) return;
+      setSelected(next.entry.path);
+      tree.current?.querySelector(`[data-path="${CSS.escape(next.entry.path)}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    const mod = event.metaKey || event.ctrlKey;
+    if (editing) return;
+    if (row && (event.key === 'Enter' || event.key === 'F2') && !mod) {
+      // As VS Code on a Mac: Enter renames, ⌘↓ opens.
+      setEditing({ kind: 'rename', path: row.entry.path });
+    } else if (row && mod && event.key === 'ArrowDown') open(row.entry);
+    else if (row && mod && event.key === 'Backspace') void remove(row.entry);
+    else if (row && mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'c')
+      copyTo([row.entry.path], false);
+    else if (row && mod && event.key.toLowerCase() === 'x') copyTo([row.entry.path], true);
+    else if (mod && event.key.toLowerCase() === 'v') paste(row?.entry ?? null);
+    else if (row && mod && event.key.toLowerCase() === 'd')
+      void change(
+        () => api.duplicateEntry(project.id, row.entry.path),
+        (r) => (typeof r === 'string' ? r : undefined),
+      );
+    else if (row && mod && event.altKey && event.code === 'KeyC')
+      void navigator.clipboard.writeText(event.shiftKey ? row.entry.path : `${root}/${row.entry.path}`);
+    else if (row && mod && event.altKey && event.code === 'KeyR') void revealItemInDir(`${root}/${row.entry.path}`);
+    else if (event.key === 'ArrowDown') move(at + 1);
+    else if (event.key === 'ArrowUp') move(at < 0 ? rows.length - 1 : at - 1);
+    else if (event.key === 'ArrowRight' && row?.entry.dir) {
+      if (expanded.has(row.entry.path)) move(at + 1);
+      else toggle(row.entry.path, true);
+    } else if (event.key === 'ArrowLeft' && row) {
+      if (row.entry.dir && expanded.has(row.entry.path)) toggle(row.entry.path, false);
+      else {
+        const parent = row.entry.path.split('/').slice(0, -1).join('/');
+        if (parent) move(rows.findIndex((r) => r.entry.path === parent));
+      }
+    } else if (event.key === ' ' && row) {
+      if (row.entry.dir) toggle(row.entry.path);
+      else onOpenFile(row.entry.path);
+    } else return;
+    event.preventDefault();
+  }
+
+  function resize(event: ReactPointerEvent<HTMLDivElement>) {
+    const startX = event.clientX;
+    const startWidth = width;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const onMove = (e: PointerEvent) => {
+      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + startX - e.clientX));
+      setWidth(next);
+      localStorage.setItem('ava.explorer.width', String(next));
+    };
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+  }
+
+  const rootListing = listings.get('');
+
+  return (
+    <aside
+      aria-label="Files"
+      style={{ width }}
+      className="relative flex shrink-0 animate-slide-in flex-col border-l border-border"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the file explorer"
+        onPointerDown={resize}
+        onDoubleClick={() => {
+          setWidth(264);
+          localStorage.removeItem('ava.explorer.width');
+        }}
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
+      />
+
+      {root && (
+        <div className="px-2 pt-2 pb-1">
+          <Tabs
+            label="Explorer"
+            value={view}
+            options={[
+              { id: 'files', label: 'Files', icon: Files },
+              { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
+              { id: 'search', label: 'Search', icon: Search },
+            ]}
+            onChange={show}
+            compact
+          />
+        </div>
+      )}
+
+      <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+        <span className="max-w-[60%] shrink-0 truncate text-xs font-medium" title={root ?? undefined}>
+          {root ? baseName(root) : 'Files'}
+        </span>
+        {status?.branch && (
+          <span className="flex min-w-0 items-center gap-1 text-xs text-muted" title={status.branch}>
+            <GitBranch className="size-3.5 shrink-0" />
+            <span className="truncate">{status.branch}</span>
+          </span>
+        )}
+        {root && (
+          <span className="ml-auto flex shrink-0 items-center">
+            {view === 'files' && (
+              <>
+                <IconButton label="Filter files" size="sm" onClick={() => setFilter((f) => (f === null ? '' : null))}>
+                  <Search />
+                </IconButton>
+                <IconButton label="Collapse folders" size="sm" onClick={() => setExpanded(new Set())}>
+                  <ListCollapse />
+                </IconButton>
+              </>
+            )}
+            <IconButton label="Reload" size="sm" onClick={refresh}>
+              <RotateCw />
+            </IconButton>
+          </span>
+        )}
+      </div>
+
+      {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}
+
+      {view === 'changes' && root && (
+        <Changes
+          status={status}
+          editor={editor}
+          onOpen={(path) => onOpenFile(path, { pin: true })}
+          onMenu={(event, path) => menu(event, { name: baseName(path), path, dir: false, symlink: false })}
+        />
+      )}
+
+      {view === 'files' && filter !== null && (
+        <div className="relative mx-2 mb-1.5">
+          <input
+            autoFocus
+            aria-label="Filter the open folders"
+            placeholder="Filter open folders"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setFilter(null);
+                tree.current?.focus();
+              } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
+                // Into the matches, as in VS Code: Enter opens the first file that matches.
+                e.preventDefault();
+                const first = rows.find((r) => !r.entry.dir && r.entry.name.toLowerCase().includes(query)) ?? rows[0];
+                if (!first) return;
+                setSelected(first.entry.path);
+                if (e.key === 'Enter' && !first.entry.dir) onOpenFile(first.entry.path, { pin: true });
+                else tree.current?.focus();
+              }
+            }}
+            className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+          />
+          <button
+            type="button"
+            aria-label="Clear the filter"
+            onClick={() => setFilter(null)}
+            className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      {!root && (
+        <div className="flex flex-col items-start gap-2 px-3 py-2">
+          <p className="text-xs text-muted">Choose the project’s folder to browse its files.</p>
+          <Button onClick={() => void actions.pickProjectPath(project.id)}>Choose folder</Button>
+        </div>
+      )}
+      {rootListing && !Array.isArray(rootListing) && rootListing !== 'loading' && (
+        <p className="px-3 py-2 text-xs text-danger">{rootListing.error}</p>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="mx-2 mb-1.5 flex items-start gap-2 rounded-md bg-danger/10 px-2 py-1.5 text-xs text-danger"
+        >
+          <span className="flex-1">{actionError}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)}>
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      {view === 'files' && root && (
+        <div
+          ref={tree}
+          role="tree"
+          aria-label={baseName(root)}
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onContextMenu={rootMenu}
+          className="min-h-0 flex-1 overflow-auto pb-2 outline-none"
+        >
+          {editing?.kind === 'new' && editing.dir === '' && (
+            <NameInput depth={0} folder={editing.folder} initial="" onDone={commitName} />
+          )}
+          {rows.map(({ entry, depth }) => {
+            const isOpen = entry.dir && expanded.has(entry.path);
+            const listing = entry.dir ? listings.get(entry.path) : undefined;
+            const mark = decorations(entry);
+            return (
+              <Fragment key={entry.path}>
+                <div
+                  role="treeitem"
+                  data-path={entry.path}
+                  aria-level={depth + 1}
+                  aria-expanded={entry.dir ? isOpen : undefined}
+                  aria-selected={selected === entry.path}
+                  tabIndex={-1}
+                  title={entry.path}
+                  onClick={() => {
+                    setSelected(entry.path);
+                    if (entry.dir) toggle(entry.path);
+                    else onOpenFile(entry.path);
+                  }}
+                  onDoubleClick={() => !entry.dir && open(entry)}
+                  onContextMenu={(e) => menu(e, entry)}
+                  style={{ paddingLeft: depth * 12 + 6 }}
+                  className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${
+                    selected === entry.path ? 'bg-active' : 'hover:bg-hover/70'
+                  }`}
+                >
+                  {entry.dir ? (
+                    <ChevronRight
+                      className={`size-3.5 shrink-0 text-faint transition-transform duration-100 ${isOpen ? 'rotate-90' : ''}`}
+                    />
+                  ) : (
+                    <span className="size-3.5 shrink-0" />
+                  )}
+                  <EntryIcon entry={entry} open={Boolean(isOpen)} loading={listing === 'loading'} />
+                  {editing?.kind === 'rename' && editing.path === entry.path ? (
+                    <NameField initial={entry.name} onDone={commitName} />
+                  ) : (
+                    <span className={`min-w-0 flex-1 truncate ${mark.tone}`}>{entry.name}</span>
+                  )}
+                  {mark.letter && (
+                    <span className={`shrink-0 text-[10px] font-semibold ${mark.tone}`}>{mark.letter}</span>
+                  )}
+                  {!mark.letter && mark.dot && <span className={`size-1.5 shrink-0 rounded-full ${mark.dot}`} />}
+                </div>
+                {editing?.kind === 'new' && editing.dir === entry.path && isOpen && (
+                  <NameInput depth={depth + 1} folder={editing.folder} initial="" onDone={commitName} />
+                )}
+              </Fragment>
+            );
+          })}
+          {query && rows.length === 0 && <p className="px-3 py-2 text-xs text-muted">No open file matches.</p>}
+        </div>
+      )}
+    </aside>
+  );
+}
+
+const LABELS: Record<string, string> = {
+  M: 'Modified',
+  A: 'Added',
+  U: 'Untracked',
+  R: 'Renamed',
+  D: 'Deleted',
+  C: 'Conflict',
+};
+
+/** What changed in the working tree, as Orca's source control lists it: conflicts first, then by path. */
+function Changes({
+  status,
+  editor,
+  onOpen,
+  onMenu,
+}: {
+  status: GitStatus | null;
+  editor: string | null;
+  onOpen: (path: string) => void;
+  onMenu: (event: ReactMouseEvent, path: string) => void;
+}) {
+  if (!status) {
+    return <p className="px-3 py-2 text-xs text-muted">This folder is not a git repository.</p>;
+  }
+  const files = Object.entries(status.files).sort(
+    ([a, x], [b, y]) => PRIORITY.indexOf(x) - PRIORITY.indexOf(y) || a.localeCompare(b),
+  );
+  if (files.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+        <GitCompareArrows className="size-5 text-faint" />
+        <p className="text-xs text-muted">No changes: the working tree matches the last commit.</p>
+      </div>
+    );
+  }
+  return (
+    <ul aria-label="Changes" className="min-h-0 flex-1 overflow-auto pb-2">
+      {files.map(([path, letter]) => {
+        const name = baseName(path.replace(/\/$/, ''));
+        const dir = path.slice(0, path.length - name.length).replace(/\/$/, '');
+        const tone = TONES[letter]?.tone ?? '';
+        return (
+          <li key={path}>
+            <button
+              type="button"
+              title={`${path} · ${LABELS[letter] ?? letter}${letter !== 'D' && editor ? ` · open in ${editor}` : ''}`}
+              disabled={letter === 'D'}
+              onClick={() => onOpen(path)}
+              onContextMenu={(e) => onMenu(e, path)}
+              className="flex h-7 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-[13px] hover:bg-hover/70 disabled:opacity-70"
+            >
+              <EntryIcon entry={{ name, path, dir: false, symlink: false }} open={false} loading={false} />
+              <span className={`shrink-0 truncate ${tone} ${letter === 'D' ? 'line-through' : ''}`}>{name}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-faint">{dir}</span>
+              <span className={`shrink-0 text-[10px] font-semibold ${tone}`} aria-label={LABELS[letter]}>
+                {letter}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const TONES: Record<string, { tone: string; dot: string }> = {
+  M: { tone: 'text-warning', dot: 'bg-warning' },
+  A: { tone: 'text-success', dot: 'bg-success' },
+  U: { tone: 'text-success', dot: 'bg-success' },
+  R: { tone: 'text-success', dot: 'bg-success' },
+  D: { tone: 'text-danger', dot: 'bg-danger' },
+  C: { tone: 'text-danger', dot: 'bg-danger' },
+};
+
+/** Conflicts first, then changes, then new files: what a folder shows of what is inside it. */
+const PRIORITY = ['C', 'D', 'M', 'R', 'A', 'U'];
+
+type Mark = { tone: string; letter: string | null; dot: string | null };
+
+function decorate(status: GitStatus | null): (entry: FileEntry) => Mark {
+  const files = Object.entries(status?.files ?? {});
+  const ignored = status?.ignored ?? [];
+  return (entry) => {
+    if (
+      ignored.some((i) => i === entry.path || i === `${entry.path}/` || (i.endsWith('/') && entry.path.startsWith(i)))
+    )
+      return { tone: 'text-faint', letter: null, dot: null };
+    const own = status?.files[entry.path];
+    if (own && !entry.dir) return { tone: TONES[own]?.tone ?? '', letter: own, dot: null };
+    if (!entry.dir) return { tone: '', letter: null, dot: null };
+    const inside = files
+      .filter(([path]) => path === entry.path || path.startsWith(`${entry.path}/`))
+      .map(([, letter]) => letter);
+    const worst = PRIORITY.find((l) => inside.includes(l));
+    if (!worst) return { tone: '', letter: null, dot: null };
+    // An untracked folder is new as a whole; a folder with changes inside gets a dot.
+    if (own) return { tone: TONES[own]?.tone ?? '', letter: own, dot: null };
+    return { tone: TONES[worst]?.tone ?? '', letter: null, dot: TONES[worst]?.dot ?? null };
+  };
+}
+
+const CODE =
+  /\.(tsx?|jsx?|mjs|cjs|rs|py|go|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|vue|svelte|astro|css|scss|html|sql|lua)$/i;
+const IMAGE = /\.(png|jpe?g|gif|svg|webp|ico|avif|bmp)$/i;
+const TEXT = /\.(md|mdx|txt|rst|adoc)$/i;
+const CONFIG = /(\.(toml|ya?ml|ini|conf|env.*)|^\.[\w.-]+|config\.\w+)$/i;
+const LOCK = /(\.lock|-lock\.(json|ya?ml))$/i;
+
+function EntryIcon({ entry, open, loading }: { entry: FileEntry; open: boolean; loading: boolean }) {
+  const className = `size-4 shrink-0 text-muted ${loading ? 'animate-pulse' : ''}`;
+  if (entry.dir) return <FolderIcon name={entry.name} open={open} className={className} />;
+  return <FileIcon name={entry.name} className={className} />;
+}
+
+/** A folder's icon: Material Icon Theme's for its name, or a plain folder. */
+export function FolderIcon({ name, open, className = 'size-4' }: { name: string; open: boolean; className?: string }) {
+  const url = useIconUrl(name, 'folder', open);
+  if (url) return <img src={url} alt="" draggable={false} className={`shrink-0 ${className}`} />;
+  return open ? <FolderOpen className={`shrink-0 ${className}`} /> : <Folder className={`shrink-0 ${className}`} />;
+}
+
+/** A file's icon, from its name. */
+export function FileIcon({ name, className = 'size-4' }: { name: string; className?: string }) {
+  const url = useIconUrl(name, 'file');
+  if (url) return <img src={url} alt="" draggable={false} className={`shrink-0 ${className}`} />;
+  return <MinimalFileIcon name={name} className={`shrink-0 text-muted ${className}`} />;
+}
+
+/** Lucide's file icons, for the `minimal` icon theme. */
+function MinimalFileIcon({ name, className }: { name: string; className: string }) {
+  if (LOCK.test(name)) return <FileLock className={className} />;
+  if (/\.json$/i.test(name)) return <FileJson className={className} />;
+  if (CODE.test(name)) return <FileCode2 className={className} />;
+  if (IMAGE.test(name)) return <FileImage className={className} />;
+  if (TEXT.test(name)) return <FileText className={className} />;
+  if (/\.(sh|zsh|bash|fish)$/i.test(name)) return <FileTerminal className={className} />;
+  if (CONFIG.test(name)) return <FileCog className={className} />;
+  return <File className={className} />;
+}
+
+function stored(key: string): Set<string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return new Set(Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** A new file or folder's row while its name is typed. */
+function NameInput({
+  depth,
+  folder,
+  initial,
+  onDone,
+}: {
+  depth: number;
+  folder: boolean;
+  initial: string;
+  onDone: (name: string) => void;
+}) {
+  return (
+    <div style={{ paddingLeft: depth * 12 + 6 }} className="flex h-6 items-center gap-1.5 pr-2 text-[13px]">
+      <span className="size-3.5 shrink-0" />
+      {folder ? <Folder className="size-4 shrink-0 text-muted" /> : <File className="size-4 shrink-0 text-muted" />}
+      <NameField initial={initial} onDone={onDone} />
+    </div>
+  );
+}
+
+/** The name, in place: Enter keeps it, Escape or leaving drops it. A rename selects the name without its extension. */
+function NameField({ initial, onDone }: { initial: string; onDone: (name: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    const input = ref.current;
+    if (!input) return;
+    input.focus();
+    const dot = initial.lastIndexOf('.');
+    input.setSelectionRange(0, dot > 0 ? dot : initial.length);
+  }, [initial]);
+  const finish = (value: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(value);
+  };
+  return (
+    <input
+      ref={ref}
+      aria-label="Name"
+      defaultValue={initial}
+      spellCheck={false}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(e.currentTarget.value);
+        if (e.key === 'Escape') finish(initial);
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+      className="h-5 min-w-0 flex-1 rounded-sm border border-accent bg-window px-1 text-[13px] outline-none"
+    />
+  );
+}
