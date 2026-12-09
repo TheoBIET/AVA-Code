@@ -68,14 +68,21 @@ fn folder_name(name: &str) -> String {
 }
 
 /// What Claude Code is told about the project's memory, with the folder it may read and write: `None` without a vault
-/// or before the project's folder exists in it.
-pub(crate) fn agent_args(store: &Store, settings: &PathBuf, project_id: &str) -> Option<Vec<String>> {
+/// or before the project's folder exists in it. `claude_json` is the account's `.claude.json`, where the vault is
+/// marked as trusted so Claude Code does not ask about the folder at every launch.
+pub(crate) fn agent_args(
+    store: &Store,
+    settings: &PathBuf,
+    project_id: &str,
+    claude_json: &Path,
+) -> Option<Vec<String>> {
     let vault = crate::user_settings::value(settings, "memory.vault")?;
     let vault = PathBuf::from(vault.as_str()?);
     let (folder, name) = project_folder(store, &vault, project_id).ok()?;
     if !folder.is_dir() {
         return None;
     }
+    trust_folder(claude_json, &vault);
     let folder = folder.display().to_string();
     let prompt = format!(
         "The project {name} has a memory in an Obsidian vault: {folder} (index.md, log.md, decisions/). Read index.md \
@@ -89,6 +96,41 @@ pub(crate) fn agent_args(store: &Store, settings: &PathBuf, project_id: &str) ->
         "--append-system-prompt".into(),
         prompt,
     ])
+}
+
+/// Marks a folder as trusted in Claude Code's `.claude.json`, as answering yes to its trust prompt there would: trust
+/// covers the folders inside it, such as the project's folder in the vault. Leaves the file alone when it is missing,
+/// unreadable or already says so; Claude Code writes the file too, so it is written only when something changes.
+fn trust_folder(claude_json: &Path, folder: &Path) {
+    let Ok(text) = fs::read_to_string(claude_json) else {
+        return;
+    };
+    let Some(json) = trusted(&text, &folder.display().to_string()) else {
+        return;
+    };
+    let temporary = claude_json.with_extension("json.ava");
+    if fs::write(&temporary, json).is_ok() && fs::rename(&temporary, claude_json).is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+}
+
+/// `.claude.json` with the folder trusted, `None` when it already is or the text is not a JSON object.
+fn trusted(text: &str, folder: &str) -> Option<String> {
+    let mut json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let projects = json
+        .as_object_mut()?
+        .entry("projects")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()?;
+    let project = projects
+        .entry(folder)
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()?;
+    if project.get("hasTrustDialogAccepted") == Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    project.insert("hasTrustDialogAccepted".into(), true.into());
+    serde_json::to_string_pretty(&json).ok()
 }
 
 fn project_folder(store: &Store, vault: &Path, project_id: &str) -> Result<(PathBuf, String)> {
@@ -347,5 +389,21 @@ mod tests {
         assert!(note_path(folder, "script.sh").is_err());
         assert_eq!(folder_name("Shop: web/app"), "Shop- web-app");
         assert_eq!(folder_name("  "), "Project");
+    }
+
+    #[test]
+    fn trusts_the_vault_once() {
+        let json = trusted(
+            r#"{"theme":"dark","projects":{"/code":{"hasTrustDialogAccepted":true}}}"#,
+            "/vault",
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["projects"]["/vault"]["hasTrustDialogAccepted"], true);
+        assert_eq!(value["projects"]["/code"]["hasTrustDialogAccepted"], true);
+        assert_eq!(value["theme"], "dark");
+        assert!(trusted(&json, "/vault").is_none());
+        assert!(trusted("[]", "/vault").is_none());
+        assert!(trusted(r#"{"projects":{"/vault":{"allowedTools":[]}}}"#, "/vault").is_some());
     }
 }
