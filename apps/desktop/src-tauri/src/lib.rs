@@ -48,6 +48,7 @@ mod repo_overview;
 mod scm;
 mod scripts;
 mod sessions;
+mod simulator;
 mod skills;
 mod status;
 mod store;
@@ -435,6 +436,11 @@ pub fn run() {
             memory::vault_sync,
             memory::vault_publish,
             docker::docker_action,
+            simulator::simulator_overview,
+            simulator::simulator_action,
+            simulator::simulator_open_url,
+            simulator::simulator_screenshot,
+            simulator::simulator_open_app,
             mcp::remove_mcp,
             skills::project_skills,
             skills::search_skills,

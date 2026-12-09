@@ -10,7 +10,7 @@ import { api, type Encoding, type Eol, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'diff' | 'changes';
+  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -55,6 +55,7 @@ export const isFilePath = (path: string) =>
   !path.startsWith('chat:') &&
   !path.startsWith('browser-') &&
   !path.startsWith('docker:') &&
+  !path.startsWith('simulator-') &&
   !path.startsWith('diff:') &&
   !path.startsWith('changes:') &&
   !path.startsWith('staged:');
@@ -430,6 +431,16 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [add],
   );
 
+  /** A new simulator tab: its own device and view. */
+  const openSimulator = useCallback(() => {
+    add({
+      path: `simulator-${crypto.randomUUID().slice(0, 8)}`,
+      preview: false,
+      kind: 'simulator',
+      title: 'Simulator',
+    });
+  }, [add]);
+
   /** A file's git changes, staged or not, in a tab of the focused group; shown again if already open. */
   const openChanges = useCallback((file: string, staged: boolean) => {
     const path = `${staged ? 'staged' : 'changes'}:${file}`;
@@ -792,6 +803,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     setConversation,
     setInterface,
     openBrowser,
+    openSimulator,
     openDocker,
     openDiff,
     openChanges,

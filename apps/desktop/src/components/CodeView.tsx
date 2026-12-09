@@ -10,6 +10,7 @@ import {
   GitCompare,
   Globe,
   MessagesSquare,
+  Smartphone,
   LayoutGrid,
   Plus,
   Rows2,
@@ -57,6 +58,7 @@ import {
   onIdeDiff,
   onIdeOpenFile,
   serveFile,
+  simulatorOverview,
 } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
@@ -83,6 +85,7 @@ import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
+import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
@@ -418,6 +421,15 @@ export function CodeView({
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
   }, []);
+  // Offer a simulator once Xcode or the Android SDK answers: asked once for the app, as it runs two commands.
+  const [hasSimulators, setHasSimulators] = useState(false);
+  useEffect(() => {
+    simulatorProbe ??= simulatorOverview().then(
+      (o) => o.available,
+      () => false,
+    );
+    void simulatorProbe.then(setHasSimulators);
+  }, []);
   // The project's own agent settings win over the user's, as for the session agent (ProjectView's startAgent).
   const own = (key: string, user: unknown) =>
     project.settings && key in project.settings ? project.settings[key] : user;
@@ -472,6 +484,7 @@ export function CodeView({
         shortcut: commandShortcut('newBrowser'),
         onSelect: () => editor.openBrowser(browserHomePage(), 'New tab'),
       },
+      ...(hasSimulators ? [{ label: 'New simulator', icon: Smartphone, onSelect: () => editor.openSimulator() }] : []),
       ...(installedAgents.length > 0 ? ['separator' as const] : []),
       ...installedAgents.map((kind) => ({
         label: AGENT_NAMES[kind],
@@ -844,7 +857,12 @@ export function CodeView({
               onFocusCapture={() => editor.focusGroup(at)}
               {...dropProps(at)}
               className={`relative min-h-0 min-w-0 flex-col ${edges} ${
-                shown?.kind === 'terminal' || shown?.kind === 'chat' || shown?.kind === 'browser' ? 'hidden' : 'flex'
+                shown?.kind === 'terminal' ||
+                shown?.kind === 'chat' ||
+                shown?.kind === 'browser' ||
+                shown?.kind === 'simulator'
+                  ? 'hidden'
+                  : 'flex'
               }`}
             >
               {dropHint(at)}
@@ -936,7 +954,8 @@ export function CodeView({
           ];
         })}
         {tabs.map((tab) => {
-          if (tab.kind !== 'terminal' && tab.kind !== 'chat' && tab.kind !== 'browser') return null;
+          if (tab.kind !== 'terminal' && tab.kind !== 'chat' && tab.kind !== 'browser' && tab.kind !== 'simulator')
+            return null;
           const at = groupOf(tab.path);
           const cell = grid.cell(Math.max(0, at));
           const shown = visible && at >= 0 && groups[at]?.active === tab.path;
@@ -976,6 +995,8 @@ export function CodeView({
                 onOpenUrl={(url) => editor.openBrowser(url)}
               />
             );
+          } else if (tab.kind === 'simulator') {
+            pane = <SimulatorPane visible={shown} />;
           } else {
             pane = (
               <BrowserPane
@@ -1597,8 +1618,11 @@ const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
   { id: 'preview', label: 'Preview', icon: Eye },
 ];
 
+let simulatorProbe: Promise<boolean> | null = null;
+
 function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'docker') return 'Docker';
+  if (tab.kind === 'simulator') return 'Simulator';
   if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
   return baseName(tab.path);
@@ -1613,6 +1637,7 @@ function tabTitle(tab: EditorTab): string {
 function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'chat') return <MessagesSquare className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'simulator') return <Smartphone className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
