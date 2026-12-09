@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.7 (2026-12-09)
+
+### New
+
+- Brackets and quotes close themselves; a completion list as you type, from the language and its server.
+- Word wrap with ⌥Z, rulers (`editor.rulers`), indent guides, visible whitespace (`editor.renderWhitespace`), and
+  VS Code's other editor settings: line numbers, cursor style and blinking.
+- The indentation of each file comes from `.editorconfig`, else from the file itself, else `editor.tabSize` and
+  `editor.insertSpaces`. `.editorconfig` also decides the final newline and trailing spaces on save.
+
 ## 0.3.0-exp.6 (2026-12-09)
 
 ### New
