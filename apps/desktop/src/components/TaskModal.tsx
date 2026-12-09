@@ -1,6 +1,7 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Box,
+  CalendarDays,
   ChevronRight,
   CircleDot,
   ExternalLink,
@@ -20,6 +21,7 @@ import {
   PRIORITIES,
   STATUSES,
   ancestors,
+  dueLabel,
   progress,
   shownServices,
   subTasks,
@@ -232,6 +234,16 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <Property label="Version">
               <Tag className="size-3.5 shrink-0 text-muted" />
               <VersionField value={task.version} versions={versions} onSave={(version) => void save({ version })} />
+            </Property>
+            <Property label="Due date">
+              <CalendarDays className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`} />
+              <input
+                type="date"
+                aria-label="Due date"
+                value={task.due ?? ''}
+                onChange={(e) => void save({ due: e.target.value || null })}
+                className={`h-7 min-w-0 flex-1 rounded bg-transparent px-1.5 text-[13px] outline-none hover:bg-hover focus:bg-hover ${task.due ? 'text-foreground' : 'text-muted'}`}
+              />
             </Property>
             <Property label="Service">
               <Box className="size-3.5 shrink-0 text-muted" />

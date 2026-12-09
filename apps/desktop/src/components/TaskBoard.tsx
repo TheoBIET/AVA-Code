@@ -1,5 +1,6 @@
 import {
   Box,
+  CalendarDays,
   CircleDashed,
   CircleDot,
   Columns3,
@@ -21,6 +22,7 @@ import type { Project, Task, TaskFilter, TaskGroupBy, TaskStatus, TaskView } fro
 import {
   PRIORITIES,
   STATUSES,
+  dueLabel,
   filterCount,
   matches,
   progress,
@@ -252,6 +254,15 @@ function Toolbar({
           { label: 'No link', checked: has('links', 'none'), onSelect: () => toggle('links', 'none') },
         ],
       },
+      {
+        label: 'Due date',
+        icon: CalendarDays,
+        submenu: [
+          { label: 'Overdue', checked: has('dues', 'overdue'), onSelect: () => toggle('dues', 'overdue') },
+          { label: 'In the next seven days', checked: has('dues', 'week'), onSelect: () => toggle('dues', 'week') },
+          { label: 'No date', checked: has('dues', 'none'), onSelect: () => toggle('dues', 'none') },
+        ],
+      },
       ...(filterCount(filter) > 0
         ? [
             'separator' as const,
@@ -473,6 +484,9 @@ function chipsOf(
     ...(filter.services ?? []).map((s) =>
       chip('services', 'Service', s, project.services.find((x) => x.id === s)?.name ?? 'None'),
     ),
+    ...(filter.dues ?? []).map((d) =>
+      chip('dues', 'Due', d, { overdue: 'Overdue', week: 'Next 7 days', none: 'No date' }[d]),
+    ),
     ...(filter.links ?? []).map((l) =>
       chip('links', 'Links', l, { pullRequest: 'Pull request', issue: 'Issue', none: 'None' }[l]),
     ),
@@ -606,6 +620,7 @@ type CardProps = {
 function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEnd, onContextMenu }: CardProps) {
   const service = project.services.find((s) => s.id === task.serviceId);
   const { done, total } = progress(project.tasks, task.id);
+  const due = dueLabel(task);
 
   return (
     <button
@@ -626,7 +641,7 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
         {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
         <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
       </span>
-      {(service || total > 0 || task.pullRequest || task.issue || task.version) && (
+      {(service || total > 0 || task.pullRequest || task.issue || task.version || due) && (
         <span className="flex items-center gap-3 text-xs text-muted">
           {service && (
             <span className="flex min-w-0 items-center gap-1.5">
@@ -636,6 +651,12 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
                 <GitBranch className="size-3.5 shrink-0" />
               )}
               <span className="truncate">{service.name}</span>
+            </span>
+          )}
+          {due && (
+            <span className={`flex shrink-0 items-center gap-1 ${due.late ? 'text-danger' : ''}`}>
+              <CalendarDays className="size-3.5" />
+              {due.text}
             </span>
           )}
           {task.version && (

@@ -149,6 +149,8 @@ export type Task = {
   issue: string | null;
   /** The version that ships the task: `0.2.0`, `v1.4`… */
   version: string | null;
+  /** When it is due, `YYYY-MM-DD`. */
+  due: string | null;
 };
 
 /** A saved way to look at the board: its layout, filters and, for the list, what it groups by. */
@@ -170,6 +172,7 @@ export type TaskFilter = {
   services?: string[];
   versions?: string[];
   links?: ('pullRequest' | 'issue' | 'none')[];
+  dues?: ('overdue' | 'week' | 'none')[];
 };
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
@@ -189,7 +192,7 @@ export type NewTask = {
 
 export type TaskFields = Pick<
   Task,
-  'title' | 'description' | 'status' | 'serviceId' | 'priority' | 'pullRequest' | 'issue' | 'version'
+  'title' | 'description' | 'status' | 'serviceId' | 'priority' | 'pullRequest' | 'issue' | 'version' | 'due'
 >;
 
 export type Project = {

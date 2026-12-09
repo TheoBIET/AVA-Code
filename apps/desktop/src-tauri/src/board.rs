@@ -228,6 +228,7 @@ fn tools() -> Vec<Value> {
                     "pull_request": { "type": "string", "description": "A URL, or empty to remove it." },
                     "issue": { "type": "string", "description": "A URL, or empty to remove it." },
                     "version": { "type": "string", "description": "The version that ships it, or empty to remove it." },
+                    "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
                 },
                 "required": ["project", "task_id"],
             },
@@ -327,6 +328,9 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
                 }
                 if let Some(version) = text("version") {
                     fields.version = Some(version);
+                }
+                if let Some(due) = text("due") {
+                    fields.due = Some(due);
                 }
                 tasks::update(p, &id, fields)?;
                 Ok(p.clone())

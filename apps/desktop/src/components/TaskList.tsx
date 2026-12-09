@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, CircleDot, GitBranch, GitPullRequest, Plus }
 import { type MouseEvent, type ReactNode, useState } from 'react';
 
 import type { NewTask, Project, Task, TaskGroupBy } from '@/lib/api';
-import { PRIORITIES, STATUSES, progress, shownServices, subTasks, taskFields, versionsOf } from '@/lib/tasks';
+import { PRIORITIES, STATUSES, dueLabel, progress, shownServices, subTasks, taskFields, versionsOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { GitHubMark } from './GitHubMark';
@@ -95,7 +95,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                       Sub-tasks
                     </span>
                     <span role="columnheader" className={WIDE}>
-                      Created
+                      Due
                     </span>
                   </div>
                 )}
@@ -138,6 +138,7 @@ function Rows({
   const { openMenu } = useOverlay();
   const subs = subTasks(project.tasks, task.id);
   const { done, total } = progress(project.tasks, task.id);
+  const due = dueLabel(task);
   const service = project.services.find((s) => s.id === task.serviceId);
   const save = (changes: Partial<Task>) =>
     void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
@@ -236,7 +237,11 @@ function Rows({
           {total > 0 ? `${done}/${total}` : <span className="text-faint">—</span>}
         </span>
         <span role="cell" className={`${WIDE} text-muted tabular-nums`}>
-          {new Date(task.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+          {due ? (
+            <span className={due.late ? 'text-danger' : ''}>{due.text}</span>
+          ) : (
+            <span className="text-faint">—</span>
+          )}
         </span>
       </div>
       {open &&

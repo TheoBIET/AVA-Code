@@ -58,6 +58,9 @@ pub struct Task {
     /// The version that ships the task, as the project names its releases: `0.2.0`, `v1.4`…
     #[serde(default)]
     pub version: Option<String>,
+    /// When it is due, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub due: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +105,8 @@ pub struct TaskFields {
     pub(crate) issue: Option<String>,
     #[serde(default)]
     pub(crate) version: Option<String>,
+    #[serde(default)]
+    pub(crate) due: Option<String>,
 }
 
 impl TaskFields {
@@ -116,6 +121,7 @@ impl TaskFields {
             pull_request: task.pull_request.clone(),
             issue: task.issue.clone(),
             version: task.version.clone(),
+            due: task.due.clone(),
         }
     }
 }
@@ -195,6 +201,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
         pull_request: None,
         issue: None,
         version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
+        due: None,
     });
     Ok(())
 }
@@ -211,6 +218,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Res
     task.pull_request = link(fields.pull_request)?;
     task.issue = link(fields.issue)?;
     task.version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    task.due = day(fields.due)?;
     Ok(())
 }
 
@@ -340,6 +348,24 @@ mod tests {
         add(&mut p, "Other", None, None).unwrap();
         delete(&mut p, &top).unwrap();
         assert_eq!(titles(&p), ["Other"]);
+    }
+}
+
+/// A date as `YYYY-MM-DD`, or none when empty.
+fn day(value: Option<String>) -> Result<Option<String>> {
+    let Some(value) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let parts: Vec<&str> = value.split('-').collect();
+    let valid = parts.len() == 3
+        && parts[0].len() == 4
+        && parts[1].len() == 2
+        && parts[2].len() == 2
+        && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()));
+    if valid {
+        Ok(Some(value))
+    } else {
+        Err(format!("{value} is not a date (YYYY-MM-DD)."))
     }
 }
 

@@ -32,6 +32,7 @@ export function taskFields(task: Task): TaskFields {
     pullRequest: task.pullRequest,
     issue: task.issue,
     version: task.version,
+    due: task.due,
   };
 }
 
@@ -51,13 +52,40 @@ export function matches(task: Task, filter: TaskFilter): boolean {
     any(filter.priorities, (p) => (p === 'none' ? task.priority === null : task.priority === p)) &&
     any(filter.services, (s) => (s === 'none' ? task.serviceId === null : task.serviceId === s)) &&
     any(filter.versions, (v) => (v === 'none' ? !task.version : task.version === v)) &&
-    any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l])))
+    any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
+    any(filter.dues, (d) => dueIs(task, d))
   );
+}
+
+/** Today as `YYYY-MM-DD`, in local time. */
+export function today(offset = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** Late and not done, due within seven days, or without a date. */
+function dueIs(task: Task, when: 'overdue' | 'week' | 'none'): boolean {
+  if (when === 'none') return !task.due;
+  if (!task.due) return false;
+  if (when === 'overdue') return task.due < today() && task.status !== 'done';
+  return task.due >= today() && task.due <= today(7);
+}
+
+/** A due date, short: Today, Tomorrow, or 12 Dec; late when past and not done. */
+export function dueLabel(task: Task): { text: string; late: boolean } | null {
+  if (!task.due) return null;
+  const late = task.due < today() && task.status !== 'done';
+  if (task.due === today()) return { text: 'Today', late };
+  if (task.due === today(1)) return { text: 'Tomorrow', late };
+  const [y, m, d] = task.due.split('-').map(Number);
+  const date = new Date(y ?? 0, (m ?? 1) - 1, d ?? 1);
+  return { text: date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), late };
 }
 
 /** How many conditions the filter sets (the search aside). */
 export function filterCount(filter: TaskFilter): number {
-  return [filter.statuses, filter.priorities, filter.services, filter.versions, filter.links].reduce(
+  return [filter.statuses, filter.priorities, filter.services, filter.versions, filter.links, filter.dues].reduce(
     (n, list) => n + (list?.length ? 1 : 0),
     0,
   );
