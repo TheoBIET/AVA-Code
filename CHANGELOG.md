@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.17 (2026-12-09)
+
+### New
+
+- GitLab services get their manifest, stack tags and monorepo packages too: read from the project's folder on this Mac
+  when it holds that repository, else through GitLab's API for a public repository.
+
 ## 0.3.0-exp.16 (2026-12-09)
 
 ### New
