@@ -226,7 +226,10 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
 pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
     let title = required(fields.title, "task title")?;
     let mut service_ids = Vec::new();
-    for id in fields.service_ids.unwrap_or_else(|| fields.service_id.into_iter().collect()) {
+    for id in fields
+        .service_ids
+        .unwrap_or_else(|| fields.service_id.into_iter().collect())
+    {
         if let Some(id) = check_service(project, Some(id))?
             && !service_ids.contains(&id)
         {
@@ -435,7 +438,12 @@ mod tests {
             update(p, &top, fields).unwrap();
         };
         archive(&mut p, true);
-        let archived: Vec<_> = p.tasks.iter().filter(|t| t.archived).map(|t| t.title.as_str()).collect();
+        let archived: Vec<_> = p
+            .tasks
+            .iter()
+            .filter(|t| t.archived)
+            .map(|t| t.title.as_str())
+            .collect();
         assert_eq!(archived, ["Top", "Sub", "Sub-sub"]);
         archive(&mut p, false);
         assert!(p.tasks.iter().all(|t| !t.archived));

@@ -1,9 +1,9 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
 mod agents;
-mod ava_skills;
 mod app_icon;
 mod assignees;
+mod ava_skills;
 mod board;
 mod browser;
 mod code;

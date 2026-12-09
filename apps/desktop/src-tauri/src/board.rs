@@ -144,7 +144,10 @@ pub fn codex_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
     let has_boards = std::fs::read_to_string(home.join("config.toml"))
         .is_ok_and(|config| config.contains("[mcp_servers.ava-boards]"));
     if has_boards {
-        vec!["-c".into(), format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\"")]
+        vec![
+            "-c".into(),
+            format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
+        ]
     } else {
         Vec::new()
     }
@@ -382,8 +385,11 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                         let n = counts.get(&key).and_then(Value::as_u64).unwrap_or(0);
                         counts.insert(key, json!(n + 1));
                     }
-                    let services: Vec<Value> =
-                        p.services.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect();
+                    let services: Vec<Value> = p
+                        .services
+                        .iter()
+                        .map(|s| json!({ "id": s.id, "name": s.name }))
+                        .collect();
                     json!({
                         "id": p.id,
                         "name": p.name,
@@ -544,7 +550,10 @@ fn yes() -> bool {
 
 impl Default for BoardAccess {
     fn default() -> Self {
-        Self { links: Vec::new(), outside: true }
+        Self {
+            links: Vec::new(),
+            outside: true,
+        }
     }
 }
 
@@ -586,7 +595,9 @@ pub fn set_board_access(store: tauri::State<'_, Store>, access: BoardAccess) -> 
     store.write(|d| {
         let mut access = access;
         let known = |id: &str| d.projects.iter().any(|p| p.id == id);
-        access.links.retain(|l| l.from != l.to && known(&l.from) && known(&l.to));
+        access
+            .links
+            .retain(|l| l.from != l.to && known(&l.from) && known(&l.to));
         access.links.dedup();
         d.settings.board_access = access.clone();
         Ok(access)
@@ -658,7 +669,10 @@ mod tests {
         )
         .unwrap();
         let mut access = BoardAccess::default();
-        access.links.push(BoardLink { from: "a".into(), to: "b".into() });
+        access.links.push(BoardLink {
+            from: "a".into(),
+            to: "b".into(),
+        });
         assert!(access.may_write(Some("a"), "a", &data));
         assert!(access.may_write(Some("a"), "b", &data));
         assert!(!access.may_write(Some("a"), "c", &data));

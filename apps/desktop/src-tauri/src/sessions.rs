@@ -575,7 +575,9 @@ fn first_rollout(homes: &[PathBuf], cwd: &str, since: &str) -> Option<String> {
     files
         .into_iter()
         .filter_map(|file| {
-            let line = std::io::BufRead::lines(std::io::BufReader::new(std::fs::File::open(file).ok()?)).next()?.ok()?;
+            let line = std::io::BufRead::lines(std::io::BufReader::new(std::fs::File::open(file).ok()?))
+                .next()?
+                .ok()?;
             let meta: serde_json::Value = serde_json::from_str(&line).ok()?;
             let payload = meta.get("payload")?;
             let started = payload.get("timestamp")?.as_str()?.to_owned();
@@ -622,7 +624,8 @@ mod tests {
         let day = home.join("sessions/2026/12/09");
         std::fs::create_dir_all(&day).unwrap();
         let rollout = |name: &str, id: &str, cwd: &str, at: &str| {
-            let meta = serde_json::json!({ "type": "session_meta", "payload": { "id": id, "cwd": cwd, "timestamp": at } });
+            let meta =
+                serde_json::json!({ "type": "session_meta", "payload": { "id": id, "cwd": cwd, "timestamp": at } });
             std::fs::write(day.join(name), format!("{meta}\n{{}}\n")).unwrap();
         };
         rollout("a.jsonl", "before", "/work/app", "2026-12-09T09:00:00.000Z");
@@ -630,7 +633,10 @@ mod tests {
         rollout("c.jsonl", "later", "/work/app", "2026-12-09T10:05:00.000Z");
         rollout("d.jsonl", "ours", "/work/app", "2026-12-09T10:00:02.000Z");
         let homes = [home.clone()];
-        assert_eq!(first_rollout(&homes, "/work/app", "2026-12-09T10:00:00.000Z").as_deref(), Some("ours"));
+        assert_eq!(
+            first_rollout(&homes, "/work/app", "2026-12-09T10:00:00.000Z").as_deref(),
+            Some("ours")
+        );
         assert_eq!(first_rollout(&homes, "/work/app", "2026-12-09T11:00:00.000Z"), None);
         std::fs::remove_dir_all(home).unwrap();
     }

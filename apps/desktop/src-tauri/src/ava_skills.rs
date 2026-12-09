@@ -79,7 +79,8 @@ pub fn ava_skills() -> Vec<AvaSkill> {
     let claude = folder(AgentKind::Claude).ok();
     let codex = folder(AgentKind::Codex).ok();
     let of = |root: &Option<PathBuf>, name: &str, body: &str| {
-        root.as_deref().map_or(Installed::Missing, |root| state(root, name, body))
+        root.as_deref()
+            .map_or(Installed::Missing, |root| state(root, name, body))
     };
     SKILLS
         .iter()

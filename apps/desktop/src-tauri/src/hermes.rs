@@ -533,9 +533,24 @@ pub async fn hermes_connect_boards(install: String, on: bool) -> Result<()> {
         let docker = crate::docker::docker;
         if on {
             let url = format!("http://host.docker.internal:{}/mcp", crate::board::PORT);
-            docker(&["exec", &container, "hermes", "config", "set", "mcp_servers.ava-boards.url", &url])?;
+            docker(&[
+                "exec",
+                &container,
+                "hermes",
+                "config",
+                "set",
+                "mcp_servers.ava-boards.url",
+                &url,
+            ])?;
         } else {
-            docker(&["exec", &container, "hermes", "config", "unset", "mcp_servers.ava-boards"])?;
+            docker(&[
+                "exec",
+                &container,
+                "hermes",
+                "config",
+                "unset",
+                "mcp_servers.ava-boards",
+            ])?;
         }
         docker(&["restart", &container])?;
         Ok(())
