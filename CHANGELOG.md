@@ -20,6 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.20 (2026-12-09)
+
+### Changed
+
+- Buttons and fields across AVA read better: medium weight labels, a pressed state, a visible keyboard focus in the
+  accent colour, fields that show their edge on hover and turn red when invalid.
+- The Home tabs (Overview, Hermes) are icons, like a project's: the label shows on the active one, a tooltip on the
+  others.
+
 ## 0.3.0-exp.19 (2026-12-09)
 
 ### New
