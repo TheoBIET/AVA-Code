@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.18 (2026-12-09)
+
+### New
+
+- Replace in the search view (⇧⌘F): the matches show what replaces them, then replace one match, a file, or all of them
+  (⌥⌘↩, after confirming). Files with unsaved changes are left alone.
+- Files to exclude, and `search.exclude` / `files.exclude` from settings; search only in open editors.
+
+### Fixed
+
+- Regular expressions in the search now work as in the editor (`\d`, lookarounds): the search uses Perl-compatible
+  expressions instead of POSIX ones.
+
 ## 0.3.0-exp.17 (2026-12-09)
 
 ### New
