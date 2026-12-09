@@ -20,6 +20,20 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.6 (2026-12-09)
+
+### New
+
+- The sessions list on the left shows every project's sessions: the open project first, the others fold. Choosing a
+  session of another project opens it there. The Sessions tab is gone: new sessions and their menu live in the list.
+- Arrange the projects rail by drag and drop, and group projects into folders as in Discord: drop a project onto
+  another. Folders fold, take a name and ungroup.
+- The overview opens the repository's GitHub Pages site and website in AVA's browser.
+
+### Fixed
+
+- The overview scrolls once: its side column follows the page and sticks, and is no longer cut on the right.
+
 ## 0.2.0-exp.5 (2026-12-09)
 
 ### New
