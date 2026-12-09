@@ -20,6 +20,20 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.34 (2026-12-09)
+
+### New
+
+- Four update channels in Settings → Updates:
+  - Stable, the tested versions.
+  - Release candidate (`-rc.N`), the next stable a few days ahead.
+  - Experimental, as before.
+  - Develop: the build of one branch, to try a feature before it is merged.
+- Develop channel details:
+  - Pick the branch among those built, or type its name before its first build.
+  - Each new build installs, even an older version.
+  - The maintainers build a branch from the repository's Actions tab ("Branch build").
+
 ## 0.3.0-exp.33 (2026-12-09)
 
 ### New
