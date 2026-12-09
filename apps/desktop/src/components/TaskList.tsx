@@ -1,4 +1,16 @@
-import { ChevronDown, ChevronRight, CircleDot, GitBranch, GitPullRequest, Plus } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleDashed,
+  CircleDot,
+  GitBranch,
+  GitPullRequest,
+  Plus,
+  SignalHigh,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { type MouseEvent, type ReactNode, useState } from 'react';
 
 import type { NewTask, Project, Task, TaskGroupBy } from '@/lib/api';
@@ -46,9 +58,19 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
       return next;
     });
   const groups = groupsOf(project, tasks, groupBy);
+  // Tasks ticked for a change to all of them at once.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const select = (id: string) =>
+    setSelected((set) => {
+      const next = new Set(set);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const picked = project.tasks.filter((t) => selected.has(t.id));
 
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col overflow-auto px-4 pt-2 pb-6">
+    <div className="@container relative flex min-h-0 flex-1 flex-col overflow-auto px-4 pt-2 pb-6">
       {groups.map((group) => {
         const closed = folded.has(group.id);
         return (
@@ -100,7 +122,16 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                   </div>
                 )}
                 {group.tasks.map((task) => (
-                  <Rows key={task.id} project={project} actions={actions} task={task} depth={0} onOpen={onOpen} />
+                  <Rows
+                    key={task.id}
+                    project={project}
+                    actions={actions}
+                    task={task}
+                    depth={0}
+                    onOpen={onOpen}
+                    selected={selected}
+                    onSelect={select}
+                  />
                 ))}
                 {adding === group.id && (
                   <div className="py-1.5 pl-8">
@@ -116,6 +147,99 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
         );
       })}
       {groups.length === 0 && <p className="py-16 text-center text-muted">No task matches these filters.</p>}
+      {picked.length > 0 && (
+        <BulkBar project={project} actions={actions} tasks={picked} onDone={() => setSelected(new Set())} />
+      )}
+    </div>
+  );
+}
+
+/** What to do to the ticked tasks: their status, priority, version, or delete them. */
+function BulkBar({
+  project,
+  actions,
+  tasks,
+  onDone,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  tasks: Task[];
+  onDone: () => void;
+}) {
+  const { openMenu, confirm } = useOverlay();
+  const all = async (changes: Partial<Task>) => {
+    for (const task of tasks) await actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
+  };
+  const versions = versionsOf(project.tasks);
+  const button =
+    'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground';
+  return (
+    <div className="sticky bottom-2 z-10 mx-auto mt-4 flex animate-pop items-center gap-1 rounded-lg border border-border-strong bg-panel p-1 pl-3 shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+      <span className="pr-2 text-[13px] tabular-nums">{tasks.length} selected</span>
+      <button
+        type="button"
+        className={button}
+        onClick={(e) =>
+          openMenu(
+            e,
+            STATUSES.map((s) => ({ label: s.label, onSelect: () => void all({ status: s.id }) })),
+          )
+        }
+      >
+        <CircleDashed className="size-3.5" /> Status
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={(e) =>
+          openMenu(e, [
+            ...PRIORITIES.map((p) => ({ label: p.label, onSelect: () => void all({ priority: p.id }) })),
+            'separator',
+            { label: 'No priority', onSelect: () => void all({ priority: null }) },
+          ])
+        }
+      >
+        <SignalHigh className="size-3.5" /> Priority
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={(e) =>
+          openMenu(e, [
+            ...versions.map((v) => ({ label: v, onSelect: () => void all({ version: v }) })),
+            ...(versions.length ? ['separator' as const] : []),
+            { label: 'No version', onSelect: () => void all({ version: null }) },
+          ])
+        }
+      >
+        <Tag className="size-3.5" /> Version
+      </button>
+      <button
+        type="button"
+        className={`${button} hover:text-danger`}
+        onClick={() =>
+          void confirm({
+            title: `Delete ${tasks.length === 1 ? `“${tasks[0]?.title ?? ''}”` : `${tasks.length} tasks`}?`,
+            body: 'Their sub-tasks go with them. This cannot be undone.',
+            confirmLabel: tasks.length === 1 ? 'Delete task' : 'Delete tasks',
+            danger: true,
+          }).then(async (ok) => {
+            if (!ok) return;
+            for (const task of tasks) await actions.deleteTask(project.id, task.id);
+            onDone();
+          })
+        }
+      >
+        <Trash2 className="size-3.5" /> Delete
+      </button>
+      <button
+        type="button"
+        aria-label="Clear the selection"
+        onClick={onDone}
+        className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground"
+      >
+        <X className="size-3.5" />
+      </button>
     </div>
   );
 }
@@ -127,13 +251,18 @@ function Rows({
   task,
   depth,
   onOpen,
+  selected,
+  onSelect,
 }: {
   project: Project;
   actions: ProjectActions;
   task: Task;
   depth: number;
   onOpen: (id: string) => void;
+  selected: Set<string>;
+  onSelect: (id: string) => void;
 }) {
+  const ticked = selected.has(task.id);
   const [open, setOpen] = useState(false);
   const { openMenu } = useOverlay();
   const subs = subTasks(project.tasks, task.id);
@@ -168,10 +297,20 @@ function Rows({
         tabIndex={0}
         onClick={() => onOpen(task.id)}
         onKeyDown={(e) => e.key === 'Enter' && onOpen(task.id)}
-        className={`grid ${COLUMNS} h-10 cursor-pointer items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 hover:bg-hover/60`}
+        className={`group/row grid ${COLUMNS} h-10 cursor-pointer items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 ${
+          ticked ? 'bg-accent/8' : 'hover:bg-hover/60'
+        }`}
         style={{ paddingLeft: 8 + depth * 22 }}
       >
         <span role="cell" className="flex min-w-0 items-center gap-2">
+          <input
+            type="checkbox"
+            aria-label={`Select ${task.title}`}
+            checked={ticked}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => onSelect(task.id)}
+            className={`size-3.5 shrink-0 accent-accent ${ticked || selected.size > 0 ? '' : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'}`}
+          />
           {subs.length > 0 ? (
             <button
               type="button"
@@ -246,7 +385,16 @@ function Rows({
       </div>
       {open &&
         subs.map((sub) => (
-          <Rows key={sub.id} project={project} actions={actions} task={sub} depth={depth + 1} onOpen={onOpen} />
+          <Rows
+            key={sub.id}
+            project={project}
+            actions={actions}
+            task={sub}
+            depth={depth + 1}
+            onOpen={onOpen}
+            selected={selected}
+            onSelect={onSelect}
+          />
         ))}
     </>
   );
