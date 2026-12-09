@@ -20,6 +20,41 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0 (2026-12-09)
+
+Everything tried on the experimental channel since 0.2.0.
+
+### New
+
+- **Code, as in VS Code and Zed**: language servers (types on hover, go to definition, references, rename,
+  completion, problems as you type) for TypeScript, Rust, Python and Go; go to a symbol (⇧⌘O, ⌘T), back and forward,
+  recent files first in ⌘P; brackets that close themselves, word wrap, rulers, indent guides and `.editorconfig`;
+  Format Document with the project's own formatter; change bars and the last change's author in the gutter; drag
+  files and tabs between groups, pinned tabs, ⇧⌘T, image previews; search and replace across the project.
+- **Never lose a change**: closing or quitting asks about unsaved files, unsaved text comes back after a crash or an
+  update, files keep their line endings and encoding, auto save, and files an agent writes show at once.
+- **Source control**: staged and unstaged changes apart, editable diffs with a Revert on each change, commit, amend,
+  push, branches and sync, also from the status bar and the palette.
+- **Explorer and terminals**: drag and drop, several files at once, ⌘Z, imports that follow moved files; a terminal
+  panel under the editor (⌃\`), find in a terminal, ⌘-click on `file:line`; a Run view for scripts and tasks.
+- **Agents see the editor**: Claude Code and Codex get the selection, the open files and their problems; ⌥⌘K sends
+  the selection to Claude Code. Cursor can write commit messages and answer Ctrl+K. Opening a project starts its
+  agent.
+- **Tasks**: tags, Markdown comments (agents comment too) and an activity log of who changed what; the list's columns
+  can be chosen and sorted; a task shows the people of its sub-tasks.
+- **Memory and Hermes**: one Obsidian vault shared by every agent, owned by Hermes, consolidated every night; Hermes
+  answers on Telegram and Discord.
+- **Your time** by language, file and branch; **Discord** presence on par with vscord (language icons, images per
+  situation, hidden files and organizations).
+- **Skills**: skills.sh's leaderboards without searching; GitLab services get their manifests and stack tags, and
+  about a hundred more frameworks are recognized.
+- **Settings**: keyboard shortcuts in `keybindings.json`; keep awake, quotas and accounts in `settings.json`; your own
+  app icon background drawn by Codex; four update channels (stable, release candidate, experimental, develop).
+
+### Improved
+
+- Buttons and fields read better; Patch notes shows stable and experimental releases apart.
+
 ## 0.3.0-exp.35 (2026-12-09)
 
 ### New
