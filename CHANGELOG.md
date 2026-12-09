@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.1 (2026-12-09)
+
+### New
+
+- Save all (⌥⌘S), Revert the file, and saving on its own: `files.autoSave` in settings.json, `afterDelay` or
+  `onFocusChange`.
+- The status bar shows the file's encoding and line endings (LF, CRLF); pick others there, applied at the next save.
+
+### Fixed
+
+- Unsaved changes are never lost. Closing a modified file or group, or quitting AVA, asks to Save, Don't save or
+  Cancel; unsaved text comes back after a crash or an update, and when you return to a session.
+- Saving keeps a file's line endings and encoding: CRLF files stay CRLF, and files that are not UTF-8 are no longer
+  damaged.
+
 ## 0.2.0 (2026-12-09)
 
 Everything tried on the experimental channel since 0.1.1.
