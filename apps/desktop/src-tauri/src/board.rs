@@ -192,7 +192,7 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_tasks",
-            "description": "A project's board: every task with its id, status, priority, parent, links and description.",
+            "description": "A project's board: every task with its id, status, priority, version, parent, links and description.",
             "inputSchema": { "type": "object", "properties": { "project": project }, "required": ["project"] },
         }),
         json!({
@@ -206,6 +206,7 @@ fn tools() -> Vec<Value> {
                     "description": { "type": "string", "description": "Markdown." },
                     "status": status,
                     "priority": priority,
+                    "version": { "type": "string", "description": "The version that ships it, e.g. 0.2.0." },
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -226,6 +227,7 @@ fn tools() -> Vec<Value> {
                     "priority": priority,
                     "pull_request": { "type": "string", "description": "A URL, or empty to remove it." },
                     "issue": { "type": "string", "description": "A URL, or empty to remove it." },
+                    "version": { "type": "string", "description": "The version that ships it, or empty to remove it." },
                 },
                 "required": ["project", "task_id"],
             },
@@ -280,11 +282,13 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
                 let description = text("description");
                 let priority = priority(text("priority"))?;
-                if description.is_some() || priority.is_some() {
+                let version = text("version");
+                if description.is_some() || priority.is_some() || version.is_some() {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
                     fields.description = description.unwrap_or_default();
                     fields.priority = priority.flatten();
+                    fields.version = version;
                     tasks::update(p, &created, fields)?;
                 }
                 Ok((p.clone(), created))
@@ -318,6 +322,9 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
                 }
                 if let Some(url) = text("issue") {
                     fields.issue = Some(url);
+                }
+                if let Some(version) = text("version") {
+                    fields.version = Some(version);
                 }
                 tasks::update(p, &id, fields)?;
                 Ok(p.clone())

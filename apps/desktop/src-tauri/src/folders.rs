@@ -365,6 +365,7 @@ mod tests {
             workspace: None,
             time: Default::default(),
             settings: Default::default(),
+            views: vec![],
         }
     }
 

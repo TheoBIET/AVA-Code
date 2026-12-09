@@ -1,4 +1,4 @@
-import type { Service, Task, TaskPriority, TaskStatus } from './api';
+import type { Service, Task, TaskFields, TaskFilter, TaskPriority, TaskStatus } from './api';
 
 /** The board's columns, in order. */
 export const STATUSES: { id: TaskStatus; label: string }[] = [
@@ -21,6 +21,48 @@ export const PRIORITIES: { id: TaskPriority; label: string }[] = [
 ];
 
 /** Started and not done: the work under way, from in progress to waiting for merge. */
+/** The fields of a task, to change some and send them all back. */
+export function taskFields(task: Task): TaskFields {
+  return {
+    title: task.title,
+    description: task.description,
+    status: task.status,
+    serviceId: task.serviceId,
+    priority: task.priority,
+    pullRequest: task.pullRequest,
+    issue: task.issue,
+    version: task.version,
+  };
+}
+
+/** The versions tasks name, newest first (numbers compared as numbers). */
+export function versionsOf(tasks: Task[]): string[] {
+  const names = [...new Set(tasks.flatMap((t) => (t.version ? [t.version] : [])))];
+  return names.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+}
+
+/** Does the task pass the filter? Empty lists let everything through. */
+export function matches(task: Task, filter: TaskFilter): boolean {
+  const text = filter.text?.trim().toLowerCase();
+  if (text && !`${task.title}\n${task.description}`.toLowerCase().includes(text)) return false;
+  const any = <T>(list: T[] | undefined, test: (value: T) => boolean) => !list?.length || list.some(test);
+  return (
+    any(filter.statuses, (s) => task.status === s) &&
+    any(filter.priorities, (p) => (p === 'none' ? task.priority === null : task.priority === p)) &&
+    any(filter.services, (s) => (s === 'none' ? task.serviceId === null : task.serviceId === s)) &&
+    any(filter.versions, (v) => (v === 'none' ? !task.version : task.version === v)) &&
+    any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l])))
+  );
+}
+
+/** How many conditions the filter sets (the search aside). */
+export function filterCount(filter: TaskFilter): number {
+  return [filter.statuses, filter.priorities, filter.services, filter.versions, filter.links].reduce(
+    (n, list) => n + (list?.length ? 1 : 0),
+    0,
+  );
+}
+
 export function isStarted(status: TaskStatus): boolean {
   return status === 'inProgress' || status === 'inTesting' || status === 'inReview' || status === 'waitingForMerge';
 }

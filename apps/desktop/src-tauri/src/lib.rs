@@ -247,6 +247,8 @@ pub fn run() {
             stt::stt_download,
             stt::stt_transcribe,
             projects::set_project_setting,
+            tasks::save_task_view,
+            tasks::delete_task_view,
             sessions::git_fetch,
             complete::code_complete,
             board::board_mcp_install,

@@ -9,6 +9,7 @@ import {
   type Project,
   type ServiceIcon,
   type TaskFields,
+  type TaskView,
   type TaskStatus,
 } from './api';
 import { onProjectChanged } from './native';
@@ -188,6 +189,10 @@ export function useProjects() {
       run(async () => replace(await api.moveTask(projectId, taskId, status, beforeId))),
     deleteTask: (projectId: string, taskId: string) =>
       run(async () => replace(await api.deleteTask(projectId, taskId))),
+    saveTaskView: (projectId: string, view: TaskView) =>
+      run(async () => replace(await api.saveTaskView(projectId, view))),
+    deleteTaskView: (projectId: string, viewId: string) =>
+      run(async () => replace(await api.deleteTaskView(projectId, viewId))),
   };
 }
 

@@ -147,6 +147,29 @@ export type Task = {
   pullRequest: string | null;
   /** The issue the task comes from. */
   issue: string | null;
+  /** The version that ships the task: `0.2.0`, `v1.4`… */
+  version: string | null;
+};
+
+/** A saved way to look at the board: its layout, filters and, for the list, what it groups by. */
+export type TaskView = {
+  id: string;
+  name: string;
+  layout: 'board' | 'list';
+  filter: TaskFilter;
+  groupBy: TaskGroupBy | null;
+};
+
+export type TaskGroupBy = 'status' | 'priority' | 'version' | 'service';
+
+/** Empty lists match everything; `none` matches a task without the field. */
+export type TaskFilter = {
+  text?: string;
+  statuses?: TaskStatus[];
+  priorities?: (TaskPriority | 'none')[];
+  services?: string[];
+  versions?: string[];
+  links?: ('pullRequest' | 'issue' | 'none')[];
 };
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
@@ -159,7 +182,7 @@ export type NewTask = { title: string; parentId?: string; status?: TaskStatus; s
 
 export type TaskFields = Pick<
   Task,
-  'title' | 'description' | 'status' | 'serviceId' | 'priority' | 'pullRequest' | 'issue'
+  'title' | 'description' | 'status' | 'serviceId' | 'priority' | 'pullRequest' | 'issue' | 'version'
 >;
 
 export type Project = {
@@ -183,6 +206,8 @@ export type Project = {
   time?: Record<string, number>;
   /** Settings of this project only, over the user's (same keys as settings.json). */
   settings?: Record<string, unknown>;
+  /** Saved views of the board. */
+  views?: TaskView[];
 };
 
 export type Banner =
@@ -637,6 +662,8 @@ export type Backend = {
   moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
+  saveTaskView: (projectId: string, view: TaskView) => Promise<Project>;
+  deleteTaskView: (projectId: string, viewId: string) => Promise<Project>;
   agentsOverview: () => Promise<AgentsOverview>;
   /** Adds an account and opens Terminal on its sign-in. */
   addAgentAccount: (kind: AgentKind, label: string) => Promise<null>;
@@ -763,6 +790,8 @@ const tauriBackend: Backend = {
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
   moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
+  saveTaskView: (projectId, view) => invoke('save_task_view', { projectId, view }),
+  deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
   agentsOverview: () => invoke('agents_overview'),
   addAgentAccount: (kind, label) => invoke('agent_add_account', { kind, label }),
   agentSignIn: (accountId) => invoke('agent_sign_in', { accountId }),

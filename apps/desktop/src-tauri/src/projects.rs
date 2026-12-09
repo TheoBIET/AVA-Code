@@ -53,6 +53,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             workspace: None,
             time: Default::default(),
             settings: Default::default(),
+            views: vec![],
         };
         d.projects.push(project.clone());
         Ok(project)

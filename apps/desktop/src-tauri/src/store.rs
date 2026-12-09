@@ -76,6 +76,9 @@ pub struct Project {
     /// Settings of this project only, over the user's (same keys as settings.json): its agent, its accounts…
     #[serde(default)]
     pub settings: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Saved views of the board.
+    #[serde(default)]
+    pub views: Vec<crate::tasks::TaskView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,6 +195,7 @@ mod tests {
                     workspace: None,
                     time: Default::default(),
                     settings: Default::default(),
+                    views: vec![],
                 });
                 Ok(())
             })

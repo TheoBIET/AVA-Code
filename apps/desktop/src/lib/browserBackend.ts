@@ -56,19 +56,23 @@ let projects: Project[] = [
       { ...newService('Email worker', ''), id: 's3' },
     ],
     tasks: [
-      task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', 's1'),
+      {
+        ...task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', 's1'),
+        priority: 'high',
+        version: '0.4.0',
+      },
       task('t1a', 'Card field', 'done', 's1', 't1'),
       task('t1b', 'Apple Pay button', 'todo', 's1', 't1'),
       task('t1c', '3-D Secure challenge', 'todo', 's1', 't1'),
       task('t1c1', 'Test cards for each bank flow', 'todo', 's1', 't1c'),
-      task('t2', 'Idempotency keys on payment intents', 'todo', 's2'),
+      { ...task('t2', 'Idempotency keys on payment intents', 'todo', 's2'), priority: 'urgent', version: '0.4.0' },
       task('t3', 'Receipt email template', 'todo', 's3'),
       task('t4', 'Decide on the PayPal fallback', 'todo', null),
       task('t5', 'Checkout mockups review', 'done', 's1'),
       task('t7', 'Saved cards for returning buyers', 'backlog', 's1'),
       task('t8', 'Apple Pay button', 'draft', 's1'),
-      task('t9', 'Coupon codes at checkout', 'inReview', 's1'),
-      task('t10', 'Tax per country', 'waitingForMerge', 's2'),
+      { ...task('t9', 'Coupon codes at checkout', 'inReview', 's1'), version: '0.5.0', priority: 'medium' },
+      { ...task('t10', 'Tax per country', 'waitingForMerge', 's2'), version: '0.4.0', priority: 'low' },
       task('t11', 'Address autocomplete', 'inTesting', 's1'),
       task('t6', 'Refund endpoint', 'inProgress', 's2'),
     ],
@@ -234,6 +238,7 @@ function task(
     parentId,
     createdAt: Date.now(),
     priority: null,
+    version: null,
     pullRequest: null,
     issue: null,
   };
@@ -866,6 +871,18 @@ export const browserBackend: Backend = {
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
     tasks.splice(at, 0, { ...moved, status });
     return save({ ...project, tasks });
+  },
+  saveTaskView: async (projectId, view) => {
+    const project = find(projectId);
+    const views = project.views ?? [];
+    const next = views.some((v) => v.id === view.id)
+      ? views.map((v) => (v.id === view.id ? view : v))
+      : [...views, view];
+    return save({ ...project, views: next });
+  },
+  deleteTaskView: async (projectId, viewId) => {
+    const project = find(projectId);
+    return save({ ...project, views: (project.views ?? []).filter((v) => v.id !== viewId) });
   },
   deleteTask: async (projectId, taskId) => {
     const project = find(projectId);

@@ -55,6 +55,9 @@ pub struct Task {
     /// The issue the task comes from, a URL.
     #[serde(default)]
     pub issue: Option<String>,
+    /// The version that ships the task, as the project names its releases: `0.2.0`, `v1.4`…
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +96,8 @@ pub struct TaskFields {
     pub(crate) pull_request: Option<String>,
     #[serde(default)]
     pub(crate) issue: Option<String>,
+    #[serde(default)]
+    pub(crate) version: Option<String>,
 }
 
 impl TaskFields {
@@ -106,6 +111,7 @@ impl TaskFields {
             priority: task.priority,
             pull_request: task.pull_request.clone(),
             issue: task.issue.clone(),
+            version: task.version.clone(),
         }
     }
 }
@@ -184,6 +190,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
         priority: None,
         pull_request: None,
         issue: None,
+        version: None,
     });
     Ok(())
 }
@@ -199,6 +206,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Res
     task.priority = fields.priority;
     task.pull_request = link(fields.pull_request)?;
     task.issue = link(fields.issue)?;
+    task.version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     Ok(())
 }
 
@@ -327,4 +335,45 @@ mod tests {
         delete(&mut p, &top).unwrap();
         assert_eq!(titles(&p), ["Other"]);
     }
+}
+
+/// A saved way to look at the board: its layout, filters and grouping, as the UI writes them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    pub id: String,
+    pub name: String,
+    /// `board` or `list`.
+    #[serde(default)]
+    pub layout: String,
+    /// The filters, kept as the UI sends them.
+    #[serde(default)]
+    pub filter: serde_json::Value,
+    /// What the list groups by: `status`, `priority`, `version`, `service`.
+    #[serde(default)]
+    pub group_by: Option<String>,
+}
+
+/// Adds or replaces a saved view of the board.
+#[tauri::command]
+pub fn save_task_view(store: State<'_, Store>, project_id: String, view: TaskView) -> Result<Project> {
+    let name = required(view.name.clone(), "view name")?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let view = TaskView { name, ..view };
+        match project.views.iter_mut().find(|v| v.id == view.id) {
+            Some(existing) => *existing = view,
+            None => project.views.push(view),
+        }
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn delete_task_view(store: State<'_, Store>, project_id: String, view_id: String) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.views.retain(|v| v.id != view_id);
+        Ok(project.clone())
+    })
 }
