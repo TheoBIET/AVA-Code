@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, CircleDot, GitBranch, GitPullRequest, Plus } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useState } from 'react';
 
-import type { Project, Task, TaskGroupBy } from '@/lib/api';
+import type { NewTask, Project, Task, TaskGroupBy } from '@/lib/api';
 import { PRIORITIES, STATUSES, progress, shownServices, subTasks, taskFields, versionsOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -25,7 +25,8 @@ type Group = {
   label: string;
   icon: ReactNode;
   tasks: Task[];
-  add?: { status?: Task['status']; serviceId?: string };
+  /** What a task added to the group gets. */
+  add: Omit<NewTask, 'title'>;
 };
 
 // Links, sub-tasks and the date show when the list has the room.
@@ -66,7 +67,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 {group.label}
               </span>
               <span className="text-[13px] text-muted tabular-nums">{group.tasks.length}</span>
-              {group.add && (
+              {
                 <button
                   type="button"
                   onClick={() => setAdding(group.id)}
@@ -74,7 +75,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 >
                   <Plus className="size-3.5" /> Add task
                 </button>
-              )}
+              }
             </header>
             {!closed && (
               <div role="table" aria-label={group.label} className="flex flex-col">
@@ -101,7 +102,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 {group.tasks.map((task) => (
                   <Rows key={task.id} project={project} actions={actions} task={task} depth={0} onOpen={onOpen} />
                 ))}
-                {adding === group.id && group.add && (
+                {adding === group.id && (
                   <div className="py-1.5 pl-8">
                     <NewTaskInput
                       onSubmit={(title) => actions.createTask(project.id, { title, ...group.add })}
@@ -247,7 +248,7 @@ function Rows({
 }
 
 function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
-  const none = (label: string, list: Task[], add?: Group['add']): Group[] =>
+  const none = (label: string, list: Task[], add: Group['add']): Group[] =>
     list.length ? [{ id: 'none', label, icon: null, tasks: list, add }] : [];
   if (by === 'priority') {
     return [
@@ -256,10 +257,12 @@ function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
         label: p.label,
         icon: <PriorityIcon priority={p.id} />,
         tasks: tasks.filter((t) => t.priority === p.id),
+        add: { priority: p.id },
       })).filter((g) => g.tasks.length > 0),
       ...none(
         'No priority',
         tasks.filter((t) => t.priority === null),
+        {},
       ),
     ];
   }
@@ -270,10 +273,12 @@ function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
         label: v,
         icon: null,
         tasks: tasks.filter((t) => t.version === v),
+        add: { version: v },
       })),
       ...none(
         'No version',
         tasks.filter((t) => !t.version),
+        {},
       ),
     ];
   }

@@ -857,7 +857,7 @@ export const browserBackend: Backend = {
     services.splice(last + 1, 0, ...added);
     return save({ ...project, services });
   },
-  createTask: async (projectId, { title, parentId, status, serviceId }) => {
+  createTask: async (projectId, { title, parentId, status, serviceId, priority, version }) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
     if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
@@ -870,6 +870,8 @@ export const browserBackend: Backend = {
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
+      priority: priority ?? null,
+      version: version ?? null,
     };
     return save({ ...project, tasks: [...project.tasks, created] });
   },

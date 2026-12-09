@@ -80,6 +80,10 @@ pub struct NewTask {
     /// Defaults to the parent's service.
     #[serde(default)]
     pub(crate) service_id: Option<String>,
+    #[serde(default)]
+    pub(crate) priority: Option<Priority>,
+    #[serde(default)]
+    pub(crate) version: Option<String>,
 }
 
 /// The editable fields of a task, all of them: the UI sends the task as it now is.
@@ -187,10 +191,10 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> R
         service_id,
         parent_id: task.parent_id,
         created_at,
-        priority: None,
+        priority: task.priority,
         pull_request: None,
         issue: None,
-        version: None,
+        version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
     });
     Ok(())
 }
@@ -292,6 +296,8 @@ mod tests {
             parent_id: parent.map(Into::into),
             status: None,
             service_id: service.map(Into::into),
+            priority: None,
+            version: None,
         };
         create(project, task, 1)?;
         Ok(project.tasks.last().unwrap().id.clone())

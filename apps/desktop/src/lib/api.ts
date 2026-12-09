@@ -178,7 +178,14 @@ export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 export const MAX_TASK_DEPTH = 2;
 
 /** `serviceId` defaults to the parent's. */
-export type NewTask = { title: string; parentId?: string; status?: TaskStatus; serviceId?: string };
+export type NewTask = {
+  title: string;
+  parentId?: string;
+  status?: TaskStatus;
+  serviceId?: string;
+  priority?: TaskPriority;
+  version?: string;
+};
 
 export type TaskFields = Pick<
   Task,

@@ -277,6 +277,8 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
                     parent_id: text("parent_id"),
                     status: text("status").map(|s| parse::<Status>(&s)).transpose()?,
                     service_id: None,
+                    priority: None,
+                    version: None,
                 };
                 tasks::create(p, task, crate::projects::now())?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
