@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.5 (2026-12-09)
+
+### New
+
+- Your avatar at the bottom of the bar opens your own page, filled from GitHub: status, bio, contributions, pinned
+  repositories, what you work on, languages, organizations, and your projects and time in AVA. Settings sit under the
+  gear just above it (⇧⌘U opens the page too).
+- "Customize" makes the page yours, like Bento or Linktree: drag blocks around, resize, hide or remove them, and add
+  links, link lists, social accounts, notes, section titles, images, your location and local time, or a QR code.
+  Pick a side or centred layout, the number of columns, the card style, an accent colour and a cover.
+
 ## 0.2.0-exp.4 (2026-12-09)
 
 ### New
