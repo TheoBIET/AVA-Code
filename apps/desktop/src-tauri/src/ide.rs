@@ -1,6 +1,7 @@
 //! AVA Code as Claude Code's IDE, the way its VS Code extension is: a WebSocket MCP server on 127.0.0.1, announced by a
 //! lock file in `~/.claude/ide/`, so `claude` run in AVA's terminals sees the open file and the selected lines, and can
-//! open files in AVA. The protocol is the one claudecode.nvim documents. No diff tool: Claude then asks in its terminal.
+//! open files in AVA. The protocol is the one claudecode.nvim documents. Codex and other MCP clients get the same
+//! editor tools over plain MCP on the boards' port (`/ide`, `mcp_answer`).
 
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
@@ -10,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::{Message, WebSocket};
 
@@ -217,7 +218,7 @@ impl Ide {
         Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
     }
 
-    fn call(&self, name: &str, args: &Value, app: &AppHandle) -> String {
+    pub(crate) fn call(&self, name: &str, args: &Value, app: &AppHandle) -> String {
         let shared = self.shared.lock();
         let Ok(shared) = shared else { return String::new() };
         match name {
@@ -301,6 +302,67 @@ impl Ide {
         let text = message.to_string();
         shared.clients.retain(|client| client.send(text.clone()).is_ok());
     }
+}
+
+/// The tools other agents get over plain MCP (`http://127.0.0.1:9130/ide`): what the editor shows, without the diff
+/// tabs, which follow Claude Code's own flow.
+const SHARED_TOOLS: [&str; 6] = [
+    "getCurrentSelection",
+    "getLatestSelection",
+    "getOpenEditors",
+    "getWorkspaceFolders",
+    "getDiagnostics",
+    "openFile",
+];
+
+/// AVA's editor as an MCP server for Codex and other agents, on the boards' port: the same tools as Claude Code's IDE
+/// link. `None` for a notification.
+pub(crate) fn mcp_answer(request: &Value, app: &AppHandle) -> Option<Value> {
+    let id = request.get("id")?.clone();
+    let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
+            "capabilities": { "tools": { "listChanged": false } },
+            "serverInfo": { "name": "ava-code-ide", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": "AVA Code's editor, where the user works: the file and lines they have selected \
+                (getCurrentSelection, when they say \"this\" or \"here\"), the open files, the problems linters and \
+                language servers found (getDiagnostics), and openFile to show them a file.",
+        }),
+        "tools/list" => json!({
+            "tools": tools()
+                .into_iter()
+                .filter(|t| t["name"].as_str().is_some_and(|n| SHARED_TOOLS.contains(&n)))
+                .collect::<Vec<_>>(),
+        }),
+        "tools/call" => {
+            let name = request
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+            let ide = app.try_state::<Option<Ide>>();
+            match ide.as_deref().and_then(Option::as_ref) {
+                Some(ide) if SHARED_TOOLS.contains(&name) => {
+                    json!({ "content": [{ "type": "text", "text": ide.call(name, &args, app) }] })
+                }
+                Some(_) => {
+                    json!({ "content": [{ "type": "text", "text": format!("No tool {name}.") }], "isError": true })
+                }
+                None => {
+                    json!({ "content": [{ "type": "text", "text": "AVA's editor link is off." }], "isError": true })
+                }
+            }
+        }
+        "ping" => json!({}),
+        _ => {
+            return Some(json!({
+                "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32601, "message": format!("{method} is not supported") },
+            }));
+        }
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
 /// `getDiagnostics`' answer: each file's problems, every source together; one file when `only` names it.
@@ -443,6 +505,17 @@ pub fn ide_workspace(ide: State<'_, Option<Ide>>, folders: Vec<String>, editors:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_agents_get_existing_tools() {
+        let names: Vec<String> = tools()
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(str::to_owned))
+            .collect();
+        for tool in SHARED_TOOLS {
+            assert!(names.iter().any(|n| n == tool), "{tool}");
+        }
+    }
 
     #[test]
     fn gives_each_files_problems_from_every_source() {

@@ -138,8 +138,18 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
     }
 }
 
-/// What Codex is told when AVA launches it in a project: send the project to the boards, if it has them.
+/// What Codex is told when AVA launches it in a project: AVA's editor as an MCP server (`ava-ide`), and the project for
+/// the boards, if it has them.
 pub fn codex_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_owned(),
+        format!("mcp_servers.ava-ide.url=\"http://127.0.0.1:{PORT}/ide\""),
+    ];
+    args.extend(board_args(codex_home));
+    args
+}
+
+fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
     let home = codex_home.map_or_else(|| crate::agents::home().join(".codex"), std::path::Path::to_path_buf);
     let has_boards = std::fs::read_to_string(home.join("config.toml"))
         .is_ok_and(|config| config.contains("[mcp_servers.ava-boards]"));
@@ -161,7 +171,12 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     if reader.read_line(&mut line).is_err() {
         return;
     }
-    let method = line.split_whitespace().next().unwrap_or_default().to_owned();
+    let mut words = line.split_whitespace();
+    let method = words.next().unwrap_or_default().to_owned();
+    // `/ide`: AVA's editor for Codex and other agents (ide.rs); anything else, the boards.
+    let editor = words
+        .next()
+        .is_some_and(|path| path == "/ide" || path.starts_with("/ide/") || path.starts_with("/ide?"));
     let (mut length, mut host, mut origin) = (0usize, String::new(), false);
     // The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`).
     let mut caller = None;
@@ -207,7 +222,12 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
         return reply(&mut stream, "400 Bad Request", None);
     };
-    match answer(&request, app, caller.as_deref()) {
+    let answered = if editor {
+        crate::ide::mcp_answer(&request, app)
+    } else {
+        answer(&request, app, caller.as_deref())
+    };
+    match answered {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
         None => reply(&mut stream, "202 Accepted", None),
     }
