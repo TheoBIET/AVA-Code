@@ -163,6 +163,16 @@ export type TaskStatus =
   | 'waitingForMerge'
   | 'done';
 
+/** Seconds by language, by file (from the project's folder) and by branch. */
+export type TimeDetail = {
+  languages: Record<string, number>;
+  files: Record<string, number>;
+  branches: Record<string, number>;
+};
+
+/** Time spent on one file, as the editor saw it. */
+export type TimeSpent = { file: string; language: string; branch: string | null; seconds: number };
+
 /** A board task, or a sub-task when it has a parent (same model, at most `MAX_TASK_DEPTH` levels below the board). */
 export type Task = {
   id: string;
@@ -295,6 +305,8 @@ export type Project = {
   workspace: string | null;
   /** Time spent on the project in AVA: day (YYYY-MM-DD) → seconds. */
   time?: Record<string, number>;
+  /** Where the time went on the days the Code tab was used: day → seconds by language, file and branch. */
+  timeDetail?: Record<string, TimeDetail>;
   /** Settings of this project only, over the user's (same keys as settings.json). */
   settings?: Record<string, unknown>;
   /** Saved views of the board. */
@@ -798,7 +810,7 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
-  trackTime: (projectId: string, day: string, seconds: number) => Promise<void>;
+  trackTime: (projectId: string, day: string, seconds: number, detail?: TimeSpent[]) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
@@ -1063,7 +1075,7 @@ const tauriBackend: Backend = {
   commitSkill: (source) => invoke('commit_skill', { source }),
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
-  trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
+  trackTime: (projectId, day, seconds, detail) => invoke('track_time', { projectId, day, seconds, detail }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
   projectVersions: (projectId) => invoke('project_versions', { projectId }),

@@ -87,6 +87,29 @@ let projects: Project[] = [
         ];
       }),
     ),
+    timeDetail: Object.fromEntries(
+      Array.from({ length: 5 }, (_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const s = 600 + i * 240;
+        return [
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+          {
+            languages: { TypeScript: 4 * s, CSS: s, JSON: s / 3, Markdown: s / 2 },
+            files: {
+              'src/cart/CartPage.tsx': 2 * s,
+              'src/cart/useCart.ts': s,
+              'src/checkout/Payment.tsx': s,
+              'src/styles/cart.css': s,
+              'package.json': s / 3,
+              'README.md': s / 2,
+              'src/lib/money.ts': s / 4,
+            },
+            branches: { 'feat/checkout-v2': 4 * s, main: s },
+          },
+        ];
+      }),
+    ),
     description:
       'New payment flow for the web store, shipping **before the spring sale**.\n\n## Milestones\n\n- [x] Checkout mockups signed off\n- [ ] Payments API in staging\n- [ ] Load test with `k6`',
     createdAt: Date.now(),

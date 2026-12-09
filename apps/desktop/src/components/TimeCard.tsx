@@ -1,7 +1,11 @@
-import type { Project } from '@/lib/api';
+import { useState } from 'react';
+
+import type { Project, TimeDetail } from '@/lib/api';
+import { baseName } from '@/lib/format';
 import { localDay } from '@/lib/timeTracking';
 
 import { Card } from './RepoOverview';
+import { Tabs } from './Tabs';
 
 const DAYS = 14;
 
@@ -41,6 +45,59 @@ export function TimeCard({ project }: { project: Project }) {
           />
         ))}
       </div>
+      <Breakdown detail={project.timeDetail ?? {}} days={days.slice(-7).map((d) => d.day)} />
     </Card>
+  );
+}
+
+type Kind = keyof TimeDetail;
+const KINDS: { id: Kind; label: string }[] = [
+  { id: 'languages', label: 'Languages' },
+  { id: 'files', label: 'Files' },
+  { id: 'branches', label: 'Branches' },
+];
+const SHOWN = 5;
+
+/** Where the week's editing time went: the top languages, files or branches, each with its share. */
+function Breakdown({ detail, days }: { detail: Record<string, TimeDetail>; days: string[] }) {
+  const [kind, setKind] = useState<Kind>('languages');
+  const totals = new Map<string, number>();
+  for (const day of days)
+    for (const [name, seconds] of Object.entries(detail[day]?.[kind] ?? {}))
+      totals.set(name, (totals.get(name) ?? 0) + seconds);
+  const hasAny = days.some((day) => Object.keys(detail[day]?.languages ?? {}).length > 0);
+  if (!hasAny) return null;
+  const sorted = [...totals].sort((a, b) => b[1] - a[1]);
+  const top = sorted.slice(0, SHOWN);
+  const rest = sorted.slice(SHOWN).reduce((sum, [, seconds]) => sum + seconds, 0);
+  const all = sorted.reduce((sum, [, seconds]) => sum + seconds, 0) || 1;
+  const rows = rest > 0 ? [...top, [`${sorted.length - SHOWN} more`, rest] as const] : top;
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted">In the editor this week</span>
+        <Tabs label="Break the time down by" value={kind} options={KINDS} onChange={setKind} />
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-xs text-muted">No branch was seen this week.</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {rows.map(([name, seconds], i) => (
+            <li key={name} className="grid grid-cols-[minmax(0,9rem)_1fr_3.5rem] items-center gap-3 text-xs">
+              <span className={`truncate ${i === top.length ? 'text-muted' : ''}`} title={name}>
+                {kind === 'files' && i < top.length ? baseName(name) : name}
+              </span>
+              <span className="h-1.5 overflow-hidden rounded-full bg-hover">
+                <span
+                  className={`block h-full rounded-full ${i === top.length ? 'bg-faint' : 'bg-accent'}`}
+                  style={{ width: `${Math.max(2, (seconds / all) * 100)}%` }}
+                />
+              </span>
+              <span className="text-right text-muted tabular-nums">{hours(seconds)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

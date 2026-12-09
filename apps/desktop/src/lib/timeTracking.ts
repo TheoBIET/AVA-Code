@@ -1,10 +1,18 @@
 import { useEffect } from 'react';
 
-import { api } from './api';
+import { type TimeSpent, api } from './api';
+import { currentBranch } from './branchStatus';
 
 const TICK = 30;
 /** Without a key, a click or the mouse for this long, one is away. */
 const IDLE = 120_000;
+
+/** The file on screen in the Code tab, if any: the time goes to it. */
+let editing: { file: string; language: string } | null = null;
+
+export function setEditing(file: { file: string; language: string } | null) {
+  editing = file;
+}
 
 /** Today in local time, as `YYYY-MM-DD`. */
 export function localDay(date = new Date()): string {
@@ -21,18 +29,28 @@ export function useTimeTracking(projectId: string, active: boolean) {
     if (!active) return undefined;
     let last = Date.now();
     let pending = 0;
+    // The same seconds, by file, language and branch.
+    let detail = new Map<string, TimeSpent>();
     const touch = () => {
       last = Date.now();
     };
     const events = ['keydown', 'mousedown', 'mousemove', 'wheel'] as const;
     for (const event of events) window.addEventListener(event, touch, { passive: true });
     const tick = window.setInterval(() => {
-      if (document.hasFocus() && Date.now() - last < IDLE) pending += TICK;
+      if (!document.hasFocus() || Date.now() - last >= IDLE) return;
+      pending += TICK;
+      if (!editing) return;
+      const branch = currentBranch();
+      const key = `${editing.file}\u0000${editing.language}\u0000${branch ?? ''}`;
+      const spent = detail.get(key) ?? { file: editing.file, language: editing.language, branch, seconds: 0 };
+      spent.seconds += TICK;
+      detail.set(key, spent);
     }, TICK * 1000);
     const flush = () => {
       if (pending === 0) return;
-      void api.trackTime(projectId, localDay(), pending).catch(() => {});
+      void api.trackTime(projectId, localDay(), pending, [...detail.values()]).catch(() => {});
       pending = 0;
+      detail = new Map();
     };
     const saver = window.setInterval(flush, 5 * 60_000);
     window.addEventListener('beforeunload', flush);

@@ -20,6 +20,11 @@ export function setBranchStatus(status: BranchStatus | null) {
   for (const listener of listeners) listener();
 }
 
+/** The branch now, outside React. */
+export function currentBranch(): string | null {
+  return current?.branch ?? null;
+}
+
 export function useBranchStatus(): BranchStatus | null {
   return useSyncExternalStore(
     (listener) => {

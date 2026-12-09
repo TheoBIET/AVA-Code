@@ -39,6 +39,7 @@ import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEdito
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { languageName } from '@/lib/languages';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
 import {
   browserGo,
@@ -53,6 +54,7 @@ import {
 } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
+import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
   type Editor,
@@ -549,6 +551,13 @@ export function CodeView({
       run.cancelled = true;
     };
   }, [active, saved, project.id, project.path]);
+
+  // The time card says which files and languages the time went to.
+  useEffect(() => {
+    if (!visible || !active || !fileActive) return undefined;
+    setEditing({ file: active, language: languageName(active) });
+    return () => setEditing(null);
+  }, [visible, active, fileActive]);
 
   // Claude Code's getDiagnostics reads the linters' problems too.
   useEffect(() => {
@@ -1444,26 +1453,6 @@ function Hint({ label, keys, onClick }: { label: string; keys: string; onClick: 
       </kbd>
     </button>
   );
-}
-
-const LANGUAGES: [RegExp, string][] = [
-  [/\.tsx?$/, 'TypeScript'],
-  [/\.jsx?$|\.mjs$|\.cjs$/, 'JavaScript'],
-  [/\.rs$/, 'Rust'],
-  [/\.py$/, 'Python'],
-  [/\.go$/, 'Go'],
-  [/\.json$/, 'JSON'],
-  [/\.md$/, 'Markdown'],
-  [/\.css$/, 'CSS'],
-  [/\.html?$/, 'HTML'],
-  [/\.ya?ml$/, 'YAML'],
-  [/\.toml$/, 'TOML'],
-  [/\.sh$/, 'Shell'],
-  [/\.sql$/, 'SQL'],
-];
-
-function languageName(path: string): string {
-  return LANGUAGES.find(([pattern]) => pattern.test(path))?.[1] ?? 'Plain text';
 }
 
 const EMPTY: LintResult = { linters: [], diagnostics: [] };

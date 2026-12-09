@@ -370,6 +370,7 @@ mod tests {
             sessions: vec![],
             workspace: None,
             time: Default::default(),
+            time_detail: Default::default(),
             settings: Default::default(),
             views: vec![],
         }
