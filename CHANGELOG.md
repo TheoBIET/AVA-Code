@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.11 (2026-12-09)
+
+### New
+
+- The status bar shows the project's branch (a click switches it) and what to pull and push (a click syncs).
+- Git in the palette: fetch, pull, push, sync, commit, switch or create a branch.
+- The editor's footer shows the file's indentation ("Spaces: 2", "Tab size: 4").
+- A folder's `.vscode/settings.json` counts as the project's settings (the project's own settings in AVA win).
+
+### Fixed
+
+- Some tooltips showed a command's name ("NEWTERMINAL", "SPLITRIGHT") instead of its shortcut.
+
 ## 0.3.0-exp.10 (2026-12-09)
 
 ### New
