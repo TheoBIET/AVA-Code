@@ -10,7 +10,7 @@ import { api, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'browser';
+  kind?: 'file' | 'terminal' | 'browser' | 'docker';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -24,7 +24,8 @@ export type EditorTab = {
 };
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
-export const isFilePath = (path: string) => !path.startsWith('terminal:') && !path.startsWith('browser-');
+export const isFilePath = (path: string) =>
+  !path.startsWith('terminal:') && !path.startsWith('browser-') && !path.startsWith('docker:');
 
 export type Buffer = {
   /** What the editor holds. */
@@ -174,6 +175,15 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     return path;
   }, []);
 
+  /** The project's Docker dashboard, once. */
+  const openDocker = useCallback(() => {
+    const path = 'docker:dashboard';
+    setTabs((list) =>
+      list.some((t) => t.path === path) ? list : [...list, { path, preview: false, kind: 'docker', title: 'Docker' }],
+    );
+    setActive(path);
+  }, []);
+
   /** A terminal's or a browser page's title, a page's address. */
   const describe = useCallback((path: string, info: Pick<EditorTab, 'title' | 'url'>) => {
     setTabs((list) =>
@@ -258,6 +268,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     open,
     openTerminal,
     openBrowser,
+    openDocker,
     describe,
     pin,
     close,

@@ -427,6 +427,10 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
               editorState.openBrowser(url, title);
               onTab('code');
             }}
+            onDocker={() => {
+              editorState.openDocker();
+              onTab('code');
+            }}
           />
         )}
       </div>

@@ -218,6 +218,7 @@ pub fn run() {
             browser::browser_close,
             browser::serve_file,
             docker::docker_overview,
+            docker::docker_stats,
             discord::discord_presence,
             docker::docker_action,
             mcp::remove_mcp,

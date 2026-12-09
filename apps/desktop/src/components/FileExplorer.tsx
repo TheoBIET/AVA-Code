@@ -99,6 +99,7 @@ export function FileExplorer({
   onOpenFile,
   onTerminal,
   onBrowser,
+  onDocker,
 }: {
   project: Project;
   actions: ProjectActions;
@@ -107,6 +108,8 @@ export function FileExplorer({
   /** A terminal tab: a command (or the shell) in a folder of the project. */
   onTerminal: (command: string[] | null, title: string, dir?: string | null) => void;
   onBrowser: (url: string, title?: string) => void;
+  /** Opens the project's Docker dashboard in an editor tab. */
+  onDocker: () => void;
 }) {
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => stored(`ava.explorer.open.${project.id}`));
@@ -543,7 +546,13 @@ export function FileExplorer({
       </div>
 
       {view === 'docker' && (
-        <DockerPanel onTerminal={(command, title) => onTerminal(command, title)} onBrowser={onBrowser} />
+        <DockerPanel
+          projectId={project.id}
+          onTerminal={(command, title) => onTerminal(command, title)}
+          onBrowser={onBrowser}
+          onOpenFile={(path) => onOpenFile(path, { pin: true })}
+          onDashboard={onDocker}
+        />
       )}
 
       {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}

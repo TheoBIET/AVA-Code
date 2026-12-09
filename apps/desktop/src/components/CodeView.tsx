@@ -1,4 +1,4 @@
-import { ChevronRight, Code2, Columns2, Eye, FileCode2, Globe, Plus, SquareTerminal, X } from 'lucide-react';
+import { ChevronRight, Code2, Columns2, Container, Eye, FileCode2, Globe, Plus, SquareTerminal, X } from 'lucide-react';
 import { type MouseEvent, useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type Project, api } from '@/lib/api';
@@ -11,6 +11,7 @@ import { dirty, type Editor, type EditorTab, isFilePath } from '@/lib/useEditor'
 
 import { BrowserPane } from './BrowserPane';
 import { CodeEditor } from './CodeEditor';
+import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
@@ -295,6 +296,18 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               />
             );
           }
+          if (tab.kind === 'docker') {
+            return tab.path === active && visible ? (
+              <DockerDashboard
+                key={tab.path}
+                projectId={project.id}
+                opener={{
+                  onTerminal: (command, title) => editor.openTerminal(command, title),
+                  onBrowser: (url) => editor.openBrowser(url),
+                }}
+              />
+            ) : null;
+          }
           if (tab.kind !== 'browser') return null;
           return (
             <BrowserPane
@@ -433,6 +446,7 @@ const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
 ];
 
 function tabLabel(tab: EditorTab): string {
+  if (tab.kind === 'docker') return 'Docker';
   if (tab.kind === 'terminal') return tab.title || 'Terminal';
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
   return baseName(tab.path);
@@ -446,6 +460,7 @@ function tabTitle(tab: EditorTab): string {
 
 function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }

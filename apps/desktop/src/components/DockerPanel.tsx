@@ -3,42 +3,55 @@ import {
   ChevronRight,
   Container,
   Copy,
+  FileCode2,
   FileSearch,
-  Globe,
+  Hammer,
   HardDrive,
   Layers,
+  LayoutDashboard,
   type LucideIcon,
   Network,
   Pause,
   Play,
   RotateCw,
-  ScrollText,
   Square,
   SquareTerminal,
   Trash2,
 } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, useState } from 'react';
 
-import { type DockerContainer, type DockerKind, type DockerOverview, dockerAction, dockerOverview } from '@/lib/native';
+import { useDockerStats } from '@/lib/dockerStats';
+import type { DockerContainer, DockerOverview } from '@/lib/native';
 
-import { type MenuItem, useOverlay } from './Overlay';
+import { ContainerCard, useDockerActions, useDockerOverview } from './DockerMonitor';
 import { IconButton } from './ui';
 
 /**
- * Docker, as VS Code's Docker extension shows it: containers (grouped by Compose project), images (by repository),
- * volumes and networks, read every few seconds while shown. Right-click for the actions: logs and a shell open in a
- * terminal tab, a published port in a browser tab.
+ * Docker, as VS Code's Docker extension shows it, scoped to the project: its Dockerfiles and Compose files, its
+ * containers as monitoring cards (CPU, memory, network), then its images, volumes and networks. "All" shows everything
+ * on this Mac, as a tree. Right-click for the actions: logs and a shell open in a terminal tab, a port in a browser tab.
  */
 export function DockerPanel({
+  projectId,
   onTerminal,
   onBrowser,
+  onOpenFile,
+  onDashboard,
 }: {
+  projectId: string;
   onTerminal: (command: string[], title: string) => void;
   onBrowser: (url: string) => void;
+  onOpenFile: (path: string) => void;
+  onDashboard: () => void;
 }) {
-  const [data, setData] = useState<DockerOverview | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const opener = { onTerminal, onBrowser };
+  const { data, load } = useDockerOverview(projectId);
+  const actions = useDockerActions(load, opener);
+  const { busy, error, act, containerMenu, composeMenu, openMenu } = actions;
+  const stats = useDockerStats();
+  const [scope, setScope] = useState<'project' | 'all'>(() =>
+    localStorage.getItem('ava.docker.scope') === 'all' ? 'all' : 'project',
+  );
   const [open, setOpen] = useState<Set<string>>(() => {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem('ava.docker.open') ?? 'null');
@@ -46,16 +59,8 @@ export function DockerPanel({
     } catch {
       // The default below.
     }
-    return new Set(['containers', 'images']);
+    return new Set(['files', 'containers', 'images']);
   });
-  const { openMenu, confirm } = useOverlay();
-
-  const load = useCallback(async () => setData(await dockerOverview()), []);
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => document.hasFocus() && void load(), 5000);
-    return () => window.clearInterval(timer);
-  }, [load]);
 
   function toggle(key: string) {
     setOpen((set) => {
@@ -67,93 +72,9 @@ export function DockerPanel({
     });
   }
 
-  async function act(kind: DockerKind, target: string, action: string, ask?: string) {
-    if (ask) {
-      const ok = await confirm({ title: ask, body: 'This cannot be undone.', confirmLabel: 'Remove', danger: true });
-      if (!ok) return;
-    }
-    setBusy(`${kind}:${target}`);
-    setError(null);
-    try {
-      await dockerAction(kind, target, action);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-      void load();
-    }
-  }
-
-  function containerMenu(event: MouseEvent, c: DockerContainer) {
-    const running = c.state === 'running';
-    const paused = c.state === 'paused';
-    const items: MenuItem[] = [
-      {
-        label: 'View logs',
-        icon: ScrollText,
-        onSelect: () => onTerminal(['docker', 'logs', '--follow', '--tail', '500', c.name], `logs ${c.name}`),
-      },
-      {
-        label: 'Attach shell',
-        icon: SquareTerminal,
-        disabled: !running,
-        onSelect: () =>
-          onTerminal(
-            ['docker', 'exec', '-it', c.name, 'sh', '-c', 'command -v bash >/dev/null && exec bash || exec sh'],
-            c.name,
-          ),
-      },
-      {
-        label: 'Inspect',
-        icon: FileSearch,
-        onSelect: () => onTerminal(['docker', 'inspect', c.name], `inspect ${c.name}`),
-      },
-      ...c.ports.map((p) => ({
-        label: `Open localhost:${p.host}`,
-        icon: Globe,
-        onSelect: () => onBrowser(`http://localhost:${p.host}`),
-      })),
-      'separator',
-      running
-        ? { label: 'Stop', icon: Square, onSelect: () => void act('container', c.id, 'stop') }
-        : { label: 'Start', icon: Play, onSelect: () => void act('container', c.id, paused ? 'unpause' : 'start') },
-      { label: 'Restart', icon: RotateCw, onSelect: () => void act('container', c.id, 'restart') },
-      ...(running ? [{ label: 'Pause', icon: Pause, onSelect: () => void act('container', c.id, 'pause') }] : []),
-      'separator',
-      { label: 'Copy ID', icon: Copy, onSelect: () => void navigator.clipboard.writeText(c.id) },
-      {
-        label: 'Remove',
-        icon: Trash2,
-        danger: true,
-        onSelect: () => void act('container', c.id, 'remove', `Remove ${c.name}?`),
-      },
-    ];
-    openMenu(event, items);
-  }
-
-  function composeMenu(event: MouseEvent, project: string) {
-    openMenu(event, [
-      {
-        label: 'Compose logs',
-        icon: ScrollText,
-        onSelect: () =>
-          onTerminal(
-            ['docker', 'compose', '--project-name', project, 'logs', '--follow', '--tail', '200'],
-            `logs ${project}`,
-          ),
-      },
-      'separator',
-      { label: 'Compose start', icon: Play, onSelect: () => void act('compose', project, 'start') },
-      { label: 'Compose stop', icon: Square, onSelect: () => void act('compose', project, 'stop') },
-      { label: 'Compose restart', icon: RotateCw, onSelect: () => void act('compose', project, 'restart') },
-      'separator',
-      {
-        label: 'Compose down',
-        icon: Trash2,
-        danger: true,
-        onSelect: () => void act('compose', project, 'down', `Take ${project} down? Its containers and networks go.`),
-      },
-    ]);
+  function chooseScope(next: 'project' | 'all') {
+    setScope(next);
+    localStorage.setItem('ava.docker.scope', next);
   }
 
   if (!data) return <p className="px-3 py-2 text-xs text-muted">Reading Docker…</p>;
@@ -171,16 +92,24 @@ export function DockerPanel({
     );
   }
 
+  const mine = scope === 'project';
+  const containers = data.containers.filter((c) => !mine || c.inProject);
+  const images = data.images.filter((i) => !mine || i.inProject);
+  const volumes = data.volumes.filter((v) => !mine || v.inProject);
+  const networks = data.networks.filter((n) => !mine || n.inProject);
+  const files = data.scope?.files ?? [];
+
   // Containers: Compose projects first, then the others.
   const groups = new Map<string, DockerContainer[]>();
   const loose: DockerContainer[] = [];
-  for (const c of data.containers) {
+  for (const c of containers) {
     if (c.composeProject) groups.set(c.composeProject, [...(groups.get(c.composeProject) ?? []), c]);
     else loose.push(c);
   }
   const repositories = new Map<string, DockerOverview['images']>();
-  for (const image of data.images)
+  for (const image of images)
     repositories.set(image.repository, [...(repositories.get(image.repository) ?? []), image]);
+  const byState = [...containers].sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'));
 
   const containerRow = (c: DockerContainer, depth: number) => (
     <Row
@@ -193,28 +122,144 @@ export function DockerPanel({
       busy={busy === `container:${c.id}`}
       faded={c.state !== 'running'}
       onMenu={(e) => containerMenu(e, c)}
-      onOpen={() => onTerminal(['docker', 'logs', '--follow', '--tail', '500', c.name], `logs ${c.name}`)}
+      onOpen={() => actions.logs(c)}
       trailing={c.ports[0] ? <span className="text-[11px] text-faint tabular-nums">:{c.ports[0].host}</span> : null}
     />
   );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2 text-[13px] select-none">
+      <div className="flex shrink-0 items-center gap-1 px-2 pt-1 pb-2">
+        <div className="flex rounded-md bg-hover/60 p-0.5" role="radiogroup" aria-label="Show">
+          {(['project', 'all'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={scope === s}
+              onClick={() => chooseScope(s)}
+              className={`rounded px-2 py-0.5 text-xs transition-colors duration-100 ${scope === s ? 'bg-panel font-medium text-foreground shadow-sm' : 'text-muted hover:text-foreground'}`}
+            >
+              {s === 'project' ? 'This project' : 'All'}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex">
+          <IconButton label="Open the dashboard" size="sm" onClick={onDashboard}>
+            <LayoutDashboard />
+          </IconButton>
+          <IconButton label="Reload" size="sm" onClick={() => void load()}>
+            <RotateCw />
+          </IconButton>
+        </div>
+      </div>
+
       {error && <p className="mx-3 mb-1 rounded bg-danger/10 px-2 py-1 text-xs text-danger">{error}</p>}
+
+      {mine && (
+        <>
+          <Header
+            icon={FileCode2}
+            title="Docker files"
+            count={files.length}
+            open={open.has('files')}
+            onToggle={() => toggle('files')}
+          />
+          {open.has('files') &&
+            files.map((f) => {
+              const absolute = `${data.scope?.root ?? ''}/${f.path}`;
+              return (
+                <Row
+                  key={f.path}
+                  depth={1}
+                  icon={
+                    f.kind === 'compose' ? (
+                      <Boxes className="size-4 text-muted" />
+                    ) : (
+                      <FileCode2 className="size-4 text-muted" />
+                    )
+                  }
+                  label={f.path.split('/').pop() ?? f.path}
+                  detail={f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : undefined}
+                  busy={busy === `composefile:${absolute}`}
+                  onOpen={() => onOpenFile(f.path)}
+                  onMenu={(e) =>
+                    openMenu(e, [
+                      { label: 'Open', icon: FileCode2, onSelect: () => onOpenFile(f.path) },
+                      ...(f.kind === 'compose'
+                        ? ([
+                            'separator',
+                            {
+                              label: 'Compose up',
+                              icon: Play,
+                              onSelect: () => void act('composefile', absolute, 'up'),
+                            },
+                            {
+                              label: 'Compose up, in a terminal',
+                              icon: SquareTerminal,
+                              onSelect: () =>
+                                onTerminal(['docker', 'compose', '--file', absolute, 'up'], `up ${f.path}`),
+                            },
+                            {
+                              label: 'Compose down',
+                              icon: Square,
+                              onSelect: () => void act('composefile', absolute, 'down'),
+                            },
+                          ] as const)
+                        : ([
+                            'separator',
+                            {
+                              label: 'Build',
+                              icon: Hammer,
+                              onSelect: () => {
+                                const folder = absolute.slice(0, absolute.lastIndexOf('/'));
+                                const tag = (folder.split('/').pop() ?? 'image')
+                                  .toLowerCase()
+                                  .replace(/[^a-z0-9_.-]/g, '');
+                                onTerminal(
+                                  ['docker', 'build', '--file', absolute, '--tag', tag, folder],
+                                  `build ${tag}`,
+                                );
+                              },
+                            },
+                          ] as const)),
+                    ])
+                  }
+                />
+              );
+            })}
+          {open.has('files') && files.length === 0 && <Empty>No Dockerfile or Compose file in the project.</Empty>}
+        </>
+      )}
 
       <Header
         icon={Container}
         title="Containers"
-        count={data.containers.length}
+        count={containers.length}
         open={open.has('containers')}
         onToggle={() => toggle('containers')}
-        actions={
-          <IconButton label="Reload" size="sm" onClick={() => void load()}>
-            <RotateCw />
-          </IconButton>
-        }
       />
-      {open.has('containers') && (
+      {open.has('containers') && mine && (
+        <div className="flex flex-col gap-2 px-2 pt-1 pb-2">
+          {byState.map((c) => (
+            <ContainerCard
+              key={c.id}
+              compact
+              container={c}
+              samples={stats.get(c.id) ?? []}
+              actions={actions}
+              opener={opener}
+            />
+          ))}
+          {containers.length === 0 && (
+            <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted">
+              No container of this project runs.{' '}
+              {files.some((f) => f.kind === 'compose') ? 'Right-click a Compose file to start it.' : ''}
+            </p>
+          )}
+        </div>
+      )}
+      {open.has('containers') && !mine && (
         <>
           {[...groups].map(([project, list]) => {
             const key = `compose:${project}`;
@@ -236,14 +281,14 @@ export function DockerPanel({
             );
           })}
           {loose.map((c) => containerRow(c, 1))}
-          {data.containers.length === 0 && <Empty>No container.</Empty>}
+          {containers.length === 0 && <Empty>No container.</Empty>}
         </>
       )}
 
       <Header
         icon={Layers}
         title="Images"
-        count={data.images.length}
+        count={images.length}
         open={open.has('images')}
         onToggle={() => toggle('images')}
       />
@@ -302,12 +347,12 @@ export function DockerPanel({
       <Header
         icon={HardDrive}
         title="Volumes"
-        count={data.volumes.length}
+        count={volumes.length}
         open={open.has('volumes')}
         onToggle={() => toggle('volumes')}
       />
       {open.has('volumes') &&
-        data.volumes.map((v) => (
+        volumes.map((v) => (
           <Row
             key={v.name}
             depth={1}
@@ -337,12 +382,12 @@ export function DockerPanel({
       <Header
         icon={Network}
         title="Networks"
-        count={data.networks.length}
+        count={networks.length}
         open={open.has('networks')}
         onToggle={() => toggle('networks')}
       />
       {open.has('networks') &&
-        data.networks.map((n) => (
+        networks.map((n) => (
           <Row
             key={n.id}
             depth={1}

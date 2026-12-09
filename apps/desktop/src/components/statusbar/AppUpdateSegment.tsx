@@ -85,6 +85,18 @@ export function AppUpdateSegment() {
     );
   }
 
+  if (import.meta.env.DEV) {
+    return (
+      <span
+        title={`Development build of ${version}: no updates`}
+        className="flex h-[18px] items-center gap-1 rounded-full bg-warning px-2 text-[11px] font-semibold tracking-wide text-black uppercase"
+      >
+        <span className="size-1.5 rounded-full bg-black/60" />
+        Development
+      </span>
+    );
+  }
+
   let label = `v${version}`;
   let title = 'Check for updates';
   if (status.state === 'checking') label = `v${version} · checking…`;

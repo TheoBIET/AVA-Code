@@ -78,6 +78,8 @@ export type DockerContainer = {
   ports: DockerPort[];
   composeProject: string | null;
   composeService: string | null;
+  /** Started from the project's files. */
+  inProject: boolean;
 };
 export type DockerImage = {
   id: string;
@@ -86,21 +88,66 @@ export type DockerImage = {
   size: string;
   created: string;
   inUse: boolean;
+  inProject: boolean;
 };
-export type DockerVolume = { name: string; driver: string; composeProject: string | null };
-export type DockerNetwork = { id: string; name: string; driver: string; builtin: boolean };
+export type DockerVolume = { name: string; driver: string; composeProject: string | null; inProject: boolean };
+export type DockerNetwork = { id: string; name: string; driver: string; builtin: boolean; inProject: boolean };
+/** The project's Dockerfiles and Compose files (paths relative to `root`), and the Compose projects they make. */
+export type DockerScope = {
+  root: string;
+  files: { path: string; kind: 'dockerfile' | 'compose' }[];
+  composeProjects: string[];
+};
+/** What a running container uses at one moment; sizes in bytes, CPU in percent of one core. */
+export type DockerStats = {
+  id: string;
+  cpu: number;
+  memory: number;
+  memoryLimit: number;
+  netRx: number;
+  netTx: number;
+  diskRead: number;
+  diskWrite: number;
+  pids: number;
+};
 export type DockerOverview = {
   error: string | null;
   containers: DockerContainer[];
   images: DockerImage[];
   volumes: DockerVolume[];
   networks: DockerNetwork[];
+  scope: DockerScope | null;
 };
-export type DockerKind = 'container' | 'compose' | 'image' | 'volume' | 'network' | 'system';
+export type DockerKind = 'container' | 'compose' | 'composefile' | 'image' | 'volume' | 'network' | 'system';
 
-export async function dockerOverview(): Promise<DockerOverview> {
+export async function dockerOverview(projectId: string | null = null): Promise<DockerOverview> {
   if (!native) return SAMPLE_DOCKER;
-  return invoke('docker_overview');
+  return invoke('docker_overview', { projectId });
+}
+
+export async function dockerStats(): Promise<DockerStats[]> {
+  if (!native) return sampleStats();
+  return invoke('docker_stats');
+}
+
+let sampleNet = 0;
+function sampleStats(): DockerStats[] {
+  sampleNet += 1;
+  const wave = (base: number, spread: number, phase: number) =>
+    Math.max(0, base + spread * Math.sin(Date.now() / 4000 + phase) + spread * 0.6 * (Math.random() - 0.5));
+  return SAMPLE_DOCKER.containers
+    .filter((c) => c.state === 'running')
+    .map((c, i) => ({
+      id: c.id,
+      cpu: wave([12, 3, 0.8][i] ?? 1, [8, 2, 0.5][i] ?? 1, i),
+      memory: wave([310, 92, 14][i] ?? 20, [24, 6, 2][i] ?? 2, i) * 1024 * 1024,
+      memoryLimit: 4 * 1024 * 1024 * 1024,
+      netRx: sampleNet * ([42_000, 9_000, 3_000][i] ?? 1000) * (1 + Math.random()),
+      netTx: sampleNet * ([18_000, 12_000, 2_000][i] ?? 1000) * (1 + Math.random()),
+      diskRead: 120e6,
+      diskWrite: 30e6,
+      pids: [24, 9, 5][i] ?? 3,
+    }));
 }
 export async function dockerAction(kind: DockerKind, target: string, action: string): Promise<void> {
   if (!native) return;
@@ -119,6 +166,7 @@ const SAMPLE_DOCKER: DockerOverview = {
       ports: [{ host: 3000, container: 3000 }],
       composeProject: 'shop',
       composeService: 'web',
+      inProject: true,
     },
     {
       id: 'a2',
@@ -129,6 +177,7 @@ const SAMPLE_DOCKER: DockerOverview = {
       ports: [{ host: 5432, container: 5432 }],
       composeProject: 'shop',
       composeService: 'db',
+      inProject: true,
     },
     {
       id: 'a3',
@@ -139,6 +188,7 @@ const SAMPLE_DOCKER: DockerOverview = {
       ports: [],
       composeProject: 'shop',
       composeService: 'worker',
+      inProject: true,
     },
     {
       id: 'a4',
@@ -149,21 +199,63 @@ const SAMPLE_DOCKER: DockerOverview = {
       ports: [{ host: 6379, container: 6379 }],
       composeProject: null,
       composeService: null,
+      inProject: false,
     },
   ],
   images: [
-    { id: 'i1', repository: 'postgres', tag: '17', size: '438MB', created: '2 weeks ago', inUse: true },
-    { id: 'i2', repository: 'postgres', tag: '16', size: '425MB', created: '3 months ago', inUse: false },
-    { id: 'i3', repository: 'redis', tag: '7-alpine', size: '41MB', created: '1 month ago', inUse: true },
-    { id: 'i4', repository: 'shop-web', tag: 'latest', size: '1.2GB', created: '2 hours ago', inUse: true },
+    {
+      id: 'i1',
+      repository: 'postgres',
+      tag: '17',
+      size: '438MB',
+      created: '2 weeks ago',
+      inUse: true,
+      inProject: true,
+    },
+    {
+      id: 'i2',
+      repository: 'postgres',
+      tag: '16',
+      size: '425MB',
+      created: '3 months ago',
+      inUse: false,
+      inProject: false,
+    },
+    {
+      id: 'i3',
+      repository: 'redis',
+      tag: '7-alpine',
+      size: '41MB',
+      created: '1 month ago',
+      inUse: true,
+      inProject: false,
+    },
+    {
+      id: 'i4',
+      repository: 'shop-web',
+      tag: 'latest',
+      size: '1.2GB',
+      created: '2 hours ago',
+      inUse: true,
+      inProject: true,
+    },
   ],
   volumes: [
-    { name: 'shop_pgdata', driver: 'local', composeProject: 'shop' },
-    { name: 'redis-data', driver: 'local', composeProject: null },
+    { name: 'shop_pgdata', driver: 'local', composeProject: 'shop', inProject: true },
+    { name: 'redis-data', driver: 'local', composeProject: null, inProject: false },
   ],
   networks: [
-    { id: 'n1', name: 'bridge', driver: 'bridge', builtin: true },
-    { id: 'n2', name: 'host', driver: 'host', builtin: true },
-    { id: 'n3', name: 'shop_default', driver: 'bridge', builtin: false },
+    { id: 'n1', name: 'bridge', driver: 'bridge', builtin: true, inProject: false },
+    { id: 'n2', name: 'host', driver: 'host', builtin: true, inProject: false },
+    { id: 'n3', name: 'shop_default', driver: 'bridge', builtin: false, inProject: true },
   ],
+  scope: {
+    root: '/Users/pm/work/store-web',
+    files: [
+      { path: 'compose.yml', kind: 'compose' },
+      { path: 'apps/web/Dockerfile', kind: 'dockerfile' },
+      { path: 'apps/worker/Dockerfile', kind: 'dockerfile' },
+    ],
+    composeProjects: ['shop'],
+  },
 };
