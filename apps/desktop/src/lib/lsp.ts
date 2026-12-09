@@ -19,6 +19,7 @@ import { listen } from '@tauri-apps/api/event';
 import DOMPurify from 'dompurify';
 
 import { api } from './api';
+import { ideDiagnostics } from './native';
 
 /** The server a file talks to (`lsp.rs`), or the command that installs one. */
 export type LspSession =
@@ -163,6 +164,16 @@ const liveDiagnostics: LSPClientExtension = {
       const file = client.workspace.getFile(params.uri);
       if (file && params.version != null && params.version !== file.version) return true;
       diagnostics.set(params.uri, params.diagnostics);
+      ideDiagnostics(
+        params.uri,
+        'lsp',
+        params.diagnostics.map((d) => ({
+          message: d.message,
+          severity: (['Error', 'Error', 'Warning', 'Information', 'Hint'] as const)[d.severity ?? 1] ?? 'Error',
+          range: d.range,
+          ...(d.source ? { source: d.source } : {}),
+        })),
+      );
       for (const listener of diagnosticListeners.get(params.uri) ?? []) listener();
       return true;
     },

@@ -292,6 +292,8 @@ pub fn run() {
             commit::generate_commit_message,
             inline_edit::inline_edit,
             ide::ide_selection,
+            ide::ide_diagnostics,
+            ide::ide_at_mention,
             board::board_mcp_url,
             updates::update_check,
             updates::update_install,

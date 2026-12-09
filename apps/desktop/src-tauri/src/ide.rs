@@ -26,6 +26,8 @@ struct Shared {
     clients: Vec<Sender<String>>,
     /// Diffs Claude Code waits on, by tab name: how to answer the `openDiff` call.
     diffs: Vec<PendingDiff>,
+    /// The editor's problems, by file URI then by source (`lint`, `lsp`), as VS Code gives them.
+    diagnostics: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<Value>>>,
 }
 
 struct PendingDiff {
@@ -236,7 +238,10 @@ impl Ide {
                 "rootPath": shared.folders.first(),
             })
             .to_string(),
-            "getDiagnostics" => "[]".to_owned(),
+            "getDiagnostics" => {
+                let only = args.get("uri").and_then(Value::as_str).filter(|u| !u.is_empty());
+                diagnostics_of(&shared.diagnostics, only).to_string()
+            }
             "checkDocumentDirty" => {
                 let path = args.get("filePath").and_then(Value::as_str).unwrap_or_default();
                 json!({ "success": true, "filePath": path, "isDirty": false, "isUntitled": false }).to_string()
@@ -296,6 +301,21 @@ impl Ide {
         let text = message.to_string();
         shared.clients.retain(|client| client.send(text.clone()).is_ok());
     }
+}
+
+/// `getDiagnostics`' answer: each file's problems, every source together; one file when `only` names it.
+fn diagnostics_of(
+    all: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<Value>>>,
+    only: Option<&str>,
+) -> Value {
+    let same = |a: &str, b: &str| a == b || a.trim_start_matches("file://") == b.trim_start_matches("file://");
+    Value::Array(
+        all.iter()
+            .filter(|(uri, _)| only.is_none_or(|o| same(uri, o)))
+            .map(|(uri, sources)| json!({ "uri": uri, "diagnostics": sources.values().flatten().collect::<Vec<_>>() }))
+            .filter(|file| file["diagnostics"].as_array().is_some_and(|d| !d.is_empty()))
+            .collect(),
+    )
 }
 
 /// The JSON-RPC result of an `openDiff` call, as texts.
@@ -362,6 +382,47 @@ pub fn ide_selection(ide: State<'_, Option<Ide>>, selection: Value) -> Result<()
     Ok(())
 }
 
+/// A file's problems from one source (`lint`, `lsp`), for `getDiagnostics`; Claude is told they changed.
+#[tauri::command]
+pub fn ide_diagnostics(
+    ide: State<'_, Option<Ide>>,
+    uri: String,
+    source: String,
+    diagnostics: Vec<Value>,
+) -> Result<()> {
+    let Some(ide) = ide.inner() else { return Ok(()) };
+    let mut shared = ide.shared.lock().map_err(|e| e.to_string())?;
+    let file = shared.diagnostics.entry(uri.clone()).or_default();
+    if file.get(&source) == Some(&diagnostics) {
+        return Ok(());
+    }
+    file.insert(source, diagnostics);
+    Ide::broadcast(
+        &mut shared,
+        &json!({ "jsonrpc": "2.0", "method": "diagnostics_changed", "params": { "uris": [uri] } }),
+    );
+    Ok(())
+}
+
+/// Sends lines of a file to the agents as an @-mention (lines from 0), as VS Code's ⌥⌘K; how many agents got it.
+#[tauri::command]
+pub fn ide_at_mention(
+    ide: State<'_, Option<Ide>>,
+    file_path: String,
+    line_start: Option<u32>,
+    line_end: Option<u32>,
+) -> Result<usize> {
+    let Some(ide) = ide.inner() else { return Ok(0) };
+    let mut shared = ide.shared.lock().map_err(|e| e.to_string())?;
+    Ide::broadcast(
+        &mut shared,
+        &json!({ "jsonrpc": "2.0", "method": "at_mentioned", "params": {
+            "filePath": file_path, "lineStart": line_start, "lineEnd": line_end,
+        } }),
+    );
+    Ok(shared.clients.len())
+}
+
 /// The open files, and the project's folders (written in the lock file).
 #[tauri::command]
 pub fn ide_workspace(ide: State<'_, Option<Ide>>, folders: Vec<String>, editors: Vec<Value>) -> Result<()> {
@@ -382,6 +443,30 @@ pub fn ide_workspace(ide: State<'_, Option<Ide>>, folders: Vec<String>, editors:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gives_each_files_problems_from_every_source() {
+        let mut all = std::collections::BTreeMap::new();
+        let problem = |m: &str| json!({ "message": m, "severity": "Error" });
+        all.entry("file:///p/a.ts".to_owned())
+            .or_insert_with(std::collections::BTreeMap::new)
+            .insert("lint".to_owned(), vec![problem("unused")]);
+        all.get_mut("file:///p/a.ts")
+            .unwrap()
+            .insert("lsp".to_owned(), vec![problem("type")]);
+        all.entry("file:///p/b.ts".to_owned())
+            .or_default()
+            .insert("lint".to_owned(), vec![]);
+        let every = diagnostics_of(&all, None);
+        assert_eq!(
+            every.as_array().unwrap().len(),
+            1,
+            "files without problems are left out"
+        );
+        assert_eq!(every[0]["diagnostics"].as_array().unwrap().len(), 2);
+        assert_eq!(diagnostics_of(&all, Some("/p/a.ts"))[0]["uri"], "file:///p/a.ts");
+        assert_eq!(diagnostics_of(&all, Some("file:///p/c.ts")), json!([]));
+    }
 
     #[test]
     fn lists_the_tools_claude_uses() {

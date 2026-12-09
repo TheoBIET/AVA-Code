@@ -40,7 +40,17 @@ import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
-import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile, serveFile } from '@/lib/native';
+import {
+  browserGo,
+  ideAtMention,
+  ideDiagnostics,
+  ideDiff,
+  ideSelection,
+  ideWorkspace,
+  onIdeDiff,
+  onIdeOpenFile,
+  serveFile,
+} from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import {
@@ -214,8 +224,18 @@ export function CodeView({
       ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
       : undefined;
   const selectionTimer = useRef<number | undefined>(undefined);
+  // The last selection, for ⌥⌘K: its file and lines (from 0), none when it is empty.
+  const lastSelection = useRef<{ filePath: string; lines: [number, number] | null } | null>(null);
   function reportSelection(view: EditorView, path: string) {
     if (!root || !path) return;
+    const { from, to } = view.state.selection.main;
+    const last = view.state.doc.lineAt(to);
+    lastSelection.current = {
+      filePath: `${root}/${path}`,
+      // A selection ending at a line's start does not take that line, as in VS Code.
+      lines:
+        from === to ? null : [view.state.doc.lineAt(from).number - 1, last.number - 1 - (to === last.from ? 1 : 0)],
+    };
     window.clearTimeout(selectionTimer.current);
     selectionTimer.current = window.setTimeout(() => {
       const { from, to } = view.state.selection.main;
@@ -315,9 +335,15 @@ export function CodeView({
       'markdownPreview',
       'splitRight',
       'splitDown',
+      'sendToClaude',
     ],
     (id) => {
       if (!visible) return;
+      if (id === 'sendToClaude' && active && fileActive) {
+        const filePath = `${root}/${active}`;
+        const lines = lastSelection.current?.filePath === filePath ? lastSelection.current.lines : null;
+        void ideAtMention(filePath, lines?.[0] ?? null, lines?.[1] ?? null);
+      }
       if (id === 'saveAll') void editor.saveAll();
       if (id === 'formatDocument' && active && fileActive) void format(active);
       if (id === 'reopenClosedEditor') editor.reopen();
@@ -523,6 +549,24 @@ export function CodeView({
       run.cancelled = true;
     };
   }, [active, saved, project.id, project.path]);
+
+  // Claude Code's getDiagnostics reads the linters' problems too.
+  useEffect(() => {
+    if (!root || !lint || lint.running) return;
+    ideDiagnostics(
+      `file://${encodeURI(`${root}/${lint.path}`)}`,
+      'lint',
+      lint.result.diagnostics.map((d) => ({
+        message: d.message,
+        severity: ({ error: 'Error', warning: 'Warning', info: 'Information' } as const)[d.severity],
+        range: {
+          start: { line: d.line - 1, character: d.column - 1 },
+          end: { line: d.endLine - 1, character: d.endColumn - 1 },
+        },
+        source: d.source,
+      })),
+    );
+  }, [lint, root]);
 
   // The status bar shows the problems of the file on screen.
   useEffect(() => {

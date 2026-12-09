@@ -58,6 +58,7 @@ export type CommandId =
   | 'reopenClosedEditor'
   | 'navigateBack'
   | 'openKeybindings'
+  | 'sendToClaude'
   | 'gitFetch'
   | 'runTask'
   | 'gitPull'
@@ -120,6 +121,7 @@ export const COMMANDS: Command[] = [
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
   { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
+  { id: 'sendToClaude', label: 'Send selection to Claude Code (@-mention)', group: 'Editor', keys: ['mod+alt+k'] },
   { id: 'openKeybindings', label: 'Open keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },

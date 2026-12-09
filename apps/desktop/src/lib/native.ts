@@ -268,6 +268,30 @@ export function ideSelection(selection: unknown): void {
   void invoke('ide_selection', { selection }).catch(() => {});
 }
 
+/** One problem as Claude Code's `getDiagnostics` reads it, VS Code's shape: lines and characters from 0. */
+export type IdeDiagnostic = {
+  message: string;
+  severity: 'Error' | 'Warning' | 'Information' | 'Hint';
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  source?: string;
+};
+
+/** A file's problems from one source (`lint`, `lsp`), for Claude Code's `getDiagnostics`. */
+export function ideDiagnostics(uri: string, source: 'lint' | 'lsp', diagnostics: IdeDiagnostic[]): void {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  void invoke('ide_diagnostics', { uri, source, diagnostics }).catch(() => {});
+}
+
+/** Sends lines of a file to Claude Code as an @-mention (lines from 0); how many agents got it. */
+export async function ideAtMention(
+  filePath: string,
+  lineStart: number | null,
+  lineEnd: number | null,
+): Promise<number> {
+  if (!('__TAURI_INTERNALS__' in window)) return 0;
+  return invoke<number>('ide_at_mention', { filePath, lineStart, lineEnd }).catch(() => 0);
+}
+
 /** The project's folder and the open files, for Claude Code's IDE link. */
 export function ideWorkspace(folders: string[], editors: unknown[]): void {
   if (!('__TAURI_INTERNALS__' in window)) return;
