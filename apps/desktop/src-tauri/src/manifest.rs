@@ -964,7 +964,10 @@ mod tests {
         let (manifest, workspace) = tauri::async_runtime::block_on(read_folder(&root, "")).unwrap();
         assert!(manifest.is_some());
         let workspace = workspace.unwrap();
-        assert!(workspace.packages.iter().any(|p| p.path == "apps/desktop"), "{workspace:?}");
+        assert!(
+            workspace.packages.iter().any(|p| p.path == "apps/desktop"),
+            "{workspace:?}"
+        );
     }
 
     #[test]
