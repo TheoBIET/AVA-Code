@@ -18,7 +18,28 @@ const TEMPLATES: { title: string; details: string; state: string }[] = [
 ];
 
 const PLACEHOLDERS =
-  '{project} {session} {branch} {file} {file_name} {file_extension} {folder} {language} {line} {column} {problems} {errors} {warnings} {view} {agent} {app}';
+  '{project} {session} {branch} {file} {file_name} {file_extension} {folder} {language} {lang} {language_icon} {line} {column} {total_lines} {file_size} {problems} {errors} {warnings} {view} {agent} {app}';
+
+const IGNORES: { key: string; label: string; detail: string; placeholder: string }[] = [
+  {
+    key: 'discord.ignore.files',
+    label: 'Files',
+    detail: 'Patterns: *.env, secrets/**. Nothing shows while one of them is on screen.',
+    placeholder: '.env*, secrets/**',
+  },
+  {
+    key: 'discord.ignore.gitHosts',
+    label: 'Git hosts',
+    detail: 'Projects whose repository is on one of them.',
+    placeholder: 'gitlab.company.com',
+  },
+  {
+    key: 'discord.ignore.organizations',
+    label: 'Organizations',
+    detail: 'Projects whose repository belongs to one of them.',
+    placeholder: 'my-company',
+  },
+];
 
 /**
  * Discord Rich Presence, with the settings of vscord: on or off, privacy, elapsed time, idle, problems, buttons and
@@ -78,6 +99,11 @@ export function DiscordSettings() {
               </Row>
               {toggle('discord.idle.clear', 'Hide the activity while away')}
               {toggle(
+                'discord.swapImages',
+                'Swap the images',
+                'The language’s icon small, over AVA Code’s, rather than the other way round.',
+              )}
+              {toggle(
                 'discord.buttons.repository',
                 'Repository button',
                 'A button to the project’s GitHub repository. Anyone who sees your profile can open it.',
@@ -118,6 +144,40 @@ export function DiscordSettings() {
 
       {enabled && (
         <section className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-[15px] font-semibold">Hidden for</h3>
+            <p className="max-w-[65ch] text-muted">
+              Discord shows nothing while you work on these. Separate several with commas.
+            </p>
+          </div>
+          <div className="rounded-lg border border-border px-4">
+            {IGNORES.map((rule) => {
+              const current = value(rule.key);
+              const list = Array.isArray(current) ? current.filter((v) => typeof v === 'string') : [];
+              return (
+                <Row key={rule.key} label={rule.label} detail={rule.detail}>
+                  <Template
+                    value={list.join(', ')}
+                    placeholder={rule.placeholder}
+                    onSave={(v) =>
+                      set(
+                        rule.key,
+                        v
+                          .split(',')
+                          .map((item) => item.trim())
+                          .filter(Boolean),
+                      )
+                    }
+                    label={`Hide for these ${rule.label.toLowerCase()}`}
+                  />
+                </Row>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {enabled && (
+        <section className="flex flex-col gap-3">
           <h3 className="text-[15px] font-semibold">Custom button and application</h3>
           <div className="grid grid-cols-[9rem_1fr] items-center gap-3">
             <span className="text-[13px] text-muted">Button label</span>
@@ -146,12 +206,23 @@ export function DiscordSettings() {
 }
 
 /** A text setting, saved when the field is left or on Enter. */
-function Template({ value, onSave, label }: { value: string; onSave: (value: string) => void; label: string }) {
+function Template({
+  value,
+  onSave,
+  label,
+  placeholder,
+}: {
+  value: string;
+  onSave: (value: string) => void;
+  label: string;
+  placeholder?: string;
+}) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
     <Input
       aria-label={label}
+      placeholder={placeholder}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={() => text !== value && onSave(text)}

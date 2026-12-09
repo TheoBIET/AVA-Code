@@ -599,7 +599,16 @@ export function CodeView({
   const activeTab = tabs.find((t) => t.path === active);
   useEffect(() => {
     if (!visible || !activeTab) {
-      reportActivity({ file: null, line: null, column: null, language: null, terminal: null, browser: false });
+      reportActivity({
+        file: null,
+        line: null,
+        column: null,
+        language: null,
+        lines: null,
+        size: null,
+        terminal: null,
+        browser: false,
+      });
       return;
     }
     reportActivity({
@@ -608,6 +617,7 @@ export function CodeView({
       line: fileActive ? (cursor?.line ?? 1) : null,
       column: fileActive ? (cursor?.column ?? 1) : null,
       editing: fileActive && dirty(buffers.get(active)),
+      ...measure(fileActive ? buffers.get(active)?.text : undefined),
       terminal: activeTab.kind === 'terminal' ? { agent: activeTab.agent ? agentLabel(activeTab.agent) : null } : null,
       browser: activeTab.kind === 'browser',
     });
@@ -1453,6 +1463,14 @@ function Hint({ label, keys, onClick }: { label: string; keys: string; onClick: 
       </kbd>
     </button>
   );
+}
+
+/** A file's lines and bytes, for Discord's {total_lines} and {file_size}. */
+function measure(text: string | null | undefined): { lines: number | null; size: number | null } {
+  if (text === undefined || text === null) return { lines: null, size: null };
+  let lines = 1;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines += 1;
+  return { lines, size: new TextEncoder().encode(text).length };
 }
 
 const EMPTY: LintResult = { linters: [], diagnostics: [] };
