@@ -15,6 +15,8 @@ type Props = {
   onChange?: (markdown: string) => void;
   /** ⌘↵. */
   onSubmit?: () => void;
+  /** A chat's composer: Enter submits too, Shift+Enter makes a new line. */
+  submitOnEnter?: boolean;
   label: string;
   placeholder?: string;
 };
@@ -23,12 +25,20 @@ type Props = {
  * Every multi-line text field: rich text typed with Markdown shortcuts (`# `, `- `, `[ ] `, `**`, `` ` ``), stored
  * as Markdown. ⌘-click opens a link in the browser.
  */
-export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, placeholder = '' }: Props) {
+export function MarkdownEditor({
+  value,
+  onSave,
+  onChange,
+  onSubmit,
+  submitOnEnter = false,
+  label,
+  placeholder = '',
+}: Props) {
   // The editor is created once; its callbacks read the latest props through this ref.
-  const latest = useRef({ value, onSave, onChange, onSubmit });
+  const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter });
   useEffect(() => {
-    latest.current = { value, onSave, onChange, onSubmit };
-  }, [value, onSave, onChange, onSubmit]);
+    latest.current = { value, onSave, onChange, onSubmit, submitOnEnter };
+  }, [value, onSave, onChange, onSubmit, submitOnEnter]);
 
   const editor = useEditor({
     extensions: [
@@ -46,7 +56,8 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, place
     editorProps: {
       attributes: { class: 'markdown', 'aria-label': label, 'aria-multiline': 'true', role: 'textbox' },
       handleKeyDown: (_view, event) => {
-        if (event.key !== 'Enter' || !event.metaKey || !latest.current.onSubmit) return false;
+        if (event.key !== 'Enter' || !latest.current.onSubmit || event.isComposing) return false;
+        if (!event.metaKey && !(latest.current.submitOnEnter && !event.shiftKey)) return false;
         latest.current.onSubmit();
         return true;
       },

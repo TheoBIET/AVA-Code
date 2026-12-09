@@ -31,8 +31,10 @@ import {
 import { marked } from 'marked';
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 
+import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
 import {
   AGENT_NAMES,
+  type AgentKind,
   type AppRelease,
   type BranchBuild,
   type KeepAwakeStatus,
@@ -429,6 +431,60 @@ const SESSION_AGENTS = [
   { id: 'none', label: 'None', detail: 'Sessions open on their files; start an agent yourself.' },
 ] as const;
 
+const INTERFACES = [
+  { id: 'cli', label: 'Terminal', detail: 'Agents open as their command line, in a terminal tab.' },
+  {
+    id: 'chat',
+    label: 'Chat',
+    detail: 'Claude Code and Codex open as a conversation, with their tool calls and questions in the page.',
+  },
+] as const;
+
+/** How agents open, for all of them and for each one: a chat or a terminal. */
+function InterfaceSettings({ set }: { set: (key: string, value: unknown) => void }) {
+  const global = agentInterface('claude', useSettingValue(INTERFACE_KEY), null);
+  const own: Partial<Record<AgentKind, unknown>> = {
+    claude: useSettingValue(interfaceKey('claude')),
+    codex: useSettingValue(interfaceKey('codex')),
+  };
+  const name = (id: string) => INTERFACES.find((i) => i.id === id)?.label ?? id;
+  return (
+    <Group
+      title="Interface"
+      detail="How an agent opens when you start it. A tab can always be switched to the other from its menu."
+    >
+      <Choices
+        label="Agent interface"
+        value={global}
+        options={INTERFACES}
+        onChange={(v) => set(INTERFACE_KEY, v === 'cli' ? null : v)}
+      />
+      <div className="mt-3 rounded-lg border border-border px-4">
+        {(Object.keys(AGENT_NAMES) as AgentKind[]).map((kind) => (
+          <Row key={kind} label={AGENT_NAMES[kind]}>
+            {CHAT_AGENTS.includes(kind) ? (
+              <FieldSelect
+                aria-label={`${AGENT_NAMES[kind]} interface`}
+                value={own[kind] === 'chat' || own[kind] === 'cli' ? String(own[kind]) : ''}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  set(interfaceKey(kind), v === '' || v === global ? null : v);
+                }}
+              >
+                <option value="">Default ({name(global)})</option>
+                <option value="chat">Chat</option>
+                <option value="cli">Terminal</option>
+              </FieldSelect>
+            ) : (
+              <span className="text-[13px] text-muted">Terminal only</span>
+            )}
+          </Row>
+        ))}
+      </div>
+    </Group>
+  );
+}
+
 function SessionAgentSettings() {
   const agent = sessionAgent(useSettingValue(AGENT_KEY));
   const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
@@ -438,6 +494,7 @@ function SessionAgentSettings() {
   const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
   return (
     <>
+      <InterfaceSettings set={set} />
       <Group
         title="Session agent"
         detail="The agent that opens when you arrive on a session, in its folder, with the account it launches with."

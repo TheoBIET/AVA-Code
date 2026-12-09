@@ -43,6 +43,9 @@ export type LiveAgent = {
   conversation?: string | null;
   /** When its tab opened (ISO), to find a Codex conversation. */
   started?: string | null;
+  /** It was a chat (`chatId` is its transcript), not a terminal. */
+  ui?: 'chat';
+  chatId?: string;
 };
 
 export type CutOff = LiveAgent & { projectId: string };
@@ -195,13 +198,15 @@ export function resumeArgs(
   conversation: string | null,
 ): { args: string[]; conversation: string | null } {
   const base = agentArgs(kind, mode);
+  // An empty prompt is left out: the agent just picks the conversation up.
+  const say = prompt ? [prompt] : [];
   if (kind === 'claude') {
-    if (conversation) return { args: [...base, '--resume', conversation, prompt], conversation };
+    if (conversation) return { args: [...base, '--resume', conversation, ...say], conversation };
     const fresh = claudeLaunch(base);
-    return { args: [...fresh.args, prompt], conversation: fresh.conversation };
+    return { args: [...fresh.args, ...say], conversation: fresh.conversation };
   }
   if (kind === 'codex') {
-    return { args: conversation ? [...base, 'resume', conversation, prompt] : [...base, prompt], conversation };
+    return { args: conversation ? [...base, 'resume', conversation, ...say] : [...base, ...say], conversation };
   }
-  return { args: [prompt], conversation: null };
+  return { args: say, conversation: null };
 }

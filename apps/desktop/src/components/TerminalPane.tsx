@@ -36,6 +36,30 @@ function bellStyleOf(value: unknown): BellStyle {
   return value === 'visual' || value === 'sound' ? value : 'none';
 }
 
+/** The processes of the terminal tabs, by tab: to end one before its conversation goes on elsewhere. */
+const processes = new Map<string, number>();
+
+/** Ends a terminal tab's process and waits for it to be gone (3 s at most). */
+export async function stopTerminal(tab: string): Promise<void> {
+  const id = processes.get(tab);
+  if (id === undefined) return;
+  await new Promise<void>((resolve) => {
+    let off = () => {};
+    const done = () => {
+      window.clearTimeout(timer);
+      off();
+      resolve();
+    };
+    const timer = window.setTimeout(done, 3000);
+    void onTerminalExit((ended) => {
+      if (ended === id) done();
+    }).then((unlisten) => {
+      off = unlisten;
+    });
+    terminalClose(id).catch(done);
+  });
+}
+
 /** The terminal last focused, for the palette's terminal commands. */
 let focusedTerminal: { clear: () => void; find: () => void } | null = null;
 
@@ -108,6 +132,7 @@ export function TerminalPane({
   command,
   agent,
   member = null,
+  tab,
   dir,
   workspace,
   visible,
@@ -120,6 +145,8 @@ export function TerminalPane({
   agent: string | null;
   /** The team member the agent runs as. */
   member?: string | null;
+  /** The tab's key, to find its process (stopTerminal). */
+  tab?: string;
   dir: string | null;
   /** The folder the agent works in: its activity shows on the session. */
   workspace?: string | null;
@@ -300,6 +327,7 @@ export function TerminalPane({
     const run = { closed: false };
     const exits = onTerminalExit((ended, code) => {
       if (ended !== id.current) return;
+      if (tab) processes.delete(tab);
       if (agent && workspace) agentEnded(workspace);
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
@@ -322,7 +350,10 @@ export function TerminalPane({
       ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
-          else id.current = opened;
+          else {
+            id.current = opened;
+            if (tab) processes.set(tab, opened);
+          }
         },
         (e: unknown) => setError(String(e)),
       );
@@ -352,6 +383,7 @@ export function TerminalPane({
 
     return () => {
       run.closed = true;
+      if (tab) processes.delete(tab);
       stopDemo?.();
       resize.disconnect();
       restyle.disconnect();

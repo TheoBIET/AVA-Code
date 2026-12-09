@@ -10,7 +10,7 @@ import { api, type Encoding, type Eol, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff' | 'changes';
+  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'diff' | 'changes';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -27,6 +27,11 @@ export type EditorTab = {
   started?: string | null;
   /** The team member the agent runs as. */
   member?: string | null;
+  /** A chat resumes its conversation even before it has said anything (it began in a terminal, or was cut off). */
+  resume?: boolean;
+  /** A chat's first message, sent once it is ready (the resume note), and a note shown first. */
+  prompt?: string | null;
+  notice?: string | null;
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
@@ -42,11 +47,12 @@ export type EditorTab = {
 };
 
 /** Tabs that go with the session they were opened in when another is chosen; the others are made again on demand. */
-const KEPT_KINDS = new Set(['terminal', 'browser', 'diff']);
+const KEPT_KINDS = new Set(['terminal', 'chat', 'browser', 'diff']);
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
 export const isFilePath = (path: string) =>
   !path.startsWith('terminal:') &&
+  !path.startsWith('chat:') &&
   !path.startsWith('browser-') &&
   !path.startsWith('docker:') &&
   !path.startsWith('diff:') &&
@@ -295,7 +301,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const add = useCallback((tab: EditorTab) => {
     const here = sessionRef.current;
     const stamped: EditorTab =
-      tab.kind === 'terminal' ? { ...tab, workspace: tab.workspace ?? here } : { ...tab, session: tab.session ?? here };
+      tab.kind === 'terminal' || tab.kind === 'chat'
+        ? { ...tab, workspace: tab.workspace ?? here }
+        : { ...tab, session: tab.session ?? here };
     setLayout((l) => {
       const g = l.groups[l.focus];
       if (!g) return l;
@@ -337,6 +345,80 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       return path;
     },
     [add],
+  );
+
+  /** A chat with an agent, in the current folder. `chatId` brings back a transcript (an agent cut off by a restart). */
+  const openChat = useCallback(
+    (
+      title: string,
+      agent: string,
+      inWorkspace: string | null,
+      conversation: string | null = null,
+      more: Pick<EditorTab, 'resume' | 'prompt' | 'notice'> & { chatId?: string } = {},
+    ) => {
+      const { chatId, ...rest } = more;
+      const path = `chat:${chatId ?? crypto.randomUUID()}`;
+      add({
+        path,
+        preview: false,
+        kind: 'chat',
+        title,
+        agent,
+        workspace: inWorkspace,
+        conversation,
+        started: new Date().toISOString(),
+        ...rest,
+      });
+      return path;
+    },
+    [add],
+  );
+
+  /** The conversation a chat found (its first line says which). */
+  const setConversation = useCallback((path: string, conversation: string) => {
+    setLayout((l) =>
+      l.tabs.some((t) => t.path === path && t.conversation !== conversation)
+        ? { ...l, tabs: l.tabs.map((t) => (t.path === path ? { ...t, conversation } : t)) }
+        : l,
+    );
+  }, []);
+
+  /**
+   * An agent's tab becomes a chat or a terminal on the same conversation, in the same place. `command` is the
+   * terminal's arguments (resuming `conversation`); a chat resumes it by itself.
+   */
+  const setInterface = useCallback(
+    (path: string, kind: 'chat' | 'terminal', conversation: string, command: string[]) => {
+      const next = `${kind}:${crypto.randomUUID()}`;
+      setLayout((l) => {
+        const tab = l.tabs.find((t) => t.path === path);
+        if (!tab) return l;
+        const changed: EditorTab =
+          kind === 'terminal'
+            ? { ...tab, path: next, kind, command, conversation, resume: undefined, prompt: null, notice: null }
+            : {
+                ...tab,
+                path: next,
+                kind,
+                command: null,
+                conversation,
+                resume: true,
+                prompt: null,
+                notice: 'Continued from the terminal; earlier messages are in the conversation.',
+              };
+        return {
+          ...l,
+          tabs: l.tabs.map((t) => (t.path === path ? changed : t)),
+          groups: l.groups.map((g) => ({
+            ...g,
+            paths: g.paths.map((p) => (p === path ? next : p)),
+            active: g.active === path ? next : g.active,
+          })),
+        };
+      });
+      return next;
+    },
+    [],
   );
 
   const openBrowser = useCallback(
@@ -474,7 +556,13 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       let next = l;
       g.paths.forEach((p, index) => {
         const t = l.tabs.find((x) => x.path === p);
-        if (!which(p, index, g.paths) || t?.pinned || t?.kind === 'terminal' || dirty(buffersRef.current.get(p)))
+        if (
+          !which(p, index, g.paths) ||
+          t?.pinned ||
+          t?.kind === 'terminal' ||
+          t?.kind === 'chat' ||
+          dirty(buffersRef.current.get(p))
+        )
           return;
         next = without(
           next,
@@ -700,6 +788,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     focusGroup,
     open,
     openTerminal,
+    openChat,
+    setConversation,
+    setInterface,
     openBrowser,
     openDocker,
     openDiff,
@@ -864,7 +955,7 @@ type Stored = {
  */
 function belongs(tab: EditorTab, session: string | null, home: string | null): boolean {
   if (isFile(tab)) return true;
-  const own = tab.kind === 'terminal' ? (tab.workspace ?? null) : (tab.session ?? null);
+  const own = tab.kind === 'terminal' || tab.kind === 'chat' ? (tab.workspace ?? null) : (tab.session ?? null);
   return (own === home ? null : own) === session;
 }
 

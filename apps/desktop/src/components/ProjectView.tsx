@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
+import { useAgentInterface } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
@@ -305,6 +306,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   const agentSetting = sessionAgent(own(AGENT_KEY, useSettingValue(AGENT_KEY)));
   const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
   const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
+  const interfaceOf = useAgentInterface();
   /** Opens the folder's agent (or shows the one running there); `show` brings the Code tab up. */
   function startAgent(workspace: string, show = true) {
     if (agentSetting === 'none') return;
@@ -314,9 +316,14 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
       if (show) onTab('code');
       return;
     }
+    const name = workspace.split('/').pop() ?? '';
+    if (interfaceOf(agentSetting) === 'chat') {
+      editorState.openChat(`${AGENT_NAMES[agentSetting]} · ${name}`, agentSetting, workspace);
+      if (show) onTab('code');
+      return;
+    }
     const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
     const launch = agentSetting === 'claude' ? claudeLaunch(args) : { args, conversation: null };
-    const name = workspace.split('/').pop() ?? '';
     editorState.openTerminal(
       launch.args,
       `${AGENT_NAMES[agentSetting]} · ${name}`,
@@ -397,9 +404,10 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     recordLive(
       project.id,
       editorState.tabs.flatMap((t) =>
-        t.kind === 'terminal' && t.agent && isAgentKind(t.agent)
+        (t.kind === 'terminal' || t.kind === 'chat') && t.agent && isAgentKind(t.agent)
           ? [
               {
+                ...(t.kind === 'chat' ? { ui: 'chat' as const, chatId: t.path.slice('chat:'.length) } : {}),
                 agent: t.agent,
                 workspace: t.workspace ?? null,
                 dir: t.dir ?? null,
@@ -425,6 +433,16 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
         const prompt = resumePrompt(template, a, project.name, null, crashed, stopped, updated);
         const mode = a.agent === 'claude' ? claudeMode : codexMode;
         const open = (conversation: string | null) => {
+          if (a.ui === 'chat') {
+            // The chat comes back with its transcript, and the agent is told what happened as a first message.
+            editorState.openChat(a.title, a.agent, a.workspace, conversation, {
+              chatId: a.chatId,
+              resume: conversation !== null,
+              prompt,
+            });
+            onTab('code');
+            return;
+          }
           const resumed = resumeArgs(a.agent, mode, prompt, conversation);
           editorState.openTerminal(resumed.args, a.title, a.dir, a.agent, a.workspace, resumed.conversation);
           onTab('code');

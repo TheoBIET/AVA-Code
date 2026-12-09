@@ -9,6 +9,7 @@ import {
   FileCode2,
   GitCompare,
   Globe,
+  MessagesSquare,
   LayoutGrid,
   Plus,
   Rows2,
@@ -23,6 +24,7 @@ import {
   type DragEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -31,6 +33,7 @@ import {
   useState,
 } from 'react';
 
+import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
 import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
 import { AGENT_NAMES, type AgentKind, type AiProviderId, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
@@ -57,7 +60,7 @@ import {
 } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
-import { claudeLaunch } from '@/lib/resume';
+import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { setEditing } from '@/lib/timeTracking';
 import {
@@ -73,6 +76,7 @@ import {
 } from '@/lib/useEditor';
 
 import { BrowserPane } from './BrowserPane';
+import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
@@ -81,7 +85,7 @@ import { useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
 import { SkeletonCode } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
-import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal } from './TerminalPane';
+import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
 
@@ -420,12 +424,37 @@ export function CodeView({
   const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
   const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
 
-  /** An agent in a new terminal tab of the focused group, in the current folder. */
+  const interfaceOf = useAgentInterface();
+  /** An agent in a new chat or terminal tab (as its interface setting says) of the focused group, in the current folder. */
   function openAgent(kind: AgentKind) {
+    const name = (root ?? '').split('/').pop() ?? '';
+    if (interfaceOf(kind) === 'chat') {
+      editor.openChat(`${AGENT_NAMES[kind]} · ${name}`, kind, root ?? null);
+      return;
+    }
     const args = agentArgs(kind, kind === 'claude' ? claudeMode : codexMode);
     const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
-    const name = (root ?? '').split('/').pop() ?? '';
     editor.openTerminal(launch.args, `${AGENT_NAMES[kind]} · ${name}`, null, kind, root ?? null, launch.conversation);
+  }
+
+  /**
+   * The same conversation in the other interface: the running process ends first (3 s at most), so a conversation
+   * never runs twice. A Codex terminal learns its conversation from Codex's own files.
+   */
+  async function switchInterface(tab: EditorTab, to: 'chat' | 'terminal') {
+    if (!tab.agent || !CHAT_AGENTS.includes(tab.agent as AgentKind)) return;
+    const kind = tab.agent as AgentKind;
+    let conversation = tab.conversation ?? null;
+    if (!conversation && kind === 'codex' && tab.started) {
+      conversation = await api.codexConversation(tab.workspace ?? root ?? '', tab.started).catch(() => null);
+    }
+    if (!conversation) return;
+    await Promise.race([
+      tab.kind === 'chat' ? stopChat(tab.path.slice('chat:'.length)) : stopTerminal(tab.path),
+      new Promise((resolve) => window.setTimeout(resolve, 3000)),
+    ]);
+    const mode = kind === 'claude' ? claudeMode : codexMode;
+    editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
   }
 
   function addMenu(event: MouseEvent, at: number) {
@@ -534,7 +563,24 @@ export function CodeView({
       onSelect: () => editor.togglePinned(path),
     };
     if (tab && !isFilePath(path)) {
+      const switching =
+        (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent && CHAT_AGENTS.includes(tab.agent as AgentKind)
+          ? [
+              {
+                label: tab.kind === 'chat' ? 'Open as terminal' : 'Open as chat',
+                icon: tab.kind === 'chat' ? SquareTerminal : MessagesSquare,
+                disabled: !tab.conversation && !(tab.agent === 'codex' && tab.started),
+                hint:
+                  !tab.conversation && !(tab.agent === 'codex' && tab.started)
+                    ? "AVA doesn't know this conversation yet"
+                    : undefined,
+                onSelect: () => void switchInterface(tab, tab.kind === 'chat' ? 'terminal' : 'chat'),
+              },
+              'separator' as const,
+            ]
+          : [];
       openMenu(event, [
+        ...switching,
         { label: 'Close', onSelect: () => editor.close(path, at) },
         ...closing,
         pinning,
@@ -798,7 +844,7 @@ export function CodeView({
               onFocusCapture={() => editor.focusGroup(at)}
               {...dropProps(at)}
               className={`relative min-h-0 min-w-0 flex-col ${edges} ${
-                shown?.kind === 'terminal' || shown?.kind === 'browser' ? 'hidden' : 'flex'
+                shown?.kind === 'terminal' || shown?.kind === 'chat' || shown?.kind === 'browser' ? 'hidden' : 'flex'
               }`}
             >
               {dropHint(at)}
@@ -890,10 +936,57 @@ export function CodeView({
           ];
         })}
         {tabs.map((tab) => {
-          if (tab.kind !== 'terminal' && tab.kind !== 'browser') return null;
+          if (tab.kind !== 'terminal' && tab.kind !== 'chat' && tab.kind !== 'browser') return null;
           const at = groupOf(tab.path);
           const cell = grid.cell(Math.max(0, at));
           const shown = visible && at >= 0 && groups[at]?.active === tab.path;
+          let pane: ReactNode;
+          if (tab.kind === 'chat' && tab.agent && CHAT_AGENTS.includes(tab.agent as AgentKind)) {
+            pane = (
+              <ChatPane
+                key={`${tab.path}:${tab.kind}`}
+                projectId={project.id}
+                chatId={tab.path.slice('chat:'.length)}
+                agent={tab.agent as AgentKind}
+                workspace={tab.workspace ?? project.path ?? null}
+                conversation={tab.conversation ?? null}
+                resume={tab.resume ?? false}
+                prompt={tab.prompt ?? null}
+                notice={tab.notice ?? null}
+                mode={String((tab.agent === 'claude' ? claudeMode : codexMode) ?? '') || null}
+                visible={shown}
+                onConversation={(id) => editor.setConversation(tab.path, id)}
+                onOpenFile={(file) => openFromTerminal(file, 1)}
+                onSwitch={() => void switchInterface(tab, 'terminal')}
+              />
+            );
+          } else if (tab.kind === 'terminal') {
+            pane = (
+              <TerminalPane
+                tab={tab.path}
+                projectId={project.id}
+                command={tab.command ?? null}
+                dir={tab.dir ?? null}
+                agent={tab.agent ?? null}
+                member={tab.member ?? null}
+                workspace={tab.workspace ?? project.path ?? null}
+                visible={shown}
+                onTitle={(title) => editor.describe(tab.path, { title })}
+                onOpenFile={openFromTerminal}
+                onOpenUrl={(url) => editor.openBrowser(url)}
+              />
+            );
+          } else {
+            pane = (
+              <BrowserPane
+                label={tab.path}
+                url={tab.url ?? 'about:blank'}
+                visible={shown}
+                onDescribe={(info) => editor.describe(tab.path, info)}
+                onNewTab={(url) => editor.openBrowser(url)}
+              />
+            );
+          }
           return (
             <div
               key={tab.path}
@@ -904,28 +997,7 @@ export function CodeView({
               className={`relative min-h-0 min-w-0 flex-col ${shown ? 'flex' : 'hidden'} ${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`}
             >
               {at >= 0 && dropHint(at)}
-              {tab.kind === 'terminal' ? (
-                <TerminalPane
-                  projectId={project.id}
-                  command={tab.command ?? null}
-                  dir={tab.dir ?? null}
-                  agent={tab.agent ?? null}
-                  member={tab.member ?? null}
-                  workspace={tab.workspace ?? project.path ?? null}
-                  visible={shown}
-                  onTitle={(title) => editor.describe(tab.path, { title })}
-                  onOpenFile={openFromTerminal}
-                  onOpenUrl={(url) => editor.openBrowser(url)}
-                />
-              ) : (
-                <BrowserPane
-                  label={tab.path}
-                  url={tab.url ?? 'about:blank'}
-                  visible={shown}
-                  onDescribe={(info) => editor.describe(tab.path, info)}
-                  onNewTab={(url) => editor.openBrowser(url)}
-                />
-              )}
+              {pane}
             </div>
           );
         })}
@@ -1527,7 +1599,7 @@ const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
 
 function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'docker') return 'Docker';
-  if (tab.kind === 'terminal') return tab.title || 'Terminal';
+  if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
   return baseName(tab.path);
 }
@@ -1540,6 +1612,7 @@ function tabTitle(tab: EditorTab): string {
 
 function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'chat') return <MessagesSquare className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;

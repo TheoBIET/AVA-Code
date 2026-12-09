@@ -1,7 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-import type { Project } from './api';
+import type { ChatEvent, Project } from './api';
 
 /** Terminals, browser tabs and Docker need the app; in a plain browser (`pnpm dev:web`) they say so. */
 export const native = isTauri();
@@ -44,6 +44,36 @@ export function onTerminalExit(handler: (id: number, code: number | null) => voi
   if (!native) return Promise.resolve(() => {});
   return listen<{ id: number; code: number | null }>('terminal-exit', (e) => handler(e.payload.id, e.payload.code));
 }
+
+// Chats with agents.
+
+export type ChatStart = {
+  projectId: string;
+  chatId: string;
+  agent: string;
+  workspace: string | null;
+  conversation: string | null;
+  /** The conversation already has messages (or began in a terminal): resume it instead of starting it. */
+  resume: boolean;
+  /** Claude Code's permission mode or Codex's approval setting. */
+  mode: string | null;
+  /** A note the chat starts with. */
+  notice: string | null;
+};
+
+export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {
+  if (!native) needsApp();
+  const events = new Channel<ChatEvent>();
+  events.onmessage = onEvent;
+  return invoke('chat_open', { ...start, events });
+}
+export const chatSend = (id: number, text: string) => invoke<void>('chat_send', { id, text });
+export const chatAnswer = (id: number, request: string, allow: boolean, always: boolean) =>
+  invoke<void>('chat_answer', { id, request, allow, always });
+export const chatInterrupt = (id: number) => invoke<void>('chat_interrupt', { id });
+export const chatClose = (id: number) => invoke<void>('chat_close', { id });
+export const chatHistory = (chatId: string) =>
+  native ? invoke<ChatEvent[]>('chat_history', { chatId }) : Promise.resolve<ChatEvent[]>([]);
 
 // Browser tabs.
 

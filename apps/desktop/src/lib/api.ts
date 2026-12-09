@@ -876,6 +876,26 @@ export type McpHit = {
   options: McpInstall[];
 };
 
+/** What happens in a chat with an agent (chat.rs). `tool` events of one call share an id; later ones leave name and summary empty. */
+export type ChatEvent =
+  | { type: 'ready'; conversation: string; model?: string | null }
+  | { type: 'user'; text: string }
+  | { type: 'delta'; text: string }
+  | { type: 'message'; text: string }
+  | {
+      type: 'tool';
+      id: string;
+      name: string;
+      summary: string;
+      status: 'running' | 'done' | 'failed';
+      output?: string | null;
+    }
+  | { type: 'permission'; request: string; tool: string; summary: string }
+  | { type: 'answered'; request: string; allowed: boolean }
+  | { type: 'turnEnd'; error?: string | null; cost?: number | null }
+  | { type: 'notice'; text: string }
+  | { type: 'exit'; code?: number | null; error?: string | null };
+
 export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
 
 export const AGENT_NAMES: Record<AgentKind, string> = {

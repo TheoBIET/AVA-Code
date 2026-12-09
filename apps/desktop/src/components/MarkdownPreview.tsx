@@ -71,11 +71,14 @@ export function MarkdownPreview({
   text,
   path,
   onOpenFile,
+  inline = false,
 }: {
   projectId: string;
   text: string;
   path: string;
   onOpenFile: (path: string) => void;
+  /** Part of a page (a chat reply): no scroller and no page padding. */
+  inline?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   // Typing re-renders a beat later, not at each key.
@@ -228,6 +231,13 @@ export function MarkdownPreview({
     }
   }
 
+  if (inline) {
+    return (
+      <div onClick={onClick}>
+        <div ref={host} className="readme" />
+      </div>
+    );
+  }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" onClick={onClick}>
       <div ref={host} className="readme mx-auto max-w-3xl px-8 py-6" />
