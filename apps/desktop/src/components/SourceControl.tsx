@@ -21,6 +21,7 @@ import { baseName } from '@/lib/format';
 import { CommitBox } from './CommitBox';
 import { FileIcon } from './FileExplorer';
 import { useOverlay } from './Overlay';
+import { Skeleton } from './Skeleton';
 import { IconButton } from './ui';
 
 const TONES: Record<string, string> = {
@@ -523,7 +524,13 @@ function BranchPicker({
               </button>
             </li>
           )}
-          {branches === null && !error && <li className="px-2.5 py-1 text-xs text-muted">Reading the branches…</li>}
+          {branches === null && !error && (
+            <li aria-busy="true" aria-label="Reading the branches" className="flex flex-col gap-2 px-2.5 py-1.5">
+              <Skeleton className="h-3 w-3/5" />
+              <Skeleton className="h-3 w-2/5" />
+              <Skeleton className="h-3 w-1/2" />
+            </li>
+          )}
           {error && <li className="px-2.5 py-1 text-xs text-danger">{error}</li>}
           {shown.map((branch) => (
             <li key={branch.name}>

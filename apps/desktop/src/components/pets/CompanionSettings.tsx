@@ -19,6 +19,7 @@ import {
 } from '@/lib/pets';
 
 import { Row, Stepper, Toggle } from '../AppearanceSettings';
+import { Skeleton } from '../Skeleton';
 import { Button, Input } from '../ui';
 import { PetSprite } from './PetSprite';
 
@@ -279,7 +280,19 @@ function Catalog({ installed, onInstalled }: { installed: string[]; onInstalled:
       )}
       <div ref={scroller} className="h-[400px] overflow-y-auto rounded-lg border border-border">
         {total === 0 && <p className="px-4 py-8 text-center text-muted">No pet matches “{query}”.</p>}
-        {total === null && !error && <p className="px-4 py-8 text-center text-muted">Loading petdex.dev…</p>}
+        {total === null && !error && (
+          <div aria-busy="true" aria-label="Loading petdex.dev" className="flex flex-col gap-3 p-4">
+            {Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="size-10 shrink-0 rounded-md" />
+                <div className="flex flex-1 flex-col gap-2">
+                  <Skeleton className="h-3 w-1/3" />
+                  <Skeleton className="h-3 w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         <div style={{ height: virtual.getTotalSize() }} className="relative">
           {items.map((row) => (
             <div

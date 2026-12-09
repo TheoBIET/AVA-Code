@@ -9,6 +9,7 @@ import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { ServiceForm } from './ServiceForm';
 import { ServiceIconButton } from './ServiceIcon';
+import { Skeleton } from './Skeleton';
 import { IconButton } from './ui';
 
 type Props = {
@@ -104,8 +105,9 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
 
       <div className="flex shrink-0 items-center gap-1">
         {inspecting ? (
-          <span className="flex items-center gap-1.5 text-xs text-muted">
-            <RotateCw className="size-3 animate-spin" /> Reading repository…
+          <span aria-busy="true" aria-label="Reading repository" className="flex items-center gap-1">
+            <Skeleton className="h-5 w-14 rounded-md" />
+            <Skeleton className="h-5 w-10 rounded-md" />
           </span>
         ) : (
           manifest?.stack.map((label) => {
