@@ -1535,15 +1535,22 @@ export const browserBackend: Backend = {
   ],
   cliUpdate: async () => {},
   resources: async () => {
-    const wobble = () => 1 + (Math.random() - 0.5) * 0.08;
+    // A slow drift plus a little noise, so the task manager's charts move believably.
+    const t = Date.now() / 1000;
+    const wobble = (phase = 0) =>
+      1 + Math.sin(t / 23 + phase) * 0.06 + Math.sin(t / 5 + phase * 3) * 0.015 + (Math.random() - 0.5) * 0.02;
     return {
-      app: { cpu: 0.4, memory: 182e6 * wobble() },
+      totalMemory: 24 * 2 ** 30,
+      app: { cpu: 1.2 * wobble(9) + Math.max(0, Math.sin(t / 7)) * 2, memory: 182e6 * wobble(9) },
       agents: sampleAgents.map((agent, i) => ({
         pid: 66_792 + i * 311,
         kind: agent.kind,
         cwd: agent.cwd,
         folder: agent.cwd,
-        load: { cpu: agent.cpu * wobble(), memory: agent.memory * wobble() },
+        load: {
+          cpu: agent.cpu * wobble(i) * (1 + Math.max(0, Math.sin(t / 5 + i * 2)) * 0.8),
+          memory: agent.memory * wobble(i),
+        },
         processes: 6 + i * 5,
         elapsed: agent.elapsed,
       })),

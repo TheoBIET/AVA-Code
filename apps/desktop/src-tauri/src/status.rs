@@ -247,6 +247,22 @@ pub struct Resources {
     /// AVA Code itself.
     app: Load,
     agents: Vec<AgentProcess>,
+    /// The Mac's physical memory in bytes, 0 when unknown.
+    total_memory: u64,
+}
+
+/// The Mac's physical memory, read once: it does not change while the app runs.
+fn total_memory() -> u64 {
+    static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TOTAL.get_or_init(|| {
+        Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0)
+    })
 }
 
 /// What the running agents and AVA Code use, each with the processes they started.
@@ -323,6 +339,7 @@ fn scan_resources() -> Resources {
     Resources {
         app: tree(std::process::id()).0,
         agents,
+        total_memory: total_memory(),
     }
 }
 

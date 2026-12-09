@@ -941,7 +941,12 @@ export type AgentProcess = {
   /** Seconds. */
   elapsed: number;
 };
-export type Resources = { app: Load; agents: AgentProcess[] };
+export type Resources = {
+  app: Load;
+  agents: AgentProcess[];
+  /** The Mac's physical memory in bytes, 0 when unknown. */
+  totalMemory: number;
+};
 export type Port = {
   port: number;
   pid: number;

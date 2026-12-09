@@ -147,6 +147,7 @@ export type DockerActions = ReturnType<typeof useDockerActions>;
 export function Sparkline({
   series,
   max,
+  fit = false,
   height = 36,
   hover,
   onHover,
@@ -154,15 +155,20 @@ export function Sparkline({
   series: number[][];
   /** The top of the scale; the largest value when not given. */
   max?: number;
+  /** Scale to the range of the values rather than from zero: for figures that move little, like memory. */
+  fit?: boolean;
   height?: number;
   hover: number | null;
   onHover: (index: number | null) => void;
 }) {
   const width = 200;
   const count = Math.max(2, ...series.map((s) => s.length));
-  const top = Math.max(max ?? 0, ...series.flat(), 1e-9) * (max ? 1 : 1.15);
+  const all = series.flat();
+  const low = fit && all.length ? Math.min(...all) : 0;
+  const high = Math.max(max ?? 0, ...all, 1e-9);
+  const top = low + (high - low || high) * (max ? 1 : 1.15);
   const x = (i: number, length: number) => ((i + count - length) / (count - 1)) * width;
-  const y = (v: number) => height - 1 - (v / top) * (height - 3);
+  const y = (v: number) => height - 1 - ((v - low) / (top - low)) * (height - 3);
   const path = (values: number[]) => values.map((v, i) => `${i ? 'L' : 'M'}${x(i, values.length)},${y(v)}`).join('');
   const first = series[0] ?? [];
   return (
@@ -216,7 +222,7 @@ export function Sparkline({
 }
 
 /** A metric: its name, its value now (or at the hovered sample), and its chart. */
-function Metric({
+export function Metric({
   icon: Icon,
   label,
   value,

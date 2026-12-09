@@ -39,7 +39,7 @@ export function StatusBar({
       <div className="flex-1" />
       <KeepAwakeSegment />
       <UpdatesSegment />
-      <ResourcesSegment projects={projects} />
+      <ResourcesSegment />
       <PortsSegment projects={projects} />
       <AppUpdateSegment />
     </footer>
