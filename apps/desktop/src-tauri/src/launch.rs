@@ -102,7 +102,7 @@ impl Launch {
                     out.extend(["--model".into(), model.clone()]);
                 }
             }
-            AgentKind::Cursor | AgentKind::Antigravity => {
+            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {
                 if let Some(model) = &self.model {
                     out.extend(["--model".into(), model.clone()]);
                 }
@@ -114,7 +114,10 @@ impl Launch {
     /// For runtimes without a system prompt, the identity leads the first prompt (the last argument when it is not a
     /// flag), or is the prompt.
     pub fn prompt_first(&self, args: &mut Vec<String>) {
-        if !matches!(self.runtime, AgentKind::Cursor | AgentKind::Antigravity) {
+        if !matches!(
+            self.runtime,
+            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo
+        ) {
             return;
         }
         match args.last_mut().filter(|a| !a.starts_with('-')) {
