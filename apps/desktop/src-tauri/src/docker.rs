@@ -1,11 +1,17 @@
 //! The explorer's Docker view, in the manner of VS Code's Docker extension: containers (grouped by Compose project),
-//! images, volumes and networks, read from the `docker` command, and their usual actions.
+//! images, volumes and networks, read from the `docker` command, and their usual actions. Each is marked as the
+//! project's or not, from the project's Dockerfiles and Compose files and from Compose's labels; `docker_stats` reads
+//! what the running containers use, for the monitoring cards.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value;
+use tauri::State;
+
+use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -18,6 +24,26 @@ pub struct DockerOverview {
     pub images: Vec<Image>,
     pub volumes: Vec<Volume>,
     pub networks: Vec<Network>,
+    /// What the project holds of Docker; `None` without a project folder.
+    pub scope: Option<Scope>,
+}
+
+/// The project's Docker files, and the Compose projects they make.
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Scope {
+    pub root: String,
+    pub files: Vec<DockerFile>,
+    pub compose_projects: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerFile {
+    /// Relative to the project's folder.
+    pub path: String,
+    /// `dockerfile` or `compose`.
+    pub kind: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +59,10 @@ pub struct Container {
     pub ports: Vec<Port>,
     pub compose_project: Option<String>,
     pub compose_service: Option<String>,
+    /// Started from the project's files.
+    pub in_project: bool,
+    #[serde(skip)]
+    working_dir: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -53,6 +83,7 @@ pub struct Image {
     pub created: String,
     /// A container uses it.
     pub in_use: bool,
+    pub in_project: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,6 +92,7 @@ pub struct Volume {
     pub name: String,
     pub driver: String,
     pub compose_project: Option<String>,
+    pub in_project: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,9 +103,10 @@ pub struct Network {
     pub driver: String,
     /// bridge, host and none come with Docker and cannot be removed.
     pub builtin: bool,
+    pub in_project: bool,
 }
 
-fn docker(args: &[&str]) -> Result<String> {
+pub(crate) fn docker(args: &[&str]) -> Result<String> {
     let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
     let output = Command::new(program)
         .args(args)
@@ -127,6 +160,197 @@ fn ports(text: &str) -> Vec<Port> {
     out
 }
 
+const SKIPPED: &[&str] = &[
+    "node_modules",
+    ".git",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    "vendor",
+    ".venv",
+    ".turbo",
+];
+
+fn is_compose(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    (name.starts_with("docker-compose") || name.starts_with("compose"))
+        && (name.ends_with(".yml") || name.ends_with(".yaml"))
+}
+
+fn is_dockerfile(name: &str) -> bool {
+    name == "Dockerfile" || name.starts_with("Dockerfile.") || name.ends_with(".Dockerfile") || name == "Containerfile"
+}
+
+/// The project's Dockerfiles and Compose files, a few folders deep.
+fn docker_files(root: &Path) -> Vec<(PathBuf, &'static str)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 4 && !SKIPPED.contains(&name.as_str()) {
+                    stack.push((path, depth + 1));
+                }
+            } else if is_compose(&name) {
+                out.push((path, "compose"));
+            } else if is_dockerfile(&name) {
+                out.push((path, "dockerfile"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What a Compose file names: its project (`name:`, else its folder's name) and the images it runs.
+fn compose_names(path: &Path) -> (String, Vec<String>) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let unquote = |v: &str| v.trim().trim_matches(|c| c == '"' || c == '\'').to_owned();
+    let project = text
+        .lines()
+        .find_map(|l| l.strip_prefix("name:").map(unquote))
+        .filter(|n| !n.is_empty() && !n.contains('$'))
+        .unwrap_or_else(|| {
+            let folder = path
+                .parent()
+                .and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().into_owned());
+            normalize(&folder.unwrap_or_default())
+        });
+    let images = text
+        .lines()
+        .filter(|l| l.starts_with([' ', '\t']))
+        .filter_map(|l| l.trim().strip_prefix("image:").map(unquote))
+        .filter(|i| !i.is_empty() && !i.contains('$'))
+        .collect();
+    (project, images)
+}
+
+/// Compose's project name for a folder: lowercase, letters, digits, `-` and `_`.
+fn normalize(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
+}
+
+/// Marks what belongs to the project: started from its folders, from a Compose project of its own, or from an image
+/// its files name or build.
+fn mark(overview: &mut DockerOverview, roots: &[PathBuf]) {
+    let Some(root) = roots.first() else {
+        return;
+    };
+    let files = docker_files(root);
+    let mut projects = BTreeSet::new();
+    let mut images = BTreeSet::new();
+    for (path, kind) in &files {
+        if *kind == "compose" {
+            let (project, named) = compose_names(path);
+            projects.insert(project);
+            images.extend(named);
+        }
+    }
+    // The folder's name: images built by hand are often tagged after it.
+    let folder = root
+        .file_name()
+        .map(|n| normalize(&n.to_string_lossy()))
+        .unwrap_or_default();
+    if !files.is_empty() && !folder.is_empty() {
+        projects.insert(folder.clone());
+    }
+    let inside = |dir: &str| roots.iter().any(|r| Path::new(dir).starts_with(r));
+    let built = |image: &str| {
+        let repository = image.split(':').next().unwrap_or(image);
+        let base = repository.rsplit('/').next().unwrap_or(repository);
+        images.contains(image)
+            || images.contains(repository)
+            || projects
+                .iter()
+                .any(|p| base == p || base.starts_with(&format!("{p}-")) || base.starts_with(&format!("{p}_")))
+    };
+    for c in &mut overview.containers {
+        c.in_project = c.working_dir.as_deref().is_some_and(inside)
+            || c.compose_project.as_ref().is_some_and(|p| projects.contains(p))
+            || (c.compose_project.is_none() && built(&c.image));
+    }
+    // A Compose project started from the project's folder is the project's, whatever its name.
+    let started: Vec<String> = overview
+        .containers
+        .iter()
+        .filter(|c| c.in_project)
+        .filter_map(|c| c.compose_project.clone())
+        .collect();
+    projects.extend(started);
+    let built = |image: &str| {
+        let repository = image.split(':').next().unwrap_or(image);
+        let base = repository.rsplit('/').next().unwrap_or(repository);
+        images.contains(image)
+            || images.contains(repository)
+            || projects
+                .iter()
+                .any(|p| base == p || base.starts_with(&format!("{p}-")) || base.starts_with(&format!("{p}_")))
+    };
+    let used: BTreeSet<&str> = overview
+        .containers
+        .iter()
+        .filter(|c| c.in_project)
+        .map(|c| c.image.as_str())
+        .collect();
+    for image in &mut overview.images {
+        let name = format!("{}:{}", image.repository, image.tag);
+        image.in_project = used.contains(name.as_str())
+            || (image.tag == "latest" && used.contains(image.repository.as_str()))
+            || built(&name);
+    }
+    for volume in &mut overview.volumes {
+        volume.in_project = volume.compose_project.as_ref().is_some_and(|p| projects.contains(p));
+    }
+    for network in &mut overview.networks {
+        network.in_project = projects.iter().any(|p| network.name.starts_with(&format!("{p}_")));
+    }
+    overview.scope = Some(Scope {
+        root: root.to_string_lossy().into_owned(),
+        files: files
+            .iter()
+            .map(|(path, kind)| DockerFile {
+                path: path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned(),
+                kind: (*kind).to_owned(),
+            })
+            .collect(),
+        compose_projects: projects.into_iter().collect(),
+    });
+}
+
+/// The project's folder, its session's, and its sessions': containers started from any of them are the project's.
+fn roots(store: &Store, project_id: &str) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(root) = crate::files::root(store, project_id) {
+        roots.push(root);
+    }
+    let path = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.path.clone())
+    });
+    if let Some(path) = path.map(PathBuf::from) {
+        if !roots.contains(&path) {
+            roots.push(path.clone());
+        }
+        // Sessions live next to the project, in `<folder>-sessions` or under `.worktrees`.
+        if let Some(name) = path.file_name() {
+            roots.push(path.with_file_name(format!("{}-sessions", name.to_string_lossy())));
+        }
+    }
+    roots
+}
+
 fn read() -> Result<DockerOverview> {
     let containers: Vec<Container> = lines(&docker(&["ps", "-a", "--no-trunc", "--format", "{{json .}}"])?)
         .iter()
@@ -141,6 +365,8 @@ fn read() -> Result<DockerOverview> {
                 ports: ports(&field(r, "Ports")),
                 compose_project: label(&labels, "com.docker.compose.project"),
                 compose_service: label(&labels, "com.docker.compose.service"),
+                in_project: false,
+                working_dir: label(&labels, "com.docker.compose.project.working_dir"),
             }
         })
         .collect();
@@ -157,6 +383,7 @@ fn read() -> Result<DockerOverview> {
                 tag,
                 size: field(r, "Size"),
                 created: field(r, "CreatedSince"),
+                in_project: false,
             }
         })
         .collect();
@@ -166,6 +393,7 @@ fn read() -> Result<DockerOverview> {
             name: field(r, "Name"),
             driver: field(r, "Driver"),
             compose_project: label(&field(r, "Labels"), "com.docker.compose.project"),
+            in_project: false,
         })
         .collect();
     let networks = lines(&docker(&["network", "ls", "--format", "{{json .}}"])?)
@@ -177,6 +405,7 @@ fn read() -> Result<DockerOverview> {
                 id: field(r, "ID"),
                 name,
                 driver: field(r, "Driver"),
+                in_project: false,
             }
         })
         .collect();
@@ -186,22 +415,109 @@ fn read() -> Result<DockerOverview> {
         images,
         volumes,
         networks,
+        scope: None,
     })
 }
 
+/// Docker on this Mac; with a project, each item says whether it is the project's.
 #[tauri::command]
-pub async fn docker_overview() -> DockerOverview {
-    match tauri::async_runtime::spawn_blocking(read).await {
-        Ok(Ok(overview)) => overview,
-        Ok(Err(error)) => DockerOverview {
-            error: Some(error),
-            ..Default::default()
+pub async fn docker_overview(
+    store: State<'_, Store>,
+    project_id: Option<String>,
+) -> std::result::Result<DockerOverview, String> {
+    let roots = project_id.map(|id| roots(&store, &id)).unwrap_or_default();
+    Ok(
+        match tauri::async_runtime::spawn_blocking(move || {
+            read().map(|mut overview| {
+                mark(&mut overview, &roots);
+                overview
+            })
+        })
+        .await
+        {
+            Ok(Ok(overview)) => overview,
+            Ok(Err(error)) => DockerOverview {
+                error: Some(error),
+                ..Default::default()
+            },
+            Err(e) => DockerOverview {
+                error: Some(e.to_string()),
+                ..Default::default()
+            },
         },
-        Err(e) => DockerOverview {
-            error: Some(e.to_string()),
-            ..Default::default()
-        },
+    )
+}
+
+/// What a running container uses, at one moment; sizes in bytes.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    pub id: String,
+    /// Percent of one core: 200 is two cores.
+    pub cpu: f64,
+    pub memory: u64,
+    pub memory_limit: u64,
+    /// Received and sent since it started.
+    pub net_rx: u64,
+    pub net_tx: u64,
+    pub disk_read: u64,
+    pub disk_write: u64,
+    pub pids: u32,
+}
+
+/// `563.6MiB`, `50.6MB`, `543kB`, `0B` → bytes.
+fn bytes(text: &str) -> u64 {
+    let text = text.trim();
+    let split = text.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let factor: f64 = match unit {
+        "kB" | "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        "KiB" => 1024.0,
+        "MiB" => 1024.0 * 1024.0,
+        "GiB" => 1024.0 * 1024.0 * 1024.0,
+        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => 1.0,
+    };
+    // Sizes fit in u64 and are never negative.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let value = (number.trim().parse::<f64>().unwrap_or(0.0) * factor).max(0.0) as u64;
+    value
+}
+
+fn pair(text: &str) -> (u64, u64) {
+    let (a, b) = text.split_once('/').unwrap_or((text, ""));
+    (bytes(a), bytes(b))
+}
+
+fn stats_row(row: &BTreeMap<String, Value>) -> Stats {
+    let (memory, memory_limit) = pair(&field(row, "MemUsage"));
+    let (net_rx, net_tx) = pair(&field(row, "NetIO"));
+    let (disk_read, disk_write) = pair(&field(row, "BlockIO"));
+    Stats {
+        id: field(row, "Container"),
+        cpu: field(row, "CPUPerc").trim_end_matches('%').parse().unwrap_or(0.0),
+        memory,
+        memory_limit,
+        net_rx,
+        net_tx,
+        disk_read,
+        disk_write,
+        pids: field(row, "PIDs").parse().unwrap_or(0),
     }
+}
+
+/// What every running container uses now (one `docker stats` sample, about a second).
+#[tauri::command]
+pub async fn docker_stats() -> Result<Vec<Stats>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let text = docker(&["stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"])?;
+        Ok(lines(&text).iter().map(stats_row).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// An action on a container, a Compose project, an image, a volume or a network.
@@ -219,6 +535,21 @@ pub async fn docker_action(kind: String, target: String, action: String) -> Resu
         ("volume", "remove") => vec!["volume", "rm", &target],
         ("network", "remove") => vec!["network", "rm", &target],
         ("system", "prune") => vec!["system", "prune", "--force"],
+        ("composefile", "up" | "down") => {
+            let path = Path::new(&target);
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !path.is_absolute() || !path.is_file() || !is_compose(&name) {
+                return Err("This is not a Compose file.".into());
+            }
+            if action == "up" {
+                vec!["compose", "--file", &target, "up", "--detach"]
+            } else {
+                vec!["compose", "--file", &target, "down"]
+            }
+        }
         _ => return Err(format!("Unknown Docker action {action} on a {kind}.")),
     };
     let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
@@ -247,5 +578,59 @@ mod tests {
         assert_eq!(label(labels, "com.docker.compose.project").as_deref(), Some("shop"));
         assert_eq!(label(labels, "com.docker.compose.service").as_deref(), Some("web"));
         assert_eq!(label(labels, "com.docker.compose.missing"), None);
+    }
+
+    #[test]
+    fn reads_stats() {
+        let row: BTreeMap<String, Value> = serde_json::from_str(
+            r#"{"BlockIO":"1.84GB / 84MB","CPUPerc":"0.48%","Container":"3ec3","MemUsage":"563.6MiB / 4GiB","NetIO":"50.6MB / 543kB","PIDs":"45"}"#,
+        )
+        .unwrap();
+        let stats = stats_row(&row);
+        assert!((stats.cpu - 0.48).abs() < 1e-9);
+        assert_eq!(stats.memory_limit, 4 * 1024 * 1024 * 1024);
+        assert_eq!(stats.net_rx, 50_600_000);
+        assert_eq!(stats.net_tx, 543_000);
+        assert_eq!(stats.disk_write, 84_000_000);
+        assert_eq!(stats.pids, 45);
+    }
+
+    #[test]
+    fn scopes_to_the_project() {
+        let dir = std::env::temp_dir().join(format!("ava-docker-{}", std::process::id()));
+        let root = dir.join("Shop Web");
+        std::fs::create_dir_all(root.join("apps/api")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/x")).unwrap();
+        std::fs::write(root.join("compose.yml"), "services:\n  db:\n    image: postgres:16\n").unwrap();
+        std::fs::write(root.join("apps/api/Dockerfile"), "FROM node:22\n").unwrap();
+        std::fs::write(root.join("node_modules/x/Dockerfile"), "").unwrap();
+        let container = |name: &str, image: &str, project: Option<&str>| Container {
+            id: name.into(),
+            name: name.into(),
+            image: image.into(),
+            state: "running".into(),
+            status: String::new(),
+            ports: vec![],
+            compose_project: project.map(str::to_owned),
+            compose_service: None,
+            in_project: false,
+            working_dir: None,
+        };
+        let mut overview = DockerOverview {
+            containers: vec![
+                container("db", "postgres:16", Some("shopweb")),
+                container("other", "postgres:16", Some("elsewhere")),
+                container("api", "shopweb-api:latest", None),
+                container("redis", "redis:7", None),
+            ],
+            ..Default::default()
+        };
+        mark(&mut overview, std::slice::from_ref(&root));
+        let marked: Vec<bool> = overview.containers.iter().map(|c| c.in_project).collect();
+        assert_eq!(marked, vec![true, false, true, false]);
+        let scope = overview.scope.unwrap();
+        assert_eq!(scope.files.len(), 2);
+        assert!(scope.compose_projects.contains(&"shopweb".to_owned()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

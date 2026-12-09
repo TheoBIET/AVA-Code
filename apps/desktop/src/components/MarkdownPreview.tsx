@@ -6,6 +6,8 @@ import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { api } from '@/lib/api';
+
 /** GitHub-flavoured Markdown: tables, task lists, strikethrough, autolinks. */
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -54,11 +56,23 @@ let diagrams = 0;
  * ```mermaid blocks drawn as diagrams in the theme's colours. Links to other files open them in the Code tab; web
  * links open in the browser.
  */
+/** A link or image path of a Markdown file, as a path of the project: `../a.png` from `docs/b.md` is `a.png`. */
+function resolve(from: string, target: string): string {
+  const parts = from.split('/').slice(0, -1);
+  for (const part of decodeURIComponent(target.split(/[?#]/)[0] ?? '').split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+}
+
 export function MarkdownPreview({
+  projectId,
   text,
   path,
   onOpenFile,
 }: {
+  projectId: string;
   text: string;
   path: string;
   onOpenFile: (path: string) => void;
@@ -83,6 +97,22 @@ export function MarkdownPreview({
     // An object, so checks after an await read its value then.
     const run = { cancelled: false };
     const live = () => !run.cancelled;
+
+    // Images of the project: the page cannot reach its files, so they come as data URLs.
+    for (const img of root.querySelectorAll<HTMLImageElement>('img')) {
+      const src = img.getAttribute('src') ?? '';
+      if (!src || /^([a-z]+:|\/\/)/i.test(src)) continue;
+      const file = src.startsWith('/') ? resolve('', src.slice(1)) : resolve(path, src);
+      img.removeAttribute('src');
+      void api.readImage(projectId, file).then(
+        (url) => {
+          if (live()) img.src = url;
+        },
+        () => {
+          if (live()) img.alt = img.alt || file;
+        },
+      );
+    }
 
     // Code blocks, coloured with the editor's parsers.
     for (const code of root.querySelectorAll<HTMLElement>('pre > code[class*="language-"]')) {
@@ -180,7 +210,7 @@ export function MarkdownPreview({
     return () => {
       run.cancelled = true;
     };
-  }, [html]);
+  }, [html, path, projectId]);
 
   function onClick(event: React.MouseEvent) {
     const link = event.target instanceof Element ? event.target.closest('a') : null;
@@ -193,13 +223,8 @@ export function MarkdownPreview({
       void openUrl(href);
     } else {
       // Relative to the Markdown file.
-      const target = href.split('#')[0] ?? '';
-      const parts = path.split('/').slice(0, -1);
-      for (const part of target.split('/')) {
-        if (part === '..') parts.pop();
-        else if (part && part !== '.') parts.push(part);
-      }
-      if (parts.length) onOpenFile(parts.join('/'));
+      const file = resolve(path, href);
+      if (file) onOpenFile(file);
     }
   }
 

@@ -66,6 +66,17 @@ textarea {
 
 /* Rich text written with MarkdownEditor (Tiptap). Preflight strips lists and headings, so they are set here. */
 @layer components {
+  /* The commit message: the sidebar's size, its lines kept close. */
+  .commit-message .markdown {
+    max-width: none;
+    font-size: 13px;
+    line-height: 1.45;
+
+    & > * + * {
+      margin-top: 0.4em;
+    }
+  }
+
   .markdown {
     max-width: 65ch;
     font-size: 14px;
@@ -232,6 +243,59 @@ textarea {
       transform: translateX(300%);
     }
   }
+}
+
+/*
+ * Skeletons: the shape of what loads, with a faint light passing over it. Lists that arrive rise in one after the
+ * other, 30ms apart, the first eight only.
+ */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--color-hover) 80%, transparent);
+}
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--color-foreground) 5%, transparent),
+    transparent
+  );
+  animation: ava-shimmer 1.6s var(--ease-out-soft) infinite;
+}
+@keyframes ava-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+.stagger > * {
+  animation: ava-enter 220ms var(--ease-out-soft) both;
+}
+.stagger > :nth-child(2) {
+  animation-delay: 30ms;
+}
+.stagger > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.stagger > :nth-child(4) {
+  animation-delay: 90ms;
+}
+.stagger > :nth-child(5) {
+  animation-delay: 120ms;
+}
+.stagger > :nth-child(6) {
+  animation-delay: 150ms;
+}
+.stagger > :nth-child(7) {
+  animation-delay: 180ms;
+}
+.stagger > :nth-child(n + 8) {
+  animation-delay: 210ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -452,4 +516,51 @@ textarea {
     font-size: 12px;
     white-space: pre-wrap;
   }
+}
+
+/* Autocomplete: the suggestion, in grey after the cursor. */
+.cm-ghost {
+  color: var(--color-faint);
+}
+
+/* A check mark drawn in one stroke (path with pathLength 1). */
+.ava-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ava-draw 380ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+}
+@keyframes ava-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ava-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Markdown on the user's page: a bio and notes, tighter than a README. */
+.profile-bio,
+.profile-note {
+  line-height: 1.55;
+
+  & p {
+    margin: 0 0 0.6em;
+  }
+  & > :last-child {
+    margin-bottom: 0;
+  }
+  & h1,
+  & h2,
+  & h3 {
+    margin: 0.8em 0 0.4em;
+    border-bottom: 0;
+    padding-bottom: 0;
+    font-size: 1.05em;
+  }
+}
+.profile-note {
+  font-size: 13px;
 }

@@ -1,37 +1,134 @@
 import { getVersion } from '@tauri-apps/api/app';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Bot, ChartColumn, Code2, Coffee, Info, Link2, type LucideIcon, Palette, Search, X } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import DOMPurify from 'dompurify';
+import {
+  Bot,
+  ChartColumn,
+  Code2,
+  Coffee,
+  Download,
+  ExternalLink,
+  Mic,
+  ScrollText,
+  FolderCog,
+  Gamepad2,
+  GitCommitHorizontal,
+  Info,
+  Link2,
+  type LucideIcon,
+  Palette,
+  Plug,
+  Search,
+  Smile,
+  SquareTerminal,
+  X,
+} from 'lucide-react';
+import { marked } from 'marked';
+import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 
-import { type KeepAwakeStatus, type Project, api } from '@/lib/api';
-import { loadSettings, useSettingValue } from '@/lib/appearance';
+import {
+  AGENT_NAMES,
+  type AppRelease,
+  type KeepAwakeStatus,
+  type Project,
+  type SpeechStatus,
+  api,
+  errorMessage,
+} from '@/lib/api';
+import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
+import { COMMIT_AGENT_KEY } from '@/lib/gitmoji';
+import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
+import { SOUND_KEY } from '@/lib/sessionActivity';
+import {
+  AGENT_KEY,
+  CLAUDE_MODES,
+  CLAUDE_PERMISSIONS_KEY,
+  CODEX_APPROVAL_KEY,
+  CODEX_MODES,
+  sessionAgent,
+} from '@/lib/sessionAgent';
 import { CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { AvaSkillsCard } from './AvaSkillsCard';
+import { BoardAccessGraph } from './BoardAccessGraph';
+import { BoardsMcpCard } from './BoardsMcpCard';
+import { CommitSettings, CommitWriting, Field } from './CommitSettings';
+import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
+import { MarkdownEditor } from './MarkdownEditor';
+import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Button, IconButton, Input, Select } from './ui';
 import { UsageStats } from './UsageStats';
 
-export type SettingsSection = 'accounts' | 'appearance' | 'agents' | 'usage' | 'awake' | 'editor' | 'about';
+export type SettingsSection =
+  | 'project'
+  | 'accounts'
+  | 'agents'
+  | 'sessions'
+  | 'integrations'
+  | 'usage'
+  | 'editor'
+  | 'dictation'
+  | 'git'
+  | 'gitmoji'
+  | 'appearance'
+  | 'awake'
+  | 'discord'
+  | 'updates'
+  | 'patchNotes'
+  | 'about';
 
-const NAV: { group: string; items: { id: SettingsSection; label: string; icon: LucideIcon }[] }[] = [
-  { group: 'Account', items: [{ id: 'accounts', label: 'Connected accounts', icon: Link2 }] },
+type NavItem = { id: SettingsSection; label: string; icon: LucideIcon; keywords: string };
+
+/** Short pages, one subject each; the search also reads their keywords. */
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: 'Account', items: [{ id: 'accounts', label: 'GitHub', icon: Link2, keywords: 'account gh token login' }] },
+  {
+    group: 'Agents',
+    items: [
+      { id: 'agents', label: 'Coding agents', icon: Bot, keywords: 'claude codex cursor accounts login quota' },
+      {
+        id: 'sessions',
+        label: 'Sessions',
+        icon: SquareTerminal,
+        keywords: 'worktree permissions approvals resume crash',
+      },
+      {
+        id: 'integrations',
+        label: 'Integrations',
+        icon: Plug,
+        keywords: 'mcp boards tasks server skills draft memory',
+      },
+      { id: 'usage', label: 'Usage and costs', icon: ChartColumn, keywords: 'tokens spend cost limits hermes' },
+    ],
+  },
+  {
+    group: 'Code',
+    items: [
+      { id: 'editor', label: 'Editor', icon: Code2, keywords: 'autocomplete ollama open files cursor vscode' },
+      { id: 'dictation', label: 'Dictation', icon: Mic, keywords: 'voice speech to text stt whisper microphone' },
+      { id: 'git', label: 'Git and commits', icon: GitCommitHorizontal, keywords: 'fetch commit message agent prompt' },
+      { id: 'gitmoji', label: 'Gitmoji', icon: Smile, keywords: 'emoji convention commit reference' },
+    ],
+  },
   {
     group: 'App',
     items: [
-      { id: 'appearance', label: 'Appearance', icon: Palette },
-      { id: 'agents', label: 'Agents', icon: Bot },
-      { id: 'usage', label: 'Usage and costs', icon: ChartColumn },
-      { id: 'awake', label: 'Keep awake', icon: Coffee },
-      { id: 'editor', label: 'Editor', icon: Code2 },
+      { id: 'appearance', label: 'Appearance', icon: Palette, keywords: 'theme dark light font zoom' },
+      { id: 'awake', label: 'Keep awake', icon: Coffee, keywords: 'sleep caffeinate' },
+      { id: 'discord', label: 'Discord', icon: Gamepad2, keywords: 'presence status' },
+      { id: 'updates', label: 'Updates', icon: Download, keywords: 'channel experimental stable release notes' },
+      { id: 'patchNotes', label: 'Patch notes', icon: ScrollText, keywords: 'changelog releases what is new versions' },
+      { id: 'about', label: 'About', icon: Info, keywords: 'version' },
     ],
   },
-  { group: 'AVA Code', items: [{ id: 'about', label: 'About', icon: Info }] },
 ];
 
 /**
@@ -42,12 +139,15 @@ export function SettingsModal({
   github,
   agents,
   projects,
+  project = null,
   initial = 'accounts',
   onClose,
 }: {
   github: GitHub;
   agents: Agents;
   projects: Project[];
+  /** The open project: its own settings get a page. */
+  project?: Project | null;
   initial?: SettingsSection;
   onClose: () => void;
 }) {
@@ -62,7 +162,23 @@ export function SettingsModal({
   }, [onClose]);
 
   const q = query.trim().toLowerCase();
-  const title = NAV.flatMap((g) => g.items).find((i) => i.id === section)?.label ?? '';
+  const nav = project
+    ? [
+        {
+          group: 'Project',
+          items: [
+            {
+              id: 'project' as const,
+              label: project.name,
+              icon: FolderCog,
+              keywords: 'this project override own default agent account',
+            },
+          ],
+        },
+        ...NAV,
+      ]
+    : NAV;
+  const title = nav.flatMap((g) => g.items).find((i) => i.id === section)?.label ?? '';
 
   return (
     <div
@@ -111,8 +227,8 @@ export function SettingsModal({
             />
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-            {NAV.map((group) => {
-              const items = group.items.filter((i) => !q || i.label.toLowerCase().includes(q));
+            {nav.map((group) => {
+              const items = group.items.filter((i) => !q || `${i.label} ${i.keywords}`.toLowerCase().includes(q));
               if (items.length === 0) return null;
               return (
                 <div key={group.group} className="flex flex-col gap-0.5">
@@ -141,13 +257,14 @@ export function SettingsModal({
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-12 shrink-0 items-center border-b border-border pr-3 pl-8">
-            <h2 className="font-medium">{title}</h2>
+            <h2 className="text-[15px] font-semibold">{title}</h2>
             <IconButton label="Close settings" className="ml-auto" onClick={onClose}>
               <X className="size-4" />
             </IconButton>
           </header>
           <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
             <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+              {section === 'project' && project && <ProjectSettingsPage project={project} agents={agents} />}
               {section === 'accounts' && (
                 <Group
                   title="GitHub"
@@ -166,10 +283,18 @@ export function SettingsModal({
                   <AgentList agents={agents} />
                 </Group>
               )}
+              {section === 'sessions' && <SessionAgentSettings />}
+              {section === 'integrations' && <BoardsMcp projects={projects} />}
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
+              {section === 'dictation' && <DictationSettings />}
+              {section === 'patchNotes' && <PatchNotes />}
               {section === 'appearance' && <AppearanceSettings />}
+              {section === 'git' && <GitSettings />}
+              {section === 'gitmoji' && <CommitSettings />}
+              {section === 'updates' && <UpdateSettings />}
+              {section === 'discord' && <DiscordSettings />}
               {section === 'about' && <About />}
             </div>
           </div>
@@ -195,12 +320,148 @@ function Group({ title, detail, children }: { title: string; detail?: string; ch
 function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
   return (
     <div className="flex items-center gap-6 border-b border-border py-3.5 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="font-medium">{label}</span>
-        {detail && <span className="text-xs text-muted">{detail}</span>}
+        {detail && <span className="max-w-[60ch] text-[13px] leading-snug text-muted">{detail}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
+  );
+}
+
+/** Choices as radio cards, like Keep awake's. */
+function Choices<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly { id: T; label: string; detail: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-2">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          role="radio"
+          aria-checked={value === option.id}
+          onClick={() => onChange(option.id)}
+          className="flex items-start gap-3 rounded-lg border border-border px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover/40 aria-checked:border-accent aria-checked:bg-accent/8"
+        >
+          <span
+            className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${value === option.id ? 'border-accent' : 'border-border-strong'}`}
+          >
+            {value === option.id && <span className="size-2 rounded-full bg-accent" />}
+          </span>
+          <span className="flex flex-1 flex-col gap-0.5">
+            <span className="font-medium">{option.label}</span>
+            <span className="text-[13px] leading-snug text-muted">{option.detail}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const SESSION_AGENTS = [
+  { id: 'claude', label: 'Claude Code', detail: 'Starts in a terminal tab when you arrive on a session.' },
+  { id: 'codex', label: 'Codex', detail: 'Starts in a terminal tab when you arrive on a session.' },
+  { id: 'none', label: 'None', detail: 'Sessions open on their files; start an agent yourself.' },
+] as const;
+
+function SessionAgentSettings() {
+  const agent = sessionAgent(useSettingValue(AGENT_KEY));
+  const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
+  const codex = useSettingValue(CODEX_APPROVAL_KEY);
+  const sound = useSettingValue(SOUND_KEY) !== false;
+  const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+  return (
+    <>
+      <Group
+        title="Session agent"
+        detail="The agent that opens when you arrive on a session, in its folder, with the account it launches with."
+      >
+        <Choices label="Session agent" value={agent} options={SESSION_AGENTS} onChange={(v) => set(AGENT_KEY, v)} />
+      </Group>
+      <Group title="Notifications">
+        <div className="rounded-lg border border-border px-4">
+          <Row
+            label="Sound when a session has news"
+            detail="A soft chime when an agent you are not looking at finishes its work; its session shows a dot either way."
+          >
+            <Toggle
+              label="Sound when a session has news"
+              on={sound}
+              onChange={(on) => set(SOUND_KEY, on ? null : false)}
+            />
+          </Row>
+        </div>
+      </Group>
+      {agent === 'claude' && (
+        <Group title="Claude Code permissions" detail="What Claude Code may do in a session without asking.">
+          <Choices
+            label="Claude Code permissions"
+            value={CLAUDE_MODES.find((m) => m.id === claude)?.id ?? 'default'}
+            options={CLAUDE_MODES}
+            onChange={(v) => set(CLAUDE_PERMISSIONS_KEY, v)}
+          />
+        </Group>
+      )}
+      {agent === 'codex' && (
+        <Group title="Codex approvals" detail="What Codex may do in a session without asking.">
+          <Choices
+            label="Codex approvals"
+            value={CODEX_MODES.find((m) => m.id === codex)?.id ?? 'on-request'}
+            options={CODEX_MODES}
+            onChange={(v) => set(CODEX_APPROVAL_KEY, v)}
+          />
+        </Group>
+      )}
+      <ResumeSettings set={set} />
+    </>
+  );
+}
+
+/** After a crash or a restart: whether the agents cut off resume, and the note they get. */
+function ResumeSettings({ set }: { set: (key: string, value: unknown) => void }) {
+  const mode = resumeMode(useSettingValue(RESUME_MODE_KEY));
+  const saved = useSettingValue(RESUME_PROMPT_KEY);
+  const prompt = typeof saved === 'string' && saved.trim() ? saved : DEFAULT_RESUME_PROMPT;
+  return (
+    <>
+      <Group
+        title="After a crash or a restart"
+        detail="Agents working in AVA Code stop with it. They can pick their conversation up again in their session."
+      >
+        <Choices
+          label="Resume the agents"
+          value={mode}
+          options={RESUME_MODES}
+          onChange={(v) => set(RESUME_MODE_KEY, v)}
+        />
+      </Group>
+      {mode !== 'never' && (
+        <Group
+          title="Resume note"
+          detail="Sent to each agent as it resumes. {reason}, {project}, {session}, {branch} and {stopped} are filled in."
+        >
+          <MarkdownEditor
+            label="Resume note"
+            value={prompt}
+            onSave={(text) => set(RESUME_PROMPT_KEY, text.trim() === DEFAULT_RESUME_PROMPT.trim() ? null : text)}
+          />
+          {prompt !== DEFAULT_RESUME_PROMPT && (
+            <Button className="self-start" onClick={() => set(RESUME_PROMPT_KEY, null)}>
+              Back to the default note
+            </Button>
+          )}
+        </Group>
+      )}
+    </>
   );
 }
 
@@ -251,13 +512,187 @@ function EditorSettings() {
     void api.preferredEditor().then(setEditor, () => setEditor(null));
   }, []);
   return (
-    <Group
-      title="Opening files"
-      detail="Files and folders open in the first of these found on this Mac: Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA. Without any, macOS picks the app."
-    >
-      <Row label="Editor">
-        <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
-      </Row>
+    <>
+      <Group
+        title="Opening files"
+        detail="Files and folders open in the first of these found on this Mac: Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA. Without any, macOS picks the app."
+      >
+        <Row label="Editor">
+          <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
+        </Row>
+      </Group>
+      <Group
+        title="Autocomplete"
+        detail="Suggestions in grey as you type in the Code tab; Tab takes one. They come from a model on this Mac, served by Ollama: free and private, the coding agents' plans are never spent on it."
+      >
+        <Field
+          label="Ollama model"
+          detail="Empty: no autocomplete. A small code model is quick, e.g. qwen2.5-coder:1.5b (ollama pull qwen2.5-coder:1.5b)."
+          settingKey={AUTOCOMPLETE_KEY}
+          placeholder="qwen2.5-coder:1.5b"
+        />
+      </Group>
+    </>
+  );
+}
+
+const LANGUAGES = [
+  { id: 'auto', label: 'Detect' },
+  { id: 'fr', label: 'French' },
+  { id: 'en', label: 'English' },
+  { id: 'es', label: 'Spanish' },
+  { id: 'de', label: 'German' },
+];
+
+/** Dictation: whisper.cpp, the models on this Mac, the language. */
+function DictationSettings() {
+  const [status, setStatus] = useState<SpeechStatus | null>(null);
+  const [progress, setProgress] = useState<{ model: string; part: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const chosen = useUserSettingValue(DICTATION_MODEL_KEY);
+  const model = typeof chosen === 'string' ? chosen : 'base';
+  const language = useUserSettingValue(DICTATION_LANGUAGE_KEY);
+  const refresh = () => void api.sttStatus().then(setStatus, (e: unknown) => setError(errorMessage(e)));
+  useEffect(refresh, []);
+  const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+  const download = (id: string) => {
+    setError(null);
+    setProgress({ model: id, part: 0 });
+    void api
+      .sttDownload(id, (done, total) => setProgress({ model: id, part: total ? done / total : 0 }))
+      .then(
+        () => {
+          set(DICTATION_MODEL_KEY, id);
+          refresh();
+        },
+        (e: unknown) => setError(errorMessage(e)),
+      )
+      .finally(() => setProgress(null));
+  };
+  return (
+    <>
+      <Group
+        title="Dictation"
+        detail="⌘⇧D starts listening, ⌘⇧D again types what you said where the cursor is: an agent's terminal, the editor, a field. Whisper runs on this Mac: nothing is sent anywhere."
+      >
+        <div className="rounded-lg border border-border px-4">
+          <Row label="whisper.cpp" detail={status?.program ?? 'Installed with Homebrew: brew install whisper-cpp.'}>
+            {status?.program ? (
+              <span className="text-[13px] text-success">Installed</span>
+            ) : (
+              <Button onClick={() => void api.sttInstall().catch((e: unknown) => setError(errorMessage(e)))}>
+                Install
+              </Button>
+            )}
+          </Row>
+          <Row label="Language" detail="Detect guesses each time; naming it is quicker and surer.">
+            <FieldSelect
+              aria-label="Dictation language"
+              value={typeof language === 'string' ? language : 'auto'}
+              onChange={(e) => set(DICTATION_LANGUAGE_KEY, e.target.value === 'auto' ? null : e.target.value)}
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+        </div>
+      </Group>
+      <Group title="Model" detail="Downloaded once from Hugging Face into AVA's data folder.">
+        <div className="flex flex-col gap-2">
+          {status?.models.map((m) => {
+            const active = m.downloaded && m.id === model;
+            const loading = progress?.model === m.id;
+            return (
+              <div
+                key={m.id}
+                className={`flex items-center gap-3 rounded-lg border px-4 py-3 ${active ? 'border-accent/60 bg-accent/5' : 'border-border'}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-foreground">
+                    {m.id} <span className="font-normal text-faint">· {m.sizeMb} MB</span>
+                  </div>
+                  <div className="text-[13px] text-muted">{m.detail}</div>
+                  {loading && (
+                    <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">
+                      <div
+                        className="h-full bg-accent transition-[width]"
+                        style={{ width: `${progress.part * 100}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+                {active && <span className="text-[13px] text-accent">In use</span>}
+                {m.downloaded && !active && <Button onClick={() => set(DICTATION_MODEL_KEY, m.id)}>Use</Button>}
+                {!m.downloaded && (
+                  <Button disabled={progress !== null} onClick={() => download(m.id)}>
+                    {loading ? `${Math.round(progress.part * 100)} %` : 'Download'}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {error && <p className="text-[13px] text-warning">{error}</p>}
+      </Group>
+    </>
+  );
+}
+
+/** Every release of AVA Code, from GitHub: what changed, version by version. */
+function PatchNotes() {
+  const [releases, setReleases] = useState<AppRelease[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [installed, setInstalled] = useState<string | null>(null);
+  useEffect(() => {
+    void api.appReleases().then(setReleases, (e: unknown) => setError(errorMessage(e)));
+    void getVersion().then(setInstalled, () => setInstalled(null));
+  }, []);
+  const latest = releases?.find((r) => !r.prerelease)?.tag;
+  return (
+    <Group title="Patch notes" detail="What changed in each version of AVA Code, as published on GitHub.">
+      {error && <p className="text-[13px] text-warning">Could not load the releases: {error}</p>}
+      {!releases && !error && (
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-28" />
+          <Skeleton className="h-28" />
+        </div>
+      )}
+      <div className="flex flex-col gap-3">
+        {releases?.map((release) => {
+          const version = release.tag.replace(/^v/, '');
+          const html = DOMPurify.sanitize(
+            marked.parse(release.body || 'Bug fixes and improvements.', { async: false }),
+          );
+          return (
+            <article key={release.tag} className="rounded-lg border border-border">
+              <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+                <span className="font-medium">{version}</span>
+                {release.tag === latest && (
+                  <span className="rounded bg-success/15 px-1.5 text-[11px] font-medium text-success">Latest</span>
+                )}
+                {release.prerelease && (
+                  <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Experimental</span>
+                )}
+                {installed === version && (
+                  <span className="rounded border border-border px-1.5 text-[11px] text-muted">Installed</span>
+                )}
+                <span className="ml-auto text-xs text-muted">
+                  {release.publishedAt
+                    ? new Date(release.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+                    : ''}
+                </span>
+                <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
+                  <ExternalLink className="size-3.5" />
+                </IconButton>
+              </header>
+              <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
+            </article>
+          );
+        })}
+      </div>
     </Group>
   );
 }
@@ -267,8 +702,6 @@ function About() {
   useEffect(() => {
     void getVersion().then(setVersion, () => setVersion(null));
   }, []);
-  const onLaunch = useSettingValue(ON_LAUNCH_KEY) !== false;
-  const channel = updateChannel(useSettingValue(CHANNEL_KEY));
   return (
     <>
       <Group title="AVA Code">
@@ -283,40 +716,6 @@ function About() {
           A hub for the projects you run with coding agents: their services, tasks, skills and files, and what Claude
           Code and Codex spend on them.
         </p>
-      </Group>
-      <Group title="Updates">
-        <div className="rounded-lg border border-border px-4">
-          <Row
-            label="Update when AVA Code opens"
-            detail="Looks for a new version at launch and installs it before the window opens, as Discord does. Off, the status bar still offers each new version."
-          >
-            <Toggle
-              label="Update when AVA Code opens"
-              on={onLaunch}
-              onChange={(on) => void api.setSetting(ON_LAUNCH_KEY, on ? null : false).then(loadSettings)}
-            />
-          </Row>
-          <Row
-            label="Channel"
-            detail="Stable: the tested versions. Experimental: the newest work, before it reaches stable; it may break. Going back to stable waits for a stable version newer than the one installed."
-          >
-            <Select
-              aria-label="Update channel"
-              value={channel}
-              onChange={(e) =>
-                void api
-                  .setSetting(CHANNEL_KEY, e.target.value === 'experimental' ? 'experimental' : null)
-                  .then(loadSettings)
-              }
-            >
-              <option value="stable">Stable</option>
-              <option value="experimental">Experimental</option>
-            </Select>
-          </Row>
-          <Row label="Release notes" detail="What changed in each version.">
-            <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>
-          </Row>
-        </div>
       </Group>
     </>
   );
@@ -378,7 +777,7 @@ function CliMessage({ github }: { github: GitHub }) {
         </span>
       );
     default:
-      return <span className="text-muted">Looking for the GitHub CLI…</span>;
+      return <Skeleton className="h-3 w-48" />;
   }
 }
 
@@ -399,5 +798,226 @@ function CliAction({ github }: { github: GitHub }) {
         {busy ? 'Checking…' : 'Check again'}
       </Button>
     </div>
+  );
+}
+
+/** The task boards as an MCP server: agents read the board and move their tasks as they work. */
+function BoardsMcp({ projects }: { projects: Project[] }) {
+  return (
+    <>
+      <Group title="Task boards for agents">
+        <BoardsMcpCard />
+      </Group>
+      <Group
+        title="Who writes where"
+        detail="An agent started in a project writes to its own board. Drag from one project to another to let its agents write there too; click an arrow to remove it."
+      >
+        <BoardAccessGraph projects={projects} />
+      </Group>
+      <Group title="Skills for agents">
+        <AvaSkillsCard />
+      </Group>
+    </>
+  );
+}
+
+/** Fetching, and the commit messages agents write. */
+function GitSettings() {
+  const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
+  return (
+    <>
+      <Group title="Fetching">
+        <div className="rounded-lg border border-border px-4">
+          <Row
+            label="Fetch automatically"
+            detail="Fetches the open project's remotes every three minutes, so behind counts stay true."
+          >
+            <Toggle
+              label="Fetch automatically"
+              on={autofetch}
+              onChange={(on) => void api.setSetting(AUTOFETCH_KEY, on ? true : null).then(loadSettings)}
+            />
+          </Row>
+        </div>
+      </Group>
+      <CommitWriting />
+    </>
+  );
+}
+
+/** When AVA Code updates, and from which channel. */
+function UpdateSettings() {
+  const onLaunch = useSettingValue(ON_LAUNCH_KEY) !== false;
+  const channel = updateChannel(useSettingValue(CHANNEL_KEY));
+  return (
+    <>
+      <Group title="Updates">
+        <div className="rounded-lg border border-border px-4">
+          <Row
+            label="Update when AVA Code opens"
+            detail="Looks for a new version at launch and installs it before the window opens, as Discord does. Off, the status bar still offers each new version."
+          >
+            <Toggle
+              label="Update when AVA Code opens"
+              on={onLaunch}
+              onChange={(on) => void api.setSetting(ON_LAUNCH_KEY, on ? null : false).then(loadSettings)}
+            />
+          </Row>
+          <Row
+            label="Channel"
+            detail="Stable: the tested versions. Experimental: the newest work, before it reaches stable; it may break. Going back to stable waits for a stable version newer than the one installed."
+          >
+            <Select
+              className="h-8 border-border! bg-window px-2.5"
+              aria-label="Update channel"
+              value={channel}
+              onChange={(e) =>
+                void api
+                  .setSetting(CHANNEL_KEY, e.target.value === 'experimental' ? 'experimental' : null)
+                  .then(loadSettings)
+              }
+            >
+              <option value="stable">Stable</option>
+              <option value="experimental">Experimental</option>
+            </Select>
+          </Row>
+          <Row label="Release notes" detail="What changed in each version.">
+            <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>
+          </Row>
+        </div>
+      </Group>
+    </>
+  );
+}
+
+/** A select that reads as a field: bordered, on the window colour. */
+function FieldSelect(props: ComponentProps<typeof Select>) {
+  return <Select {...props} className="h-8 max-w-56 border-border! bg-window px-2.5" />;
+}
+
+/**
+ * The open project's own settings, over the user's: an agent, its permissions, the accounts it launches with, the
+ * agent that writes commit messages. "Default" follows the user's setting.
+ */
+function ProjectSettingsPage({ project, agents }: { project: Project; agents: Agents }) {
+  const own = project.settings ?? {};
+  const set = (key: string, value: string) =>
+    void api.setProjectSetting(project.id, key, value === '' ? null : value).catch(() => {});
+  const value = (key: string) => (typeof own[key] === 'string' ? own[key] : '');
+  const user = {
+    agent: sessionAgent(useUserSettingValue(AGENT_KEY)),
+    claude: useUserSettingValue(CLAUDE_PERMISSIONS_KEY),
+    codex: useUserSettingValue(CODEX_APPROVAL_KEY),
+    commits: useUserSettingValue(COMMIT_AGENT_KEY) === 'codex' ? ('codex' as const) : ('claude' as const),
+  };
+  const accounts = (kind: 'claude' | 'codex') => agents.overview?.agents.find((a) => a.kind === kind)?.accounts ?? [];
+  const activeLabel = (kind: 'claude' | 'codex') => {
+    const active = accounts(kind).find((a) => a.active);
+    return active?.email ?? active?.label ?? 'your login';
+  };
+  const agentLabel = (id: string) => SESSION_AGENTS.find((a) => a.id === id)?.label ?? id;
+  const overridden = Object.keys(own).length;
+  return (
+    <>
+      <Group
+        title={`Settings of ${project.name}`}
+        detail="They replace yours in this project only. Default follows your own setting, shown in brackets."
+      >
+        <div className="rounded-lg border border-border px-4">
+          <Row label="Session agent" detail="The agent that opens on main and in each session.">
+            <FieldSelect
+              aria-label="Session agent"
+              value={value(AGENT_KEY)}
+              onChange={(e) => set(AGENT_KEY, e.target.value)}
+            >
+              <option value="">Default ({agentLabel(user.agent)})</option>
+              {SESSION_AGENTS.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Claude Code account" detail="The login Claude Code uses in this project.">
+            <FieldSelect
+              aria-label="Claude Code account"
+              value={value('agents.claude.account')}
+              onChange={(e) => set('agents.claude.account', e.target.value)}
+            >
+              <option value="">Default ({activeLabel('claude')})</option>
+              {accounts('claude').map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                  {a.email ? ` · ${a.email}` : ''}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Codex account" detail="The login Codex uses in this project.">
+            <FieldSelect
+              aria-label="Codex account"
+              value={value('agents.codex.account')}
+              onChange={(e) => set('agents.codex.account', e.target.value)}
+            >
+              <option value="">Default ({activeLabel('codex')})</option>
+              {accounts('codex').map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                  {a.email ? ` · ${a.email}` : ''}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Claude Code permissions" detail="What Claude Code may do here without asking.">
+            <FieldSelect
+              aria-label="Claude Code permissions"
+              value={value(CLAUDE_PERMISSIONS_KEY)}
+              onChange={(e) => set(CLAUDE_PERMISSIONS_KEY, e.target.value)}
+            >
+              <option value="">
+                Default ({CLAUDE_MODES.find((m) => m.id === user.claude)?.label ?? 'Ask each time'})
+              </option>
+              {CLAUDE_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Codex approvals" detail="What Codex may do here without asking.">
+            <FieldSelect
+              aria-label="Codex approvals"
+              value={value(CODEX_APPROVAL_KEY)}
+              onChange={(e) => set(CODEX_APPROVAL_KEY, e.target.value)}
+            >
+              <option value="">
+                Default ({CODEX_MODES.find((m) => m.id === user.codex)?.label ?? 'Ask when needed'})
+              </option>
+              {CODEX_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Commit messages" detail="The agent that writes them, and Ctrl+K's.">
+            <FieldSelect
+              aria-label="Commit messages agent"
+              value={value(COMMIT_AGENT_KEY)}
+              onChange={(e) => set(COMMIT_AGENT_KEY, e.target.value)}
+            >
+              <option value="">Default ({AGENT_NAMES[user.commits]})</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+            </FieldSelect>
+          </Row>
+        </div>
+        {overridden > 0 && (
+          <p className="text-[13px] text-muted">
+            {overridden === 1 ? 'One setting differs' : `${overridden} settings differ`} from yours here.
+          </p>
+        )}
+      </Group>
+    </>
   );
 }

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{ActiveAccounts, AgentAccount};
 use crate::github;
 use crate::manifest::{Manifest, Workspace};
+use crate::profile::Profile;
 use crate::repo::Repo;
 use crate::status::KeepAwake;
 use crate::tasks::Task;
@@ -18,6 +19,9 @@ use crate::tasks::Task;
 pub struct Data {
     #[serde(default)]
     pub projects: Vec<Project>,
+    /// The projects rail as arranged: projects and folders of projects, in order (Discord-like).
+    #[serde(default)]
+    pub rail: Vec<crate::rail::RailEntry>,
     #[serde(default)]
     pub settings: Settings,
 }
@@ -37,6 +41,12 @@ pub struct Settings {
     pub claude_quota_off: bool,
     #[serde(default)]
     pub keep_awake: KeepAwake,
+    /// The user's page: its layout and the words shown in place of GitHub's.
+    #[serde(default)]
+    pub profile: Profile,
+    /// Which boards agents may write to through the boards MCP server.
+    #[serde(default)]
+    pub board_access: crate::board::BoardAccess,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +80,15 @@ pub struct Project {
     /// The worktree the explorer, the Code tab and the terminals work in: the project's folder when `None`.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Time spent on the project in AVA: day (`YYYY-MM-DD`, local) → seconds.
+    #[serde(default)]
+    pub time: std::collections::BTreeMap<String, u64>,
+    /// Settings of this project only, over the user's (same keys as settings.json): its agent, its accounts…
+    #[serde(default)]
+    pub settings: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Saved views of the board.
+    #[serde(default)]
+    pub views: Vec<crate::tasks::TaskView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +114,21 @@ pub struct Service {
     /// When the repository was last read, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub inspected_at: Option<u64>,
+    /// The icon chosen for it; `None` shows the one of its stack.
+    #[serde(default)]
+    pub icon: Option<ServiceIcon>,
+}
+
+/// A service's icon, picked like in Notion: a technology's logo, an emoji, or a plain symbol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceIcon {
+    /// `tech` (a Simple Icons slug), `emoji`, or `symbol` (a Lucide icon name).
+    pub kind: String,
+    pub value: String,
+    /// `#rrggbb`; `None` keeps the logo's own colour, or the text colour for a symbol.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 pub struct Store {
@@ -105,11 +139,12 @@ pub struct Store {
 impl Store {
     /// Loads `path`, or starts empty when it does not exist yet.
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let data = match fs::read(&path) {
+        let mut data = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
             Err(err) if err.kind() == io::ErrorKind::NotFound => Data::default(),
             Err(err) => return Err(err),
         };
+        crate::tasks::migrate(&mut data);
         Ok(Self {
             path,
             data: Mutex::new(data),
@@ -169,6 +204,9 @@ mod tests {
                     banner: None,
                     sessions: vec![],
                     workspace: None,
+                    time: Default::default(),
+                    settings: Default::default(),
+                    views: vec![],
                 });
                 Ok(())
             })

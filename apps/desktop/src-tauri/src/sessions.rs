@@ -179,6 +179,51 @@ pub async fn create_session(
     Ok(id)
 }
 
+/// Takes worktrees made outside AVA (by hand, by another tool) into AVA's sessions, so AVA can orchestrate them:
+/// they get a name, and count ahead and behind against the folder's branch.
+#[tauri::command]
+pub async fn import_sessions(store: State<'_, Store>, project_id: String, paths: Vec<String>) -> Result<()> {
+    let root = folder(&store, &project_id)?;
+    let found = crate::github::blocking(move || {
+        let trees = worktrees(&root)?;
+        let base = current_branch(&root).unwrap_or_else(|| "HEAD".to_owned());
+        Ok(trees
+            .into_iter()
+            .skip(1)
+            .filter(|t| paths.contains(&t.path))
+            .map(|t| {
+                let name = t.branch.clone().unwrap_or_else(|| {
+                    Path::new(&t.path)
+                        .file_name()
+                        .map_or_else(|| "session".to_owned(), |n| n.to_string_lossy().into_owned())
+                });
+                Session {
+                    id: Uuid::new_v4().to_string(),
+                    name,
+                    path: t.path,
+                    branch: t.branch.unwrap_or_default(),
+                    base: base.clone(),
+                    created_at: now(),
+                    task_id: None,
+                    agent: None,
+                }
+            })
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    if found.is_empty() {
+        return Err("These worktrees are gone.".into());
+    }
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let known: Vec<String> = project.sessions.iter().map(|s| s.path.clone()).collect();
+        project
+            .sessions
+            .extend(found.into_iter().filter(|s| !known.contains(&s.path)));
+        Ok(())
+    })
+}
+
 /// Starts the agent in the session, in Terminal.
 #[tauri::command]
 pub async fn session_agent(store: State<'_, Store>, project_id: String, path: String, kind: AgentKind) -> Result<()> {
@@ -238,7 +283,11 @@ pub async fn remove_session(
 /// Chooses the worktree the explorer, the Code tab and the terminals work in; `None` is the project's folder. Only a
 /// worktree git lists for the project is accepted.
 #[tauri::command]
-pub async fn set_workspace(store: State<'_, Store>, project_id: String, path: Option<String>) -> Result<()> {
+pub async fn set_workspace(
+    store: State<'_, Store>,
+    project_id: String,
+    path: Option<String>,
+) -> Result<crate::store::Project> {
     let root = store
         .read(|d| {
             d.projects
@@ -269,7 +318,7 @@ pub async fn set_workspace(store: State<'_, Store>, project_id: String, path: Op
             .find(|p| p.id == project_id)
             .ok_or_else(crate::projects::not_found)?;
         project.workspace = path;
-        Ok(())
+        Ok(project.clone())
     })
 }
 
@@ -466,6 +515,29 @@ async fn worktree(store: &Store, project_id: &str, path: &str) -> Result<PathBuf
     .await
 }
 
+/// Fetches every remote of the project's repository, quietly: no prompt for credentials (`git.autofetch`).
+#[tauri::command]
+pub async fn git_fetch(store: State<'_, Store>, project_id: String) -> Result<()> {
+    let root = crate::files::root(&store, &project_id)?;
+    crate::github::blocking(move || {
+        let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
+        let output = Command::new(program)
+            .arg("-C")
+            .arg(&root)
+            .args(["fetch", "--all", "--prune", "--quiet"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+            .output()
+            .map_err(|e| format!("git did not run: {e}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        }
+    })
+    .await
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
     let output = Command::new(program)
@@ -478,6 +550,52 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+/// The Codex conversation an agent tab started: Codex takes no id at launch, so the first rollout written in `cwd` at
+/// or after `since` (an ISO time, as JavaScript writes it), in any Codex account. `None` when there is none.
+#[tauri::command]
+pub async fn codex_conversation(store: State<'_, Store>, cwd: String, since: String) -> Result<Option<String>> {
+    let added = store.read(|d| d.settings.agent_accounts.clone());
+    let homes: Vec<PathBuf> = agents::usage_sources(&added)
+        .into_iter()
+        .filter(|(_, kind, _)| *kind == AgentKind::Codex)
+        .map(|(_, _, home)| home)
+        .collect();
+    crate::github::blocking(move || Ok(first_rollout(&homes, &cwd, &since))).await
+}
+
+/// The earliest Codex rollout in `cwd` started at or after `since`: its id.
+fn first_rollout(homes: &[PathBuf], cwd: &str, since: &str) -> Option<String> {
+    let mut files = Vec::new();
+    for home in homes {
+        collect_jsonl(&home.join("sessions"), 0, &mut files);
+    }
+    files
+        .into_iter()
+        .filter_map(|file| {
+            let line = std::io::BufRead::lines(std::io::BufReader::new(std::fs::File::open(file).ok()?)).next()?.ok()?;
+            let meta: serde_json::Value = serde_json::from_str(&line).ok()?;
+            let payload = meta.get("payload")?;
+            let started = payload.get("timestamp")?.as_str()?.to_owned();
+            (payload.get("cwd")?.as_str()? == cwd && started.as_str() >= since)
+                .then(|| Some((started, payload.get("id")?.as_str()?.to_owned())))?
+        })
+        .min()
+        .map(|(_, id)| id)
+}
+
+/// `sessions/YYYY/MM/DD/*.jsonl`.
+fn collect_jsonl(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if depth < 3 && path.is_dir() {
+            collect_jsonl(&path, depth + 1, out);
+        } else if path.extension().is_some_and(|e| e == "jsonl") {
+            out.push(path);
+        }
     }
 }
 
@@ -496,6 +614,25 @@ mod tests {
         assert_eq!(trees[2].branch, None);
         assert!(trees[2].prunable);
         assert!(!trees[0].prunable);
+    }
+
+    #[test]
+    fn finds_the_codex_conversation_a_tab_started() {
+        let home = std::env::temp_dir().join(format!("ava-codex-{}", Uuid::new_v4()));
+        let day = home.join("sessions/2026/12/09");
+        std::fs::create_dir_all(&day).unwrap();
+        let rollout = |name: &str, id: &str, cwd: &str, at: &str| {
+            let meta = serde_json::json!({ "type": "session_meta", "payload": { "id": id, "cwd": cwd, "timestamp": at } });
+            std::fs::write(day.join(name), format!("{meta}\n{{}}\n")).unwrap();
+        };
+        rollout("a.jsonl", "before", "/work/app", "2026-12-09T09:00:00.000Z");
+        rollout("b.jsonl", "elsewhere", "/work/other", "2026-12-09T10:00:01.000Z");
+        rollout("c.jsonl", "later", "/work/app", "2026-12-09T10:05:00.000Z");
+        rollout("d.jsonl", "ours", "/work/app", "2026-12-09T10:00:02.000Z");
+        let homes = [home.clone()];
+        assert_eq!(first_rollout(&homes, "/work/app", "2026-12-09T10:00:00.000Z").as_deref(), Some("ours"));
+        assert_eq!(first_rollout(&homes, "/work/app", "2026-12-09T11:00:00.000Z"), None);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

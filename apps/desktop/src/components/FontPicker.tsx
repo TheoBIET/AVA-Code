@@ -4,6 +4,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { BUNDLED_FONTS, fontStack, previewFont } from '@/lib/appearance';
 
+import { SkeletonList } from './Skeleton';
+
 type Option = { name: string; note?: string; section: string };
 
 let installed: Promise<{ name: string; mono: boolean }[]> | null = null;
@@ -178,7 +180,7 @@ export function FontPicker({
                 </div>
               );
             })}
-            {fonts === null && <p className="px-2 py-2 text-xs text-muted">Listing this Mac’s fonts…</p>}
+            {fonts === null && <SkeletonList rows={6} dense icon={false} label="Listing this Mac’s fonts" />}
           </div>
         </div>
       )}

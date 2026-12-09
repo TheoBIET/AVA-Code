@@ -1,4 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
+
+/**
+ * Whether the project around a component is the one on screen. Projects opened once stay mounted, hidden, so their
+ * terminals and agents keep running: a hidden one does not answer commands.
+ */
+export const ActiveProject = createContext(true);
 
 /**
  * AVA's commands: each has a name, a shortcut and a place in the ⌘K palette. A key press or the palette emits the
@@ -11,6 +17,7 @@ export type CommandId =
   | 'commands'
   | 'home'
   | 'settings'
+  | 'profile'
   | 'newProject'
   | 'nextProject'
   | 'previousProject'
@@ -33,6 +40,7 @@ export type CommandId =
   | 'view.mcp'
   | 'toggleExplorer'
   | 'toggleProjects'
+  | 'toggleSessions'
   | 'newTerminal'
   | 'newBrowser'
   | 'showFiles'
@@ -46,7 +54,10 @@ export type CommandId =
   | 'previousEditor'
   | 'zoomIn'
   | 'zoomOut'
-  | 'zoomReset';
+  | 'zoomReset'
+  | 'dictate'
+  | 'splitRight'
+  | 'splitDown';
 
 export type Command = {
   id: CommandId;
@@ -84,6 +95,7 @@ export const COMMANDS: Command[] = [
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
   { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
+  { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
   { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
   { id: 'previousProject', label: 'Previous project', group: 'Projects', keys: ['mod+alt+up', 'ctrl+alt+up'] },
@@ -96,7 +108,8 @@ export const COMMANDS: Command[] = [
   { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
   { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
   { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
-  { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['mod+b'] },
+  { id: 'toggleSessions', label: 'Toggle the sessions', group: 'Files', keys: ['ctrl+b'] },
+  { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+shift+o'] },
@@ -106,12 +119,15 @@ export const COMMANDS: Command[] = [
   { id: 'findInExplorer', label: 'Find in the explorer', group: 'Files', keys: ['mod+alt+f'] },
   { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
   { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
+  { id: 'splitRight', label: 'Split the editor right', group: 'Editor', keys: ['mod+\\'] },
+  { id: 'splitDown', label: 'Split the editor down', group: 'Editor', keys: ['mod+shift+\\'] },
   { id: 'closeEditor', label: 'Close the file', group: 'Editor', keys: ['mod+w'] },
   { id: 'nextEditor', label: 'Next file', group: 'Editor', keys: ['ctrl+tab', 'mod+alt+pagedown'] },
   { id: 'previousEditor', label: 'Previous file', group: 'Editor', keys: ['ctrl+shift+tab', 'mod+alt+pageup'] },
   { id: 'zoomIn', label: 'Zoom in', group: 'Appearance', keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'] },
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
+  { id: 'dictate', label: 'Dictate (start or stop)', group: 'General', keys: ['mod+shift+d'] },
 ];
 
 const EVENT = 'ava:command';
@@ -127,8 +143,10 @@ export function runCommand(id: CommandId) {
 export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId) => void) {
   const latest = useRef(handler);
   latest.current = handler;
+  const active = useContext(ActiveProject);
   const ids = Array.isArray(id) ? id.join(' ') : id;
   useEffect(() => {
+    if (!active) return undefined;
     const wanted = new Set(ids.split(' '));
     const listener = (event: Event) => {
       if (!(event instanceof CustomEvent) || !isCommand(event.detail)) return;
@@ -136,7 +154,7 @@ export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId)
     };
     window.addEventListener(EVENT, listener);
     return () => window.removeEventListener(EVENT, listener);
-  }, [ids]);
+  }, [ids, active]);
 }
 
 const isMac = navigator.platform.toLowerCase().includes('mac');
@@ -166,6 +184,7 @@ const KEYS: Record<string, string> = {
   '{': '[',
   '+': '+',
   _: '-',
+  '|': '\\',
 };
 
 const byChord = new Map<string, CommandId>();
@@ -181,6 +200,11 @@ export function useShortcuts() {
       if (event.defaultPrevented || event.isComposing) return;
       const id = commandFor(event);
       if (!id) return;
+      // Holding the dictation keys talks: their repeats are not new presses.
+      if (event.repeat && id === 'dictate') {
+        event.preventDefault();
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
       if (id === 'toggleExplorer' && target?.closest('.ProseMirror')) return;
       event.preventDefault();
@@ -243,7 +267,9 @@ export function requestOpenFile(path: string, line?: number) {
 export function useOpenFileRequest(handler: (path: string, line?: number) => void) {
   const latest = useRef(handler);
   latest.current = handler;
+  const active = useContext(ActiveProject);
   useEffect(() => {
+    if (!active) return undefined;
     const listener = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
@@ -254,5 +280,5 @@ export function useOpenFileRequest(handler: (path: string, line?: number) => voi
     };
     window.addEventListener(OPEN_FILE, listener);
     return () => window.removeEventListener(OPEN_FILE, listener);
-  }, []);
+  }, [active]);
 }

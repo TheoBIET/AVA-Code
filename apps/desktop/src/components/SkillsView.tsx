@@ -23,10 +23,13 @@ import {
   api as backend,
   errorMessage,
 } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { formatCount, shortPath } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { AvaSkillsCard } from './AvaSkillsCard';
 import { useOverlay } from './Overlay';
+import { SkeletonList } from './Skeleton';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
@@ -37,7 +40,8 @@ type Props = { project: Project; actions: ProjectActions };
  * picks the agents and sees what it does; the list reloads when AVA comes back to the front.
  */
 export function SkillsView({ project, actions }: Props) {
-  const [skills, setSkills] = useState<ProjectSkills | null>(null);
+  const cacheKey = `skills:${project.id}`;
+  const [skills, setSkills] = useState<ProjectSkills | null>(() => peek(cacheKey));
   const [error, setError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -45,19 +49,20 @@ export function SkillsView({ project, actions }: Props) {
 
   const load = useCallback(async () => {
     try {
-      setSkills(await backend.projectSkills(project.id));
+      setSkills(keep(cacheKey, await backend.projectSkills(project.id)));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [project.id]);
+  }, [project.id, cacheKey]);
 
   useEffect(() => {
+    setSkills(peek(cacheKey));
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [load, project.path]);
+  }, [load, project.path, cacheKey]);
 
   async function run(task: () => Promise<void>) {
     try {
@@ -84,6 +89,7 @@ export function SkillsView({ project, actions }: Props) {
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-10 py-8">
+          <AvaSkillsCard />
           <header className="flex items-start gap-3">
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
@@ -105,7 +111,7 @@ export function SkillsView({ project, actions }: Props) {
           {error && <p className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{error}</p>}
           {skills?.error && <p className="text-muted">{skills.error}</p>}
 
-          {skills === null && !error && <p className="text-muted">Reading skills-lock.json…</p>}
+          {skills === null && !error && <SkeletonList framed label="Reading skills-lock.json" />}
 
           {skills && skills.skills.length === 0 && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
@@ -125,7 +131,7 @@ export function SkillsView({ project, actions }: Props) {
           )}
 
           {skills && skills.skills.length > 0 && (
-            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+            <ul className="stagger divide-y divide-border overflow-hidden rounded-lg border border-border">
               {skills.skills.map((skill) => {
                 const expanded = open === skill.name;
                 return (
@@ -472,7 +478,7 @@ function Verdict({ audit }: { audit: AuditState }) {
 }
 
 function Report({ audit }: { audit: AuditState }) {
-  if (audit === 'loading') return <p className="text-muted">Asking skills.sh…</p>;
+  if (audit === 'loading') return <SkeletonList rows={3} icon={false} label="Asking skills.sh" />;
   if (audit instanceof Error) return <p className="text-muted">{audit.message}</p>;
   if (audit.audits.length === 0) {
     return <p className="text-muted">skills.sh has not scanned this skill. Read its files before adding it.</p>;
@@ -487,7 +493,13 @@ function Report({ audit }: { audit: AuditState }) {
               <Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} />
               <div className="flex min-w-0 flex-col gap-0.5">
                 <p className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium">{a.provider}</span>
+                  <button
+                    type="button"
+                    onClick={() => void openUrl(`${audit.url}/security/${a.slug}`)}
+                    className="flex items-center gap-1 font-medium hover:underline"
+                  >
+                    {a.provider} <ExternalLink className="size-3 text-faint" />
+                  </button>
                   <span className={`text-xs ${tone}`}>{riskText(a)}</span>
                 </p>
                 {a.summary && <p className="text-muted">{a.summary}</p>}
@@ -505,10 +517,10 @@ function Report({ audit }: { audit: AuditState }) {
       </ul>
       <button
         type="button"
-        onClick={() => void openUrl(`${audit.url}/security`)}
+        onClick={() => void openUrl(audit.url)}
         className="flex items-center gap-1 self-start text-xs text-muted hover:text-foreground"
       >
-        Full reports on skills.sh <ExternalLink className="size-3.5" />
+        The skill on skills.sh <ExternalLink className="size-3.5" />
       </button>
     </div>
   );

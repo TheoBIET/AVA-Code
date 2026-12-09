@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type Project, api } from '@/lib/api';
 import { COMMANDS, runCommand, shortcutLabel } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import { isStarted } from '@/lib/tasks';
 
 import { FileIcon } from './FileExplorer';
 import { ProjectLogo } from './ProjectLogo';
@@ -88,7 +89,9 @@ export function CommandPalette({
         group: 'projects',
         label: project.name,
         hint:
-          project.id === current?.id ? 'Open' : `${project.tasks.filter((t) => t.status !== 'done').length} open tasks`,
+          project.id === current?.id
+            ? 'Open'
+            : `${project.tasks.filter((t) => t.status !== 'done' && !t.archived).length} open tasks`,
         icon: <ProjectLogo project={project} className="size-6 text-[10px]" />,
         run: () => onOpenProject(project.id),
         weight: project.id === current?.id ? 1 : 0,
@@ -105,17 +108,16 @@ export function CommandPalette({
       });
     }
     for (const project of projects) {
-      for (const task of project.tasks) {
+      for (const task of project.tasks.filter((t) => !t.archived)) {
         if (task.status === 'done') continue;
         all.push({
           key: `t:${task.id}`,
           group: 'tasks',
           label: task.title,
           hint: project.name,
-          icon:
-            task.status === 'inProgress' ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
+          icon: isStarted(task.status) ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
           run: () => onOpenTask(project.id),
-          weight: task.status === 'inProgress' ? 1 : 0,
+          weight: isStarted(task.status) ? 1 : 0,
         });
       }
     }

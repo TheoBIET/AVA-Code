@@ -18,6 +18,7 @@ import {
   openLintPanel,
   setDiagnostics,
 } from '@codemirror/lint';
+import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import {
@@ -36,6 +37,7 @@ import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
+import { ghostText } from '@/lib/ghostText';
 
 /** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
 const highlight = HighlightStyle.define([
@@ -181,9 +183,15 @@ export function CodeEditor({
   onChange,
   onCursor,
   onReady,
+  onInlineEdit,
+  onSelect,
+  complete,
+  original,
 }: {
   path: string;
   text: string;
+  /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
+  original?: string;
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -192,12 +200,18 @@ export function CodeEditor({
   onChange: (text: string) => void;
   onCursor: (line: number, column: number) => void;
   onReady?: (view: EditorView | null) => void;
+  /** Ctrl+K: an instruction for the agent, on the selection or at the cursor. */
+  onInlineEdit?: (view: EditorView) => void;
+  /** The selection or the cursor moved. */
+  onSelect?: (view: EditorView) => void;
+  /** Autocomplete: what goes at the cursor, from the code around it; empty for nothing. */
+  complete?: (before: string, after: string) => Promise<string>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onCursor });
-  callbacks.current = { onChange, onCursor };
+  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
+  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
@@ -223,8 +237,24 @@ export function CodeEditor({
         search({ top: true }),
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
+        ...(readOnly
+          ? []
+          : [ghostText((before, after) => callbacks.current.complete?.(before, after) ?? Promise.resolve(''))]),
+        keymap.of([
+          {
+            key: 'Ctrl-k',
+            run: (target) => {
+              if (!callbacks.current.onInlineEdit || readOnly) return false;
+              callbacks.current.onInlineEdit(target);
+              return true;
+            },
+          },
+        ]),
         keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
+        ...(original === undefined
+          ? []
+          : [unifiedMergeView({ original, mergeControls: true, gutter: true, highlightChanges: true })]),
         chrome,
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {
@@ -233,6 +263,7 @@ export function CodeEditor({
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
             callbacks.current.onCursor(line.number, head - line.from + 1);
+            callbacks.current.onSelect?.(update.view);
           }
         }),
       ],

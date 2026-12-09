@@ -175,7 +175,7 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + 
 }
 
 /// The first `gh` that runs.
-fn gh_path() -> Option<PathBuf> {
+pub(crate) fn gh_path() -> Option<PathBuf> {
     GH_CANDIDATES.iter().map(PathBuf::from).find(|gh| {
         Command::new(gh)
             .arg("--version")
@@ -259,6 +259,33 @@ pub(crate) async fn get_raw(client: &reqwest::Client, token: &str, path: &str) -
             .map_err(|e| e.to_string()),
         _ => Ok(None),
     }
+}
+
+/// A GraphQL query. Partial answers are kept: a field the token may not read comes back `null` with an error.
+pub(crate) async fn graphql<T: DeserializeOwned>(client: &reqwest::Client, token: &str, query: &str) -> Result<T> {
+    #[derive(Deserialize)]
+    struct Answer<T> {
+        data: Option<T>,
+        #[serde(default)]
+        errors: Vec<Problem>,
+    }
+    #[derive(Deserialize)]
+    struct Problem {
+        message: String,
+    }
+    let response = client
+        .post(format!("{API}/graphql"))
+        .bearer_auth(token)
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .json(&serde_json::json!({ "query": query }))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub: {}", chain(&e)))?;
+    let answer: Answer<T> = read(response).await?;
+    answer.data.ok_or_else(|| match answer.errors.first() {
+        Some(problem) => format!("GitHub answered: {}", problem.message),
+        None => "GitHub sent no data.".to_owned(),
+    })
 }
 
 /// Sends a GET, once more if the first try could not connect or timed out: some connections to GitHub stall.

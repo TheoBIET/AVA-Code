@@ -2,6 +2,50 @@
 
 ## State
 
+### Latest (December 2026)
+
+- Profile: the avatar at the bottom of the rail opens the user's page (`ProfileView`, ⇧⌘U); Settings moved to the gear
+  above it. A header from GitHub (avatar, name, status, "Open to work", bio, company, location, website, followers),
+  each field overridable, then a grid of blocks in the spirit of Bento and Linktree: GitHub numbers, contributions
+  heatmap, pinned repositories, "Working on" (commits per repository), languages, organizations, a repository card,
+  link tiles with the site's icon (`link_icon`), Linktree-like link lists, social accounts (brand logos from
+  simple-icons), notes in Markdown, section titles, images, location and local time, a QR code (`uqr`), the AVA
+  projects and the time spent in AVA. "Customize" opens a side panel: drag blocks to move them, five sizes (or width
+  and height steppers), hide, remove, add from a gallery; layout (side or centred), columns, card style, accent and
+  cover. Stored in `Settings::profile` (`blocks: null` = the default layout); GitHub's part is read through `gh` and
+  cached for instant paint. Not yet: a public page or link to share it, click analytics, embeds (the CSP blocks
+  frames).
+- Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
+  kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
+  from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
+  (`TaskModal.tsx`). The list edits ticked tasks in bulk.
+- Code tab: editor groups (`lib/useEditor.ts`): split right or down, up to four; drag a tab between groups, drag the
+  line between them to resize; the layout and sizes come back per project. Claude Code's `openDiff` opens a diff tab
+  (`@codemirror/merge`) to accept or reject.
+- Per-project settings (`Project::settings`) over the user's, through the `ProjectSettings` context in
+  `lib/appearance.ts`; Settings → Project.
+- Dictation (`stt.rs`, `lib/dictation.ts`): ⌘⇧D toggles, holding it talks; a mic on agent terminals. whisper.cpp runs
+  locally, the model is picked in Settings → Dictation.
+- Settings → Patch notes: AVA's GitHub releases. Release channels: experimental pre-releases (`vX.Y.Z-exp.N`) on the
+  `experimental` branch, stable from `main`.
+- Tasks: eight columns (backlog → done), a priority, a pull request and an issue link, and the sessions working on
+  them. Agents drive the boards through the MCP server in `board.rs` (Settings → Agents adds it to Claude Code or
+  Codex); the board follows live through the `project-changed` event.
+- Code tab: Ctrl+K rewrites the selection with an agent (Haiku by default, settings `commits.agent`/`commits.model`);
+  autocomplete from a local Ollama model (`editor.autocomplete`, off by default). Claude Code in AVA's terminals
+  connects to AVA as its IDE (`ide.rs`, env `CLAUDE_CODE_SSE_PORT`): it sees the open file and the selected lines.
+- Commits: CommitBox above the changes, messages written by an agent from the gitmoji skill (`TheoBIET/skills/gitmoji`,
+  bundled copy in `resources/`); Settings → Commits documents every gitmoji.
+- Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
+  and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
+- Home → Hermes: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
+  conversations, memory, skills to approve, model switch to a local server, its dashboard in the built-in browser.
+- Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
+  (`sessions.resume.*`).
+- Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.
+
+### Earlier
+
 Projects and services persisted in `ava.json` (app data dir). A service links a GitHub or GitLab repository by URL.
 Settings link a GitHub account through the GitHub CLI only: Ava detects `gh` (PATH, then Homebrew and system
 folders), checks it is signed in, and stores only the account (login, name, avatar) in `ava.json`. No token is

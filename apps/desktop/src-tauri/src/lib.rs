@@ -1,26 +1,40 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
 mod agents;
+mod ava_skills;
+mod app_icon;
+mod assignees;
+mod board;
 mod browser;
 mod code;
+mod commit;
+mod complete;
 mod cover;
+mod discord;
 mod docker;
 mod file_ops;
 mod files;
 mod folders;
 mod github;
+mod hermes;
+mod ide;
+mod inline_edit;
 mod lint;
 mod manifest;
 mod mcp;
+mod memory;
 mod pricing;
+mod profile;
 mod projects;
 mod quota;
+mod rail;
 mod repo;
 mod repo_overview;
 mod sessions;
 mod skills;
 mod status;
 mod store;
+mod stt;
 mod tasks;
 mod terminal;
 mod updates;
@@ -120,6 +134,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
             let store = store::Store::open(dir.join("ava.json"))?;
             let keep_awake = store.read(|d| d.settings.keep_awake);
@@ -128,6 +143,9 @@ pub fn run() {
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
             app.manage(updates::Pending::default());
+            app.manage(discord::Presence::start());
+            app.manage(ide::Ide::start(app.handle().clone()));
+            board::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -148,6 +166,7 @@ pub fn run() {
             file_ops::trash_entries,
             user_settings::settings_file,
             user_settings::set_setting,
+            app_icon::set_app_icon,
             user_settings::open_settings_file,
             user_settings::list_fonts,
             projects::list_projects,
@@ -161,6 +180,7 @@ pub fn run() {
             manifest::split_service,
             projects::add_services,
             projects::update_service,
+            projects::set_service_icon,
             projects::remove_service,
             tasks::create_task,
             tasks::update_task,
@@ -198,15 +218,18 @@ pub fn run() {
             mcp::search_mcp,
             mcp::add_mcp,
             code::read_file,
+            code::read_image,
             code::write_file,
             code::list_files,
             code::search_text,
             sessions::project_sessions,
             sessions::create_session,
             sessions::session_agent,
+            sessions::codex_conversation,
             sessions::open_session,
             sessions::remove_session,
             sessions::set_workspace,
+            sessions::import_sessions,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -217,8 +240,60 @@ pub fn run() {
             browser::browser_close,
             browser::serve_file,
             docker::docker_overview,
+            docker::docker_stats,
+            discord::discord_presence,
+            commit::commit_skill,
+            commit::generate_commit_message,
+            commit::commit_changes,
+            inline_edit::inline_edit,
+            ide::ide_selection,
+            board::board_mcp_url,
             updates::update_check,
             updates::update_install,
+            updates::app_releases,
+            projects::track_time,
+            stt::stt_status,
+            stt::stt_install,
+            stt::stt_download,
+            stt::stt_transcribe,
+            projects::set_project_setting,
+            rail::project_rail,
+            rail::set_project_rail,
+            repo_overview::project_versions,
+            tasks::save_task_view,
+            tasks::delete_task_view,
+            sessions::git_fetch,
+            complete::code_complete,
+            board::board_mcp_install,
+            board::board_mcp_status,
+            board::board_access,
+            board::set_board_access,
+            ava_skills::ava_skills,
+            ava_skills::install_ava_skills,
+            ava_skills::remove_ava_skills,
+            assignees::pull_request_people,
+            ide::ide_workspace,
+            ide::ide_diff,
+            hermes::hermes_installs,
+            hermes::hermes_overview,
+            hermes::hermes_versions,
+            hermes::hermes_install,
+            hermes::hermes_set_version,
+            hermes::hermes_usage,
+            hermes::hermes_sessions,
+            hermes::hermes_write_soul,
+            hermes::local_model_servers,
+            hermes::hermes_model,
+            hermes::hermes_use_model,
+            hermes::hermes_boards,
+            hermes::hermes_connect_boards,
+            memory::pick_vault,
+            memory::project_memory,
+            memory::read_note,
+            memory::write_note,
+            memory::vault_sync_status,
+            memory::vault_sync,
+            memory::vault_publish,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,
@@ -231,7 +306,19 @@ pub fn run() {
             github::github_connect,
             github::github_disconnect,
             github::github_repos,
+            profile::profile,
+            profile::save_profile,
+            profile::github_profile,
+            website::link_icon,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Ava");
+        .build(tauri::generate_context!())
+        .expect("error while building Ava")
+        .run(|app, event| {
+            // Claude Code must not find a lock file of an AVA that is gone.
+            if let tauri::RunEvent::Exit = event
+                && let Some(ide) = app.try_state::<Option<ide::Ide>>().and_then(|s| s.inner().clone())
+            {
+                ide.stop();
+            }
+        });
 }

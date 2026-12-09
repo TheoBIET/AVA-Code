@@ -16,9 +16,16 @@ pub const MAX_DEPTH: usize = 2;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
+    /// Ideas kept for later.
+    Backlog,
+    /// Being written: not ready to start.
+    Draft,
     #[default]
     Todo,
     InProgress,
+    InTesting,
+    InReview,
+    WaitingForMerge,
     Done,
 }
 
@@ -32,37 +39,104 @@ pub struct Task {
     pub description: String,
     #[serde(default)]
     pub status: Status,
-    /// The project service the task is about.
+    /// The first of `service_ids`, kept for files and versions of AVA from before tasks had several services.
     #[serde(default)]
     pub service_id: Option<String>,
+    /// The project services the task is about.
+    #[serde(default)]
+    pub service_ids: Vec<String>,
     /// `None` for a task on the board, else the task it belongs to.
     #[serde(default)]
     pub parent_id: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub created_at: u64,
+    #[serde(default)]
+    pub priority: Option<Priority>,
+    /// The pull request that delivers the task, a URL.
+    #[serde(default)]
+    pub pull_request: Option<String>,
+    /// The issue the task comes from, a URL.
+    #[serde(default)]
+    pub issue: Option<String>,
+    /// The version that ships the task, as the project names its releases: `0.2.0`, `v1.4`…
+    #[serde(default)]
+    pub version: Option<String>,
+    /// When it is due, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub due: Option<String>,
+    /// Off the board and the lists, kept to read again; its sub-tasks go with it.
+    #[serde(default)]
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Priority {
+    Urgent,
+    High,
+    Medium,
+    Low,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTask {
-    title: String,
+    pub(crate) title: String,
     #[serde(default)]
-    parent_id: Option<String>,
+    pub(crate) parent_id: Option<String>,
     #[serde(default)]
-    status: Option<Status>,
+    pub(crate) status: Option<Status>,
     /// Defaults to the parent's service.
     #[serde(default)]
-    service_id: Option<String>,
+    pub(crate) service_id: Option<String>,
+    #[serde(default)]
+    pub(crate) priority: Option<Priority>,
+    #[serde(default)]
+    pub(crate) version: Option<String>,
 }
 
 /// The editable fields of a task, all of them: the UI sends the task as it now is.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskFields {
-    title: String,
-    description: String,
-    status: Status,
-    service_id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) status: Status,
+    pub(crate) service_id: Option<String>,
+    /// Every service; when left out, `service_id` alone.
+    #[serde(default)]
+    pub(crate) service_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) priority: Option<Priority>,
+    #[serde(default)]
+    pub(crate) pull_request: Option<String>,
+    #[serde(default)]
+    pub(crate) issue: Option<String>,
+    #[serde(default)]
+    pub(crate) version: Option<String>,
+    #[serde(default)]
+    pub(crate) due: Option<String>,
+    #[serde(default)]
+    pub(crate) archived: bool,
+}
+
+impl TaskFields {
+    /// The task's fields as they are now.
+    pub(crate) fn of(task: &Task) -> Self {
+        Self {
+            title: task.title.clone(),
+            description: task.description.clone(),
+            status: task.status,
+            service_id: task.service_id.clone(),
+            service_ids: Some(task.service_ids.clone()),
+            priority: task.priority,
+            pull_request: task.pull_request.clone(),
+            issue: task.issue.clone(),
+            version: task.version.clone(),
+            due: task.due.clone(),
+            archived: task.archived,
+        }
+    }
 }
 
 #[tauri::command]
@@ -114,9 +188,9 @@ pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String)
     })
 }
 
-fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
+pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
     let title = required(task.title, "task title")?;
-    let mut service_id = check_service(project, task.service_id)?;
+    let mut service_ids: Vec<String> = check_service(project, task.service_id)?.into_iter().collect();
     if let Some(parent_id) = &task.parent_id {
         let parent = project
             .tasks
@@ -126,29 +200,69 @@ fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
         if depth(&project.tasks, parent_id) >= MAX_DEPTH {
             return Err(format!("Sub-tasks go {MAX_DEPTH} levels deep at most."));
         }
-        service_id = service_id.or_else(|| parent.service_id.clone());
+        if service_ids.is_empty() {
+            service_ids.clone_from(&parent.service_ids);
+        }
     }
     project.tasks.push(Task {
         id: Uuid::new_v4().to_string(),
         title,
         description: String::new(),
         status: task.status.unwrap_or_default(),
-        service_id,
+        service_id: service_ids.first().cloned(),
+        service_ids,
         parent_id: task.parent_id,
         created_at,
+        priority: task.priority,
+        pull_request: None,
+        issue: None,
+        version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
+        due: None,
+        archived: false,
     });
     Ok(())
 }
 
-fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
+pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
     let title = required(fields.title, "task title")?;
-    let service_id = check_service(project, fields.service_id)?;
+    let mut service_ids = Vec::new();
+    for id in fields.service_ids.unwrap_or_else(|| fields.service_id.into_iter().collect()) {
+        if let Some(id) = check_service(project, Some(id))?
+            && !service_ids.contains(&id)
+        {
+            service_ids.push(id);
+        }
+    }
+    let archived = fields.archived;
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    let archiving = task.archived != archived;
+    task.archived = archived;
     task.title = title;
     task.description = fields.description.trim().to_owned();
     task.status = fields.status;
-    task.service_id = service_id;
+    task.service_id = service_ids.first().cloned();
+    task.service_ids = service_ids;
+    task.priority = fields.priority;
+    task.pull_request = link(fields.pull_request)?;
+    task.issue = link(fields.issue)?;
+    task.version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    task.due = day(fields.due)?;
+    if archiving {
+        let family = descendants(project, id);
+        for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
+            sub.archived = archived;
+        }
+    }
     Ok(())
+}
+
+/// A link of a task: a web address, or none when empty.
+fn link(value: Option<String>) -> Result<Option<String>> {
+    match value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+        Some(url) if url.starts_with("https://") || url.starts_with("http://") => Ok(Some(url)),
+        Some(_) => Err("A link starts with https://.".into()),
+        None => Ok(None),
+    }
 }
 
 fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>) -> Result<()> {
@@ -167,25 +281,33 @@ fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>
     Ok(())
 }
 
-fn delete(project: &mut Project, id: &str) -> Result<()> {
+pub(crate) fn delete(project: &mut Project, id: &str) -> Result<()> {
     if !project.tasks.iter().any(|t| t.id == id) {
         return Err(not_found());
     }
-    let mut doomed = vec![id.to_owned()];
-    // Parents come before their sub-tasks in `doomed`, so one pass per level finds every descendant.
+    let mut doomed = descendants(project, id);
+    doomed.push(id.to_owned());
+    project.tasks.retain(|t| !doomed.contains(&t.id));
+    Ok(())
+}
+
+/// The ids of a task's sub-tasks, theirs, and so on.
+fn descendants(project: &Project, id: &str) -> Vec<String> {
+    let mut found = vec![id.to_owned()];
+    // Parents come before their sub-tasks in `found`, so one pass per level finds every descendant.
     let mut i = 0;
-    while i < doomed.len() {
+    while i < found.len() {
         let children = project
             .tasks
             .iter()
-            .filter(|t| t.parent_id.as_ref() == Some(&doomed[i]))
+            .filter(|t| t.parent_id.as_ref() == Some(&found[i]))
             .map(|t| t.id.clone())
             .collect::<Vec<_>>();
-        doomed.extend(children);
+        found.extend(children);
         i += 1;
     }
-    project.tasks.retain(|t| !doomed.contains(&t.id));
-    Ok(())
+    found.remove(0);
+    found
 }
 
 /// 0 for a task on the board, 1 for its sub-tasks, and so on.
@@ -200,6 +322,17 @@ fn depth(tasks: &[Task], id: &str) -> usize {
 }
 
 /// An empty id means no service.
+/// Files from before tasks had several services: their one service becomes the list.
+pub(crate) fn migrate(data: &mut crate::store::Data) {
+    for task in data.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
+        if task.service_ids.is_empty()
+            && let Some(id) = &task.service_id
+        {
+            task.service_ids.push(id.clone());
+        }
+    }
+}
+
 fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>> {
     match id.filter(|id| !id.is_empty()) {
         Some(id) if !project.services.iter().any(|s| s.id == id) => Err(not_found()),
@@ -224,6 +357,8 @@ mod tests {
             parent_id: parent.map(Into::into),
             status: None,
             service_id: service.map(Into::into),
+            priority: None,
+            version: None,
         };
         create(project, task, 1)?;
         Ok(project.tasks.last().unwrap().id.clone())
@@ -267,4 +402,101 @@ mod tests {
         delete(&mut p, &top).unwrap();
         assert_eq!(titles(&p), ["Other"]);
     }
+
+    #[test]
+    fn a_task_takes_several_services_and_sub_tasks_inherit_them() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"P","createdAt":1,"services":[{"id":"api","name":"API","createdAt":1},{"id":"web","name":"Web","createdAt":1}]}"#,
+        )
+        .unwrap();
+        let top = add(&mut p, "Top", None, Some("api")).unwrap();
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.service_ids = Some(vec!["web".into(), "api".into(), "web".into()]);
+        update(&mut p, &top, fields).unwrap();
+        assert_eq!(p.tasks[0].service_ids, ["web", "api"]);
+        assert_eq!(p.tasks[0].service_id.as_deref(), Some("web"));
+        add(&mut p, "Sub", Some(&top), None).unwrap();
+        assert_eq!(p.tasks[1].service_ids, ["web", "api"]);
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.service_ids = Some(vec!["gone".into()]);
+        assert!(update(&mut p, &top, fields).is_err());
+    }
+
+    #[test]
+    fn archiving_a_task_archives_its_sub_tasks_and_back() {
+        let mut p = project();
+        let top = add(&mut p, "Top", None, None).unwrap();
+        let sub = add(&mut p, "Sub", Some(&top), None).unwrap();
+        add(&mut p, "Sub-sub", Some(&sub), None).unwrap();
+        add(&mut p, "Other", None, None).unwrap();
+        let archive = |p: &mut Project, archived: bool| {
+            let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == top).unwrap());
+            fields.archived = archived;
+            update(p, &top, fields).unwrap();
+        };
+        archive(&mut p, true);
+        let archived: Vec<_> = p.tasks.iter().filter(|t| t.archived).map(|t| t.title.as_str()).collect();
+        assert_eq!(archived, ["Top", "Sub", "Sub-sub"]);
+        archive(&mut p, false);
+        assert!(p.tasks.iter().all(|t| !t.archived));
+    }
+}
+
+/// A date as `YYYY-MM-DD`, or none when empty.
+fn day(value: Option<String>) -> Result<Option<String>> {
+    let Some(value) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let parts: Vec<&str> = value.split('-').collect();
+    let valid = parts.len() == 3
+        && parts[0].len() == 4
+        && parts[1].len() == 2
+        && parts[2].len() == 2
+        && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()));
+    if valid {
+        Ok(Some(value))
+    } else {
+        Err(format!("{value} is not a date (YYYY-MM-DD)."))
+    }
+}
+
+/// A saved way to look at the board: its layout, filters and grouping, as the UI writes them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    pub id: String,
+    pub name: String,
+    /// `board` or `list`.
+    #[serde(default)]
+    pub layout: String,
+    /// The filters, kept as the UI sends them.
+    #[serde(default)]
+    pub filter: serde_json::Value,
+    /// What the list groups by: `status`, `priority`, `version`, `service`.
+    #[serde(default)]
+    pub group_by: Option<String>,
+}
+
+/// Adds or replaces a saved view of the board.
+#[tauri::command]
+pub fn save_task_view(store: State<'_, Store>, project_id: String, view: TaskView) -> Result<Project> {
+    let name = required(view.name.clone(), "view name")?;
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let view = TaskView { name, ..view };
+        match project.views.iter_mut().find(|v| v.id == view.id) {
+            Some(existing) => *existing = view,
+            None => project.views.push(view),
+        }
+        Ok(project.clone())
+    })
+}
+
+#[tauri::command]
+pub fn delete_task_view(store: State<'_, Store>, project_id: String, view_id: String) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.views.retain(|v| v.id != view_id);
+        Ok(project.clone())
+    })
 }

@@ -6,6 +6,7 @@ import { groupByProject } from '@/lib/folders';
 import { baseName, formatBytes, formatDuration } from '@/lib/format';
 
 import { ProviderIcon } from '../ProviderIcon';
+import { SkeletonList } from '../Skeleton';
 import { PanelHeader, Segment, useInterval } from './Segment';
 
 /** Memory and CPU of AVA Code and of each running agent, grouped by project. */
@@ -109,7 +110,7 @@ function ResourcesPanel({
           <span className="text-right">CPU</span>
           <span className="text-right">Memory</span>
         </div>
-        {resources === null && <p className="px-3 py-4 text-muted">Reading processes…</p>}
+        {resources === null && <SkeletonList dense rows={3} label="Reading processes" />}
         {resources?.agents.length === 0 && (
           <p className="px-3 py-4 text-muted">No Claude Code or Codex session is running.</p>
         )}

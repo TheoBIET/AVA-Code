@@ -3,11 +3,14 @@ import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
+import { DictationIndicator } from './components/DictationIndicator';
 import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
+import { ProfileView } from './components/profile/ProfileView';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
+import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/statusbar/StatusBar';
@@ -15,22 +18,25 @@ import { TitleBar } from './components/TitleBar';
 import type { Project } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
+import { toggleDictation } from './lib/dictation';
+import { reportActivity, usePresence } from './lib/presence';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
 
-const TABS: ProjectTab[] = ['overview', 'tasks', 'sessions', 'code', 'skills', 'mcp'];
+const TABS: ProjectTab[] = ['overview', 'tasks', 'code', 'skills', 'mcp'];
 
-function lastPage(): { projectId: string | null; home: boolean; tab: ProjectTab } {
+function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {
     const value: unknown = JSON.parse(localStorage.getItem('ava.page') ?? 'null');
     if (typeof value !== 'object' || value === null) throw new Error('no page');
     const projectId = 'projectId' in value && typeof value.projectId === 'string' ? value.projectId : null;
     const home = 'home' in value && typeof value.home === 'boolean' ? value.home : projectId === null;
     const tab = TABS.find((t) => 'tab' in value && t === value.tab) ?? 'overview';
-    return { projectId, home, tab };
+    const profile = 'profile' in value && value.profile === true;
+    return { projectId, home, profile, tab };
   } catch {
-    return { projectId: null, home: true, tab: 'overview' };
+    return { projectId: null, home: true, profile: false, tab: 'overview' };
   }
 }
 
@@ -53,12 +59,14 @@ export function App() {
   // The page open when AVA last closed, so a relaunch (or a rebuild) lands back on it.
   const [selectedId, setSelectedId] = useState<string | null>(() => lastPage().projectId);
   const [home, setHome] = useState(() => lastPage().home);
+  // The user's page, opened from the avatar; it covers home and the projects until one of them is chosen.
+  const [profile, setProfile] = useState(() => lastPage().profile);
   const agents = useAgents();
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [projectTab, setProjectTab] = useState<ProjectTab>(() => lastPage().tab);
   useEffect(() => {
-    localStorage.setItem('ava.page', JSON.stringify({ projectId: selectedId, home, tab: projectTab }));
-  }, [selectedId, home, projectTab]);
+    localStorage.setItem('ava.page', JSON.stringify({ projectId: selectedId, home, profile, tab: projectTab }));
+  }, [selectedId, home, profile, projectTab]);
 
   const { confirm } = useOverlay();
 
@@ -99,15 +107,27 @@ export function App() {
   function openProject(id: string, tab?: ProjectTab) {
     setSelectedId(id);
     setHome(false);
+    setProfile(false);
     setSettings(null);
     if (tab) setProjectTab(tab);
   }
 
   // Falls back to the first project when none is chosen or the chosen one was deleted.
   const selected = projects?.find((p) => p.id === selectedId) ?? projects?.[0] ?? null;
+  // The projects opened since launch: they stay mounted, so their terminals outlive a visit elsewhere.
+  const [opened, setOpened] = useState<string[]>([]);
+  if (selected && !home && !opened.includes(selected.id)) setOpened([...opened, selected.id]);
 
   useShortcuts();
   const [palette, setPalette] = useState<PaletteMode | null>(null);
+  usePresence();
+  const shownProject = home || profile || !selected ? null : selected;
+  useEffect(() => {
+    reportActivity({
+      project: shownProject?.name ?? null,
+      repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
+    });
+  }, [shownProject]);
   // The projects' bar, hidden to keep to one project.
   const [sidebar, setSidebar] = useState(() => localStorage.getItem('ava.sidebar') !== 'hidden');
   function toggleSidebar() {
@@ -126,6 +146,7 @@ export function App() {
     [
       'home',
       'settings',
+      'profile',
       'newProject',
       'nextProject',
       'previousProject',
@@ -133,17 +154,23 @@ export function App() {
       'zoomIn',
       'zoomOut',
       'zoomReset',
+      'dictate',
     ],
     (id) => {
       const list = projects ?? [];
       if (id === 'home') {
         setHome(true);
+        setProfile(false);
+        setSettings(null);
+      } else if (id === 'profile') {
+        setProfile(true);
         setSettings(null);
       } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
       else if (id === 'newProject') setCreating(true);
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
       else if (id === 'zoomReset') zoom(0);
+      else if (id === 'dictate') toggleDictation(true);
       else if (id === 'nextProject' || id === 'previousProject') {
         if (list.length === 0) return;
         const at = home ? -1 : list.findIndex((p) => p.id === selected?.id);
@@ -181,36 +208,63 @@ export function App() {
             loadingIcons={actions.loadingIcons}
             projectMenu={projectMenu}
             projects={projects}
+            rail={actions.rail}
+            onRail={(next) => void actions.setRail(next)}
             selectedId={selected?.id ?? null}
             onSelect={openProject}
             home={home || !selected}
             onHome={() => {
               setHome(true);
+              setProfile(false);
               setSettings(null);
             }}
             onCreate={() => setCreating(true)}
             settingsOpen={settings !== null}
             onOpenSettings={() => setSettings('accounts')}
+            profileOpen={profile}
             avatarUrl={github.account?.avatarUrl ?? null}
+            onOpenProfile={() => {
+              setProfile(true);
+              setSettings(null);
+            }}
           />
         )}
 
         <main
           className={`mr-2 ${sidebar ? '' : 'ml-2'} flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel`}
         >
-          {selected && !home && (
-            <ProjectView
-              key={selected.id}
-              onDelete={() => void deleteProject(selected)}
-              project={selected}
-              actions={actions}
+          {profile && projects && (
+            <ProfileView
               github={github}
+              projects={projects}
+              onOpenProject={(id) => openProject(id)}
               onOpenSettings={() => setSettings('accounts')}
-              tab={projectTab}
-              onTab={setProjectTab}
             />
           )}
-          {(home || !selected) && projects && (
+          {/* Every project opened since launch stays mounted, the others hidden: leaving one for another or for Home
+              never closes its terminals, nor the agents running in them. */}
+          {(projects ?? [])
+            .filter((p) => opened.includes(p.id))
+            .map((p) => {
+              const on = !home && !profile && p.id === selected?.id;
+              return (
+                <div key={p.id} className={on ? 'contents' : 'hidden'}>
+                  <ProjectView
+                    active={on}
+                    projects={projects ?? []}
+                    onOpenProject={(id) => openProject(id)}
+                    onDelete={() => void deleteProject(p)}
+                    project={p}
+                    actions={actions}
+                    github={github}
+                    onOpenSettings={() => setSettings('accounts')}
+                    tab={projectTab}
+                    onTab={setProjectTab}
+                  />
+                </div>
+              );
+            })}
+          {!profile && (home || !selected) && projects && (
             <HomeView
               projects={projects}
               loadingIcons={actions.loadingIcons}
@@ -247,12 +301,15 @@ export function App() {
           github={github}
           agents={agents}
           projects={projects ?? []}
+          project={home || profile ? null : (selected ?? null)}
           initial={settings}
           onClose={() => setSettings(null)}
         />
       )}
 
       <LaunchUpdate />
+      <DictationIndicator />
+      <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
       <StatusBar
         agents={agents}

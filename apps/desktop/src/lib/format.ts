@@ -4,6 +4,15 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFra
 const whole = new Intl.NumberFormat('en-US');
 
 /** `$1,234` from $100 up, `$12.40` below. */
+/** "3 h ago", from seconds since the Unix epoch. */
+export function formatAgo(seconds: number): string {
+  const elapsed = Math.max(0, Date.now() / 1000 - seconds);
+  if (elapsed < 60) return 'just now';
+  if (elapsed < 3600) return `${Math.floor(elapsed / 60)} min ago`;
+  if (elapsed < 86400) return `${Math.floor(elapsed / 3600)} h ago`;
+  return `${Math.floor(elapsed / 86400)} d ago`;
+}
+
 export function formatCost(value: number): string {
   return value >= 100 ? usd.format(value) : usdCents.format(value);
 }

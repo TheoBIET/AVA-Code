@@ -167,6 +167,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             manifest,
             workspace,
             inspected_at: inspected,
+            icon: None,
         });
         if !paths.is_empty() {
             crate::manifest::split(project, &service_id, &paths)?;
@@ -190,7 +191,7 @@ pub(crate) fn default_root() -> PathBuf {
 }
 
 /// `choose folder` through AppleScript, which needs no plugin.
-fn choose_folder(start: &Path) -> Option<String> {
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     let script = format!(
         "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
         start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
@@ -362,6 +363,9 @@ mod tests {
             banner: None,
             sessions: vec![],
             workspace: None,
+            time: Default::default(),
+            settings: Default::default(),
+            views: vec![],
         }
     }
 
@@ -409,6 +413,7 @@ mod tests {
             manifest: None,
             workspace: None,
             inspected_at: None,
+            icon: None,
         });
         assert_eq!(best_folder(&matepedia, &folders).unwrap().name, "Matepedia");
         let portfolio = project("Portfolio", Some("https://www.theobiet.dev/"));

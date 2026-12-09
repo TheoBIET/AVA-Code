@@ -6,6 +6,7 @@ import { baseName } from '@/lib/format';
 import type { OpenOptions } from '@/lib/useEditor';
 
 import { FileIcon } from './FileExplorer';
+import { SkeletonList } from './Skeleton';
 
 /**
  * Search across the folder's files, as VS Code's search view: match case (⌥⌘C), whole word (⌥⌘W) and regular
@@ -134,7 +135,7 @@ export function SearchPanel({
             <Ellipsis />
           </Toggle>
           <span className="flex-1 truncate text-[11px] text-muted" aria-live="polite">
-            {summary(result, groups.length, busy)}
+            {summary(result, groups.length)}
           </span>
           {groups.length > 0 && (
             <Toggle label="Collapse all" on={false} onClick={() => setCollapsed(new Set(groups.map(([path]) => path)))}>
@@ -159,6 +160,7 @@ export function SearchPanel({
         {error && <p className="text-xs text-danger">{error}</p>}
       </div>
 
+      {busy && !result && <SkeletonList rows={6} dense label="Searching" />}
       <ul aria-label="Search results" className="min-h-0 flex-1 overflow-auto pb-2 text-[13px]">
         {groups.map(([path, hits]) => {
           const closed = collapsed.has(path);
@@ -248,8 +250,7 @@ function Toggle({
   );
 }
 
-function summary(result: SearchResult | null, files: number, busy: boolean): string {
-  if (busy && !result) return 'Searching…';
+function summary(result: SearchResult | null, files: number): string {
   if (!result) return '';
   if (result.hits.length === 0) return 'No results.';
   const more = result.truncated ? '+' : '';

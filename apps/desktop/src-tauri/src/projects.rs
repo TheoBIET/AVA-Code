@@ -51,6 +51,9 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             banner: None,
             sessions: vec![],
             workspace: None,
+            time: Default::default(),
+            settings: Default::default(),
+            views: vec![],
         };
         d.projects.push(project.clone());
         Ok(project)
@@ -151,6 +154,7 @@ pub fn add_service(
             manifest: None,
             workspace: None,
             inspected_at: None,
+            icon: None,
         });
         Ok(project.clone())
     })
@@ -180,12 +184,43 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
                 manifest: None,
                 workspace: None,
                 inspected_at: None,
+                icon: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;
     store.write(|d| {
         let project = find(d, &project_id)?;
         project.services.extend(services);
+        Ok(project.clone())
+    })
+}
+
+/// Sets the service's icon; `None` goes back to the one of its stack.
+#[tauri::command]
+pub fn set_service_icon(
+    store: State<'_, Store>,
+    project_id: String,
+    service_id: String,
+    icon: Option<crate::store::ServiceIcon>,
+) -> Result<Project> {
+    if let Some(icon) = &icon {
+        let known = matches!(icon.kind.as_str(), "tech" | "emoji" | "symbol");
+        let color_ok = icon
+            .color
+            .as_deref()
+            .is_none_or(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()));
+        if !known || icon.value.is_empty() || icon.value.len() > 64 || !color_ok {
+            return Err("This icon is not valid.".into());
+        }
+    }
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let service = project
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(not_found)?;
+        service.icon = icon;
         Ok(project.clone())
     })
 }
@@ -233,9 +268,8 @@ pub fn remove_service(store: State<'_, Store>, project_id: String, service_id: S
         project.services.retain(|s| !removed.contains(&s.id));
         // Their tasks stay, unlinked.
         for task in &mut project.tasks {
-            if task.service_id.as_ref().is_some_and(|id| removed.contains(id)) {
-                task.service_id = None;
-            }
+            task.service_ids.retain(|id| !removed.contains(id));
+            task.service_id = task.service_ids.first().cloned();
         }
         Ok(project.clone())
     })
@@ -264,6 +298,60 @@ pub(crate) fn required(value: String, what: &str) -> Result<String> {
 
 pub(crate) fn not_found() -> String {
     "Not found: it may have been deleted.".to_owned()
+}
+
+/// Sets one of the project's own settings, over the user's; `null` goes back to the user's.
+#[tauri::command]
+pub fn set_project_setting(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    key: String,
+    value: Option<serde_json::Value>,
+) -> Result<()> {
+    let project = store.write(|d| {
+        let project = find(d, &project_id)?;
+        match value.filter(|v| !v.is_null()) {
+            Some(value) => project.settings.insert(key, value),
+            None => project.settings.remove(&key),
+        };
+        Ok(project.clone())
+    })?;
+    use tauri::Emitter;
+    let _ = app.emit("project-changed", &project);
+    Ok(())
+}
+
+/// Adds time spent on a project, as AVA counts it (active and focused); at most 15 minutes a call.
+#[tauri::command]
+pub fn track_time(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    day: String,
+    seconds: u64,
+) -> Result<()> {
+    let valid = day.len() == 10
+        && day.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if !valid {
+        return Err("A day is YYYY-MM-DD.".into());
+    }
+    store
+        .write(|d| {
+            let project = find(d, &project_id)?;
+            *project.time.entry(day).or_default() += seconds.min(900);
+            Ok(project.clone())
+        })
+        .map(|project| {
+            use tauri::Emitter;
+            let _ = app.emit("project-changed", &project);
+        })
 }
 
 pub(crate) fn now() -> u64 {

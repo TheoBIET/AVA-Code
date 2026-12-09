@@ -1,0 +1,104 @@
+import { useSyncExternalStore } from 'react';
+
+/**
+ * What the agents' terminals are doing, per workspace (a session's folder, or the project's own): writing output
+ * (working), or done with news the user has not looked at. A chime marks news in a session not on screen
+ * (settings: sessions.sound).
+ */
+export type SessionState = { working: boolean; news: boolean };
+
+export const SOUND_KEY = 'sessions.sound';
+
+/** Quiet for this long: the agent's turn is over. */
+const QUIET = 2500;
+/** A burst shorter than this is a redraw, not work. */
+const WORK = 3000;
+
+const states = new Map<string, SessionState>();
+const bursts = new Map<string, { start: number; timer: number }>();
+const listeners = new Set<() => void>();
+let snapshot = new Map(states);
+let soundOn = true;
+
+function changed() {
+  snapshot = new Map(states);
+  for (const listener of listeners) listener();
+}
+
+function set(workspace: string, state: SessionState) {
+  const before = states.get(workspace);
+  if (before?.working === state.working && before.news === state.news) return;
+  states.set(workspace, state);
+  changed();
+}
+
+export function setSound(on: boolean) {
+  soundOn = on;
+}
+
+/** An agent terminal wrote output; `onScreen` tells, when it falls quiet, whether the user is looking at it. */
+export function agentOutput(workspace: string, onScreen: () => boolean) {
+  const burst = bursts.get(workspace);
+  if (burst) window.clearTimeout(burst.timer);
+  const start = burst?.start ?? Date.now();
+  const timer = window.setTimeout(() => {
+    bursts.delete(workspace);
+    const worked = Date.now() - QUIET - start >= WORK;
+    const unseen = worked && !(onScreen() && document.hasFocus());
+    set(workspace, { working: false, news: unseen || (states.get(workspace)?.news ?? false) });
+    if (unseen && soundOn) chime();
+  }, QUIET);
+  bursts.set(workspace, { start, timer });
+  if (Date.now() - start >= WORK) set(workspace, { working: true, news: states.get(workspace)?.news ?? false });
+}
+
+/** The user looks at the session: its news is read. */
+export function seen(workspace: string) {
+  const state = states.get(workspace);
+  if (state?.news) set(workspace, { ...state, news: false });
+}
+
+/** The agent's process ended. */
+export function agentEnded(workspace: string) {
+  const burst = bursts.get(workspace);
+  if (burst) window.clearTimeout(burst.timer);
+  bursts.delete(workspace);
+  if (states.delete(workspace)) changed();
+}
+
+/** The states now. */
+export function sessionStates(): ReadonlyMap<string, SessionState> {
+  return snapshot;
+}
+
+export function useSessionStates(): ReadonlyMap<string, SessionState> {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, sessionStates);
+}
+
+let audio: AudioContext | null = null;
+
+/** Two soft notes, rising: something new, nothing urgent. */
+export function chime() {
+  try {
+    audio ??= new AudioContext();
+    const now = audio.currentTime;
+    for (const [i, frequency] of [660, 880].entries()) {
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = frequency;
+      const at = now + i * 0.12;
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(0.08, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
+      oscillator.connect(gain).connect(audio.destination);
+      oscillator.start(at);
+      oscillator.stop(at + 0.5);
+    }
+  } catch {
+    // No sound: the dot in the sessions list still shows.
+  }
+}

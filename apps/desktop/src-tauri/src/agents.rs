@@ -623,6 +623,50 @@ pub fn open_with_active(store: &Store, kind: AgentKind, cwd: &Path, args: &[&str
     )
 }
 
+/// A variable to set (`Some`) or to clear (`None`).
+pub type EnvChange = (String, Option<String>);
+
+/// How to start the agent with the account it launches with (the default one if that is gone): its program, and the
+/// environment to set (`Some`) or clear (`None`). For AVA's own terminals.
+pub fn active_launch(store: &Store, kind: AgentKind) -> Result<(PathBuf, Vec<EnvChange>)> {
+    launch_for(store, kind, None)
+}
+
+/// As `active_launch`, with the account the project picked for this agent (`agents.<kind>.account`), if any.
+pub fn launch_for(store: &Store, kind: AgentKind, project_id: Option<&str>) -> Result<(PathBuf, Vec<EnvChange>)> {
+    let key = format!(
+        "agents.{}.account",
+        serde_json::to_value(kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    );
+    let chosen = project_id.and_then(|id| {
+        store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.settings.get(&key)?.as_str().map(str::to_owned))
+        })
+    });
+    let id = chosen
+        .or_else(|| store.read(|d| d.settings.active_agents.get(kind).cloned()))
+        .unwrap_or_else(|| kind.default_account_id().to_owned());
+    let account = find_account(store, &id).or_else(|_| find_account(store, kind.default_account_id()))?;
+    let program = find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
+    let mut env = Vec::new();
+    if let Some(variable) = kind.home_variable() {
+        let value = (!account.is_default).then(|| account.home.to_string_lossy().into_owned());
+        env.push((variable.to_owned(), value));
+    }
+    if !account.is_default && kind == AgentKind::Claude {
+        for variable in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] {
+            env.push((variable.to_owned(), None));
+        }
+    }
+    Ok((program, env))
+}
+
 /// Runs a command in a new Terminal window, in `cwd`, so the person sees it and can answer its questions.
 pub fn run_in_terminal(data_dir: &Path, cwd: &Path, program: &Path, args: &[&str]) -> Result<()> {
     let script = format!(
@@ -641,6 +685,11 @@ fn exec_line(program: &Path, args: &[&str]) -> String {
     }
     line.push('\n');
     line
+}
+
+/// Runs a shell command in a new Terminal window, in the login shell (Homebrew on its PATH).
+pub(crate) fn run_script_in_terminal(data_dir: &Path, command: &str) -> Result<()> {
+    launch(data_dir, &format!("#!/bin/zsh -l\nrm -f \"$0\"\n{command}\n"))
 }
 
 /// Writes the script as a `.command` file, which deletes itself, and opens it in Terminal.

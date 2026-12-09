@@ -1,0 +1,494 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { Bot, Globe } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
+
+import {
+  HERMES_DEFAULT_VERSION,
+  type HermesInstall,
+  type HermesOverview,
+  type HermesSession,
+  type LocalServer,
+  api,
+  errorMessage,
+} from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
+import { formatAgo, formatCost } from '@/lib/format';
+
+import { BrowserPane } from './BrowserPane';
+import { MarkdownEditor } from './MarkdownEditor';
+import { Skeleton, SkeletonList } from './Skeleton';
+
+const INSTALL_KEY = 'ava.hermes.install';
+
+/**
+ * The Home's Hermes tab: the Hermes Agent that orchestrates the projects. Its persona, what it remembers, the skills it
+ * wrote and waits to have approved, and its configuration, read from its install (a container or ~/.hermes).
+ */
+export function HermesView() {
+  const [installs, setInstalls] = useState<HermesInstall[] | null>(() => peek('hermes.installs'));
+  const [chosen, setChosen] = useState(() => localStorage.getItem(INSTALL_KEY));
+  const [overview, setOverview] = useState<HermesOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [versions, setVersions] = useState<string[]>([HERMES_DEFAULT_VERSION]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const loadInstalls = () =>
+    void api.hermesInstalls().then(
+      (i) => setInstalls(keep('hermes.installs', i)),
+      (e) => setError(errorMessage(e)),
+    );
+  useEffect(() => {
+    loadInstalls();
+    void api.hermesVersions().then(setVersions, () => {});
+  }, []);
+  async function act(label: string, run: () => Promise<void>) {
+    setBusy(label);
+    setError(null);
+    try {
+      await run();
+      loadInstalls();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(null);
+  }
+  const install = installs?.find((i) => i.id === chosen) ?? installs?.find((i) => i.running) ?? installs?.[0];
+
+  const installId = install?.id;
+  useEffect(() => {
+    if (!installId) return;
+    setOverview(peek(`hermes.overview:${installId}`));
+    void api.hermesOverview(installId).then(
+      (o) => setOverview(keep(`hermes.overview:${installId}`, o)),
+      (e) => setError(errorMessage(e)),
+    );
+  }, [installId]);
+
+  // Hermes's web dashboard, in AVA's own browser, in place of the summary.
+  const [dashboard, setDashboard] = useState(false);
+
+  return (
+    <div className="@container min-h-0 flex-1 animate-enter overflow-y-auto">
+      <div className="mx-auto flex max-w-5xl flex-col gap-8 px-10 py-10">
+        <header className="flex items-center gap-3">
+          <div className="grid size-10 place-items-center rounded-xl bg-accent/12 text-accent">
+            <Bot className="size-5" />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="text-xl font-semibold tracking-[-0.015em]">Hermes</h1>
+            <p className="text-muted">
+              {install
+                ? `${install.name}${install.version ? ` ${install.version}` : ''} · ${install.running ? 'running' : 'stopped'}${overview?.model ? ` · ${overview.model}` : ''}`
+                : 'The agent that orchestrates every project.'}
+            </p>
+          </div>
+          {installs && installs.length > 1 && (
+            <select
+              aria-label="Hermes install"
+              value={install?.id}
+              onChange={(e) => {
+                localStorage.setItem(INSTALL_KEY, e.target.value);
+                setChosen(e.target.value);
+              }}
+              className="h-8 rounded-md border border-border bg-panel px-2 text-[13px]"
+            >
+              {installs.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {install?.dashboard && (
+            <button
+              type="button"
+              aria-pressed={dashboard}
+              onClick={() => setDashboard((d) => !d)}
+              className="flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[13px] hover:border-border-strong aria-pressed:border-accent aria-pressed:bg-accent/8"
+            >
+              <Globe className="size-3.5" /> {dashboard ? 'Summary' : 'Dashboard'}
+            </button>
+          )}
+        </header>
+
+        {dashboard && install?.dashboard && (
+          <div className="flex h-[calc(100vh-13rem)] min-h-96 overflow-hidden rounded-xl border border-border">
+            <BrowserPane
+              label="hermes-dashboard"
+              url={install.dashboard}
+              visible
+              onDescribe={() => {}}
+              onNewTab={(url) => void openUrl(url)}
+            />
+          </div>
+        )}
+        {error && <p className="text-danger">{error}</p>}
+        {busy && <p className="animate-pulse text-muted">{busy}</p>}
+        {installs?.length === 0 && (
+          <Card title="Hermes is optional">
+            <p className="max-w-[65ch] text-muted">
+              Hermes Agent (Nous Research) can orchestrate every project from here: it keeps a memory, runs scheduled
+              jobs and answers on Discord or Telegram. AVA Code installs it in Docker, as a pinned version, with its
+              data in a volume and its dashboard on this Mac only.
+            </p>
+            <VersionPicker
+              versions={versions}
+              current={null}
+              disabled={busy !== null}
+              action="Install"
+              onPick={(v) =>
+                void act(`Installing Hermes ${v}: pulling the image can take a few minutes…`, () =>
+                  api.hermesInstall(v),
+                )
+              }
+            />
+          </Card>
+        )}
+        {install?.id.startsWith('docker:') && (
+          <VersionPicker
+            versions={versions}
+            current={install.version}
+            disabled={busy !== null}
+            action="Switch"
+            onPick={(v) =>
+              void act(`Moving ${install.name} to ${v}: its data and settings stay…`, () =>
+                api.hermesSetVersion(install.id, v),
+              )
+            }
+          />
+        )}
+        {install && !overview && !error && <PageSkeleton />}
+
+        {overview && !dashboard && (
+          <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="flex min-w-0 flex-col gap-6">
+              <Card title="Persona" detail="SOUL.md">
+                {install && (
+                  <MarkdownEditor
+                    key={install.id}
+                    label="Hermes's persona"
+                    placeholder="Who Hermes is, how it speaks, what it cares about…"
+                    value={overview.soul ?? ''}
+                    onSave={(text) =>
+                      void api.hermesWriteSoul(install.id, text).then(
+                        () => setOverview(keep(`hermes.overview:${install.id}`, { ...overview, soul: text })),
+                        (e: unknown) => setError(errorMessage(e)),
+                      )
+                    }
+                  />
+                )}
+              </Card>
+              {install?.id.startsWith('docker:') && <Sessions install={install.id} />}
+              {overview.config && (
+                <Card title="Configuration" detail="config.yaml">
+                  <pre className="max-h-96 overflow-auto font-mono text-xs leading-relaxed text-muted">
+                    {overview.config}
+                  </pre>
+                </Card>
+              )}
+            </div>
+            <aside className="flex flex-col gap-6">
+              {install?.id.startsWith('docker:') && <BoardsCard install={install.id} />}
+              {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
+              <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
+                {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
+                <ul className="flex flex-col gap-2">
+                  {dedupe(overview.pendingSkills).map(({ skill, count }) => (
+                    <li key={skill.id} className="flex items-start gap-2 text-[13px]">
+                      <span className="mt-0.5 rounded bg-hover px-1 font-mono text-[10px] text-muted">
+                        {skill.action === 'create' ? 'new' : 'edit'}
+                      </span>
+                      <span className="min-w-0 flex-1">{skill.summary || skill.id}</span>
+                      {count > 1 && <span className="text-xs text-faint">×{count}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+              <Memory title="Remembers" detail="MEMORY.md" entries={overview.memory} />
+              <Memory title="About you" detail="USER.md" entries={overview.user} />
+            </aside>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * AVA's task boards as one of Hermes's MCP servers: with them, Hermes sees every project's board and can move the
+ * work along, as the orchestrator of all of them. It writes as agents started outside AVA may (Settings, Integrations).
+ */
+function BoardsCard({ install }: { install: string }) {
+  const [on, setOn] = useState<boolean | null>(() => peek(`hermes.boards:${install}`));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api.hermesBoards(install).then(
+      (has) => setOn(keep(`hermes.boards:${install}`, has)),
+      () => setOn(false),
+    );
+  }, [install]);
+
+  async function set(next: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.hermesConnectBoards(install, next);
+      setOn(keep(`hermes.boards:${install}`, next));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Card title="AVA's boards" detail="MCP">
+      <p className="text-[13px] text-muted">
+        {on
+          ? 'Hermes sees every project’s board: ask it what is in progress, or to plan and move tasks.'
+          : 'Give Hermes every project’s board, to ask it where things stand and have it plan and move tasks.'}
+      </p>
+      {on === null ? (
+        <Skeleton className="h-8 w-full" />
+      ) : (
+        <div className="flex items-center gap-2">
+          {on && (
+            <span className="flex flex-1 items-center gap-1.5 text-xs text-success">
+              <span className="size-1.5 rounded-full bg-success" /> Connected
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void set(!on)}
+            className={`h-8 rounded-md text-[13px] disabled:opacity-50 ${
+              on
+                ? 'px-2 text-muted hover:bg-hover hover:text-foreground'
+                : 'flex-1 bg-accent font-medium text-white hover:opacity-90'
+            }`}
+          >
+            {busy && 'Restarting Hermes…'}
+            {!busy && (on ? 'Disconnect' : 'Connect (restarts Hermes)')}
+          </button>
+        </div>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+/**
+ * The model Hermes thinks with, and the model servers running on this Mac (Ollama, LM Studio, LiteLLM) to switch it
+ * to one of theirs: local models, or any provider behind a LiteLLM proxy.
+ */
+function ProviderCard({ install }: { install: string }) {
+  const [current, setCurrent] = useState<{ provider: string; model: string; baseUrl: string } | null>(null);
+  const [servers, setServers] = useState<LocalServer[] | null>(null);
+  const [choice, setChoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    void api.hermesModel(install).then(setCurrent, () => setCurrent(null));
+    void api.localModelServers().then(setServers, () => setServers([]));
+  }, [install]);
+  useEffect(load, [load]);
+
+  const options = (servers ?? []).flatMap((server) =>
+    server.models.map((model) => ({ server, model, id: `${server.name}/${model}` })),
+  );
+  const picked = options.find((o) => o.id === choice);
+
+  async function use() {
+    if (!picked) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.hermesUseModel(install, picked.server.provider, picked.server.baseUrl, picked.model);
+      load();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Card title="Model" detail={current?.provider}>
+      {current ? (
+        <p className="font-mono text-xs break-all">{current.model || 'not set'}</p>
+      ) : (
+        <Skeleton className="h-3 w-40" />
+      )}
+      {servers === null && <Skeleton className="h-8 w-full" />}
+      {servers?.length === 0 && (
+        <p className="text-xs text-muted">
+          No Ollama, LM Studio or LiteLLM running on this Mac. Start one to offer its models to Hermes.
+        </p>
+      )}
+      {options.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <select
+            aria-label="Local model"
+            value={choice}
+            onChange={(e) => setChoice(e.target.value)}
+            className="h-8 rounded-md border border-border bg-panel px-2 font-mono text-xs"
+          >
+            <option value="">A local model…</option>
+            {(servers ?? []).map((server) => (
+              <optgroup key={server.name} label={server.name}>
+                {server.models.map((model) => (
+                  <option key={model} value={`${server.name}/${model}`}>
+                    {model}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!picked || busy}
+            onClick={() => void use()}
+            className="h-8 rounded-md border border-border text-[13px] hover:border-border-strong disabled:opacity-50"
+          >
+            {busy ? 'Restarting Hermes…' : 'Use it (restarts Hermes)'}
+          </button>
+        </div>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+/** The Hermes version to install or move to: the pinned one first, then the released ones. */
+function VersionPicker({
+  versions,
+  current,
+  disabled,
+  action,
+  onPick,
+}: {
+  versions: string[];
+  current: string | null;
+  disabled: boolean;
+  action: string;
+  onPick: (version: string) => void;
+}) {
+  const [version, setVersion] = useState(HERMES_DEFAULT_VERSION);
+  const behind =
+    current !== null &&
+    current !== HERMES_DEFAULT_VERSION &&
+    versions.indexOf(current) > versions.indexOf(HERMES_DEFAULT_VERSION);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[13px]">
+      {current && (
+        <span className="text-muted">
+          Version <span className="font-mono text-foreground">{current}</span>
+          {behind && <span className="ml-2 text-warning">{HERMES_DEFAULT_VERSION} is recommended</span>}
+        </span>
+      )}
+      <select
+        aria-label="Hermes version"
+        value={version}
+        onChange={(e) => setVersion(e.target.value)}
+        className="ml-auto h-8 rounded-md border border-border bg-panel px-2 font-mono text-xs"
+      >
+        {versions.map((v) => (
+          <option key={v} value={v}>
+            {v}
+            {v === HERMES_DEFAULT_VERSION ? ' (recommended)' : ''}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={disabled || version === current}
+        onClick={() => onPick(version)}
+        className="h-8 rounded-md bg-accent px-3 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
+      >
+        {action}
+      </button>
+    </div>
+  );
+}
+
+/** Hermes often proposes the same skill several times: one row each, with how many times. */
+function dedupe(skills: HermesOverview['pendingSkills']) {
+  const rows = new Map<string, { skill: HermesOverview['pendingSkills'][number]; count: number }>();
+  for (const skill of skills) {
+    const key = skill.summary.trim().toLowerCase() || skill.id;
+    const row = rows.get(key);
+    if (row) row.count += 1;
+    else rows.set(key, { skill, count: 1 });
+  }
+  return [...rows.values()];
+}
+
+function Memory({ title, detail, entries }: { title: string; detail: string; entries: string[] }) {
+  return (
+    <Card title={title} detail={detail}>
+      {entries.length === 0 && <p className="text-muted">Nothing yet.</p>}
+      <ul className="flex flex-col gap-2">
+        {entries.map((entry) => (
+          <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
+            {entry}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** Hermes's latest conversations: where they came from, the model, what they cost. */
+function Sessions({ install }: { install: string }) {
+  const [sessions, setSessions] = useState<HermesSession[] | null>(() => peek(`hermes.sessions:${install}`));
+  useEffect(() => {
+    void api.hermesSessions(install).then(
+      (list) => setSessions(keep(`hermes.sessions:${install}`, list)),
+      () => setSessions([]),
+    );
+  }, [install]);
+  return (
+    <Card title="Conversations" detail={sessions ? String(sessions.length) : undefined}>
+      {!sessions && <SkeletonList dense rows={3} label="Reading Hermes's conversations" />}
+      {sessions?.length === 0 && <p className="text-muted">No conversation yet.</p>}
+      <ul className="stagger -mx-1 flex flex-col">
+        {sessions?.map((s) => (
+          <li key={s.id} className="flex items-center gap-3 rounded-md px-1 py-1.5 text-[13px]">
+            <span className="w-16 shrink-0 truncate rounded bg-hover px-1.5 py-0.5 text-center font-mono text-[10px] text-muted">
+              {s.source || 'cli'}
+            </span>
+            <span className={`min-w-0 flex-1 truncate ${s.title ? '' : 'text-muted'}`}>{s.title || 'Untitled'}</span>
+            <span className="hidden shrink-0 truncate font-mono text-xs text-faint @2xl:block">{s.model}</span>
+            <span className="w-14 shrink-0 text-right text-xs text-muted tabular-nums">
+              {s.cost > 0 ? formatCost(s.cost) : `${s.messages} msg`}
+            </span>
+            <span className="w-16 shrink-0 text-right text-xs text-faint">{formatAgo(s.lastActivity)}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Card({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-panel/60 p-4">
+      <h2 className="flex items-baseline gap-2 font-medium">
+        {title}
+        {detail && <span className="font-mono text-xs font-normal text-faint">{detail}</span>}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function PageSkeleton() {
+  return (
+    <div className="grid gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]" aria-busy="true" aria-label="Reading Hermes">
+      <div className="skeleton h-64 rounded-xl" />
+      <div className="flex flex-col gap-6">
+        <div className="skeleton h-32 rounded-xl" />
+        <div className="skeleton h-32 rounded-xl" />
+      </div>
+    </div>
+  );
+}

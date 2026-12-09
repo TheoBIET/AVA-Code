@@ -104,3 +104,60 @@ mod tests {
         assert_eq!(endpoint(""), STABLE);
     }
 }
+
+/// A published version of AVA Code, as GitHub lists it.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRelease {
+    tag: String,
+    name: String,
+    /// Markdown.
+    body: String,
+    published_at: Option<String>,
+    prerelease: bool,
+    url: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ApiRelease {
+    tag_name: String,
+    name: Option<String>,
+    body: Option<String>,
+    published_at: Option<String>,
+    prerelease: bool,
+    html_url: String,
+    draft: bool,
+}
+
+/// AVA Code's releases, newest first: the patch notes. The repository is public: gh's token is used when there is one.
+#[tauri::command]
+pub async fn app_releases() -> Result<Vec<AppRelease>> {
+    let client = crate::github::client()?;
+    let mut request = client
+        .get("https://api.github.com/repos/TheoBIET/AVA-Code/releases?per_page=40")
+        .header("Accept", "application/vnd.github+json");
+    if let Ok(token) = tauri::async_runtime::spawn_blocking(crate::github::gh_token)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub answered {}.", response.status()));
+    }
+    let list: Vec<ApiRelease> = response.json().await.map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        // The channel's feed is a release too, not a version.
+        .filter(|r| !r.draft && r.tag_name.starts_with('v'))
+        .map(|r| AppRelease {
+            name: r.name.filter(|n| !n.is_empty()).unwrap_or_else(|| r.tag_name.clone()),
+            tag: r.tag_name,
+            body: r.body.unwrap_or_default(),
+            published_at: r.published_at,
+            prerelease: r.prerelease,
+            url: r.html_url,
+        })
+        .collect())
+}

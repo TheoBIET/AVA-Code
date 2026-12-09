@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::store::Store;
 
@@ -65,13 +65,50 @@ pub fn terminal_open(
     terminals: State<'_, Terminals>,
     project_id: String,
     command: Option<Vec<String>>,
+    agent: Option<crate::agents::AgentKind>,
+    dir: Option<String>,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
 ) -> Result<u32> {
-    let cwd = crate::files::root(&store, &project_id)?;
+    let root = crate::files::root(&store, &project_id)?;
+    // A folder of the project, or the project's (or session's) folder itself.
+    let cwd = match dir.as_deref().filter(|d| !d.is_empty()) {
+        Some(dir) => crate::files::inside(&root, dir)?,
+        None => root,
+    };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let mut cmd = CommandBuilder::new(&shell);
+    // An agent: its program and its account's environment, `command` being its arguments.
+    let command = match agent {
+        Some(kind) => {
+            let (program, env) = crate::agents::launch_for(&store, kind, Some(&project_id))?;
+            for (variable, value) in &env {
+                match value {
+                    Some(value) => cmd.env(variable, value),
+                    None => cmd.env_remove(variable),
+                }
+            }
+            let mut line = vec![program.to_string_lossy().into_owned()];
+            if kind == crate::agents::AgentKind::Codex {
+                let home = env
+                    .iter()
+                    .find(|(variable, _)| variable.as_str() == "CODEX_HOME")
+                    .and_then(|(_, value)| value.as_deref().map(std::path::PathBuf::from));
+                line.extend(crate::board::codex_args(home.as_deref()));
+            }
+            line.extend(command.unwrap_or_default());
+            // Claude Code knows the project's memory, and may read and write it.
+            if kind == crate::agents::AgentKind::Claude
+                && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
+                && let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id)
+            {
+                line.extend(args);
+            }
+            Some(line)
+        }
+        None => command,
+    };
     match command.filter(|c| !c.is_empty()) {
         Some(command) => {
             let line = command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
@@ -83,6 +120,17 @@ pub fn terminal_open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "AVA");
+    // The boards know which project an agent started here works in.
+    cmd.env(crate::board::PROJECT_VARIABLE, &project_id);
+    // Claude Code connects to AVA as its IDE: it sees the open file and the selection.
+    if let Some(ide) = app
+        .try_state::<Option<crate::ide::Ide>>()
+        .and_then(|s| s.inner().clone())
+    {
+        for (key, value) in ide.env() {
+            cmd.env(key, value);
+        }
+    }
     cmd.env_remove("NO_COLOR");
 
     let pair = native_pty_system()

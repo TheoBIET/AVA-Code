@@ -62,6 +62,28 @@ pub async fn read_file(store: State<'_, Store>, project_id: String, path: String
     .await
 }
 
+/// An image of the project's folder as a `data:` URL, for the Markdown preview.
+#[tauri::command]
+pub async fn read_image(store: State<'_, Store>, project_id: String, path: String) -> Result<String> {
+    use base64::Engine;
+    let file = inside(&root(&store, &project_id)?, &path)?;
+    crate::github::blocking(move || {
+        let size = fs::metadata(&file)
+            .map_err(|e| format!("Could not read {path}: {e}"))?
+            .len();
+        if size > 2 * MAX_SIZE {
+            return Err(format!("{path} is too large to show."));
+        }
+        let bytes = fs::read(&file).map_err(|e| format!("Could not read {path}: {e}"))?;
+        let mime = crate::website::sniff(&bytes).ok_or_else(|| format!("{path} is not an image."))?;
+        Ok(format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        ))
+    })
+    .await
+}
+
 /// Saves the file; it must already exist (the explorer creates nothing).
 #[tauri::command]
 pub async fn write_file(store: State<'_, Store>, project_id: String, path: String, text: String) -> Result<()> {

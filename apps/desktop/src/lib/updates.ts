@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { relaunch } from '@tauri-apps/plugin-process';
 
 import { api } from './api';
+import { markUpdateRestart } from './resume';
 
 /** Release builds update; `pnpm dev` and the browser preview never do. */
 export const canUpdate = !import.meta.env.DEV && isTauri();
@@ -68,6 +69,7 @@ export async function install(update: Update, onProgress: (done: number, total: 
   await invoke('update_install', { onEvent });
   const next: WhatsNew = { version: update.version, notes: update.body ?? '' };
   localStorage.setItem(WHATS_NEW, JSON.stringify(next));
+  markUpdateRestart(update.version);
   await relaunch();
 }
 

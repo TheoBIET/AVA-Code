@@ -16,6 +16,8 @@ pub struct RepoOverview {
     pub url: String,
     pub description: Option<String>,
     pub homepage: Option<String>,
+    /// Its GitHub Pages site, when it has one.
+    pub pages: Option<String>,
     pub topics: Vec<String>,
     pub stars: u64,
     pub forks: u64,
@@ -91,6 +93,8 @@ pub struct Week {
 
 #[derive(Deserialize)]
 struct ApiRepo {
+    #[serde(default)]
+    has_pages: bool,
     full_name: String,
     html_url: String,
     description: Option<String>,
@@ -180,6 +184,21 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
     let base = format!("/repos/{path}");
 
     let repo: ApiRepo = github::get(&client, &token, &base).await?;
+    let pages = if repo.has_pages {
+        #[derive(Deserialize)]
+        struct ApiPages {
+            html_url: Option<String>,
+        }
+        let site = github::get::<ApiPages>(&client, &token, &format!("{base}/pages"))
+            .await
+            .ok();
+        site.and_then(|p| p.html_url).or_else(|| {
+            let (owner, name) = repo.full_name.split_once('/')?;
+            Some(format!("https://{}.github.io/{name}/", owner.to_lowercase()))
+        })
+    } else {
+        None
+    };
 
     // The rest at the same time; a part that fails is left empty rather than failing the page.
     let spawn = |suffix: &'static str| {
@@ -300,6 +319,7 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
         url: repo.html_url,
         description: repo.description.filter(|d| !d.trim().is_empty()),
         homepage: repo.homepage.filter(|h| !h.trim().is_empty()),
+        pages,
         topics: repo.topics,
         stars: repo.stargazers_count,
         forks: repo.forks_count,
@@ -501,4 +521,43 @@ mod tests {
             o.activity.map(|a| a.len())
         );
     }
+}
+
+/// The versions a project's GitHub services name: their releases' and tags' names, newest first, without repeats.
+#[tauri::command]
+pub async fn project_versions(store: tauri::State<'_, crate::store::Store>, project_id: String) -> Result<Vec<String>> {
+    let repos: Vec<String> = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| {
+                p.services
+                    .iter()
+                    .filter_map(|s| s.repo.as_ref())
+                    .filter(|r| r.provider == crate::repo::Provider::Github)
+                    .map(|r| r.path.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    if repos.is_empty() {
+        return Ok(vec![]);
+    }
+    let token = github::blocking(github::gh_token).await?;
+    let client = github::client()?;
+    let mut names = Vec::new();
+    for path in repos.iter().collect::<std::collections::BTreeSet<_>>() {
+        if let Ok(list) =
+            github::get::<Vec<ApiRelease>>(&client, &token, &format!("/repos/{path}/releases?per_page=20")).await
+        {
+            names.extend(list.into_iter().map(|r| r.tag_name));
+        }
+        if let Ok(list) = github::get::<Vec<ApiTag>>(&client, &token, &format!("/repos/{path}/tags?per_page=20")).await
+        {
+            names.extend(list.into_iter().map(|t| t.name));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|n| seen.insert(n.clone()));
+    Ok(names)
 }

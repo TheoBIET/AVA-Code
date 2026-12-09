@@ -2,8 +2,40 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, errorMessage } from './api';
 
-/** An open file. A preview tab (one click in the explorer) gives way to the next file opened, as in VS Code. */
-export type EditorTab = { path: string; preview: boolean };
+/**
+ * A tab of the Code tab: a file (a preview tab, from one click in the explorer, gives way to the next file opened, as
+ * in VS Code), a terminal or a browser page. `path` is the tab's key: the file's path, `terminal:…` or `browser-…`
+ * (also the browser's webview label).
+ */
+export type EditorTab = {
+  path: string;
+  preview: boolean;
+  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff';
+  title?: string;
+  /** A browser tab's address. */
+  url?: string;
+  /** A terminal's command; none runs the shell. */
+  command?: string[] | null;
+  /** A terminal's folder, relative to the project's; none is the project's folder. */
+  dir?: string | null;
+  /** A terminal running an agent (`command` is then its arguments), and the worktree it started in. */
+  agent?: string | null;
+  workspace?: string | null;
+  /** An agent's conversation id, to resume that one after a crash (Claude Code takes it at launch, Codex's is found). */
+  conversation?: string | null;
+  /** When an agent tab opened (ISO), to find the conversation Codex started. */
+  started?: string | null;
+  /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
+  file?: string;
+  proposed?: string;
+};
+
+export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
+export const isFilePath = (path: string) =>
+  !path.startsWith('terminal:') &&
+  !path.startsWith('browser-') &&
+  !path.startsWith('docker:') &&
+  !path.startsWith('diff:');
 
 export type Buffer = {
   /** What the editor holds. */
@@ -22,14 +54,31 @@ export type OpenOptions = { pin?: boolean; line?: number; column?: number; lengt
 
 export type Editor = ReturnType<typeof useEditor>;
 
+/** A group of the split editor: its own tabs (paths into `tabs`) and the one on screen. */
+export type EditorGroup = { id: string; paths: string[]; active: string | null };
+
+/** How two groups sit: side by side or one above the other. Three are side by side, four a grid. */
+export type SplitDirection = 'columns' | 'rows';
+
+export const MAX_GROUPS = 4;
+
+type Layout = { tabs: EditorTab[]; groups: EditorGroup[]; focus: number; direction: SplitDirection };
+
 /**
- * The Code tab's open files, for one project: tabs, their text, unsaved changes, saving. The list is remembered per
+ * The Code tab's open files, for one project: tabs, their text, unsaved changes, saving, and the groups of the split
+ * editor (each with its tabs; a file can show in several, a terminal or a page in one). The list is remembered per
  * project; files are read again when AVA comes back to the front, unless they have unsaved changes.
  */
-export function useEditor(projectId: string, canRead: boolean) {
-  const key = `ava.editor.${projectId}`;
-  const [tabs, setTabs] = useState<EditorTab[]>(() => stored(key).tabs);
-  const [active, setActive] = useState<string | null>(() => stored(key).active);
+export function useEditor(projectId: string, workspace: string | null, canRead: boolean) {
+  // Files are remembered per worktree; browser tabs per project; terminals end with the app.
+  const key = `ava.editor.${projectId}${workspace ? `:${workspace}` : ''}`;
+  const [layout, setLayout] = useState<Layout>(() => {
+    const saved = stored(key);
+    const tabs = [...saved.tabs, ...storedBrowsers(projectId)];
+    return { tabs, ...arranged(tabs, saved), focus: 0 };
+  });
+  const { tabs, groups, focus, direction } = layout;
+  const active = groups[focus]?.active ?? null;
   const [buffers, setBuffers] = useState<Map<string, Buffer>>(new Map());
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,9 +86,54 @@ export function useEditor(projectId: string, canRead: boolean) {
   const buffersRef = useRef(buffers);
   buffersRef.current = buffers;
 
+  // Another worktree: its own files, the same terminals and browser tabs, the same groups.
+  const shownKey = useRef(key);
   useEffect(() => {
-    localStorage.setItem(key, JSON.stringify({ tabs: tabs.map((t) => ({ ...t, preview: false })), active }));
-  }, [key, tabs, active]);
+    if (shownKey.current === key) return;
+    shownKey.current = key;
+    const next = stored(key);
+    loaded.current.clear();
+    setBuffers(new Map());
+    setLayout((l) => {
+      const kept = l.tabs.filter((t) => !isFile(t));
+      const keep = (paths: string[]) => paths.filter((p) => kept.some((t) => t.path === p));
+      const shown = l.groups.map((g, i) => {
+        const paths = i === 0 ? [...next.tabs.map((t) => t.path), ...keep(g.paths)] : keep(g.paths);
+        const active = i === 0 && next.active ? next.active : g.active;
+        return { ...g, paths, active: active && paths.includes(active) ? active : (paths[0] ?? null) };
+      });
+      return { ...l, tabs: [...next.tabs, ...kept], groups: shown };
+    });
+  }, [key]);
+
+  useEffect(() => {
+    if (shownKey.current !== key) return;
+    const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false }));
+    // The groups too, with what they show that outlives the app: files and pages.
+    const kept = (p: string | null) => p !== null && (isFilePath(p) || p.startsWith('browser-'));
+    const shape = groups.map((g) => ({ paths: g.paths.filter(kept), active: kept(g.active) ? g.active : null }));
+    localStorage.setItem(
+      key,
+      JSON.stringify({ tabs: files, active: active && isFilePath(active) ? active : null, groups: shape, direction }),
+    );
+    const browsers = tabs
+      .filter((t) => t.kind === 'browser')
+      .map((t) => ({ path: t.path, url: t.url, title: t.title }));
+    localStorage.setItem(`ava.browsers.${projectId}`, JSON.stringify(browsers));
+  }, [key, projectId, tabs, active, groups, direction]);
+
+  // A tab no group shows any more: its text goes.
+  useEffect(() => {
+    const open = new Set(tabs.map((t) => t.path));
+    const gone = [...loaded.current].filter((p) => !open.has(p));
+    if (gone.length === 0) return;
+    for (const path of gone) loaded.current.delete(path);
+    setBuffers((map) => {
+      const next = new Map(map);
+      for (const path of gone) next.delete(path);
+      return next;
+    });
+  }, [tabs]);
 
   const update = useCallback((path: string, change: Partial<Buffer>) => {
     setBuffers((map) => {
@@ -50,7 +144,7 @@ export function useEditor(projectId: string, canRead: boolean) {
 
   const read = useCallback(
     async (path: string) => {
-      if (!canRead) return;
+      if (!canRead || !isFilePath(path)) return;
       loaded.current.add(path);
       if (!buffersRef.current.has(path)) update(path, { loading: true });
       try {
@@ -78,7 +172,7 @@ export function useEditor(projectId: string, canRead: boolean) {
 
   // The tabs remembered from last time.
   useEffect(() => {
-    for (const tab of tabs) if (!loaded.current.has(tab.path)) void read(tab.path);
+    for (const tab of tabs) if (isFile(tab) && !loaded.current.has(tab.path)) void read(tab.path);
   }, [tabs, read]);
 
   useEffect(() => {
@@ -90,45 +184,283 @@ export function useEditor(projectId: string, canRead: boolean) {
   }, [read]);
 
   const open = useCallback((path: string, options: OpenOptions = {}) => {
-    setTabs((list) => {
-      const at = list.findIndex((t) => t.path === path);
-      if (at >= 0) {
-        return options.pin ? list.map((t, i) => (i === at ? { ...t, preview: false } : t)) : list;
+    setLayout((l) => {
+      const g = l.groups[l.focus];
+      if (!g) return l;
+      let { tabs: list } = l;
+      let paths = g.paths;
+      if (list.some((t) => t.path === path)) {
+        if (options.pin) list = list.map((t) => (t.path === path ? { ...t, preview: false } : t));
+        if (!paths.includes(path)) paths = [...paths, path];
+      } else {
+        const tab = { path, preview: !options.pin };
+        // The group's preview tab gives way, unless it has unsaved changes.
+        const preview = paths.find((p) => {
+          const t = list.find((x) => x.path === p);
+          return isFile(t) && t?.preview && !dirty(buffersRef.current.get(p));
+        });
+        if (preview) {
+          paths = paths.map((p) => (p === preview ? path : p));
+          const elsewhere = l.groups.some((x, i) => i !== l.focus && x.paths.includes(preview));
+          list = elsewhere ? [...list, tab] : list.map((t) => (t.path === preview ? tab : t));
+        } else {
+          list = [...list, tab];
+          paths = [...paths, path];
+        }
       }
-      const tab = { path, preview: !options.pin };
-      // The preview tab gives way, unless it has unsaved changes.
-      const preview = list.findIndex((t) => t.preview && !dirty(buffersRef.current.get(t.path)));
-      if (preview >= 0) return list.map((t, i) => (i === preview ? tab : t));
-      return [...list, tab];
+      return { ...l, tabs: list, groups: replace(l.groups, l.focus, { ...g, paths, active: path }) };
     });
-    setActive(path);
     if (options.line) {
       setReveal({ line: options.line, column: options.column ?? 1, length: options.length, at: Date.now() });
     }
   }, []);
 
+  /** A new tab in the focused group. */
+  const add = useCallback((tab: EditorTab) => {
+    setLayout((l) => {
+      const g = l.groups[l.focus];
+      if (!g) return l;
+      return {
+        ...l,
+        tabs: [...l.tabs, tab],
+        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, tab.path], active: tab.path }),
+      };
+    });
+  }, []);
+
+  /** A terminal in the current folder: the shell, or `command` (docker logs -f, say). */
+  const openTerminal = useCallback(
+    (
+      command: string[] | null = null,
+      title = 'Terminal',
+      dir: string | null = null,
+      agent: string | null = null,
+      inWorkspace: string | null = null,
+      conversation: string | null = null,
+    ) => {
+      const path = `terminal:${crypto.randomUUID()}`;
+      const started = agent ? new Date().toISOString() : null;
+      add({
+        path,
+        preview: false,
+        kind: 'terminal',
+        title,
+        command,
+        dir,
+        agent,
+        workspace: inWorkspace,
+        conversation,
+        started,
+      });
+      return path;
+    },
+    [add],
+  );
+
+  const openBrowser = useCallback(
+    (url: string, title?: string) => {
+      const path = `browser-${crypto.randomUUID().slice(0, 8)}`;
+      add({ path, preview: false, kind: 'browser', url, title: title ?? url });
+      return path;
+    },
+    [add],
+  );
+
+  /** Changes Claude Code proposes to a file, in a tab of the focused group (the same tab name replaces it). */
+  const openDiff = useCallback((tab: string, file: string, proposed: string) => {
+    const path = `diff:${tab}`;
+    const diff: EditorTab = { path, preview: false, kind: 'diff', title: tab, file, proposed };
+    setLayout((l) => {
+      if (l.tabs.some((t) => t.path === path)) {
+        const at = Math.max(
+          0,
+          l.groups.findIndex((g) => g.paths.includes(path)),
+        );
+        const g = l.groups[at];
+        return {
+          ...l,
+          focus: at,
+          tabs: l.tabs.map((t) => (t.path === path ? diff : t)),
+          groups: g ? replace(l.groups, at, { ...g, active: path }) : l.groups,
+        };
+      }
+      const g = l.groups[l.focus];
+      if (!g) return l;
+      return {
+        ...l,
+        tabs: [...l.tabs, diff],
+        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, path], active: path }),
+      };
+    });
+  }, []);
+
+  /** The project's Docker dashboard, once. */
+  const openDocker = useCallback(() => {
+    const path = 'docker:dashboard';
+    setLayout((l) => {
+      const at = l.groups.findIndex((g) => g.paths.includes(path));
+      const has = l.groups[at];
+      if (has) return { ...l, focus: at, groups: replace(l.groups, at, { ...has, active: path }) };
+      const g = l.groups[l.focus];
+      if (!g) return l;
+      return {
+        ...l,
+        tabs: [...l.tabs, { path, preview: false, kind: 'docker', title: 'Docker' }],
+        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, path], active: path }),
+      };
+    });
+  }, []);
+
+  /** A terminal's or a browser page's title, a page's address. */
+  const describe = useCallback((path: string, info: Pick<EditorTab, 'title' | 'url'>) => {
+    setLayout((l) => {
+      const changed = l.tabs.some(
+        (t) => t.path === path && (t.title !== (info.title ?? t.title) || t.url !== (info.url ?? t.url)),
+      );
+      return changed ? { ...l, tabs: l.tabs.map((t) => (t.path === path ? { ...t, ...info } : t)) } : l;
+    });
+  }, []);
+
   const pin = useCallback((path: string) => {
-    setTabs((list) => list.map((t) => (t.path === path ? { ...t, preview: false } : t)));
+    setLayout((l) => ({ ...l, tabs: l.tabs.map((t) => (t.path === path ? { ...t, preview: false } : t)) }));
   }, []);
 
-  const close = useCallback((path: string) => {
-    setTabs((list) => {
-      const at = list.findIndex((t) => t.path === path);
-      const next = list.filter((t) => t.path !== path);
-      setActive((current) => (current === path ? (next[Math.min(at, next.length - 1)]?.path ?? null) : current));
-      return next;
-    });
-    loaded.current.delete(path);
-    setBuffers((map) => {
-      const next = new Map(map);
-      next.delete(path);
-      return next;
+  /** Shows a tab: in the focused group if it is there, else in the group that has it, which takes the focus. */
+  const setActive = useCallback((path: string | null) => {
+    setLayout((l) => {
+      if (path === null) return l;
+      const at = l.groups[l.focus]?.paths.includes(path) ? l.focus : l.groups.findIndex((g) => g.paths.includes(path));
+      const g = l.groups[at];
+      if (!g) return l;
+      return { ...l, focus: at, groups: replace(l.groups, at, { ...g, active: path }) };
     });
   }, []);
 
-  const closeOthers = useCallback((path: string) => {
-    setTabs((list) => list.filter((t) => t.path === path || dirty(buffersRef.current.get(t.path))));
-    setActive(path);
+  /** A tab of a given group on screen, and that group focused. */
+  const activate = useCallback((at: number, path: string) => {
+    setLayout((l) => {
+      const g = l.groups[at];
+      if (!g?.paths.includes(path)) return l;
+      return { ...l, focus: at, groups: replace(l.groups, at, { ...g, active: path }) };
+    });
+  }, []);
+
+  const focusGroup = useCallback((at: number) => {
+    setLayout((l) => (l.focus === at || !l.groups[at] ? l : { ...l, focus: at }));
+  }, []);
+
+  /** Closes a tab in a group (the focused one, or the first that has it). */
+  const close = useCallback((path: string, at?: number) => {
+    setLayout((l) => {
+      const g =
+        at ?? (l.groups[l.focus]?.paths.includes(path) ? l.focus : l.groups.findIndex((x) => x.paths.includes(path)));
+      return g < 0 ? l : without(l, g, path);
+    });
+  }, []);
+
+  const closeOthers = useCallback(
+    (path: string) => {
+      setLayout((l) => {
+        const g = l.groups[l.focus];
+        if (!g) return l;
+        const id = g.id;
+        let next = l;
+        for (const p of g.paths) {
+          const t = l.tabs.find((x) => x.path === p);
+          if (p !== path && t?.kind !== 'terminal' && !dirty(buffersRef.current.get(p))) {
+            next = without(
+              next,
+              next.groups.findIndex((x) => x.id === id),
+              p,
+            );
+          }
+        }
+        return next;
+      });
+      setActive(path);
+    },
+    [setActive],
+  );
+
+  /**
+   * Splits the focused group: the new one, next to it, shows the same file, or a new terminal next to a terminal.
+   * `grid` makes four groups.
+   */
+  const split = useCallback((how: SplitDirection | 'grid') => {
+    setLayout((l) => {
+      if (how === 'grid') {
+        const groups = [...l.groups];
+        while (groups.length < MAX_GROUPS) groups.push(group([], null));
+        return { ...l, groups };
+      }
+      if (l.groups.length >= MAX_GROUPS) return l;
+      const current = l.groups[l.focus];
+      const shown = l.tabs.find((t) => t.path === current?.active);
+      let { tabs: list } = l;
+      let fresh = group([], null);
+      if (shown && isFile(shown)) {
+        fresh = group([shown.path], shown.path);
+        list = list.map((t) => (t.path === shown.path ? { ...t, preview: false } : t));
+      } else if (shown?.kind === 'terminal') {
+        const path = `terminal:${crypto.randomUUID()}`;
+        list = [...list, { path, preview: false, kind: 'terminal', title: 'Terminal', dir: shown.dir ?? null }];
+        fresh = group([path], path);
+      }
+      const groups = [...l.groups];
+      groups.splice(l.focus + 1, 0, fresh);
+      return { ...l, tabs: list, groups, focus: l.focus + 1, direction: l.groups.length === 1 ? how : l.direction };
+    });
+  }, []);
+
+  /** Closes a group and its tabs (a file another group shows stays there). */
+  const closeGroup = useCallback((at: number) => {
+    setLayout((l) => {
+      const g = l.groups[at];
+      if (!g || l.groups.length === 1) return l;
+      const groups = l.groups.filter((_, i) => i !== at);
+      const shown = new Set(groups.flatMap((x) => x.paths));
+      const focus = Math.min(l.focus > at ? l.focus - 1 : l.focus, groups.length - 1);
+      return { ...l, groups, focus, tabs: l.tabs.filter((t) => shown.has(t.path)) };
+    });
+  }, []);
+
+  /** Moves a tab to another group (dragged there), which shows it and takes the focus. */
+  const move = useCallback((path: string, from: number, to: number) => {
+    setLayout((l) => {
+      const target = l.groups[to];
+      if (from === to || !target || !l.groups[from]?.paths.includes(path)) return l;
+      const paths = target.paths.includes(path) ? target.paths : [...target.paths, path];
+      const added = { ...l, groups: replace(l.groups, to, { ...target, paths, active: path }) };
+      const next = without(added, from, path);
+      return {
+        ...next,
+        focus: Math.max(
+          0,
+          next.groups.findIndex((g) => g.id === target.id),
+        ),
+      };
+    });
+  }, []);
+
+  /** Moves a tab out of its group into a new one beside group `at`: dragged to that group's right or bottom edge. */
+  const splitWith = useCallback((path: string, from: number, at: number, how: SplitDirection) => {
+    setLayout((l) => {
+      const source = l.groups[from];
+      if (l.groups.length >= MAX_GROUPS || !source?.paths.includes(path)) return l;
+      if (from === at && source.paths.length === 1) return l;
+      const fresh = group([path], path);
+      const groups = [...l.groups];
+      groups.splice(at + 1, 0, fresh);
+      const direction = l.groups.length === 1 ? how : l.direction;
+      const next = without({ ...l, groups, direction }, from > at ? from + 1 : from, path);
+      return {
+        ...next,
+        focus: Math.max(
+          0,
+          next.groups.findIndex((g) => g.id === fresh.id),
+        ),
+      };
+    });
   }, []);
 
   const edit = useCallback(
@@ -158,31 +490,75 @@ export function useEditor(projectId: string, canRead: boolean) {
     [projectId, update],
   );
 
-  const cycle = useCallback(
-    (step: number) => {
-      if (tabs.length === 0) return;
-      const at = tabs.findIndex((t) => t.path === active);
-      setActive(tabs[(at + step + tabs.length) % tabs.length]?.path ?? null);
-    },
-    [tabs, active],
-  );
+  /** The next or previous tab of the focused group. */
+  const cycle = useCallback((step: number) => {
+    setLayout((l) => {
+      const g = l.groups[l.focus];
+      if (!g || g.paths.length === 0) return l;
+      const at = g.paths.findIndex((p) => p === g.active);
+      const next = g.paths[(at + step + g.paths.length) % g.paths.length] ?? null;
+      return { ...l, groups: replace(l.groups, l.focus, { ...g, active: next }) };
+    });
+  }, []);
 
   return {
     tabs,
     active,
+    groups,
+    focus,
+    direction,
     buffers,
     reveal,
     error,
     dismissError: () => setError(null),
     setActive,
+    activate,
+    focusGroup,
     open,
+    openTerminal,
+    openBrowser,
+    openDocker,
+    openDiff,
+    describe,
     pin,
     close,
     closeOthers,
+    split,
+    closeGroup,
+    move,
+    splitWith,
     edit,
     save,
     cycle,
   };
+}
+
+function group(paths: string[], active: string | null): EditorGroup {
+  return { id: crypto.randomUUID().slice(0, 8), paths, active };
+}
+
+function replace(groups: EditorGroup[], at: number, next: EditorGroup): EditorGroup[] {
+  return groups.map((g, i) => (i === at ? next : g));
+}
+
+/**
+ * A tab out of a group: the next one shows. An emptied group goes, unless it is the last; a tab no group shows any
+ * more is closed.
+ */
+function without(l: Layout, at: number, path: string): Layout {
+  const g = l.groups[at];
+  if (!g?.paths.includes(path)) return l;
+  const index = g.paths.indexOf(path);
+  const paths = g.paths.filter((p) => p !== path);
+  const active = g.active === path ? (paths[Math.min(index, paths.length - 1)] ?? null) : g.active;
+  let groups = replace(l.groups, at, { ...g, paths, active });
+  let { focus } = l;
+  if (paths.length === 0 && groups.length > 1) {
+    groups = groups.filter((_, i) => i !== at);
+    focus = Math.min(focus > at ? focus - 1 : focus, groups.length - 1);
+  }
+  const tabs = groups.some((x) => x.paths.includes(path)) ? l.tabs : l.tabs.filter((t) => t.path !== path);
+  return { ...l, tabs, groups, focus };
 }
 
 export function dirty(buffer: Buffer | undefined): boolean {
@@ -193,7 +569,60 @@ function empty(): Buffer {
   return { text: null, saved: null, loading: false, error: null, binary: false, tooLarge: false };
 }
 
-function stored(key: string): { tabs: EditorTab[]; active: string | null } {
+function storedBrowsers(projectId: string): EditorTab[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(`ava.browsers.${projectId}`) ?? '[]');
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((t: unknown) =>
+      typeof t === 'object' &&
+      t !== null &&
+      'path' in t &&
+      typeof t.path === 'string' &&
+      t.path.startsWith('browser-') &&
+      'url' in t &&
+      typeof t.url === 'string'
+        ? [
+            {
+              path: t.path,
+              preview: false,
+              kind: 'browser' as const,
+              url: t.url,
+              title: 'title' in t && typeof t.title === 'string' ? t.title : t.url,
+            },
+          ]
+        : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
+type Stored = {
+  tabs: EditorTab[];
+  active: string | null;
+  groups?: { paths: string[]; active: string | null }[];
+  direction?: SplitDirection;
+};
+
+/** The groups as last left: each keeps the tabs still open; a tab in none goes to the first. */
+function arranged(tabs: EditorTab[], saved: Stored): { groups: EditorGroup[]; direction: SplitDirection } {
+  const open = new Set(tabs.map((t) => t.path));
+  const shapes = (saved.groups ?? []).slice(0, MAX_GROUPS);
+  const groups = shapes.map((g) => {
+    const paths = g.paths.filter((p) => open.has(p));
+    return group(paths, g.active && paths.includes(g.active) ? g.active : (paths[0] ?? null));
+  });
+  if (groups.length === 0) groups.push(group([], saved.active));
+  const placed = new Set(groups.flatMap((g) => g.paths));
+  const first = groups[0];
+  if (first) {
+    first.paths = [...first.paths, ...tabs.map((t) => t.path).filter((p) => !placed.has(p))];
+    first.active ??= saved.active && open.has(saved.active) ? saved.active : (first.paths[0] ?? null);
+  }
+  return { groups, direction: saved.direction === 'rows' ? 'rows' : 'columns' };
+}
+
+function stored(key: string): Stored {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (typeof value !== 'object' || value === null) return { tabs: [], active: null };
@@ -201,11 +630,25 @@ function stored(key: string): { tabs: EditorTab[]; active: string | null } {
     const active = 'active' in value && typeof value.active === 'string' ? value.active : null;
     return {
       tabs: tabs.flatMap((t: unknown) =>
-        typeof t === 'object' && t !== null && 'path' in t && typeof t.path === 'string'
+        typeof t === 'object' && t !== null && 'path' in t && typeof t.path === 'string' && isFilePath(t.path)
           ? [{ path: t.path, preview: false }]
           : [],
       ),
       active,
+      groups:
+        'groups' in value && Array.isArray(value.groups)
+          ? value.groups.flatMap((g: unknown) =>
+              typeof g === 'object' && g !== null && 'paths' in g && Array.isArray(g.paths)
+                ? [
+                    {
+                      paths: g.paths.filter((p: unknown): p is string => typeof p === 'string'),
+                      active: 'active' in g && typeof g.active === 'string' ? g.active : null,
+                    },
+                  ]
+                : [],
+            )
+          : undefined,
+      direction: 'direction' in value && value.direction === 'rows' ? 'rows' : 'columns',
     };
   } catch {
     return { tabs: [], active: null };

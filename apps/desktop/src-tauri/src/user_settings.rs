@@ -19,6 +19,8 @@ pub struct SettingsPath(pub PathBuf);
 fn defaults() -> Value {
     json!({
         "theme": "system",
+        "theme.light": "light",
+        "theme.dark": "dark",
         "font.ui": "Schibsted Grotesk",
         "font.code": "Fira Code",
         "font.size": 13,
@@ -127,6 +129,11 @@ fn default_map() -> Map<String, Value> {
         Value::Object(map) => map,
         _ => Map::new(),
     }
+}
+
+/// One setting as the file has it, `None` when unset or unreadable.
+pub(crate) fn value(path: &PathBuf, key: &str) -> Option<Value> {
+    read(path).ok().flatten().and_then(|mut values| values.remove(key))
 }
 
 #[tauri::command]

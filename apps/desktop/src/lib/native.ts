@@ -1,0 +1,334 @@
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+
+import type { Project } from './api';
+
+/** Terminals, browser tabs and Docker need the app; in a plain browser (`pnpm dev:web`) they say so. */
+export const native = isTauri();
+
+function needsApp(): never {
+  throw new Error('Only in the AVA Code app.');
+}
+
+// Terminals.
+
+export async function terminalOpen(
+  projectId: string,
+  command: string[] | null,
+  agent: string | null,
+  dir: string | null,
+  cols: number,
+  rows: number,
+  onData: (bytes: Uint8Array) => void,
+): Promise<number> {
+  if (!native) needsApp();
+  const output = new Channel<ArrayBuffer | number[]>();
+  output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
+  return invoke('terminal_open', { projectId, command, agent, dir, cols, rows, output });
+}
+
+export const terminalWrite = (id: number, data: string) => invoke<void>('terminal_write', { id, data });
+export const terminalResize = (id: number, cols: number, rows: number) =>
+  invoke<void>('terminal_resize', { id, cols, rows });
+export const terminalClose = (id: number) => invoke<void>('terminal_close', { id });
+
+export function onTerminalExit(handler: (id: number, code: number | null) => void): Promise<UnlistenFn> {
+  if (!native) return Promise.resolve(() => {});
+  return listen<{ id: number; code: number | null }>('terminal-exit', (e) => handler(e.payload.id, e.payload.code));
+}
+
+// Browser tabs.
+
+export type BrowserEvent =
+  | { kind: 'url'; label: string; url: string; loading: boolean }
+  | { kind: 'title'; label: string; title: string }
+  | { kind: 'newTab'; label: string; url: string };
+
+export type Bounds = { x: number; y: number; width: number; height: number };
+
+export async function browserOpen(label: string, url: string, bounds: Bounds): Promise<string> {
+  if (!native) needsApp();
+  return invoke('browser_open', { label, url, ...bounds });
+}
+export const browserBounds = (label: string, bounds: Bounds, visible: boolean) =>
+  invoke<void>('browser_bounds', { label, ...bounds, visible });
+export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' | 'navigate';
+export const browserGo = (label: string, action: BrowserAction, url?: string) =>
+  invoke<void>('browser_go', { label, action, url: url ?? null });
+export const browserClose = (label: string) => (native ? invoke<void>('browser_close', { label }) : Promise.resolve());
+
+export function onBrowserEvent(handler: (event: BrowserEvent) => void): Promise<UnlistenFn> {
+  if (!native) return Promise.resolve(() => {});
+  return listen<BrowserEvent>('browser', (e) => handler(e.payload));
+}
+
+/** The http address of a file of the project, from AVA's own small server. */
+export async function serveFile(projectId: string, path: string): Promise<string> {
+  if (!native) return `http://localhost:5173/${path}`;
+  return invoke('serve_file', { projectId, path });
+}
+
+// Docker.
+
+export type DockerPort = { host: number; container: number };
+export type DockerContainer = {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: DockerPort[];
+  composeProject: string | null;
+  composeService: string | null;
+  /** Started from the project's files. */
+  inProject: boolean;
+};
+export type DockerImage = {
+  id: string;
+  repository: string;
+  tag: string;
+  size: string;
+  created: string;
+  inUse: boolean;
+  inProject: boolean;
+};
+export type DockerVolume = { name: string; driver: string; composeProject: string | null; inProject: boolean };
+export type DockerNetwork = { id: string; name: string; driver: string; builtin: boolean; inProject: boolean };
+/** The project's Dockerfiles and Compose files (paths relative to `root`), and the Compose projects they make. */
+export type DockerScope = {
+  root: string;
+  files: { path: string; kind: 'dockerfile' | 'compose' }[];
+  composeProjects: string[];
+};
+/** What a running container uses at one moment; sizes in bytes, CPU in percent of one core. */
+export type DockerStats = {
+  id: string;
+  cpu: number;
+  memory: number;
+  memoryLimit: number;
+  netRx: number;
+  netTx: number;
+  diskRead: number;
+  diskWrite: number;
+  pids: number;
+};
+export type DockerOverview = {
+  error: string | null;
+  containers: DockerContainer[];
+  images: DockerImage[];
+  volumes: DockerVolume[];
+  networks: DockerNetwork[];
+  scope: DockerScope | null;
+};
+export type DockerKind = 'container' | 'compose' | 'composefile' | 'image' | 'volume' | 'network' | 'system';
+
+export async function dockerOverview(projectId: string | null = null): Promise<DockerOverview> {
+  if (!native) return SAMPLE_DOCKER;
+  return invoke('docker_overview', { projectId });
+}
+
+export async function dockerStats(): Promise<DockerStats[]> {
+  if (!native) return sampleStats();
+  return invoke('docker_stats');
+}
+
+let sampleNet = 0;
+function sampleStats(): DockerStats[] {
+  sampleNet += 1;
+  const wave = (base: number, spread: number, phase: number) =>
+    Math.max(0, base + spread * Math.sin(Date.now() / 4000 + phase) + spread * 0.6 * (Math.random() - 0.5));
+  return SAMPLE_DOCKER.containers
+    .filter((c) => c.state === 'running')
+    .map((c, i) => ({
+      id: c.id,
+      cpu: wave([12, 3, 0.8][i] ?? 1, [8, 2, 0.5][i] ?? 1, i),
+      memory: wave([310, 92, 14][i] ?? 20, [24, 6, 2][i] ?? 2, i) * 1024 * 1024,
+      memoryLimit: 4 * 1024 * 1024 * 1024,
+      netRx: sampleNet * ([42_000, 9_000, 3_000][i] ?? 1000) * (1 + Math.random()),
+      netTx: sampleNet * ([18_000, 12_000, 2_000][i] ?? 1000) * (1 + Math.random()),
+      diskRead: 120e6,
+      diskWrite: 30e6,
+      pids: [24, 9, 5][i] ?? 3,
+    }));
+}
+export async function dockerAction(kind: DockerKind, target: string, action: string): Promise<void> {
+  if (!native) return;
+  return invoke('docker_action', { kind, target, action });
+}
+
+const SAMPLE_DOCKER: DockerOverview = {
+  error: null,
+  containers: [
+    {
+      id: 'a1',
+      name: 'shop-web-1',
+      image: 'shop-web',
+      state: 'running',
+      status: 'Up 2 hours',
+      ports: [{ host: 3000, container: 3000 }],
+      composeProject: 'shop',
+      composeService: 'web',
+      inProject: true,
+    },
+    {
+      id: 'a2',
+      name: 'shop-db-1',
+      image: 'postgres:17',
+      state: 'running',
+      status: 'Up 2 hours (healthy)',
+      ports: [{ host: 5432, container: 5432 }],
+      composeProject: 'shop',
+      composeService: 'db',
+      inProject: true,
+    },
+    {
+      id: 'a3',
+      name: 'shop-worker-1',
+      image: 'shop-worker',
+      state: 'exited',
+      status: 'Exited (1) 3 hours ago',
+      ports: [],
+      composeProject: 'shop',
+      composeService: 'worker',
+      inProject: true,
+    },
+    {
+      id: 'a4',
+      name: 'redis',
+      image: 'redis:7-alpine',
+      state: 'running',
+      status: 'Up 5 days',
+      ports: [{ host: 6379, container: 6379 }],
+      composeProject: null,
+      composeService: null,
+      inProject: false,
+    },
+  ],
+  images: [
+    {
+      id: 'i1',
+      repository: 'postgres',
+      tag: '17',
+      size: '438MB',
+      created: '2 weeks ago',
+      inUse: true,
+      inProject: true,
+    },
+    {
+      id: 'i2',
+      repository: 'postgres',
+      tag: '16',
+      size: '425MB',
+      created: '3 months ago',
+      inUse: false,
+      inProject: false,
+    },
+    {
+      id: 'i3',
+      repository: 'redis',
+      tag: '7-alpine',
+      size: '41MB',
+      created: '1 month ago',
+      inUse: true,
+      inProject: false,
+    },
+    {
+      id: 'i4',
+      repository: 'shop-web',
+      tag: 'latest',
+      size: '1.2GB',
+      created: '2 hours ago',
+      inUse: true,
+      inProject: true,
+    },
+  ],
+  volumes: [
+    { name: 'shop_pgdata', driver: 'local', composeProject: 'shop', inProject: true },
+    { name: 'redis-data', driver: 'local', composeProject: null, inProject: false },
+  ],
+  networks: [
+    { id: 'n1', name: 'bridge', driver: 'bridge', builtin: true, inProject: false },
+    { id: 'n2', name: 'host', driver: 'host', builtin: true, inProject: false },
+    { id: 'n3', name: 'shop_default', driver: 'bridge', builtin: false, inProject: true },
+  ],
+  scope: {
+    root: '/Users/pm/work/store-web',
+    files: [
+      { path: 'compose.yml', kind: 'compose' },
+      { path: 'apps/web/Dockerfile', kind: 'dockerfile' },
+      { path: 'apps/worker/Dockerfile', kind: 'dockerfile' },
+    ],
+    composeProjects: ['shop'],
+  },
+};
+
+/** Claude Code's IDE link: the editor's selection, sent to the agents connected to AVA. */
+export function ideSelection(selection: unknown): void {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  void invoke('ide_selection', { selection }).catch(() => {});
+}
+
+/** The project's folder and the open files, for Claude Code's IDE link. */
+export function ideWorkspace(folders: string[], editors: unknown[]): void {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  void invoke('ide_workspace', { folders, editors }).catch(() => {});
+}
+
+/** Claude Code asked AVA to open a file. */
+/** Claude Code proposes changes to a file: AVA shows the diff until the user answers. */
+export type IdeDiff = { tab: string; path: string; contents: string };
+
+export function onIdeDiff(open: (diff: IdeDiff) => void, close: (tab: string) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  const stops: UnlistenFn[] = [];
+  let gone = false;
+  const keep = (stop: UnlistenFn) => (gone ? stop() : stops.push(stop));
+  void listen<IdeDiff>('ide-open-diff', (event) => open(event.payload)).then(keep);
+  void listen<string>('ide-close-diff', (event) => close(event.payload)).then(keep);
+  return () => {
+    gone = true;
+    for (const stop of stops) stop();
+  };
+}
+
+/** The user's answer to a diff: the text to keep, or `null` to reject it. */
+export function ideDiff(tab: string, contents: string | null): void {
+  if (native) void invoke('ide_diff', { tab, contents }).catch(() => {});
+}
+
+export function onIdeOpenFile(handler: (path: string) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  let stop: UnlistenFn | null = null;
+  let gone = false;
+  void listen<{ path: string }>('ide-open-file', (event) => handler(event.payload.path)).then((unlisten) => {
+    if (gone) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    gone = true;
+    stop?.();
+  };
+}
+
+/** A project changed outside the UI (an agent, through the boards' MCP server). */
+export function onProjectChanged(handler: (project: Project) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) {
+    // The browser preview's sample backend says so with a DOM event.
+    const listener = (event: Event) => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample backend sends a Project
+      if (event instanceof CustomEvent) handler(event.detail as Project);
+    };
+    window.addEventListener('ava-sample-project', listener);
+    return () => window.removeEventListener('ava-sample-project', listener);
+  }
+  let stop: UnlistenFn | null = null;
+  let gone = false;
+  void listen<Project>('project-changed', (event) => handler(event.payload)).then((unlisten) => {
+    if (gone) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    gone = true;
+    stop?.();
+  };
+}

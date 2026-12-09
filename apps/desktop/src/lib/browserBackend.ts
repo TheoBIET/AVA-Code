@@ -3,6 +3,7 @@
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
  */
 import {
+  type BoardAccess,
   type McpHit,
   type McpServer,
   type AgentsOverview,
@@ -16,13 +17,17 @@ import {
   type Port,
   type Backend,
   type GitHubAccount,
+  type GitHubProfile,
   type GitHubRepo,
+  type GitHubRepoCard,
+  type Profile,
   MAX_TASK_DEPTH,
   type Project,
   type Repo,
   type Session,
   type SettingsFile,
   type Task,
+  type RailEntry,
 } from './api';
 
 const hour = 3_600_000;
@@ -33,10 +38,40 @@ const sampleIcon = `data:image/svg+xml;base64,${btoa(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f766e"/><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 )}`;
 
+let rail: RailEntry[] = [];
+
+/** As the backend keeps it: each project once, folders of two or more. */
+function railOf(entries: RailEntry[]): RailEntry[] {
+  const seen = new Set<string>();
+  const keep = (id: string) => projects.some((p) => p.id === id) && !seen.has(id) && Boolean(seen.add(id));
+  const out: RailEntry[] = [];
+  for (const e of entries) {
+    if (e.kind === 'project') {
+      if (keep(e.id)) out.push(e);
+      continue;
+    }
+    const inside = e.projects.filter(keep);
+    if (inside.length === 1 && inside[0]) out.push({ kind: 'project', id: inside[0] });
+    else if (inside.length > 1) out.push({ ...e, projects: inside });
+  }
+  for (const p of projects) if (!seen.has(p.id)) out.push({ kind: 'project', id: p.id });
+  return structuredClone(out);
+}
+
 let projects: Project[] = [
   {
     id: 'sample-checkout',
     name: 'Checkout revamp',
+    time: Object.fromEntries(
+      Array.from({ length: 14 }, (_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        return [
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+          i % 6 === 5 ? 0 : 1800 + ((i * 2731) % 9000),
+        ];
+      }),
+    ),
     description:
       'New payment flow for the web store, shipping **before the spring sale**.\n\n## Milestones\n\n- [x] Checkout mockups signed off\n- [ ] Payments API in staging\n- [ ] Load test with `k6`',
     createdAt: Date.now(),
@@ -46,21 +81,45 @@ let projects: Project[] = [
       { ...newService('Email worker', ''), id: 's3' },
     ],
     tasks: [
-      task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', 's1'),
+      {
+        ...task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', 's1'),
+        priority: 'high',
+        version: '0.4.0',
+      },
       task('t1a', 'Card field', 'done', 's1', 't1'),
       task('t1b', 'Apple Pay button', 'todo', 's1', 't1'),
       task('t1c', '3-D Secure challenge', 'todo', 's1', 't1'),
       task('t1c1', 'Test cards for each bank flow', 'todo', 's1', 't1c'),
-      task('t2', 'Idempotency keys on payment intents', 'todo', 's2'),
-      task('t3', 'Receipt email template', 'todo', 's3'),
+      { ...task('t2', 'Idempotency keys on payment intents', 'todo', 's2'), priority: 'urgent', version: '0.4.0' },
+      { ...task('t3', 'Receipt email template', 'todo', 's3'), due: '2026-12-05' },
       task('t4', 'Decide on the PayPal fallback', 'todo', null),
       task('t5', 'Checkout mockups review', 'done', 's1'),
-      task('t6', 'Refund endpoint', 'inProgress', 's2'),
+      task('t7', 'Saved cards for returning buyers', 'backlog', 's1'),
+      task('t8', 'Apple Pay button', 'draft', 's1'),
+      {
+        ...task('t9', 'Coupon codes at checkout', 'inReview', 's1'),
+        version: '0.5.0',
+        priority: 'medium',
+        pullRequest: 'https://github.com/acme/store-web/pull/212',
+      },
+      {
+        ...task('t10', 'Tax per country', 'waitingForMerge', 's2'),
+        version: '0.4.0',
+        priority: 'low',
+        pullRequest: 'https://github.com/acme/payments-api/pull/87',
+      },
+      task('t11', 'Address autocomplete', 'inTesting', 's1'),
+      {
+        ...task('t6', 'Refund endpoint', 'inProgress', 's2'),
+        due: '2026-12-12',
+        pullRequest: 'https://github.com/acme/payments-api/pull/91',
+      },
     ],
     website: 'https://store.acme.dev/',
     icon: sampleIcon,
     path: '/Users/pm/work/store-web',
     banner: null,
+    workspace: null,
   },
   {
     id: 'sample-mobile',
@@ -71,8 +130,9 @@ let projects: Project[] = [
     tasks: [],
     website: null,
     icon: null,
-    path: null,
+    path: '/Users/sample/work/mobile-app',
     banner: null,
+    workspace: null,
   },
 ];
 
@@ -208,7 +268,21 @@ function task(
   serviceId: string | null,
   parentId: string | null = null,
 ): Task {
-  return { id, title, description: '', status, serviceId, parentId, createdAt: Date.now() };
+  return {
+    id,
+    title,
+    description: '',
+    status,
+    serviceId,
+    serviceIds: serviceId ? [serviceId] : [],
+    parentId,
+    createdAt: Date.now(),
+    priority: null,
+    version: null,
+    due: null,
+    pullRequest: null,
+    issue: null,
+  };
 }
 
 function depth(tasks: Task[], id: string): number {
@@ -259,6 +333,7 @@ function newService(name: string, repoUrl: string): Service {
     manifest: null,
     workspace: null,
     inspectedAt: null,
+    icon: null,
   };
 }
 
@@ -296,8 +371,18 @@ function port(number: number, name: string, address: string, folder: string | nu
 
 const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
+let boardAccess: BoardAccess = { links: [], outside: true };
+let hermesBoards = false;
+
 export const browserBackend: Backend = {
   listProjects: async () => structuredClone(projects),
+  projectRail: async () => railOf(rail),
+  setProjectRail: async (next) => {
+    rail = railOf(next);
+    const order = rail.flatMap((e) => (e.kind === 'project' ? [e.id] : e.projects));
+    projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    return structuredClone(rail);
+  },
   createProject: async (name, description) => {
     const project = {
       id: crypto.randomUUID(),
@@ -310,6 +395,7 @@ export const browserBackend: Backend = {
       icon: null,
       path: `/Users/pm/Development/${folderSlug(name)}`,
       banner: null,
+      workspace: null,
     };
     projects = [...projects, project];
     return structuredClone(project);
@@ -351,6 +437,11 @@ export const browserBackend: Backend = {
     await new Promise((resolve) => setTimeout(resolve, 600));
     return sampleOverview(path);
   },
+  readImage: async () =>
+    'data:image/svg+xml;utf8,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80"><rect width="240" height="80" rx="8" fill="#5e6ad2"/></svg>',
+    ),
   readFile: async (_projectId, path) => {
     await delay();
     if (/\.(png|jpe?g|ico|svg)$/.test(path)) return { text: null, size: 2048, binary: true, tooLarge: false };
@@ -394,11 +485,15 @@ export const browserBackend: Backend = {
     };
   },
   settingsFile: async () => sampleSettings(),
+  setAppIcon: async () => {
+    await delay();
+  },
   setSetting: async (key, value) => {
     const values = sampleSettings().values;
     if (value === null) delete values[key];
     else values[key] = value;
     localStorage.setItem('ava.sample.settings', JSON.stringify(values));
+    localStorage.setItem('ava.sample.settings.modified', String(Date.now()));
     return sampleSettings();
   },
   openSettingsFile: async () => {},
@@ -437,6 +532,260 @@ export const browserBackend: Backend = {
     return [...names]
       .map(([name, dir]) => ({ name, path: prefix + name, dir, symlink: false }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+  pickVault: async () => '/Users/pm/Documents/AVA Vault',
+  projectMemory: async () => {
+    await delay();
+    const now = Date.now() / 1000;
+    return {
+      folder: '/Users/pm/Documents/AVA Vault/Projects/Checkout revamp',
+      notes: [
+        { path: 'log.md', title: 'log', modified: now - 3600 },
+        { path: 'index.md', title: 'index', modified: now - 86400 },
+        {
+          path: 'decisions/2026-12-02-stripe-elements.md',
+          title: '2026-12-02-stripe-elements',
+          modified: now - 7 * 86400,
+        },
+      ],
+    };
+  },
+  readNote: async (_projectId, _vault, path) =>
+    path === 'log.md'
+      ? '# Checkout revamp: log\n\n## [2026-12-08] decision | Stripe Elements over Checkout\n\nKeeps the form on our page.'
+      : `# ${path}\n\nWhat the project is, the current focus and the key facts.`,
+  writeNote: async () => {
+    await delay();
+  },
+  localModelServers: async () => [
+    {
+      name: 'Ollama',
+      provider: 'custom',
+      baseUrl: 'http://host.docker.internal:11434/v1',
+      models: ['qwen3:14b', 'llama3.3:70b'],
+    },
+  ],
+  hermesModel: async () => ({ provider: 'anthropic', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' }),
+  hermesBoards: async () => hermesBoards,
+  hermesConnectBoards: async (_install, on) => {
+    await delay();
+    hermesBoards = on;
+  },
+  hermesUseModel: async () => {
+    await delay();
+  },
+  hermesSessions: async () => [
+    {
+      id: 's1',
+      title: 'Weekly status of every project',
+      source: 'cron',
+      model: 'claude-sonnet-5-5',
+      lastActivity: Date.now() / 1000 - 3600,
+      messages: 14,
+      cost: 0.42,
+    },
+    {
+      id: 's2',
+      title: 'Triage new GitHub issues',
+      source: 'discord',
+      model: 'claude-haiku-5-5',
+      lastActivity: Date.now() / 1000 - 86400,
+      messages: 31,
+      cost: 0.08,
+    },
+    {
+      id: 's3',
+      title: '',
+      source: 'cli',
+      model: 'qwen2.5-coder',
+      lastActivity: Date.now() / 1000 - 3 * 86400,
+      messages: 6,
+      cost: 0,
+    },
+  ],
+  hermesWriteSoul: async () => {
+    await delay();
+  },
+  hermesUsage: async () => ({
+    sessions: 42,
+    input: 1_840_000,
+    output: 212_000,
+    cacheRead: 5_100_000,
+    cost: 18.4,
+    days: [],
+    byModel: [
+      ['claude-opus-5-5', 30, 15.1],
+      ['gpt-5.6-terra', 12, 3.3],
+    ],
+    bySource: [
+      ['discord', 28],
+      ['cron', 9],
+      ['cli', 5],
+    ],
+  }),
+  hermesInstalls: async () => [
+    {
+      id: 'docker:ava-hermes',
+      name: 'ava-hermes',
+      running: true,
+      version: 'v0.23.6',
+      dashboard: 'http://127.0.0.1:9129',
+    },
+  ],
+  hermesVersions: async () => ['v1.0.0', 'v0.23.6'],
+  hermesInstall: async () => {
+    await delay();
+  },
+  hermesSetVersion: async () => {
+    await delay();
+  },
+  hermesOverview: async () => {
+    await delay();
+    return {
+      soul: "# Ava\n\nI'm Ava, the team's orchestrator. I keep the projects moving and ask before anything irreversible.",
+      memory: ['Releases go out on Fridays after the checks pass.', 'The checkout uses Stripe Elements.'],
+      user: ['Prefers short answers.', 'Writes code and docs in English.'],
+      config: 'model:\n  default: claude-opus-5-5\n  provider: anthropic\nmemory:\n  memory_enabled: true\n',
+      model: 'claude-opus-5-5',
+      pendingSkills: [
+        { id: 'a1', action: 'create', summary: 'Release checklist for the checkout service' },
+        { id: 'b2', action: 'write_file', summary: 'Update the Stripe webhook notes' },
+      ],
+    };
+  },
+  commitSkill: async () =>
+    '# Gitmoji commits\n\n- Subject: `<emoji> <message>`, English, imperative, 50 characters at most.',
+  generateCommitMessage: async () => {
+    await delay();
+    return '✨ add saved cards for returning buyers\n\nCards are kept by Stripe; only the last four digits are stored.';
+  },
+  inlineEdit: async (_p, _a, _m, _path, _before, selection) => {
+    await delay();
+    return selection ? selection.toUpperCase() : '// written by the agent\n';
+  },
+  boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
+  boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
+  boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
+  setBoardAccess: async (access) => {
+    boardAccess = { ...access, links: access.links.filter((l) => l.from !== l.to) };
+    return boardAccess;
+  },
+  avaSkills: async () => {
+    await delay();
+    return [
+      {
+        name: 'draft',
+        description: "Turn a raw idea into a clean draft task on the project's AVA board.",
+        claude: 'current',
+        codex: 'missing',
+      },
+      {
+        name: 'ava-board',
+        description: "Keep the project's task board in step with your work.",
+        claude: 'current',
+        codex: 'missing',
+      },
+      {
+        name: 'ava-memory',
+        description: "Keep the project's memory in its Obsidian vault up to date.",
+        claude: 'outdated',
+        codex: 'missing',
+      },
+    ];
+  },
+  installAvaSkills: async () => {
+    await delay();
+  },
+  removeAvaSkills: async () => {
+    await delay();
+  },
+  pullRequestPeople: async (urls) => {
+    await delay();
+    const team = [
+      ['ana', '#5e6ad2'],
+      ['bo', '#10a37f'],
+      ['cy', '#d97757'],
+      ['dee', '#e2a336'],
+    ] as const;
+    const avatar = (name: string, color: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${color}"/><text x="20" y="26" font-family="sans-serif" font-size="18" fill="white" text-anchor="middle">${name.charAt(0).toUpperCase()}</text></svg>`)}`;
+    return Object.fromEntries(
+      urls.map((url, i) => [
+        url,
+        team.slice(0, 1 + (i % team.length)).map(([login, color]) => ({ login, avatarUrl: avatar(login, color) })),
+      ]),
+    );
+  },
+  boardMcpInstall: async () => {
+    await delay();
+  },
+  vaultSyncStatus: async () => ({ git: false, remote: null, changes: 0, ahead: 0, behind: 0 }),
+  vaultSync: async () => {
+    await delay();
+    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+  },
+  vaultPublish: async () => {
+    await delay();
+    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+  },
+  codeComplete: async (_model, before) => {
+    await delay();
+    if (before.endsWith('(')) return 'value)';
+    return before.endsWith(' ') ? '' : ' // suggested by the local model';
+  },
+  gitFetch: async () => {},
+  setProjectSetting: async (projectId, key, value) => {
+    const project = find(projectId);
+    const settings = { ...project.settings };
+    if (value === null) delete settings[key];
+    else settings[key] = value;
+    const next = save({ ...project, settings });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
+  trackTime: async () => {},
+  projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
+  appReleases: async () => [
+    {
+      tag: 'v0.2.0-exp.2',
+      name: 'AVA Code v0.2.0-exp.2',
+      body: '### New\n\n- Dictation with a local Whisper model.\n- Split the editor into groups.\n\n### Fixed\n\n- A terminal’s last line no longer hides under the status bar.',
+      publishedAt: '2026-12-09T03:05:00Z',
+      prerelease: true,
+      url: 'https://github.com/TheoBIET/AVA-Code/releases/tag/v0.2.0-exp.2',
+    },
+    {
+      tag: 'v0.1.1',
+      name: 'AVA Code v0.1.1',
+      body: '### New\n\n- An update channel, in Settings → About → Updates.',
+      publishedAt: '2026-12-09T02:33:00Z',
+      prerelease: false,
+      url: 'https://github.com/TheoBIET/AVA-Code/releases/tag/v0.1.1',
+    },
+  ],
+  sttStatus: async () => ({
+    program: '/opt/homebrew/bin/whisper-cli',
+    models: [
+      { id: 'base', sizeMb: 148, detail: 'Quick, fine for short English notes.', downloaded: true },
+      { id: 'small', sizeMb: 488, detail: 'Better in French and other languages.', downloaded: false },
+      {
+        id: 'large-v3-turbo-q5_0',
+        sizeMb: 574,
+        detail: 'The most accurate, still quick on Apple silicon.',
+        downloaded: false,
+      },
+    ],
+  }),
+  sttInstall: async () => {},
+  sttDownload: async (_model, onProgress) => {
+    for (let i = 1; i <= 10; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      onProgress(i * 10, 100);
+    }
+  },
+  sttTranscribe: async () => 'Sample dictated text.',
+  commitChanges: async () => {
+    await delay();
+    return 'a1b2c3d';
   },
   gitStatus: async () => ({
     branch: 'feat/checkout-v2',
@@ -553,8 +902,14 @@ export const browserBackend: Backend = {
     });
     return id;
   },
+  codexConversation: async () => null,
   sessionAgent: async () => {},
   openSession: async () => {},
+  setWorkspace: async (projectId, path) => save({ ...find(projectId), workspace: path }),
+  importSessions: async (_projectId, paths) => {
+    await delay();
+    for (const s of sampleSessions) if (paths.includes(s.path)) s.id = crypto.randomUUID();
+  },
   removeSession: async (_projectId, path) => {
     const at = sampleSessions.findIndex((s) => s.path === path);
     if (at >= 0) sampleSessions.splice(at, 1);
@@ -574,12 +929,19 @@ export const browserBackend: Backend = {
     );
     return save({ ...project, services });
   },
+  setServiceIcon: async (projectId, serviceId, icon) => {
+    const project = find(projectId);
+    return save({ ...project, services: project.services.map((s) => (s.id === serviceId ? { ...s, icon } : s)) });
+  },
   removeService: async (projectId, serviceId) => {
     const project = find(projectId);
     const removed = new Set(
       project.services.filter((s) => s.id === serviceId || s.parentId === serviceId).map((s) => s.id),
     );
-    const tasks = project.tasks.map((t) => (t.serviceId && removed.has(t.serviceId) ? { ...t, serviceId: null } : t));
+    const tasks = project.tasks.map((t) => {
+      const serviceIds = t.serviceIds.filter((id) => !removed.has(id));
+      return { ...t, serviceIds, serviceId: serviceIds[0] ?? null };
+    });
     return save({ ...project, services: project.services.filter((s) => !removed.has(s.id)), tasks });
   },
   inspectService: async (projectId, serviceId) => {
@@ -615,7 +977,7 @@ export const browserBackend: Backend = {
     services.splice(last + 1, 0, ...added);
     return save({ ...project, services });
   },
-  createTask: async (projectId, { title, parentId, status, serviceId }) => {
+  createTask: async (projectId, { title, parentId, status, serviceId, priority, version }) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
     if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
@@ -628,6 +990,9 @@ export const browserBackend: Backend = {
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
+      priority: priority ?? null,
+      version: version ?? null,
+      ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
     };
     return save({ ...project, tasks: [...project.tasks, created] });
   },
@@ -635,7 +1000,13 @@ export const browserBackend: Backend = {
     const project = find(projectId);
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? { ...t, ...fields, title: required(fields.title, 'task title'), description: fields.description.trim() }
+        ? {
+            ...t,
+            ...fields,
+            serviceId: fields.serviceIds[0] ?? null,
+            title: required(fields.title, 'task title'),
+            description: fields.description.trim(),
+          }
         : t,
     );
     return save({ ...project, tasks });
@@ -648,6 +1019,18 @@ export const browserBackend: Backend = {
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
     tasks.splice(at, 0, { ...moved, status });
     return save({ ...project, tasks });
+  },
+  saveTaskView: async (projectId, view) => {
+    const project = find(projectId);
+    const views = project.views ?? [];
+    const next = views.some((v) => v.id === view.id)
+      ? views.map((v) => (v.id === view.id ? view : v))
+      : [...views, view];
+    return save({ ...project, views: next });
+  },
+  deleteTaskView: async (projectId, viewId) => {
+    const project = find(projectId);
+    return save({ ...project, views: (project.views ?? []).filter((v) => v.id !== viewId) });
   },
   deleteTask: async (projectId, taskId) => {
     const project = find(projectId);
@@ -793,7 +1176,122 @@ export const browserBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return structuredClone(sampleRepos);
   },
+  gitHubProfile: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return sampleGitHubProfile();
+  },
+  profile: async () => structuredClone(profile),
+  saveProfile: async (next) => {
+    profile = structuredClone(next);
+    return structuredClone(profile);
+  },
+  linkIcon: async () => {
+    await delay();
+    return sampleIcon;
+  },
 };
+
+let profile: Profile = {
+  name: null,
+  headline: null,
+  bio: null,
+  location: null,
+  cover: null,
+  accent: null,
+  layout: 'split',
+  columns: 4,
+  cards: 'outline',
+  blocks: null,
+};
+
+function repoCard(name: string, stars: number, language: string | null, color: string | null): GitHubRepoCard {
+  return {
+    name,
+    fullName: `octo-pm/${name}`,
+    description: `${name.replace(/-/g, ' ')}: a sample repository for the browser preview.`,
+    url: `https://github.com/octo-pm/${name}`,
+    stars,
+    forks: Math.round(stars / 7),
+    language,
+    languageColor: color,
+    private: false,
+    pushedAt: new Date(Date.now() - stars * hour).toISOString(),
+  };
+}
+
+function sampleGitHubProfile(): GitHubProfile {
+  const start = new Date();
+  start.setDate(start.getDate() - 364 - start.getDay());
+  const days = Array.from({ length: 371 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const count = (i * 7919) % 13 > (weekend ? 10 : 4) ? ((i * 31) % 9) + 1 : 0;
+    return { date: d.toISOString().slice(0, 10), count };
+  }).filter((d) => d.date <= new Date().toISOString().slice(0, 10));
+  const storeWeb = repoCard('store-web', 312, 'TypeScript', '#3178c6');
+  const paymentsApi = repoCard('payments-api', 128, 'Rust', '#dea584');
+  const pinned = [
+    storeWeb,
+    paymentsApi,
+    repoCard('design-tokens', 64, 'CSS', '#663399'),
+    repoCard('release-bot', 41, 'Go', '#00ADD8'),
+  ];
+  return {
+    login: account?.login ?? 'octo-pm',
+    name: account?.name ?? 'Octo PM',
+    avatarUrl: account?.avatarUrl ?? '',
+    url: 'https://github.com/octo-pm',
+    bio: 'Product manager who ships. Running three teams on payments and checkout.',
+    company: '@acme',
+    location: 'Paris, France',
+    website: 'https://octo.example',
+    twitter: 'octopm',
+    hireable: true,
+    createdAt: '2016-03-02T10:00:00Z',
+    status: { emoji: '🚀', emojiUrl: null, message: 'Shipping the checkout revamp' },
+    followers: 248,
+    following: 51,
+    repositories: 37,
+    gists: 6,
+    stars: 612,
+    socials: [
+      { provider: 'twitter', label: '@octopm', url: 'https://twitter.com/octopm' },
+      { provider: 'bluesky', label: '@octo.pm', url: 'https://bsky.app/profile/octo.pm' },
+      { provider: 'linkedin', label: 'octo-pm', url: 'https://www.linkedin.com/in/octo-pm' },
+    ],
+    orgs: ['acme', 'acme-labs', 'open-payments'].map((login) => ({
+      login,
+      name: login,
+      avatarUrl: '',
+      url: `https://github.com/${login}`,
+    })),
+    pinned,
+    topRepos: pinned,
+    active: [
+      { repo: storeWeb, commits: 412 },
+      { repo: paymentsApi, commits: 233 },
+      { repo: { ...repoCard('internal-tools', 0, 'Python', '#3572A5'), private: true }, commits: 98 },
+    ],
+    languages: [
+      { name: 'TypeScript', color: '#3178c6', bytes: 920_000 },
+      { name: 'Rust', color: '#dea584', bytes: 410_000 },
+      { name: 'Go', color: '#00ADD8', bytes: 120_000 },
+      { name: 'CSS', color: '#663399', bytes: 60_000 },
+      { name: 'Shell', color: '#89e051', bytes: 12_000 },
+    ],
+    contributions: {
+      total: days.reduce((sum, d) => sum + d.count, 0),
+      commits: 1210,
+      pullRequests: 184,
+      issues: 61,
+      reviews: 240,
+      private: 380,
+      days,
+    },
+  };
+}
 
 function lockedSkill(name: string, source: string): LockedSkill {
   return { name, source, sourceType: 'github', skillPath: `skills/${name}/SKILL.md`, commit: 'd2dfc782ccdd79d2' };
@@ -938,6 +1436,7 @@ function sampleOverview(path: string): RepoOverview {
     url: `https://github.com/${path}`,
     description: 'The Acme web store: storefront, back office and the shared checkout.',
     homepage: 'https://store.acme.dev',
+    pages: 'https://acme.github.io/store-web/',
     topics: ['ecommerce', 'nextjs', 'stripe', 'turborepo', 'typescript'],
     stars: 1284,
     forks: 96,
@@ -1237,5 +1736,10 @@ function sampleSettings(): SettingsFile {
   } catch {
     values = {};
   }
-  return { path: '~/Library/Application Support/com.ava.code/settings.json', values, error: null, modified: 0 };
+  return {
+    path: '~/Library/Application Support/com.ava.code/settings.json',
+    values,
+    error: null,
+    modified: Number(localStorage.getItem('ava.sample.settings.modified') ?? 0),
+  };
 }

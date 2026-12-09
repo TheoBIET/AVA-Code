@@ -7,13 +7,18 @@ import {
   type NewService,
   type NewTask,
   type Project,
+  type ServiceIcon,
   type TaskFields,
+  type TaskView,
   type TaskStatus,
+  type RailEntry,
 } from './api';
+import { onProjectChanged } from './native';
 
 /** The project list, loaded once, and every change to it. Each action resolves to whether it succeeded. */
 export function useProjects() {
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [rail, setRailState] = useState<RailEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   // Projects whose logo is being fetched from their website.
   const [loadingIcons, setLoadingIcons] = useState<ReadonlySet<string>>(new Set());
@@ -25,6 +30,10 @@ export function useProjects() {
     api.listProjects().then(
       (list) => current && setProjects(list),
       (e: unknown) => current && setError(errorMessage(e)),
+    );
+    api.projectRail().then(
+      (list) => current && setRailState(list),
+      () => {},
     );
     return () => {
       current = false;
@@ -66,8 +75,19 @@ export function useProjects() {
     setProjects((list) => list?.map((p) => (p.id === project.id ? project : p)) ?? [project]);
   }
 
+  // An agent changed a board through the boards' MCP server.
+  useEffect(() => onProjectChanged(replace), []);
+
   return {
     projects,
+    rail,
+    /** Arranges the rail (drag and drop, folders): shown at once, then saved; the projects take its order. */
+    async setRail(next: RailEntry[]) {
+      setRailState(next);
+      const order = next.flatMap((e) => (e.kind === 'project' ? [e.id] : e.projects));
+      setProjects((list) => (list ? [...list].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) : list));
+      await run(async () => setRailState(await api.setProjectRail(next)));
+    },
     error,
     dismissError: () => setError(null),
     async createProject(name: string, description: string): Promise<Project | null> {
@@ -139,6 +159,9 @@ export function useProjects() {
       const saved = await run(async () => replace(await api.setProjectBanner(projectId, banner)));
       if (!saved) replace(before);
     },
+    /** The worktree the explorer, the Code tab and the terminals work in; null is the project's folder. */
+    setWorkspace: (projectId: string, path: string | null) =>
+      run(async () => replace(await api.setWorkspace(projectId, path))),
     pickProjectPath: (projectId: string) => run(async () => replace(await api.pickProjectPath(projectId))),
     clearProjectPath: (projectId: string) => run(async () => replace(await api.clearProjectPath(projectId))),
     /** Fetches the website's logo again. */
@@ -169,6 +192,8 @@ export function useProjects() {
       run(async () => replace(await api.addServices(projectId, services))),
     updateService: (projectId: string, serviceId: string, name: string, repoUrl: string) =>
       run(async () => replace(await api.updateService(projectId, serviceId, name, repoUrl))),
+    setServiceIcon: (projectId: string, serviceId: string, icon: ServiceIcon | null) =>
+      run(async () => replace(await api.setServiceIcon(projectId, serviceId, icon))),
     removeService: (projectId: string, serviceId: string) =>
       run(async () => replace(await api.removeService(projectId, serviceId))),
     createTask: (projectId: string, task: NewTask) => run(async () => replace(await api.createTask(projectId, task))),
@@ -178,6 +203,10 @@ export function useProjects() {
       run(async () => replace(await api.moveTask(projectId, taskId, status, beforeId))),
     deleteTask: (projectId: string, taskId: string) =>
       run(async () => replace(await api.deleteTask(projectId, taskId))),
+    saveTaskView: (projectId: string, view: TaskView) =>
+      run(async () => replace(await api.saveTaskView(projectId, view))),
+    deleteTaskView: (projectId: string, viewId: string) =>
+      run(async () => replace(await api.deleteTaskView(projectId, viewId))),
   };
 }
 

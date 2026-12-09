@@ -6,6 +6,7 @@ import { api, type Port, type Project } from '@/lib/api';
 import { groupByProject } from '@/lib/folders';
 
 import { useOverlay } from '../Overlay';
+import { SkeletonList } from '../Skeleton';
 import { PanelHeader, Segment, useInterval } from './Segment';
 
 /** The TCP ports your processes listen on, by project; a click opens the port in the browser. */
@@ -66,7 +67,7 @@ function PortsPanel({
         </span>
       </PanelHeader>
       <div className="overflow-y-auto pb-1">
-        {ports === null && <p className="px-3 py-4 text-muted">Looking for listening ports…</p>}
+        {ports === null && <SkeletonList dense rows={3} label="Looking for listening ports" />}
         {ports !== null && yours.length === 0 && (
           <p className="px-3 py-4 text-muted">Nothing you started is listening on a port.</p>
         )}

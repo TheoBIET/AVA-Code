@@ -2,7 +2,6 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   ExternalLink,
-  Globe,
   Info,
   KeyRound,
   Plus,
@@ -11,10 +10,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldX,
-  SquareTerminal,
   X,
 } from 'lucide-react';
-import { type MouseEvent, useCallback, useEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
   type McpFinding,
@@ -25,10 +23,14 @@ import {
   api as backend,
   errorMessage,
 } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { BoardsMcpCard } from './BoardsMcpCard';
+import { McpLogo, logoDomain } from './McpLogo';
 import { useOverlay } from './Overlay';
+import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
 import { Button, IconButton, Input } from './ui';
 
@@ -42,7 +44,8 @@ const FILE = '.mcp.json';
  * adding writes the server into `.mcp.json` with `${VARIABLES}` in place of secrets, so the file can be committed.
  */
 export function McpView({ project, actions }: Props) {
-  const [mcp, setMcp] = useState<ProjectMcp | null>(null);
+  const cacheKey = `mcp:${project.id}`;
+  const [mcp, setMcp] = useState<ProjectMcp | null>(() => peek(cacheKey));
   const [error, setError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -50,19 +53,20 @@ export function McpView({ project, actions }: Props) {
 
   const load = useCallback(async () => {
     try {
-      setMcp(await backend.projectMcp(project.id));
+      setMcp(keep(cacheKey, await backend.projectMcp(project.id)));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [project.id]);
+  }, [project.id, cacheKey]);
 
   useEffect(() => {
+    setMcp(peek(cacheKey));
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [load, project.path]);
+  }, [load, project.path, cacheKey]);
 
   async function run(task: () => Promise<void>) {
     try {
@@ -84,90 +88,102 @@ export function McpView({ project, actions }: Props) {
   }
 
   const installed = new Set(mcp?.servers.map((s) => s.name) ?? []);
+  const current = mcp?.servers.find((s) => s.name === open) ?? null;
   const canEdit = project.path !== null;
 
   return (
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-10 py-8">
-          <header className="flex items-start gap-3">
-            <div className="flex min-w-0 flex-col gap-1">
-              <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
-                MCP servers
-                {mcp && <span className="font-normal text-muted tabular-nums">{mcp.servers.length}</span>}
-              </h2>
-              <Source project={project} mcp={mcp} onPick={() => void actions.pickProjectPath(project.id)} />
-            </div>
-            <div className="ml-auto flex shrink-0 gap-2">
-              <IconButton label={`Read ${FILE} again`} onClick={() => void load()}>
-                <RotateCw className="size-4" />
-              </IconButton>
-              <Button variant={browsing ? 'secondary' : 'primary'} onClick={() => setBrowsing((b) => !b)}>
-                <Search className="size-3.5" /> Browse the registry
-              </Button>
-            </div>
-          </header>
+          {current ? (
+            <InstalledServer
+              server={current}
+              canEdit={canEdit}
+              onBack={() => setOpen(null)}
+              onOpenFile={() => void backend.openInEditor(project.id, FILE)}
+              onRemove={() => void remove(current).then(() => setOpen(null))}
+            />
+          ) : (
+            <>
+              <BoardsMcpCard />
+              <header className="flex items-start gap-3 pt-2">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
+                    This project’s servers
+                    {mcp && <span className="font-normal text-muted tabular-nums">{mcp.servers.length}</span>}
+                  </h2>
+                  <Source project={project} mcp={mcp} onPick={() => void actions.pickProjectPath(project.id)} />
+                </div>
+                <div className="ml-auto flex shrink-0 gap-2">
+                  <IconButton label={`Read ${FILE} again`} onClick={() => void load()}>
+                    <RotateCw className="size-4" />
+                  </IconButton>
+                  <Button variant={browsing ? 'secondary' : 'primary'} onClick={() => setBrowsing((b) => !b)}>
+                    <Search className="size-3.5" /> Browse the registry
+                  </Button>
+                </div>
+              </header>
 
-          {error && <p className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{error}</p>}
-          {mcp?.error && <p className="text-muted">{mcp.error}</p>}
-          {mcp === null && !error && <p className="text-muted">Reading {FILE}…</p>}
+              {error && <p className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{error}</p>}
+              {mcp?.error && <p className="text-muted">{mcp.error}</p>}
+              {mcp === null && !error && <SkeletonList framed label={`Reading ${FILE}`} />}
 
-          {mcp && mcp.servers.length === 0 && (
-            <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
-              <p className="max-w-[60ch] text-muted">
-                {canEdit
-                  ? `No MCP servers yet. They give Claude Code and other agents tools: a browser, GitHub, a database, your issue tracker. Listed in ${FILE}, they are shared with everyone who works on the project.`
-                  : 'Choose the project’s folder to see its MCP servers and add new ones.'}
-              </p>
-              {canEdit ? (
-                <Button onClick={() => setBrowsing(true)}>
-                  <Plus className="size-3.5" /> Add a server
-                </Button>
-              ) : (
-                <Button onClick={() => void actions.pickProjectPath(project.id)}>Choose folder</Button>
+              {mcp && mcp.servers.length === 0 && (
+                <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
+                  <p className="max-w-[60ch] text-muted">
+                    {canEdit
+                      ? `No MCP servers yet. They give Claude Code and other agents tools: a browser, GitHub, a database, your issue tracker. Listed in ${FILE}, they are shared with everyone who works on the project.`
+                      : 'Choose the project’s folder to see its MCP servers and add new ones.'}
+                  </p>
+                  {canEdit ? (
+                    <Button onClick={() => setBrowsing(true)}>
+                      <Plus className="size-3.5" /> Add a server
+                    </Button>
+                  ) : (
+                    <Button onClick={() => void actions.pickProjectPath(project.id)}>Choose folder</Button>
+                  )}
+                </div>
               )}
-            </div>
-          )}
 
-          {mcp && mcp.servers.length > 0 && (
-            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-              {mcp.servers.map((server) => {
-                const expanded = open === server.name;
-                return (
-                  <li key={server.name}>
-                    <ServerRow
-                      server={server}
-                      expanded={expanded}
-                      onToggle={() => setOpen(expanded ? null : server.name)}
-                      onContextMenu={(e) =>
-                        openMenu(e, [
-                          {
-                            label: `Open ${FILE}`,
-                            disabled: !canEdit,
-                            onSelect: () => void backend.openInEditor(project.id, FILE),
-                          },
-                          {
-                            label: 'Copy its configuration',
-                            onSelect: () =>
-                              void navigator.clipboard.writeText(
-                                JSON.stringify({ [server.name]: server.config }, null, 2),
-                              ),
-                          },
-                          { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(server.name) },
-                          'separator',
-                          {
-                            label: 'Remove…',
-                            danger: true,
-                            disabled: !canEdit,
-                            onSelect: () => void remove(server),
-                          },
-                        ])
-                      }
-                    />
-                  </li>
-                );
-              })}
-            </ul>
+              {mcp && mcp.servers.length > 0 && (
+                <ul className="stagger grid gap-3 sm:grid-cols-2">
+                  {mcp.servers.map((server) => {
+                    return (
+                      <li key={server.name}>
+                        <ServerCard
+                          server={server}
+                          onOpen={() => setOpen(server.name)}
+                          onContextMenu={(e) =>
+                            openMenu(e, [
+                              {
+                                label: `Open ${FILE}`,
+                                disabled: !canEdit,
+                                onSelect: () => void backend.openInEditor(project.id, FILE),
+                              },
+                              {
+                                label: 'Copy its configuration',
+                                onSelect: () =>
+                                  void navigator.clipboard.writeText(
+                                    JSON.stringify({ [server.name]: server.config }, null, 2),
+                                  ),
+                              },
+                              { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(server.name) },
+                              'separator',
+                              {
+                                label: 'Remove…',
+                                danger: true,
+                                disabled: !canEdit,
+                                onSelect: () => void remove(server),
+                              },
+                            ])
+                          }
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -210,54 +226,176 @@ function launchLine(server: Pick<McpServer, 'command' | 'args' | 'url'>): string
   return [server.command, ...server.args].filter(Boolean).join(' ');
 }
 
-function ServerRow({
+/** A server of the project, as a card: its logo, how it starts, the check's verdict. */
+function ServerCard({
   server,
-  expanded,
-  onToggle,
+  onOpen,
   onContextMenu,
 }: {
   server: McpServer;
-  expanded: boolean;
-  onToggle: () => void;
+  onOpen: () => void;
   onContextMenu: (event: MouseEvent) => void;
 }) {
-  const Kind = server.url ? Globe : SquareTerminal;
   return (
-    <>
+    <button
+      type="button"
+      onClick={onOpen}
+      onContextMenu={onContextMenu}
+      className="flex h-full w-full flex-col gap-3 rounded-lg border border-border bg-panel p-3.5 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover/40"
+    >
+      <span className="flex items-center gap-3">
+        <McpLogo name={server.name} domain={logoDomain([server.name, server.command, ...server.args], server.url)} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-medium">{server.name}</span>
+          <span className="text-xs text-muted">{server.url ? 'Remote' : `Local · ${server.command ?? 'command'}`}</span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-faint" />
+      </span>
+      <span className="truncate font-mono text-[11.5px] text-muted">{launchLine(server)}</span>
+      <span className="mt-auto flex items-center gap-2">
+        <Verdict findings={server.findings} />
+        {server.env.length + server.headers.length > 0 && (
+          <span className="flex items-center gap-1 text-xs text-muted">
+            <KeyRound className="size-3.5" /> {server.env.length + server.headers.length}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+/** One server of the project, on a page of its own (as Orca shows them): how it starts, what it needs, the check. */
+function InstalledServer({
+  server,
+  canEdit,
+  onBack,
+  onOpenFile,
+  onRemove,
+}: {
+  server: McpServer;
+  canEdit: boolean;
+  onBack: () => void;
+  onOpenFile: () => void;
+  onRemove: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const rows: [string, ReactNode][] = server.url
+    ? [
+        ['Transport', server.transport.toUpperCase()],
+        [
+          'Address',
+          <code key="url" className="font-mono text-xs break-all">
+            {server.url}
+          </code>,
+        ],
+      ]
+    : [
+        ['Transport', 'stdio, started by the agent'],
+        [
+          'Command',
+          <code key="command" className="font-mono text-xs">
+            {server.command}
+          </code>,
+        ],
+        ...(server.args.length > 0
+          ? [
+              [
+                'Arguments',
+                <code key="args" className="font-mono text-xs break-all">
+                  {server.args.join(' ')}
+                </code>,
+              ] as [string, ReactNode],
+            ]
+          : []),
+      ];
+  return (
+    <div className="flex animate-enter flex-col gap-7">
       <button
         type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        onContextMenu={onContextMenu}
-        className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-100 hover:bg-hover/60"
+        onClick={onBack}
+        className="-ml-1 flex items-center gap-1 self-start rounded px-1 text-[13px] text-muted hover:text-foreground"
       >
-        <ChevronRight
-          className={`size-3.5 shrink-0 text-faint transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`}
-        />
-        <Kind className="size-4 shrink-0 text-muted" aria-label={server.url ? 'Remote server' : 'Local command'} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate">{server.name}</span>
-          <span className="truncate font-mono text-xs text-muted">{launchLine(server)}</span>
-        </span>
-        <Verdict findings={server.findings} />
+        <ChevronRight className="size-3.5 rotate-180" /> This project’s servers
       </button>
-      {expanded && (
-        <div className="flex flex-col gap-4 border-t border-border bg-window/50 px-3 py-3 pl-9">
-          {(server.env.length > 0 || server.headers.length > 0) && (
-            <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-              <KeyRound className="size-3.5" />
-              {[...server.env, ...server.headers].map((name) => (
-                <code key={name} className="rounded border border-border px-1.5 py-px font-mono text-[11px]">
-                  {name}
-                </code>
-              ))}
-            </p>
-          )}
-          <Findings findings={server.findings} />
-          <Config value={{ [server.name]: server.config }} />
+
+      <header className="flex items-start gap-4">
+        <McpLogo
+          name={server.name}
+          domain={logoDomain([server.name, server.command, ...server.args], server.url)}
+          className="size-14 rounded-[16px] text-xl"
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 className="truncate text-[20px] font-semibold tracking-[-0.02em]">{server.name}</h2>
+          <p className="truncate font-mono text-xs text-muted">{launchLine(server)}</p>
+          <div className="mt-1">
+            <Verdict findings={server.findings} />
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void navigator.clipboard.writeText(JSON.stringify({ [server.name]: server.config }, null, 2));
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1400);
+            }}
+          >
+            {copied ? 'Copied' : 'Copy configuration'}
+          </Button>
+          <IconButton label={`Open ${FILE}`} disabled={!canEdit} onClick={onOpenFile}>
+            <ExternalLink className="size-4" />
+          </IconButton>
+        </div>
+      </header>
+
+      <section className="flex flex-col gap-2">
+        <h3 className="font-medium">How it starts</h3>
+        <dl className="divide-y divide-border rounded-lg border border-border">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex gap-4 px-3.5 py-2.5">
+              <dt className="w-28 shrink-0 text-muted">{label}</dt>
+              <dd className="min-w-0 flex-1">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-xs text-muted">
+          Claude Code starts it in this project from {FILE}, after asking once to trust the file.
+        </p>
+      </section>
+
+      {(server.env.length > 0 || server.headers.length > 0) && (
+        <section className="flex flex-col gap-2">
+          <h3 className="font-medium">Variables and headers</h3>
+          <p className="text-xs text-muted">Names only: their values stay in your shell, never in the page.</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {[...server.env, ...server.headers].map((name) => (
+              <li key={name} className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1">
+                <KeyRound className="size-3.5 text-faint" />
+                <code className="font-mono text-xs">{name}</code>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="flex flex-col gap-2">
+        <h3 className="font-medium">Check</h3>
+        <Findings findings={server.findings} />
+      </section>
+
+      <section className="flex flex-col gap-2">
+        <h3 className="font-medium">Configuration</h3>
+        <Config value={{ [server.name]: server.config }} />
+      </section>
+
+      {canEdit && (
+        <div className="border-t border-border pt-5">
+          <Button variant="danger" onClick={onRemove}>
+            Remove from the project
+          </Button>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -384,6 +522,11 @@ function BrowsePanel({
                       onClick={() => setPicked(hit)}
                       className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-100 hover:bg-hover"
                     >
+                      <McpLogo
+                        name={hit.title}
+                        domain={logoDomain([hit.id, hit.title], hit.website)}
+                        className="size-8 rounded-[9px] text-xs"
+                      />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate">{hit.title}</span>
                         <span className="truncate text-xs text-muted">{hit.description || hit.id}</span>
@@ -429,6 +572,11 @@ function ServerDetail({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
       <div className="flex flex-col gap-1">
+        <McpLogo
+          name={hit.title}
+          domain={logoDomain([hit.id, hit.title], hit.website)}
+          className="mb-2 size-11 rounded-[12px] text-base"
+        />
         <h3 className="text-[15px] font-semibold">{hit.title}</h3>
         <p className="font-mono text-xs text-muted">
           {hit.id} {hit.version && `· ${hit.version}`}

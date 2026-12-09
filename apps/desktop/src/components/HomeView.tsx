@@ -1,36 +1,64 @@
-import { ChevronRight, Plus } from 'lucide-react';
+import { Bot, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { baseName, formatDuration } from '@/lib/format';
-import { shownServices } from '@/lib/tasks';
+import { isStarted, shownServices } from '@/lib/tasks';
 
+import { HermesView } from './HermesView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { ProviderIcon } from './ProviderIcon';
+import { SkeletonList } from './Skeleton';
 import { useInterval } from './statusbar/Segment';
-import { StatusIcon } from './StatusIcon';
+import { StatusIcon, statusColor } from './StatusIcon';
+import { type TabOption, Tabs } from './Tabs';
+import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
 
 /**
  * AVA's home, like Discord's: what is happening across every project. The agents working right now and where, the
  * tasks in progress, then the projects themselves.
  */
-export function HomeView({
-  projects,
-  loadingIcons,
-  onOpen,
-  onCreate,
-}: {
+type HomeProps = {
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
-}) {
-  const [running, setRunning] = useState<AgentProcess[] | null>(null);
+};
+
+type HomeTab = 'overview' | 'hermes';
+const HOME_TABS: TabOption<HomeTab>[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'hermes', label: 'Hermes', icon: Bot },
+];
+const HOME_TAB_KEY = 'ava.home.tab';
+
+/** The home's tabs: what happens across the projects, and Hermes, the agent that orchestrates them. */
+export function HomeView(props: HomeProps) {
+  const [tab, setTab] = useState<HomeTab>(() =>
+    localStorage.getItem(HOME_TAB_KEY) === 'hermes' ? 'hermes' : 'overview',
+  );
+  const choose = (next: HomeTab) => {
+    localStorage.setItem(HOME_TAB_KEY, next);
+    setTab(next);
+  };
+  return (
+    <>
+      <TitleBarSlot>
+        <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} className="ml-1" />
+      </TitleBarSlot>
+      {tab === 'hermes' ? <HermesView /> : <HomeOverview {...props} />}
+    </>
+  );
+}
+
+function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
+  const [running, setRunning] = useState<AgentProcess[] | null>(() => peek('home.agents'));
   const load = useCallback(() => {
     api.resources().then(
-      (r) => setRunning(r.agents),
+      (r) => setRunning(keep('home.agents', r.agents)),
       () => setRunning([]),
     );
   }, []);
@@ -55,10 +83,10 @@ export function HomeView({
     );
   }
 
-  const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'sessions') : undefined);
+  const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'code') : undefined);
   const working = (running ?? []).map((agent) => ({ agent, place: placeOf(agent, projects) }));
   const inProgress = projects.flatMap((project) =>
-    project.tasks.filter((t) => t.status === 'inProgress').map((task) => ({ project, task })),
+    project.tasks.filter((t) => isStarted(t.status) && !t.archived).map((task) => ({ project, task })),
   );
 
   return (
@@ -70,7 +98,7 @@ export function HomeView({
         </header>
 
         <Section title="Agents at work" count={running === null ? null : working.length}>
-          {running === null && <p className="px-4 py-3 text-muted">Looking for running agents…</p>}
+          {running === null && <SkeletonList rows={2} label="Looking for running agents" />}
           {running !== null && working.length === 0 && (
             <p className="px-4 py-3 text-muted">
               No agent is running. Start one from a project’s Sessions tab: each works on a branch of its own.
@@ -96,7 +124,7 @@ export function HomeView({
           {inProgress.length === 0 && <p className="px-4 py-3 text-muted">No task in progress.</p>}
           {inProgress.map(({ project, task }) => (
             <Row key={task.id} onClick={() => onOpen(project.id, 'tasks')}>
-              <StatusIcon status={task.status} className="text-warning" />
+              <StatusIcon status={task.status} className={statusColor(task.status)} />
               <span className="min-w-0 truncate">{task.title}</span>
               <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
                 <ProjectLogo project={project} loading={false} className="size-4 bg-active text-[9px]" />
@@ -112,7 +140,9 @@ export function HomeView({
           </h2>
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
             {projects.map((project) => {
-              const open = project.tasks.filter((t) => t.status !== 'done' && t.parentId === null).length;
+              const open = project.tasks.filter(
+                (t) => t.status !== 'done' && t.parentId === null && !t.archived,
+              ).length;
               const services = shownServices(project.services).length;
               return (
                 <li key={project.id}>
