@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
+import { DictationIndicator } from './components/DictationIndicator';
 import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog } from './components/NewProjectDialog';
@@ -16,6 +17,7 @@ import { TitleBar } from './components/TitleBar';
 import type { Project } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
+import { toggleDictation } from './lib/dictation';
 import { reportActivity, usePresence } from './lib/presence';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
@@ -143,6 +145,7 @@ export function App() {
       'zoomIn',
       'zoomOut',
       'zoomReset',
+      'dictate',
     ],
     (id) => {
       const list = projects ?? [];
@@ -154,6 +157,7 @@ export function App() {
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
       else if (id === 'zoomReset') zoom(0);
+      else if (id === 'dictate') toggleDictation();
       else if (id === 'nextProject' || id === 'previousProject') {
         if (list.length === 0) return;
         const at = home ? -1 : list.findIndex((p) => p.id === selected?.id);
@@ -264,6 +268,7 @@ export function App() {
       )}
 
       <LaunchUpdate />
+      <DictationIndicator />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
       <StatusBar

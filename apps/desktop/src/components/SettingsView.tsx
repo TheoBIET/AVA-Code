@@ -7,6 +7,7 @@ import {
   Code2,
   Coffee,
   Download,
+  Mic,
   FolderCog,
   Gamepad2,
   GitCommitHorizontal,
@@ -23,8 +24,9 @@ import {
 } from 'lucide-react';
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 
-import { AGENT_NAMES, type KeepAwakeStatus, type Project, api, errorMessage } from '@/lib/api';
+import { AGENT_NAMES, type KeepAwakeStatus, type Project, type SpeechStatus, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { COMMIT_AGENT_KEY } from '@/lib/gitmoji';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
@@ -60,6 +62,7 @@ export type SettingsSection =
   | 'integrations'
   | 'usage'
   | 'editor'
+  | 'dictation'
   | 'git'
   | 'gitmoji'
   | 'appearance'
@@ -91,6 +94,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: 'Code',
     items: [
       { id: 'editor', label: 'Editor', icon: Code2, keywords: 'autocomplete ollama open files cursor vscode' },
+      { id: 'dictation', label: 'Dictation', icon: Mic, keywords: 'voice speech to text stt whisper microphone' },
       { id: 'git', label: 'Git and commits', icon: GitCommitHorizontal, keywords: 'fetch commit message agent prompt' },
       { id: 'gitmoji', label: 'Gitmoji', icon: Smile, keywords: 'emoji convention commit reference' },
     ],
@@ -264,6 +268,7 @@ export function SettingsModal({
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
+              {section === 'dictation' && <DictationSettings />}
               {section === 'appearance' && <AppearanceSettings />}
               {section === 'git' && <GitSettings />}
               {section === 'gitmoji' && <CommitSettings />}
@@ -505,6 +510,111 @@ function EditorSettings() {
           settingKey={AUTOCOMPLETE_KEY}
           placeholder="qwen2.5-coder:1.5b"
         />
+      </Group>
+    </>
+  );
+}
+
+const LANGUAGES = [
+  { id: 'auto', label: 'Detect' },
+  { id: 'fr', label: 'French' },
+  { id: 'en', label: 'English' },
+  { id: 'es', label: 'Spanish' },
+  { id: 'de', label: 'German' },
+];
+
+/** Dictation: whisper.cpp, the models on this Mac, the language. */
+function DictationSettings() {
+  const [status, setStatus] = useState<SpeechStatus | null>(null);
+  const [progress, setProgress] = useState<{ model: string; part: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const chosen = useUserSettingValue(DICTATION_MODEL_KEY);
+  const model = typeof chosen === 'string' ? chosen : 'base';
+  const language = useUserSettingValue(DICTATION_LANGUAGE_KEY);
+  const refresh = () => void api.sttStatus().then(setStatus, (e: unknown) => setError(errorMessage(e)));
+  useEffect(refresh, []);
+  const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+  const download = (id: string) => {
+    setError(null);
+    setProgress({ model: id, part: 0 });
+    void api
+      .sttDownload(id, (done, total) => setProgress({ model: id, part: total ? done / total : 0 }))
+      .then(
+        () => {
+          set(DICTATION_MODEL_KEY, id);
+          refresh();
+        },
+        (e: unknown) => setError(errorMessage(e)),
+      )
+      .finally(() => setProgress(null));
+  };
+  return (
+    <>
+      <Group
+        title="Dictation"
+        detail="⌘⇧D starts listening, ⌘⇧D again types what you said where the cursor is: an agent's terminal, the editor, a field. Whisper runs on this Mac: nothing is sent anywhere."
+      >
+        <div className="rounded-lg border border-border px-4">
+          <Row label="whisper.cpp" detail={status?.program ?? 'Installed with Homebrew: brew install whisper-cpp.'}>
+            {status?.program ? (
+              <span className="text-[13px] text-success">Installed</span>
+            ) : (
+              <Button onClick={() => void api.sttInstall().catch((e: unknown) => setError(errorMessage(e)))}>
+                Install
+              </Button>
+            )}
+          </Row>
+          <Row label="Language" detail="Detect guesses each time; naming it is quicker and surer.">
+            <FieldSelect
+              aria-label="Dictation language"
+              value={typeof language === 'string' ? language : 'auto'}
+              onChange={(e) => set(DICTATION_LANGUAGE_KEY, e.target.value === 'auto' ? null : e.target.value)}
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+        </div>
+      </Group>
+      <Group title="Model" detail="Downloaded once from Hugging Face into AVA's data folder.">
+        <div className="flex flex-col gap-2">
+          {status?.models.map((m) => {
+            const active = m.downloaded && m.id === model;
+            const loading = progress?.model === m.id;
+            return (
+              <div
+                key={m.id}
+                className={`flex items-center gap-3 rounded-lg border px-4 py-3 ${active ? 'border-accent/60 bg-accent/5' : 'border-border'}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-foreground">
+                    {m.id} <span className="font-normal text-faint">· {m.sizeMb} MB</span>
+                  </div>
+                  <div className="text-[13px] text-muted">{m.detail}</div>
+                  {loading && (
+                    <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">
+                      <div
+                        className="h-full bg-accent transition-[width]"
+                        style={{ width: `${progress.part * 100}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+                {active && <span className="text-[13px] text-accent">In use</span>}
+                {m.downloaded && !active && <Button onClick={() => set(DICTATION_MODEL_KEY, m.id)}>Use</Button>}
+                {!m.downloaded && (
+                  <Button disabled={progress !== null} onClick={() => download(m.id)}>
+                    {loading ? `${Math.round(progress.part * 100)} %` : 'Download'}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {error && <p className="text-[13px] text-warning">{error}</p>}
       </Group>
     </>
   );

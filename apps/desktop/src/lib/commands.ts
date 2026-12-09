@@ -47,7 +47,8 @@ export type CommandId =
   | 'previousEditor'
   | 'zoomIn'
   | 'zoomOut'
-  | 'zoomReset';
+  | 'zoomReset'
+  | 'dictate';
 
 export type Command = {
   id: CommandId;
@@ -114,6 +115,7 @@ export const COMMANDS: Command[] = [
   { id: 'zoomIn', label: 'Zoom in', group: 'Appearance', keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'] },
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
+  { id: 'dictate', label: 'Dictate (start or stop)', group: 'General', keys: ['mod+shift+d'] },
 ];
 
 const EVENT = 'ava:command';

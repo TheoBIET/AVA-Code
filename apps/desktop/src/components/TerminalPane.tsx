@@ -7,6 +7,7 @@ import { Terminal } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
+import { DICTATION_EVENT } from '@/lib/dictation';
 import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
@@ -143,6 +144,11 @@ export function TerminalPane({
     const input = terminal.onData((data) => {
       if (id.current !== null) void terminalWrite(id.current, data);
     });
+    // Dictated text, typed as a paste at the prompt.
+    const dictated = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === 'string') terminal.paste(event.detail);
+    };
+    root.addEventListener(DICTATION_EVENT, dictated);
     terminal.onResize(({ cols, rows }) => {
       if (id.current !== null) void terminalResize(id.current, cols, rows);
     });
@@ -163,6 +169,7 @@ export function TerminalPane({
       resize.disconnect();
       restyle.disconnect();
       input.dispose();
+      root.removeEventListener(DICTATION_EVENT, dictated);
       void exits.then((stop) => stop());
       if (id.current !== null) void terminalClose(id.current);
       terminal.dispose();

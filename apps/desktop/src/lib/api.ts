@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { LintResult } from './diagnostics';
@@ -397,6 +397,9 @@ export type QuotaWindow = {
 /** The agent's last reported usage limits. */
 export type Quota = { windows: QuotaWindow[]; updatedAt: number };
 
+export type SpeechModel = { id: string; sizeMb: number; detail: string; downloaded: boolean };
+export type SpeechStatus = { program: string | null; models: SpeechModel[] };
+
 export type AgentAccount = {
   id: string;
   kind: AgentKind;
@@ -518,6 +521,14 @@ export type Backend = {
   trackTime: (projectId: string, day: string, seconds: number) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
+  /** whisper.cpp and the speech models on this Mac. */
+  sttStatus: () => Promise<SpeechStatus>;
+  /** Installs whisper.cpp with Homebrew, in Terminal. */
+  sttInstall: () => Promise<void>;
+  /** Downloads a speech model; `onProgress` gets [bytes done, bytes in all]. */
+  sttDownload: (model: string, onProgress: (done: number, total: number) => void) => Promise<void>;
+  /** The text said in a WAV recording (base64). */
+  sttTranscribe: (model: string, language: string, audio: string) => Promise<string>;
   /** `git fetch --all`, without asking for credentials. */
   gitFetch: (projectId: string) => Promise<void>;
   /** Autocomplete from a local Ollama model: what goes between `before` and `after`. */
@@ -672,6 +683,14 @@ const tauriBackend: Backend = {
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
+  sttStatus: () => invoke('stt_status'),
+  sttInstall: () => invoke('stt_install'),
+  sttDownload: (model, onProgress) => {
+    const channel = new Channel<[number, number]>();
+    channel.onmessage = ([done, total]) => onProgress(done, total);
+    return invoke('stt_download', { model, onProgress: channel });
+  },
+  sttTranscribe: (model, language, audio) => invoke('stt_transcribe', { model, language, audio }),
   gitFetch: (projectId) => invoke('git_fetch', { projectId }),
   codeComplete: (model, before, after) => invoke('code_complete', { model, before, after }),
   vaultSyncStatus: (vault) => invoke('vault_sync_status', { vault }),

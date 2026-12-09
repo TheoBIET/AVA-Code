@@ -622,6 +622,27 @@ export const browserBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
+  sttStatus: async () => ({
+    program: '/opt/homebrew/bin/whisper-cli',
+    models: [
+      { id: 'base', sizeMb: 148, detail: 'Quick, fine for short English notes.', downloaded: true },
+      { id: 'small', sizeMb: 488, detail: 'Better in French and other languages.', downloaded: false },
+      {
+        id: 'large-v3-turbo-q5_0',
+        sizeMb: 574,
+        detail: 'The most accurate, still quick on Apple silicon.',
+        downloaded: false,
+      },
+    ],
+  }),
+  sttInstall: async () => {},
+  sttDownload: async (_model, onProgress) => {
+    for (let i = 1; i <= 10; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      onProgress(i * 10, 100);
+    }
+  },
+  sttTranscribe: async () => 'Sample dictated text.',
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';

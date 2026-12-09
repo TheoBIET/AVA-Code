@@ -687,6 +687,11 @@ fn exec_line(program: &Path, args: &[&str]) -> String {
     line
 }
 
+/// Runs a shell command in a new Terminal window, in the login shell (Homebrew on its PATH).
+pub(crate) fn run_script_in_terminal(data_dir: &Path, command: &str) -> Result<()> {
+    launch(data_dir, &format!("#!/bin/zsh -l\nrm -f \"$0\"\n{command}\n"))
+}
+
 /// Writes the script as a `.command` file, which deletes itself, and opens it in Terminal.
 fn launch(data_dir: &Path, script: &str) -> Result<()> {
     let dir = data_dir.join("launch");

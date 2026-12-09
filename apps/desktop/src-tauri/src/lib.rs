@@ -29,6 +29,7 @@ mod sessions;
 mod skills;
 mod status;
 mod store;
+mod stt;
 mod tasks;
 mod terminal;
 mod updates;
@@ -241,6 +242,10 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             projects::track_time,
+            stt::stt_status,
+            stt::stt_install,
+            stt::stt_download,
+            stt::stt_transcribe,
             projects::set_project_setting,
             sessions::git_fetch,
             complete::code_complete,
