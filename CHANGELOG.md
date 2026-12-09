@@ -20,6 +20,20 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.9 (2026-12-09)
+
+### New
+
+- ⇧⌘O goes to a symbol of the file, ⌘T to a symbol of the workspace, from the language server (without one, the
+  file's declarations are found by their keywords).
+- ⌃- and ⌃⇧- go back and forward between the files you looked at, to the line you were on.
+- ⌘P lists the files opened last first, also in ⌘K before you type; `name:42` opens the file at line 42.
+- "Reveal the file in the explorer" in the palette.
+
+### Changed
+
+- A new browser tab is ⌥⌘O now: ⇧⌘O goes to a symbol, as in VS Code.
+
 ## 0.3.0-exp.8 (2026-12-09)
 
 ### New
