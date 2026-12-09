@@ -364,6 +364,7 @@ mod tests {
             sessions: vec![],
             workspace: None,
             time: Default::default(),
+            settings: Default::default(),
         }
     }
 

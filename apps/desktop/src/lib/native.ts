@@ -291,7 +291,15 @@ export function onIdeOpenFile(handler: (path: string) => void): () => void {
 
 /** A project changed outside the UI (an agent, through the boards' MCP server). */
 export function onProjectChanged(handler: (project: Project) => void): () => void {
-  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  if (!('__TAURI_INTERNALS__' in window)) {
+    // The browser preview's sample backend says so with a DOM event.
+    const listener = (event: Event) => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample backend sends a Project
+      if (event instanceof CustomEvent) handler(event.detail as Project);
+    };
+    window.addEventListener('ava-sample-project', listener);
+    return () => window.removeEventListener('ava-sample-project', listener);
+  }
   let stop: UnlistenFn | null = null;
   let gone = false;
   void listen<Project>('project-changed', (event) => handler(event.payload)).then((unlisten) => {

@@ -28,7 +28,7 @@ pub async fn inline_edit(
         return Err("Say what to change.".into());
     }
     let dir = crate::files::root(&store, &project_id)?;
-    let (program, env) = agents::active_launch(&store, agent)?;
+    let (program, env) = agents::launch_for(&store, agent, Some(&project_id))?;
     let tail = |text: &str| {
         let cut = text.len().saturating_sub(CONTEXT);
         let cut = (cut..text.len())

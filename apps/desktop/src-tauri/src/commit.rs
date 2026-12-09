@@ -93,7 +93,7 @@ pub async fn generate_commit_message(
         return Err(format!("{} cannot write commit messages.", agent.name()));
     }
     let dir = crate::files::root(&store, &project_id)?;
-    let (program, env) = agents::active_launch(&store, agent)?;
+    let (program, env) = agents::launch_for(&store, agent, Some(&project_id))?;
     crate::github::blocking(move || {
         let (diff, _) = changes(&dir)?;
         let prompt = format!(

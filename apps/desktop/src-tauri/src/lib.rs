@@ -241,6 +241,7 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             projects::track_time,
+            projects::set_project_setting,
             sessions::git_fetch,
             complete::code_complete,
             board::board_mcp_install,

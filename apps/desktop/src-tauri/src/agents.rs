@@ -629,8 +629,28 @@ pub type EnvChange = (String, Option<String>);
 /// How to start the agent with the account it launches with (the default one if that is gone): its program, and the
 /// environment to set (`Some`) or clear (`None`). For AVA's own terminals.
 pub fn active_launch(store: &Store, kind: AgentKind) -> Result<(PathBuf, Vec<EnvChange>)> {
-    let id = store
-        .read(|d| d.settings.active_agents.get(kind).cloned())
+    launch_for(store, kind, None)
+}
+
+/// As `active_launch`, with the account the project picked for this agent (`agents.<kind>.account`), if any.
+pub fn launch_for(store: &Store, kind: AgentKind, project_id: Option<&str>) -> Result<(PathBuf, Vec<EnvChange>)> {
+    let key = format!(
+        "agents.{}.account",
+        serde_json::to_value(kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    );
+    let chosen = project_id.and_then(|id| {
+        store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.settings.get(&key)?.as_str().map(str::to_owned))
+        })
+    });
+    let id = chosen
+        .or_else(|| store.read(|d| d.settings.active_agents.get(kind).cloned()))
         .unwrap_or_else(|| kind.default_account_id().to_owned());
     let account = find_account(store, &id).or_else(|_| find_account(store, kind.default_account_id()))?;
     let program = find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;

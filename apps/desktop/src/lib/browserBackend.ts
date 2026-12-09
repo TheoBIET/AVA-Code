@@ -613,6 +613,14 @@ export const browserBackend: Backend = {
     return before.endsWith(' ') ? '' : ' // suggested by the local model';
   },
   gitFetch: async () => {},
+  setProjectSetting: async (projectId, key, value) => {
+    const project = find(projectId);
+    const settings = { ...project.settings };
+    if (value === null) delete settings[key];
+    else settings[key] = value;
+    const next = save({ ...project, settings });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
   trackTime: async () => {},
   commitChanges: async () => {
     await delay();

@@ -52,6 +52,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             sessions: vec![],
             workspace: None,
             time: Default::default(),
+            settings: Default::default(),
         };
         d.projects.push(project.clone());
         Ok(project)
@@ -297,6 +298,28 @@ pub(crate) fn required(value: String, what: &str) -> Result<String> {
 
 pub(crate) fn not_found() -> String {
     "Not found: it may have been deleted.".to_owned()
+}
+
+/// Sets one of the project's own settings, over the user's; `null` goes back to the user's.
+#[tauri::command]
+pub fn set_project_setting(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    key: String,
+    value: Option<serde_json::Value>,
+) -> Result<()> {
+    let project = store.write(|d| {
+        let project = find(d, &project_id)?;
+        match value.filter(|v| !v.is_null()) {
+            Some(value) => project.settings.insert(key, value),
+            None => project.settings.remove(&key),
+        };
+        Ok(project.clone())
+    })?;
+    use tauri::Emitter;
+    let _ = app.emit("project-changed", &project);
+    Ok(())
 }
 
 /// Adds time spent on a project, as AVA counts it (active and focused); at most 15 minutes a call.

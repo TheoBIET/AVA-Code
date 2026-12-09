@@ -257,6 +257,7 @@ export function App() {
           github={github}
           agents={agents}
           projects={projects ?? []}
+          project={home ? null : (selected ?? null)}
           initial={settings}
           onClose={() => setSettings(null)}
         />

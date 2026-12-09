@@ -7,6 +7,7 @@ import {
   Code2,
   Coffee,
   Download,
+  FolderCog,
   Gamepad2,
   GitCommitHorizontal,
   Info,
@@ -20,10 +21,11 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type KeepAwakeStatus, type Project, api, errorMessage } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue } from '@/lib/appearance';
+import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { COMMIT_AGENT_KEY } from '@/lib/gitmoji';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
 import {
@@ -51,6 +53,7 @@ import { Button, IconButton, Input, Select } from './ui';
 import { UsageStats } from './UsageStats';
 
 export type SettingsSection =
+  | 'project'
   | 'accounts'
   | 'agents'
   | 'sessions'
@@ -112,12 +115,15 @@ export function SettingsModal({
   github,
   agents,
   projects,
+  project = null,
   initial = 'accounts',
   onClose,
 }: {
   github: GitHub;
   agents: Agents;
   projects: Project[];
+  /** The open project: its own settings get a page. */
+  project?: Project | null;
   initial?: SettingsSection;
   onClose: () => void;
 }) {
@@ -132,7 +138,23 @@ export function SettingsModal({
   }, [onClose]);
 
   const q = query.trim().toLowerCase();
-  const title = NAV.flatMap((g) => g.items).find((i) => i.id === section)?.label ?? '';
+  const nav = project
+    ? [
+        {
+          group: 'Project',
+          items: [
+            {
+              id: 'project' as const,
+              label: project.name,
+              icon: FolderCog,
+              keywords: 'this project override own default agent account',
+            },
+          ],
+        },
+        ...NAV,
+      ]
+    : NAV;
+  const title = nav.flatMap((g) => g.items).find((i) => i.id === section)?.label ?? '';
 
   return (
     <div
@@ -181,7 +203,7 @@ export function SettingsModal({
             />
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-            {NAV.map((group) => {
+            {nav.map((group) => {
               const items = group.items.filter((i) => !q || `${i.label} ${i.keywords}`.toLowerCase().includes(q));
               if (items.length === 0) return null;
               return (
@@ -218,6 +240,7 @@ export function SettingsModal({
           </header>
           <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
             <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+              {section === 'project' && project && <ProjectSettingsPage project={project} agents={agents} />}
               {section === 'accounts' && (
                 <Group
                   title="GitHub"
@@ -700,6 +723,138 @@ function UpdateSettings() {
             <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>
           </Row>
         </div>
+      </Group>
+    </>
+  );
+}
+
+/** A select that reads as a field: bordered, on the window colour. */
+function FieldSelect(props: ComponentProps<typeof Select>) {
+  return <Select {...props} className="h-8 max-w-56 border-border! bg-window px-2.5" />;
+}
+
+/**
+ * The open project's own settings, over the user's: an agent, its permissions, the accounts it launches with, the
+ * agent that writes commit messages. "Default" follows the user's setting.
+ */
+function ProjectSettingsPage({ project, agents }: { project: Project; agents: Agents }) {
+  const own = project.settings ?? {};
+  const set = (key: string, value: string) =>
+    void api.setProjectSetting(project.id, key, value === '' ? null : value).catch(() => {});
+  const value = (key: string) => (typeof own[key] === 'string' ? own[key] : '');
+  const user = {
+    agent: sessionAgent(useUserSettingValue(AGENT_KEY)),
+    claude: useUserSettingValue(CLAUDE_PERMISSIONS_KEY),
+    codex: useUserSettingValue(CODEX_APPROVAL_KEY),
+    commits: useUserSettingValue(COMMIT_AGENT_KEY) === 'codex' ? ('codex' as const) : ('claude' as const),
+  };
+  const accounts = (kind: 'claude' | 'codex') => agents.overview?.agents.find((a) => a.kind === kind)?.accounts ?? [];
+  const activeLabel = (kind: 'claude' | 'codex') => {
+    const active = accounts(kind).find((a) => a.active);
+    return active?.email ?? active?.label ?? 'your login';
+  };
+  const agentLabel = (id: string) => SESSION_AGENTS.find((a) => a.id === id)?.label ?? id;
+  const overridden = Object.keys(own).length;
+  return (
+    <>
+      <Group
+        title={`Settings of ${project.name}`}
+        detail="They replace yours in this project only. Default follows your own setting, shown in brackets."
+      >
+        <div className="rounded-lg border border-border px-4">
+          <Row label="Session agent" detail="The agent that opens on main and in each session.">
+            <FieldSelect
+              aria-label="Session agent"
+              value={value(AGENT_KEY)}
+              onChange={(e) => set(AGENT_KEY, e.target.value)}
+            >
+              <option value="">Default ({agentLabel(user.agent)})</option>
+              {SESSION_AGENTS.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Claude Code account" detail="The login Claude Code uses in this project.">
+            <FieldSelect
+              aria-label="Claude Code account"
+              value={value('agents.claude.account')}
+              onChange={(e) => set('agents.claude.account', e.target.value)}
+            >
+              <option value="">Default ({activeLabel('claude')})</option>
+              {accounts('claude').map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                  {a.email ? ` · ${a.email}` : ''}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Codex account" detail="The login Codex uses in this project.">
+            <FieldSelect
+              aria-label="Codex account"
+              value={value('agents.codex.account')}
+              onChange={(e) => set('agents.codex.account', e.target.value)}
+            >
+              <option value="">Default ({activeLabel('codex')})</option>
+              {accounts('codex').map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                  {a.email ? ` · ${a.email}` : ''}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Claude Code permissions" detail="What Claude Code may do here without asking.">
+            <FieldSelect
+              aria-label="Claude Code permissions"
+              value={value(CLAUDE_PERMISSIONS_KEY)}
+              onChange={(e) => set(CLAUDE_PERMISSIONS_KEY, e.target.value)}
+            >
+              <option value="">
+                Default ({CLAUDE_MODES.find((m) => m.id === user.claude)?.label ?? 'Ask each time'})
+              </option>
+              {CLAUDE_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Codex approvals" detail="What Codex may do here without asking.">
+            <FieldSelect
+              aria-label="Codex approvals"
+              value={value(CODEX_APPROVAL_KEY)}
+              onChange={(e) => set(CODEX_APPROVAL_KEY, e.target.value)}
+            >
+              <option value="">
+                Default ({CODEX_MODES.find((m) => m.id === user.codex)?.label ?? 'Ask when needed'})
+              </option>
+              {CODEX_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Commit messages" detail="The agent that writes them, and Ctrl+K's.">
+            <FieldSelect
+              aria-label="Commit messages agent"
+              value={value(COMMIT_AGENT_KEY)}
+              onChange={(e) => set(COMMIT_AGENT_KEY, e.target.value)}
+            >
+              <option value="">Default ({AGENT_NAMES[user.commits]})</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+            </FieldSelect>
+          </Row>
+        </div>
+        {overridden > 0 && (
+          <p className="text-[13px] text-muted">
+            {overridden === 1 ? 'One setting differs' : `${overridden} settings differ`} from yours here.
+          </p>
+        )}
       </Group>
     </>
   );

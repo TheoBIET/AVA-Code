@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { type SettingsFile, api } from './api';
 
@@ -272,7 +272,18 @@ export function previewFont(kind: 'ui' | 'code', name: string | null) {
 }
 
 /** One value of settings.json, as last read; undefined when it is not set. */
+/** The open project's own settings, over the user's (`Project.settings`): every view inside a project reads them. */
+export const ProjectSettings = createContext<Readonly<Record<string, unknown>> | null>(null);
+
+/** A setting: the open project's own value, else the user's from settings.json. */
 export function useSettingValue(key: string): unknown {
+  const own = useContext(ProjectSettings);
+  const user = useSyncExternalStore(subscribe, () => state.file?.values[key]);
+  return own && key in own ? own[key] : user;
+}
+
+/** A setting as the user set it, whatever the open project says. */
+export function useUserSettingValue(key: string): unknown {
   return useSyncExternalStore(subscribe, () => state.file?.values[key]);
 }
 

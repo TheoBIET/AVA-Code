@@ -82,7 +82,7 @@ pub fn terminal_open(
     // An agent: its program and its account's environment, `command` being its arguments.
     let command = match agent {
         Some(kind) => {
-            let (program, env) = crate::agents::active_launch(&store, kind)?;
+            let (program, env) = crate::agents::launch_for(&store, kind, Some(&project_id))?;
             for (variable, value) in env {
                 match value {
                     Some(value) => cmd.env(variable, value),

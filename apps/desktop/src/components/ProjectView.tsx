@@ -20,7 +20,7 @@ import {
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
-import { AUTOFETCH_KEY, useSettingValue } from '@/lib/appearance';
+import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { reportActivity } from '@/lib/presence';
 import {
@@ -161,9 +161,12 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   }, [autofetch, project.id, project.path]);
 
   // Arriving on a session opens its agent (settings: sessions.agent), unless one already runs there.
-  const agentSetting = sessionAgent(useSettingValue(AGENT_KEY));
-  const claudeMode = useSettingValue(CLAUDE_PERMISSIONS_KEY);
-  const codexMode = useSettingValue(CODEX_APPROVAL_KEY);
+  // This view is outside its own ProjectSettings: the project's values are read here.
+  const own = (key: string, user: unknown) =>
+    project.settings && key in project.settings ? project.settings[key] : user;
+  const agentSetting = sessionAgent(own(AGENT_KEY, useSettingValue(AGENT_KEY)));
+  const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
+  const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
   function startAgent(workspace: string) {
     if (agentSetting === 'none') return;
     if (editorState.tabs.some((t) => t.agent && t.workspace === workspace)) {
@@ -300,7 +303,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   }, [project.services, project.id, actions]);
 
   return (
-    <>
+    <ProjectSettings value={project.settings ?? null}>
       <TitleBarSlot>
         <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
         <div className="ml-auto flex items-center gap-0.5">
@@ -529,7 +532,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
           onOpenSettings={onOpenSettings}
         />
       )}
-    </>
+    </ProjectSettings>
   );
 }
 

@@ -181,6 +181,8 @@ export type Project = {
   workspace: string | null;
   /** Time spent on the project in AVA: day (YYYY-MM-DD) → seconds. */
   time?: Record<string, number>;
+  /** Settings of this project only, over the user's (same keys as settings.json). */
+  settings?: Record<string, unknown>;
 };
 
 export type Banner =
@@ -514,6 +516,8 @@ export type Backend = {
   commitChanges: (projectId: string, message: string) => Promise<string>;
   /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
   trackTime: (projectId: string, day: string, seconds: number) => Promise<void>;
+  /** One of the project's own settings; `null` goes back to the user's. */
+  setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** `git fetch --all`, without asking for credentials. */
   gitFetch: (projectId: string) => Promise<void>;
   /** Autocomplete from a local Ollama model: what goes between `before` and `after`. */
@@ -667,6 +671,7 @@ const tauriBackend: Backend = {
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
+  setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   gitFetch: (projectId) => invoke('git_fetch', { projectId }),
   codeComplete: (model, before, after) => invoke('code_complete', { model, before, after }),
   vaultSyncStatus: (vault) => invoke('vault_sync_status', { vault }),
