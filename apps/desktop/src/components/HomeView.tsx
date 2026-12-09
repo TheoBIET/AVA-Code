@@ -3,13 +3,13 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
 import { baseName, formatDuration } from '@/lib/format';
-import { shownServices } from '@/lib/tasks';
+import { isStarted, shownServices } from '@/lib/tasks';
 
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { ProviderIcon } from './ProviderIcon';
 import { useInterval } from './statusbar/Segment';
-import { StatusIcon } from './StatusIcon';
+import { StatusIcon, statusColor } from './StatusIcon';
 import { Button } from './ui';
 
 /**
@@ -58,7 +58,7 @@ export function HomeView({
   const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'sessions') : undefined);
   const working = (running ?? []).map((agent) => ({ agent, place: placeOf(agent, projects) }));
   const inProgress = projects.flatMap((project) =>
-    project.tasks.filter((t) => t.status === 'inProgress').map((task) => ({ project, task })),
+    project.tasks.filter((t) => isStarted(t.status)).map((task) => ({ project, task })),
   );
 
   return (
@@ -96,7 +96,7 @@ export function HomeView({
           {inProgress.length === 0 && <p className="px-4 py-3 text-muted">No task in progress.</p>}
           {inProgress.map(({ project, task }) => (
             <Row key={task.id} onClick={() => onOpen(project.id, 'tasks')}>
-              <StatusIcon status={task.status} className="text-warning" />
+              <StatusIcon status={task.status} className={statusColor(task.status)} />
               <span className="min-w-0 truncate">{task.title}</span>
               <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
                 <ProjectLogo project={project} loading={false} className="size-4 bg-active text-[9px]" />

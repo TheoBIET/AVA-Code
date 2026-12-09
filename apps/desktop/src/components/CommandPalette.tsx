@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type Project, api } from '@/lib/api';
 import { COMMANDS, runCommand, shortcutLabel } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import { isStarted } from '@/lib/tasks';
 
 import { FileIcon } from './FileExplorer';
 import { ProjectLogo } from './ProjectLogo';
@@ -112,10 +113,9 @@ export function CommandPalette({
           group: 'tasks',
           label: task.title,
           hint: project.name,
-          icon:
-            task.status === 'inProgress' ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
+          icon: isStarted(task.status) ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
           run: () => onOpenTask(project.id),
-          weight: task.status === 'inProgress' ? 1 : 0,
+          weight: isStarted(task.status) ? 1 : 0,
         });
       }
     }

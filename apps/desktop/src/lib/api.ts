@@ -72,7 +72,15 @@ export type Service = {
 /** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
 export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
-export type TaskStatus = 'todo' | 'inProgress' | 'done';
+export type TaskStatus =
+  | 'backlog'
+  | 'draft'
+  | 'todo'
+  | 'inProgress'
+  | 'inTesting'
+  | 'inReview'
+  | 'waitingForMerge'
+  | 'done';
 
 /** A board task, or a sub-task when it has a parent (same model, at most `MAX_TASK_DEPTH` levels below the board). */
 export type Task = {

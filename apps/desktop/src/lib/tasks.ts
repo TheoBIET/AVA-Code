@@ -2,10 +2,20 @@ import type { Service, Task, TaskStatus } from './api';
 
 /** The board's columns, in order. */
 export const STATUSES: { id: TaskStatus; label: string }[] = [
+  { id: 'backlog', label: 'Backlog' },
+  { id: 'draft', label: 'Draft' },
   { id: 'todo', label: 'Todo' },
   { id: 'inProgress', label: 'In progress' },
+  { id: 'inTesting', label: 'In testing' },
+  { id: 'inReview', label: 'In review' },
+  { id: 'waitingForMerge', label: 'Waiting for merge' },
   { id: 'done', label: 'Done' },
 ];
+
+/** Started and not done: the work under way, from in progress to waiting for merge. */
+export function isStarted(status: TaskStatus): boolean {
+  return status === 'inProgress' || status === 'inTesting' || status === 'inReview' || status === 'waitingForMerge';
+}
 
 export function subTasks(tasks: Task[], id: string): Task[] {
   return tasks.filter((t) => t.parentId === id);

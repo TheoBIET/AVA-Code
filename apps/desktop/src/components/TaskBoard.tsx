@@ -127,7 +127,7 @@ function Column({ project, actions, status, label, tasks, openId, dragId, drop, 
       aria-label={label}
       onDragOver={dragOver}
       onDrop={handlers.onDrop}
-      className="flex max-w-sm min-w-48 flex-1 basis-0 flex-col rounded-lg bg-window"
+      className="flex w-68 shrink-0 flex-col rounded-lg bg-window"
     >
       <h2 className="flex h-10 shrink-0 items-center gap-2 px-3">
         <StatusIcon status={status} className={statusColor(status)} />

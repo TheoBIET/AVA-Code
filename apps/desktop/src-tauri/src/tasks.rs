@@ -16,9 +16,16 @@ pub const MAX_DEPTH: usize = 2;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
+    /// Ideas kept for later.
+    Backlog,
+    /// Being written: not ready to start.
+    Draft,
     #[default]
     Todo,
     InProgress,
+    InTesting,
+    InReview,
+    WaitingForMerge,
     Done,
 }
 
