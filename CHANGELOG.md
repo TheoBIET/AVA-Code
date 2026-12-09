@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.13 (2026-12-09)
+
+### New
+
+- The System theme follows macOS between the themes you prefer: pick one for light and one for dark in Settings,
+  Appearance (`theme.light` and `theme.dark` in settings.json), as VS Code's preferred color themes.
+
+### Improved
+
+- Skeletons instead of loading text in the repository and font pickers, code tabs, search and skill reports.
+
 ## 0.2.0-exp.12 (2026-12-09)
 
 ### Fixed
