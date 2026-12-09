@@ -20,7 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.11 (2026-12-09)
+
+### Features
+
+- **Kilo Code as a coding agent.** AVA detects the Kilo CLI: it shows in Settings > Coding agents and in the + menu of a tab group, and its updates count in the bottom bar's CLI updates (updated with `kilo upgrade`).
+
 ## 0.4.0-exp.10 (2026-12-09)
+
+<<<<<<< HEAD
 
 ### New
 
@@ -29,6 +37,13 @@ Two channels, picked in Settings → About → Updates:
 - **Hermes's Webapp, full screen.** Hermes replaced its web dashboard with the Webapp: the set-up moves your container to it, and the Webapp opens full screen in AVA, with its sign-in one click away.
 - **Hermes's console, live.** A Console view follows Hermes's logs as they are written.
 - **Providers.** See which providers Hermes has credentials for, switch it to any provider and model, and give it an API key, kept in Hermes's own store.
+  \=======
+
+### Features
+
+- **Kilo Code as a coding agent.** AVA detects the Kilo CLI: it shows in Settings > Coding agents and in the + menu of a tab group, and its updates count in the bottom bar's CLI updates (updated with `kilo upgrade`).
+
+> > > > > > > 17f9943 (🔖 release 0.4.0-exp.10)
 
 ## 0.4.0-exp.9 (2026-12-09)
 
