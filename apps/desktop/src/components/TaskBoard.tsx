@@ -1,4 +1,4 @@
-import { GitBranch, Plus } from 'lucide-react';
+import { CircleDot, GitBranch, GitPullRequest, Plus } from 'lucide-react';
 import { type DragEvent, type FormEvent, type MouseEvent, useRef, useState } from 'react';
 
 import type { Project, Task, TaskFields, TaskStatus } from '@/lib/api';
@@ -7,6 +7,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
+import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TaskPanel } from './TaskPanel';
 import { Input } from './ui';
@@ -217,8 +218,11 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
       aria-pressed={selected}
       className={`flex w-full flex-col gap-2 rounded-lg border bg-panel px-3 py-2.5 text-left transition-colors duration-100 hover:border-border-strong ${selected ? 'border-accent' : 'border-border'} ${dragging ? 'opacity-40' : ''}`}
     >
-      <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
-      {(service || total > 0) && (
+      <span className="flex items-start gap-2">
+        {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
+        <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
+      </span>
+      {(service || total > 0 || task.pullRequest || task.issue) && (
         <span className="flex items-center gap-3 text-xs text-muted">
           {service && (
             <span className="flex min-w-0 items-center gap-1.5">
@@ -228,6 +232,12 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
                 <GitBranch className="size-3.5 shrink-0" />
               )}
               <span className="truncate">{service.name}</span>
+            </span>
+          )}
+          {(task.pullRequest || task.issue) && (
+            <span className="flex shrink-0 items-center gap-1.5">
+              {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
+              {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
             </span>
           )}
           {total > 0 && (
@@ -281,5 +291,13 @@ export function NewTaskInput({
 }
 
 function fields(task: Task): TaskFields {
-  return { title: task.title, description: task.description, status: task.status, serviceId: task.serviceId };
+  return {
+    title: task.title,
+    description: task.description,
+    status: task.status,
+    serviceId: task.serviceId,
+    priority: task.priority,
+    pullRequest: task.pullRequest,
+    issue: task.issue,
+  };
 }

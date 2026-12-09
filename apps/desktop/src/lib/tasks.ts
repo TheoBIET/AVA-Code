@@ -1,4 +1,4 @@
-import type { Service, Task, TaskStatus } from './api';
+import type { Service, Task, TaskPriority, TaskStatus } from './api';
 
 /** The board's columns, in order. */
 export const STATUSES: { id: TaskStatus; label: string }[] = [
@@ -10,6 +10,14 @@ export const STATUSES: { id: TaskStatus; label: string }[] = [
   { id: 'inReview', label: 'In review' },
   { id: 'waitingForMerge', label: 'Waiting for merge' },
   { id: 'done', label: 'Done' },
+];
+
+/** Task priorities, most pressing first. */
+export const PRIORITIES: { id: TaskPriority; label: string }[] = [
+  { id: 'urgent', label: 'Urgent' },
+  { id: 'high', label: 'High' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'low', label: 'Low' },
 ];
 
 /** Started and not done: the work under way, from in progress to waiting for merge. */

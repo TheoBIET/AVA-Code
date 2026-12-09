@@ -127,7 +127,14 @@ export type Task = {
   serviceId: string | null;
   parentId: string | null;
   createdAt: number;
+  priority: TaskPriority | null;
+  /** The pull request that delivers the task. */
+  pullRequest: string | null;
+  /** The issue the task comes from. */
+  issue: string | null;
 };
+
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
 /** Mirrors `tasks::MAX_DEPTH` in the backend. */
 export const MAX_TASK_DEPTH = 2;
@@ -135,7 +142,10 @@ export const MAX_TASK_DEPTH = 2;
 /** `serviceId` defaults to the parent's. */
 export type NewTask = { title: string; parentId?: string; status?: TaskStatus; serviceId?: string };
 
-export type TaskFields = Pick<Task, 'title' | 'description' | 'status' | 'serviceId'>;
+export type TaskFields = Pick<
+  Task,
+  'title' | 'description' | 'status' | 'serviceId' | 'priority' | 'pullRequest' | 'issue'
+>;
 
 export type Project = {
   id: string;

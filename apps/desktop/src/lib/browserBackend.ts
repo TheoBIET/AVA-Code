@@ -215,7 +215,18 @@ function task(
   serviceId: string | null,
   parentId: string | null = null,
 ): Task {
-  return { id, title, description: '', status, serviceId, parentId, createdAt: Date.now() };
+  return {
+    id,
+    title,
+    description: '',
+    status,
+    serviceId,
+    parentId,
+    createdAt: Date.now(),
+    priority: null,
+    pullRequest: null,
+    issue: null,
+  };
 }
 
 function depth(tasks: Task[], id: string): number {

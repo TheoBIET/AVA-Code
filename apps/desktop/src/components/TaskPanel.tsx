@@ -1,11 +1,14 @@
-import { Trash2, X } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { ExternalLink, GitBranch, Trash2, X } from 'lucide-react';
+import { type FormEvent, useEffect, useState } from 'react';
 
-import { MAX_TASK_DEPTH, type Project, type Task, type TaskFields } from '@/lib/api';
-import { STATUSES, ancestors, progress, shownServices, subTasks } from '@/lib/tasks';
+import { MAX_TASK_DEPTH, type Project, type ProjectSessions, type Task, type TaskFields, api } from '@/lib/api';
+import { peek } from '@/lib/cache';
+import { PRIORITIES, STATUSES, ancestors, progress, shownServices, subTasks } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { MarkdownEditor } from './MarkdownEditor';
+import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { NewTaskInput } from './TaskBoard';
 import { Button, IconButton, Select } from './ui';
@@ -32,6 +35,9 @@ export function TaskPanel({ project, task, actions, onOpen, onClose }: Props) {
     description: t.description,
     status: t.status,
     serviceId: t.serviceId,
+    priority: t.priority,
+    pullRequest: t.pullRequest,
+    issue: t.issue,
   });
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...fieldsOf(target), ...changes });
@@ -102,6 +108,35 @@ export function TaskPanel({ project, task, actions, onOpen, onClose }: Props) {
               ))}
             </Select>
           </dd>
+          <dt className="text-muted">Priority</dt>
+          <dd className="flex items-center gap-1">
+            <PriorityIcon priority={task.priority} className="text-muted" />
+            <Select
+              aria-label="Priority"
+              value={task.priority ?? ''}
+              onChange={(e) => void save({ priority: PRIORITIES.find((p) => p.id === e.target.value)?.id ?? null })}
+              className={task.priority ? '' : 'text-muted'}
+            >
+              <option value="">No priority</option>
+              {PRIORITIES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </Select>
+          </dd>
+          <dt className="text-muted">Pull request</dt>
+          <dd>
+            <LinkField
+              label="Pull request"
+              value={task.pullRequest}
+              onSave={(pullRequest) => void save({ pullRequest })}
+            />
+          </dd>
+          <dt className="text-muted">Issue</dt>
+          <dd>
+            <LinkField label="Issue" value={task.issue} onSave={(issue) => void save({ issue })} />
+          </dd>
           <dt className="text-muted">Service</dt>
           <dd>
             <Select
@@ -119,6 +154,8 @@ export function TaskPanel({ project, task, actions, onOpen, onClose }: Props) {
             </Select>
           </dd>
         </dl>
+
+        <TaskSessions project={project} taskId={task.id} />
 
         <MarkdownEditor
           label="Task description"
@@ -206,5 +243,62 @@ function TitleField({ task, onSave }: { task: Task; onSave: (title: string) => v
         className="w-full bg-transparent text-lg font-semibold tracking-[-0.01em] focus:outline-none focus-visible:outline-none"
       />
     </form>
+  );
+}
+
+/** A link of the task: an address saved as the field loses focus, and a button to open it. */
+function LinkField({
+  label,
+  value,
+  onSave,
+}: {
+  label: string;
+  value: string | null;
+  onSave: (url: string | null) => void;
+}) {
+  return (
+    <span className="flex items-center gap-1">
+      <input
+        key={value ?? ''}
+        aria-label={label}
+        defaultValue={value ?? ''}
+        placeholder="https://…"
+        onBlur={(e) => {
+          const next = e.target.value.trim() || null;
+          if (next !== value) onSave(next);
+        }}
+        className="h-7 min-w-0 flex-1 truncate rounded px-1.5 text-[13px] outline-none placeholder:text-faint hover:bg-hover focus:bg-hover"
+      />
+      {value && (
+        <IconButton label={`Open the ${label.toLowerCase()}`} onClick={() => void openUrl(value)}>
+          <ExternalLink className="size-3.5" />
+        </IconButton>
+      )}
+    </span>
+  );
+}
+
+/** The sessions working on the task: their branch, and their changes. */
+function TaskSessions({ project, taskId }: { project: Project; taskId: string }) {
+  const [data, setData] = useState<ProjectSessions | null>(() => peek(`sessions:${project.id}`));
+  useEffect(() => {
+    void api.projectSessions(project.id).then(setData, () => {});
+  }, [project.id]);
+  const sessions = (data?.sessions ?? []).filter((s) => s.taskId === taskId);
+  if (sessions.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="font-medium">Sessions</h3>
+      <ul className="flex flex-col gap-1">
+        {sessions.map((s) => (
+          <li key={s.path} className="flex items-center gap-2 text-[13px]">
+            <GitBranch className="size-3.5 shrink-0 text-faint" />
+            <span className="truncate">{s.name}</span>
+            <span className="truncate font-mono text-xs text-muted">{s.branch}</span>
+            {s.changes > 0 && <span className="ml-auto text-xs text-warning">{s.changes} changes</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

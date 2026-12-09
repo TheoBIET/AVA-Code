@@ -47,6 +47,23 @@ pub struct Task {
     pub parent_id: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub created_at: u64,
+    #[serde(default)]
+    pub priority: Option<Priority>,
+    /// The pull request that delivers the task, a URL.
+    #[serde(default)]
+    pub pull_request: Option<String>,
+    /// The issue the task comes from, a URL.
+    #[serde(default)]
+    pub issue: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Priority {
+    Urgent,
+    High,
+    Medium,
+    Low,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,6 +87,12 @@ pub struct TaskFields {
     description: String,
     status: Status,
     service_id: Option<String>,
+    #[serde(default)]
+    priority: Option<Priority>,
+    #[serde(default)]
+    pull_request: Option<String>,
+    #[serde(default)]
+    issue: Option<String>,
 }
 
 #[tauri::command]
@@ -143,6 +166,9 @@ fn create(project: &mut Project, task: NewTask, created_at: u64) -> Result<()> {
         service_id,
         parent_id: task.parent_id,
         created_at,
+        priority: None,
+        pull_request: None,
+        issue: None,
     });
     Ok(())
 }
@@ -155,7 +181,19 @@ fn update(project: &mut Project, id: &str, fields: TaskFields) -> Result<()> {
     task.description = fields.description.trim().to_owned();
     task.status = fields.status;
     task.service_id = service_id;
+    task.priority = fields.priority;
+    task.pull_request = link(fields.pull_request)?;
+    task.issue = link(fields.issue)?;
     Ok(())
+}
+
+/// A link of a task: a web address, or none when empty.
+fn link(value: Option<String>) -> Result<Option<String>> {
+    match value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+        Some(url) if url.starts_with("https://") || url.starts_with("http://") => Ok(Some(url)),
+        Some(_) => Err("A link starts with https://.".into()),
+        None => Ok(None),
+    }
 }
 
 fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>) -> Result<()> {
