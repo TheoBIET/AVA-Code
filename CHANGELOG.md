@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.10 (2026-12-09)
+
+### New
+
+- Change bars in the editor's gutter: green for added lines, blue for changed ones, red where lines were deleted,
+  against the staged text. A click opens the file's changes.
+- The cursor's line shows who changed it last, when, and the commit's message (`git.blame.editorDecoration.enabled`
+  turns it off).
+- "Open the file's changes" in the palette.
+
 ## 0.3.0-exp.9 (2026-12-09)
 
 ### New
