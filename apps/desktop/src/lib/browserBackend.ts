@@ -260,6 +260,7 @@ function task(
     description: '',
     status,
     serviceId,
+    serviceIds: serviceId ? [serviceId] : [],
     parentId,
     createdAt: Date.now(),
     priority: null,
@@ -902,7 +903,10 @@ export const browserBackend: Backend = {
     const removed = new Set(
       project.services.filter((s) => s.id === serviceId || s.parentId === serviceId).map((s) => s.id),
     );
-    const tasks = project.tasks.map((t) => (t.serviceId && removed.has(t.serviceId) ? { ...t, serviceId: null } : t));
+    const tasks = project.tasks.map((t) => {
+      const serviceIds = t.serviceIds.filter((id) => !removed.has(id));
+      return { ...t, serviceIds, serviceId: serviceIds[0] ?? null };
+    });
     return save({ ...project, services: project.services.filter((s) => !removed.has(s.id)), tasks });
   },
   inspectService: async (projectId, serviceId) => {
@@ -953,6 +957,7 @@ export const browserBackend: Backend = {
       parentId: parent?.id ?? null,
       priority: priority ?? null,
       version: version ?? null,
+      ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
     };
     return save({ ...project, tasks: [...project.tasks, created] });
   },
@@ -960,7 +965,13 @@ export const browserBackend: Backend = {
     const project = find(projectId);
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? { ...t, ...fields, title: required(fields.title, 'task title'), description: fields.description.trim() }
+        ? {
+            ...t,
+            ...fields,
+            serviceId: fields.serviceIds[0] ?? null,
+            title: required(fields.title, 'task title'),
+            description: fields.description.trim(),
+          }
         : t,
     );
     return save({ ...project, tasks });

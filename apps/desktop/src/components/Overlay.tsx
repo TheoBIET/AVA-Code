@@ -163,7 +163,7 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: Me
   }, [onClose]);
 
   return (
-    <div ref={ref} style={position} className="fixed z-50" onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} style={position} className="fixed z-[70]" onContextMenu={(e) => e.preventDefault()}>
       <MenuList items={items} onClose={onClose} />
     </div>
   );
@@ -280,7 +280,7 @@ function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid animate-fade place-items-center bg-black/50 p-6"
+      className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/50 p-6"
       onMouseDown={(e) => e.target === e.currentTarget && onClose(false)}
     >
       <div

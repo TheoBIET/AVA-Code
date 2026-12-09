@@ -1,4 +1,4 @@
-import type { Service, Task, TaskFields, TaskFilter, TaskPriority, TaskStatus } from './api';
+import type { Project, Service, Task, TaskFields, TaskFilter, TaskPriority, TaskStatus } from './api';
 
 /** The board's columns, in order. */
 export const STATUSES: { id: TaskStatus; label: string }[] = [
@@ -28,6 +28,7 @@ export function taskFields(task: Task): TaskFields {
     description: task.description,
     status: task.status,
     serviceId: task.serviceId,
+    serviceIds: task.serviceIds,
     priority: task.priority,
     pullRequest: task.pullRequest,
     issue: task.issue,
@@ -43,6 +44,11 @@ export function versionsOf(tasks: Task[]): string[] {
   return names.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
 }
 
+/** The services a task is about, in its order. */
+export function servicesOf(project: Project, task: Task): Service[] {
+  return task.serviceIds.flatMap((id) => project.services.find((s) => s.id === id) ?? []);
+}
+
 /** Does the task pass the filter? Empty lists let everything through. */
 export function matches(task: Task, filter: TaskFilter): boolean {
   if (Boolean(task.archived) !== Boolean(filter.archived)) return false;
@@ -52,7 +58,7 @@ export function matches(task: Task, filter: TaskFilter): boolean {
   return (
     any(filter.statuses, (s) => task.status === s) &&
     any(filter.priorities, (p) => (p === 'none' ? task.priority === null : task.priority === p)) &&
-    any(filter.services, (s) => (s === 'none' ? task.serviceId === null : task.serviceId === s)) &&
+    any(filter.services, (s) => (s === 'none' ? task.serviceIds.length === 0 : task.serviceIds.includes(s))) &&
     any(filter.versions, (v) => (v === 'none' ? !task.version : task.version === v)) &&
     any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
     any(filter.dues, (d) => dueIs(task, d))

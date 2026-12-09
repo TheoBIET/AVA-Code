@@ -15,7 +15,17 @@ import {
 import { type MouseEvent, type ReactNode, useState } from 'react';
 
 import type { NewTask, Project, Task, TaskGroupBy } from '@/lib/api';
-import { PRIORITIES, STATUSES, dueLabel, progress, shownServices, subTasks, taskFields, versionsOf } from '@/lib/tasks';
+import {
+  PRIORITIES,
+  STATUSES,
+  dueLabel,
+  progress,
+  servicesOf,
+  shownServices,
+  subTasks,
+  taskFields,
+  versionsOf,
+} from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { GitHubMark } from './GitHubMark';
@@ -279,7 +289,8 @@ function Rows({
   const subs = subTasks(project.tasks, task.id);
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
-  const service = project.services.find((s) => s.id === task.serviceId);
+  const services = servicesOf(project, task);
+  const service = services[0];
   const save = (changes: Partial<Task>) =>
     void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
   const statusMenu = (e: MouseEvent) => {
@@ -372,7 +383,9 @@ function Rows({
               ) : (
                 <GitBranch className="size-3.5 shrink-0" />
               )}
-              <span className="truncate">{service.name}</span>
+              <span className="truncate" title={services.map((s) => s.name).join(', ')}>
+                {services.map((s) => s.name).join(', ')}
+              </span>
             </>
           ) : (
             <span className="text-faint">—</span>
@@ -453,13 +466,13 @@ function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
           id: s.id,
           label: s.name,
           icon: <GitBranch className="size-3.5 text-muted" />,
-          tasks: tasks.filter((t) => t.serviceId === s.id),
+          tasks: tasks.filter((t) => t.serviceIds.includes(s.id)),
           add: { serviceId: s.id },
         }))
         .filter((g) => g.tasks.length > 0),
       ...none(
         'No service',
-        tasks.filter((t) => t.serviceId === null),
+        tasks.filter((t) => t.serviceIds.length === 0),
         {},
       ),
     ];

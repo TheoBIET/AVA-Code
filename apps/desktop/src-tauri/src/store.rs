@@ -139,11 +139,12 @@ pub struct Store {
 impl Store {
     /// Loads `path`, or starts empty when it does not exist yet.
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let data = match fs::read(&path) {
+        let mut data = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
             Err(err) if err.kind() == io::ErrorKind::NotFound => Data::default(),
             Err(err) => return Err(err),
         };
+        crate::tasks::migrate(&mut data);
         Ok(Self {
             path,
             data: Mutex::new(data),

@@ -27,6 +27,7 @@ import {
   filterCount,
   matches,
   progress,
+  servicesOf,
   shownServices,
   subTasks,
   taskFields,
@@ -640,7 +641,8 @@ type CardProps = {
 };
 
 function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEnd, onContextMenu }: CardProps) {
-  const service = project.services.find((s) => s.id === task.serviceId);
+  const services = servicesOf(project, task);
+  const service = services[0];
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
 
@@ -673,6 +675,11 @@ function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEn
                 <GitBranch className="size-3.5 shrink-0" />
               )}
               <span className="truncate">{service.name}</span>
+              {services.length > 1 && (
+                <span className="shrink-0 tabular-nums" title={services.map((s) => s.name).join(', ')}>
+                  +{services.length - 1}
+                </span>
+              )}
             </span>
           )}
           {due && (

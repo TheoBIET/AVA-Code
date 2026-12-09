@@ -270,10 +270,15 @@ fn tools() -> Vec<Value> {
     let project = json!({ "type": "string", "description": "The project's id or name." });
     let status = json!({ "type": "string", "enum": STATUSES });
     let priority = json!({ "type": "string", "enum": ["urgent", "high", "medium", "low", "none"] });
+    let services = json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "The project's services the task is about, by id or name (list_projects gives them); empty for none.",
+    });
     vec![
         json!({
             "name": "list_projects",
-            "description": "The projects in AVA Code: id, name, folder on this Mac, tasks per status, whether it is \
+            "description": "The projects in AVA Code: id, name, folder on this Mac, services, tasks per status, whether it is \
                 the project you were launched in (`yours`) and whether you may write to its board (`writable`).",
             "inputSchema": { "type": "object", "properties": {} },
         }),
@@ -302,6 +307,7 @@ fn tools() -> Vec<Value> {
                     "status": status,
                     "priority": priority,
                     "version": { "type": "string", "description": "The version that ships it, e.g. 0.2.0." },
+                    "services": services,
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -324,6 +330,7 @@ fn tools() -> Vec<Value> {
                     "issue": { "type": "string", "description": "A URL, or empty to remove it." },
                     "version": { "type": "string", "description": "The version that ships it, or empty to remove it." },
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
+                    "services": services,
                 },
                 "required": ["project", "task_id"],
             },
@@ -375,10 +382,13 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                         let n = counts.get(&key).and_then(Value::as_u64).unwrap_or(0);
                         counts.insert(key, json!(n + 1));
                     }
+                    let services: Vec<Value> =
+                        p.services.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect();
                     json!({
                         "id": p.id,
                         "name": p.name,
                         "folder": p.workspace.as_ref().or(p.path.as_ref()),
+                        "services": services,
                         "tasks": counts,
                         "yours": caller == Some(p.id.as_str()),
                         "writable": d.settings.board_access.may_write(caller, &p.id, d),
@@ -415,12 +425,16 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 let description = text("description");
                 let priority = priority(text("priority"))?;
                 let version = text("version");
-                if description.is_some() || priority.is_some() || version.is_some() {
+                let services = services_of(p, args.get("services"))?;
+                if description.is_some() || priority.is_some() || version.is_some() || services.is_some() {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
                     fields.description = description.unwrap_or_default();
                     fields.priority = priority.flatten();
                     fields.version = version;
+                    if services.is_some() {
+                        fields.service_ids = services;
+                    }
                     tasks::update(p, &created, fields)?;
                 }
                 Ok((p.clone(), created))
@@ -461,6 +475,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Resu
                 }
                 if let Some(due) = text("due") {
                     fields.due = Some(due);
+                }
+                if let Some(services) = services_of(p, args.get("services"))? {
+                    fields.service_ids = Some(services);
                 }
                 tasks::update(p, &id, fields)?;
                 Ok(p.clone())
@@ -574,6 +591,25 @@ pub fn set_board_access(store: tauri::State<'_, Store>, access: BoardAccess) -> 
         d.settings.board_access = access.clone();
         Ok(access)
     })
+}
+
+/// The services named, by id or name: `None` when not given.
+fn services_of(project: &Project, value: Option<&Value>) -> Result<Option<Vec<String>>, String> {
+    let Some(list) = value.and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    list.iter()
+        .filter_map(Value::as_str)
+        .map(|key| {
+            project
+                .services
+                .iter()
+                .find(|s| s.id == key || s.name.eq_ignore_ascii_case(key))
+                .map(|s| s.id.clone())
+                .ok_or_else(|| format!("No service is called {key}: see list_projects."))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// `None`: not given; `Some(None)`: removed.

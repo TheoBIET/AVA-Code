@@ -268,9 +268,8 @@ pub fn remove_service(store: State<'_, Store>, project_id: String, service_id: S
         project.services.retain(|s| !removed.contains(&s.id));
         // Their tasks stay, unlinked.
         for task in &mut project.tasks {
-            if task.service_id.as_ref().is_some_and(|id| removed.contains(id)) {
-                task.service_id = None;
-            }
+            task.service_ids.retain(|id| !removed.contains(id));
+            task.service_id = task.service_ids.first().cloned();
         }
         Ok(project.clone())
     })

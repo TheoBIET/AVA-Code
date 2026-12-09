@@ -25,6 +25,7 @@ import {
   ancestors,
   dueLabel,
   progress,
+  servicesOf,
   shownServices,
   subTasks,
   taskFields,
@@ -33,6 +34,7 @@ import {
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { MarkdownEditor } from './MarkdownEditor';
+import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { NewTaskInput } from './TaskBoard';
@@ -52,6 +54,7 @@ type Props = {
  */
 export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { openMenu } = useOverlay();
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
@@ -253,21 +256,39 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 className={`h-7 min-w-0 flex-1 rounded bg-transparent px-1.5 text-[13px] outline-none hover:bg-hover focus:bg-hover ${task.due ? 'text-foreground' : 'text-muted'}`}
               />
             </Property>
-            <Property label="Service">
+            <Property label="Services">
               <Box className="size-3.5 shrink-0 text-muted" />
-              <PropertySelect
-                label="Service"
-                value={task.serviceId ?? ''}
-                empty={!task.serviceId}
-                onChange={(value) => void save({ serviceId: value || null })}
+              <button
+                type="button"
+                aria-label="Services"
+                onClick={(e) =>
+                  openMenu(e, [
+                    ...shownServices(project.services).map((s) => ({
+                      label: s.name,
+                      checked: task.serviceIds.includes(s.id),
+                      onSelect: () => {
+                        const ids = task.serviceIds.includes(s.id)
+                          ? task.serviceIds.filter((id) => id !== s.id)
+                          : [...task.serviceIds, s.id];
+                        void save({ serviceIds: ids, serviceId: ids[0] ?? null });
+                      },
+                    })),
+                    ...(task.serviceIds.length
+                      ? [
+                          'separator' as const,
+                          { label: 'No service', onSelect: () => void save({ serviceIds: [], serviceId: null }) },
+                        ]
+                      : []),
+                  ])
+                }
+                className={`flex h-7 min-w-0 flex-1 items-center truncate rounded px-1.5 text-left text-[13px] outline-none hover:bg-hover focus-visible:bg-hover ${task.serviceIds.length ? 'text-foreground' : 'text-muted'}`}
               >
-                <option value="">No service</option>
-                {shownServices(project.services).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </PropertySelect>
+                <span className="truncate">
+                  {servicesOf(project, task)
+                    .map((s) => s.name)
+                    .join(', ') || 'No service'}
+                </span>
+              </button>
             </Property>
             <div className="my-2 border-t border-border" />
             <Property label="Pull request">

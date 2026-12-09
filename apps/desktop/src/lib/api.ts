@@ -139,7 +139,10 @@ export type Task = {
   /** Markdown. */
   description: string;
   status: TaskStatus;
+  /** The first of `serviceIds`. */
   serviceId: string | null;
+  /** The project services the task is about. */
+  serviceIds: string[];
   parentId: string | null;
   createdAt: number;
   priority: TaskPriority | null;
@@ -211,6 +214,7 @@ export type TaskFields = Pick<
   | 'description'
   | 'status'
   | 'serviceId'
+  | 'serviceIds'
   | 'priority'
   | 'pullRequest'
   | 'issue'
