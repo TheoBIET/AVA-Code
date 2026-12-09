@@ -13,6 +13,19 @@ they can do now, not how it was built.
 
 To release: `pnpm bump x.y.z`, add the entry here, commit `🔖 release x.y.z`, tag `vx.y.z`, push the tag.
 
+Two channels, picked in Settings → About → Updates:
+
+- **Stable**: `vx.y.z` tags on `main`. Every installed copy gets them.
+- **Experimental**: `vx.y.z-exp.n` tags on the `experimental` branch, published as GitHub pre-releases. Only copies on
+  the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
+  has been tried.
+
+## 0.1.1 (2026-12-09)
+
+### New
+
+- An update channel, in Settings → About → Updates: stay on stable, or take the experimental versions first.
+
 ## 0.1.0 (2026-12-09)
 
 The first version: AVA Code installs from GitHub and updates itself.
