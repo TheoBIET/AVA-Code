@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.3 (2026-12-09)
+
+### Features
+
+- **Each session has its own tabs, as in Orca.** Choosing another session shows its own tabs and split groups, as you left them; the session you leave keeps its terminals, agents and pages running, hidden, until you come back. A new terminal opens in the session on screen.
+- **Tasks that block others.** In a task's window, Dependencies lists what it is blocked by and what it blocks, and Add dependency links another task (a loop is refused). A card waiting on an unfinished task says by which one. Agents see it too: `list_tasks` gives `waitingOn`, and `update_task` takes `blocked_by`.
+
 ## 0.4.0-exp.2 (2026-12-09)
 
 0.4.0-exp.1 never reached anyone: GitHub had no Mac free to build it. This is the same version.
