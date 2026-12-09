@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.15 (2026-12-09)
+
+### New
+
+- Cursor can write commit messages and answer Ctrl+K in the editor (Settings → Commits → Written by: Cursor), through
+  its `cursor-agent` CLI. It answers from an empty folder, so it never changes the project's files.
+
 ## 0.3.0-exp.14 (2026-12-09)
 
 ### New
