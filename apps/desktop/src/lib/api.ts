@@ -74,6 +74,18 @@ export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; co
 
 export type LocalServer = { name: string; provider: string; baseUrl: string; models: string[] };
 
+export type HermesSession = {
+  id: string;
+  title: string;
+  /** cli, discord, telegram, api… */
+  source: string;
+  model: string;
+  /** Seconds since the Unix epoch. */
+  lastActivity: number;
+  messages: number;
+  cost: number;
+};
+
 export type HermesUsage = {
   sessions: number;
   input: number;
@@ -521,6 +533,9 @@ export type Backend = {
   hermesInstalls: () => Promise<HermesInstall[]>;
   /** Hermes's own sessions and API spend, apart from the coding agents'. */
   hermesUsage: (days: number) => Promise<HermesUsage>;
+  /** A Hermes's latest conversations. */
+  hermesSessions: (install: string) => Promise<HermesSession[]>;
+  hermesWriteSoul: (install: string, text: string) => Promise<void>;
   /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
   localModelServers: () => Promise<LocalServer[]>;
   hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
@@ -652,6 +667,8 @@ const tauriBackend: Backend = {
     invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
   hermesInstalls: () => invoke('hermes_installs'),
   hermesUsage: (days) => invoke('hermes_usage', { days }),
+  hermesSessions: (install) => invoke('hermes_sessions', { install }),
+  hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
   localModelServers: () => invoke('local_model_servers'),
   hermesModel: (install) => invoke('hermes_model', { install }),
   hermesUseModel: (install, provider, baseUrl, model) =>

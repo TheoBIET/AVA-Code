@@ -495,6 +495,38 @@ export const browserBackend: Backend = {
   hermesUseModel: async () => {
     await delay();
   },
+  hermesSessions: async () => [
+    {
+      id: 's1',
+      title: 'Weekly status of every project',
+      source: 'cron',
+      model: 'claude-sonnet-5-5',
+      lastActivity: Date.now() / 1000 - 3600,
+      messages: 14,
+      cost: 0.42,
+    },
+    {
+      id: 's2',
+      title: 'Triage new GitHub issues',
+      source: 'discord',
+      model: 'claude-haiku-5-5',
+      lastActivity: Date.now() / 1000 - 86400,
+      messages: 31,
+      cost: 0.08,
+    },
+    {
+      id: 's3',
+      title: '',
+      source: 'cli',
+      model: 'qwen2.5-coder',
+      lastActivity: Date.now() / 1000 - 3 * 86400,
+      messages: 6,
+      cost: 0,
+    },
+  ],
+  hermesWriteSoul: async () => {
+    await delay();
+  },
   hermesUsage: async () => ({
     sessions: 42,
     input: 1_840_000,

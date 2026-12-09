@@ -1,21 +1,22 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import DOMPurify from 'dompurify';
 import { Bot, Globe } from 'lucide-react';
-import { marked } from 'marked';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
   HERMES_DEFAULT_VERSION,
   type HermesInstall,
   type HermesOverview,
+  type HermesSession,
   type LocalServer,
   api,
   errorMessage,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { formatAgo, formatCost } from '@/lib/format';
 
 import { BrowserPane } from './BrowserPane';
-import { Skeleton } from './Skeleton';
+import { MarkdownEditor } from './MarkdownEditor';
+import { Skeleton, SkeletonList } from './Skeleton';
 
 const INSTALL_KEY = 'ava.hermes.install';
 
@@ -65,11 +66,6 @@ export function HermesView() {
 
   // Hermes's web dashboard, in AVA's own browser, in place of the summary.
   const [dashboard, setDashboard] = useState(false);
-
-  const soul = useMemo(
-    () => (overview?.soul ? DOMPurify.sanitize(marked.parse(overview.soul, { async: false })) : null),
-    [overview?.soul],
-  );
 
   return (
     <div className="@container min-h-0 flex-1 animate-enter overflow-y-auto">
@@ -167,12 +163,22 @@ export function HermesView() {
           <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
             <div className="flex min-w-0 flex-col gap-6">
               <Card title="Persona" detail="SOUL.md">
-                {soul ? (
-                  <div className="readme" dangerouslySetInnerHTML={{ __html: soul }} />
-                ) : (
-                  <p className="text-muted">No SOUL.md yet.</p>
+                {install && (
+                  <MarkdownEditor
+                    key={install.id}
+                    label="Hermes's persona"
+                    placeholder="Who Hermes is, how it speaks, what it cares about…"
+                    value={overview.soul ?? ''}
+                    onSave={(text) =>
+                      void api.hermesWriteSoul(install.id, text).then(
+                        () => setOverview(keep(`hermes.overview:${install.id}`, { ...overview, soul: text })),
+                        (e: unknown) => setError(errorMessage(e)),
+                      )
+                    }
+                  />
                 )}
               </Card>
+              {install?.id.startsWith('docker:') && <Sessions install={install.id} />}
               {overview.config && (
                 <Card title="Configuration" detail="config.yaml">
                   <pre className="max-h-96 overflow-auto font-mono text-xs leading-relaxed text-muted">
@@ -360,6 +366,38 @@ function Memory({ title, detail, entries }: { title: string; detail: string; ent
         {entries.map((entry) => (
           <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
             {entry}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** Hermes's latest conversations: where they came from, the model, what they cost. */
+function Sessions({ install }: { install: string }) {
+  const [sessions, setSessions] = useState<HermesSession[] | null>(() => peek(`hermes.sessions:${install}`));
+  useEffect(() => {
+    void api.hermesSessions(install).then(
+      (list) => setSessions(keep(`hermes.sessions:${install}`, list)),
+      () => setSessions([]),
+    );
+  }, [install]);
+  return (
+    <Card title="Conversations" detail={sessions ? String(sessions.length) : undefined}>
+      {!sessions && <SkeletonList dense rows={3} label="Reading Hermes's conversations" />}
+      {sessions?.length === 0 && <p className="text-muted">No conversation yet.</p>}
+      <ul className="stagger -mx-1 flex flex-col">
+        {sessions?.map((s) => (
+          <li key={s.id} className="flex items-center gap-3 rounded-md px-1 py-1.5 text-[13px]">
+            <span className="w-16 shrink-0 truncate rounded bg-hover px-1.5 py-0.5 text-center font-mono text-[10px] text-muted">
+              {s.source || 'cli'}
+            </span>
+            <span className={`min-w-0 flex-1 truncate ${s.title ? '' : 'text-muted'}`}>{s.title || 'Untitled'}</span>
+            <span className="hidden shrink-0 truncate font-mono text-xs text-faint @2xl:block">{s.model}</span>
+            <span className="w-14 shrink-0 text-right text-xs text-muted tabular-nums">
+              {s.cost > 0 ? formatCost(s.cost) : `${s.messages} msg`}
+            </span>
+            <span className="w-16 shrink-0 text-right text-xs text-faint">{formatAgo(s.lastActivity)}</span>
           </li>
         ))}
       </ul>

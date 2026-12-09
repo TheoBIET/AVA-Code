@@ -243,6 +243,8 @@ pub fn run() {
             hermes::hermes_install,
             hermes::hermes_set_version,
             hermes::hermes_usage,
+            hermes::hermes_sessions,
+            hermes::hermes_write_soul,
             hermes::local_model_servers,
             hermes::hermes_model,
             hermes::hermes_use_model,

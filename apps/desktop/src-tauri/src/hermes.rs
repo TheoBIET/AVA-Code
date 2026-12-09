@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, String>;
@@ -536,6 +536,81 @@ pub async fn hermes_overview(install: String) -> Result<Overview> {
 }
 
 /// A file of Hermes's home, as text.
+/// A Hermes conversation, from its `state.db`.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesSession {
+    pub id: String,
+    pub title: String,
+    /// cli, discord, telegram, api…
+    pub source: String,
+    pub model: String,
+    /// Seconds since the Unix epoch.
+    pub last_activity: f64,
+    pub messages: u64,
+    pub cost: f64,
+}
+
+const SESSIONS_SCRIPT: &str = r#"
+import json, sqlite3
+db = sqlite3.connect("file:/opt/data/state.db?mode=ro", uri=True)
+rows = db.execute(
+    "select id, coalesce(nullif(title, ''), nullif(display_name, ''), ''), coalesce(source, ''), coalesce(model, ''), "
+    "coalesce(last_activity_at, started_at, 0), coalesce(message_count, 0), "
+    "coalesce(actual_cost_usd, estimated_cost_usd, 0) from sessions "
+    "where coalesce(hidden, 0) = 0 and coalesce(archived, 0) = 0 and parent_session_id is null "
+    "order by coalesce(last_activity_at, started_at) desc limit 40"
+).fetchall()
+print(json.dumps([dict(id=r[0], title=r[1], source=r[2], model=r[3], lastActivity=r[4], messages=r[5], cost=r[6]) for r in rows]))
+"#;
+
+/// The latest conversations of a Hermes in Docker.
+#[tauri::command]
+pub async fn hermes_sessions(install: String) -> Result<Vec<HermesSession>> {
+    crate::github::blocking(move || {
+        let Some(container) = install.strip_prefix("docker:") else {
+            return Ok(Vec::new());
+        };
+        let out = crate::docker::docker(&["exec", container, "python3", "-c", SESSIONS_SCRIPT])?;
+        serde_json::from_str(out.trim()).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Replaces Hermes's persona, SOUL.md.
+#[tauri::command]
+pub async fn hermes_write_soul(install: String, text: String) -> Result<()> {
+    crate::github::blocking(move || write(&install, "SOUL.md", &text)).await
+}
+
+fn write(install: &str, path: &str, text: &str) -> Result<()> {
+    use std::io::Write;
+    if let Some(container) = install.strip_prefix("docker:") {
+        let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
+        let mut child = std::process::Command::new(program)
+            .args(["exec", "-i", container, "sh", "-c", &format!("cat > {DATA}/{path}")])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        child
+            .stdin
+            .take()
+            .ok_or("No stdin.")?
+            .write_all(text.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        }
+    } else {
+        let root = PathBuf::from(install.strip_prefix("folder:").ok_or("Unknown Hermes install.")?);
+        std::fs::write(root.join(path), text).map_err(|e| e.to_string())
+    }
+}
+
 fn read(install: &str, path: &str) -> Option<String> {
     if let Some(container) = install.strip_prefix("docker:") {
         crate::docker::docker(&["exec", container, "cat", &format!("{DATA}/{path}")]).ok()
