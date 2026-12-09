@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.19 (2026-12-09)
+
+### New
+
+- Opening a project starts its default agent session by itself, on main (or the session it was left on), as in Orca:
+  the agent is ready in the Code tab without leaving the view you are on. Settings → Sessions turns it off
+  (`sessions.openOnProjectOpen`). Not when agents of that project were cut off and may be resumed.
+
 ## 0.3.0-exp.18 (2026-12-09)
 
 ### New
