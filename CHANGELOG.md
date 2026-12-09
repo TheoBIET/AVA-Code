@@ -13,6 +13,37 @@ they can do now, not how it was built.
 
 To release: `pnpm bump x.y.z`, add the entry here, commit `🔖 release x.y.z`, tag `vx.y.z`, push the tag.
 
+Two channels, picked in Settings → About → Updates:
+
+- **Stable**: `vx.y.z` tags on `main`. Every installed copy gets them.
+- **Experimental**: `vx.y.z-exp.n` tags on the `experimental` branch, published as GitHub pre-releases. Only copies on
+  the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
+  has been tried.
+
+## 0.2.0-exp.1 (2026-12-09)
+
+The first experimental version: everything since 0.1.0, before it reaches stable.
+
+### New
+
+- An experimental update channel, in Settings → About → Updates.
+- Tasks: eight columns from backlog to done, a priority, links to the pull request and the issue, and the sessions
+  working on each task. Agents can read and move tasks through AVA's MCP server (Settings → Agents).
+- Code: Ctrl+K rewrites the selection with an agent; autocomplete from a local Ollama model (Settings → Editor);
+  Claude Code run in AVA sees the open file and the selected lines.
+- Commits: a commit box above the changes, with messages written by an agent in the gitmoji convention, and every
+  gitmoji documented in Settings → Commits.
+- Memory: an Obsidian vault with a folder per project, backed up to a private GitHub repository and read by Claude
+  Code.
+- Home → Hermes: an optional Hermes Agent in Docker, its version, persona, memory, conversations, model and dashboard.
+- After a crash, AVA offers to resume the agents that were running.
+- Your time on each project, counted while you work in AVA.
+- Fetch the remotes automatically (Settings → Editor → Git).
+
+### Improved
+
+- Pages show their shape while they load, and open faster from what was read last time.
+
 ## 0.1.0 (2026-12-09)
 
 The first version: AVA Code installs from GitHub and updates itself.
