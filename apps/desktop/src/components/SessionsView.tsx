@@ -125,6 +125,9 @@ export function SessionsView({ project, actions }: Props) {
 
   const folder = project.path ? baseName(project.path) : '';
   const canCreate = Boolean(data?.repository && data.hasCommits);
+  // Worktrees AVA did not open stay out of the list until imported.
+  const own = data?.sessions.filter((s) => s.id !== null) ?? [];
+  const outside = data?.sessions.filter((s) => s.id === null && !s.missing) ?? [];
 
   return (
     <div className="min-h-0 flex-1 animate-enter overflow-y-auto">
@@ -133,7 +136,7 @@ export function SessionsView({ project, actions }: Props) {
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
               Sessions
-              {data && <span className="font-normal text-muted tabular-nums">{data.sessions.length}</span>}
+              {data && <span className="font-normal text-muted tabular-nums">{own.length}</span>}
             </h2>
             {data?.root && (
               <p className="truncate font-mono text-xs text-muted" title={data.root}>
@@ -161,7 +164,7 @@ export function SessionsView({ project, actions }: Props) {
             <Button onClick={() => void actions.pickProjectPath(project.id)}>Choose folder</Button>
           </Empty>
         )}
-        {project.path && data === null && !error && <p className="text-muted">Reading the worktrees…</p>}
+        {project.path && data === null && !error && <SessionsSkeleton />}
         {data && !data.repository && (
           <Empty>
             <p>{folder} is not a git repository: a session is a git branch in a folder of its own.</p>
@@ -172,7 +175,11 @@ export function SessionsView({ project, actions }: Props) {
             <p>Make a first commit in {folder}: a session branches off a commit.</p>
           </Empty>
         )}
-        {canCreate && data?.sessions.length === 0 && (
+        {outside.length > 0 && (
+          <ImportSessions sessions={outside} onImport={(paths) => run(() => api.importSessions(project.id, paths))} />
+        )}
+
+        {canCreate && own.length === 0 && (
           <Empty>
             <p>
               No sessions yet. Each one is a branch checked out in its own folder, so Claude Code or Codex can work on a
@@ -184,9 +191,9 @@ export function SessionsView({ project, actions }: Props) {
           </Empty>
         )}
 
-        {data && data.sessions.length > 0 && (
+        {own.length > 0 && (
           <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-            {data.sessions.map((session) => (
+            {own.map((session) => (
               <SessionRow
                 key={session.path}
                 session={session}
@@ -347,6 +354,88 @@ function Counts({ session }: { session: Session }) {
         </span>
       ))}
     </>
+  );
+}
+
+/** The list's shape while git answers. */
+function SessionsSkeleton() {
+  return (
+    <ul
+      aria-label="Reading the worktrees"
+      aria-busy="true"
+      className="divide-y divide-border overflow-hidden rounded-lg border border-border"
+    >
+      {[0, 1, 2].map((i) => (
+        <li key={i} className="flex items-center gap-3 px-4 py-3.5">
+          <div className="size-8 animate-pulse rounded-lg bg-hover" style={{ animationDelay: `${i * 80}ms` }} />
+          <div className="flex flex-1 flex-col gap-2">
+            <div className="h-3 w-40 animate-pulse rounded bg-hover" style={{ animationDelay: `${i * 80}ms` }} />
+            <div className="h-2.5 w-64 animate-pulse rounded bg-hover/70" style={{ animationDelay: `${i * 80}ms` }} />
+          </div>
+          <div className="h-6 w-20 animate-pulse rounded-md bg-hover/70" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Worktrees of this repository that AVA did not open: by hand, from another tool, or from an agent. Imported, they
+ * become sessions like the others, so AVA can start agents in them, follow their changes and resume them.
+ */
+function ImportSessions({
+  sessions,
+  onImport,
+}: {
+  sessions: { path: string; name: string; branch: string | null }[];
+  onImport: (paths: string[]) => Promise<unknown>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const take = async (paths: string[]) => {
+    setBusy(true);
+    await onImport(paths);
+    setBusy(false);
+  };
+  return (
+    <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-panel/60">
+      <div className="flex items-center gap-3 px-4 py-3">
+        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent">
+          <GitBranch className="size-4" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="font-medium">
+            {sessions.length === 1 ? 'A worktree' : `${sessions.length} worktrees`} started outside AVA
+          </span>
+          <span className="text-xs text-muted">
+            Bring {sessions.length === 1 ? 'it' : 'them'} in to run agents there, follow the changes and pick the work
+            up after a restart.
+          </span>
+        </div>
+        <Button variant="ghost" onClick={() => setOpen((o) => !o)}>
+          {open ? 'Hide' : 'Review'}
+        </Button>
+        <Button variant="primary" disabled={busy} onClick={() => void take(sessions.map((s) => s.path))}>
+          {sessions.length === 1 ? 'Bring in' : 'Bring all in'}
+        </Button>
+      </div>
+      {open && (
+        <ul className="divide-y divide-border border-t border-border">
+          {sessions.map((s) => (
+            <li key={s.path} className="flex items-center gap-3 px-4 py-2">
+              <GitBranch className="size-3.5 shrink-0 text-faint" />
+              <span className="truncate">{s.branch ?? s.name}</span>
+              <span className="min-w-0 truncate font-mono text-xs text-faint" title={s.path}>
+                {shortPath(s.path)}
+              </span>
+              <Button className="ml-auto" disabled={busy} onClick={() => void take([s.path])}>
+                Bring in
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

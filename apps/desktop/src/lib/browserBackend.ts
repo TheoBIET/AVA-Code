@@ -560,6 +560,10 @@ export const browserBackend: Backend = {
   sessionAgent: async () => {},
   openSession: async () => {},
   setWorkspace: async (projectId, path) => save({ ...find(projectId), workspace: path }),
+  importSessions: async (_projectId, paths) => {
+    await delay();
+    for (const s of sampleSessions) if (paths.includes(s.path)) s.id = crypto.randomUUID();
+  },
   removeSession: async (_projectId, path) => {
     const at = sampleSessions.findIndex((s) => s.path === path);
     if (at >= 0) sampleSessions.splice(at, 1);

@@ -15,10 +15,13 @@ export function WorkspaceRail({
   project,
   onChoose,
   onNewSession,
+  onImport,
 }: {
   project: Project;
   onChoose: (path: string | null) => void;
   onNewSession: () => void;
+  /** Shows the worktrees made outside AVA, to bring them in. */
+  onImport?: () => void;
 }) {
   const [data, setData] = useState<ProjectSessions | null>(null);
 
@@ -49,7 +52,10 @@ export function WorkspaceRail({
     const branch = current ? data.sessions.find((s) => s.path === current)?.branch : data.branch;
     reportActivity({ branch: branch ?? null });
   }, [data, current]);
-  const sessions = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
+  const visible = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
+  // Worktrees AVA did not open stay out until imported, from the Sessions tab.
+  const sessions = visible.filter((s) => s.id !== null);
+  const outside = visible.length - sessions.length;
 
   return (
     <aside aria-label="Sessions" className="flex w-56 shrink-0 flex-col border-r border-border bg-window/40">
@@ -91,6 +97,25 @@ export function WorkspaceRail({
             behind={session.behind}
           />
         ))}
+        {!data &&
+          [0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-2 px-2 py-2" aria-hidden>
+              <div className="size-4 animate-pulse rounded bg-hover" />
+              <div className="flex flex-1 flex-col gap-1.5">
+                <div className="h-2.5 w-24 animate-pulse rounded bg-hover" />
+                <div className="h-2 w-16 animate-pulse rounded bg-hover/70" />
+              </div>
+            </div>
+          ))}
+        {outside > 0 && onImport && (
+          <button
+            type="button"
+            onClick={onImport}
+            className="mx-1 mt-2 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-xs text-muted transition-colors duration-100 hover:border-accent hover:text-foreground"
+          >
+            {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
+          </button>
+        )}
         {data && sessions.length === 0 && (
           <p className="px-2 pt-3 text-xs leading-relaxed text-faint">
             No session yet. A session is a branch in a folder of its own, where an agent works without touching the

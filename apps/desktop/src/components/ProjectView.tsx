@@ -256,6 +256,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
             project={project}
             onChoose={(path) => void chooseWorkspace(path)}
             onNewSession={() => onTab('sessions')}
+            onImport={() => onTab('sessions')}
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col">

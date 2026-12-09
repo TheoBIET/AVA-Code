@@ -208,6 +208,7 @@ pub fn run() {
             sessions::open_session,
             sessions::remove_session,
             sessions::set_workspace,
+            sessions::import_sessions,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,

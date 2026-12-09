@@ -179,6 +179,51 @@ pub async fn create_session(
     Ok(id)
 }
 
+/// Takes worktrees made outside AVA (by hand, by another tool) into AVA's sessions, so AVA can orchestrate them:
+/// they get a name, and count ahead and behind against the folder's branch.
+#[tauri::command]
+pub async fn import_sessions(store: State<'_, Store>, project_id: String, paths: Vec<String>) -> Result<()> {
+    let root = folder(&store, &project_id)?;
+    let found = crate::github::blocking(move || {
+        let trees = worktrees(&root)?;
+        let base = current_branch(&root).unwrap_or_else(|| "HEAD".to_owned());
+        Ok(trees
+            .into_iter()
+            .skip(1)
+            .filter(|t| paths.contains(&t.path))
+            .map(|t| {
+                let name = t.branch.clone().unwrap_or_else(|| {
+                    Path::new(&t.path)
+                        .file_name()
+                        .map_or_else(|| "session".to_owned(), |n| n.to_string_lossy().into_owned())
+                });
+                Session {
+                    id: Uuid::new_v4().to_string(),
+                    name,
+                    path: t.path,
+                    branch: t.branch.unwrap_or_default(),
+                    base: base.clone(),
+                    created_at: now(),
+                    task_id: None,
+                    agent: None,
+                }
+            })
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    if found.is_empty() {
+        return Err("These worktrees are gone.".into());
+    }
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let known: Vec<String> = project.sessions.iter().map(|s| s.path.clone()).collect();
+        project
+            .sessions
+            .extend(found.into_iter().filter(|s| !known.contains(&s.path)));
+        Ok(())
+    })
+}
+
 /// Starts the agent in the session, in Terminal.
 #[tauri::command]
 pub async fn session_agent(store: State<'_, Store>, project_id: String, path: String, kind: AgentKind) -> Result<()> {
