@@ -1,8 +1,8 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, ExternalLink, FileText, FolderOpen } from 'lucide-react';
+import { Brain, Cloud, CloudUpload, ExternalLink, FileText, FolderOpen, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { type Project, type ProjectMemory, api, errorMessage } from '@/lib/api';
+import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
 
 import { MarkdownEditor } from './MarkdownEditor';
@@ -119,6 +119,7 @@ export function MemoryView({ project }: { project: Project }) {
             </li>
           ))}
         </ul>
+        <VaultSyncBar vault={vault} />
         <button
           type="button"
           onClick={() => void choose()}
@@ -143,6 +144,57 @@ export function MemoryView({ project }: { project: Project }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The vault on GitHub: backed up in a private repository, and synced between Macs in one click. */
+function VaultSyncBar({ vault }: { vault: string }) {
+  const [sync, setSync] = useState<VaultSync | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api.vaultSyncStatus(vault).then(setSync, () => {});
+  }, [vault]);
+  async function run(action: () => Promise<VaultSync>) {
+    setBusy(true);
+    setError(null);
+    try {
+      setSync(await action());
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!sync) return null;
+  const pending = sync.changes + sync.ahead + sync.behind;
+  return (
+    <div className="flex flex-col gap-1 border-t border-border px-3 py-2">
+      {sync.remote ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run(() => api.vaultSync(vault))}
+          className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
+        >
+          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <Cloud className="size-3.5" />}
+          <span className="flex-1 truncate">{busy ? 'Syncing…' : 'Sync with GitHub'}</span>
+          {!busy && pending > 0 && <span className="text-warning tabular-nums">{pending}</span>}
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          title="Creates a private repository on your GitHub account, through the GitHub CLI"
+          onClick={() => void run(() => api.vaultPublish(vault, 'obsidian-vault'))}
+          className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
+        >
+          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CloudUpload className="size-3.5" />}
+          <span className="truncate">{busy ? 'Backing up…' : 'Back up on GitHub (private)'}</span>
+        </button>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );
 }

@@ -556,6 +556,15 @@ export const browserBackend: Backend = {
   boardMcpInstall: async () => {
     await delay();
   },
+  vaultSyncStatus: async () => ({ git: false, remote: null, changes: 0, ahead: 0, behind: 0 }),
+  vaultSync: async () => {
+    await delay();
+    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+  },
+  vaultPublish: async () => {
+    await delay();
+    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+  },
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';

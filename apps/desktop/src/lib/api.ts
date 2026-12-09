@@ -85,6 +85,9 @@ export type HermesUsage = {
   bySource: [string, number][];
 };
 
+/** The vault as a git repository, synced with GitHub. */
+export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
+
 export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
 
 /** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
@@ -495,6 +498,11 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
+  vaultSyncStatus: (vault: string) => Promise<VaultSync>;
+  /** Commits the notes, pulls, pushes. */
+  vaultSync: (vault: string) => Promise<VaultSync>;
+  /** Makes the vault a private GitHub repository, through gh. */
+  vaultPublish: (vault: string, name: string) => Promise<VaultSync>;
   /** The task boards' MCP server, for any agent. */
   boardMcpUrl: () => Promise<string>;
   /** Adds the boards' MCP server to Claude Code or Codex, for every project. */
@@ -635,6 +643,9 @@ const tauriBackend: Backend = {
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
+  vaultSyncStatus: (vault) => invoke('vault_sync_status', { vault }),
+  vaultSync: (vault) => invoke('vault_sync', { vault }),
+  vaultPublish: (vault, name) => invoke('vault_publish', { vault, name }),
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>

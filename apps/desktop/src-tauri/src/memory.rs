@@ -179,6 +179,137 @@ pub async fn write_note(
     fs::write(&file, text).map_err(|e| format!("could not save {path}: {e}"))
 }
 
+/// The vault as a git repository: its GitHub remote, and what is not synced yet.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSync {
+    /// Whether the vault is a git repository yet.
+    pub git: bool,
+    pub remote: Option<String>,
+    pub changes: usize,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        let said = String::from_utf8_lossy(&out.stderr);
+        Err(said
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("git failed")
+            .trim()
+            .to_owned())
+    }
+}
+
+fn sync_status(vault: &Path) -> VaultSync {
+    if !vault.join(".git").exists() {
+        return VaultSync {
+            git: false,
+            remote: None,
+            changes: 0,
+            ahead: 0,
+            behind: 0,
+        };
+    }
+    let changes = git(vault, &["status", "--porcelain"])
+        .map(|s| s.lines().count())
+        .unwrap_or(0);
+    let remote = git(vault, &["remote", "get-url", "origin"])
+        .ok()
+        .filter(|r| !r.is_empty());
+    let counts = git(vault, &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]).unwrap_or_default();
+    let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
+    let behind = counts.next().unwrap_or(0);
+    let ahead = counts.next().unwrap_or(0);
+    VaultSync {
+        git: true,
+        remote,
+        changes,
+        ahead,
+        behind,
+    }
+}
+
+/// Saves every change as a commit.
+fn commit_all(vault: &Path) -> Result<()> {
+    git(vault, &["add", "-A"])?;
+    if !git(vault, &["status", "--porcelain"])?.is_empty() {
+        git(vault, &["commit", "-q", "-m", "📝 update the notes"])?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn vault_sync_status(vault: String) -> VaultSync {
+    sync_status(Path::new(&vault))
+}
+
+/// Commits the notes, takes the other Macs' changes, and pushes.
+#[tauri::command]
+pub async fn vault_sync(vault: String) -> Result<VaultSync> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault = Path::new(&vault);
+        commit_all(vault)?;
+        git(vault, &["pull", "-q", "--rebase", "--autostash"])?;
+        git(vault, &["push", "-q"])?;
+        Ok(sync_status(vault))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Makes the vault a private GitHub repository of the signed-in account, through the GitHub CLI.
+#[tauri::command]
+pub async fn vault_publish(vault: String, name: String) -> Result<VaultSync> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault = Path::new(&vault);
+        let name = name.trim();
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return Err("A repository name has no spaces.".into());
+        }
+        if !vault.join(".git").exists() {
+            git(vault, &["init", "-q", "-b", "main"])?;
+        }
+        let ignore = vault.join(".gitignore");
+        if !ignore.exists() {
+            // Obsidian's window layout changes all the time: not worth a commit.
+            fs::write(&ignore, ".obsidian/workspace*.json\n.trash/\n.DS_Store\n").map_err(|e| e.to_string())?;
+        }
+        commit_all(vault)?;
+        let gh = crate::github::gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
+        let out = std::process::Command::new(gh)
+            .args(["repo", "create", name, "--private", "--source"])
+            .arg(vault)
+            .args(["--remote", "origin", "--push"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            return Err(said
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("gh failed")
+                .trim()
+                .to_owned());
+        }
+        Ok(sync_status(vault))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -175,7 +175,7 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + 
 }
 
 /// The first `gh` that runs.
-fn gh_path() -> Option<PathBuf> {
+pub(crate) fn gh_path() -> Option<PathBuf> {
     GH_CANDIDATES.iter().map(PathBuf::from).find(|gh| {
         Command::new(gh)
             .arg("--version")
