@@ -9,6 +9,7 @@ import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSele
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
+import { playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
 import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
@@ -244,9 +245,9 @@ export function TerminalPane({
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
     });
-    if (!native) {
-      terminal.write('Terminals open in the AVA Code app, not in a browser.\r\n');
-    } else {
+    // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead.
+    const stopDemo = native ? null : playDemoTerminal((text) => terminal.write(text), agent);
+    if (native) {
       terminalOpen(projectId, command, agent, dir, terminal.cols, terminal.rows, (bytes) => {
         terminal.write(bytes);
         if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
@@ -283,6 +284,7 @@ export function TerminalPane({
 
     return () => {
       run.closed = true;
+      stopDemo?.();
       resize.disconnect();
       restyle.disconnect();
       links.dispose();

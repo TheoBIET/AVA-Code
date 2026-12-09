@@ -1,0 +1,554 @@
+/*
+ * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
+ * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
+ */
+import type { Banner, Project, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
+
+const hour = 3_600_000;
+const day = 24 * hour;
+
+export const HOME = '/Users/jules';
+export const SESSIONS = `${HOME}/ava/sessions`;
+
+/** A logo as the website's favicon would give it: a rounded square, a colour and a mark. */
+function logo(color: string, mark: string): string {
+  return `data:image/svg+xml;base64,${btoa(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="${color}"/>${mark}</svg>`,
+  )}`;
+}
+
+const stroke = 'fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"';
+export const ICONS = {
+  store: logo('#0f766e', `<path d="M9 22l7-12 7 12" ${stroke}/><path d="M12 17.5h8" ${stroke}/>`),
+  tidewater: logo(
+    '#2563eb',
+    `<path d="M7 19c3-3 6 3 9 0s6 3 9 0" ${stroke}/><path d="M7 13.5c3-3 6 3 9 0s6 3 9 0" ${stroke}/>`,
+  ),
+  atlas: logo(
+    '#b45309',
+    `<circle cx="16" cy="16" r="7.5" ${stroke}/><path d="M8.5 16h15M16 8.5c-3 4-3 11 0 15M16 8.5c3 4 3 11 0 15" ${stroke}/>`,
+  ),
+  relay: logo('#7c3aed', `<path d="M10 22V10h7a4 4 0 0 1 0 8h-7M16 18l6 4" ${stroke}/>`),
+};
+
+function repo(url: string): Repo | null {
+  const match = /^https:\/\/([^/]+)\/(.+)$/.exec(url);
+  if (!match?.[1] || !match[2]) return null;
+  return { provider: match[1] === 'github.com' ? 'github' : 'gitlab', url, host: match[1], path: match[2] };
+}
+
+function service(id: string, name: string, url: string): Service {
+  return {
+    id,
+    name,
+    repo: repo(url),
+    createdAt: Date.now() - 60 * day,
+    parentId: null,
+    path: null,
+    manifest: null,
+    workspace: null,
+    inspectedAt: null,
+    icon: null,
+  };
+}
+
+type Extra = Partial<
+  Pick<Task, 'priority' | 'version' | 'due' | 'pullRequest' | 'issue' | 'description' | 'parentId'>
+> & {
+  services?: string[];
+};
+
+function task(id: string, title: string, status: TaskStatus, extra: Extra = {}): Task {
+  const { services = [], ...fields } = extra;
+  return {
+    id,
+    title,
+    description: '',
+    status,
+    serviceId: services[0] ?? null,
+    serviceIds: services,
+    parentId: null,
+    createdAt: Date.now() - day,
+    priority: null,
+    version: null,
+    due: null,
+    pullRequest: null,
+    issue: null,
+    ...fields,
+  };
+}
+
+const p = (priority: TaskPriority) => ({ priority });
+const inDays = (n: number) => new Date(Date.now() + n * day).toISOString().slice(0, 10);
+
+/** Time spent in AVA on a project, for the last two weeks. */
+function timeLog(seed: number): Record<string, number> {
+  return Object.fromEntries(
+    Array.from({ length: 14 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const weekend = d.getDay() === 0 || d.getDay() === 6;
+      return [key, weekend ? 0 : 1800 + ((i * 2731 * seed) % 9000)];
+    }),
+  );
+}
+
+/** Where the time went on the days the Code tab was used: by language, file and branch. */
+function timeDetailLog(): Project['timeDetail'] {
+  return Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const s = 600 + i * 240;
+      return [
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+        {
+          languages: { TypeScript: 4 * s, CSS: s, JSON: s / 3, Markdown: s / 2 },
+          files: {
+            'apps/web/src/checkout/CheckoutForm.tsx': 2 * s,
+            'apps/web/src/checkout/useCart.ts': s,
+            'apps/web/src/checkout/PaymentStep.tsx': s,
+            'apps/web/src/styles/checkout.css': s,
+            'package.json': s / 3,
+            'README.md': s / 2,
+            'apps/web/src/lib/money.ts': s / 4,
+          },
+          branches: { 'stripe-elements': 4 * s, main: s },
+        },
+      ];
+    }),
+  );
+}
+
+const pattern = (name: string, color: string): Banner => ({ kind: 'pattern', pattern: name, color });
+
+const storeDescription = `The new checkout of the Halden store: one page instead of four, Stripe Elements, Apple Pay and saved cards. Ships **before the spring sale** (March 2).
+
+## Milestones
+
+- [x] Mockups signed off with design
+- [x] Payments API on Stripe's Payment Intents
+- [ ] Apple Pay and Google Pay
+- [ ] Load test at 5× the Black Friday peak (\`k6\`)
+
+## People
+
+Product: Jules · Design: Inès · Web: Mara, Kai · Payments: Tomasz`;
+
+const stripeTask = `The card field is a plain input that posts to our API. Replace it with Stripe's **Payment Element**, so 3-D Secure, Apple Pay and Google Pay come with it.
+
+## Done when
+
+- [x] The Payment Element replaces \`CardInput\`
+- [ ] 3-D Secure challenges pass with Stripe's test cards
+- [ ] The coupon field still applies before the payment
+- [ ] Errors from the bank show under the form, in the shopper's language
+
+> Keep the form on our page: no redirect to Stripe Checkout (decided on Dec 2, see the memory).`;
+
+export function sampleProjects(): Project[] {
+  return [
+    {
+      id: 'sample-checkout',
+      name: 'Halden Store',
+      description: storeDescription,
+      createdAt: Date.now() - 80 * day,
+      time: timeLog(1),
+      timeDetail: timeDetailLog(),
+      services: [
+        service('s1', 'Web app', 'https://github.com/halden/store-web'),
+        service('s2', 'Payments API', 'https://github.com/halden/payments-api'),
+        service('s3', 'Email worker', 'https://gitlab.com/halden/store/email-worker'),
+      ],
+      tasks: [
+        task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
+          ...p('high'),
+          version: '2.5.0',
+          services: ['s1'],
+          description: stripeTask,
+          pullRequest: 'https://github.com/halden/store-web/pull/231',
+        }),
+        task('t1a', 'Payment Element in place of the card input', 'done', { services: ['s1'], parentId: 't1' }),
+        task('t1b', 'Apple Pay button', 'inProgress', { services: ['s1'], parentId: 't1' }),
+        task('t1c', '3-D Secure challenge', 'todo', { services: ['s1'], parentId: 't1' }),
+        task('t1c1', 'Test cards for each bank flow', 'todo', { services: ['s1'], parentId: 't1c' }),
+        task('t2', 'Idempotency keys on payment intents', 'inReview', {
+          ...p('urgent'),
+          version: '2.5.0',
+          services: ['s2'],
+          pullRequest: 'https://github.com/halden/payments-api/pull/88',
+        }),
+        task('t3', 'Partial refunds from the back office', 'inProgress', {
+          ...p('medium'),
+          version: '2.5.0',
+          services: ['s2', 's1'],
+          due: inDays(3),
+          pullRequest: 'https://github.com/halden/payments-api/pull/91',
+        }),
+        task('t4', 'Receipt email in the shopper’s language', 'todo', {
+          ...p('medium'),
+          version: '2.5.0',
+          services: ['s3'],
+          due: inDays(6),
+        }),
+        task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
+          ...p('medium'),
+          version: '2.5.0',
+          services: ['s1'],
+          pullRequest: 'https://github.com/halden/store-web/pull/212',
+        }),
+        task('t6', 'Tax per country, from the shipping address', 'inTesting', {
+          ...p('high'),
+          version: '2.5.0',
+          services: ['s2'],
+          pullRequest: 'https://github.com/halden/payments-api/pull/87',
+        }),
+        task('t7', 'Address autocomplete', 'inTesting', {
+          ...p('low'),
+          version: '2.5.0',
+          services: ['s1'],
+          pullRequest: 'https://github.com/halden/store-web/pull/219',
+        }),
+        task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
+          ...p('high'),
+          version: '2.5.0',
+          services: ['s2'],
+        }),
+        task('t9', 'Decide on the PayPal fallback', 'todo', { ...p('low'), due: inDays(-1) }),
+        task('t10', 'Saved cards for returning shoppers', 'backlog', { version: '2.6.0', services: ['s1', 's2'] }),
+        task('t11', 'Klarna in Germany and Sweden', 'backlog', { version: '2.6.0', services: ['s2'] }),
+        task('t12', 'Gift cards', 'draft', { services: ['s1'] }),
+        task('t13', 'Checkout mockups review', 'done', { version: '2.5.0', services: ['s1'] }),
+        task('t14', 'Payment Intents in place of Charges', 'done', {
+          ...p('high'),
+          version: '2.5.0',
+          services: ['s2'],
+          pullRequest: 'https://github.com/halden/payments-api/pull/79',
+        }),
+        task('t15', 'One-page checkout layout', 'done', {
+          version: '2.5.0',
+          services: ['s1'],
+          pullRequest: 'https://github.com/halden/store-web/pull/204',
+        }),
+      ],
+      website: 'https://store.halden.dev/',
+      icon: ICONS.store,
+      path: `${HOME}/dev/halden-store`,
+      banner: pattern('rings', 'teal'),
+      workspace: null,
+    },
+    {
+      id: 'sample-tidewater',
+      name: 'Tidewater',
+      description:
+        'The surf school booking app: lessons, board rentals and the tide charts, on iOS and Android. **1.0 in the App Store on January 15.**',
+      createdAt: Date.now() - 50 * day,
+      time: timeLog(2),
+      services: [
+        service('m1', 'Mobile app', 'https://github.com/halden/tidewater-app'),
+        service('m2', 'Bookings API', 'https://github.com/halden/bookings-api'),
+        service('m3', 'Push notifications', 'https://github.com/halden/tidewater-push'),
+      ],
+      tasks: [
+        task('m-t1', 'Offline bookings, synced when back online', 'inProgress', {
+          ...p('high'),
+          version: '1.0.0',
+          services: ['m1', 'm2'],
+        }),
+        task('m-t2', 'Tide chart for the next seven days', 'inReview', {
+          ...p('medium'),
+          version: '1.0.0',
+          services: ['m1'],
+          pullRequest: 'https://github.com/halden/tidewater-app/pull/64',
+        }),
+        task('m-t3', 'Reminder the evening before a lesson', 'todo', {
+          ...p('medium'),
+          version: '1.0.0',
+          services: ['m3'],
+        }),
+        task('m-t4', 'App Store screenshots and privacy labels', 'todo', {
+          ...p('urgent'),
+          version: '1.0.0',
+          due: inDays(9),
+        }),
+        task('m-t5', 'Sign in with Apple', 'done', { version: '1.0.0', services: ['m1', 'm2'] }),
+        task('m-t6', 'Board rental with a deposit', 'backlog', { version: '1.1.0', services: ['m1', 'm2'] }),
+        task('m-t7', 'Wetsuit sizes in the booking form', 'draft', { services: ['m1'] }),
+      ],
+      website: 'https://tidewater.surf/',
+      icon: ICONS.tidewater,
+      path: `${HOME}/dev/tidewater`,
+      banner: pattern('waves', 'blue'),
+      workspace: null,
+    },
+    {
+      id: 'sample-atlas',
+      name: 'Atlas',
+      description: 'Halden’s developer portal: the guides, the API reference and the search across both.',
+      createdAt: Date.now() - 120 * day,
+      time: timeLog(3),
+      services: [
+        service('a1', 'Docs site', 'https://github.com/halden/atlas'),
+        service('a2', 'Search indexer', 'https://github.com/halden/atlas-search'),
+      ],
+      tasks: [
+        task('a-t1', 'Search v2: typo tolerance and synonyms', 'inProgress', {
+          ...p('high'),
+          version: '3.2.0',
+          services: ['a2'],
+        }),
+        task('a-t2', 'API reference from the OpenAPI file', 'inTesting', {
+          ...p('medium'),
+          version: '3.2.0',
+          services: ['a1'],
+          pullRequest: 'https://github.com/halden/atlas/pull/310',
+        }),
+        task('a-t3', 'Dark mode for code samples', 'todo', { ...p('low'), version: '3.2.0', services: ['a1'] }),
+        task('a-t4', 'Broken links checker in CI', 'done', { version: '3.1.0', services: ['a1'] }),
+      ],
+      website: 'https://docs.halden.dev/',
+      icon: ICONS.atlas,
+      path: `${HOME}/dev/atlas`,
+      banner: pattern('grid', 'orange'),
+      workspace: null,
+    },
+    {
+      id: 'sample-relay',
+      name: 'Relay',
+      description: 'The platform under every Halden product: environments, deploys and the release bot.',
+      createdAt: Date.now() - 200 * day,
+      time: timeLog(4),
+      services: [
+        service('r1', 'Infrastructure', 'https://gitlab.com/halden/platform/infra'),
+        service('r2', 'Release bot', 'https://github.com/halden/release-bot'),
+      ],
+      tasks: [
+        task('r-t1', 'Preview environment for every pull request', 'inProgress', {
+          ...p('medium'),
+          version: '0.9.0',
+          services: ['r1'],
+        }),
+        task('r-t2', 'Release notes written from the merged pull requests', 'todo', {
+          ...p('low'),
+          version: '0.9.0',
+          services: ['r2'],
+        }),
+        task('r-t3', 'Postgres 17 on staging', 'done', { version: '0.8.0', services: ['r1'] }),
+      ],
+      website: null,
+      icon: ICONS.relay,
+      path: `${HOME}/dev/relay`,
+      banner: pattern('dots', 'purple'),
+      workspace: null,
+    },
+  ];
+}
+
+function session(
+  folder: string,
+  name: string,
+  agent: 'claude' | 'codex' | null,
+  fields: Partial<Session> & { subject: string; ago: number },
+): Session {
+  const branch = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const { subject, ago, ...rest } = fields;
+  return {
+    id: crypto.randomUUID(),
+    name,
+    path: `${SESSIONS}/${folder}/${branch}`,
+    branch,
+    base: 'main',
+    createdAt: Date.now() - ago - 2 * hour,
+    taskId: null,
+    agent,
+    changes: 0,
+    ahead: 0,
+    behind: 0,
+    lastCommit: { subject, time: Date.now() - ago },
+    missing: false,
+    ...rest,
+  };
+}
+
+/** The sessions (git worktrees) of each project, by the name of its folder. */
+export const sampleSessions: Record<string, Session[]> = {
+  'halden-store': [
+    session('halden-store', 'Stripe Elements', 'claude', {
+      taskId: 't1',
+      changes: 3,
+      ahead: 4,
+      subject: 'Payment Element in place of the card input',
+      ago: 25 * 60_000,
+    }),
+    session('halden-store', 'Partial refunds', 'codex', {
+      taskId: 't3',
+      changes: 1,
+      ahead: 6,
+      subject: 'Refunds: partial amounts and the webhook',
+      ago: 3 * hour,
+    }),
+    session('halden-store', 'Idempotency keys', 'claude', {
+      taskId: 't2',
+      ahead: 3,
+      behind: 1,
+      subject: 'Store the idempotency key with the intent',
+      ago: 20 * hour,
+    }),
+  ],
+  tidewater: [
+    session('tidewater', 'Offline bookings', 'claude', {
+      taskId: 'm-t1',
+      changes: 7,
+      ahead: 2,
+      subject: 'Queue bookings made offline',
+      ago: 40 * 60_000,
+    }),
+  ],
+  atlas: [
+    session('atlas', 'Search v2', 'claude', {
+      taskId: 'a-t1',
+      changes: 2,
+      ahead: 1,
+      subject: 'Typo tolerance in the ranking',
+      ago: 9 * 60_000,
+    }),
+  ],
+  relay: [],
+};
+
+/** The agents running now, as the status bar and the home find them. */
+export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: number; cpu: number; memory: number }[] = [
+  { kind: 'claude', cwd: `${SESSIONS}/halden-store/stripe-elements`, elapsed: 3_811, cpu: 12.3, memory: 1.24e9 },
+  { kind: 'codex', cwd: `${SESSIONS}/halden-store/partial-refunds`, elapsed: 11_400, cpu: 0.4, memory: 412e6 },
+  { kind: 'claude', cwd: `${SESSIONS}/tidewater/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
+  { kind: 'claude', cwd: `${SESSIONS}/atlas/search-v2`, elapsed: 430, cpu: 2.2, memory: 540e6 },
+];
+
+/** Files whose contents the demo shows as they are; the others are made up from their extension. */
+export const sampleTexts: Record<string, string> = {
+  'apps/web/src/checkout/CheckoutForm.tsx': `import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
+import { useState } from 'react';
+
+import { CouponField } from './CouponField';
+import { confirmPayment, type Cart } from './pay';
+import { stripe } from './stripe';
+
+type Props = { cart: Cart; clientSecret: string; onPaid: (orderId: string) => void };
+
+/** The checkout's payment step: Stripe's Payment Element, the coupon, and the button. */
+export function CheckoutForm({ cart, clientSecret, onPaid }: Props) {
+  return (
+    <Elements stripe={stripe} options={{ clientSecret, appearance: { theme: 'flat' } }}>
+      <PaymentStep cart={cart} onPaid={onPaid} />
+    </Elements>
+  );
+}
+
+function PaymentStep({ cart, onPaid }: Omit<Props, 'clientSecret'>) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [coupon, setCoupon] = useState(cart.coupon ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!stripe || !elements) return;
+    setPaying(true);
+    setError(null);
+    // 3-D Secure, when the bank asks for it, happens inside confirmPayment.
+    const result = await confirmPayment(stripe, elements, { cartId: cart.id, coupon });
+    setPaying(false);
+    if (result.ok) onPaid(result.orderId);
+    else setError(result.message);
+  }
+
+  return (
+    <form onSubmit={submit} className="checkout">
+      <PaymentElement options={{ layout: 'tabs' }} />
+      <CouponField value={coupon} onChange={setCoupon} />
+      {error && <p role="alert" className="checkout-error">{error}</p>}
+      <button type="submit" disabled={!stripe || paying}>
+        {paying ? 'Paying…' : \`Pay \${cart.total.formatted}\`}
+      </button>
+    </form>
+  );
+}
+`,
+  'apps/web/src/checkout/pay.ts': `import type { Stripe, StripeElements } from '@stripe/stripe-js';
+
+export type Cart = { id: string; coupon: string | null; total: { amount: number; formatted: string } };
+
+type Paid = { ok: true; orderId: string } | { ok: false; message: string };
+
+/** Confirms the payment intent of the cart, once per idempotency key. */
+export async function confirmPayment(
+  stripe: Stripe,
+  elements: StripeElements,
+  { cartId, coupon }: { cartId: string; coupon: string },
+): Promise<Paid> {
+  const { error, paymentIntent } = await stripe.confirmPayment({
+    elements,
+    redirect: 'if_required',
+    confirmParams: { return_url: \`\${location.origin}/orders/\${cartId}\` },
+  });
+  if (error) return { ok: false, message: error.message ?? 'The payment failed.' };
+  const order = await fetch(\`/api/carts/\${cartId}/order\`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': paymentIntent.id },
+    body: JSON.stringify({ coupon }),
+  });
+  return { ok: true, orderId: (await order.json()).id };
+}
+`,
+  'README.md': `# Halden Store
+
+The web store, its back office and the checkout they share.
+
+- \`apps/web\`: the storefront (Next.js)
+- \`apps/admin\`: orders and refunds
+- \`packages/checkout\`: the payment flow
+
+\`\`\`sh
+pnpm install
+pnpm dev
+\`\`\`
+`,
+};
+
+export const sampleFiles = [
+  'apps/admin/package.json',
+  'apps/admin/src/main.tsx',
+  'apps/admin/src/orders/OrderList.tsx',
+  'apps/admin/src/orders/RefundDialog.tsx',
+  'apps/web/.next/cache',
+  'apps/web/package.json',
+  'apps/web/next.config.ts',
+  'apps/web/public/logo.svg',
+  'apps/web/src/app/layout.tsx',
+  'apps/web/src/app/page.tsx',
+  'apps/web/src/checkout/CheckoutForm.tsx',
+  'apps/web/src/checkout/CouponField.tsx',
+  'apps/web/src/checkout/pay.ts',
+  'apps/web/src/checkout/stripe.ts',
+  'docs/architecture.md',
+  'node_modules/react/index.js',
+  'packages/checkout/package.json',
+  'packages/checkout/src/index.ts',
+  'packages/ui/package.json',
+  'packages/ui/src/button.tsx',
+  'packages/ui/src/input.tsx',
+  '.env',
+  '.gitignore',
+  'AGENTS.md',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'README.md',
+  'skills-lock.json',
+  'turbo.json',
+];
