@@ -2,6 +2,7 @@
 
 mod agents;
 mod ava_skills;
+mod app_icon;
 mod assignees;
 mod board;
 mod browser;
@@ -165,6 +166,7 @@ pub fn run() {
             file_ops::trash_entries,
             user_settings::settings_file,
             user_settings::set_setting,
+            app_icon::set_app_icon,
             user_settings::open_settings_file,
             user_settings::list_fonts,
             projects::list_projects,

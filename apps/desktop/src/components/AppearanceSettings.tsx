@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { api } from '@/lib/api';
 import { THEMES, type ThemeId, resetAppearance, useAppearance, useSettingsFile, zoom } from '@/lib/appearance';
+import { APP_ICONS, appIconUrl } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 
 import { FontPicker } from './FontPicker';
@@ -35,6 +36,46 @@ export function AppearanceSettings() {
               onSelect={() => set({ theme: theme.id })}
             />
           ))}
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-[15px] font-semibold">App icon</h3>
+          <p className="max-w-[65ch] text-muted">
+            The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one.
+          </p>
+        </div>
+        <div role="radiogroup" aria-label="App icon" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
+          {APP_ICONS.map((icon) => {
+            const selected = appearance.appIcon === icon.id;
+            return (
+              <button
+                key={icon.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => set({ appIcon: icon.id })}
+                className="group flex w-[72px] flex-col items-center gap-1.5 rounded-lg text-xs"
+              >
+                <span
+                  className={`relative flex size-16 items-center justify-center rounded-[15px] ring-offset-2 ring-offset-panel transition-[box-shadow,transform] duration-150 group-active:scale-95 ${
+                    selected ? 'ring-2 ring-accent' : 'group-hover:ring-1 group-hover:ring-border-strong'
+                  }`}
+                >
+                  <img src={appIconUrl(icon)} alt="" draggable={false} className="size-20 max-w-none" />
+                  {selected && (
+                    <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
+                      <Check className="size-3" strokeWidth={3} />
+                    </span>
+                  )}
+                </span>
+                <span className={selected ? 'text-foreground' : 'text-muted group-hover:text-foreground'}>
+                  {icon.name}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 

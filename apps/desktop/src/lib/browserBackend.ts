@@ -485,6 +485,9 @@ export const browserBackend: Backend = {
     };
   },
   settingsFile: async () => sampleSettings(),
+  setAppIcon: async () => {
+    await delay();
+  },
   setSetting: async (key, value) => {
     const values = sampleSettings().values;
     if (value === null) delete values[key];

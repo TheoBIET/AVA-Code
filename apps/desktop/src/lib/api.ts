@@ -820,6 +820,8 @@ export type Backend = {
   settingsFile: () => Promise<SettingsFile>;
   /** `null` takes the setting out of the file, back to its default. */
   setSetting: (key: string, value: unknown) => Promise<SettingsFile>;
+  /** Sets the Dock icon from a base64 PNG while AVA runs; `null` puts back the app's own. */
+  setAppIcon: (png: string | null) => Promise<void>;
   openSettingsFile: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
@@ -975,6 +977,7 @@ const tauriBackend: Backend = {
   lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
   settingsFile: () => invoke('settings_file'),
   setSetting: (key, value) => invoke('set_setting', { key, value }),
+  setAppIcon: (png) => invoke('set_app_icon', { png }),
   openSettingsFile: () => invoke('open_settings_file'),
   listFonts: () => invoke('list_fonts'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),

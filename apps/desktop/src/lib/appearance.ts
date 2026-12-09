@@ -1,6 +1,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { type SettingsFile, api } from './api';
+import { APP_ICONS, type AppIconId, applyAppIcon } from './appIcon';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between AVA Light and AVA Dark. */
 export const THEMES = [
@@ -59,6 +60,8 @@ export type Appearance = {
   ligatures: boolean;
   /** ⌘+ and ⌘−, on top of the text size: 1 is 100%. */
   zoom: number;
+  /** The icon in the Dock while AVA runs. */
+  appIcon: AppIconId;
 };
 
 export const DEFAULTS: Appearance = {
@@ -69,6 +72,7 @@ export const DEFAULTS: Appearance = {
   codeSize: 12.5,
   ligatures: true,
   zoom: 1,
+  appIcon: 'default',
 };
 
 /** Each appearance field's key in settings.json. */
@@ -80,9 +84,19 @@ export const KEYS: Record<keyof Appearance, string> = {
   codeSize: 'editor.fontSize',
   ligatures: 'editor.ligatures',
   zoom: 'zoom',
+  appIcon: 'appIcon',
 };
 
-const FIELDS: (keyof Appearance)[] = ['theme', 'uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'];
+const FIELDS: (keyof Appearance)[] = [
+  'theme',
+  'uiFont',
+  'codeFont',
+  'textSize',
+  'codeSize',
+  'ligatures',
+  'zoom',
+  'appIcon',
+];
 
 /** VS Code's steps, roughly: 50% to 200%. */
 const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -135,6 +149,7 @@ function parse(values: Record<string, unknown>): Appearance {
     codeSize: num(KEYS.codeSize, DEFAULTS.codeSize, 8, 32),
     ligatures: typeof ligatures === 'boolean' ? ligatures : DEFAULTS.ligatures,
     zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
+    appIcon: APP_ICONS.find((i) => i.id === values[KEYS.appIcon])?.id ?? DEFAULTS.appIcon,
   };
 }
 
@@ -155,6 +170,7 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
   root.style.setProperty('--ava-code-size', `${appearance.codeSize}px`);
   root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
+  void applyAppIcon(appearance.appIcon);
 }
 
 let appliedScale = 0;
