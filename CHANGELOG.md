@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.10 (2026-12-09)
+
+### New
+
+- A task can be about several services of its project: tick them in the task's window. Cards show the first and how
+  many more, the list groups the task under each, and agents set them through the boards MCP.
+- Who worked on a task's linked GitHub pull request shows as its assignees: stacked squircle avatars at the bottom
+  right of the card, as on Trello, and an Assignees property in the task's window.
+
+### Fixed
+
+- Menus opened from a task's window show above it.
+
 ## 0.2.0-exp.9 (2026-12-09)
 
 ### New
