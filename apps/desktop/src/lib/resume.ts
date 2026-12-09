@@ -56,6 +56,8 @@ function isLive(value: unknown): value is LiveAgent {
 }
 const CLEAN = 'ava.cleanExit';
 const STOPPED = 'ava.lastSeen';
+/** The version an update restarted AVA into: a relaunch never fires `beforeunload`. */
+const UPDATED = 'ava.updatedTo';
 
 /** Read once, as the app starts, before any project writes its list again. */
 const atLaunch = (() => {
@@ -73,21 +75,45 @@ const atLaunch = (() => {
       // A broken entry: forgotten.
     }
   }
-  const crashed = localStorage.getItem(CLEAN) !== '1';
+  const updated = localStorage.getItem(UPDATED);
+  const crashed = localStorage.getItem(CLEAN) !== '1' && !updated;
   const stopped = Number(localStorage.getItem(STOPPED) ?? 0);
   localStorage.removeItem(CLEAN);
+  localStorage.removeItem(UPDATED);
   // A clean quit is written as the window goes; a crash never writes it.
   window.addEventListener('beforeunload', () => localStorage.setItem(CLEAN, '1'));
   // When AVA was last alive, for the prompt.
   window.setInterval(() => localStorage.setItem(STOPPED, String(Date.now())), 15_000);
-  return { found, crashed, stopped };
+  return { found, crashed, stopped, updated };
 })();
+
+/** Before AVA restarts itself to update: not a crash, and the agents are told why. */
+export function markUpdateRestart(version: string) {
+  localStorage.setItem(CLEAN, '1');
+  localStorage.setItem(UPDATED, version);
+}
+
+/** How many agents run in AVA's terminals now, across projects. */
+export function liveAgentCount(): number {
+  let count = 0;
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(PREFIX)) continue;
+    try {
+      const list: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+      if (Array.isArray(list)) count += list.filter(isLive).length;
+    } catch {
+      // A broken entry: not counted.
+    }
+  }
+  return count;
+}
 
 let pending: CutOff[] = atLaunch.found;
 
 /** The agents cut off when AVA last stopped, until they are resumed or dismissed. */
-export function cutOff(): { agents: CutOff[]; crashed: boolean; stopped: number } {
-  return { agents: pending, crashed: atLaunch.crashed, stopped: atLaunch.stopped };
+export function cutOff(): { agents: CutOff[]; crashed: boolean; stopped: number; updated: string | null } {
+  return { agents: pending, crashed: atLaunch.crashed, stopped: atLaunch.stopped, updated: atLaunch.updated };
 }
 
 export function dismissCutOff() {
@@ -129,9 +155,12 @@ export function resumePrompt(
   branch: string | null,
   crashed: boolean,
   stopped: number,
+  updated: string | null = null,
 ): string {
+  let reason = crashed ? 'unexpectedly' : 'for a restart';
+  if (updated) reason = `to update to ${updated}`;
   const values: Record<string, string> = {
-    reason: crashed ? 'unexpectedly' : 'for a restart',
+    reason,
     project,
     session: agent.workspace ? (agent.workspace.split('/').pop() ?? project) : `${project}'s folder`,
     branch: branch ?? 'its branch',

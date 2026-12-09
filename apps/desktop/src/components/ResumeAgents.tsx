@@ -22,7 +22,7 @@ export function ResumeAgents({
   const mode = resumeMode(useSettingValue(RESUME_MODE_KEY));
   const [shown, setShown] = useState<CutOff[] | null>(null);
   const [chosen, setChosen] = useState<Set<CutOff>>(new Set());
-  const { crashed } = cutOff();
+  const { crashed, updated } = cutOff();
 
   useEffect(() => {
     if (!projects) return;
@@ -69,8 +69,7 @@ export function ResumeAgents({
           </div>
           <div className="flex flex-col gap-1">
             <h2 className="font-medium">
-              {crashed ? 'AVA Code stopped unexpectedly' : 'AVA Code restarted'} with{' '}
-              {shown.length === 1 ? 'an agent' : `${shown.length} agents`} at work
+              {restartTitle(crashed, updated)} with {shown.length === 1 ? 'an agent' : `${shown.length} agents`} at work
             </h2>
             <p className="text-[13px] text-muted">
               Each one picks its conversation up again in its session, with a note on what happened. You can change the
@@ -122,4 +121,9 @@ export function ResumeAgents({
       </div>
     </div>
   );
+}
+
+function restartTitle(crashed: boolean, updated: string | null): string {
+  if (updated) return `AVA Code updated to ${updated}`;
+  return crashed ? 'AVA Code stopped unexpectedly' : 'AVA Code restarted';
 }

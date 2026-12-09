@@ -1,7 +1,10 @@
 import { CircleAlert, Download, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { liveAgentCount } from '@/lib/resume';
 import { canUpdate, check, install as installUpdate, type Update, version } from '@/lib/updates';
+
+import { useOverlay } from '../Overlay';
 
 type State =
   | { state: 'idle' }
@@ -27,6 +30,7 @@ export function AppUpdateSegment() {
   const busy = useRef(false);
   const lastCheck = useRef(0);
   const live = canUpdate;
+  const { confirm } = useOverlay();
 
   async function lookForUpdate(quiet: boolean) {
     if (busy.current || !live) return;
@@ -67,6 +71,16 @@ export function AppUpdateSegment() {
   }, []);
 
   async function install(update: Update) {
+    // Updating restarts AVA, which stops the agents in its terminals: they resume after, but say so first.
+    const agents = liveAgentCount();
+    if (agents > 0) {
+      const ok = await confirm({
+        title: `Update to ${update.version} now?`,
+        body: `AVA Code restarts to update, which stops ${agents === 1 ? 'the agent' : `the ${agents} agents`} at work. ${agents === 1 ? 'It is' : 'They are'} offered to resume, in ${agents === 1 ? 'its' : 'their'} session, once AVA is back.`,
+        confirmLabel: 'Update and restart',
+      });
+      if (!ok) return;
+    }
     setStatus({ state: 'installing', update, done: 0, total: null });
     try {
       await installUpdate(update, (done, total) => setStatus({ state: 'installing', update, done, total }));

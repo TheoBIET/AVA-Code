@@ -228,11 +228,11 @@ export function ProjectView({
   const resumeTemplate = useSettingValue(RESUME_PROMPT_KEY);
   useEffect(() => {
     const resumeQueued = () => {
-      const { crashed, stopped } = cutOff();
+      const { crashed, stopped, updated } = cutOff();
       for (const a of takeQueued(project.id)) {
         const template =
           typeof resumeTemplate === 'string' && resumeTemplate.trim() ? resumeTemplate : DEFAULT_RESUME_PROMPT;
-        const prompt = resumePrompt(template, a, project.name, null, crashed, stopped);
+        const prompt = resumePrompt(template, a, project.name, null, crashed, stopped, updated);
         const mode = a.agent === 'claude' ? claudeMode : codexMode;
         editorState.openTerminal(resumeArgs(a.agent, mode, prompt), a.title, a.dir, a.agent, a.workspace);
         onTab('code');
