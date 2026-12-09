@@ -47,7 +47,9 @@
     "material-icon-theme": "5.41.0",
     "mermaid": "^12.4.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "simple-icons": "^16.40.0",
+    "unicode-emoji-json": "^0.9.0"
   },
   "devDependencies": {
     "@ava/typescript": "workspace:*",

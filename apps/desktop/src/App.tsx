@@ -15,6 +15,7 @@ import { TitleBar } from './components/TitleBar';
 import type { Project } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
+import { reportActivity, usePresence } from './lib/presence';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
@@ -108,6 +109,14 @@ export function App() {
 
   useShortcuts();
   const [palette, setPalette] = useState<PaletteMode | null>(null);
+  usePresence();
+  const shownProject = home || !selected ? null : selected;
+  useEffect(() => {
+    reportActivity({
+      project: shownProject?.name ?? null,
+      repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
+    });
+  }, [shownProject]);
   // The projects' bar, hidden to keep to one project.
   const [sidebar, setSidebar] = useState(() => localStorage.getItem('ava.sidebar') !== 'hidden');
   function toggleSidebar() {

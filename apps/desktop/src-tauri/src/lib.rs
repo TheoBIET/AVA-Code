@@ -4,6 +4,7 @@ mod agents;
 mod browser;
 mod code;
 mod cover;
+mod discord;
 mod docker;
 mod file_ops;
 mod files;
@@ -126,6 +127,7 @@ pub fn run() {
             app.manage(user_settings::SettingsPath(dir.join("settings.json")));
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
+            app.manage(discord::Presence::start());
             app.manage(browser::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -159,6 +161,7 @@ pub fn run() {
             manifest::split_service,
             projects::add_services,
             projects::update_service,
+            projects::set_service_icon,
             projects::remove_service,
             tasks::create_task,
             tasks::update_task,
@@ -215,6 +218,7 @@ pub fn run() {
             browser::browser_close,
             browser::serve_file,
             docker::docker_overview,
+            discord::discord_presence,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,

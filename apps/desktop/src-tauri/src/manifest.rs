@@ -133,6 +133,7 @@ pub(crate) fn split(project: &mut Project, service_id: &str, paths: &[String]) -
             manifest: Some(m.clone()),
             workspace: None,
             inspected_at: parent.inspected_at,
+            icon: None,
         })
         .collect();
     // Sub-services go right after their parent and its existing sub-services.
@@ -626,6 +627,19 @@ const NODE_STACK: &[(&str, &str)] = &[
     ("@prisma/client", "Prisma"),
     ("drizzle-orm", "Drizzle"),
     ("tailwindcss", "Tailwind"),
+    ("@angular/core", "Angular"),
+    ("solid-js", "Solid"),
+    ("@trpc/server", "tRPC"),
+    ("graphql", "GraphQL"),
+    ("mongoose", "MongoDB"),
+    ("@supabase/supabase-js", "Supabase"),
+    ("firebase", "Firebase"),
+    ("three", "Three.js"),
+    ("typescript", "TypeScript"),
+    ("vitest", "Vitest"),
+    ("jest", "Jest"),
+    ("@playwright/test", "Playwright"),
+    ("storybook", "Storybook"),
 ];
 const RUST_STACK: &[(&str, &str)] = &[
     ("tauri", "Tauri"),
@@ -657,7 +671,7 @@ fn stack(deps: &[String], known: &[(&str, &str)]) -> Vec<String> {
         .iter()
         .filter(|(dep, _)| deps.contains(dep))
         .map(|(_, label)| (*label).to_owned())
-        .take(4)
+        .take(6)
         .collect()
 }
 

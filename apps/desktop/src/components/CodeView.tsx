@@ -1,11 +1,12 @@
 import { ChevronRight, Code2, Columns2, Eye, FileCode2, Globe, Plus, SquareTerminal, X } from 'lucide-react';
 import { type MouseEvent, useEffect, useRef, useState } from 'react';
 
-import { type Project, api } from '@/lib/api';
+import { AGENT_NAMES, type Project, api } from '@/lib/api';
 import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { baseName, formatBytes } from '@/lib/format';
 import { browserGo } from '@/lib/native';
+import { reportActivity } from '@/lib/presence';
 import { dirty, type Editor, type EditorTab, isFilePath } from '@/lib/useEditor';
 
 import { BrowserPane } from './BrowserPane';
@@ -167,6 +168,25 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     });
   }, [visible, active, lint]);
   useEffect(() => () => setProblems(null), []);
+
+  // Discord's presence: the tab on screen.
+  const activeTab = tabs.find((t) => t.path === active);
+  useEffect(() => {
+    if (!visible || !activeTab) {
+      reportActivity({ file: null, line: null, column: null, language: null, terminal: null, browser: false });
+      return;
+    }
+    reportActivity({
+      file: fileActive ? active : null,
+      language: fileActive ? languageName(active) : null,
+      line: fileActive ? (cursor?.line ?? 1) : null,
+      column: fileActive ? (cursor?.column ?? 1) : null,
+      editing: fileActive && dirty(buffers.get(active)),
+      terminal: activeTab.kind === 'terminal' ? { agent: activeTab.agent ? agentLabel(activeTab.agent) : null } : null,
+      browser: activeTab.kind === 'browser',
+    });
+  }, [visible, activeTab, fileActive, active, cursor, buffers]);
+  useEffect(() => () => reportActivity({ file: null, terminal: null, browser: false }), []);
   const parts = fileActive ? active.split('/') : [];
 
   return (
@@ -428,4 +448,8 @@ function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
+}
+
+function agentLabel(kind: string): string {
+  return Object.entries(AGENT_NAMES).find(([id]) => id === kind)?.[1] ?? kind;
 }

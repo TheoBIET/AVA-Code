@@ -2,6 +2,7 @@ import { FolderGit2, GitBranch, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectSessions, api } from '@/lib/api';
+import { reportActivity } from '@/lib/presence';
 
 import { ProviderIcon } from './ProviderIcon';
 import { IconButton } from './ui';
@@ -42,6 +43,12 @@ export function WorkspaceRail({
   }, [load]);
 
   const current = project.workspace;
+  // Discord's presence: the branch worked on.
+  useEffect(() => {
+    if (!data) return;
+    const branch = current ? data.sessions.find((s) => s.path === current)?.branch : data.branch;
+    reportActivity({ branch: branch ?? null });
+  }, [data, current]);
   const sessions = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
 
   return (

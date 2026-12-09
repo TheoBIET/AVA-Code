@@ -7,6 +7,7 @@ import {
   type NewService,
   type NewTask,
   type Project,
+  type ServiceIcon,
   type TaskFields,
   type TaskStatus,
 } from './api';
@@ -172,6 +173,8 @@ export function useProjects() {
       run(async () => replace(await api.addServices(projectId, services))),
     updateService: (projectId: string, serviceId: string, name: string, repoUrl: string) =>
       run(async () => replace(await api.updateService(projectId, serviceId, name, repoUrl))),
+    setServiceIcon: (projectId: string, serviceId: string, icon: ServiceIcon | null) =>
+      run(async () => replace(await api.setServiceIcon(projectId, serviceId, icon))),
     removeService: (projectId: string, serviceId: string) =>
       run(async () => replace(await api.removeService(projectId, serviceId))),
     createTask: (projectId: string, task: NewTask) => run(async () => replace(await api.createTask(projectId, task))),

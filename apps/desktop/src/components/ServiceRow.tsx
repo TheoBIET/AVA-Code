@@ -2,11 +2,13 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
-import type { Repo, Service } from '@/lib/api';
+import type { Repo, Service, ServiceIcon } from '@/lib/api';
+import { techIcon, logoColor } from '@/lib/techIcons';
 
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { ServiceForm } from './ServiceForm';
+import { ServiceIconButton } from './ServiceIcon';
 import { IconButton } from './ui';
 
 type Props = {
@@ -16,10 +18,11 @@ type Props = {
   onUpdate: (name: string, repoUrl: string) => Promise<boolean>;
   onRemove: () => void;
   onInspect: () => void;
+  onIcon: (icon: ServiceIcon | null) => void;
 };
 
 /** A service: its name and version, what its manifest says, and its repository (with its folder, for a package). */
-export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect }: Props) {
+export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon }: Props) {
   const [editing, setEditing] = useState(false);
   const { openMenu, confirm } = useOverlay();
 
@@ -68,8 +71,9 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect 
           { label: 'Remove…', danger: true, onSelect: () => void remove() },
         ])
       }
-      className={`group flex min-h-11 items-center gap-3 py-2 pr-3 pl-3 transition-colors duration-100 hover:bg-hover/60`}
+      className={`group flex min-h-11 items-center gap-3 py-2 pr-3 pl-2 transition-colors duration-100 hover:bg-hover/60`}
     >
+      <ServiceIconButton service={service} onChange={onIcon} />
       <div className={`flex w-44 min-w-0 shrink-0 flex-col`}>
         <span className="flex items-baseline gap-1.5">
           <span className="truncate font-medium">{service.name}</span>
@@ -92,11 +96,22 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect 
             <RotateCw className="size-3 animate-spin" /> Reading repository…
           </span>
         ) : (
-          manifest?.stack.map((label) => (
-            <span key={label} className="rounded border border-border px-1.5 py-px text-[11px] text-muted">
-              {label}
-            </span>
-          ))
+          manifest?.stack.map((label) => {
+            const logo = techIcon(label);
+            return (
+              <span
+                key={label}
+                className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted"
+              >
+                {logo && (
+                  <svg viewBox="0 0 24 24" className="size-3" fill={logoColor(logo.hex)} aria-hidden>
+                    <path d={logo.path} />
+                  </svg>
+                )}
+                {label}
+              </span>
+            );
+          })
         )}
         <div className="ml-1 flex opacity-0 transition-opacity duration-100 group-focus-within:opacity-100 group-hover:opacity-100">
           {canRead && (

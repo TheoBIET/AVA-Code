@@ -95,6 +95,21 @@ pub struct Service {
     /// When the repository was last read, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub inspected_at: Option<u64>,
+    /// The icon chosen for it; `None` shows the one of its stack.
+    #[serde(default)]
+    pub icon: Option<ServiceIcon>,
+}
+
+/// A service's icon, picked like in Notion: a technology's logo, an emoji, or a plain symbol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceIcon {
+    /// `tech` (a Simple Icons slug), `emoji`, or `symbol` (a Lucide icon name).
+    pub kind: String,
+    pub value: String,
+    /// `#rrggbb`; `None` keeps the logo's own colour, or the text colour for a symbol.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 pub struct Store {

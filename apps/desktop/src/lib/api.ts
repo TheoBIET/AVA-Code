@@ -65,7 +65,12 @@ export type Service = {
   workspace: Workspace | null;
   /** When the repository was last read; null when never. */
   inspectedAt: number | null;
+  /** The icon chosen for it; null shows the one of its stack. */
+  icon: ServiceIcon | null;
 };
+
+/** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
+export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
 export type TaskStatus = 'todo' | 'inProgress' | 'done';
 
@@ -478,6 +483,7 @@ export type Backend = {
   /** Adds the monorepo packages at `paths` as sub-services. */
   splitService: (projectId: string, serviceId: string, paths: string[]) => Promise<Project>;
   updateService: (projectId: string, serviceId: string, name: string, repoUrl: string) => Promise<Project>;
+  setServiceIcon: (projectId: string, serviceId: string, icon: ServiceIcon | null) => Promise<Project>;
   addServices: (projectId: string, services: NewService[]) => Promise<Project>;
   removeService: (projectId: string, serviceId: string) => Promise<Project>;
   createTask: (projectId: string, task: NewTask) => Promise<Project>;
@@ -566,6 +572,7 @@ const tauriBackend: Backend = {
   updateService: (projectId, serviceId, name, repoUrl) =>
     invoke('update_service', { projectId, serviceId, name, repoUrl }),
   addServices: (projectId, services) => invoke('add_services', { projectId, services }),
+  setServiceIcon: (projectId, serviceId, icon) => invoke('set_service_icon', { projectId, serviceId, icon }),
   removeService: (projectId, serviceId) => invoke('remove_service', { projectId, serviceId }),
   createTask: (projectId, task) => invoke('create_task', { projectId, task }),
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),

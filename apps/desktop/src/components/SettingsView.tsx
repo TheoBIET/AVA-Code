@@ -1,6 +1,18 @@
 import { getVersion } from '@tauri-apps/api/app';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Bot, ChartColumn, Code2, Coffee, Info, Link2, type LucideIcon, Palette, Search, X } from 'lucide-react';
+import {
+  Bot,
+  ChartColumn,
+  Code2,
+  Coffee,
+  Gamepad2,
+  Info,
+  Link2,
+  type LucideIcon,
+  Palette,
+  Search,
+  X,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { type KeepAwakeStatus, type Project, api } from '@/lib/api';
@@ -19,13 +31,14 @@ import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
 
-export type SettingsSection = 'accounts' | 'appearance' | 'agents' | 'usage' | 'awake' | 'editor' | 'about';
+export type SettingsSection = 'accounts' | 'appearance' | 'agents' | 'usage' | 'awake' | 'editor' | 'discord' | 'about';
 
 const NAV: { group: string; items: { id: SettingsSection; label: string; icon: LucideIcon }[] }[] = [
   { group: 'Account', items: [{ id: 'accounts', label: 'Connected accounts', icon: Link2 }] },
@@ -37,6 +50,7 @@ const NAV: { group: string; items: { id: SettingsSection; label: string; icon: L
       { id: 'usage', label: 'Usage and costs', icon: ChartColumn },
       { id: 'awake', label: 'Keep awake', icon: Coffee },
       { id: 'editor', label: 'Editor', icon: Code2 },
+      { id: 'discord', label: 'Discord', icon: Gamepad2 },
     ],
   },
   { group: 'AVA Code', items: [{ id: 'about', label: 'About', icon: Info }] },
@@ -179,6 +193,7 @@ export function SettingsModal({
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
               {section === 'appearance' && <AppearanceSettings />}
+              {section === 'discord' && <DiscordSettings />}
               {section === 'about' && <About />}
             </div>
           </div>

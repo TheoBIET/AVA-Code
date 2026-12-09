@@ -151,6 +151,7 @@ pub fn add_service(
             manifest: None,
             workspace: None,
             inspected_at: None,
+            icon: None,
         });
         Ok(project.clone())
     })
@@ -180,12 +181,43 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
                 manifest: None,
                 workspace: None,
                 inspected_at: None,
+                icon: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;
     store.write(|d| {
         let project = find(d, &project_id)?;
         project.services.extend(services);
+        Ok(project.clone())
+    })
+}
+
+/// Sets the service's icon; `None` goes back to the one of its stack.
+#[tauri::command]
+pub fn set_service_icon(
+    store: State<'_, Store>,
+    project_id: String,
+    service_id: String,
+    icon: Option<crate::store::ServiceIcon>,
+) -> Result<Project> {
+    if let Some(icon) = &icon {
+        let known = matches!(icon.kind.as_str(), "tech" | "emoji" | "symbol");
+        let color_ok = icon
+            .color
+            .as_deref()
+            .is_none_or(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()));
+        if !known || icon.value.is_empty() || icon.value.len() > 64 || !color_ok {
+            return Err("This icon is not valid.".into());
+        }
+    }
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let service = project
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(not_found)?;
+        service.icon = icon;
         Ok(project.clone())
     })
 }

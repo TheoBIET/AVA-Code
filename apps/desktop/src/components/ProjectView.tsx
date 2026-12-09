@@ -21,6 +21,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { AGENT_NAMES, type Project, api } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { reportActivity } from '@/lib/presence';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
 import { dirty, type OpenOptions, useEditor } from '@/lib/useEditor';
@@ -96,6 +97,12 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     setRail(!rail);
   }
   const { confirm } = useOverlay();
+  useEffect(() => {
+    reportActivity({
+      view: TABS.find((t) => t.id === tab)?.label ?? null,
+      session: project.workspace ? (project.workspace.split('/').pop() ?? null) : null,
+    });
+  }, [tab, project.workspace]);
   async function chooseWorkspace(path: string | null) {
     if (path === project.workspace) return;
     const unsaved = editorState.tabs.filter((t) => dirty(editorState.buffers.get(t.path)));
@@ -352,6 +359,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
                             onUpdate={(name, repoUrl) => actions.updateService(project.id, s.id, name, repoUrl)}
                             onRemove={() => void actions.removeService(project.id, s.id)}
                             onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
+                            onIcon={(icon) => void actions.setServiceIcon(project.id, s.id, icon)}
                           />
                         ))}
                         {project.services

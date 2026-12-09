@@ -261,6 +261,7 @@ function newService(name: string, repoUrl: string): Service {
     manifest: null,
     workspace: null,
     inspectedAt: null,
+    icon: null,
   };
 }
 
@@ -577,6 +578,10 @@ export const browserBackend: Backend = {
       s.id === serviceId ? { ...s, name: required(name, 'service name'), repo: repo(repoUrl) } : s,
     );
     return save({ ...project, services });
+  },
+  setServiceIcon: async (projectId, serviceId, icon) => {
+    const project = find(projectId);
+    return save({ ...project, services: project.services.map((s) => (s.id === serviceId ? { ...s, icon } : s)) });
   },
   removeService: async (projectId, serviceId) => {
     const project = find(projectId);

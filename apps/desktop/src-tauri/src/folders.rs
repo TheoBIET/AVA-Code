@@ -167,6 +167,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             manifest,
             workspace,
             inspected_at: inspected,
+            icon: None,
         });
         if !paths.is_empty() {
             crate::manifest::split(project, &service_id, &paths)?;
@@ -409,6 +410,7 @@ mod tests {
             manifest: None,
             workspace: None,
             inspected_at: None,
+            icon: None,
         });
         assert_eq!(best_folder(&matepedia, &folders).unwrap().name, "Matepedia");
         let portfolio = project("Portfolio", Some("https://www.theobiet.dev/"));
