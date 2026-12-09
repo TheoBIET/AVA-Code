@@ -19,6 +19,9 @@ use crate::tasks::Task;
 pub struct Data {
     #[serde(default)]
     pub projects: Vec<Project>,
+    /// The projects rail as arranged: projects and folders of projects, in order (Discord-like).
+    #[serde(default)]
+    pub rail: Vec<crate::rail::RailEntry>,
     #[serde(default)]
     pub settings: Settings,
 }

@@ -26,6 +26,7 @@ import {
   type Session,
   type SettingsFile,
   type Task,
+  type RailEntry,
 } from './api';
 
 const hour = 3_600_000;
@@ -35,6 +36,26 @@ const day = 24 * hour;
 const sampleIcon = `data:image/svg+xml;base64,${btoa(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f766e"/><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 )}`;
+
+let rail: RailEntry[] = [];
+
+/** As the backend keeps it: each project once, folders of two or more. */
+function railOf(entries: RailEntry[]): RailEntry[] {
+  const seen = new Set<string>();
+  const keep = (id: string) => projects.some((p) => p.id === id) && !seen.has(id) && Boolean(seen.add(id));
+  const out: RailEntry[] = [];
+  for (const e of entries) {
+    if (e.kind === 'project') {
+      if (keep(e.id)) out.push(e);
+      continue;
+    }
+    const inside = e.projects.filter(keep);
+    if (inside.length === 1 && inside[0]) out.push({ kind: 'project', id: inside[0] });
+    else if (inside.length > 1) out.push({ ...e, projects: inside });
+  }
+  for (const p of projects) if (!seen.has(p.id)) out.push({ kind: 'project', id: p.id });
+  return structuredClone(out);
+}
 
 let projects: Project[] = [
   {
@@ -336,6 +357,13 @@ const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 export const browserBackend: Backend = {
   listProjects: async () => structuredClone(projects),
+  projectRail: async () => railOf(rail),
+  setProjectRail: async (next) => {
+    rail = railOf(next);
+    const order = rail.flatMap((e) => (e.kind === 'project' ? [e.id] : e.projects));
+    projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    return structuredClone(rail);
+  },
   createProject: async (name, description) => {
     const project = {
       id: crypto.randomUUID(),

@@ -208,6 +208,8 @@ export function App() {
             loadingIcons={actions.loadingIcons}
             projectMenu={projectMenu}
             projects={projects}
+            rail={actions.rail}
+            onRail={(next) => void actions.setRail(next)}
             selectedId={selected?.id ?? null}
             onSelect={openProject}
             home={home || !selected}

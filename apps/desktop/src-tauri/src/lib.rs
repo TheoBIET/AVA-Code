@@ -24,6 +24,7 @@ mod pricing;
 mod profile;
 mod projects;
 mod quota;
+mod rail;
 mod repo;
 mod repo_overview;
 mod sessions;
@@ -250,6 +251,8 @@ pub fn run() {
             stt::stt_download,
             stt::stt_transcribe,
             projects::set_project_setting,
+            rail::project_rail,
+            rail::set_project_rail,
             repo_overview::project_versions,
             tasks::save_task_view,
             tasks::delete_task_view,

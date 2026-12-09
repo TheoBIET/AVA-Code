@@ -11,12 +11,14 @@ import {
   type TaskFields,
   type TaskView,
   type TaskStatus,
+  type RailEntry,
 } from './api';
 import { onProjectChanged } from './native';
 
 /** The project list, loaded once, and every change to it. Each action resolves to whether it succeeded. */
 export function useProjects() {
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [rail, setRailState] = useState<RailEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   // Projects whose logo is being fetched from their website.
   const [loadingIcons, setLoadingIcons] = useState<ReadonlySet<string>>(new Set());
@@ -28,6 +30,10 @@ export function useProjects() {
     api.listProjects().then(
       (list) => current && setProjects(list),
       (e: unknown) => current && setError(errorMessage(e)),
+    );
+    api.projectRail().then(
+      (list) => current && setRailState(list),
+      () => {},
     );
     return () => {
       current = false;
@@ -74,6 +80,14 @@ export function useProjects() {
 
   return {
     projects,
+    rail,
+    /** Arranges the rail (drag and drop, folders): shown at once, then saved; the projects take its order. */
+    async setRail(next: RailEntry[]) {
+      setRailState(next);
+      const order = next.flatMap((e) => (e.kind === 'project' ? [e.id] : e.projects));
+      setProjects((list) => (list ? [...list].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) : list));
+      await run(async () => setRailState(await api.setProjectRail(next)));
+    },
     error,
     dismissError: () => setError(null),
     async createProject(name: string, description: string): Promise<Project | null> {

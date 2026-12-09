@@ -539,6 +539,11 @@ export type QuotaWindow = {
 export type Quota = { windows: QuotaWindow[]; updatedAt: number };
 
 /** A published version of AVA Code: its patch notes. */
+/** The projects rail as arranged: projects, and folders of projects, in order. */
+export type RailEntry =
+  | { kind: 'project'; id: string }
+  | { kind: 'folder'; id: string; name: string; open: boolean; projects: string[] };
+
 export type AppRelease = {
   tag: string;
   name: string;
@@ -639,6 +644,9 @@ export type Port = {
 
 export type Backend = {
   listProjects: () => Promise<Project[]>;
+  projectRail: () => Promise<RailEntry[]>;
+  /** Saves the rail; the projects take its order. */
+  setProjectRail: (rail: RailEntry[]) => Promise<RailEntry[]>;
   createProject: (name: string, description: string) => Promise<Project>;
   updateProject: (id: string, name: string, description: string) => Promise<Project>;
   deleteProject: (id: string) => Promise<null>;
@@ -831,6 +839,8 @@ export type Backend = {
 
 const tauriBackend: Backend = {
   listProjects: () => invoke('list_projects'),
+  projectRail: () => invoke('project_rail'),
+  setProjectRail: (rail) => invoke('set_project_rail', { rail }),
   createProject: (name, description) => invoke('create_project', { name, description }),
   updateProject: (id, name, description) => invoke('update_project', { id, name, description }),
   deleteProject: (id) => invoke('delete_project', { id }),
