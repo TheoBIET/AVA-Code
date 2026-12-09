@@ -255,6 +255,7 @@ pub fn run() {
             sessions::git_fetch,
             complete::code_complete,
             board::board_mcp_install,
+            board::board_mcp_status,
             ide::ide_workspace,
             ide::ide_diff,
             hermes::hermes_installs,

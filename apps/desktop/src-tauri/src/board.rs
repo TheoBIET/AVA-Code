@@ -34,6 +34,28 @@ pub fn board_mcp_url() -> String {
     format!("http://127.0.0.1:{PORT}/mcp")
 }
 
+/// Whether an agent already has the boards among its MCP servers: its own CLI says (`mcp get ava-boards`).
+#[tauri::command]
+pub async fn board_mcp_status(store: tauri::State<'_, Store>, agent: crate::agents::AgentKind) -> Result<bool, String> {
+    use crate::agents::AgentKind;
+    if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
+        return Ok(false);
+    }
+    let (program, env) = crate::agents::active_launch(&store, agent)?;
+    crate::github::blocking(move || {
+        let mut command = std::process::Command::new(program);
+        command.args(["mcp", "get", "ava-boards"]);
+        for (key, value) in env {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        Ok(crate::agents::run(&mut command, std::time::Duration::from_secs(20)).is_some_and(|o| o.status.success()))
+    })
+    .await
+}
+
 /// Adds the boards to an agent's MCP servers, for every project (user scope), through its own CLI.
 #[tauri::command]
 pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::AgentKind) -> Result<(), String> {

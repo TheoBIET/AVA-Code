@@ -592,6 +592,8 @@ export type Backend = {
   boardMcpUrl: () => Promise<string>;
   /** Adds the boards' MCP server to Claude Code or Codex, for every project. */
   boardMcpInstall: (agent: AgentKind) => Promise<void>;
+  /** Whether the agent already has the boards among its MCP servers. */
+  boardMcpStatus: (agent: AgentKind) => Promise<boolean>;
   /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
   inlineEdit: (
     projectId: string,
@@ -754,6 +756,7 @@ const tauriBackend: Backend = {
   vaultPublish: (vault, name) => invoke('vault_publish', { vault, name }),
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
+  boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
   inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
     invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
   hermesInstalls: () => invoke('hermes_installs'),

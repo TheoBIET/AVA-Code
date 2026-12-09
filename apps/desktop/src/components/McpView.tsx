@@ -29,6 +29,7 @@ import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { BoardsMcpCard } from './BoardsMcpCard';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
@@ -94,10 +95,11 @@ export function McpView({ project, actions }: Props) {
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-10 py-8">
-          <header className="flex items-start gap-3">
+          <BoardsMcpCard />
+          <header className="flex items-start gap-3 pt-2">
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
-                MCP servers
+                This project’s servers
                 {mcp && <span className="font-normal text-muted tabular-nums">{mcp.servers.length}</span>}
               </h2>
               <Source project={project} mcp={mcp} onPick={() => void actions.pickProjectPath(project.id)} />

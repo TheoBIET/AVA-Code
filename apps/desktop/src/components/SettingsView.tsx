@@ -4,7 +4,6 @@ import DOMPurify from 'dompurify';
 import {
   Bot,
   ChartColumn,
-  Check,
   Code2,
   Coffee,
   Download,
@@ -19,7 +18,6 @@ import {
   type LucideIcon,
   Palette,
   Plug,
-  Plus,
   Search,
   Smile,
   SquareTerminal,
@@ -56,6 +54,7 @@ import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { BoardsMcpCard } from './BoardsMcpCard';
 import { CommitSettings, CommitWriting, Field } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
@@ -797,45 +796,9 @@ function CliAction({ github }: { github: GitHub }) {
 
 /** The task boards as an MCP server: agents read the board and move their tasks as they work. */
 function BoardsMcp() {
-  const [url, setUrl] = useState<string | null>(null);
-  const [state, setState] = useState<Partial<Record<'claude' | 'codex', 'busy' | 'added' | string>>>({});
-  useEffect(() => {
-    void api.boardMcpUrl().then(setUrl, () => {});
-  }, []);
-  async function add(agent: 'claude' | 'codex') {
-    setState((s) => ({ ...s, [agent]: 'busy' }));
-    try {
-      await api.boardMcpInstall(agent);
-      setState((s) => ({ ...s, [agent]: 'added' }));
-    } catch (e) {
-      setState((s) => ({ ...s, [agent]: errorMessage(e) }));
-    }
-  }
   return (
-    <Group
-      title="Task boards for agents"
-      detail="An MCP server inside AVA: an agent lists the projects, reads a board, creates tasks and moves them as it works. The board follows live. Only this Mac reaches it, while AVA runs."
-    >
-      <div className="flex flex-col gap-3">
-        <code className="w-fit rounded bg-hover px-2 py-1 font-mono text-xs text-muted select-all">{url ?? '…'}</code>
-        <div className="flex flex-wrap items-center gap-2">
-          {(['claude', 'codex'] as const).map((agent) => (
-            <Button key={agent} disabled={state[agent] === 'busy'} onClick={() => void add(agent)}>
-              {state[agent] === 'added' ? <Check className="size-3.5 text-success" /> : <Plus className="size-3.5" />}
-              {state[agent] === 'added' ? `Added to ${AGENT_NAMES[agent]}` : `Add to ${AGENT_NAMES[agent]}`}
-            </Button>
-          ))}
-        </div>
-        {(['claude', 'codex'] as const).map(
-          (agent) =>
-            state[agent] &&
-            !['busy', 'added'].includes(state[agent]) && (
-              <p key={agent} className="text-xs text-danger">
-                {AGENT_NAMES[agent]}: {state[agent]}
-              </p>
-            ),
-        )}
-      </div>
+    <Group title="Task boards for agents">
+      <BoardsMcpCard />
     </Group>
   );
 }

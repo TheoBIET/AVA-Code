@@ -606,6 +606,7 @@ export const browserBackend: Backend = {
     return selection ? selection.toUpperCase() : '// written by the agent\n';
   },
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
+  boardMcpStatus: async (agent) => agent === 'claude',
   boardMcpInstall: async () => {
     await delay();
   },
