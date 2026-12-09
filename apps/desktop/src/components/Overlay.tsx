@@ -40,11 +40,20 @@ type ConfirmOptions = {
   danger?: boolean;
 };
 
+/** A choice of a dialog, from the least to the most decisive; the last one is the default. */
+export type Choice<T extends string> = { id: T; label: string; danger?: boolean };
+
+type ChooseOptions<T extends string> = { title: string; body: string; choices: Choice<T>[] };
+
+type Dialog = { title: string; body: string; choices: Choice<string>[]; resolve: (id: string | null) => void };
+
 type Overlay = {
   /** Opens a menu at the pointer instead of the system's. Call it from `onContextMenu`. */
   openMenu: (event: ReactMouseEvent, items: MenuItem[]) => void;
   /** Asks before something that cannot be undone; resolves to whether the user confirmed. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
+  /** Asks to pick one of a few choices, Cancel aside; resolves to the choice, or null for Cancel. */
+  choose: <T extends string>(options: ChooseOptions<T>) => Promise<T | null>;
 };
 
 const OverlayContext = createContext<Overlay | null>(null);
@@ -61,7 +70,7 @@ export function useOverlay(): Overlay {
  */
 export function OverlayProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const [dialog, setDialog] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
 
   const openMenu = useCallback((event: ReactMouseEvent, items: MenuItem[]) => {
     event.preventDefault();
@@ -69,13 +78,23 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     setMenu({ x: event.clientX, y: event.clientY, items });
   }, []);
 
-  const confirm = useCallback(
-    (options: ConfirmOptions) =>
-      new Promise<boolean>((resolve) => {
+  const choose = useCallback(
+    <T extends string>(options: ChooseOptions<T>) =>
+      new Promise<T | null>((resolve) => {
         setMenu(null);
-        setDialog({ ...options, resolve });
+        setDialog({
+          title: options.title,
+          body: options.body,
+          choices: options.choices,
+          resolve: (id) => resolve(options.choices.find((c) => c.id === id)?.id ?? null),
+        });
       }),
     [],
+  );
+  const confirm = useCallback(
+    async ({ title, body, confirmLabel, danger }: ConfirmOptions) =>
+      (await choose({ title, body, choices: [{ id: 'ok', label: confirmLabel, danger }] })) === 'ok',
+    [choose],
   );
 
   useEffect(() => {
@@ -99,9 +118,9 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('contextmenu', onContextMenu);
   }, []);
 
-  const value = useMemo(() => ({ openMenu, confirm }), [openMenu, confirm]);
-  const close = (ok: boolean) => {
-    dialog?.resolve(ok);
+  const value = useMemo(() => ({ openMenu, confirm, choose }), [openMenu, confirm, choose]);
+  const close = (id: string | null) => {
+    dialog?.resolve(id);
     setDialog(null);
   };
 
@@ -268,12 +287,16 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
 function ConfirmDialog({
   title,
   body,
-  confirmLabel,
-  danger = false,
+  choices,
   onClose,
-}: ConfirmOptions & { onClose: (ok: boolean) => void }) {
+}: {
+  title: string;
+  body: string;
+  choices: Choice<string>[];
+  onClose: (id: string | null) => void;
+}) {
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose(null);
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
@@ -281,7 +304,7 @@ function ConfirmDialog({
   return (
     <div
       className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/50 p-6"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose(false)}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose(null)}
     >
       <div
         role="alertdialog"
@@ -297,12 +320,20 @@ function ConfirmDialog({
           {body}
         </p>
         <div className="mt-3 flex justify-end gap-2">
-          <Button autoFocus onClick={() => onClose(false)}>
+          <Button autoFocus onClick={() => onClose(null)}>
             Cancel
           </Button>
-          <Button variant={danger ? 'destructive' : 'primary'} onClick={() => onClose(true)}>
-            {confirmLabel}
-          </Button>
+          {choices.map((choice, i) => {
+            const last = i === choices.length - 1;
+            let variant: 'destructive' | 'primary' | undefined;
+            if (choice.danger) variant = 'destructive';
+            else if (last) variant = 'primary';
+            return (
+              <Button key={choice.id} variant={variant} onClick={() => onClose(choice.id)}>
+                {choice.label}
+              </Button>
+            );
+          })}
         </div>
       </div>
     </div>

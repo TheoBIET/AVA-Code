@@ -48,6 +48,8 @@ export type CommandId =
   | 'search'
   | 'findInExplorer'
   | 'save'
+  | 'saveAll'
+  | 'revertFile'
   | 'markdownPreview'
   | 'closeEditor'
   | 'nextEditor'
@@ -118,6 +120,8 @@ export const COMMANDS: Command[] = [
   { id: 'search', label: 'Search in files', group: 'Files', keys: ['mod+shift+f'] },
   { id: 'findInExplorer', label: 'Find in the explorer', group: 'Files', keys: ['mod+alt+f'] },
   { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
+  { id: 'saveAll', label: 'Save all', group: 'Editor', keys: ['mod+alt+s'] },
+  { id: 'revertFile', label: 'Revert the file', group: 'Editor', keys: [] },
   { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
   { id: 'splitRight', label: 'Split the editor right', group: 'Editor', keys: ['mod+\\'] },
   { id: 'splitDown', label: 'Split the editor down', group: 'Editor', keys: ['mod+shift+\\'] },

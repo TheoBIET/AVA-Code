@@ -74,7 +74,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     top: number;
     left: number;
   } | null>(null);
-  const { openMenu, confirm } = useOverlay();
+  const { openMenu, choose } = useOverlay();
 
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
@@ -142,13 +142,17 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     // A file another group still shows loses nothing.
     const elsewhere = editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path));
     if (!elsewhere && dirty(buffers.get(path))) {
-      const ok = await confirm({
-        title: `Close ${baseName(path)} without saving?`,
-        body: 'Its unsaved changes will be lost.',
-        confirmLabel: 'Close without saving',
-        danger: true,
+      const choice = await choose({
+        title: `Save the changes to ${baseName(path)}?`,
+        body: 'Your changes will be lost if you don’t save them.',
+        choices: [
+          { id: 'discard', label: 'Don’t save' },
+          { id: 'save', label: 'Save' },
+        ],
       });
-      if (!ok) return;
+      if (choice === null) return;
+      if (choice === 'save' && !(await editor.save(path))) return;
+      if (choice === 'discard') editor.discard(path);
     }
     editor.close(path, at);
   }
@@ -165,9 +169,21 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   const markdown = fileActive && isMarkdown(active);
 
   useCommand(
-    ['save', 'closeEditor', 'nextEditor', 'previousEditor', 'markdownPreview', 'splitRight', 'splitDown'],
+    [
+      'save',
+      'saveAll',
+      'revertFile',
+      'closeEditor',
+      'nextEditor',
+      'previousEditor',
+      'markdownPreview',
+      'splitRight',
+      'splitDown',
+    ],
     (id) => {
       if (!visible) return;
+      if (id === 'saveAll') void editor.saveAll();
+      if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
       if (id === 'closeEditor' && active) void close(active);
@@ -237,13 +253,20 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     const elsewhere = new Set(editor.groups.filter((_, i) => i !== at).flatMap((g) => g.paths));
     const unsaved = group.paths.filter((p) => !elsewhere.has(p) && dirty(buffers.get(p)));
     if (unsaved.length > 0) {
-      const ok = await confirm({
-        title: `Close the group without saving ${unsaved.length === 1 ? baseName(unsaved[0] ?? '') : `${unsaved.length} files`}?`,
-        body: 'Their unsaved changes will be lost.',
-        confirmLabel: 'Close without saving',
-        danger: true,
+      const choice = await choose({
+        title: `Save the changes to ${unsaved.length === 1 ? baseName(unsaved[0] ?? '') : `${unsaved.length} files`}?`,
+        body: 'Your changes will be lost if you don’t save them.',
+        choices: [
+          { id: 'discard', label: 'Don’t save' },
+          { id: 'save', label: unsaved.length === 1 ? 'Save' : 'Save all' },
+        ],
       });
-      if (!ok) return;
+      if (choice === null) return;
+      if (choice === 'save') {
+        const saved = await Promise.all(unsaved.map((p) => editor.save(p)));
+        if (!saved.every(Boolean)) return;
+      }
+      if (choice === 'discard') for (const p of unsaved) editor.discard(p);
     }
     editor.closeGroup(at);
   }

@@ -45,6 +45,31 @@ mod website;
 use tauri::Manager;
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
 
+/// Whether files are unsaved in the page, as it last said.
+static UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn set_unsaved(unsaved: bool) {
+    UNSAVED.store(unsaved, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Quits, once the page has dealt with the unsaved files.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    UNSAVED.store(false, std::sync::atomic::Ordering::Relaxed);
+    app.exit(0);
+}
+
+/// With unsaved files, a quit waits: the page is asked (`ava://quit`) and quits with `quit_app` when it may.
+fn hold_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    use tauri::Emitter;
+    if !UNSAVED.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let _ = app.emit("ava://quit", ());
+    true
+}
+
 /// The macOS menu bar, without the default Close Window item: ⌘W closes the open file, as in an editor. Edit keeps
 /// copy and paste working in the web view.
 fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
@@ -131,6 +156,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 save_window_soon(window.app_handle().clone());
+            }
+            // Closing the window with unsaved files: the page asks what to do with them first.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && hold_quit(window.app_handle())
+            {
+                api.prevent_close();
             }
         })
         .setup(|app| {
@@ -308,12 +339,20 @@ pub fn run() {
             github::github_repos,
             profile::profile,
             profile::save_profile,
+            set_unsaved,
+            quit_app,
             profile::github_profile,
             website::link_icon,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Ava")
         .run(|app, event| {
+            // ⌘Q or Quit from the Dock with unsaved files (an exit AVA asks for itself has a code and goes through).
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event
+                && hold_quit(app)
+            {
+                api.prevent_exit();
+            }
             // Claude Code must not find a lock file of an AVA that is gone.
             if let tauri::RunEvent::Exit = event
                 && let Some(ide) = app.try_state::<Option<ide::Ide>>().and_then(|s| s.inner().clone())

@@ -37,7 +37,8 @@ import { setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
-import { dirty, type OpenOptions, useEditor } from '@/lib/useEditor';
+import { reportUnsaved } from '@/lib/unsaved';
+import { type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -49,7 +50,6 @@ import { MarkdownEditor } from './MarkdownEditor';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
 import { MonorepoSplit } from './MonorepoSplit';
-import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import {
@@ -120,6 +120,34 @@ export function ProjectView({
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
   const editorState = useEditor(project.id, project.workspace, project.path !== null);
+  // Its unsaved files, for quitting AVA.
+  const { unsaved, saveAll, discard, buffers: editorBuffers } = editorState;
+  useEffect(() => {
+    reportUnsaved(project.id, {
+      name: project.name,
+      unsaved,
+      saveAll,
+      discardAll: () => {
+        for (const path of unsaved()) discard(path);
+      },
+    });
+  }, [project.id, project.name, editorBuffers, unsaved, saveAll, discard]);
+  useEffect(() => () => reportUnsaved(project.id, null), [project.id]);
+  // settings.json's files.autoSave: off, afterDelay (files.autoSaveDelay, 1 s) or onFocusChange (AVA loses focus).
+  const autoSave = useSettingValue('files.autoSave');
+  const autoSaveDelay = useSettingValue('files.autoSaveDelay');
+  useEffect(() => {
+    if (autoSave !== 'afterDelay' || unsaved().length === 0) return;
+    const delay = typeof autoSaveDelay === 'number' && autoSaveDelay >= 100 ? autoSaveDelay : 1000;
+    const timer = window.setTimeout(() => void saveAll(), delay);
+    return () => window.clearTimeout(timer);
+  }, [autoSave, autoSaveDelay, editorBuffers, unsaved, saveAll]);
+  useEffect(() => {
+    if (autoSave !== 'onFocusChange') return;
+    const blur = () => void saveAll();
+    window.addEventListener('blur', blur);
+    return () => window.removeEventListener('blur', blur);
+  }, [autoSave, saveAll]);
   const overviewScroller = useRef<HTMLDivElement>(null);
   const overviewAside = useRef<HTMLElement>(null);
   const asideTop = useStickyTop(overviewScroller, overviewAside);
@@ -130,7 +158,6 @@ export function ProjectView({
     localStorage.setItem('ava.rail', rail ? 'hidden' : 'shown');
     setRail(!rail);
   }
-  const { confirm } = useOverlay();
   useEffect(() => {
     reportActivity({
       view: TABS.find((t) => t.id === tab)?.label ?? null,
@@ -144,16 +171,7 @@ export function ProjectView({
       if (here) startAgent(here);
       return;
     }
-    const unsaved = editorState.tabs.filter((t) => dirty(editorState.buffers.get(t.path)));
-    if (unsaved.length > 0) {
-      const ok = await confirm({
-        title: 'Switch with unsaved changes?',
-        body: `${unsaved.length === 1 ? 'One file has' : `${unsaved.length} files have`} unsaved changes; they will be lost.`,
-        confirmLabel: 'Switch',
-        danger: true,
-      });
-      if (!ok) return;
-    }
+    // Unsaved changes stay with their worktree: they come back with it.
     await actions.setWorkspace(project.id, path);
     // The project's folder has its agent too: the default session, on main, as in Orca.
     const here = path ?? project.path;

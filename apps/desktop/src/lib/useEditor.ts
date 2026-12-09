@@ -90,6 +90,17 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const loaded = useRef(new Set<string>());
   const buffersRef = useRef(buffers);
   buffersRef.current = buffers;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  // Unsaved text is written down as it is typed (a moment after), so a crash, an update or another worktree loses none.
+  const keeping = useRef(new Map<string, number>());
+  const keep = useCallback((path: string, text: string | null) => {
+    window.clearTimeout(keeping.current.get(path));
+    const where = keyRef.current;
+    const write = () => rememberUnsaved(where, path, text);
+    if (text === null) write();
+    else keeping.current.set(path, window.setTimeout(write, 400));
+  }, []);
 
   // Another worktree: its own files, the same terminals and browser tabs, the same groups.
   const shownKey = useRef(key);
@@ -160,8 +171,10 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
           update(path, { saved: file.text, loading: false });
           return;
         }
+        // Unsaved changes from before AVA stopped, or from before switching worktree, come back.
+        const kept = unsavedOf(keyRef.current)[path];
         update(path, {
-          text: file.text,
+          text: kept !== undefined && file.text !== null ? kept : file.text,
           saved: file.text,
           loading: false,
           error: null,
@@ -476,26 +489,52 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       const buffer = buffersRef.current.get(path);
       if (buffer?.text === text) return;
       update(path, { text });
+      keep(path, buffer && text === buffer.saved ? null : text);
       // Typing in a preview keeps it, as VS Code does.
       if (buffer && text !== buffer.saved) pin(path);
     },
-    [update, pin],
+    [update, pin, keep],
   );
 
   const save = useCallback(
-    async (path: string) => {
+    async (path: string): Promise<boolean> => {
       const buffer = buffersRef.current.get(path);
-      if (!buffer || buffer.text === null || (buffer.text === buffer.saved && !buffer.reformatted)) return;
+      if (!buffer || buffer.text === null || (buffer.text === buffer.saved && !buffer.reformatted)) return true;
       const text = buffer.text;
       try {
         await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
         update(path, { saved: text, reformatted: false });
+        keep(path, null);
         setError(null);
+        return true;
       } catch (e) {
         setError(errorMessage(e));
+        return false;
       }
     },
-    [projectId, update],
+    [projectId, update, keep],
+  );
+
+  /** The files with unsaved changes. */
+  const unsaved = useCallback(
+    () => [...buffersRef.current].filter(([path, buffer]) => isFilePath(path) && dirty(buffer)).map(([path]) => path),
+    [],
+  );
+
+  /** Saves every file with unsaved changes; whether they all saved. */
+  const saveAll = useCallback(async () => {
+    const results = await Promise.all(unsaved().map((path) => save(path)));
+    return results.every(Boolean);
+  }, [unsaved, save]);
+
+  /** Drops a file's unsaved changes: it shows what the disk holds. */
+  const discard = useCallback(
+    (path: string) => {
+      const buffer = buffersRef.current.get(path);
+      if (buffer) update(path, { text: buffer.saved, reformatted: false, encoding: buffer.encoding, eol: buffer.eol });
+      keep(path, null);
+    },
+    [update, keep],
   );
 
   /** The next or previous tab of the focused group. */
@@ -537,6 +576,14 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     splitWith,
     edit,
     save,
+    saveAll,
+    unsaved,
+    discard,
+    /** Reads the file again from the disk, dropping its unsaved changes. */
+    revert: (path: string) => {
+      discard(path);
+      void read(path);
+    },
     /** Saves the file with another encoding or other line endings, at the next save. */
     reformat: (path: string, change: { encoding?: Encoding; eol?: Eol }) =>
       update(path, { ...change, reformatted: true }),
@@ -570,6 +617,32 @@ function without(l: Layout, at: number, path: string): Layout {
   }
   const tabs = groups.some((x) => x.paths.includes(path)) ? l.tabs : l.tabs.filter((t) => t.path !== path);
   return { ...l, tabs, groups, focus };
+}
+
+/** Unsaved text kept in localStorage, per worktree: path → text. Files over 1 MB are not kept. */
+const UNSAVED_PREFIX = 'ava.unsaved.';
+const MAX_KEPT = 1_000_000;
+
+function unsavedOf(key: string): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(UNSAVED_PREFIX + key) ?? '{}');
+    if (typeof value !== 'object' || value === null) return {};
+    return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch {
+    return {};
+  }
+}
+
+function rememberUnsaved(key: string, path: string, text: string | null) {
+  const kept = unsavedOf(key);
+  if (text === null || text.length > MAX_KEPT) delete kept[path];
+  else kept[path] = text;
+  try {
+    if (Object.keys(kept).length === 0) localStorage.removeItem(UNSAVED_PREFIX + key);
+    else localStorage.setItem(UNSAVED_PREFIX + key, JSON.stringify(kept));
+  } catch {
+    // localStorage is full: the text stays in the editor, only not across a restart.
+  }
 }
 
 export function dirty(buffer: Buffer | undefined): boolean {
