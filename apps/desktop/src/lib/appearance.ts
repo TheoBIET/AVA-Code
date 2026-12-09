@@ -3,7 +3,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 import { type SettingsFile, api } from './api';
 import { APP_ICONS, type AppIconId, applyAppIcon } from './appIcon';
 
-/** The themes in `packages/theme/themes.css`; `system` follows macOS between AVA Light and AVA Dark. */
+/** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
 export const THEMES = [
   { id: 'system', name: 'System', scheme: 'auto', swatch: ['#121214', '#ffffff', '#5e6ad2'] },
   { id: 'dark', name: 'AVA Dark', scheme: 'dark', swatch: ['#121214', '#ededf0', '#5e6ad2'] },
@@ -34,6 +34,9 @@ export const THEMES = [
 
 export type ThemeId = (typeof THEMES)[number]['id'];
 
+/** The themes of one scheme: the choices for following macOS in light or in dark. */
+export const themesOf = (scheme: 'light' | 'dark') => THEMES.filter((t) => t.scheme === scheme);
+
 /** Fonts that ship with AVA, under the name settings.json uses; any other name is a font of this Mac. */
 export const BUNDLED_FONTS = {
   ui: [
@@ -51,6 +54,9 @@ export const BUNDLED_FONTS = {
 
 export type Appearance = {
   theme: ThemeId;
+  /** With `system`, the theme while macOS is dark, and while it is light (VS Code's preferred color themes). */
+  darkTheme: ThemeId;
+  lightTheme: ThemeId;
   uiFont: string;
   codeFont: string;
   /** The interface's text size in pixels: 13 is AVA's own; the whole interface scales with it. */
@@ -66,6 +72,8 @@ export type Appearance = {
 
 export const DEFAULTS: Appearance = {
   theme: 'system',
+  darkTheme: 'dark',
+  lightTheme: 'light',
   uiFont: 'Schibsted Grotesk',
   codeFont: 'Fira Code',
   textSize: 13,
@@ -78,6 +86,8 @@ export const DEFAULTS: Appearance = {
 /** Each appearance field's key in settings.json. */
 export const KEYS: Record<keyof Appearance, string> = {
   theme: 'theme',
+  darkTheme: 'theme.dark',
+  lightTheme: 'theme.light',
   uiFont: 'font.ui',
   codeFont: 'font.code',
   textSize: 'font.size',
@@ -89,6 +99,8 @@ export const KEYS: Record<keyof Appearance, string> = {
 
 const FIELDS: (keyof Appearance)[] = [
   'theme',
+  'darkTheme',
+  'lightTheme',
   'uiFont',
   'codeFont',
   'textSize',
@@ -143,6 +155,8 @@ function parse(values: Record<string, unknown>): Appearance {
   const ligatures = values[KEYS.ligatures];
   return {
     theme: THEMES.find((t) => t.id === values[KEYS.theme])?.id ?? DEFAULTS.theme,
+    darkTheme: themesOf('dark').find((t) => t.id === values[KEYS.darkTheme])?.id ?? DEFAULTS.darkTheme,
+    lightTheme: themesOf('light').find((t) => t.id === values[KEYS.lightTheme])?.id ?? DEFAULTS.lightTheme,
     uiFont: str(KEYS.uiFont, DEFAULTS.uiFont),
     codeFont: str(KEYS.codeFont, DEFAULTS.codeFont),
     textSize: num(KEYS.textSize, DEFAULTS.textSize, 9, 24),
@@ -163,14 +177,25 @@ export function fontStack(name: string, kind: 'ui' | 'code'): string {
 /** Puts the appearance on the page: the theme's tokens, the fonts, the scale. */
 export function applyAppearance(appearance: Appearance = state.appearance) {
   const root = document.documentElement;
-  if (appearance.theme === 'system') delete root.dataset.theme;
-  else root.dataset.theme = appearance.theme;
+  root.dataset.theme = shownTheme(appearance);
   root.style.setProperty('--ava-font-sans', fontStack(appearance.uiFont, 'ui'));
   root.style.setProperty('--ava-font-mono', fontStack(appearance.codeFont, 'code'));
   root.style.setProperty('--ava-code-size', `${appearance.codeSize}px`);
   root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
   void applyAppIcon(appearance.appIcon);
+}
+
+const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+// macOS switching between light and dark: `system` follows it.
+darkScheme.addEventListener('change', () => {
+  if (state.appearance.theme === 'system') applyAppearance();
+});
+
+/** The theme on screen: the chosen one, or with `system` the preferred one for macOS's scheme now. */
+export function shownTheme(appearance: Appearance): ThemeId {
+  if (appearance.theme !== 'system') return appearance.theme;
+  return darkScheme.matches ? appearance.darkTheme : appearance.lightTheme;
 }
 
 let appliedScale = 0;

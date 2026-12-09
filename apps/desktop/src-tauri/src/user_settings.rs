@@ -19,6 +19,8 @@ pub struct SettingsPath(pub PathBuf);
 fn defaults() -> Value {
     json!({
         "theme": "system",
+        "theme.light": "light",
+        "theme.dark": "dark",
         "font.ui": "Schibsted Grotesk",
         "font.code": "Fira Code",
         "font.size": 13,

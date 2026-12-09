@@ -2,7 +2,15 @@ import { Check, FileJson, Minus, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { api } from '@/lib/api';
-import { THEMES, type ThemeId, resetAppearance, useAppearance, useSettingsFile, zoom } from '@/lib/appearance';
+import {
+  THEMES,
+  type ThemeId,
+  resetAppearance,
+  themesOf,
+  useAppearance,
+  useSettingsFile,
+  zoom,
+} from '@/lib/appearance';
 import { APP_ICONS, appIconUrl } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 
@@ -22,9 +30,26 @@ export function AppearanceSettings() {
         <div className="flex flex-col gap-1">
           <h3 className="text-[15px] font-semibold">Theme</h3>
           <p className="max-w-[65ch] text-muted">
-            AVA’s own light and dark, or the colours of a popular editor theme, code included. System follows macOS.
+            AVA’s own light and dark, or the colours of a popular editor theme, code included. System follows macOS
+            between the light and dark themes you prefer.
           </p>
         </div>
+        {appearance.theme === 'system' && (
+          <div className="grid grid-cols-2 gap-2.5">
+            <PreferredTheme
+              label="When macOS is light"
+              scheme="light"
+              value={appearance.lightTheme}
+              onChange={(lightTheme) => set({ lightTheme })}
+            />
+            <PreferredTheme
+              label="When macOS is dark"
+              scheme="dark"
+              value={appearance.darkTheme}
+              onChange={(darkTheme) => set({ darkTheme })}
+            />
+          </div>
+        )}
         <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2.5">
           {THEMES.map((theme) => (
             <ThemeCard
@@ -279,5 +304,49 @@ export function Row({ label, detail, children }: { label: string; detail?: strin
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
+  );
+}
+
+/** The theme `System` shows in one of macOS's schemes. */
+function PreferredTheme({
+  label,
+  scheme,
+  value,
+  onChange,
+}: {
+  label: string;
+  scheme: 'light' | 'dark';
+  value: ThemeId;
+  onChange: (theme: ThemeId) => void;
+}) {
+  const themes = themesOf(scheme);
+  const current = themes.find((t) => t.id === value);
+  return (
+    <label className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2.5">
+      <span className="text-xs text-muted">{label}</span>
+      <span className="flex items-center gap-2">
+        {current && (
+          <span className="flex shrink-0 overflow-hidden rounded ring-1 ring-border">
+            {current.swatch.map((color) => (
+              <span key={color} className="size-3.5" style={{ background: color }} />
+            ))}
+          </span>
+        )}
+        <select
+          value={value}
+          onChange={(e) => {
+            const picked = themes.find((t) => t.id === e.target.value);
+            if (picked) onChange(picked.id);
+          }}
+          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+        >
+          {themes.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </span>
+    </label>
   );
 }
