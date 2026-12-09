@@ -24,6 +24,7 @@ import { useDockerStats } from '@/lib/dockerStats';
 import type { DockerContainer, DockerOverview } from '@/lib/native';
 
 import { ContainerCard, useDockerActions, useDockerOverview } from './DockerMonitor';
+import { SkeletonList } from './Skeleton';
 import { IconButton } from './ui';
 
 /**
@@ -77,7 +78,7 @@ export function DockerPanel({
     localStorage.setItem('ava.docker.scope', next);
   }
 
-  if (!data) return <p className="px-3 py-2 text-xs text-muted">Reading Docker…</p>;
+  if (!data) return <SkeletonList dense rows={4} label="Reading Docker" />;
   if (data.error) {
     return (
       <div className="flex flex-col gap-2 px-3 py-2 text-xs">

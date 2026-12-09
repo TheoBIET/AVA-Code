@@ -5,6 +5,7 @@ import { marked } from 'marked';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { HERMES_DEFAULT_VERSION, type HermesInstall, type HermesOverview, api, errorMessage } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 
 import { BrowserPane } from './BrowserPane';
 
@@ -15,14 +16,18 @@ const INSTALL_KEY = 'ava.hermes.install';
  * wrote and waits to have approved, and its configuration, read from its install (a container or ~/.hermes).
  */
 export function HermesView() {
-  const [installs, setInstalls] = useState<HermesInstall[] | null>(null);
+  const [installs, setInstalls] = useState<HermesInstall[] | null>(() => peek('hermes.installs'));
   const [chosen, setChosen] = useState(() => localStorage.getItem(INSTALL_KEY));
   const [overview, setOverview] = useState<HermesOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [versions, setVersions] = useState<string[]>([HERMES_DEFAULT_VERSION]);
   const [busy, setBusy] = useState<string | null>(null);
-  const loadInstalls = () => void api.hermesInstalls().then(setInstalls, (e) => setError(errorMessage(e)));
+  const loadInstalls = () =>
+    void api.hermesInstalls().then(
+      (i) => setInstalls(keep('hermes.installs', i)),
+      (e) => setError(errorMessage(e)),
+    );
   useEffect(() => {
     loadInstalls();
     void api.hermesVersions().then(setVersions, () => {});
@@ -43,8 +48,11 @@ export function HermesView() {
   const installId = install?.id;
   useEffect(() => {
     if (!installId) return;
-    setOverview(null);
-    void api.hermesOverview(installId).then(setOverview, (e) => setError(errorMessage(e)));
+    setOverview(peek(`hermes.overview:${installId}`));
+    void api.hermesOverview(installId).then(
+      (o) => setOverview(keep(`hermes.overview:${installId}`, o)),
+      (e) => setError(errorMessage(e)),
+    );
   }, [installId]);
 
   // Hermes's web dashboard, in AVA's own browser, in place of the summary.
@@ -284,10 +292,10 @@ function Card({ title, detail, children }: { title: string; detail?: string; chi
 function Skeleton() {
   return (
     <div className="grid gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]" aria-busy="true" aria-label="Reading Hermes">
-      <div className="h-64 animate-pulse rounded-xl bg-hover/60" />
+      <div className="skeleton h-64 rounded-xl" />
       <div className="flex flex-col gap-6">
-        <div className="h-32 animate-pulse rounded-xl bg-hover/60" />
-        <div className="h-32 animate-pulse rounded-xl bg-hover/60" />
+        <div className="skeleton h-32 rounded-xl" />
+        <div className="skeleton h-32 rounded-xl" />
       </div>
     </div>
   );

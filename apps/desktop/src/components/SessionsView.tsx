@@ -22,6 +22,7 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { baseName, shortPath } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 import type { ProjectActions } from '@/lib/useProjects';
@@ -39,7 +40,7 @@ const agentName = (kind: AgentKind) => AGENT_NAMES[kind];
  * several agents work side by side without touching the project's folder. Reloads when AVA comes back to the front.
  */
 export function SessionsView({ project, actions }: Props) {
-  const [data, setData] = useState<ProjectSessions | null>(null);
+  const [data, setData] = useState<ProjectSessions | null>(() => peek(`sessions:${project.id}`));
   const [running, setRunning] = useState<AgentProcess[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -49,7 +50,7 @@ export function SessionsView({ project, actions }: Props) {
   const load = useCallback(async () => {
     if (!project.path) return;
     try {
-      setData(await api.projectSessions(project.id));
+      setData(keep(`sessions:${project.id}`, await api.projectSessions(project.id)));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -61,12 +62,12 @@ export function SessionsView({ project, actions }: Props) {
   }, [project.id, project.path]);
 
   useEffect(() => {
-    setData(null);
+    setData(peek(`sessions:${project.id}`));
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [load]);
+  }, [load, project.id]);
 
   async function run(task: () => Promise<unknown>) {
     try {
@@ -367,12 +368,12 @@ function SessionsSkeleton() {
     >
       {[0, 1, 2].map((i) => (
         <li key={i} className="flex items-center gap-3 px-4 py-3.5">
-          <div className="size-8 animate-pulse rounded-lg bg-hover" style={{ animationDelay: `${i * 80}ms` }} />
+          <div className="skeleton size-8 rounded-lg" style={{ animationDelay: `${i * 80}ms` }} />
           <div className="flex flex-1 flex-col gap-2">
-            <div className="h-3 w-40 animate-pulse rounded bg-hover" style={{ animationDelay: `${i * 80}ms` }} />
-            <div className="h-2.5 w-64 animate-pulse rounded bg-hover/70" style={{ animationDelay: `${i * 80}ms` }} />
+            <div className="skeleton h-3 w-40 rounded" style={{ animationDelay: `${i * 80}ms` }} />
+            <div className="skeleton h-2.5 w-64 rounded" style={{ animationDelay: `${i * 80}ms` }} />
           </div>
-          <div className="h-6 w-20 animate-pulse rounded-md bg-hover/70" />
+          <div className="skeleton h-6 w-20 rounded-md" />
         </li>
       ))}
     </ul>

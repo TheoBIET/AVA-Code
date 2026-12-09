@@ -7,6 +7,8 @@ import type { SimpleIcon } from 'simple-icons';
 import type { Service, ServiceIcon as Icon } from '@/lib/api';
 import { defaultIcon, logoColor } from '@/lib/techIcons';
 
+import { Skeleton } from './Skeleton';
+
 /** Every logo, emoji and symbol, loaded the first time the picker or a chosen icon needs them. */
 let logos: Promise<Map<string, SimpleIcon>> | null = null;
 function loadLogos() {
@@ -332,7 +334,13 @@ function IconPicker({
       </div>
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {loading && <p className="p-4 text-center text-[13px] text-muted">Loading…</p>}
+        {loading && (
+          <div aria-busy="true" aria-label="Loading icons" className="grid grid-cols-8 gap-1 p-2">
+            {Array.from({ length: 32 }, (_, i) => (
+              <Skeleton key={i} className="size-9 rounded-md" />
+            ))}
+          </div>
+        )}
         {!loading && list.length === 0 && (
           <p className="p-4 text-center text-[13px] text-muted">Nothing matches “{query}”.</p>
         )}

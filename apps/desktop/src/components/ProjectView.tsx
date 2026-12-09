@@ -549,11 +549,11 @@ function AsideSkeleton() {
     <div className="flex flex-col gap-3" aria-label="Reading the repository on GitHub">
       <div className="grid grid-cols-2 gap-2">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-[68px] animate-pulse rounded-xl bg-hover/60" />
+          <div key={i} className="skeleton h-[68px] rounded-xl" />
         ))}
       </div>
       {[120, 96, 72].map((h) => (
-        <div key={h} style={{ height: h }} className="animate-pulse rounded-xl bg-hover/60" />
+        <div key={h} style={{ height: h }} className="skeleton rounded-xl" />
       ))}
     </div>
   );

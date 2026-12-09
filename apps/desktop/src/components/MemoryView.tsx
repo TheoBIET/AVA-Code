@@ -6,6 +6,7 @@ import { type Project, type ProjectMemory, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
 
 import { MarkdownEditor } from './MarkdownEditor';
+import { Skeleton, SkeletonList } from './Skeleton';
 import { Button } from './ui';
 
 export const VAULT_KEY = 'memory.vault';
@@ -81,7 +82,7 @@ export function MemoryView({ project }: { project: Project }) {
       <aside className="flex w-64 shrink-0 flex-col border-r border-border">
         <div className="flex items-center gap-2 px-3 py-2.5">
           <span className="min-w-0 flex-1 truncate text-xs text-muted" title={memory?.folder}>
-            {memory ? `Projects/${memory.folder.split('/').pop() ?? ''}` : 'Reading the vault…'}
+            {memory ? `Projects/${memory.folder.split('/').pop() ?? ''}` : <Skeleton className="h-2.5 w-32" />}
           </span>
           {memory && (
             <button
@@ -99,7 +100,8 @@ export function MemoryView({ project }: { project: Project }) {
             </button>
           )}
         </div>
-        <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
+        {!memory && !error && <SkeletonList dense rows={4} label="Reading the vault" />}
+        <ul className="stagger min-h-0 flex-1 overflow-y-auto pb-2">
           {memory?.notes.map((note) => (
             <li key={note.path}>
               <button

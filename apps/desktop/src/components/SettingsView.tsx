@@ -38,6 +38,7 @@ import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
+import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
@@ -525,7 +526,7 @@ function CliMessage({ github }: { github: GitHub }) {
         </span>
       );
     default:
-      return <span className="text-muted">Looking for the GitHub CLI…</span>;
+      return <Skeleton className="h-3 w-48" />;
   }
 }
 

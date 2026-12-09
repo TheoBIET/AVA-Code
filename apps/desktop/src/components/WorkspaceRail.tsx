@@ -2,6 +2,7 @@ import { FolderGit2, GitBranch, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectSessions, api } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { reportActivity } from '@/lib/presence';
 
 import { ProviderIcon } from './ProviderIcon';
@@ -23,12 +24,12 @@ export function WorkspaceRail({
   /** Shows the worktrees made outside AVA, to bring them in. */
   onImport?: () => void;
 }) {
-  const [data, setData] = useState<ProjectSessions | null>(null);
+  const [data, setData] = useState<ProjectSessions | null>(() => peek(`sessions:${project.id}`));
 
   const load = useCallback(async () => {
     if (!project.path) return;
     try {
-      setData(await api.projectSessions(project.id));
+      setData(keep(`sessions:${project.id}`, await api.projectSessions(project.id)));
     } catch {
       setData(null);
     }
@@ -100,10 +101,10 @@ export function WorkspaceRail({
         {!data &&
           [0, 1, 2].map((i) => (
             <div key={i} className="flex items-center gap-2 px-2 py-2" aria-hidden>
-              <div className="size-4 animate-pulse rounded bg-hover" />
+              <div className="skeleton size-4 rounded" />
               <div className="flex flex-1 flex-col gap-1.5">
-                <div className="h-2.5 w-24 animate-pulse rounded bg-hover" />
-                <div className="h-2 w-16 animate-pulse rounded bg-hover/70" />
+                <div className="skeleton h-2.5 w-24 rounded" />
+                <div className="skeleton h-2 w-16 rounded" />
               </div>
             </div>
           ))}

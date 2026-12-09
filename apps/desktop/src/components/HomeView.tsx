@@ -2,6 +2,7 @@ import { Bot, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { baseName, formatDuration } from '@/lib/format';
 import { isStarted, shownServices } from '@/lib/tasks';
 
@@ -9,6 +10,7 @@ import { HermesView } from './HermesView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { ProviderIcon } from './ProviderIcon';
+import { SkeletonList } from './Skeleton';
 import { useInterval } from './statusbar/Segment';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
@@ -53,10 +55,10 @@ export function HomeView(props: HomeProps) {
 }
 
 function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
-  const [running, setRunning] = useState<AgentProcess[] | null>(null);
+  const [running, setRunning] = useState<AgentProcess[] | null>(() => peek('home.agents'));
   const load = useCallback(() => {
     api.resources().then(
-      (r) => setRunning(r.agents),
+      (r) => setRunning(keep('home.agents', r.agents)),
       () => setRunning([]),
     );
   }, []);
@@ -96,7 +98,7 @@ function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
         </header>
 
         <Section title="Agents at work" count={running === null ? null : working.length}>
-          {running === null && <p className="px-4 py-3 text-muted">Looking for running agents…</p>}
+          {running === null && <SkeletonList rows={2} label="Looking for running agents" />}
           {running !== null && working.length === 0 && (
             <p className="px-4 py-3 text-muted">
               No agent is running. Start one from a project’s Sessions tab: each works on a branch of its own.

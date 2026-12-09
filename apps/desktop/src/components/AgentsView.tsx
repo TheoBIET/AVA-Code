@@ -7,6 +7,7 @@ import { timeAgo } from '@/lib/time';
 import type { Agents } from '@/lib/useAgents';
 
 import { ProviderIcon } from './ProviderIcon';
+import { SkeletonList } from './Skeleton';
 import { Button, IconButton, Input } from './ui';
 
 const INSTALL: Record<Agent['kind'], string> = {
@@ -19,7 +20,7 @@ const INSTALL: Record<Agent['kind'], string> = {
 /** The coding agents on this Mac, with their accounts and quotas: a section of the settings. */
 export function AgentList({ agents }: { agents: Agents }) {
   const { overview } = agents;
-  if (overview === null) return <p className="text-muted">Looking for installed agents…</p>;
+  if (overview === null) return <SkeletonList framed rows={2} label="Looking for installed agents" />;
   return (
     <div className="flex flex-col gap-4">
       {overview.agents.map((agent) => (

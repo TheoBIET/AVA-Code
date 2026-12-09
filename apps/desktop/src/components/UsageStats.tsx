@@ -78,7 +78,7 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
 /** The page's shape while the logs are read: the headline, the chart's bars, the four cards. */
 function UsageSkeleton() {
   const bars = [38, 52, 30, 66, 48, 72, 40, 58, 80, 46, 62, 34, 70, 54, 88, 44, 60, 36, 74, 50, 64, 42, 78, 56];
-  const block = 'animate-pulse rounded bg-hover';
+  const block = 'skeleton rounded';
   return (
     <div className="flex flex-col gap-4" aria-label="Reading the agents’ logs" aria-busy="true">
       <div className="grid grid-cols-[1fr_minmax(0,320px)] gap-10 rounded-lg border border-border p-5">
@@ -99,7 +99,7 @@ function UsageSkeleton() {
           {bars.map((h, i) => (
             <div
               key={i}
-              className="flex-1 animate-pulse rounded-t-[4px] bg-hover"
+              className="skeleton flex-1 rounded-t-[4px]"
               style={{ height: `${h}%`, animationDelay: `${i * 40}ms` }}
             />
           ))}

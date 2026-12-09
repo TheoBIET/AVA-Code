@@ -25,10 +25,12 @@ import {
   api as backend,
   errorMessage,
 } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { useOverlay } from './Overlay';
+import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
 import { Button, IconButton, Input } from './ui';
 
@@ -42,7 +44,8 @@ const FILE = '.mcp.json';
  * adding writes the server into `.mcp.json` with `${VARIABLES}` in place of secrets, so the file can be committed.
  */
 export function McpView({ project, actions }: Props) {
-  const [mcp, setMcp] = useState<ProjectMcp | null>(null);
+  const cacheKey = `mcp:${project.id}`;
+  const [mcp, setMcp] = useState<ProjectMcp | null>(() => peek(cacheKey));
   const [error, setError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -50,19 +53,20 @@ export function McpView({ project, actions }: Props) {
 
   const load = useCallback(async () => {
     try {
-      setMcp(await backend.projectMcp(project.id));
+      setMcp(keep(cacheKey, await backend.projectMcp(project.id)));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [project.id]);
+  }, [project.id, cacheKey]);
 
   useEffect(() => {
+    setMcp(peek(cacheKey));
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [load, project.path]);
+  }, [load, project.path, cacheKey]);
 
   async function run(task: () => Promise<void>) {
     try {
@@ -110,7 +114,7 @@ export function McpView({ project, actions }: Props) {
 
           {error && <p className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{error}</p>}
           {mcp?.error && <p className="text-muted">{mcp.error}</p>}
-          {mcp === null && !error && <p className="text-muted">Reading {FILE}…</p>}
+          {mcp === null && !error && <SkeletonList framed label={`Reading ${FILE}`} />}
 
           {mcp && mcp.servers.length === 0 && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
@@ -130,7 +134,7 @@ export function McpView({ project, actions }: Props) {
           )}
 
           {mcp && mcp.servers.length > 0 && (
-            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+            <ul className="stagger divide-y divide-border overflow-hidden rounded-lg border border-border">
               {mcp.servers.map((server) => {
                 const expanded = open === server.name;
                 return (

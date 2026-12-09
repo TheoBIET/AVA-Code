@@ -21,6 +21,7 @@ import { formatMemory, formatRate, type Sample, useDockerStats } from '@/lib/doc
 import { type DockerContainer, type DockerKind, type DockerOverview, dockerAction, dockerOverview } from '@/lib/native';
 
 import { type MenuItem, useOverlay } from './Overlay';
+import { Skeleton } from './Skeleton';
 import { IconButton } from './ui';
 
 /** Docker's overview for a project, read every 5 s while shown and the window has focus. */
@@ -412,7 +413,14 @@ export function DockerDashboard({ projectId, opener }: { projectId: string; open
   const stats = useDockerStats();
   const [everything, setEverything] = useState(false);
 
-  if (!data) return <p className="p-6 text-muted">Reading Docker…</p>;
+  if (!data)
+    return (
+      <div aria-busy="true" aria-label="Reading Docker" className="grid gap-4 p-6 sm:grid-cols-2 xl:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-44 rounded-xl" />
+        ))}
+      </div>
+    );
   if (data.error) return <p className="p-6 text-muted">{data.error}</p>;
   const containers = data.containers.filter((c) => everything || c.inProject);
   const ordered = [...containers].sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'));

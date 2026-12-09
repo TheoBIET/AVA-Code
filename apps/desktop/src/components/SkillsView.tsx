@@ -23,10 +23,12 @@ import {
   api as backend,
   errorMessage,
 } from '@/lib/api';
+import { keep, peek } from '@/lib/cache';
 import { formatCount, shortPath } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { useOverlay } from './Overlay';
+import { SkeletonList } from './Skeleton';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
@@ -37,7 +39,8 @@ type Props = { project: Project; actions: ProjectActions };
  * picks the agents and sees what it does; the list reloads when AVA comes back to the front.
  */
 export function SkillsView({ project, actions }: Props) {
-  const [skills, setSkills] = useState<ProjectSkills | null>(null);
+  const cacheKey = `skills:${project.id}`;
+  const [skills, setSkills] = useState<ProjectSkills | null>(() => peek(cacheKey));
   const [error, setError] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -45,19 +48,20 @@ export function SkillsView({ project, actions }: Props) {
 
   const load = useCallback(async () => {
     try {
-      setSkills(await backend.projectSkills(project.id));
+      setSkills(keep(cacheKey, await backend.projectSkills(project.id)));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [project.id]);
+  }, [project.id, cacheKey]);
 
   useEffect(() => {
+    setSkills(peek(cacheKey));
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [load, project.path]);
+  }, [load, project.path, cacheKey]);
 
   async function run(task: () => Promise<void>) {
     try {
@@ -105,7 +109,7 @@ export function SkillsView({ project, actions }: Props) {
           {error && <p className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{error}</p>}
           {skills?.error && <p className="text-muted">{skills.error}</p>}
 
-          {skills === null && !error && <p className="text-muted">Reading skills-lock.json…</p>}
+          {skills === null && !error && <SkeletonList framed label="Reading skills-lock.json" />}
 
           {skills && skills.skills.length === 0 && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
@@ -125,7 +129,7 @@ export function SkillsView({ project, actions }: Props) {
           )}
 
           {skills && skills.skills.length > 0 && (
-            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+            <ul className="stagger divide-y divide-border overflow-hidden rounded-lg border border-border">
               {skills.skills.map((skill) => {
                 const expanded = open === skill.name;
                 return (
