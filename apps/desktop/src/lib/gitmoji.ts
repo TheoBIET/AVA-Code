@@ -7,6 +7,16 @@ export const GITMOJI_SITE = 'https://gitmoji.dev/';
 /** The skill the commit rules come from, as skills.sh names it: owner/repo/skill. */
 export const DEFAULT_COMMIT_SKILL = 'TheoBIET/skills/gitmoji';
 
+export const COMMIT_SKILL_KEY = 'commits.skill';
+export const COMMIT_AGENT_KEY = 'commits.agent';
+export const COMMIT_MODEL_KEY = 'commits.model';
+export const COMMIT_PROMPT_KEY = 'commits.prompt';
+
+export const DEFAULT_COMMIT_PROMPT = `Write the commit message for the changes below, following the rules.
+
+- Say what the change does and, when it is not obvious, why: not how the code looks.
+- One subject line; a body only when the subject cannot carry the why.`;
+
 export type Gitmoji = {
   emoji: string;
   code: string;

@@ -2,7 +2,104 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { ExternalLink, Search } from 'lucide-react';
 import { useState } from 'react';
 
-import { GITMOJI_SITE, GITMOJIS } from '@/lib/gitmoji';
+import { api } from '@/lib/api';
+import { loadSettings, useSettingValue } from '@/lib/appearance';
+import {
+  COMMIT_AGENT_KEY,
+  COMMIT_MODEL_KEY,
+  COMMIT_PROMPT_KEY,
+  COMMIT_SKILL_KEY,
+  DEFAULT_COMMIT_PROMPT,
+  DEFAULT_COMMIT_SKILL,
+  GITMOJI_SITE,
+  GITMOJIS,
+} from '@/lib/gitmoji';
+
+import { MarkdownEditor } from './MarkdownEditor';
+
+const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+
+/** A one-line setting saved as it loses focus; empty goes back to the default. */
+function Field({
+  label,
+  detail,
+  settingKey,
+  placeholder,
+}: {
+  label: string;
+  detail: string;
+  settingKey: string;
+  placeholder: string;
+}) {
+  const value = useSettingValue(settingKey);
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="font-medium">{label}</span>
+      <span className="text-xs text-muted">{detail}</span>
+      <input
+        key={String(value)}
+        defaultValue={typeof value === 'string' ? value : ''}
+        placeholder={placeholder}
+        onBlur={(e) => set(settingKey, e.target.value.trim() || null)}
+        className="mt-1 h-8 rounded-md border border-border bg-transparent px-2.5 font-mono text-xs outline-none focus:border-accent"
+      />
+    </label>
+  );
+}
+
+/** How the commit box writes messages: the agent, its model, the skill its rules come from, and the prompt. */
+export function CommitWriting() {
+  const agent = useSettingValue(COMMIT_AGENT_KEY) === 'codex' ? 'codex' : 'claude';
+  const saved = useSettingValue(COMMIT_PROMPT_KEY);
+  const prompt = typeof saved === 'string' && saved.trim() ? saved : DEFAULT_COMMIT_PROMPT;
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-[15px] font-semibold">Commit messages</h3>
+        <p className="max-w-[65ch] text-muted">
+          In Changes, ✦ writes the message from the diff, following the rules of the commit skill.
+        </p>
+      </div>
+      <div role="radiogroup" aria-label="Written by" className="flex gap-1.5">
+        {(['claude', 'codex'] as const).map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            role="radio"
+            aria-checked={agent === kind}
+            onClick={() => set(COMMIT_AGENT_KEY, kind)}
+            className="rounded-md border border-border px-3 py-1.5 text-[13px] hover:border-border-strong aria-checked:border-accent aria-checked:bg-accent/6"
+          >
+            {kind === 'claude' ? 'Claude Code' : 'Codex'}
+          </button>
+        ))}
+      </div>
+      <Field
+        label="Model"
+        detail={agent === 'claude' ? 'Haiku when empty: quick and enough for a message.' : 'Codex’s own when empty.'}
+        settingKey={COMMIT_MODEL_KEY}
+        placeholder={agent === 'claude' ? 'haiku' : 'default'}
+      />
+      <Field
+        label="Rules from the skill"
+        detail="owner/repo/skill on GitHub, read through gh. Without GitHub, AVA uses its own copy of gitmoji."
+        settingKey={COMMIT_SKILL_KEY}
+        placeholder={DEFAULT_COMMIT_SKILL}
+      />
+      <div className="flex flex-col gap-1">
+        <span className="font-medium">Prompt</span>
+        <span className="text-xs text-muted">Sent first; the skill’s rules and the diff follow it.</span>
+        <div className="mt-1 rounded-md border border-border px-3 py-2">
+          <MarkdownEditor
+            label="Commit prompt"
+            value={prompt}
+            onSave={(t) => set(COMMIT_PROMPT_KEY, t.trim() === DEFAULT_COMMIT_PROMPT.trim() ? null : t)}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
 
 /** Settings → Commits: gitmoji, AVA Code's convention, with every emoji, its code, when to use it and an example. */
 export function CommitSettings() {

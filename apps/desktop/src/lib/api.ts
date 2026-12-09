@@ -439,6 +439,17 @@ export type Backend = {
   listDir: (projectId: string, path: string) => Promise<FileEntry[]>;
   /** null when the folder is not a git repository. */
   gitStatus: (projectId: string) => Promise<GitStatus | null>;
+  /** The commit skill's rules (owner/repo/skill on GitHub), else the copy AVA ships with. */
+  commitSkill: (source: string) => Promise<string>;
+  generateCommitMessage: (
+    projectId: string,
+    agent: AgentKind,
+    model: string | null,
+    instructions: string,
+    skill: string,
+  ) => Promise<string>;
+  /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
+  commitChanges: (projectId: string, message: string) => Promise<string>;
   openInEditor: (projectId: string, path: string) => Promise<void>;
   openWithDefault: (projectId: string, path: string) => Promise<void>;
   openInTerminal: (projectId: string, path: string) => Promise<void>;
@@ -542,6 +553,10 @@ const tauriBackend: Backend = {
   repoOverview: (path) => invoke('repo_overview', { path }),
   listDir: (projectId, path) => invoke('list_dir', { projectId, path }),
   gitStatus: (projectId) => invoke('git_status', { projectId }),
+  commitSkill: (source) => invoke('commit_skill', { source }),
+  generateCommitMessage: (projectId, agent, model, instructions, skill) =>
+    invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
+  commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   openInEditor: (projectId, path) => invoke('open_in_editor', { projectId, path }),
   openWithDefault: (projectId, path) => invoke('open_with_default', { projectId, path }),
   openInTerminal: (projectId, path) => invoke('open_in_terminal', { projectId, path }),

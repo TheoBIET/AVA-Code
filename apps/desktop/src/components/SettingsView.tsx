@@ -33,7 +33,7 @@ import type { GitHub } from '@/lib/useGitHub';
 
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
-import { CommitSettings } from './CommitSettings';
+import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
 import { Logo } from './Logo';
@@ -207,7 +207,12 @@ export function SettingsModal({
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
               {section === 'appearance' && <AppearanceSettings />}
-              {section === 'commits' && <CommitSettings />}
+              {section === 'commits' && (
+                <>
+                  <CommitWriting />
+                  <CommitSettings />
+                </>
+              )}
               {section === 'discord' && <DiscordSettings />}
               {section === 'about' && <About />}
             </div>

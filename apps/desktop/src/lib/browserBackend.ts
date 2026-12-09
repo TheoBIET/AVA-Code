@@ -447,6 +447,16 @@ export const browserBackend: Backend = {
       .map(([name, dir]) => ({ name, path: prefix + name, dir, symlink: false }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
+  commitSkill: async () =>
+    '# Gitmoji commits\n\n- Subject: `<emoji> <message>`, English, imperative, 50 characters at most.',
+  generateCommitMessage: async () => {
+    await delay();
+    return '✨ add saved cards for returning buyers\n\nCards are kept by Stripe; only the last four digits are stored.';
+  },
+  commitChanges: async () => {
+    await delay();
+    return 'a1b2c3d';
+  },
   gitStatus: async () => ({
     branch: 'feat/checkout-v2',
     files: {

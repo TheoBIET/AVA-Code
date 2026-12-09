@@ -4,6 +4,7 @@ mod agents;
 mod browser;
 mod code;
 mod cover;
+mod commit;
 mod discord;
 mod docker;
 mod file_ops;
@@ -221,6 +222,9 @@ pub fn run() {
             docker::docker_overview,
             docker::docker_stats,
             discord::discord_presence,
+            commit::commit_skill,
+            commit::generate_commit_message,
+            commit::commit_changes,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,

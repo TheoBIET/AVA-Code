@@ -55,6 +55,7 @@ import { serveFile } from '@/lib/native';
 import type { OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { CommitBox } from './CommitBox';
 import { DockerPanel } from './DockerPanel';
 import { type MenuItem, useOverlay } from './Overlay';
 import { SearchPanel } from './SearchPanel';
@@ -557,6 +558,9 @@ export function FileExplorer({
 
       {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}
 
+      {view === 'changes' && root && status && Object.keys(status.files).length > 0 && (
+        <CommitBox projectId={project.id} onCommitted={refresh} />
+      )}
       {view === 'changes' && root && (
         <Changes
           status={status}
