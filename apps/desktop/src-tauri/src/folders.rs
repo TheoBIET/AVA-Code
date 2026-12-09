@@ -77,7 +77,10 @@ pub async fn pick_project_path(store: State<'_, Store>, project_id: String) -> R
 /// Makes a project of a folder already on this Mac, picked with the system's folder picker: named after the folder, its
 /// repository and services read from it. A folder that is already a project opens that project. `None` when cancelled.
 #[tauri::command]
-pub async fn open_project_folder(store: State<'_, Store>) -> Result<Option<Project>> {
+pub async fn open_project_folder(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+) -> Result<Option<Project>> {
     let picked = crate::github::blocking(move || Ok(choose_folder(&default_root()))).await?;
     let Some(path) = picked else {
         return Ok(None);
@@ -96,6 +99,7 @@ pub async fn open_project_folder(store: State<'_, Store>) -> Result<Option<Proje
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Project".to_owned());
     let project = crate::projects::new_project(&store, name, Some(path))?;
+    crate::memory::project_added(&settings.0, &project.name);
     link_repo(&store, &project.id).await.map(Some)
 }
 

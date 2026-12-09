@@ -18,12 +18,18 @@ pub fn list_projects(store: State<'_, Store>) -> Vec<Project> {
 }
 
 /// Creates a project with a new folder of its own, in the developer folder (`~/Development` when it exists), made a
-/// git repository so agents can branch and commit from the start.
+/// git repository so agents can branch and commit from the start, and its folder in the agents' memory vault.
 #[tauri::command]
-pub fn create_project(store: State<'_, Store>, name: String, description: Option<String>) -> Result<Project> {
+pub fn create_project(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+    name: String,
+    description: Option<String>,
+) -> Result<Project> {
     let name = required(name, "project name")?;
     let dir = new_folder(&crate::folders::default_root(), &name)?;
     let mut project = new_project(&store, name, Some(dir.to_string_lossy().into_owned()))?;
+    crate::memory::project_added(&settings.0, &project.name);
     let description = description.unwrap_or_default().trim().to_owned();
     if !description.is_empty() {
         project = store.write(|d| {

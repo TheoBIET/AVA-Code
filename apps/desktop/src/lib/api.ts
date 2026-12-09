@@ -118,7 +118,20 @@ export type ScmBranch = { name: string; current: boolean; remote: boolean };
 export type { LspSession };
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
 
-export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
+/** A note of the memory vault: its path from the folder listed, and when it last changed (seconds). */
+export type VaultNote = { path: string; title: string; modified: number };
+/** A project's folder in the vault: absolute, and from the vault's root (`projects/<slug>`). */
+export type ProjectMemory = { folder: string; relative: string; notes: VaultNote[] };
+
+/** A messaging platform Hermes answers on. The bot token never leaves Hermes. */
+export type HermesConnector = {
+  id: 'telegram' | 'discord';
+  configured: boolean;
+  /** User ids, comma separated. */
+  allowed: string;
+  state: string | null;
+  error: string | null;
+};
 
 /** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
 export type HermesInstall = {
@@ -823,6 +836,24 @@ export type Backend = {
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
   readNote: (projectId: string, vault: string, path: string) => Promise<string>;
   writeNote: (projectId: string, vault: string, path: string, text: string) => Promise<void>;
+  /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
+  vaultNotes: (vault: string) => Promise<VaultNote[]>;
+  readVaultNote: (vault: string, path: string) => Promise<string>;
+  /** Refused for Hermes's core memory (agents/<role>/MEMORY.md, USER.md), which only its memory tool writes. */
+  writeVaultNote: (vault: string, path: string, text: string) => Promise<void>;
+  /** The Mac folder Hermes sees as /vault, or null. */
+  hermesVault: (install: string) => Promise<string | null>;
+  /** Mounts the vault in Hermes (or takes it away, with null), recreating its container; sets the memory up. */
+  hermesLinkVault: (install: string, vault: string | null) => Promise<void>;
+  hermesConnectors: (install: string) => Promise<HermesConnector[]>;
+  /** Sets a connector up (a new token only when given) or removes it, then restarts Hermes. */
+  hermesSetConnector: (
+    install: string,
+    id: HermesConnector['id'],
+    token: string | null,
+    allowed: string,
+    remove: boolean,
+  ) => Promise<void>;
   hermesOverview: (install: string) => Promise<HermesOverview>;
   /** Released Hermes versions on Docker Hub, newest first. */
   hermesVersions: () => Promise<string[]>;
@@ -1032,6 +1063,14 @@ const tauriBackend: Backend = {
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
+  vaultNotes: (vault) => invoke('vault_notes', { vault }),
+  readVaultNote: (vault, path) => invoke('read_vault_note', { vault, path }),
+  writeVaultNote: (vault, path, text) => invoke('write_vault_note', { vault, path, text }),
+  hermesVault: (install) => invoke('hermes_vault', { install }),
+  hermesLinkVault: (install, vault) => invoke('hermes_link_vault', { install, vault }),
+  hermesConnectors: (install) => invoke('hermes_connectors', { install }),
+  hermesSetConnector: (install, id, token, allowed, remove) =>
+    invoke('hermes_set_connector', { install, id, token, allowed, remove }),
   hermesOverview: (install) => invoke('hermes_overview', { install }),
   hermesVersions: () => invoke('hermes_versions'),
   hermesInstall: (version) => invoke('hermes_install', { version }),

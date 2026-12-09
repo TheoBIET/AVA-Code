@@ -29,6 +29,7 @@ import {
   type Task,
   type RailEntry,
   type Scm,
+  type HermesConnector,
 } from './api';
 
 const hour = 3_600_000;
@@ -42,6 +43,19 @@ const sampleIcon = `data:image/svg+xml;base64,${btoa(
 let rail: RailEntry[] = [];
 
 /** As the backend keeps it: each project once, folders of two or more. */
+/** Sample notes of the memory vault, by path. */
+function sampleNote(path: string): string {
+  if (path.endsWith('MEMORY.md') && path.startsWith('agents/'))
+    return 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.';
+  if (path === 'shared/MEMORY.md')
+    return '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals';
+  if (path.endsWith('MEMORY.md'))
+    return '# Checkout revamp — project index\n\n## Goal and status\n\n- [[projects/checkout-revamp/notes/stripe-elements]] — Stripe Elements over Checkout';
+  if (path.includes('log/') || path.startsWith('journal/'))
+    return '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to Stripe Elements.\n- 10:40 [hermes] index: Stripe Elements decision';
+  return `# ${path.split('/').pop()?.replace(/\.md$/, '')}\n\nOne fact, decision or lesson.`;
+}
+
 function railOf(entries: RailEntry[]): RailEntry[] {
   const seen = new Set<string>();
   const keep = (id: string) => projects.some((p) => p.id === id) && !seen.has(id) && Boolean(seen.add(id));
@@ -374,6 +388,32 @@ const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 let boardAccess: BoardAccess = { links: [], outside: true };
 let hermesBoards = false;
+let hermesVault: string | null = null;
+const sampleConnectors: HermesConnector[] = [
+  { id: 'telegram', configured: true, allowed: '123456789', state: 'connected', error: null },
+  { id: 'discord', configured: false, allowed: '', state: null, error: null },
+];
+const VAULT = '/Users/pm/Documents/AVA Vault';
+const vaultHours: [string, number][] = [
+  ['journal/2026-12-09.md', 1],
+  ['projects/checkout-revamp/log/2026-12-09.md', 2],
+  ['projects/checkout-revamp/MEMORY.md', 3],
+  ['projects/checkout-revamp/notes/stripe-elements.md', 30],
+  ['inbox/2026-12-09-claude-code-release-day.md', 4],
+  ['shared/MEMORY.md', 50],
+  ['shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md', 300],
+  ['shared/conventions/writing-in-the-vault.md', 300],
+  ['shared/conventions/language-and-tone.md', 300],
+  ['shared/references/ava-environment.md', 300],
+  ['agents/hermes/MEMORY.md', 6],
+  ['agents/hermes/USER.md', 80],
+  ['research/multi-agent-memory-hermes-obsidian.md', 900],
+  ['skills/vault-memory/SKILL.md', 300],
+  ['_meta/ARCHITECTURE.md', 300],
+  ['_meta/DREAMS.md', 20],
+  ['Home.md', 300],
+  ['AGENTS.md', 300],
+];
 
 const sampleScm: Scm = {
   branch: 'feat/checkout-v2',
@@ -572,22 +612,43 @@ export const browserBackend: Backend = {
     await delay();
     const now = Date.now() / 1000;
     return {
-      folder: '/Users/pm/Documents/AVA Vault/Projects/Checkout revamp',
+      folder: `${VAULT}/projects/checkout-revamp`,
+      relative: 'projects/checkout-revamp',
       notes: [
-        { path: 'log.md', title: 'log', modified: now - 3600 },
-        { path: 'index.md', title: 'index', modified: now - 86400 },
-        {
-          path: 'decisions/2026-12-02-stripe-elements.md',
-          title: '2026-12-02-stripe-elements',
-          modified: now - 7 * 86400,
-        },
+        { path: 'log/2026-12-09.md', title: '2026-12-09', modified: now - 3600 },
+        { path: 'MEMORY.md', title: 'MEMORY', modified: now - 86400 },
+        { path: 'notes/stripe-elements.md', title: 'stripe-elements', modified: now - 7 * 86400 },
       ],
     };
   },
-  readNote: async (_projectId, _vault, path) =>
-    path === 'log.md'
-      ? '# Checkout revamp: log\n\n## [2026-12-08] decision | Stripe Elements over Checkout\n\nKeeps the form on our page.'
-      : `# ${path}\n\nWhat the project is, the current focus and the key facts.`,
+  readNote: async (_projectId, _vault, path) => sampleNote(path),
+  vaultNotes: async () => {
+    await delay();
+    const now = Date.now() / 1000;
+    return vaultHours.map(([path, hours]) => ({
+      path,
+      title: path.split('/').pop()?.replace(/\.md$/, '') ?? path,
+      modified: now - hours * 3600,
+    }));
+  },
+  readVaultNote: async (_vault, path) => sampleNote(path),
+  writeVaultNote: async () => {
+    await delay();
+  },
+  hermesVault: async () => hermesVault,
+  hermesLinkVault: async (_install, vault) => {
+    await delay();
+    hermesVault = vault;
+  },
+  hermesConnectors: async () => sampleConnectors.map((c) => ({ ...c })),
+  hermesSetConnector: async (_install, id, token, allowed, remove) => {
+    await delay();
+    const connector = sampleConnectors.find((c) => c.id === id);
+    if (!connector) return;
+    connector.configured = remove ? false : connector.configured || token !== null;
+    connector.allowed = remove ? '' : allowed;
+    connector.state = connector.configured ? 'connected' : null;
+  },
   writeNote: async () => {
     await delay();
   },
@@ -721,7 +782,7 @@ export const browserBackend: Backend = {
       },
       {
         name: 'ava-memory',
-        description: "Keep the project's memory in its Obsidian vault up to date.",
+        description: "Keep the agents' shared memory in the Obsidian vault up to date.",
         claude: 'outdated',
         codex: 'missing',
       },

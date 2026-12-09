@@ -1,0 +1,19 @@
+filters:
+  or:
+    - file.inFolder("journal")
+    - file.inFolder("projects")
+    - file.inFolder("agents")
+views:
+  - type: table
+    name: Journals
+    filters:
+      and:
+        - type == "log"
+    order:
+      - file.name
+      - scope
+      - file.folder
+      - file.mtime
+    sort:
+      - property: file.mtime
+        direction: DESC

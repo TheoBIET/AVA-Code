@@ -1,9 +1,10 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Bot, Globe } from 'lucide-react';
+import { Bot, Globe, MessagesSquare } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
   HERMES_DEFAULT_VERSION,
+  type HermesConnector,
   type HermesInstall,
   type HermesOverview,
   type HermesSession,
@@ -17,28 +18,49 @@ import { formatAgo, formatCost } from '@/lib/format';
 import { BrowserPane } from './BrowserPane';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Skeleton, SkeletonList } from './Skeleton';
+import { Button, Input } from './ui';
 
 const INSTALL_KEY = 'ava.hermes.install';
 
 /**
- * The Home's Hermes tab: the Hermes Agent that orchestrates the projects. Its persona, what it remembers, the skills it
- * wrote and waits to have approved, and its configuration, read from its install (a container or ~/.hermes).
+ * The Hermes installs on this Mac and the one the Home's tabs show (the one picked, else the running one), shared by
+ * the Hermes, Conversations and Memory tabs.
  */
-export function HermesView() {
+export function useHermesInstall() {
   const [installs, setInstalls] = useState<HermesInstall[] | null>(() => peek('hermes.installs'));
   const [chosen, setChosen] = useState(() => localStorage.getItem(INSTALL_KEY));
-  const [overview, setOverview] = useState<HermesOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(
+    () =>
+      void api.hermesInstalls().then(
+        (i) => setInstalls(keep('hermes.installs', i)),
+        (e) => setError(errorMessage(e)),
+      ),
+    [],
+  );
+  useEffect(reload, [reload]);
+  const install = installs?.find((i) => i.id === chosen) ?? installs?.find((i) => i.running) ?? installs?.[0];
+  const choose = (id: string) => {
+    localStorage.setItem(INSTALL_KEY, id);
+    setChosen(id);
+  };
+  return { installs, install, choose, reload, error };
+}
+
+/**
+ * The Home's Hermes tab: the Hermes Agent that orchestrates the projects, and its configuration. Its persona, model,
+ * connectors (AVA's boards, Telegram, Discord), what it remembers, the skills it wrote and waits to have approved, read
+ * from its install (a container or ~/.hermes).
+ */
+export function HermesView() {
+  const { installs, install, choose, reload: loadInstalls, error: installsError } = useHermesInstall();
+  const [overview, setOverview] = useState<HermesOverview | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
+  const error = actionError ?? installsError;
 
   const [versions, setVersions] = useState<string[]>([HERMES_DEFAULT_VERSION]);
   const [busy, setBusy] = useState<string | null>(null);
-  const loadInstalls = () =>
-    void api.hermesInstalls().then(
-      (i) => setInstalls(keep('hermes.installs', i)),
-      (e) => setError(errorMessage(e)),
-    );
   useEffect(() => {
-    loadInstalls();
     void api.hermesVersions().then(setVersions, () => {});
   }, []);
   async function act(label: string, run: () => Promise<void>) {
@@ -52,8 +74,6 @@ export function HermesView() {
     }
     setBusy(null);
   }
-  const install = installs?.find((i) => i.id === chosen) ?? installs?.find((i) => i.running) ?? installs?.[0];
-
   const installId = install?.id;
   useEffect(() => {
     if (!installId) return;
@@ -86,10 +106,7 @@ export function HermesView() {
             <select
               aria-label="Hermes install"
               value={install?.id}
-              onChange={(e) => {
-                localStorage.setItem(INSTALL_KEY, e.target.value);
-                setChosen(e.target.value);
-              }}
+              onChange={(e) => choose(e.target.value)}
               className="h-8 rounded-md border border-border bg-panel px-2 text-[13px]"
             >
               {installs.map((i) => (
@@ -127,9 +144,10 @@ export function HermesView() {
         {installs?.length === 0 && (
           <Card title="Hermes is optional">
             <p className="max-w-[65ch] text-muted">
-              Hermes Agent (Nous Research) can orchestrate every project from here: it keeps a memory, runs scheduled
-              jobs and answers on Discord or Telegram. AVA Code installs it in Docker, as a pinned version, with its
-              data in a volume and its dashboard on this Mac only.
+              Hermes Agent (Nous Research) can orchestrate every project from here: it owns the agents’ memory vault,
+              runs scheduled jobs and answers on Discord or Telegram. AVA Code installs it in Docker, as a pinned
+              version, with its data in a volume, the memory vault when one is set (Memory tab), and its dashboard on
+              this Mac only.
             </p>
             <VersionPicker
               versions={versions}
@@ -178,7 +196,6 @@ export function HermesView() {
                   />
                 )}
               </Card>
-              {install?.id.startsWith('docker:') && <Sessions install={install.id} />}
               {overview.config && (
                 <Card title="Configuration" detail="config.yaml">
                   <pre className="max-h-96 overflow-auto font-mono text-xs leading-relaxed text-muted">
@@ -189,6 +206,7 @@ export function HermesView() {
             </div>
             <aside className="flex flex-col gap-6">
               {install?.id.startsWith('docker:') && <BoardsCard install={install.id} />}
+              {install?.id.startsWith('docker:') && <ConnectorsCard install={install.id} />}
               {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
               <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
                 {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
@@ -466,6 +484,180 @@ function Sessions({ install }: { install: string }) {
         ))}
       </ul>
     </Card>
+  );
+}
+
+/** The Home's Conversations tab: Hermes's latest conversations, from the CLI, Telegram, Discord, cron jobs… */
+export function HermesConversations() {
+  const { installs, install } = useHermesInstall();
+  return (
+    <div className="@container min-h-0 flex-1 animate-enter overflow-y-auto">
+      <div className="mx-auto flex max-w-4xl flex-col gap-6 px-10 py-10">
+        <header className="flex items-center gap-3">
+          <div className="grid size-10 place-items-center rounded-xl bg-accent/12 text-accent">
+            <MessagesSquare className="size-5" />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="text-xl font-semibold tracking-[-0.015em]">Conversations</h1>
+            <p className="text-muted">
+              What Hermes was asked, wherever it was asked: terminal, Telegram, Discord, cron.
+            </p>
+          </div>
+        </header>
+        {!installs && <SkeletonList rows={6} label="Looking for Hermes" />}
+        {installs?.length === 0 && <p className="text-muted">Install Hermes from the Hermes tab first.</p>}
+        {install && !install.id.startsWith('docker:') && (
+          <p className="text-muted">AVA reads conversations from a Hermes in Docker; this one is a folder.</p>
+        )}
+        {install?.id.startsWith('docker:') && <Sessions install={install.id} />}
+      </div>
+    </div>
+  );
+}
+
+const CONNECTORS: Record<HermesConnector['id'], { name: string; token: string; allowed: string }> = {
+  telegram: {
+    name: 'Telegram',
+    token: 'Bot token, from @BotFather',
+    allowed: 'Telegram user ids allowed to talk to Hermes (ask @userinfobot)',
+  },
+  discord: {
+    name: 'Discord',
+    token: 'Bot token, from the Discord Developer Portal',
+    allowed: 'Discord user ids allowed to talk to Hermes',
+  },
+};
+
+/**
+ * Telegram and Discord: Hermes answers there through its gateway. The bot token goes straight into Hermes's `.env`;
+ * AVA keeps none, and only says whether one is set.
+ */
+function ConnectorsCard({ install }: { install: string }) {
+  const [connectors, setConnectors] = useState<HermesConnector[] | null>(() => peek(`hermes.connectors:${install}`));
+  const [editing, setEditing] = useState<HermesConnector['id'] | null>(null);
+  const load = useCallback(
+    () =>
+      void api.hermesConnectors(install).then(
+        (list) => setConnectors(keep(`hermes.connectors:${install}`, list)),
+        () => setConnectors([]),
+      ),
+    [install],
+  );
+  useEffect(load, [load]);
+  return (
+    <Card title="Connectors" detail="gateway">
+      {!connectors && <SkeletonList dense rows={2} label="Reading Hermes's connectors" />}
+      <ul className="flex flex-col gap-3">
+        {connectors?.map((connector) => (
+          <li key={connector.id} className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 text-[13px]">
+              <span className="flex-1 font-medium">{CONNECTORS[connector.id].name}</span>
+              <ConnectorState connector={connector} />
+              <Button
+                variant="ghost"
+                aria-expanded={editing === connector.id}
+                onClick={() => setEditing(editing === connector.id ? null : connector.id)}
+              >
+                {connector.configured ? 'Edit' : 'Set up'}
+              </Button>
+            </div>
+            {editing === connector.id && (
+              <ConnectorForm
+                install={install}
+                connector={connector}
+                onDone={() => {
+                  setEditing(null);
+                  load();
+                }}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function ConnectorState({ connector }: { connector: HermesConnector }) {
+  if (!connector.configured) return <span className="text-xs text-faint">Not set up</span>;
+  const connected = connector.state === 'connected';
+  return (
+    <span
+      title={connector.error ?? undefined}
+      className={`flex items-center gap-1.5 text-xs ${connected ? 'text-success' : 'text-warning'}`}
+    >
+      <span className={`size-1.5 rounded-full ${connected ? 'bg-success' : 'bg-warning'}`} />
+      {connected ? 'Connected' : (connector.state ?? 'Waiting for Hermes')}
+    </span>
+  );
+}
+
+function ConnectorForm({
+  install,
+  connector,
+  onDone,
+}: {
+  install: string;
+  connector: HermesConnector;
+  onDone: () => void;
+}) {
+  const info = CONNECTORS[connector.id];
+  const [token, setToken] = useState('');
+  const [allowed, setAllowed] = useState(connector.allowed);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save(remove: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.hermesSetConnector(install, connector.id, token.trim() || null, allowed, remove);
+      onDone();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  }
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(false);
+      }}
+    >
+      <Input
+        type="password"
+        autoComplete="off"
+        aria-label={info.token}
+        placeholder={connector.configured ? 'Keep the current token' : info.token}
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+        className="font-mono text-xs"
+      />
+      <Input
+        aria-label={info.allowed}
+        placeholder={info.allowed}
+        value={allowed}
+        onChange={(e) => setAllowed(e.target.value)}
+        className="font-mono text-xs"
+      />
+      <div className="flex items-center gap-2">
+        {connector.configured && (
+          <Button variant="danger" disabled={busy} onClick={() => void save(true)}>
+            Remove
+          </Button>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          className="ml-auto"
+          disabled={busy || (!connector.configured && !token.trim())}
+        >
+          {busy ? 'Restarting Hermes…' : 'Save (restarts Hermes)'}
+        </Button>
+      </div>
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </form>
   );
 }
 

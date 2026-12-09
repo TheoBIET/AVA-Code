@@ -1,0 +1,14 @@
+filters:
+  and:
+    - file.inFolder("inbox")
+views:
+  - type: table
+    name: Proposals
+    order:
+      - file.name
+      - agent
+      - status
+      - created
+    sort:
+      - property: created
+        direction: ASC

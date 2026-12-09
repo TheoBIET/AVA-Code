@@ -31,10 +31,12 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   open file, selection, and `openDiff`: Claude's edits shown as a diff tab to accept or reject), `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); an agent sends its project as a
   bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings,
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
-  `memory.rs`: the project's memory in an Obsidian vault (notes, GitHub sync, what Claude Code is told),
+  `memory.rs`: the agents' shared memory, an Obsidian vault Hermes owns (layout from `src-tauri/vault/`, migrated from
+  the old `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
-  `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers), `stt.rs`: dictation
+  `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers, the memory vault
+  mounted at `/vault` with its nightly consolidation, Telegram and Discord connectors), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
   `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental

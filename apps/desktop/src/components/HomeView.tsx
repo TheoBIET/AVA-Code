@@ -1,4 +1,4 @@
-import { Bot, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
+import { Bot, Brain, ChevronRight, LayoutGrid, MessagesSquare, Plus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
@@ -6,7 +6,7 @@ import { keep, peek } from '@/lib/cache';
 import { baseName, formatDuration } from '@/lib/format';
 import { isStarted, shownServices } from '@/lib/tasks';
 
-import { HermesView } from './HermesView';
+import { HermesConversations, HermesView } from './HermesView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { ProviderIcon } from './ProviderIcon';
@@ -16,6 +16,7 @@ import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
 import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
+import { VaultView } from './VaultView';
 
 /**
  * AVA's home, like Discord's: what is happening across every project. The agents working right now and where, the
@@ -28,18 +29,24 @@ type HomeProps = {
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'hermes';
+type HomeTab = 'overview' | 'conversations' | 'memory' | 'hermes';
 const HOME_TABS: TabOption<HomeTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'conversations', label: 'Conversations', icon: MessagesSquare },
+  { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'hermes', label: 'Hermes', icon: Bot },
 ];
 const HOME_TAB_KEY = 'ava.home.tab';
 
-/** The home's tabs: what happens across the projects, and Hermes, the agent that orchestrates them. */
+/**
+ * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
+ * the memory vault it owns and every agent shares, and its configuration.
+ */
 export function HomeView(props: HomeProps) {
-  const [tab, setTab] = useState<HomeTab>(() =>
-    localStorage.getItem(HOME_TAB_KEY) === 'hermes' ? 'hermes' : 'overview',
-  );
+  const [tab, setTab] = useState<HomeTab>(() => {
+    const saved = localStorage.getItem(HOME_TAB_KEY);
+    return HOME_TABS.find((t) => t.id === saved)?.id ?? 'overview';
+  });
   const choose = (next: HomeTab) => {
     localStorage.setItem(HOME_TAB_KEY, next);
     setTab(next);
@@ -49,7 +56,10 @@ export function HomeView(props: HomeProps) {
       <TitleBarSlot>
         <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} compact className="ml-1" />
       </TitleBarSlot>
-      {tab === 'hermes' ? <HermesView /> : <HomeOverview {...props} />}
+      {tab === 'overview' && <HomeOverview {...props} />}
+      {tab === 'conversations' && <HermesConversations />}
+      {tab === 'memory' && <VaultView />}
+      {tab === 'hermes' && <HermesView />}
     </>
   );
 }

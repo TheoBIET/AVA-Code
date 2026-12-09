@@ -1,0 +1,26 @@
+filters:
+  and:
+    - file.inFolder("shared")
+    - file.ext == "md"
+    - file.name != "MEMORY"
+views:
+  - type: table
+    name: Shared facts
+    order:
+      - file.name
+      - type
+      - status
+      - agent
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
+  - type: table
+    name: Superseded
+    filters:
+      and:
+        - status == "superseded"
+    order:
+      - file.name
+      - supersedes
+      - updated

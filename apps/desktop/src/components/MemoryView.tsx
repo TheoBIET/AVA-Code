@@ -12,9 +12,9 @@ import { Button } from './ui';
 export const VAULT_KEY = 'memory.vault';
 
 /**
- * A project's memory: its folder in the Obsidian vault every project shares, `Projects/<name>/`. The notes, newest
- * first, and the chosen one to read and edit. Agents follow the vault's AGENTS.md: read the index, add to the log,
- * write decisions down.
+ * A project's memory: its folder in the agents' Obsidian vault, `projects/<slug>/` (Home, Memory, for the whole
+ * vault). Its index (MEMORY.md, kept by Hermes), notes and daily log, newest first, and the chosen one to read and
+ * edit. Agents follow the vault's AGENTS.md.
  */
 export function MemoryView({ project }: { project: Project }) {
   const saved = useSettingValue(VAULT_KEY);
@@ -43,7 +43,7 @@ export function MemoryView({ project }: { project: Project }) {
     );
   };
   useEffect(() => {
-    if (memory && !open) show(memory.notes.find((n) => n.path === 'index.md')?.path ?? memory.notes[0]?.path ?? '');
+    if (memory && !open) show(memory.notes.find((n) => n.path === 'MEMORY.md')?.path ?? memory.notes[0]?.path ?? '');
     // Opens the index once the notes are known.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [memory]);
@@ -66,8 +66,8 @@ export function MemoryView({ project }: { project: Project }) {
           </div>
           <h1 className="font-medium">A memory for every project</h1>
           <p className="text-muted">
-            One Obsidian vault holds a folder per project: what it is, the decisions taken and what happened, written by
-            you and by the agents. Pick a vault, or an empty folder to start one.
+            One Obsidian vault, owned by Hermes, holds a folder per project: its index, notes and daily log, written by
+            you and by the agents. Pick a vault, or an empty folder to start one; Home, Memory shows all of it.
           </p>
           <Button variant="primary" onClick={() => void choose()}>
             <FolderOpen /> Choose the vault…
@@ -82,7 +82,7 @@ export function MemoryView({ project }: { project: Project }) {
       <aside className="flex w-64 shrink-0 flex-col border-r border-border">
         <div className="flex items-center gap-2 px-3 py-2.5">
           <span className="min-w-0 flex-1 truncate text-xs text-muted" title={memory?.folder}>
-            {memory ? `Projects/${memory.folder.split('/').pop() ?? ''}` : <Skeleton className="h-2.5 w-32" />}
+            {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
           </span>
           {memory && (
             <button
@@ -91,7 +91,7 @@ export function MemoryView({ project }: { project: Project }) {
               aria-label="Open in Obsidian"
               onClick={() =>
                 void openUrl(
-                  `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'index.md'}`)}`,
+                  `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'MEMORY.md'}`)}`,
                 )
               }
               className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
@@ -149,7 +149,7 @@ export function MemoryView({ project }: { project: Project }) {
 }
 
 /** The vault on GitHub: backed up in a private repository, and synced between Macs in one click. */
-function VaultSyncBar({ vault }: { vault: string }) {
+export function VaultSyncBar({ vault }: { vault: string }) {
   const [sync, setSync] = useState<VaultSync | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
