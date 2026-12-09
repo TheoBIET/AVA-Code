@@ -696,6 +696,9 @@ export function ProjectView({
               project={project}
               actions={actions}
               request={explorerRequest}
+              activeFile={
+                tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
+              }
               onOpenFile={openFile}
               onTerminal={(command, title, dir) => {
                 editorState.openTerminal(command, title, dir ?? null);

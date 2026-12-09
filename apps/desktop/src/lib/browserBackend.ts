@@ -480,6 +480,8 @@ export const browserBackend: Backend = {
   duplicateEntry: async (_projectId, path) => `${path} copy`,
   pasteEntries: async (_projectId, paths, dir) => paths.map((p) => `${dir}/${p.split('/').pop() ?? p}`),
   trashEntries: async () => {},
+  moveEntries: async () => {},
+  importFile: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   lintFile: async (_projectId, path) => {
     await delay();
     if (!/\.(tsx?|jsx?)$/.test(path)) return { linters: [], diagnostics: [] };

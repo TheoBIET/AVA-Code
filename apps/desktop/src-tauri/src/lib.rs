@@ -202,6 +202,8 @@ pub fn run() {
             file_ops::duplicate_entry,
             file_ops::paste_entries,
             file_ops::trash_entries,
+            file_ops::move_entries,
+            file_ops::import_file,
             user_settings::settings_file,
             user_settings::set_setting,
             app_icon::set_app_icon,

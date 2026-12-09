@@ -882,6 +882,10 @@ export type Backend = {
   pasteEntries: (projectId: string, paths: string[], dir: string, cut: boolean) => Promise<string[]>;
   /** To the Trash. */
   trashEntries: (projectId: string, paths: string[]) => Promise<void>;
+  /** Moves each `[from, to]` to exactly `to`: undoing a move or a rename. */
+  moveEntries: (projectId: string, moves: [string, string][]) => Promise<void>;
+  /** A file dropped from Finder, written into `dir`; resolves to its path. */
+  importFile: (projectId: string, dir: string, name: string, bytes: Uint8Array) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
   settingsFile: () => Promise<SettingsFile>;
@@ -1058,6 +1062,15 @@ const tauriBackend: Backend = {
   duplicateEntry: (projectId, path) => invoke('duplicate_entry', { projectId, path }),
   pasteEntries: (projectId, paths, dir, cut) => invoke('paste_entries', { projectId, paths, dir, cut }),
   trashEntries: (projectId, paths) => invoke('trash_entries', { projectId, paths }),
+  moveEntries: (projectId, moves) => invoke('move_entries', { projectId, moves }),
+  importFile: (projectId, dir, name, bytes) =>
+    invoke('import_file', bytes, {
+      headers: {
+        'x-project': encodeURIComponent(projectId),
+        'x-dir': encodeURIComponent(dir),
+        'x-name': encodeURIComponent(name),
+      },
+    }),
   lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
   settingsFile: () => invoke('settings_file'),
   setSetting: (key, value) => invoke('set_setting', { key, value }),
