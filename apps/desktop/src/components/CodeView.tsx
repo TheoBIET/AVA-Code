@@ -20,7 +20,7 @@ import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { baseName, formatBytes } from '@/lib/format';
 import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
-import { browserGo } from '@/lib/native';
+import { browserGo, ideSelection, ideWorkspace, onIdeOpenFile } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { dirty, type Editor, type EditorTab, isFilePath } from '@/lib/useEditor';
 
@@ -51,6 +51,49 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   } | null>(null);
   const { openMenu, confirm } = useOverlay();
   const strip = useRef<HTMLDivElement>(null);
+
+  // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
+  const root = project.workspace ?? project.path;
+  useEffect(() => {
+    if (!visible || !root) return;
+    ideWorkspace(
+      [root],
+      tabs
+        .filter((t) => isFilePath(t.path))
+        .map((t) => ({
+          uri: `file://${encodeURI(`${root}/${t.path}`)}`,
+          isActive: t.path === active,
+          label: baseName(t.path),
+          languageId: '',
+          isDirty: dirty(buffers.get(t.path)),
+        })),
+    );
+  }, [visible, root, tabs, active, buffers]);
+  useEffect(() => {
+    if (!visible || !root) return undefined;
+    return onIdeOpenFile((path) => {
+      if (path.startsWith(`${root}/`)) editor.open(path.slice(root.length + 1), { pin: true });
+    });
+  }, [visible, root, editor]);
+  const selectionTimer = useRef<number | undefined>(undefined);
+  function reportSelection(view: EditorView) {
+    if (!root || !active) return;
+    window.clearTimeout(selectionTimer.current);
+    selectionTimer.current = window.setTimeout(() => {
+      const { from, to } = view.state.selection.main;
+      const at = (pos: number) => {
+        const line = view.state.doc.lineAt(pos);
+        return { line: line.number - 1, character: pos - line.from };
+      };
+      const filePath = `${root}/${active}`;
+      ideSelection({
+        text: view.state.sliceDoc(from, to),
+        filePath,
+        fileUrl: `file://${encodeURI(filePath)}`,
+        selection: { start: at(from), end: at(to), isEmpty: from === to },
+      });
+    }, 150);
+  }
 
   async function close(path: string) {
     if (dirty(buffers.get(path))) {
@@ -366,6 +409,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 diagnostics={lint?.path === active ? lint.result.diagnostics : undefined}
                 onChange={(text) => editor.edit(active, text)}
                 onCursor={(line, column) => setCursor({ line, column })}
+                onSelect={reportSelection}
                 onInlineEdit={(view) => {
                   const { from, to } = view.state.selection.main;
                   const at = view.coordsAtPos(to) ?? view.coordsAtPos(from);

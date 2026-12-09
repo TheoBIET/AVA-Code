@@ -12,6 +12,7 @@ mod files;
 mod folders;
 mod github;
 mod hermes;
+mod ide;
 mod inline_edit;
 mod lint;
 mod manifest;
@@ -132,6 +133,7 @@ pub fn run() {
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
             app.manage(discord::Presence::start());
+            app.manage(ide::Ide::start(app.handle().clone()));
             app.manage(browser::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -229,6 +231,8 @@ pub fn run() {
             commit::generate_commit_message,
             commit::commit_changes,
             inline_edit::inline_edit,
+            ide::ide_selection,
+            ide::ide_workspace,
             hermes::hermes_installs,
             hermes::hermes_overview,
             hermes::hermes_versions,
@@ -255,6 +259,14 @@ pub fn run() {
             github::github_disconnect,
             github::github_repos,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Ava");
+        .build(tauri::generate_context!())
+        .expect("error while building Ava")
+        .run(|app, event| {
+            // Claude Code must not find a lock file of an AVA that is gone.
+            if let tauri::RunEvent::Exit = event
+                && let Some(ide) = app.try_state::<Option<ide::Ide>>().and_then(|s| s.inner().clone())
+            {
+                ide.stop();
+            }
+        });
 }

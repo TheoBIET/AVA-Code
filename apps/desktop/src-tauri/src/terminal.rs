@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::store::Store;
 
@@ -106,6 +106,15 @@ pub fn terminal_open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "AVA");
+    // Claude Code connects to AVA as its IDE: it sees the open file and the selection.
+    if let Some(ide) = app
+        .try_state::<Option<crate::ide::Ide>>()
+        .and_then(|s| s.inner().clone())
+    {
+        for (key, value) in ide.env() {
+            cmd.env(key, value);
+        }
+    }
     cmd.env_remove("NO_COLOR");
 
     let pair = native_pty_system()

@@ -182,6 +182,7 @@ export function CodeEditor({
   onCursor,
   onReady,
   onInlineEdit,
+  onSelect,
 }: {
   path: string;
   text: string;
@@ -195,12 +196,14 @@ export function CodeEditor({
   onReady?: (view: EditorView | null) => void;
   /** Ctrl+K: an instruction for the agent, on the selection or at the cursor. */
   onInlineEdit?: (view: EditorView) => void;
+  /** The selection or the cursor moved. */
+  onSelect?: (view: EditorView) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onCursor, onInlineEdit });
-  callbacks.current = { onChange, onCursor, onInlineEdit };
+  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect });
+  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect };
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
@@ -246,6 +249,7 @@ export function CodeEditor({
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
             callbacks.current.onCursor(line.number, head - line.from + 1);
+            callbacks.current.onSelect?.(update.view);
           }
         }),
       ],

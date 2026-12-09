@@ -259,3 +259,30 @@ const SAMPLE_DOCKER: DockerOverview = {
     composeProjects: ['shop'],
   },
 };
+
+/** Claude Code's IDE link: the editor's selection, sent to the agents connected to AVA. */
+export function ideSelection(selection: unknown): void {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  void invoke('ide_selection', { selection }).catch(() => {});
+}
+
+/** The project's folder and the open files, for Claude Code's IDE link. */
+export function ideWorkspace(folders: string[], editors: unknown[]): void {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  void invoke('ide_workspace', { folders, editors }).catch(() => {});
+}
+
+/** Claude Code asked AVA to open a file. */
+export function onIdeOpenFile(handler: (path: string) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  let stop: UnlistenFn | null = null;
+  let gone = false;
+  void listen<{ path: string }>('ide-open-file', (event) => handler(event.payload.path)).then((unlisten) => {
+    if (gone) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    gone = true;
+    stop?.();
+  };
+}
