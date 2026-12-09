@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 use uuid::Uuid;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::repo;
 use crate::store::{Data, Project, Service, Store};
@@ -18,12 +18,18 @@ pub fn list_projects(store: State<'_, Store>) -> Vec<Project> {
 }
 
 /// Creates a project with a new folder of its own, in the developer folder (`~/Development` when it exists), made a
-/// git repository so agents can branch and commit from the start.
+/// git repository so agents can branch and commit from the start, and its folder in the agents' memory vault.
 #[tauri::command]
-pub fn create_project(store: State<'_, Store>, name: String, description: Option<String>) -> Result<Project> {
+pub fn create_project(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+    name: String,
+    description: Option<String>,
+) -> Result<Project> {
     let name = required(name, "project name")?;
     let dir = new_folder(&crate::folders::default_root(), &name)?;
     let mut project = new_project(&store, name, Some(dir.to_string_lossy().into_owned()))?;
+    crate::memory::project_added(&settings.0, &project.name);
     let description = description.unwrap_or_default().trim().to_owned();
     if !description.is_empty() {
         project = store.write(|d| {
@@ -52,6 +58,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             sessions: vec![],
             workspace: None,
             time: Default::default(),
+            time_detail: Default::default(),
             settings: Default::default(),
             views: vec![],
         };
@@ -322,7 +329,51 @@ pub fn set_project_setting(
     Ok(())
 }
 
-/// Adds time spent on a project, as AVA counts it (active and focused); at most 15 minutes a call.
+/// Where a day's time went, as editing shows it: seconds by language, by file (from the project's folder), by branch.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TimeDetail {
+    #[serde(default)]
+    pub languages: std::collections::BTreeMap<String, u64>,
+    #[serde(default)]
+    pub files: std::collections::BTreeMap<String, u64>,
+    #[serde(default)]
+    pub branches: std::collections::BTreeMap<String, u64>,
+}
+
+/// Time spent on one file, as the editor saw it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeSpent {
+    file: String,
+    language: String,
+    #[serde(default)]
+    branch: Option<String>,
+    seconds: u64,
+}
+
+/// The days of detail kept: the card shows a week, a quarter is plenty.
+const DETAIL_DAYS: usize = 90;
+
+fn add_detail(detail: &mut std::collections::BTreeMap<String, TimeDetail>, day: &str, spent: Vec<TimeSpent>) {
+    if spent.is_empty() {
+        return;
+    }
+    let today = detail.entry(day.to_owned()).or_default();
+    for item in spent {
+        let seconds = item.seconds.min(900);
+        *today.languages.entry(item.language).or_default() += seconds;
+        *today.files.entry(item.file).or_default() += seconds;
+        if let Some(branch) = item.branch.filter(|b| !b.is_empty()) {
+            *today.branches.entry(branch).or_default() += seconds;
+        }
+    }
+    while detail.len() > DETAIL_DAYS {
+        detail.pop_first();
+    }
+}
+
+/// Adds time spent on a project, as AVA counts it (active and focused); at most 15 minutes a call. `detail` says which
+/// files it went to, when the Code tab was in use.
 #[tauri::command]
 pub fn track_time(
     app: tauri::AppHandle,
@@ -330,6 +381,7 @@ pub fn track_time(
     project_id: String,
     day: String,
     seconds: u64,
+    detail: Option<Vec<TimeSpent>>,
 ) -> Result<()> {
     let valid = day.len() == 10
         && day.bytes().enumerate().all(|(i, b)| {
@@ -345,6 +397,7 @@ pub fn track_time(
     store
         .write(|d| {
             let project = find(d, &project_id)?;
+            add_detail(&mut project.time_detail, &day, detail.unwrap_or_default());
             *project.time.entry(day).or_default() += seconds.min(900);
             Ok(project.clone())
         })
@@ -363,6 +416,31 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn breaks_time_down_and_keeps_a_quarter() {
+        let mut detail = std::collections::BTreeMap::new();
+        let spent = |file: &str, branch: Option<&str>| super::TimeSpent {
+            file: file.into(),
+            language: "Rust".into(),
+            branch: branch.map(Into::into),
+            seconds: 60,
+        };
+        super::add_detail(
+            &mut detail,
+            "2026-12-09",
+            vec![spent("a.rs", Some("main")), spent("b.rs", None)],
+        );
+        let day = &detail["2026-12-09"];
+        assert_eq!(day.languages["Rust"], 120);
+        assert_eq!(day.files["a.rs"], 60);
+        assert_eq!(day.branches.len(), 1);
+        for n in 0..100 {
+            super::add_detail(&mut detail, &format!("2026-01-{n:03}"), vec![spent("a.rs", None)]);
+        }
+        assert_eq!(detail.len(), super::DETAIL_DAYS);
+        assert!(detail.contains_key("2026-12-09"), "the newest days stay");
+    }
 
     #[test]
     fn makes_folder_names() {

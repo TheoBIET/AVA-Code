@@ -20,6 +20,399 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0 (2026-12-09)
+
+Everything tried on the experimental channel since 0.2.0.
+
+### New
+
+- **Code, as in VS Code and Zed**: language servers (types on hover, go to definition, references, rename,
+  completion, problems as you type) for TypeScript, Rust, Python and Go; go to a symbol (⇧⌘O, ⌘T), back and forward,
+  recent files first in ⌘P; brackets that close themselves, word wrap, rulers, indent guides and `.editorconfig`;
+  Format Document with the project's own formatter; change bars and the last change's author in the gutter; drag
+  files and tabs between groups, pinned tabs, ⇧⌘T, image previews; search and replace across the project.
+- **Never lose a change**: closing or quitting asks about unsaved files, unsaved text comes back after a crash or an
+  update, files keep their line endings and encoding, auto save, and files an agent writes show at once.
+- **Source control**: staged and unstaged changes apart, editable diffs with a Revert on each change, commit, amend,
+  push, branches and sync, also from the status bar and the palette.
+- **Explorer and terminals**: drag and drop, several files at once, ⌘Z, imports that follow moved files; a terminal
+  panel under the editor (⌃\`), find in a terminal, ⌘-click on `file:line`; a Run view for scripts and tasks.
+- **Agents see the editor**: Claude Code and Codex get the selection, the open files and their problems; ⌥⌘K sends
+  the selection to Claude Code. Cursor can write commit messages and answer Ctrl+K. Opening a project starts its
+  agent.
+- **Tasks**: tags, Markdown comments (agents comment too) and an activity log of who changed what; the list's columns
+  can be chosen and sorted; a task shows the people of its sub-tasks.
+- **Memory and Hermes**: one Obsidian vault shared by every agent, owned by Hermes, consolidated every night; Hermes
+  answers on Telegram and Discord.
+- **Your time** by language, file and branch; **Discord** presence on par with vscord (language icons, images per
+  situation, hidden files and organizations).
+- **Skills**: skills.sh's leaderboards without searching; GitLab services get their manifests and stack tags, and
+  about a hundred more frameworks are recognized.
+- **Settings**: keyboard shortcuts in `keybindings.json`; keep awake, quotas and accounts in `settings.json`; your own
+  app icon background drawn by Codex; four update channels (stable, release candidate, experimental, develop).
+
+### Improved
+
+- Buttons and fields read better; Patch notes shows stable and experimental releases apart.
+
+## 0.3.0-exp.35 (2026-12-09)
+
+### New
+
+- Your own app icon background, drawn by Codex: in Settings → Appearance, describe a background and Codex generates it
+  with its image generation (your Codex account, about a minute); AVA's mark goes on top and it shows in the Dock.
+  The last twelve are kept, a cross deletes one.
+
+## 0.3.0-exp.34 (2026-12-09)
+
+### New
+
+- Four update channels in Settings → Updates:
+  - Stable, the tested versions.
+  - Release candidate (`-rc.N`), the next stable a few days ahead.
+  - Experimental, as before.
+  - Develop: the build of one branch, to try a feature before it is merged.
+- Develop channel details:
+  - Pick the branch among those built, or type its name before its first build.
+  - Each new build installs, even an older version.
+  - The maintainers build a branch from the repository's Actions tab ("Branch build").
+
+## 0.3.0-exp.33 (2026-12-09)
+
+### New
+
+- Discord presence on par with vscord:
+  - The language's icon as the big image while editing or reading a file, AVA Code's logo small over it, and an
+    "Away" image when idle; a toggle swaps the two.
+  - Images and their texts per situation in settings.json (`discord.largeImage.editing`, `discord.smallImage.idle`…).
+  - Hidden for chosen files (`.env*`, `secrets/**`), git hosts and organizations, in Settings → Discord.
+  - New placeholders: `{total_lines}`, `{file_size}`, `{lang}`, `{language_icon}`.
+
+## 0.3.0-exp.32 (2026-12-09)
+
+### New
+
+- Your time breaks down by language, file and branch: the project's "Your time" card shows where the week's editing
+  went, with the top five of each and their share. Time counts toward the file on screen in the Code tab and the branch
+  you are on (the last 90 days are kept).
+
+## 0.3.0-exp.31 (2026-12-09)
+
+### New
+
+- Tasks have tags, comments and an activity log, as in ava-dispatch:
+  - Tags in the task's properties (Enter or a comma adds one, the project's tags are offered), on the cards and as a
+    list column.
+  - Comments in Markdown under the task (⌘↵ sends); agents comment too, through the boards (`add_comment`).
+  - The activity log: who created the task, moved it, changed its priority, version, due date, links or tags, archived
+    it, you or an agent, and when.
+
+## 0.3.0-exp.30 (2026-12-09)
+
+### New
+
+- Browse skills.sh without searching: the panel shows its leaderboards, All time, Trending (24 hours) and Hot (with
+  the installs gained since yesterday), ranked, with official skills marked, 50 at a time.
+
+### Fixed
+
+- The "AVA skills" card no longer squeezes its buttons over the text when the skills.sh panel is open: it follows the
+  room it has, not the window's width.
+
+## 0.3.0-exp.29 (2026-12-09)
+
+### New
+
+- Codex sees AVA's editor too: launched from AVA, it gets an `ava-ide` MCP server with the selection, the open files,
+  the problems in them and a way to open a file, as Claude Code does. Nothing to install. Any other MCP client can use
+  `http://127.0.0.1:9130/ide`.
+
+## 0.3.0-exp.28 (2026-12-09)
+
+### New
+
+- Claude Code sees the editor's problems: its `getDiagnostics` tool now returns what the linters and language servers
+  found in the open files (it returned nothing), and Claude is told when they change.
+- ⌥⌘K sends the selected lines to Claude Code as an @-mention (or the whole file with no selection), as in VS Code.
+  Also in the palette: "Send selection to Claude Code".
+
+## 0.3.0-exp.27 (2026-12-09)
+
+### New
+
+- Imports follow moved and renamed files, as in VS Code: rename or move a JavaScript or TypeScript file (or a folder) in
+  the explorer and AVA offers to update the imports that point to it, and the moved file's own. Relative paths and
+  tsconfig aliases (`@/…`) are kept in their style. `js/ts.updateImportsOnFileMove.enabled` in settings.json:
+  `prompt` (the default), `always` or `never`. ⌘Z puts them back with the files.
+
+### Fixed
+
+- A confirmation opened by Enter (renaming a file, say) no longer closes at once on that same key.
+
+## 0.3.0-exp.26 (2026-12-09)
+
+### New
+
+- Home has four tabs: Overview, Conversations, Memory and Hermes. Conversations lists what Hermes was asked, wherever
+  it was asked; Hermes holds its configuration.
+- The agents' memory: one Obsidian vault that Hermes owns and every agent shares, laid out as a shared memory (an
+  index of facts true for every project, decisions, conventions), a folder per project (its index, notes and daily
+  log), team journals and an inbox of proposals. Home, Memory shows all of it, edits it and syncs it with GitHub.
+- Give the vault to Hermes (Home, Memory): AVA mounts it in Hermes's container, links Hermes's own memory into it,
+  loads its skills and schedules a consolidation every night at 03:00.
+- A project gets its folder in the vault as soon as it is added.
+- Hermes answers on Telegram and Discord: set the bot up from Home, Hermes, Connectors. The token goes straight to
+  Hermes; AVA keeps none.
+
+### Changed
+
+- The vault's old `Projects/<name>/` folders move into the new layout the first time Memory opens.
+- Claude Code, started from AVA, gets the whole vault and its rules, and no longer asks to trust the vault's folder at
+  every launch.
+
+## 0.3.0-exp.25 (2026-12-09)
+
+### New
+
+- The task list has an Assignees column, and its columns sort: click a heading for ascending, again for descending,
+  a third time for the board's order. Empty values stay at the bottom.
+- Choose the list's columns from the heading's menu (hover it, or right-click it); AVA remembers them and the sort.
+
+## 0.3.0-exp.24 (2026-12-09)
+
+### Changed
+
+- Settings → Patch notes shows stable and experimental releases apart, in two tabs with their counts; the one you
+  update on opens first.
+
+## 0.3.0-exp.23 (2026-12-09)
+
+### Changed
+
+- A task shows the people of its sub-tasks too: whoever worked on a sub-task's pull request appears on the parent
+  task's card and in its window, each person once.
+
+## 0.3.0-exp.22 (2026-12-09)
+
+### Changed
+
+- Keep awake, Claude quota tracking and the agent accounts are in `settings.json` now (`system.keepAwake`,
+  `agents.claudeQuotaTracking`, `agents.accounts`, `agents.active`): moved there from AVA's data at the first launch,
+  editable by hand, and followed as you save.
+
+## 0.3.0-exp.21 (2026-12-09)
+
+### New
+
+- Keyboard shortcuts can be changed in `keybindings.json`, beside settings.json (Settings → Appearance, or "Open keyboard
+  shortcuts" in the palette): `{ "key": "mod+shift+t", "command": "reopenClosedEditor" }` gives a command a key, and
+  `"-command"` takes one away. AVA follows the file as you save it.
+
+## 0.3.0-exp.20 (2026-12-09)
+
+### Changed
+
+- Buttons and fields across AVA read better: medium weight labels, a pressed state, a visible keyboard focus in the
+  accent colour, fields that show their edge on hover and turn red when invalid.
+- The Home tabs (Overview, Hermes) are icons, like a project's: the label shows on the active one, a tooltip on the
+  others.
+
+## 0.3.0-exp.19 (2026-12-09)
+
+### New
+
+- Opening a project starts its default agent session by itself, on main (or the session it was left on), as in Orca:
+  the agent is ready in the Code tab without leaving the view you are on. Settings → Sessions turns it off
+  (`sessions.openOnProjectOpen`). Not when agents of that project were cut off and may be resumed.
+
+## 0.3.0-exp.18 (2026-12-09)
+
+### New
+
+- Replace in the search view (⇧⌘F): the matches show what replaces them, then replace one match, a file, or all of them
+  (⌥⌘↩, after confirming). Files with unsaved changes are left alone.
+- Files to exclude, and `search.exclude` / `files.exclude` from settings; search only in open editors.
+
+### Fixed
+
+- Regular expressions in the search now work as in the editor (`\d`, lookarounds): the search uses Perl-compatible
+  expressions instead of POSIX ones.
+
+## 0.3.0-exp.17 (2026-12-09)
+
+### New
+
+- GitLab services get their manifest, stack tags and monorepo packages too: read from the project's folder on this Mac
+  when it holds that repository, else through GitLab's API for a public repository.
+
+## 0.3.0-exp.16 (2026-12-09)
+
+### New
+
+- Service tags recognize about a hundred more frameworks and libraries (databases, UI kits, state, auth, payments, AI
+  and data libraries, testing and build tools), with their logos. A tag without a logo shows a default icon.
+
+## 0.3.0-exp.15 (2026-12-09)
+
+### New
+
+- Cursor can write commit messages and answer Ctrl+K in the editor (Settings → Commits → Written by: Cursor), through
+  its `cursor-agent` CLI. It answers from an empty folder, so it never changes the project's files.
+
+## 0.3.0-exp.14 (2026-12-09)
+
+### New
+
+- A Run view in the explorer (and "Run a script or task" in the palette): the project's package.json scripts (in every
+  package, with pnpm, yarn, bun or npm), Cargo commands, Makefile and justfile targets, Deno tasks and
+  `.vscode/tasks.json`. A click runs one in a terminal tab, in its folder; "Run again" repeats the last one.
+
+## 0.3.0-exp.13 (2026-12-09)
+
+### New
+
+- Drag files and folders onto a folder in the explorer to move them (hold ⌥ to copy). Files dropped from Finder are
+  copied in.
+- Pick several rows with ⌘-click and ⇧-click (⌘A for all): copy, cut, delete and drag act on all of them.
+- ⌘Z in the explorer takes back the last move, rename, new file or copy.
+- The file shown in the editor is revealed in the tree (`explorer.autoReveal`).
+- `files.exclude` hides files from the tree; `explorer.sortOrder`: default, mixed, filesFirst, type.
+
+## 0.3.0-exp.12 (2026-12-09)
+
+### New
+
+- A terminal panel under the editor: ⌃\` shows and hides it (from any view), with its own tabs (double-click to
+  rename) and a resizable height. Its terminals keep running while it is hidden. ⌃⇧\` still opens a terminal as a tab.
+- Find in a terminal with ⌘F.
+- ⌘-click on `src/pay.ts:12:3` in a terminal opens the file at that line.
+- A terminal's right-click menu: copy, paste, select all, find, clear. "Terminal: clear" in the palette.
+- Pasting several lines asks first (`terminal.enableMultiLinePasteWarning`: auto, always, never).
+- `terminal.fontSize`, `terminal.fontFamily`, `terminal.lineHeight` and `terminal.copyOnSelection`, applied live.
+
+## 0.3.0-exp.11 (2026-12-09)
+
+### New
+
+- The status bar shows the project's branch (a click switches it) and what to pull and push (a click syncs).
+- Git in the palette: fetch, pull, push, sync, commit, switch or create a branch.
+- The editor's footer shows the file's indentation ("Spaces: 2", "Tab size: 4").
+- A folder's `.vscode/settings.json` counts as the project's settings (the project's own settings in AVA win).
+
+### Fixed
+
+- Some tooltips showed a command's name ("NEWTERMINAL", "SPLITRIGHT") instead of its shortcut.
+
+## 0.3.0-exp.10 (2026-12-09)
+
+### New
+
+- Change bars in the editor's gutter: green for added lines, blue for changed ones, red where lines were deleted,
+  against the staged text. A click opens the file's changes.
+- The cursor's line shows who changed it last, when, and the commit's message (`git.blame.editorDecoration.enabled`
+  turns it off).
+- "Open the file's changes" in the palette.
+
+## 0.3.0-exp.9 (2026-12-09)
+
+### New
+
+- ⇧⌘O goes to a symbol of the file, ⌘T to a symbol of the workspace, from the language server (without one, the
+  file's declarations are found by their keywords).
+- ⌃- and ⌃⇧- go back and forward between the files you looked at, to the line you were on.
+- ⌘P lists the files opened last first, also in ⌘K before you type; `name:42` opens the file at line 42.
+- "Reveal the file in the explorer" in the palette.
+
+### Changed
+
+- A new browser tab is ⌥⌘O now: ⇧⌘O goes to a symbol, as in VS Code.
+
+## 0.3.0-exp.8 (2026-12-09)
+
+### New
+
+- ⇧⌘T reopens the tab closed last. A tab's menu closes the tabs to its right, the saved ones or all of them.
+- Pinned tabs: first in their group, with a pin instead of the close button, kept by every bulk close.
+- Images open in a preview with their size, instead of a "binary file" message.
+
+### Fixed
+
+- "Close others" closed the tabs of the focused group instead of the group right-clicked.
+
+## 0.3.0-exp.7 (2026-12-09)
+
+### New
+
+- Brackets and quotes close themselves; a completion list as you type, from the language and its server.
+- Word wrap with ⌥Z, rulers (`editor.rulers`), indent guides, visible whitespace (`editor.renderWhitespace`), and
+  VS Code's other editor settings: line numbers, cursor style and blinking.
+- The indentation of each file comes from `.editorconfig`, else from the file itself, else `editor.tabSize` and
+  `editor.insertSpaces`. `.editorconfig` also decides the final newline and trailing spaces on save.
+
+## 0.3.0-exp.6 (2026-12-09)
+
+### New
+
+- Language servers in the Code tab, as in Zed: types on hover, F12 to go to the definition (in another file too),
+  ⇧F12 for references, F2 to rename, completion and signature help from the language, and problems while you type.
+  TypeScript and JavaScript (typescript-language-server), Rust (rust-analyzer), Python (Pyright) and Go (gopls).
+- The status bar names the file's language server, or offers to install the missing one in a terminal.
+
+## 0.3.0-exp.5 (2026-12-09)
+
+### New
+
+- Source control as in VS Code: conflicts, staged changes and changes in their own sections, with stage, unstage
+  and discard on each file (or all of them), and a click that opens the file's diff.
+- The diff of a file's changes is editable, with a Revert on each change; ⌘S saves the file.
+- Commit takes the staged files only, and asks before committing everything when nothing is staged. Its menu commits
+  and pushes, or amends the last commit.
+- The branch picker switches to a branch (a remote's too) or creates one; the sync button shows what to pull and
+  push, and publishes a branch without an upstream. Fetch, pull and push in the ⋯ menu.
+
+## 0.3.0-exp.4 (2026-12-09)
+
+### New
+
+- Drag a file from the explorer into the editor: onto a group to open it there, onto an edge to open it beside.
+- Drag a tab onto any of a group's four edges, reorder tabs within a group, and split a group's only file in two.
+
+### Fixed
+
+- The same file open in two groups: typing in one no longer moves the other's cursor, and ⌘Z undoes only what was
+  typed in that group.
+- ⇧⌘\ splits the editor down even when the editor has focus.
+
+## 0.3.0-exp.3 (2026-12-09)
+
+### New
+
+- Format the document with the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff or gofmt): ⌥⇧F, or on
+  every save with `editor.formatOnSave`. `files.trimTrailingWhitespace` and `files.insertFinalNewline` tidy on save.
+
+## 0.3.0-exp.2 (2026-12-09)
+
+### New
+
+- Open files, the explorer and git status follow the disk: what an agent writes shows at once, without leaving AVA.
+  A file you are editing that changes on disk asks, when you save it, which version to keep; a deleted file's tab is
+  struck through.
+
+## 0.3.0-exp.1 (2026-12-09)
+
+### New
+
+- Save all (⌥⌘S), Revert the file, and saving on its own: `files.autoSave` in settings.json, `afterDelay` or
+  `onFocusChange`.
+- The status bar shows the file's encoding and line endings (LF, CRLF); pick others there, applied at the next save.
+
+### Fixed
+
+- Unsaved changes are never lost. Closing a modified file or group, or quitting AVA, asks to Save, Don't save or
+  Cancel; unsaved text comes back after a crash or an update, and when you return to a session.
+- Saving keeps a file's line endings and encoding: CRLF files stay CRLF, and files that are not UTF-8 are no longer
+  damaged.
+
 ## 0.2.0 (2026-12-09)
 
 Everything tried on the experimental channel since 0.1.1.

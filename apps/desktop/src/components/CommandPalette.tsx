@@ -1,15 +1,34 @@
-import { CircleDashed, CornerDownLeft, type LucideIcon, Search, SquareCheck, SquareSlash, X } from 'lucide-react';
+import {
+  Braces,
+  CircleDashed,
+  CornerDownLeft,
+  type LucideIcon,
+  Search,
+  SquareCheck,
+  SquareSlash,
+  X,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
 import { COMMANDS, runCommand, shortcutLabel } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import { openAbsolute } from '@/lib/lsp';
+import { recentFiles } from '@/lib/recent';
+import {
+  type FileSymbol,
+  type WorkspaceSymbol,
+  documentSymbols,
+  focusedEditor,
+  revealSymbol,
+  workspaceSymbols,
+} from '@/lib/symbols';
 import { isStarted } from '@/lib/tasks';
 
 import { FileIcon } from './FileExplorer';
 import { ProjectLogo } from './ProjectLogo';
 
-export type PaletteMode = 'all' | 'projects' | 'files' | 'tasks' | 'commands';
+export type PaletteMode = 'all' | 'projects' | 'files' | 'tasks' | 'commands' | 'symbols' | 'workspace';
 
 const FILTERS: { id: PaletteMode; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -25,7 +44,8 @@ type Item = {
   label: string;
   hint?: string;
   icon: ReactNode;
-  run: () => void;
+  /** `line`: a file asked as `name:line`. */
+  run: (line?: number) => void;
   /** Ranks ties: recent and open things first. */
   weight?: number;
 };
@@ -35,6 +55,8 @@ const GROUP_TITLES: Record<Item['group'], string> = {
   files: 'Files',
   tasks: 'Tasks',
   commands: 'Commands',
+  symbols: 'Symbols in the file',
+  workspace: 'Symbols',
 };
 
 /** How many rows a group shows in All; its own filter shows them all. */
@@ -58,14 +80,40 @@ export function CommandPalette({
   current: Project | null;
   onOpenProject: (id: string) => void;
   onOpenTask: (projectId: string) => void;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, line?: number) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<PaletteMode>(mode);
   const [active, setActive] = useState(0);
   const [files, setFiles] = useState<string[]>([]);
+  const [recent] = useState(() => (current ? recentFiles(current.id) : []));
+  const [symbols, setSymbols] = useState<FileSymbol[]>([]);
+  const [found, setFound] = useState<WorkspaceSymbol[]>([]);
+  const [view] = useState(focusedEditor);
   const list = useRef<HTMLDivElement>(null);
+
+  // ⇧⌘O: the focused file's symbols.
+  useEffect(() => {
+    if (filter !== 'symbols' || !view) return undefined;
+    let live = true;
+    void documentSymbols(view).then((s) => live && setSymbols(s));
+    return () => {
+      live = false;
+    };
+  }, [filter, view]);
+  // ⌘T: the workspace's symbols, asked again as the query changes.
+  useEffect(() => {
+    if (filter !== 'workspace') return undefined;
+    let live = true;
+    const timer = setTimeout(() => {
+      void workspaceSymbols(query.trim()).then((s) => live && setFound(s));
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [filter, query]);
 
   useEffect(() => setFilter(mode), [mode]);
 
@@ -98,15 +146,44 @@ export function CommandPalette({
       });
     }
     for (const path of files) {
+      const opened = recent.indexOf(path);
       all.push({
         key: `f:${path}`,
         group: 'files',
         label: baseName(path),
         hint: path.slice(0, path.length - baseName(path).length).replace(/\/$/, '') || current?.name,
         icon: <FileIcon name={baseName(path)} className="size-4" />,
-        run: () => onOpenFile(path),
+        run: (line) => onOpenFile(path, line),
+        // The files opened last come first.
+        weight: opened >= 0 ? 100 - opened : 0,
       });
     }
+    symbols.forEach((symbol, index) => {
+      all.push({
+        key: `s:${index}`,
+        group: 'symbols',
+        label: `${'  '.repeat(symbol.depth)}${symbol.name}`.trimStart(),
+        hint: `${symbol.kind}${symbol.detail ? ` · ${symbol.detail}` : ''} · line ${symbol.line}`,
+        icon: <TileIcon icon={Braces} />,
+        run: () => {
+          if (view) revealSymbol(view, symbol);
+        },
+        weight: -index,
+      });
+    });
+    found.forEach((symbol, index) => {
+      const root = current?.workspace ?? current?.path ?? '';
+      const where = symbol.path.startsWith(`${root}/`) ? symbol.path.slice(root.length + 1) : symbol.path;
+      all.push({
+        key: `w:${index}`,
+        group: 'workspace',
+        label: symbol.name,
+        hint: `${symbol.kind}${symbol.container ? ` · ${symbol.container}` : ''} · ${where}:${symbol.line}`,
+        icon: <TileIcon icon={Braces} />,
+        run: () => openAbsolute(symbol.path, symbol.line),
+        weight: -index,
+      });
+    });
     for (const project of projects) {
       for (const task of project.tasks.filter((t) => !t.archived)) {
         if (task.status === 'done') continue;
@@ -134,26 +211,40 @@ export function CommandPalette({
       });
     }
     return all;
-  }, [projects, files, current, onOpenProject, onOpenFile, onOpenTask]);
+  }, [projects, files, recent, symbols, found, view, current, onOpenProject, onOpenFile, onOpenTask]);
 
+  // `name:42` opens the file at that line.
+  const asked = /^(.*?):(\d+)(?::\d+)?$/.exec(query.trim());
+  const line = asked ? Number(asked[2]) : undefined;
   const results = useMemo(() => {
-    const q = query.trim();
+    const raw = query.trim();
+    const typed = /^(.*?):(\d+)(?::\d+)?$/.exec(raw);
     const scored = items
-      .filter((item) => filter === 'all' || item.group === filter)
-      .map((item) => ({ item, match: match(item.label, q) ?? (item.hint ? hintMatch(item.hint, q) : null) }))
+      .filter((item) =>
+        filter === 'all' ? item.group !== 'symbols' && item.group !== 'workspace' : item.group === filter,
+      )
+      .map((item) => {
+        // The server already chose the workspace's symbols.
+        if (item.group === 'workspace') return { item, match: match(item.label, raw) ?? match('', '') };
+        const q = typed && item.group === 'files' ? (typed[1] ?? '') : raw;
+        return { item, match: match(item.label, q) ?? (item.hint ? hintMatch(item.hint, q) : null) };
+      })
       .filter((r): r is { item: Item; match: Match } => r.match !== null)
       .sort((a, b) => b.match.score - a.match.score || (b.item.weight ?? 0) - (a.item.weight ?? 0));
-    // Without a query, All shows a few of each; files only once something is typed.
+    // Without a query, All shows a few of each; of the files, only the ones opened lately.
+    const q = raw;
     const groups = new Map<Item['group'], { item: Item; match: Match }[]>();
     for (const result of scored) {
-      if (filter === 'all' && !q && result.item.group === 'files') continue;
+      if (filter === 'all' && !q && result.item.group === 'files' && !result.item.weight) continue;
       const group = groups.get(result.item.group) ?? [];
       if (filter === 'all' && group.length >= PER_GROUP) continue;
       if (group.length >= 200) continue;
       group.push(result);
       groups.set(result.item.group, group);
     }
-    const order: Item['group'][] = q ? bestFirst(groups) : ['projects', 'tasks', 'files', 'commands'];
+    const order: Item['group'][] = q
+      ? bestFirst(groups)
+      : ['projects', 'tasks', 'files', 'commands', 'symbols', 'workspace'];
     return order.flatMap((g) => groups.get(g) ?? []);
   }, [items, query, filter]);
 
@@ -167,7 +258,7 @@ export function CommandPalette({
     const result = results[index];
     if (!result) return;
     onClose();
-    result.item.run();
+    result.item.run(line);
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
@@ -295,6 +386,8 @@ const PLACEHOLDERS: Record<PaletteMode, string> = {
   files: 'Go to a file',
   tasks: 'Find a task',
   commands: 'Run a command',
+  symbols: 'Go to a symbol in the file',
+  workspace: 'Go to a symbol in the workspace',
 };
 
 function TileIcon({ icon: Icon, accent = false }: { icon: LucideIcon; accent?: boolean }) {

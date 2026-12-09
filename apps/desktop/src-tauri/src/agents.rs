@@ -229,7 +229,12 @@ pub async fn agents_overview(store: State<'_, Store>, usage: State<'_, UsageStat
 
 /// Adds an account and opens Terminal on its sign-in.
 #[tauri::command]
-pub fn agent_add_account(store: State<'_, Store>, kind: AgentKind, label: String) -> Result<()> {
+pub fn agent_add_account(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+    kind: AgentKind,
+    label: String,
+) -> Result<()> {
     let label = required(label, "account name")?;
     if kind.home_variable().is_none() {
         return Err(format!(
@@ -253,6 +258,7 @@ pub fn agent_add_account(store: State<'_, Store>, kind: AgentKind, label: String
         d.settings.agent_accounts.push(account);
         Ok(())
     })?;
+    crate::user_settings::publish(&settings, &store)?;
     open_in_terminal(&store.dir(), kind, &home, false, None, &program, kind.login_args())
 }
 
@@ -290,7 +296,12 @@ pub fn agent_open(store: State<'_, Store>, account_id: String, cwd: Option<Strin
 }
 
 #[tauri::command]
-pub fn agent_set_active(store: State<'_, Store>, kind: AgentKind, account_id: String) -> Result<()> {
+pub fn agent_set_active(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+    kind: AgentKind,
+    account_id: String,
+) -> Result<()> {
     store.write(|d| {
         let id = if account_id == kind.default_account_id() {
             None
@@ -306,12 +317,17 @@ pub fn agent_set_active(store: State<'_, Store>, kind: AgentKind, account_id: St
         };
         d.settings.active_agents.set(kind, id);
         Ok(())
-    })
+    })?;
+    crate::user_settings::publish(&settings, &store)
 }
 
 /// Forgets an added account and deletes its folder and, for Claude Code on macOS, its keychain login.
 #[tauri::command]
-pub fn agent_remove_account(store: State<'_, Store>, account_id: String) -> Result<()> {
+pub fn agent_remove_account(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+    account_id: String,
+) -> Result<()> {
     let account = store.write(|d| {
         let at = d
             .settings
@@ -325,6 +341,7 @@ pub fn agent_remove_account(store: State<'_, Store>, account_id: String) -> Resu
         }
         Ok(account)
     })?;
+    crate::user_settings::publish(&settings, &store)?;
     if account.kind == AgentKind::Claude && cfg!(target_os = "macos") {
         let _ = run(
             Command::new("/usr/bin/security").args(["delete-generic-password", "-s", &keychain_service(&account.home)]),
@@ -740,6 +757,11 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         .iter()
         .map(|dir| dir.join(name))
         .find(|path| is_executable(path))
+}
+
+/// A PATH with every folder `find_program` looks in, for a program that runs others (`node` for a script).
+pub fn program_path() -> std::ffi::OsString {
+    std::env::join_paths(search_dirs()).unwrap_or_default()
 }
 
 fn search_dirs() -> Vec<PathBuf> {

@@ -15,21 +15,52 @@ export const APP_ICONS = [
   { id: 'graphite', name: 'Graphite', ground: ['#45464c', '#232428'], mark: '#e4e4e7', bar: '#a1a1aa' },
 ] as const;
 
-export type AppIconId = (typeof APP_ICONS)[number]['id'];
+/** One of the icons above, or `bg:<id>`: a ground generated with Codex, AVA's mark in white over it. */
+export type AppIconId = (typeof APP_ICONS)[number]['id'] | `bg:${string}`;
 
-type AppIcon = (typeof APP_ICONS)[number];
+type AppIcon = { id: string; ground: readonly string[]; mark: string; bar: string; image?: string };
 
-/** The icon as an SVG on the macOS icon grid: an 824 squircle with a 100 margin, as `public/logo.svg`. */
+export const BACKGROUND_PREFIX = 'bg:';
+
+/** The icon for a generated ground: its image as the ground, a white mark. */
+export function backgroundIcon(id: string, url: string): AppIcon {
+  return {
+    id: `${BACKGROUND_PREFIX}${id}`,
+    ground: ['#000000', '#000000'],
+    mark: '#ffffff',
+    bar: '#ffffff',
+    image: url,
+  };
+}
+
+/** The generated grounds, as last listed: what `applyAppIcon` draws a `bg:` icon from. */
+let backgrounds = new Map<string, string>();
+
+export function rememberBackgrounds(list: { id: string; url: string }[]) {
+  backgrounds = new Map(list.map((b) => [`${BACKGROUND_PREFIX}${b.id}`, b.url]));
+}
+
+/**
+ * The icon as an SVG on the macOS icon grid: an 824 rounded square with a 100 margin, as `public/logo.svg`. A plain
+ * macOS app icon, not a squircle: squircles are AVA's own shape inside the app.
+ */
 export function appIconSvg(icon: AppIcon): string {
   const [top, bottom] = icon.ground;
   // A light ground needs a dark edge to stand out on a light Dock or settings page.
   const edge = icon.id === 'light' ? '#000000' : '#ffffff';
+  // A generated ground: the image, cut to the shape, with a soft shadow under the mark so it reads on any picture.
+  const ground = icon.image
+    ? `<clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+<image href="${icon.image}" x="100" y="100" width="824" height="824" preserveAspectRatio="xMidYMid slice" clip-path="url(#c)"/>`
+    : `<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>`;
+  const shadow = icon.id.startsWith(BACKGROUND_PREFIX) ? ' filter="url(#s)"' : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>
-<path d="M512 100C182.4 100 100 182.4 100 512s82.4 412 412 412 412-82.4 412-412S841.6 100 512 100Z" fill="url(#g)"/>
-<path d="M512 100.5C182.8 100.5 100.5 182.8 100.5 512s82.3 411.5 411.5 411.5 411.5-82.3 411.5-411.5S841.2 100.5 512 100.5Z" fill="none" stroke="${edge}" stroke-opacity="${icon.id === 'light' ? 0.14 : 0.1}"/>
-<path d="M322 704 L512 300 L702 704" fill="none" stroke="${icon.mark}" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="436" y="560" width="152" height="60" rx="14" fill="${icon.bar}"/>
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>
+<filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000" flood-opacity="0.35"/></filter></defs>
+${ground}
+<rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="${edge}" stroke-opacity="${icon.id === 'light' ? 0.14 : 0.1}"/>
+<g${shadow}><path d="M322 704 L512 300 L702 704" fill="none" stroke="${icon.mark}" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="436" y="560" width="152" height="60" rx="14" fill="${icon.bar}"/></g>
 </svg>`;
 }
 
@@ -39,12 +70,37 @@ export function appIconUrl(icon: AppIcon): string {
 
 /** The icon drawn at 1024 px, as base64 PNG: what the Dock takes. */
 async function png(icon: AppIcon): Promise<string> {
-  const image = new Image();
-  image.src = appIconUrl(icon);
-  await image.decode();
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1024;
-  canvas.getContext('2d')?.drawImage(image, 0, 0, 1024, 1024);
+  const context = canvas.getContext('2d');
+  if (!context) return '';
+  // A generated ground is drawn here, not inside the SVG: an SVG with an image in it can taint the canvas.
+  if (icon.image) {
+    const ground = new Image();
+    ground.src = icon.image;
+    await ground.decode();
+    const side = Math.min(ground.naturalWidth, ground.naturalHeight) || 1;
+    context.save();
+    context.beginPath();
+    context.roundRect(100, 100, 824, 824, 185);
+    context.clip();
+    context.drawImage(
+      ground,
+      (ground.naturalWidth - side) / 2,
+      (ground.naturalHeight - side) / 2,
+      side,
+      side,
+      100,
+      100,
+      824,
+      824,
+    );
+    context.restore();
+  }
+  const mark = new Image();
+  mark.src = appIconUrl(icon.image ? { ...icon, image: undefined, ground: ['transparent', 'transparent'] } : icon);
+  await mark.decode();
+  context.drawImage(mark, 0, 0, 1024, 1024);
   return canvas.toDataURL('image/png').split(',')[1] ?? '';
 }
 
@@ -54,7 +110,17 @@ let applied: string = 'default';
 export async function applyAppIcon(id: string) {
   if (id === applied) return;
   applied = id;
-  const icon = APP_ICONS.find((i) => i.id === id);
+  if (id.startsWith(BACKGROUND_PREFIX) && !backgrounds.has(id)) {
+    try {
+      rememberBackgrounds(await api.iconBackgrounds());
+    } catch {
+      // The default icon, below.
+    }
+  }
+  const image = backgrounds.get(id);
+  const icon: AppIcon | undefined = image
+    ? backgroundIcon(id.slice(BACKGROUND_PREFIX.length), image)
+    : APP_ICONS.find((i) => i.id === id);
   try {
     await api.setAppIcon(!icon || icon.id === 'default' ? null : await png(icon));
   } catch (e) {

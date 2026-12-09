@@ -42,12 +42,38 @@ export type CommandId =
   | 'toggleProjects'
   | 'toggleSessions'
   | 'newTerminal'
+  | 'togglePanel'
+  | 'newPanelTerminal'
+  | 'clearTerminal'
+  | 'findInTerminal'
   | 'newBrowser'
   | 'showFiles'
   | 'showChanges'
   | 'search'
   | 'findInExplorer'
   | 'save'
+  | 'saveAll'
+  | 'formatDocument'
+  | 'toggleWordWrap'
+  | 'reopenClosedEditor'
+  | 'navigateBack'
+  | 'openKeybindings'
+  | 'sendToClaude'
+  | 'gitFetch'
+  | 'runTask'
+  | 'gitPull'
+  | 'gitPush'
+  | 'gitSync'
+  | 'gitSwitchBranch'
+  | 'gitCommit'
+  | 'openChanges'
+  | 'navigateForward'
+  | 'goToSymbol'
+  | 'goToWorkspaceSymbol'
+  | 'revealInExplorer'
+  | 'closeAllEditors'
+  | 'pinEditor'
+  | 'revertFile'
   | 'markdownPreview'
   | 'closeEditor'
   | 'nextEditor'
@@ -95,6 +121,8 @@ export const COMMANDS: Command[] = [
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
   { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
+  { id: 'sendToClaude', label: 'Send selection to Claude Code (@-mention)', group: 'Editor', keys: ['mod+alt+k'] },
+  { id: 'openKeybindings', label: 'Open keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
   { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
@@ -111,13 +139,37 @@ export const COMMANDS: Command[] = [
   { id: 'toggleSessions', label: 'Toggle the sessions', group: 'Files', keys: ['ctrl+b'] },
   { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
-  { id: 'newTerminal', label: 'New terminal', group: 'Editor', keys: ['ctrl+shift+`', 'ctrl+`'] },
-  { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+shift+o'] },
+  { id: 'newTerminal', label: 'New terminal (as a tab)', group: 'Editor', keys: ['ctrl+shift+`'] },
+  { id: 'togglePanel', label: 'Show or hide the terminal panel', group: 'Editor', keys: ['ctrl+`'] },
+  { id: 'newPanelTerminal', label: 'New terminal in the panel', group: 'Editor', keys: [] },
+  { id: 'clearTerminal', label: 'Terminal: clear', group: 'Editor', keys: [] },
+  { id: 'findInTerminal', label: 'Terminal: find', group: 'Editor', keys: [] },
+  { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
+  { id: 'runTask', label: 'Run a script or task', group: 'Files', keys: [] },
+  { id: 'gitCommit', label: 'Git: commit', group: 'Files', keys: [] },
+  { id: 'gitSwitchBranch', label: 'Git: switch or create a branch', group: 'Files', keys: [] },
+  { id: 'gitSync', label: 'Git: sync (pull, then push)', group: 'Files', keys: [] },
+  { id: 'gitPull', label: 'Git: pull', group: 'Files', keys: [] },
+  { id: 'gitPush', label: 'Git: push', group: 'Files', keys: [] },
+  { id: 'gitFetch', label: 'Git: fetch', group: 'Files', keys: [] },
   { id: 'showFiles', label: 'Show files', group: 'Files', keys: ['mod+shift+e'] },
   { id: 'showChanges', label: 'Show changes', group: 'Files', keys: ['mod+shift+g', 'ctrl+shift+g'] },
   { id: 'search', label: 'Search in files', group: 'Files', keys: ['mod+shift+f'] },
   { id: 'findInExplorer', label: 'Find in the explorer', group: 'Files', keys: ['mod+alt+f'] },
   { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
+  { id: 'saveAll', label: 'Save all', group: 'Editor', keys: ['mod+alt+s'] },
+  { id: 'formatDocument', label: 'Format the document', group: 'Editor', keys: ['alt+shift+f'] },
+  { id: 'toggleWordWrap', label: 'Toggle word wrap', group: 'Editor', keys: ['alt+z'] },
+  { id: 'reopenClosedEditor', label: 'Reopen the closed tab', group: 'Editor', keys: ['mod+shift+t'] },
+  { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
+  { id: 'openChanges', label: 'Open the file’s changes', group: 'Editor', keys: [] },
+  { id: 'navigateForward', label: 'Go forward', group: 'Editor', keys: ['ctrl+shift+-'] },
+  { id: 'goToSymbol', label: 'Go to a symbol in the file…', group: 'Editor', keys: ['mod+shift+o'] },
+  { id: 'goToWorkspaceSymbol', label: 'Go to a symbol in the workspace…', group: 'Editor', keys: ['mod+t'] },
+  { id: 'revealInExplorer', label: 'Reveal the file in the explorer', group: 'Files', keys: [] },
+  { id: 'closeAllEditors', label: 'Close all tabs of the group', group: 'Editor', keys: [] },
+  { id: 'pinEditor', label: 'Pin or unpin the tab', group: 'Editor', keys: [] },
+  { id: 'revertFile', label: 'Revert the file', group: 'Editor', keys: [] },
   { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
   { id: 'splitRight', label: 'Split the editor right', group: 'Editor', keys: ['mod+\\'] },
   { id: 'splitDown', label: 'Split the editor down', group: 'Editor', keys: ['mod+shift+\\'] },
@@ -189,6 +241,71 @@ const KEYS: Record<string, string> = {
 
 const byChord = new Map<string, CommandId>();
 for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
+const DEFAULT_KEYS = new Map(COMMANDS.map((c) => [c.id, [...c.keys]]));
+
+/** A key as keybindings.json may write it (`Cmd+Shift+T`, `option+z`) in this table's form, or null. */
+export function normalizeKey(key: string): string | null {
+  const parts = key.toLowerCase().replace(/\s+/g, '').split('+');
+  const last = parts.pop();
+  if (!last || parts.some((p) => !p)) return null;
+  const aliases: Record<string, string> = {
+    cmd: 'mod',
+    command: 'mod',
+    meta: 'mod',
+    option: 'alt',
+    opt: 'alt',
+    control: 'ctrl',
+  };
+  const mods = new Set(parts.map((p) => aliases[p] ?? p));
+  if ([...mods].some((m) => !['mod', 'ctrl', 'alt', 'shift'].includes(m))) return null;
+  // As chords() and commandFor() build them; with ⌥, Ctrl reads as `mod`.
+  const ctrlAlone = mods.has('ctrl') && !mods.has('mod') && !mods.has('alt');
+  let head = '';
+  if (ctrlAlone) head = 'ctrl+';
+  else if (mods.has('mod') || mods.has('ctrl')) head = 'mod+';
+  return `${head}${mods.has('alt') ? 'alt+' : ''}${mods.has('shift') ? 'shift+' : ''}${last}`;
+}
+
+/**
+ * keybindings.json applied over the defaults: `{ key, command }` gives the command that key (first, so menus show it)
+ * and takes it from any other; `-command` takes a key away (every key without one). Returns what could not be read.
+ */
+export function applyKeybindings(entries: unknown[]): string[] {
+  for (const command of COMMANDS) command.keys = [...(DEFAULT_KEYS.get(command.id) ?? [])];
+  const problems: string[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || !('command' in entry) || typeof entry.command !== 'string') {
+      problems.push('An entry without "command".');
+      continue;
+    }
+    const remove = entry.command.startsWith('-');
+    const id = remove ? entry.command.slice(1) : entry.command;
+    const command = COMMANDS.find((c) => c.id === id);
+    if (!command) {
+      problems.push(`No command "${id}".`);
+      continue;
+    }
+    const raw = 'key' in entry && typeof entry.key === 'string' ? entry.key : null;
+    const key = raw === null ? null : normalizeKey(raw);
+    if (raw !== null && key === null) {
+      problems.push(`"${raw}" is not a key: write it like "mod+shift+t".`);
+      continue;
+    }
+    if (remove) {
+      command.keys = key ? command.keys.filter((k) => k !== key) : [];
+      continue;
+    }
+    if (!key) {
+      problems.push(`${id}: a "key" is missing.`);
+      continue;
+    }
+    for (const other of COMMANDS) other.keys = other.keys.filter((k) => k !== key);
+    command.keys = [key, ...command.keys];
+  }
+  byChord.clear();
+  for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
+  return problems;
+}
 
 /**
  * Runs the command of each key press, in the whole window. In rich text ⌘B stays bold; elsewhere fields keep their
@@ -228,6 +345,12 @@ export function commandFor(event: KeyboardEvent): CommandId | null {
     if (id) return id;
   }
   return null;
+}
+
+/** A command's first shortcut as the Mac writes it, or nothing when it has none. */
+export function commandShortcut(id: CommandId): string | undefined {
+  const keys = COMMANDS.find((c) => c.id === id)?.keys[0];
+  return keys ? shortcutLabel(keys) : undefined;
 }
 
 /** `mod+shift+k` as the Mac writes it: ⇧⌘K. */

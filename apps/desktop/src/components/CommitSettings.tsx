@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
 import {
   COMMIT_AGENT_KEY,
+  quickAgent,
   COMMIT_MODEL_KEY,
   COMMIT_PROMPT_KEY,
   COMMIT_SKILL_KEY,
@@ -49,7 +50,7 @@ export function Field({
 
 /** How the commit box writes messages: the agent, its model, the skill its rules come from, and the prompt. */
 export function CommitWriting() {
-  const agent = useSettingValue(COMMIT_AGENT_KEY) === 'codex' ? 'codex' : 'claude';
+  const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
   const saved = useSettingValue(COMMIT_PROMPT_KEY);
   const prompt = typeof saved === 'string' && saved.trim() ? saved : DEFAULT_COMMIT_PROMPT;
   return (
@@ -61,7 +62,7 @@ export function CommitWriting() {
         </p>
       </div>
       <div role="radiogroup" aria-label="Written by" className="flex gap-1.5">
-        {(['claude', 'codex'] as const).map((kind) => (
+        {(['claude', 'codex', 'cursor'] as const).map((kind) => (
           <button
             key={kind}
             type="button"
@@ -70,13 +71,19 @@ export function CommitWriting() {
             onClick={() => set(COMMIT_AGENT_KEY, kind)}
             className="rounded-md border border-border px-3 py-1.5 text-[13px] hover:border-border-strong aria-checked:border-accent aria-checked:bg-accent/6"
           >
-            {kind === 'claude' ? 'Claude Code' : 'Codex'}
+            {{ claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' }[kind]}
           </button>
         ))}
       </div>
       <Field
         label="Model"
-        detail={agent === 'claude' ? 'Haiku when empty: quick and enough for a message.' : 'Codex’s own when empty.'}
+        detail={
+          {
+            claude: 'Haiku when empty: quick and enough for a message.',
+            codex: 'Codex’s own when empty.',
+            cursor: 'Cursor’s own when empty (cursor-agent --model, e.g. sonnet-4).',
+          }[agent]
+        }
         settingKey={COMMIT_MODEL_KEY}
         placeholder={agent === 'claude' ? 'haiku' : 'default'}
       />

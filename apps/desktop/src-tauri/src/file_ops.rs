@@ -115,7 +115,8 @@ pub fn duplicate_entry(store: State<'_, Store>, project_id: String, path: String
     Ok(relative(&root, &to))
 }
 
-/// Copies or moves `paths` into `dir`; a name already taken gets ` copy`.
+/// Copies or moves `paths` into `dir`; a name already taken gets ` copy`. Resolves to where each one went, in order
+/// (a move into its own folder stays where it was).
 #[tauri::command]
 pub fn paste_entries(
     store: State<'_, Store>,
@@ -135,6 +136,7 @@ pub fn paste_entries(
         }
         let mut to = dir.join(name);
         if to == from && cut {
+            out.push(path);
             continue;
         }
         if to.exists() {
@@ -148,6 +150,72 @@ pub fn paste_entries(
         out.push(relative(&root, &to));
     }
     Ok(out)
+}
+
+/// Moves each `from` to exactly `to` (undoing a move or a rename); a `to` already taken stops it.
+#[tauri::command]
+pub fn move_entries(store: State<'_, Store>, project_id: String, moves: Vec<(String, String)>) -> Result<()> {
+    let root = root(&store, &project_id)?;
+    for (from, to) in moves {
+        let (from, to) = (inside(&root, &from)?, inside(&root, &to)?);
+        if from == to {
+            continue;
+        }
+        if to.exists() && !to.to_string_lossy().eq_ignore_ascii_case(&from.to_string_lossy()) {
+            return Err(format!("{} already exists.", relative(&root, &to)));
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&from, &to).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// A file dropped from Finder, written into `dir` (headers `x-project`, `x-dir`, `x-name`, URI-encoded; the body is
+/// its bytes). A name already taken gets ` copy`. Resolves to its path.
+#[tauri::command]
+pub fn import_file(store: State<'_, Store>, request: tauri::ipc::Request<'_>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("No file was sent.".into());
+    };
+    let header = |name: &str| -> Result<String> {
+        let value = request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        decode_uri(value)
+    };
+    let root = root(&store, &header("x-project")?)?;
+    let dir = inside(&root, &header("x-dir")?)?;
+    let name = header("x-name")?;
+    let name = checked_name(&name)?;
+    let mut target = dir.join(name);
+    if target.exists() {
+        target = free_copy(&dir, name);
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    Ok(relative(&root, &target))
+}
+
+/// `encodeURIComponent`, undone.
+fn decode_uri(text: &str) -> Result<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = text.get(i + 1..i + 3).ok_or("A broken header.")?;
+            out.push(u8::from_str_radix(hex, 16).map_err(|e| e.to_string())?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|e| e.to_string())
 }
 
 /// Moves files to the Trash, with macOS's own `trash`.
@@ -182,6 +250,12 @@ mod tests {
         assert_eq!(free_copy(&dir, "a.ts").file_name().unwrap(), "a copy 2.ts");
         assert_eq!(free_copy(&dir, ".env").file_name().unwrap(), ".env copy");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn decodes_uri_components() {
+        assert_eq!(decode_uri("src%2Fna%C3%AFve%20file.ts").unwrap(), "src/naïve file.ts");
+        assert!(decode_uri("bad%2").is_err());
     }
 
     #[test]

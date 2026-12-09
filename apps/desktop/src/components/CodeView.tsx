@@ -1,3 +1,4 @@
+import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import {
   ChevronRight,
@@ -14,6 +15,8 @@ import {
   Sparkles,
   SquareTerminal,
   X,
+  Pin,
+  PinOff,
 } from 'lucide-react';
 import {
   type CSSProperties,
@@ -21,24 +24,43 @@ import {
   type MouseEvent,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 
-import { AGENT_NAMES, type Project, api, errorMessage } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
-import { runCommand, shortcutLabel, useCommand } from '@/lib/commands';
+import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
+import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
+import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
+import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
-import { COMMIT_AGENT_KEY, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
-import { browserGo, ideDiff, ideSelection, ideWorkspace, onIdeDiff, onIdeOpenFile } from '@/lib/native';
+import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { languageName } from '@/lib/languages';
+import { type LspSession, setLspOpener } from '@/lib/lsp';
+import {
+  browserGo,
+  ideAtMention,
+  ideDiagnostics,
+  ideDiff,
+  ideSelection,
+  ideWorkspace,
+  onIdeDiff,
+  onIdeOpenFile,
+  serveFile,
+} from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
+import { noteOpened } from '@/lib/recent';
+import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
   type Editor,
   type EditorGroup,
   type EditorTab,
+  FILE_DRAG,
   isFile,
   isFilePath,
   MAX_GROUPS,
@@ -53,7 +75,8 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
 import { SkeletonCode } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
-import { TerminalPane } from './TerminalPane';
+import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal } from './TerminalPane';
+import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
 
 /**
@@ -61,9 +84,34 @@ import { Button } from './ui';
  * next one until you edit it or double-click), a path above the text, line and column below. ⌘S saves, ⌘W closes,
  * ⌃Tab moves between files.
  */
-export function CodeView({ project, editor, visible }: { project: Project; editor: Editor; visible: boolean }) {
+export function CodeView({
+  project,
+  editor,
+  visible,
+  panel,
+  onPanel,
+}: {
+  project: Project;
+  editor: Editor;
+  visible: boolean;
+  /** The bottom panel's terminals (⌃`), kept by the project's view. */
+  panel: PanelState;
+  onPanel: (update: (state: PanelState) => PanelState) => void;
+}) {
   const { tabs, active, buffers } = editor;
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
+  const openChangesOf = useCallback((path: string) => editor.openChanges(path, false), [editor]);
+  useCommand(['clearTerminal', 'findInTerminal'], (id) => {
+    if (id === 'clearTerminal') clearFocusedTerminal();
+    else findInFocusedTerminal();
+  });
+  // Back and forward (⌃- / ⌃⇧-): the files shown before, and where the cursor was in them.
+  const history = useRef<{ back: Place[]; forward: Place[]; travelling: boolean; shown: Place | null }>({
+    back: [],
+    forward: [],
+    travelling: false,
+    shown: null,
+  });
   // Ctrl+K: the instruction box, under the selection.
   const [asking, setAsking] = useState<{
     group: string;
@@ -74,10 +122,24 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     top: number;
     left: number;
   } | null>(null);
-  const { openMenu, confirm } = useOverlay();
+  const { openMenu, choose } = useOverlay();
 
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
+  // A `file:line` ⌘-clicked in a terminal: opened when it is in the project.
+  const openFromTerminal = useCallback(
+    (path: string, line: number) => {
+      if (!root) return;
+      const parts: string[] = [];
+      for (const part of (path.startsWith('/') ? path : `${root}/${path}`).split('/')) {
+        if (part === '..') parts.pop();
+        else if (part && part !== '.') parts.push(part);
+      }
+      const absolute = `/${parts.join('/')}`;
+      if (absolute.startsWith(`${root}/`)) editor.open(absolute.slice(root.length + 1), { pin: true, line });
+    },
+    [root, editor],
+  );
   useEffect(() => {
     if (!visible || !root) return;
     ideWorkspace(
@@ -93,6 +155,18 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         })),
     );
   }, [visible, root, tabs, active, buffers]);
+  // Go to definition in another file: it opens here, when it is the project's.
+  const [servers, setServers] = useState<Map<string, LspSession>>(new Map());
+  const [indents, setIndents] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!visible || !root) return undefined;
+    setLspOpener((path, line) => {
+      if (!path.startsWith(`${root}/`)) return false;
+      editor.open(path.slice(root.length + 1), { pin: true, line: line ?? undefined });
+      return true;
+    });
+    return () => setLspOpener(null);
+  }, [visible, root, editor]);
   useEffect(() => {
     if (!visible || !root) return undefined;
     return onIdeOpenFile((path) => {
@@ -112,13 +186,58 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   }, [root, editor]);
   // Autocomplete from a local model (settings: editor.autocomplete), off without one.
   const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
+  // On save, as VS Code's settings say.
+  const formatOnSave = useSettingValue('editor.formatOnSave') === true;
+  const wordWrap = useSettingValue(WORD_WRAP_KEY) === 'on';
+  const trimSetting = useSettingValue('files.trimTrailingWhitespace') === true;
+  const finalSetting = useSettingValue('files.insertFinalNewline') === true;
+  const [formatError, setFormatError] = useState<string | null>(null);
+
+  /** The file's text formatted by the project's formatter, put in the editor; null when it could not. */
+  async function format(path: string): Promise<string | null> {
+    const text = buffers.get(path)?.text;
+    if (text === null || text === undefined) return null;
+    setFormatError(null);
+    try {
+      const formatted = await api.formatFile(project.id, path, text);
+      if (formatted.text !== text) editor.edit(path, formatted.text);
+      return formatted.text;
+    } catch (e) {
+      setFormatError(errorMessage(e));
+      return null;
+    }
+  }
+
+  /** The text to save: formatted, trailing spaces trimmed, a final newline, as settings.json asks. */
+  async function prepared(path: string): Promise<string | undefined> {
+    let text = buffers.get(path)?.text;
+    if (text === null || text === undefined) return undefined;
+    if (formatOnSave) text = (await format(path)) ?? text;
+    // .editorconfig over settings.json, as its extension does in VS Code.
+    const config = await editorConfigOf(project.id, path);
+    const trimTrailing = config?.trimTrailingWhitespace ?? trimSetting;
+    const finalNewline = config?.insertFinalNewline ?? finalSetting;
+    if (trimTrailing) text = text.replace(/[ \t]+$/gm, '');
+    if (finalNewline && text.length > 0 && !text.endsWith('\n')) text += '\n';
+    return text;
+  }
   const autocomplete =
     typeof completeModel === 'string' && completeModel.trim()
       ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
       : undefined;
   const selectionTimer = useRef<number | undefined>(undefined);
+  // The last selection, for ⌥⌘K: its file and lines (from 0), none when it is empty.
+  const lastSelection = useRef<{ filePath: string; lines: [number, number] | null } | null>(null);
   function reportSelection(view: EditorView, path: string) {
     if (!root || !path) return;
+    const { from, to } = view.state.selection.main;
+    const last = view.state.doc.lineAt(to);
+    lastSelection.current = {
+      filePath: `${root}/${path}`,
+      // A selection ending at a line's start does not take that line, as in VS Code.
+      lines:
+        from === to ? null : [view.state.doc.lineAt(from).number - 1, last.number - 1 - (to === last.from ? 1 : 0)],
+    };
     window.clearTimeout(selectionTimer.current);
     selectionTimer.current = window.setTimeout(() => {
       const { from, to } = view.state.selection.main;
@@ -139,16 +258,24 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   async function close(path: string, at?: number) {
     // Closing a diff rejects it: Claude Code stops waiting.
     if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
-    // A file another group still shows loses nothing.
-    const elsewhere = editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path));
-    if (!elsewhere && dirty(buffers.get(path))) {
-      const ok = await confirm({
-        title: `Close ${baseName(path)} without saving?`,
-        body: 'Its unsaved changes will be lost.',
-        confirmLabel: 'Close without saving',
-        danger: true,
+    // A working tree diff edits its file: the same question as closing the file.
+    const file = path.startsWith('changes:') ? path.slice(8) : path;
+    // A file another group, or another tab, still shows loses nothing.
+    const elsewhere =
+      editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path)) ||
+      (file !== path && tabs.some((t) => t.path === file));
+    if (!elsewhere && dirty(buffers.get(file))) {
+      const choice = await choose({
+        title: `Save the changes to ${baseName(file)}?`,
+        body: 'Your changes will be lost if you don’t save them.',
+        choices: [
+          { id: 'discard', label: 'Don’t save' },
+          { id: 'save', label: 'Save' },
+        ],
       });
-      if (!ok) return;
+      if (choice === null) return;
+      if (choice === 'save' && !(await editor.save(file))) return;
+      if (choice === 'discard') editor.discard(file);
     }
     editor.close(path, at);
   }
@@ -162,14 +289,76 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     localStorage.setItem('ava.markdown.mode', mode);
   }
   const fileActive = active !== null && isFilePath(active);
+  useEffect(() => {
+    const h = history.current;
+    const here = active && isFilePath(active) ? active : null;
+    if (here) noteOpened(project.id, here);
+    if (h.shown && here && h.shown.path !== here && !h.travelling) {
+      h.back = [...h.back, h.shown].slice(-50);
+      h.forward = [];
+    }
+    h.travelling = false;
+    if (here) h.shown = { path: here, line: h.shown?.path === here ? h.shown.line : 1 };
+  }, [active, project.id]);
+  useEffect(() => {
+    const h = history.current;
+    if (cursor && h.shown) h.shown = { ...h.shown, line: cursor.line };
+  }, [cursor]);
+  function travel(step: 'back' | 'forward') {
+    const h = history.current;
+    const from = step === 'back' ? h.back : h.forward;
+    let to = from.pop();
+    // A file closed since is skipped.
+    while (to && !isFilePath(to.path)) to = from.pop();
+    if (!to) return;
+    if (h.shown) (step === 'back' ? h.forward : h.back).push(h.shown);
+    h.travelling = true;
+    h.shown = to;
+    editor.open(to.path, { pin: true, line: to.line });
+  }
   const markdown = fileActive && isMarkdown(active);
 
   useCommand(
-    ['save', 'closeEditor', 'nextEditor', 'previousEditor', 'markdownPreview', 'splitRight', 'splitDown'],
+    [
+      'save',
+      'saveAll',
+      'formatDocument',
+      'toggleWordWrap',
+      'reopenClosedEditor',
+      'navigateBack',
+      'navigateForward',
+      'openChanges',
+      'closeAllEditors',
+      'pinEditor',
+      'revertFile',
+      'closeEditor',
+      'nextEditor',
+      'previousEditor',
+      'markdownPreview',
+      'splitRight',
+      'splitDown',
+      'sendToClaude',
+    ],
     (id) => {
       if (!visible) return;
+      if (id === 'sendToClaude' && active && fileActive) {
+        const filePath = `${root}/${active}`;
+        const lines = lastSelection.current?.filePath === filePath ? lastSelection.current.lines : null;
+        void ideAtMention(filePath, lines?.[0] ?? null, lines?.[1] ?? null);
+      }
+      if (id === 'saveAll') void editor.saveAll();
+      if (id === 'formatDocument' && active && fileActive) void format(active);
+      if (id === 'reopenClosedEditor') editor.reopen();
+      if (id === 'navigateBack') travel('back');
+      if (id === 'openChanges' && active && fileActive) editor.openChanges(active, false);
+      if (id === 'navigateForward') travel('forward');
+      if (id === 'closeAllEditors') editor.closeWhere(editor.focus, () => true);
+      if (id === 'pinEditor' && active) editor.togglePinned(active);
+      if (id === 'toggleWordWrap') void setSetting(WORD_WRAP_KEY, wordWrap ? 'off' : 'on');
+      if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
+      if (id === 'save' && active?.startsWith('changes:')) void saveAndReload(active.slice(8));
       if (id === 'closeEditor' && active) void close(active);
       if (id === 'nextEditor') editor.cycle(1);
       if (id === 'previousEditor') editor.cycle(-1);
@@ -180,7 +369,25 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 
   // A page AVA serves reloads when one of its files is saved.
   async function saveAndReload(path: string) {
-    await editor.save(path);
+    // Changed on disk while edited here (by an agent, often): which version stays.
+    if (buffers.get(path)?.conflict) {
+      const choice = await choose({
+        title: `${baseName(path)} changed on disk`,
+        body: 'It was changed outside the editor while you edited it here.',
+        choices: [
+          { id: 'theirs', label: 'Take the disk’s version' },
+          { id: 'mine', label: 'Keep mine' },
+        ],
+      });
+      if (choice === null) return;
+      if (choice === 'theirs') {
+        editor.revert(path);
+        return;
+      }
+      await editor.save(path, true, await prepared(path));
+    } else {
+      await editor.save(path, false, await prepared(path));
+    }
     for (const tab of tabs) {
       if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
         void browserGo(tab.path, 'reload').catch(() => {});
@@ -194,13 +401,13 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       {
         label: 'New terminal',
         icon: SquareTerminal,
-        shortcut: shortcutLabel('newTerminal'),
+        shortcut: commandShortcut('newTerminal'),
         onSelect: () => editor.openTerminal(),
       },
       {
         label: 'New browser tab',
         icon: Globe,
-        shortcut: shortcutLabel('newBrowser'),
+        shortcut: commandShortcut('newBrowser'),
         onSelect: () => editor.openBrowser('https://duckduckgo.com', 'New tab'),
       },
     ]);
@@ -213,14 +420,14 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       {
         label: 'Split right',
         icon: Columns2,
-        shortcut: shortcutLabel('splitRight'),
+        shortcut: commandShortcut('splitRight'),
         disabled: full,
         onSelect: () => editor.split('columns'),
       },
       {
         label: 'Split down',
         icon: Rows2,
-        shortcut: shortcutLabel('splitDown'),
+        shortcut: commandShortcut('splitDown'),
         disabled: full,
         onSelect: () => editor.split('rows'),
       },
@@ -237,13 +444,20 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     const elsewhere = new Set(editor.groups.filter((_, i) => i !== at).flatMap((g) => g.paths));
     const unsaved = group.paths.filter((p) => !elsewhere.has(p) && dirty(buffers.get(p)));
     if (unsaved.length > 0) {
-      const ok = await confirm({
-        title: `Close the group without saving ${unsaved.length === 1 ? baseName(unsaved[0] ?? '') : `${unsaved.length} files`}?`,
-        body: 'Their unsaved changes will be lost.',
-        confirmLabel: 'Close without saving',
-        danger: true,
+      const choice = await choose({
+        title: `Save the changes to ${unsaved.length === 1 ? baseName(unsaved[0] ?? '') : `${unsaved.length} files`}?`,
+        body: 'Your changes will be lost if you don’t save them.',
+        choices: [
+          { id: 'discard', label: 'Don’t save' },
+          { id: 'save', label: unsaved.length === 1 ? 'Save' : 'Save all' },
+        ],
       });
-      if (!ok) return;
+      if (choice === null) return;
+      if (choice === 'save') {
+        const saved = await Promise.all(unsaved.map((p) => editor.save(p)));
+        if (!saved.every(Boolean)) return;
+      }
+      if (choice === 'discard') for (const p of unsaved) editor.discard(p);
     }
     editor.closeGroup(at);
   }
@@ -268,10 +482,23 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         : [];
     const moves = [...splitting, ...others];
     const moving = moves.length > 0 ? ['separator' as const, ...moves] : [];
+    const index = editor.groups[at]?.paths.indexOf(path) ?? -1;
+    const closing = [
+      { label: 'Close others', onSelect: () => editor.closeOthers(path, at) },
+      { label: 'Close to the right', onSelect: () => editor.closeWhere(at, (_, i) => i > index) },
+      { label: 'Close saved', onSelect: () => editor.closeWhere(at, (p) => !dirty(buffers.get(p))) },
+      { label: 'Close all', onSelect: () => editor.closeWhere(at, () => true) },
+    ];
+    const pinning = {
+      label: tab?.pinned ? 'Unpin' : 'Pin',
+      icon: tab?.pinned ? PinOff : Pin,
+      onSelect: () => editor.togglePinned(path),
+    };
     if (tab && !isFilePath(path)) {
       openMenu(event, [
         { label: 'Close', onSelect: () => editor.close(path, at) },
-        { label: 'Close others', onSelect: () => editor.closeOthers(path) },
+        ...closing,
+        pinning,
         ...(tab.kind === 'browser'
           ? [
               'separator' as const,
@@ -285,8 +512,9 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     }
     openMenu(event, [
       { label: 'Close', onSelect: () => void close(path, at) },
-      { label: 'Close others', onSelect: () => editor.closeOthers(path) },
+      ...closing,
       'separator',
+      pinning,
       { label: 'Keep open', disabled: !tab?.preview, onSelect: () => editor.pin(path) },
       { label: 'Copy relative path', onSelect: () => void navigator.clipboard.writeText(path) },
       {
@@ -324,6 +552,31 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     };
   }, [active, saved, project.id, project.path]);
 
+  // The time card says which files and languages the time went to.
+  useEffect(() => {
+    if (!visible || !active || !fileActive) return undefined;
+    setEditing({ file: active, language: languageName(active) });
+    return () => setEditing(null);
+  }, [visible, active, fileActive]);
+
+  // Claude Code's getDiagnostics reads the linters' problems too.
+  useEffect(() => {
+    if (!root || !lint || lint.running) return;
+    ideDiagnostics(
+      `file://${encodeURI(`${root}/${lint.path}`)}`,
+      'lint',
+      lint.result.diagnostics.map((d) => ({
+        message: d.message,
+        severity: ({ error: 'Error', warning: 'Warning', info: 'Information' } as const)[d.severity],
+        range: {
+          start: { line: d.line - 1, character: d.column - 1 },
+          end: { line: d.endLine - 1, character: d.endColumn - 1 },
+        },
+        source: d.source,
+      })),
+    );
+  }, [lint, root]);
+
   // The status bar shows the problems of the file on screen.
   useEffect(() => {
     // Nothing to say for a file no linter reads, a Markdown file say.
@@ -346,7 +599,16 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
   const activeTab = tabs.find((t) => t.path === active);
   useEffect(() => {
     if (!visible || !activeTab) {
-      reportActivity({ file: null, line: null, column: null, language: null, terminal: null, browser: false });
+      reportActivity({
+        file: null,
+        line: null,
+        column: null,
+        language: null,
+        lines: null,
+        size: null,
+        terminal: null,
+        browser: false,
+      });
       return;
     }
     reportActivity({
@@ -355,6 +617,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       line: fileActive ? (cursor?.line ?? 1) : null,
       column: fileActive ? (cursor?.column ?? 1) : null,
       editing: fileActive && dirty(buffers.get(active)),
+      ...measure(fileActive ? buffers.get(active)?.text : undefined),
       terminal: activeTab.kind === 'terminal' ? { agent: activeTab.agent ? agentLabel(activeTab.agent) : null } : null,
       browser: activeTab.kind === 'browser',
     });
@@ -381,16 +644,34 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
-    if (x > 0.66 && x - 0.66 >= y - 0.66) return 'right';
-    if (y > 0.66) return 'bottom';
-    return 'center';
+    // The nearest edge within a quarter of the group, else the whole group.
+    const [zone, distance] = (
+      [
+        ['left', x],
+        ['right', 1 - x],
+        ['top', y],
+        ['bottom', 1 - y],
+      ] as const
+    ).reduce((best, edge) => (edge[1] < best[1] ? edge : best));
+    return distance < 0.25 ? zone : 'center';
+  };
+  const dragged = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG) || e.dataTransfer.types.includes(FILE_DRAG);
+  /** Dropped on a tab of a strip: the tab it goes before (null: last), by which half of the tab it fell on. */
+  const beforeTab = (e: DragEvent, at: number): string | null => {
+    const tab = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-path]') : null;
+    const path = tab?.dataset.path;
+    if (!tab || !path) return null;
+    const rect = tab.getBoundingClientRect();
+    if (e.clientX < rect.left + rect.width / 2) return path;
+    const paths = groups[at]?.paths ?? [];
+    return paths[paths.indexOf(path) + 1] ?? null;
   };
   const dropProps = (at: number, body = true) => ({
     onDragOverCapture: (e: DragEvent) => {
-      if (!e.dataTransfer.types.includes(TAB_DRAG)) return;
+      if (!dragged(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      e.dataTransfer.dropEffect = 'move';
+      e.dataTransfer.dropEffect = e.dataTransfer.types.includes(FILE_DRAG) ? 'copy' : 'move';
       const zone = zoneOf(e, body);
       setDropping((d) => (d?.at === at && d.zone === zone ? d : { at, zone }));
     },
@@ -399,15 +680,28 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
       setDropping((d) => (d?.at === at ? null : d));
     },
     onDropCapture: (e: DragEvent) => {
-      const zone = dropping?.at === at ? dropping.zone : 'center';
+      // Where it fell, read again: the hint's state may lag behind the last move.
+      const zone = zoneOf(e, body);
       setDropping(null);
+      const how = zone === 'left' || zone === 'right' ? 'columns' : 'rows';
+      const first = zone === 'left' || zone === 'top';
+      // A file from the explorer: opened in this group, or in a new one at that edge.
+      const file = e.dataTransfer.getData(FILE_DRAG);
+      if (file) {
+        e.preventDefault();
+        e.stopPropagation();
+        editor.focusGroup(at);
+        editor.open(file, { pin: true });
+        if (zone !== 'center') editor.splitWith(file, at, at, how, first);
+        return;
+      }
       const data = e.dataTransfer.getData(TAB_DRAG);
       if (!data) return;
       e.preventDefault();
       e.stopPropagation();
       const [from, path] = [Number(data.slice(0, data.indexOf(':'))), data.slice(data.indexOf(':') + 1)];
-      if (zone === 'center') editor.move(path, from, at);
-      else editor.splitWith(path, from, at, zone === 'right' ? 'columns' : 'rows');
+      if (zone === 'center') editor.move(path, from, at, body ? null : beforeTab(e, at));
+      else editor.splitWith(path, from, at, how, first);
     },
   });
   const dropHint = (at: number) => (dropping?.at === at ? <DropHint zone={dropping.zone} /> : null);
@@ -448,6 +742,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                 buffers={buffers}
                 onActivate={(path) => editor.activate(at, path)}
                 onPin={(path) => editor.pin(path)}
+                onUnpin={(path) => editor.togglePinned(path)}
                 onClose={(path) => void close(path, at)}
                 onMenu={(e, path) => menu(e, path, at)}
                 onAdd={(e) => addMenu(e, at)}
@@ -475,6 +770,16 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                   onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
                 />
               )}
+              {shown?.kind === 'changes' && (
+                <ChangesBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  text={shown.staged ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
+                />
+              )}
               {shown?.kind === 'diff' && (
                 <DiffBody
                   key={`${shown.path}:${shown.proposed?.length ?? 0}`}
@@ -497,6 +802,11 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
               )}
               {file !== null && (
                 <FileBody
+                  onIndent={(label) => setIndents((m) => (m.get(file) === label ? m : new Map(m).set(file, label)))}
+                  onOpenChanges={openChangesOf}
+                  onLsp={(session) =>
+                    setServers((m) => (m.get(file)?.kind === session.kind ? m : new Map(m).set(file, session)))
+                  }
                   projectId={project.id}
                   path={file}
                   buffer={buffers.get(file)}
@@ -564,6 +874,7 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
                   workspace={tab.workspace ?? project.path ?? null}
                   visible={shown}
                   onTitle={(title) => editor.describe(tab.path, { title })}
+                  onOpenFile={openFromTerminal}
                 />
               ) : (
                 <BrowserPane
@@ -583,22 +894,75 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
         <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border px-3 text-[11px] text-muted tabular-nums">
           <span>{dirty(buffer) ? 'Unsaved changes' : 'Saved'}</span>
           {editor.error && <span className="text-danger">{editor.error}</span>}
+          {formatError && (
+            <button
+              type="button"
+              className="truncate text-danger"
+              title={formatError}
+              onClick={() => setFormatError(null)}
+            >
+              {formatError}
+            </button>
+          )}
           {many && <span className="text-faint">Group {focus + 1}</span>}
           <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
+          {indents.get(active) && (
+            <span title="Indentation: .editorconfig, else the file's, else settings.json">{indents.get(active)}</span>
+          )}
+          <ServerStatus
+            session={servers.get(active)}
+            onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
+          />
+          {buffer.encoding && (
+            <StatusSelect
+              label="Encoding, applied at the next save"
+              value={buffer.encoding}
+              options={ENCODINGS.map((e) => ({ value: e.id, label: e.label }))}
+              onChange={(encoding) => {
+                const picked = ENCODINGS.find((e) => e.id === encoding);
+                if (picked) editor.reformat(active, { encoding: picked.id });
+              }}
+            />
+          )}
+          {buffer.eol && (
+            <StatusSelect
+              label="Line endings, applied at the next save"
+              value={buffer.eol}
+              options={[
+                { value: 'lf', label: 'LF' },
+                { value: 'crlf', label: 'CRLF' },
+              ]}
+              onChange={(eol) => editor.reformat(active, { eol: eol === 'crlf' ? 'crlf' : 'lf' })}
+            />
+          )}
           <span>{languageName(active)}</span>
         </footer>
       )}
+      <TerminalPanel
+        projectId={project.id}
+        dir={null}
+        state={panel}
+        visible={visible}
+        onState={onPanel}
+        onOpenFile={openFromTerminal}
+      />
     </div>
   );
 }
 
 const TAB_DRAG = 'application/x-ava-tab';
 
-type DropZone = 'center' | 'right' | 'bottom';
+type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
 
-/** Where a dragged tab would land: the whole group, or a new group on its right or below. */
+/** Where a dragged tab or file would land: the whole group, or a new group at one of its edges. */
 function DropHint({ zone }: { zone: DropZone }) {
-  const place = { center: 'inset-1', right: 'inset-y-1 right-1 left-1/2', bottom: 'inset-x-1 bottom-1 top-1/2' }[zone];
+  const place = {
+    center: 'inset-1',
+    left: 'inset-y-1 left-1 right-1/2',
+    right: 'inset-y-1 right-1 left-1/2',
+    top: 'inset-x-1 top-1 bottom-1/2',
+    bottom: 'inset-x-1 bottom-1 top-1/2',
+  }[zone];
   return (
     <div
       aria-hidden
@@ -750,6 +1114,7 @@ function GroupStrip({
   buffers,
   onActivate,
   onPin,
+  onUnpin,
   onClose,
   onMenu,
   onAdd,
@@ -767,6 +1132,7 @@ function GroupStrip({
   buffers: Editor['buffers'];
   onActivate: (path: string) => void;
   onPin: (path: string) => void;
+  onUnpin: (path: string) => void;
   onClose: (path: string) => void;
   onMenu: (event: MouseEvent, path: string) => void;
   onAdd: (event: MouseEvent) => void;
@@ -829,21 +1195,40 @@ function GroupStrip({
                 />
               )}
               <TabIcon tab={tab} />
-              <span className={`truncate ${tab.preview ? 'italic' : ''}`}>{tabLabel(tab)}</span>
-              <button
-                type="button"
-                aria-label={`Close ${tabLabel(tab)}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose(path);
-                }}
-                className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
-                  changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                }`}
+              <span
+                className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
               >
-                {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
-                <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
-              </button>
+                {tabLabel(tab)}
+              </span>
+              {tab.pinned && !changed ? (
+                <button
+                  type="button"
+                  aria-label={`Unpin ${tabLabel(tab)}`}
+                  title="Pinned: click to unpin"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUnpin(path);
+                  }}
+                  className="grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground"
+                >
+                  <Pin className="size-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Close ${tabLabel(tab)}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose(path);
+                  }}
+                  className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
+                    changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  }`}
+                >
+                  {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
+                  <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
+                </button>
+              )}
             </div>
           );
         })}
@@ -899,8 +1284,15 @@ function FileBody({
   onOpenFile,
   onInlineEdit,
   projectId,
+  onLsp,
+  onOpenChanges,
+  onIndent,
 }: {
   projectId: string;
+  /** The file's indentation, as the status bar writes it: "Spaces: 2", "Tab size: 4". */
+  onIndent: (label: string) => void;
+  onLsp: (session: LspSession) => void;
+  onOpenChanges: (path: string) => void;
   path: string;
   buffer: Editor['buffers'] extends Map<string, infer B> ? B | undefined : never;
   mode: MarkdownMode;
@@ -915,6 +1307,50 @@ function FileBody({
   onOpenFile: (path: string) => void;
   onInlineEdit: (view: EditorView) => void;
 }) {
+  const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none';
+  const blameOn = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  // The staged text, read again when git's state moves (staging, a commit) or the window comes back.
+  const [base, setBase] = useState<string | null>(null);
+  const [baseRead, setBaseRead] = useState(0);
+  useEffect(() => {
+    if (!gitGutterOn) return undefined;
+    let live = true;
+    void api.scmBase(projectId, path).then(
+      (text) => live && setBase(text),
+      () => live && setBase(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, path, baseRead, gitGutterOn]);
+  useEffect(() => watchFolder(projectId, (change) => change.git && setBaseRead((n) => n + 1)), [projectId]);
+  useEffect(() => {
+    const onFocus = () => setBaseRead((n) => n + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+  const saved = !dirty(buffer);
+  const git = useMemo(
+    () => ({
+      base: gitGutterOn ? base : null,
+      // Lines of the file as saved: no blame while it has unsaved changes.
+      blame: blameOn && saved ? (line: number) => api.scmBlame(projectId, path, line) : null,
+      onChanges: () => onOpenChanges(path),
+    }),
+    [gitGutterOn, base, blameOn, saved, projectId, path, onOpenChanges],
+  );
+  const options = useEditorOptions();
+  const editorConfig = useEditorConfig(projectId, path);
+  const savedText = buffer?.saved ?? null;
+  const indentLabel = useMemo(() => {
+    if (savedText === null) return null;
+    const indent = indentationOf(options, editorConfig, Text.of(savedText.split('\n')));
+    return indent.tabs ? `Tab size: ${indent.size || options.tabSize}` : `Spaces: ${indent.size}`;
+  }, [savedText, options, editorConfig]);
+  useEffect(() => {
+    if (indentLabel) onIndent(indentLabel);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
+  }, [indentLabel]);
   const parts = path.split('/');
   return (
     <>
@@ -941,7 +1377,10 @@ function FileBody({
       </nav>
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
       {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
-      {buffer && (buffer.binary || buffer.tooLarge) && (
+      {buffer && (buffer.binary || buffer.tooLarge) && isImage(path) && (
+        <ImagePreview projectId={projectId} path={path} />
+      )}
+      {buffer && (buffer.binary || buffer.tooLarge) && !isImage(path) && (
         <div className="grid flex-1 place-items-center text-center text-muted">
           <p className="max-w-sm">
             {buffer.binary
@@ -965,6 +1404,11 @@ function FileBody({
               onSelect={onSelect}
               complete={complete}
               onInlineEdit={onInlineEdit}
+              lsp={projectId}
+              onLsp={onLsp}
+              options={options}
+              editorConfig={editorConfig}
+              git={git}
             />
           </div>
           {mode !== 'code' && (
@@ -1021,24 +1465,12 @@ function Hint({ label, keys, onClick }: { label: string; keys: string; onClick: 
   );
 }
 
-const LANGUAGES: [RegExp, string][] = [
-  [/\.tsx?$/, 'TypeScript'],
-  [/\.jsx?$|\.mjs$|\.cjs$/, 'JavaScript'],
-  [/\.rs$/, 'Rust'],
-  [/\.py$/, 'Python'],
-  [/\.go$/, 'Go'],
-  [/\.json$/, 'JSON'],
-  [/\.md$/, 'Markdown'],
-  [/\.css$/, 'CSS'],
-  [/\.html?$/, 'HTML'],
-  [/\.ya?ml$/, 'YAML'],
-  [/\.toml$/, 'TOML'],
-  [/\.sh$/, 'Shell'],
-  [/\.sql$/, 'SQL'],
-];
-
-function languageName(path: string): string {
-  return LANGUAGES.find(([pattern]) => pattern.test(path))?.[1] ?? 'Plain text';
+/** A file's lines and bytes, for Discord's {total_lines} and {file_size}. */
+function measure(text: string | null | undefined): { lines: number | null; size: number | null } {
+  if (text === undefined || text === null) return { lines: null, size: null };
+  let lines = 1;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines += 1;
+  return { lines, size: new TextEncoder().encode(text).length };
 }
 
 const EMPTY: LintResult = { linters: [], diagnostics: [] };
@@ -1069,6 +1501,7 @@ function TabIcon({ tab }: { tab: EditorTab }) {
   if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
+  if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -1091,7 +1524,7 @@ function InlineEdit({
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const agent = useSettingValue(COMMIT_AGENT_KEY) === 'codex' ? 'codex' : 'claude';
+  const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
   const model = useSettingValue(COMMIT_MODEL_KEY);
 
   async function run() {
@@ -1197,5 +1630,182 @@ function DiffBody({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * A file's git changes, as VS Code's diff: the staged text against HEAD (read only), or the working tree against the
+ * index, edited in place (the file's own buffer, ⌘S saves it) with a button on each change to revert it.
+ */
+function ChangesBody({
+  projectId,
+  tab,
+  text,
+  onEdit,
+  onOpenFile,
+}: {
+  projectId: string;
+  tab: EditorTab;
+  /** The working tree's text (the file's buffer); null for staged changes or while it loads. */
+  text: string | null;
+  onEdit: (text: string) => void;
+  onOpenFile: () => void;
+}) {
+  const file = tab.file ?? '';
+  const staged = Boolean(tab.staged);
+  const [sides, setSides] = useState<{ original: string; staged: string | null; read: number } | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let live = true;
+    // HEAD against the index for staged changes; the index against the working tree otherwise.
+    void Promise.all([api.scmShow(projectId, file, !staged), staged ? api.scmShow(projectId, file, true) : null]).then(
+      ([original, index]) => {
+        if (!live) return;
+        setSides((s) =>
+          s?.original === original && s.staged === index ? s : { original, staged: index, read: Date.now() },
+        );
+      },
+      () => live && setSides({ original: '', staged: staged ? '' : null, read: Date.now() }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, file, staged, version]);
+  // Staging or a commit elsewhere moves the index: read it again.
+  useEffect(() => watchFolder(projectId, (change) => change.git && setVersion((v) => v + 1)), [projectId]);
+  useEffect(() => {
+    const onFocus = () => setVersion((v) => v + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+  const modified = staged ? (sides?.staged ?? null) : text;
+  return (
+    <>
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
+        <GitCompare className="size-4 shrink-0 text-muted" />
+        <span className="min-w-0 truncate">
+          <span className="font-medium">{file}</span>
+          <span className="text-muted">
+            {staged ? ' · staged changes, against HEAD' : ' · changes, against what is staged'}
+          </span>
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Button variant="ghost" onClick={onOpenFile}>
+            Open the file
+          </Button>
+        </div>
+      </div>
+      {sides === null || modified === null ? (
+        <SkeletonCode label={`Opening the changes to ${baseName(file)}`} />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <CodeEditor
+            key={sides.read}
+            path={file}
+            text={modified}
+            original={sides.original}
+            readOnly={staged}
+            controls={staged ? 'none' : 'revert'}
+            reveal={null}
+            onChange={staged ? () => {} : onEdit}
+            onCursor={() => {}}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A place in a file, for back and forward. */
+type Place = { path: string; line: number };
+
+const isImage = (path: string) => /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?)$/i.test(path);
+
+/** An image file, shown as it is, on a checkerboard so transparent pixels show. */
+function ImagePreview({ projectId, path }: { projectId: string; path: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void serveFile(projectId, path).then((served) => live && setUrl(served));
+    return () => {
+      live = false;
+    };
+  }, [projectId, path]);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="grid min-h-0 flex-1 place-items-center overflow-auto bg-[conic-gradient(var(--color-hover)_25%,transparent_0_50%,var(--color-hover)_0_75%,transparent_0)] bg-[length:16px_16px] p-6">
+        {url && (
+          <img
+            src={url}
+            alt={baseName(path)}
+            onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+            className="max-h-full max-w-full object-contain shadow-sm"
+          />
+        )}
+      </div>
+      {size && (
+        <p className="shrink-0 border-t border-border px-3 py-1 text-[11px] text-muted tabular-nums">
+          {size.width} × {size.height}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The file's language server in the status bar: its name, or a button that installs the missing one. */
+function ServerStatus({
+  session,
+  onInstall,
+}: {
+  session: LspSession | undefined;
+  onInstall: (name: string, install: string) => void;
+}) {
+  if (session?.kind === 'ready') {
+    return (
+      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename">
+        {session.name}
+      </span>
+    );
+  }
+  if (session?.kind !== 'missing') return null;
+  return (
+    <button
+      type="button"
+      title={`No ${session.name} on this Mac: runs “${session.install}” in a terminal; reopen the file after`}
+      onClick={() => onInstall(session.name, session.install)}
+      className="text-accent hover:underline"
+    >
+      Install {session.name}
+    </button>
+  );
+}
+
+/** A setting of the open file in the status bar: its value as text, a menu to change it. */
+function StatusSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      title={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="cursor-pointer appearance-none rounded bg-transparent px-1 hover:bg-hover hover:text-foreground"
+    >
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
   );
 }

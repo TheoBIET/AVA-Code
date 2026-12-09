@@ -69,7 +69,7 @@ impl Awake {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, mode: KeepAwake) {
+    pub(crate) fn set(&self, mode: KeepAwake) {
         self.lock().mode = mode;
         self.apply();
     }
@@ -116,11 +116,17 @@ pub fn keep_awake_status(awake: State<'_, Awake>) -> KeepAwakeStatus {
 }
 
 #[tauri::command]
-pub fn set_keep_awake(store: State<'_, Store>, awake: State<'_, Awake>, mode: KeepAwake) -> Result<KeepAwakeStatus> {
+pub fn set_keep_awake(
+    store: State<'_, Store>,
+    awake: State<'_, Awake>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+    mode: KeepAwake,
+) -> Result<KeepAwakeStatus> {
     store.write(|d| {
         d.settings.keep_awake = mode;
         Ok(())
     })?;
+    crate::user_settings::publish(&settings, &store)?;
     awake.set(mode);
     Ok(awake.status())
 }

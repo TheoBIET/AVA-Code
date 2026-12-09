@@ -1,12 +1,14 @@
 name: Release
 
 # A `v*` tag publishes a release: the macOS installers, signed for the updater, and `latest.json`, which installed copies
-# of AVA Code read to find a newer version. Two channels:
+# of AVA Code read to find a newer version. Channels:
 # - stable, a `vX.Y.Z` tag on `main`: the latest release
 #   (https://github.com/TheoBIET/AVA-Code/releases/latest/download/latest.json);
+# - rc, a `vX.Y.Z-rc.N` tag: a pre-release; its latest.json, and a newer stable one, go on the `rc-channel` release;
 # - experimental, a `vX.Y.Z-exp.N` tag on `experimental`: a pre-release, never `latest`, so stable copies never see it.
-#   Its latest.json goes on the `experimental-channel` release, which experimental copies read; a stable release newer
-#   than what is there goes there too.
+#   Its latest.json goes on the `experimental-channel` release, which experimental copies read; a newer release
+#   candidate or stable release goes there too.
+# The develop channel (one branch's build) has its own workflow, branch-build.yml.
 on:
   push:
     tags: ['v*']
@@ -129,21 +131,25 @@ jobs:
           else
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi
-      # The experimental channel: this latest.json when it is an experimental release, or a stable one newer than the
-      # version the channel holds (semver: 0.2.0 is newer than 0.2.0-exp.3).
-      - name: Feed the experimental channel
+      # The channels' feeds: this latest.json when it is newer than the version a channel holds (semver: 0.2.0 is newer
+      # than 0.2.0-rc.1, itself newer than 0.2.0-exp.3). Builds finish out of order, so an older one never replaces a
+      # newer one. Experimental takes everything; rc takes release candidates and stable versions.
+      - name: Feed the update channels
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE: ${{ needs.release.outputs.prerelease }}
         run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir new
-          if ! gh release view experimental-channel --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create experimental-channel --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
-              --target "$GITHUB_SHA" --title "Experimental channel" \
-              --notes "Not an installer: the latest.json that copies of AVA Code on the experimental channel read."
-          fi
-          gh release download experimental-channel --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir old || true
-          newer=$(python3 - <<'PY'
+          channels=experimental-channel
+          case "$GITHUB_REF_NAME" in *-exp.*) ;; *) channels="$channels rc-channel" ;; esac
+          for channel in $channels; do
+            if ! gh release view "$channel" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release create "$channel" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+                --target "$GITHUB_SHA" --title "Update channel: ${channel%-channel}" \
+                --notes "Not an installer: the latest.json that copies of AVA Code on this channel read."
+            fi
+            rm -rf old && mkdir old
+            gh release download "$channel" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir old || true
+            newer=$(python3 - <<'PY'
           import json, os, re
           def key(v):
               core, _, pre = v.lstrip("v").partition("-")
@@ -151,14 +157,32 @@ jobs:
               parts = tuple(int(p) if p.isdigit() else p for p in re.split(r"[.]", pre)) if pre else ()
               return nums, (0, parts) if pre else (1, ())
           new = json.load(open("new/latest.json"))["version"]
-          if os.environ["PRERELEASE"] == "true" or not os.path.exists("old/latest.json"):
+          if not os.path.exists("old/latest.json"):
               print("yes")
           else:
               old = json.load(open("old/latest.json"))["version"]
               print("yes" if key(new) > key(old) else "no")
           PY
-          )
-          if [ "$newer" = yes ]; then
-            gh release upload experimental-channel new/latest.json --repo "$GITHUB_REPOSITORY" --clobber
-            echo "The experimental channel now offers $GITHUB_REF_NAME"
-          fi
+            )
+            if [ "$newer" = yes ]; then
+              # Two builds finishing together upload at once and GitHub refuses one (422): try again.
+              for attempt in 1 2 3 4 5; do
+                gh release upload "$channel" new/latest.json --repo "$GITHUB_REPOSITORY" --clobber && break
+                [ "$attempt" = 5 ] && exit 1
+                sleep $((attempt * 15))
+              done
+              echo "$channel now offers $GITHUB_REF_NAME"
+            fi
+          done
+      # A stable vX.Y.Z replaces its candidates: the vX.Y.Z-exp.N and vX.Y.Z-rc.N releases and tags go, now that the
+      # channels above offer the stable one.
+      - name: Remove the release candidates
+        if: needs.release.outputs.prerelease != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 500 --json tagName --jq '.[].tagName' \
+            | { grep -E "^${GITHUB_REF_NAME}-(exp|rc)\.[0-9]+$" || true; } \
+            | while read -r tag; do
+                gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes && echo "Removed $tag"
+              done

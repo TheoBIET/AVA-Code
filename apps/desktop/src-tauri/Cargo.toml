@@ -1,6 +1,6 @@
 [package]
 name = "ava"
-version = "0.2.0"
+version = "0.3.0"
 description = "Ava desktop app"
 authors = ["Théo BIET"]
 edition = "2024"
@@ -36,6 +36,7 @@ portable-pty = "0.9"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Dock icon, changed while AVA runs (Settings › Appearance › App icon).

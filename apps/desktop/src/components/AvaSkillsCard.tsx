@@ -50,8 +50,8 @@ export function AvaSkillsCard() {
   }
 
   return (
-    <section className="rounded-xl border border-border bg-panel">
-      <div className="flex flex-col gap-5 p-6">
+    <section className="@container rounded-xl border border-border bg-panel">
+      <div className="flex flex-col gap-5 p-4 @md:p-6">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-[14px] bg-accent text-white">
             <Sparkles className="size-6" strokeWidth={1.75} />
@@ -68,8 +68,11 @@ export function AvaSkillsCard() {
 
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
           {(skills ?? []).map((skill) => (
-            <li key={skill.name} className="flex items-baseline gap-3 px-3.5 py-2.5">
-              <code className="w-28 shrink-0 font-mono text-[12.5px] text-foreground">/{skill.name}</code>
+            <li
+              key={skill.name}
+              className="flex flex-col gap-0.5 px-3.5 py-2.5 @sm:flex-row @sm:items-baseline @sm:gap-3"
+            >
+              <code className="shrink-0 font-mono text-[12.5px] text-foreground @sm:w-28">/{skill.name}</code>
               <span className="line-clamp-2 min-w-0 text-[13px] text-muted">{skill.description}</span>
             </li>
           ))}
@@ -82,13 +85,13 @@ export function AvaSkillsCard() {
             ))}
         </ul>
 
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 @lg:grid-cols-2">
           {AGENTS.map((agent) => {
             const state = skills ? summary(skills, agent) : null;
             return (
               <div
                 key={agent}
-                className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-window/40 px-3.5 py-2.5"
+                className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-window/40 px-3.5 py-2.5"
               >
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="font-medium">{AGENT_NAMES[agent]}</span>

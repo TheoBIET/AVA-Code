@@ -89,7 +89,7 @@ pub async fn generate_commit_message(
     instructions: String,
     skill: String,
 ) -> Result<String> {
-    if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
+    if !matches!(agent, AgentKind::Claude | AgentKind::Codex | AgentKind::Cursor) {
         return Err(format!("{} cannot write commit messages.", agent.name()));
     }
     let dir = crate::files::root(&store, &project_id)?;
@@ -119,6 +119,12 @@ pub(crate) fn ask(
 ) -> Result<String> {
     let mut command = Command::new(program);
     command.current_dir(dir);
+    // Cursor's `-p` may write files and run tools: it answers from an empty folder, with the prompt as an argument.
+    let scratch = std::env::temp_dir().join(format!("ava-ask-{}", uuid::Uuid::new_v4()));
+    if agent == AgentKind::Cursor {
+        std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+        command.current_dir(&scratch);
+    }
     for (key, value) in env {
         match value {
             Some(v) => command.env(key, v),
@@ -133,6 +139,15 @@ pub(crate) fn ask(
                 command.args(["--model", m.trim()]);
             }
         }
+        AgentKind::Cursor => {
+            // `--trust` trusts the empty folder only: without it, a headless run stops to ask.
+            command.args(["-p", "--trust", "--output-format", "text"]);
+            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+                command.args(["--model", m.trim()]);
+            }
+            command.arg(prompt);
+        }
+        AgentKind::Antigravity => return Err(format!("{} cannot answer headless here.", agent.name())),
         _ => {
             command.args([
                 "exec",
@@ -154,15 +169,18 @@ pub(crate) fn ask(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{} did not start: {e}", agent.name()))?;
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = child.stdin.take()
+        && agent != AgentKind::Cursor
+    {
         stdin.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
     }
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = match agent {
-        AgentKind::Claude => String::from_utf8_lossy(&output.stdout).into_owned(),
+        AgentKind::Claude | AgentKind::Cursor => String::from_utf8_lossy(&output.stdout).into_owned(),
         _ => std::fs::read_to_string(&file).unwrap_or_default(),
     };
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir_all(&scratch);
     let message = clean(&text);
     if !output.status.success() || message.is_empty() {
         let error = String::from_utf8_lossy(&output.stderr);
@@ -183,41 +201,6 @@ fn clean(text: &str) -> String {
         .filter(|l| !l.trim_start().starts_with("```"))
         .collect();
     lines.join("\n").trim().trim_matches('`').trim().to_owned()
-}
-
-/// Commits the staged changes, or every change when none is staged. Returns the new commit's short hash.
-#[tauri::command]
-pub async fn commit_changes(store: State<'_, Store>, project_id: String, message: String) -> Result<String> {
-    let dir = crate::files::root(&store, &project_id)?;
-    if message.trim().is_empty() {
-        return Err("The commit needs a message.".into());
-    }
-    crate::github::blocking(move || {
-        if git(&dir, &["diff", "--staged", "--quiet"]).is_ok() {
-            git(&dir, &["add", "-A"])?;
-        }
-        let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
-        let mut child = Command::new(program)
-            .arg("-C")
-            .arg(&dir)
-            .args(["commit", "-F", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("git did not run: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(message.trim().as_bytes()).map_err(|e| e.to_string())?;
-        }
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
-            let out = String::from_utf8_lossy(&output.stdout);
-            return Err(if err.trim().is_empty() { out } else { err }.trim().to_owned());
-        }
-        Ok(git(&dir, &["rev-parse", "--short", "HEAD"])?.trim().to_owned())
-    })
-    .await
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {

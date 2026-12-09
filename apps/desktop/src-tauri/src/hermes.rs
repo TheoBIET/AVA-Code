@@ -6,6 +6,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::State;
+
+use crate::user_settings::SettingsPath;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -142,16 +145,18 @@ fn numbers(version: &str) -> Vec<u32> {
 }
 
 /// Installs Hermes as AVA's own container: the pinned image, its data in a Docker volume, the dashboard on
-/// 127.0.0.1:9129.
+/// 127.0.0.1:9129, and the agents' memory vault when one is set.
 #[tauri::command]
-pub async fn hermes_install(version: String) -> Result<()> {
+pub async fn hermes_install(settings: State<'_, SettingsPath>, version: String) -> Result<()> {
     if !is_version(&version) {
         return Err("Pick a released version.".into());
     }
+    let vault = crate::memory::vault(&settings.0);
     crate::github::blocking(move || {
         let image = format!("{IMAGE}:{version}");
         crate::docker::docker(&["pull", &image])?;
-        crate::docker::docker(&[
+        let data = format!("{VOLUME}:{DATA}");
+        let mut args = vec![
             "run",
             "-d",
             "--name",
@@ -161,18 +166,160 @@ pub async fn hermes_install(version: String) -> Result<()> {
             "-p",
             "127.0.0.1:9129:9119",
             "-v",
-            &format!("{VOLUME}:/opt/data"),
+            &data,
             "-e",
             "HERMES_DASHBOARD=1",
             "--label",
             "ava.hermes=1",
-            &image,
-            "gateway",
-            "run",
-        ])?;
+        ];
+        let mount = vault.as_ref().map(|v| format!("{}:{VAULT}", v.display()));
+        let env = format!("OBSIDIAN_VAULT_PATH={VAULT}");
+        if let Some(mount) = &mount {
+            args.extend(["-v", mount, "-e", &env]);
+        }
+        args.extend([image.as_str(), "gateway", "run"]);
+        crate::docker::docker(&args)?;
+        if let Some(vault) = &vault {
+            crate::memory::lay_out(vault)?;
+            set_up_vault(NAME)?;
+            crate::docker::docker(&["restart", NAME])?;
+        }
         Ok(())
     })
     .await
+}
+
+/// The Mac folder mounted as Hermes's memory vault, `/vault` in its container.
+#[tauri::command]
+pub async fn hermes_vault(install: String) -> Result<Option<String>> {
+    crate::github::blocking(move || {
+        let Some(container) = install.strip_prefix("docker:") else {
+            return Ok(None);
+        };
+        let inspect: Value =
+            serde_json::from_str(&crate::docker::docker(&["inspect", container])?).map_err(|e| e.to_string())?;
+        Ok(inspect
+            .pointer("/0/Mounts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|m| m.get("Destination").and_then(Value::as_str) == Some(VAULT))
+            .and_then(|m| m.get("Source").and_then(Value::as_str))
+            .map(str::to_owned))
+    })
+    .await
+}
+
+/// Gives Hermes the agents' memory vault (or takes it back): mounts the folder at `/vault`, recreating the container
+/// with its data and settings, links Hermes's core memory to `agents/hermes/`, loads the vault's skills and schedules
+/// the nightly consolidation. Taking it back copies the core memory into the container first.
+#[tauri::command]
+pub async fn hermes_link_vault(install: String, vault: Option<String>) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install can use the vault.")?
+        .to_owned();
+    crate::github::blocking(move || link_vault(&container, vault.map(PathBuf::from).as_deref())).await
+}
+
+fn link_vault(container: &str, vault: Option<&std::path::Path>) -> Result<()> {
+    let docker = crate::docker::docker;
+    if let Some(vault) = vault {
+        if !vault.is_dir() {
+            return Err("The vault's folder is gone.".into());
+        }
+        crate::memory::lay_out(vault)?;
+    } else {
+        as_hermes(container, UNLINK_SCRIPT)?;
+    }
+    let inspect: Value = serde_json::from_str(&docker(&["inspect", container])?).map_err(|e| e.to_string())?;
+    let mut config = inspect.get(0).ok_or("The container is gone.")?.clone();
+    let image = config
+        .pointer("/Config/Image")
+        .and_then(Value::as_str)
+        .ok_or("The container has no image.")?
+        .to_owned();
+    without_image_defaults(&mut config);
+    with_vault(&mut config, vault);
+    recreate(container, &run_args(&config, &image))?;
+    if vault.is_some() {
+        set_up_vault(container)?;
+        docker(&["restart", container])?;
+    }
+    Ok(())
+}
+
+/// Where Hermes sees the vault.
+const VAULT: &str = "/vault";
+
+/// Puts the vault's mount and `OBSIDIAN_VAULT_PATH` in an inspected container's settings, or takes them out.
+fn with_vault(config: &mut Value, vault: Option<&std::path::Path>) {
+    if let Some(mounts) = config.pointer_mut("/Mounts").and_then(Value::as_array_mut) {
+        mounts.retain(|m| m.get("Destination").and_then(Value::as_str) != Some(VAULT));
+        if let Some(vault) = vault {
+            mounts.push(serde_json::json!({
+                "Type": "bind",
+                "Source": vault.display().to_string(),
+                "Destination": VAULT,
+                "RW": true,
+            }));
+        }
+    }
+    if let Some(env) = config.pointer_mut("/Config/Env").and_then(Value::as_array_mut) {
+        env.retain(|e| !e.as_str().is_some_and(|e| e.starts_with("OBSIDIAN_VAULT_PATH=")));
+        if vault.is_some() {
+            env.push(format!("OBSIDIAN_VAULT_PATH={VAULT}").into());
+        }
+    }
+}
+
+/// Run as Hermes in its container once the vault is mounted: its core memory becomes `agents/hermes/` (what it held is
+/// moved there), it loads the vault's skills, and a cron job consolidates the memory every night at 03:00.
+const LINK_SCRIPT: &str = r#"set -e
+t=/vault/agents/hermes; m=/opt/data/memories; mkdir -p "$t"
+if [ -L "$m" ]; then [ "$(readlink "$m")" = "$t" ] || { rm "$m"; ln -s "$t" "$m"; }
+elif [ -d "$m" ]; then find "$m" -mindepth 1 -maxdepth 1 -exec mv -n {} "$t"/ \; ; rmdir "$m" && ln -s "$t" "$m"
+else ln -s "$t" "$m"; fi
+hermes config set skills.external_dirs '["/vault/skills"]' >/dev/null
+hermes cron list 2>/dev/null | grep -q "Memory consolidation" || hermes cron create "0 3 * * *" \
+  --name "Memory consolidation" --workdir /vault --skill vault-memory --skill obsidian --deliver local \
+  "Run the nightly memory consolidation described in section 6 of the vault-memory skill: read the indexes, process /vault/inbox and the last two days of journals, promote or supersede facts, keep the indexes under 200 lines, log the run in /vault/_meta/DREAMS.md and in today's team journal. Every file you write must be in English." >/dev/null
+"#;
+
+/// Run as Hermes before the vault is taken away: its core memory comes back into the container, the vault's skills
+/// and the consolidation job go.
+const UNLINK_SCRIPT: &str = r#"m=/opt/data/memories
+if [ -L "$m" ]; then t=$(readlink "$m"); rm "$m"; mkdir -p "$m"; cp -a "$t"/MEMORY.md "$t"/USER.md "$m"/ 2>/dev/null || true; fi
+hermes config set skills.external_dirs '[]' >/dev/null || true
+for id in $(hermes cron list 2>/dev/null | grep -B1 "Name: *Memory consolidation" | grep -oE '^ *[0-9a-f]{8,}'); do hermes cron remove "$id" >/dev/null || true; done
+"#;
+
+/// Waits for Hermes's home to be ready (a new container fills its volume as it starts), then links the vault.
+fn set_up_vault(container: &str) -> Result<()> {
+    for _ in 0..60 {
+        if crate::docker::docker(&["exec", container, "test", "-f", &format!("{DATA}/config.yaml")]).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    as_hermes(container, LINK_SCRIPT).map(drop)
+}
+
+/// A shell script run in the container as Hermes's own user, in its home.
+fn as_hermes(container: &str, script: &str) -> Result<String> {
+    crate::docker::docker(&[
+        "exec",
+        "-u",
+        "hermes",
+        "-e",
+        "HOME=/opt/data",
+        "-w",
+        DATA,
+        container,
+        "sh",
+        "-c",
+        script,
+    ])
 }
 
 /// Moves a Hermes container to another version: pulls the image, then recreates the container with the same name,
@@ -193,21 +340,27 @@ pub async fn hermes_set_version(install: String, version: String) -> Result<()> 
         let inspect: Value = serde_json::from_str(&docker(&["inspect", &container])?).map_err(|e| e.to_string())?;
         let mut config = inspect.get(0).ok_or("The container is gone.")?.clone();
         without_image_defaults(&mut config);
-        let args = run_args(&config, &image);
-        let previous = format!("{container}-previous");
-        docker(&["rename", &container, &previous])?;
-        docker(&["stop", &previous])?;
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        if let Err(error) = docker(&refs) {
-            let _ = docker(&["rm", "-f", &container]);
-            let _ = docker(&["rename", &previous, &container]);
-            let _ = docker(&["start", &container]);
-            return Err(format!("The new version did not start, the old one is back: {error}"));
-        }
-        let _ = docker(&["rm", &previous]);
-        Ok(())
+        recreate(&container, &run_args(&config, &image))
     })
     .await
+}
+
+/// Replaces a container by one run with `args`, under the same name. The old one is kept until the new one starts,
+/// and put back if it does not.
+fn recreate(container: &str, args: &[String]) -> Result<()> {
+    let docker = crate::docker::docker;
+    let previous = format!("{container}-previous");
+    docker(&["rename", container, &previous])?;
+    docker(&["stop", &previous])?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Err(error) = docker(&refs) {
+        let _ = docker(&["rm", "-f", container]);
+        let _ = docker(&["rename", &previous, container]);
+        let _ = docker(&["start", container]);
+        return Err(format!("The new container did not start, the old one is back: {error}"));
+    }
+    let _ = docker(&["rm", &previous]);
+    Ok(())
 }
 
 /// Drops the environment and labels the old image set itself: the new image brings its own.
@@ -558,6 +711,153 @@ pub async fn hermes_connect_boards(install: String, on: bool) -> Result<()> {
     .await
 }
 
+/// A messaging platform Hermes answers on, through its gateway.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connector {
+    /// `telegram` or `discord`.
+    pub id: String,
+    /// Whether its bot token is set. The token itself never leaves Hermes's `.env`.
+    pub configured: bool,
+    /// Who may talk to Hermes there: user ids, comma separated.
+    pub allowed: String,
+    /// What the gateway says of it: connected, retrying, failed…
+    pub state: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Each connector's settings in Hermes's `.env`: its bot token, then who may talk to it.
+const CONNECTORS: &[(&str, &str, &str)] = &[
+    ("telegram", "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USERS"),
+    ("discord", "DISCORD_BOT_TOKEN", "DISCORD_ALLOWED_USERS"),
+];
+
+/// The value of `KEY=value` in a `.env`, quotes taken off.
+fn env_value(env: &str, key: &str) -> Option<String> {
+    env.lines().rev().find_map(|line| {
+        let line = line.trim().strip_prefix("export ").unwrap_or(line.trim());
+        let value = line.strip_prefix(key)?.strip_prefix('=')?;
+        Some(value.trim().trim_matches(['"', '\'']).to_owned())
+    })
+}
+
+/// Telegram and Discord: whether Hermes has a bot there, who may talk to it, and whether its gateway is connected.
+#[tauri::command]
+pub async fn hermes_connectors(install: String) -> Result<Vec<Connector>> {
+    crate::github::blocking(move || {
+        let env = read(&install, ".env").unwrap_or_default();
+        let state: Value = read(&install, "gateway_state.json")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(Value::Null);
+        Ok(CONNECTORS
+            .iter()
+            .map(|(id, token, allowed)| {
+                let platform = state.pointer(&format!("/platforms/{id}"));
+                let text = |key: &str| {
+                    platform
+                        .and_then(|p| p.get(key))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                };
+                Connector {
+                    id: (*id).to_owned(),
+                    configured: env_value(&env, token).is_some_and(|t| !t.is_empty()),
+                    allowed: env_value(&env, allowed).unwrap_or_default(),
+                    state: text("state"),
+                    error: text("error_message"),
+                }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Edits Hermes's `.env`: every key of the JSON object read on stdin is set, or taken out when its value is empty.
+const ENV_SCRIPT: &str = r#"
+import json, os, re, sys
+changes = json.load(sys.stdin)
+path = "/opt/data/.env"
+lines = open(path).read().splitlines() if os.path.exists(path) else []
+for key, value in changes.items():
+    lines = [l for l in lines if not re.match(r"\s*(export\s+)?" + re.escape(key) + r"=", l)]
+    if value:
+        lines.append(f"{key}={value}")
+open(path, "w").write("\n".join(lines) + "\n")
+"#;
+
+/// Sets a connector up (a new bot token when one is given, and who may talk to Hermes), or removes it, then restarts
+/// Hermes so its gateway connects. The token goes straight into Hermes's `.env`, through stdin: AVA keeps none.
+#[tauri::command]
+pub async fn hermes_set_connector(
+    install: String,
+    id: String,
+    token: Option<String>,
+    allowed: String,
+    remove: bool,
+) -> Result<()> {
+    let container = install
+        .strip_prefix("docker:")
+        .ok_or("Only a Docker install is supported here.")?
+        .to_owned();
+    let (_, token_key, allowed_key) = CONNECTORS
+        .iter()
+        .find(|(name, ..)| *name == id)
+        .ok_or("Unknown connector.")?;
+    let token = token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    if token.as_deref().is_some_and(|t| t.contains(char::is_whitespace)) {
+        return Err("A bot token has no spaces.".into());
+    }
+    let allowed: String = allowed
+        .split([',', ' ', '\n'])
+        .filter(|a| !a.is_empty())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut changes = serde_json::Map::new();
+    if remove {
+        changes.insert((*token_key).into(), "".into());
+        changes.insert((*allowed_key).into(), "".into());
+    } else {
+        if let Some(token) = token {
+            changes.insert((*token_key).into(), token.into());
+        }
+        changes.insert((*allowed_key).into(), allowed.into());
+    }
+    crate::github::blocking(move || {
+        pipe(
+            &["exec", "-i", "-u", "hermes", &container, "python3", "-c", ENV_SCRIPT],
+            &Value::Object(changes).to_string(),
+        )?;
+        crate::docker::docker(&["restart", &container])?;
+        Ok(())
+    })
+    .await
+}
+
+/// Runs docker with `input` on its stdin.
+fn pipe(args: &[&str], input: &str) -> Result<()> {
+    use std::io::Write;
+    let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child
+        .stdin
+        .take()
+        .ok_or("No stdin.")?
+        .write_all(input.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+    }
+}
+
 /// The host port published for the dashboard (9119 in the container).
 fn dashboard_port(ports: &str) -> Option<String> {
     ports.split(", ").find(|p| p.ends_with("->9119/tcp")).and_then(|p| {
@@ -632,27 +932,11 @@ pub async fn hermes_write_soul(install: String, text: String) -> Result<()> {
 }
 
 fn write(install: &str, path: &str, text: &str) -> Result<()> {
-    use std::io::Write;
     if let Some(container) = install.strip_prefix("docker:") {
-        let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
-        let mut child = std::process::Command::new(program)
-            .args(["exec", "-i", container, "sh", "-c", &format!("cat > {DATA}/{path}")])
-            .stdin(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        child
-            .stdin
-            .take()
-            .ok_or("No stdin.")?
-            .write_all(text.as_bytes())
-            .map_err(|e| e.to_string())?;
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-        }
+        pipe(
+            &["exec", "-i", container, "sh", "-c", &format!("cat > {DATA}/{path}")],
+            text,
+        )
     } else {
         let root = PathBuf::from(install.strip_prefix("folder:").ok_or("Unknown Hermes install.")?);
         std::fs::write(root.join(path), text).map_err(|e| e.to_string())
@@ -732,6 +1016,35 @@ fn pending(install: &str) -> Vec<PendingSkill> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against a throwaway container: `docker run -d --name ava-hermes-probe nousresearch/hermes-agent:v1.0.0 gateway
+    /// run`, then `cargo test -- --ignored links_a_vault`.
+    #[test]
+    #[ignore = "needs Docker and the ava-hermes-probe container"]
+    fn links_a_vault() {
+        let vault = std::env::temp_dir().join(format!("ava hermes vault {}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&vault).unwrap();
+        link_vault("ava-hermes-probe", Some(&vault)).unwrap();
+        let inspect: Value =
+            serde_json::from_str(&crate::docker::docker(&["inspect", "ava-hermes-probe"]).unwrap()).unwrap();
+        let mounts = inspect.pointer("/0/Mounts").unwrap().to_string();
+        assert!(mounts.contains("/vault") && mounts.contains(vault.file_name().unwrap().to_str().unwrap()));
+        assert!(vault.join("agents/hermes").is_dir() && vault.join("shared/MEMORY.md").is_file());
+        let link = crate::docker::docker(&["exec", "ava-hermes-probe", "readlink", "/opt/data/memories"]).unwrap();
+        assert_eq!(link.trim(), "/vault/agents/hermes");
+        link_vault("ava-hermes-probe", None).unwrap();
+        let inspect = crate::docker::docker(&["inspect", "ava-hermes-probe"]).unwrap();
+        assert!(!inspect.contains("\"/vault\""));
+        std::fs::remove_dir_all(&vault).unwrap();
+    }
+
+    #[test]
+    fn reads_env_values() {
+        let env = "A=1\nexport TELEGRAM_BOT_TOKEN=\"123:abc\"\nTELEGRAM_ALLOWED_USERS=1,2\n";
+        assert_eq!(env_value(env, "TELEGRAM_BOT_TOKEN").as_deref(), Some("123:abc"));
+        assert_eq!(env_value(env, "TELEGRAM_ALLOWED_USERS").as_deref(), Some("1,2"));
+        assert_eq!(env_value(env, "DISCORD_BOT_TOKEN"), None);
+    }
 
     #[test]
     fn reads_hermes_files() {

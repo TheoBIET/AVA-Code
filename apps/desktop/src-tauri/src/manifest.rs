@@ -1,7 +1,8 @@
 //! What a service's repository says about it: its manifest (name, version, description, stack) and, for a monorepo,
 //! the packages it holds, which can become sub-services.
 //!
-//! Read through the GitHub API with the GitHub CLI's token: the repository's file list, then only the manifests.
+//! Read through the GitHub API with the GitHub CLI's token (the repository's file list, then only the manifests), from
+//! the project's folder on this Mac for other hosts, or through GitLab's API for a public GitLab repository.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -59,22 +60,23 @@ pub struct Workspace {
 pub async fn inspect_service(store: State<'_, Store>, project_id: String, service_id: String) -> Result<Project> {
     let repo = store
         .read(|d| {
-            d.projects
-                .iter()
-                .find(|p| p.id == project_id)?
-                .services
-                .iter()
-                .find(|s| s.id == service_id)
-                .map(|s| (s.repo.clone(), s.path.clone()))
+            let project = d.projects.iter().find(|p| p.id == project_id)?;
+            let service = project.services.iter().find(|s| s.id == service_id)?;
+            Some((service.repo.clone(), service.path.clone(), project.path.clone()))
         })
         .ok_or_else(not_found)?;
-    let (Some(repo), path) = repo else {
+    let (Some(repo), path, folder) = repo else {
         return Err("This service has no repository to read.".to_owned());
     };
-    if repo.provider != Provider::Github {
-        return Err("Only GitHub repositories can be read for now.".to_owned());
-    }
-    let (manifest, workspace) = read_repo(&repo, path.as_deref().unwrap_or("")).await?;
+    let root = path.as_deref().unwrap_or("");
+    // GitLab and other hosts: the project's folder when it holds this repository, else GitLab's API.
+    let local = folder.map(std::path::PathBuf::from).filter(|dir| {
+        crate::folders::folder_repo(dir).is_some_and(|r| r.host == repo.host && r.path.eq_ignore_ascii_case(&repo.path))
+    });
+    let (manifest, workspace) = match local {
+        Some(dir) if repo.provider != Provider::Github => read_folder(&dir, root).await?,
+        _ => read_repo(&repo, root).await?,
+    };
     store.write(|d| {
         let project = find(d, &project_id)?;
         let service = project
@@ -181,42 +183,198 @@ struct ApiFile {
     content: String,
 }
 
+/// Where a repository's files are read: GitHub's API, GitLab's (public repositories), or the folder on this Mac.
+#[derive(Clone)]
+enum Source {
+    Github {
+        client: reqwest::Client,
+        token: String,
+        base: String,
+        prefix: String,
+    },
+    Gitlab {
+        client: reqwest::Client,
+        base: String,
+        branch: String,
+        prefix: String,
+    },
+    Local {
+        root: std::path::PathBuf,
+    },
+}
+
+impl Source {
+    /// One file, by its path from the folder read; None when it cannot be read.
+    async fn read(self, path: String) -> Option<(String, String)> {
+        let text = match self {
+            Source::Github {
+                client,
+                token,
+                base,
+                prefix,
+            } => {
+                let file: ApiFile = github::get(&client, &token, &format!("{base}/contents/{prefix}{path}"))
+                    .await
+                    .ok()?;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(file.content.replace('\n', ""))
+                    .ok()?;
+                String::from_utf8(bytes).ok()?
+            }
+            Source::Gitlab {
+                client,
+                base,
+                branch,
+                prefix,
+            } => {
+                let url = format!(
+                    "{base}/repository/files/{}/raw?ref={}",
+                    encode(&format!("{prefix}{path}")),
+                    encode(&branch)
+                );
+                let response = client.get(url).send().await.ok()?;
+                if !response.status().is_success() {
+                    return None;
+                }
+                response.text().await.ok()?
+            }
+            Source::Local { root } => {
+                let file = root.join(&path);
+                tauri::async_runtime::spawn_blocking(move || std::fs::read_to_string(file).ok())
+                    .await
+                    .ok()??
+            }
+        };
+        Some((path, text))
+    }
+}
+
+/// `encodeURIComponent`, for GitLab's API paths.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// The manifest at `root` (a folder of the repository) and, if `root` holds a monorepo, its packages.
 pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifest>, Option<Workspace>)> {
-    let token = github::blocking(github::gh_token).await?;
-    let client = github::client()?;
-    let base = format!("/repos/{}", repo.path);
-    let info: ApiRepo = github::get(&client, &token, &base).await?;
-    let tree: ApiTree = github::get(
-        &client,
-        &token,
-        &format!("{base}/git/trees/{}?recursive=1", info.default_branch),
-    )
-    .await?;
     let prefix = if root.is_empty() {
         String::new()
     } else {
         format!("{root}/")
     };
-    let files: Vec<String> = tree
-        .tree
-        .into_iter()
-        .filter(|e| e.kind == "blob")
-        .filter_map(|e| e.path.strip_prefix(&prefix).map(str::to_owned))
-        .collect();
-
-    let read = |path: String| {
-        let (client, token, base, prefix) = (client.clone(), token.clone(), base.clone(), prefix.clone());
-        async move {
-            let file: ApiFile = github::get(&client, &token, &format!("{base}/contents/{prefix}{path}"))
-                .await
-                .ok()?;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(file.content.replace('\n', ""))
-                .ok()?;
-            Some((path, String::from_utf8(bytes).ok()?))
-        }
+    let under = |paths: Vec<String>| -> Vec<String> {
+        paths
+            .into_iter()
+            .filter_map(|p| p.strip_prefix(&prefix).map(str::to_owned))
+            .collect()
     };
+    match repo.provider {
+        Provider::Github => {
+            let token = github::blocking(github::gh_token).await?;
+            let client = github::client()?;
+            let base = format!("/repos/{}", repo.path);
+            let info: ApiRepo = github::get(&client, &token, &base).await?;
+            let tree: ApiTree = github::get(
+                &client,
+                &token,
+                &format!("{base}/git/trees/{}?recursive=1", info.default_branch),
+            )
+            .await?;
+            let files = under(
+                tree.tree
+                    .into_iter()
+                    .filter(|e| e.kind == "blob")
+                    .map(|e| e.path)
+                    .collect(),
+            );
+            read_from(
+                Source::Github {
+                    client,
+                    token,
+                    base,
+                    prefix: prefix.clone(),
+                },
+                files,
+            )
+            .await
+        }
+        Provider::Gitlab => {
+            let client = github::client()?;
+            let base = format!("https://{}/api/v4/projects/{}", repo.host, encode(&repo.path));
+            let info: ApiRepo = gitlab_get(&client, &base).await?;
+            let mut paths = vec![];
+            // A hundred entries a page; a very large repository is read in part.
+            for page in 1..=30 {
+                let url = format!(
+                    "{base}/repository/tree?recursive=true&per_page=100&page={page}&ref={}",
+                    encode(&info.default_branch)
+                );
+                let entries: Vec<ApiEntry> = gitlab_get(&client, &url).await?;
+                let done = entries.len() < 100;
+                paths.extend(entries.into_iter().filter(|e| e.kind == "blob").map(|e| e.path));
+                if done {
+                    break;
+                }
+            }
+            let source = Source::Gitlab {
+                client,
+                base,
+                branch: info.default_branch,
+                prefix: prefix.clone(),
+            };
+            read_from(source, under(paths)).await
+        }
+    }
+}
+
+async fn gitlab_get<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url: &str) -> Result<T> {
+    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    match response.status().as_u16() {
+        200..=299 => response.json().await.map_err(|e| e.to_string()),
+        401 | 403 | 404 => Err(
+            "GitLab did not show this repository: only public ones can be read without its folder on this Mac.".into(),
+        ),
+        code => Err(format!("GitLab answered {code}.")),
+    }
+}
+
+/// The same, from the repository's folder on this Mac (`root` inside it): the files git tracks.
+pub(crate) async fn read_folder(dir: &std::path::Path, root: &str) -> Result<(Option<Manifest>, Option<Workspace>)> {
+    let folder = if root.is_empty() {
+        dir.to_path_buf()
+    } else {
+        dir.join(root)
+    };
+    let listed = folder.clone();
+    let files = github::blocking(move || {
+        let output = std::process::Command::new("git")
+            .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+            .current_dir(&listed)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("This folder is not a git repository.".to_owned());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    read_from(Source::Local { root: folder }, files).await
+}
+
+/// The manifests among `files` (paths from the folder read), read from `source`.
+async fn read_from(source: Source, files: Vec<String>) -> Result<(Option<Manifest>, Option<Workspace>)> {
+    let read = |path: String| source.clone().read(path);
 
     // The root's manifests and workspace files first: they say where the packages are.
     let wanted: Vec<String> = ROOT_FILES
@@ -620,6 +778,15 @@ const NODE_STACK: &[(&str, &str)] = &[
     ("express", "Express"),
     ("fastify", "Fastify"),
     ("hono", "Hono"),
+    ("gatsby", "Gatsby"),
+    ("@docusaurus/core", "Docusaurus"),
+    ("vitepress", "VitePress"),
+    ("@builder.io/qwik", "Qwik"),
+    ("@capacitor/core", "Capacitor"),
+    ("@ionic/core", "Ionic"),
+    ("koa", "Koa"),
+    ("@adonisjs/core", "AdonisJS"),
+    ("discord.js", "discord.js"),
     ("react", "React"),
     ("vue", "Vue"),
     ("svelte", "Svelte"),
@@ -629,6 +796,70 @@ const NODE_STACK: &[(&str, &str)] = &[
     ("tailwindcss", "Tailwind"),
     ("@angular/core", "Angular"),
     ("solid-js", "Solid"),
+    ("preact", "Preact"),
+    ("lit", "Lit"),
+    ("@reduxjs/toolkit", "Redux"),
+    ("redux", "Redux"),
+    ("@tanstack/react-query", "TanStack Query"),
+    ("react-router-dom", "React Router"),
+    ("react-router", "React Router"),
+    ("@mui/material", "MUI"),
+    ("@chakra-ui/react", "Chakra UI"),
+    ("vuetify", "Vuetify"),
+    ("quasar", "Quasar"),
+    ("pinia", "Pinia"),
+    ("mobx", "MobX"),
+    ("xstate", "XState"),
+    ("framer-motion", "Framer Motion"),
+    ("motion", "Framer Motion"),
+    ("gsap", "GSAP"),
+    ("@babylonjs/core", "Babylon.js"),
+    ("socket.io", "Socket.IO"),
+    ("@apollo/client", "Apollo"),
+    ("@apollo/server", "Apollo"),
+    ("pg", "PostgreSQL"),
+    ("postgres", "PostgreSQL"),
+    ("mysql2", "MySQL"),
+    ("better-sqlite3", "SQLite"),
+    ("ioredis", "Redis"),
+    ("redis", "Redis"),
+    ("sequelize", "Sequelize"),
+    ("typeorm", "TypeORM"),
+    ("knex", "Knex"),
+    ("convex", "Convex"),
+    ("pocketbase", "PocketBase"),
+    ("appwrite", "Appwrite"),
+    ("@sanity/client", "Sanity"),
+    ("@strapi/strapi", "Strapi"),
+    ("contentful", "Contentful"),
+    ("stripe", "Stripe"),
+    ("@stripe/stripe-js", "Stripe"),
+    ("@clerk/nextjs", "Clerk"),
+    ("@auth0/nextjs-auth0", "Auth0"),
+    ("better-auth", "Better Auth"),
+    ("passport", "Passport"),
+    ("@anthropic-ai/sdk", "Anthropic"),
+    ("langchain", "LangChain"),
+    ("resend", "Resend"),
+    ("algoliasearch", "Algolia"),
+    ("meilisearch", "Meilisearch"),
+    ("pusher", "Pusher"),
+    ("livekit-client", "LiveKit"),
+    ("@sentry/node", "Sentry"),
+    ("@sentry/react", "Sentry"),
+    ("@sentry/nextjs", "Sentry"),
+    ("chart.js", "Chart.js"),
+    ("leaflet", "Leaflet"),
+    ("mapbox-gl", "Mapbox"),
+    ("htmx.org", "htmx"),
+    ("alpinejs", "Alpine.js"),
+    ("jquery", "jQuery"),
+    ("bootstrap", "Bootstrap"),
+    ("styled-components", "styled-components"),
+    ("sass", "Sass"),
+    ("zod", "Zod"),
+    ("axios", "Axios"),
+    ("i18next", "i18next"),
     ("@trpc/server", "tRPC"),
     ("graphql", "GraphQL"),
     ("mongoose", "MongoDB"),
@@ -640,6 +871,18 @@ const NODE_STACK: &[(&str, &str)] = &[
     ("jest", "Jest"),
     ("@playwright/test", "Playwright"),
     ("storybook", "Storybook"),
+    ("cypress", "Cypress"),
+    ("puppeteer", "Puppeteer"),
+    ("mocha", "Mocha"),
+    ("@testing-library/react", "Testing Library"),
+    ("turbo", "Turborepo"),
+    ("nx", "Nx"),
+    ("webpack", "Webpack"),
+    ("esbuild", "esbuild"),
+    ("rollup", "Rollup"),
+    ("@biomejs/biome", "Biome"),
+    ("eslint", "ESLint"),
+    ("prettier", "Prettier"),
 ];
 const RUST_STACK: &[(&str, &str)] = &[
     ("tauri", "Tauri"),
@@ -649,6 +892,9 @@ const RUST_STACK: &[(&str, &str)] = &[
     ("bevy", "Bevy"),
     ("sqlx", "SQLx"),
     ("tokio", "Tokio"),
+    ("rocket", "Rocket"),
+    ("yew", "Yew"),
+    ("redis", "Redis"),
 ];
 const PYTHON_STACK: &[(&str, &str)] = &[
     ("django", "Django"),
@@ -657,6 +903,36 @@ const PYTHON_STACK: &[(&str, &str)] = &[
     ("streamlit", "Streamlit"),
     ("torch", "PyTorch"),
     ("pydantic", "Pydantic"),
+    ("langchain", "LangChain"),
+    ("anthropic", "Anthropic"),
+    ("transformers", "Hugging Face"),
+    ("tensorflow", "TensorFlow"),
+    ("keras", "Keras"),
+    ("gradio", "Gradio"),
+    ("ray", "Ray"),
+    ("mlflow", "MLflow"),
+    ("scikit-learn", "scikit-learn"),
+    ("opencv-python", "OpenCV"),
+    ("pandas", "pandas"),
+    ("polars", "Polars"),
+    ("numpy", "NumPy"),
+    ("dask", "Dask"),
+    ("plotly", "Plotly"),
+    ("jupyter", "Jupyter"),
+    ("celery", "Celery"),
+    ("apache-airflow", "Airflow"),
+    ("prefect", "Prefect"),
+    ("scrapy", "Scrapy"),
+    ("aiohttp", "aiohttp"),
+    ("sqlalchemy", "SQLAlchemy"),
+    ("psycopg", "PostgreSQL"),
+    ("psycopg2", "PostgreSQL"),
+    ("redis", "Redis"),
+    ("discord.py", "Discord"),
+    ("python-telegram-bot", "Telegram"),
+    ("pyside6", "Qt"),
+    ("ollama", "Ollama"),
+    ("pytest", "pytest"),
 ];
 const GO_STACK: &[(&str, &str)] = &[
     ("github.com/gin-gonic/gin", "Gin"),
@@ -667,17 +943,38 @@ const GO_STACK: &[(&str, &str)] = &[
 /// The known frameworks among `deps`, in the table's order (the most telling first), four at most.
 fn stack(deps: &[String], known: &[(&str, &str)]) -> Vec<String> {
     let deps: HashSet<&str> = deps.iter().map(String::as_str).collect();
-    known
-        .iter()
-        .filter(|(dep, _)| deps.contains(dep))
-        .map(|(_, label)| (*label).to_owned())
-        .take(6)
-        .collect()
+    let mut out: Vec<String> = vec![];
+    // Several packages name one thing (redux, @reduxjs/toolkit): it shows once.
+    for (_, label) in known.iter().filter(|(dep, _)| deps.contains(dep)) {
+        if !out.iter().any(|l| l == label) {
+            out.push((*label).to_owned());
+        }
+    }
+    out.truncate(6);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_this_repository_from_its_folder() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let (manifest, workspace) = tauri::async_runtime::block_on(read_folder(&root, "")).unwrap();
+        assert!(manifest.is_some());
+        let workspace = workspace.unwrap();
+        assert!(
+            workspace.packages.iter().any(|p| p.path == "apps/desktop"),
+            "{workspace:?}"
+        );
+    }
+
+    #[test]
+    fn encodes_gitlab_paths() {
+        assert_eq!(encode("group/sub/repo"), "group%2Fsub%2Frepo");
+        assert_eq!(encode("a b.é"), "a%20b.%C3%A9");
+    }
 
     fn files(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

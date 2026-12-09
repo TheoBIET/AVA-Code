@@ -20,24 +20,32 @@ import {
 } from '@codemirror/lint';
 import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Text, Transaction } from '@codemirror/state';
 import {
   crosshairCursor,
-  drawSelection,
   dropCursor,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
   keymap,
-  lineNumbers,
   rectangularSelection,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
+import {
+  DEFAULT_OPTIONS,
+  type EditorConfig,
+  type EditorOptions,
+  indentationOf,
+  optionExtensions,
+} from '@/lib/editorOptions';
 import { ghostText } from '@/lib/ghostText';
+import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
+import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
+import { forgetView, noteFocus } from '@/lib/symbols';
 
 /** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
 const highlight = HighlightStyle.define([
@@ -187,11 +195,29 @@ export function CodeEditor({
   onSelect,
   complete,
   original,
+  controls = 'review',
+  lsp,
+  onLsp,
+  options,
+  editorConfig = null,
+  git,
 }: {
   path: string;
   text: string;
   /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
   original?: string;
+  /** The buttons on each change of a diff: accept or reject (a proposal), revert only (git), or none. */
+  controls?: 'review' | 'revert' | 'none';
+  /** The project whose language server this file talks to: hover, definition, completion, live problems. */
+  lsp?: string;
+  /** What the language server for this file is: running, missing (and how to install it), or none. */
+  onLsp?: (session: LspSession) => void;
+  /** settings.json's editor settings; the defaults without. */
+  options?: EditorOptions;
+  /** What `.editorconfig` says for this file: its indentation wins. */
+  editorConfig?: EditorConfig | null;
+  /** Git in the editor: the staged text the gutter compares with, who changed a line, the file's changes. */
+  git?: { base: string | null; blame: ((line: number) => Promise<BlameLine | null>) | null; onChanges: () => void };
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -210,6 +236,28 @@ export function CodeEditor({
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
+  const server = useRef(new Compartment());
+  const settings = useRef(new Compartment());
+  const gitPart = useRef(new Compartment());
+  const gitRef = useRef(git);
+  gitRef.current = git;
+  const gitExtensions = () => {
+    const g = gitRef.current;
+    if (!g || readOnly) return [];
+    return [
+      g.base === null ? [] : gitGutter(g.base, () => gitRef.current?.onChanges()),
+      g.blame ? inlineBlame((line) => gitRef.current?.blame?.(line) ?? Promise.resolve(null)) : [],
+    ];
+  };
+  const shown = options ?? DEFAULT_OPTIONS;
+  const configure = (doc: Text) => optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly);
+  // The problems shown: the linters' (after a save) and the language server's (while typing).
+  const lintList = useRef<CmDiagnostic[]>([]);
+  const serverUri = useRef<string | null>(null);
+  const showDiagnostics = (target: EditorView) => {
+    const live = serverUri.current ? lspDiagnostics(target, serverUri.current) : [];
+    target.dispatch(setDiagnostics(target.state, [...lintList.current, ...live]));
+  };
   const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
   callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
 
@@ -219,12 +267,10 @@ export function CodeEditor({
     const state = EditorState.create({
       doc: text,
       extensions: [
-        lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
         foldGutter(),
-        drawSelection(),
         dropCursor(),
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
@@ -250,14 +296,25 @@ export function CodeEditor({
             },
           },
         ]),
-        keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
+        keymap.of([...editorKeys, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
         language.current.of([]),
+        server.current.of([]),
+        gitPart.current.of(gitExtensions()),
+        settings.current.of(configure(Text.of(text.split('\n')))),
         ...(original === undefined
           ? []
-          : [unifiedMergeView({ original, mergeControls: true, gutter: true, highlightChanges: true })]),
+          : [
+              unifiedMergeView({
+                original,
+                mergeControls: { review: true, revert: revertControl, none: false }[controls],
+                gutter: true,
+                highlightChanges: true,
+              }),
+            ]),
         chrome,
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {
+          if (update.focusChanged && update.view.hasFocus) noteFocus(update.view);
           if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;
@@ -275,21 +332,55 @@ export function CodeEditor({
     void languageOf(path).then((support) => {
       if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
     });
+    let unsubscribe = () => {};
+    if (lsp && !readOnly && original === undefined) {
+      void languageServer(lsp, path).then(({ session, extension, uri }) => {
+        if (cancelled) return;
+        onLsp?.(session);
+        if (!extension || !uri) return;
+        serverUri.current = uri;
+        created.dispatch({ effects: server.current.reconfigure(extension) });
+        unsubscribe = onLspDiagnostics(uri, () => showDiagnostics(created));
+      });
+    } else {
+      onLsp?.({ kind: 'none' });
+    }
     return () => {
       cancelled = true;
+      unsubscribe();
+      serverUri.current = null;
       onReady?.(null);
+      forgetView(created);
       created.destroy();
       view.current = null;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new view only for another file
   }, [path, readOnly]);
 
-  // The file was read again from disk: replace the text, keeping the cursor where it can stay.
+  // The staged text moved (a commit, staging), or blame was turned on or off.
+  const gitKey = `${git?.base ?? '\u0000none'}\u0000${Boolean(git?.blame)}`;
+  useEffect(() => {
+    view.current?.dispatch({ effects: gitPart.current.reconfigure(gitExtensions()) });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the git props
+  }, [gitKey]);
+
+  // A setting changed, or .editorconfig was read: the view keeps its text and history.
+  const optionsKey = JSON.stringify([shown, editorConfig]);
   useEffect(() => {
     const current = view.current;
-    if (!current || current.state.doc.toString() === text) return;
-    const head = Math.min(current.state.selection.main.head, text.length);
-    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: text }, selection: { anchor: head } });
+    if (!current) return;
+    current.dispatch({ effects: settings.current.reconfigure(configure(current.state.doc)) });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the options
+  }, [optionsKey]);
+
+  // The text changed elsewhere (the same file in another group, the disk): only the part that differs is replaced, so
+  // the cursor stays where it was and ⌘Z here never undoes what was typed elsewhere.
+  useEffect(() => {
+    const current = view.current;
+    if (!current) return;
+    const change = difference(current.state.doc.toString(), text);
+    if (!change) return;
+    current.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
   }, [text]);
 
   // The linters' problems, mapped from lines and columns to the text; edits since then move them along.
@@ -301,7 +392,7 @@ export function CodeEditor({
       const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
       return Math.min(l.from + Math.max(0, column - 1), l.to);
     };
-    const list: CmDiagnostic[] = diagnostics.map((d) => {
+    lintList.current = diagnostics.map((d) => {
       const from = at(d.line, d.column);
       return {
         from,
@@ -311,7 +402,8 @@ export function CodeEditor({
         source: d.source,
       };
     });
-    current.dispatch(setDiagnostics(current.state, list));
+    showDiagnostics(current);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- showDiagnostics reads refs only
   }, [diagnostics, path]);
 
   useEffect(
@@ -337,4 +429,37 @@ export function CodeEditor({
   }, [reveal]);
 
   return <div ref={host} className="min-h-0 flex-1 overflow-hidden" />;
+}
+
+/** A git diff's button on a change: Revert puts the staged text back; there is nothing to accept. */
+function revertControl(type: 'accept' | 'reject', action: (e: MouseEvent) => void): HTMLElement {
+  const button = document.createElement('button');
+  if (type === 'accept') {
+    button.hidden = true;
+    return button;
+  }
+  button.name = 'reject';
+  button.textContent = 'Revert';
+  button.title = 'Revert this change';
+  button.onmousedown = action;
+  return button;
+}
+
+/** CodeMirror's keys, less the ones AVA uses: ⇧⌘\ splits the editor down (CodeMirror's is "go to the bracket"). */
+const editorKeys = defaultKeymap.filter((binding) => binding.key !== 'Shift-Mod-\\');
+
+/** The one span that turns `before` into `after`: what lies between their common start and their common end. */
+export function difference(before: string, after: string): { from: number; to: number; insert: string } | null {
+  if (before === after) return null;
+  let start = 0;
+  const shortest = Math.min(before.length, after.length);
+  while (start < shortest && before.charCodeAt(start) === after.charCodeAt(start)) start += 1;
+  let end = 0;
+  while (
+    end < shortest - start &&
+    before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)
+  ) {
+    end += 1;
+  }
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }

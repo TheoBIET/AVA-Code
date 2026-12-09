@@ -2,6 +2,8 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { LintResult } from './diagnostics';
+import type { EditorConfig } from './editorOptions';
+import type { LspSession } from './lsp';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
 export type Repo = {
@@ -98,9 +100,38 @@ export type HermesUsage = {
 };
 
 /** The vault as a git repository, synced with GitHub. */
+/** A changed file in source control: `M`odified, `A`dded, `D`eleted, `R`enamed (from `from`), `U`ntracked, `C`onflict. */
+export type ScmChange = { path: string; letter: string; from: string | null };
+export type Scm = {
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  hasCommits: boolean;
+  staged: ScmChange[];
+  changes: ScmChange[];
+  conflicts: ScmChange[];
+};
+export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
+export type ScmBranch = { name: string; current: boolean; remote: boolean };
+
+export type { LspSession };
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
 
-export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
+/** A note of the memory vault: its path from the folder listed, and when it last changed (seconds). */
+export type VaultNote = { path: string; title: string; modified: number };
+/** A project's folder in the vault: absolute, and from the vault's root (`projects/<slug>`). */
+export type ProjectMemory = { folder: string; relative: string; notes: VaultNote[] };
+
+/** A messaging platform Hermes answers on. The bot token never leaves Hermes. */
+export type HermesConnector = {
+  id: 'telegram' | 'discord';
+  configured: boolean;
+  /** User ids, comma separated. */
+  allowed: string;
+  state: string | null;
+  error: string | null;
+};
 
 /** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
 export type HermesInstall = {
@@ -132,6 +163,16 @@ export type TaskStatus =
   | 'waitingForMerge'
   | 'done';
 
+/** Seconds by language, by file (from the project's folder) and by branch. */
+export type TimeDetail = {
+  languages: Record<string, number>;
+  files: Record<string, number>;
+  branches: Record<string, number>;
+};
+
+/** Time spent on one file, as the editor saw it. */
+export type TimeSpent = { file: string; language: string; branch: string | null; seconds: number };
+
 /** A board task, or a sub-task when it has a parent (same model, at most `MAX_TASK_DEPTH` levels below the board). */
 export type Task = {
   id: string;
@@ -156,6 +197,25 @@ export type Task = {
   due: string | null;
   /** Off the board and the lists; its sub-tasks go with it. */
   archived?: boolean;
+  /** Free labels: `bug`, `design`… */
+  tags?: string[];
+  comments?: TaskComment[];
+  /** What happened to the task, oldest first. */
+  activity?: TaskActivity[];
+};
+
+/** Who acted: the user in AVA, or an agent through the boards MCP server. */
+export type TaskActor = 'you' | 'agent' | (string & {});
+
+export type TaskComment = { id: string; author: TaskActor; body: string; createdAt: number };
+
+export type TaskActivity = {
+  at: number;
+  actor: TaskActor;
+  /** created, status, priority, title, version, due, pullRequest, issue, tags, archived, restored, commented. */
+  action: string;
+  from?: string | null;
+  to?: string | null;
 };
 
 /** A saved way to look at the board: its layout, filters and, for the list, what it groups by. */
@@ -223,6 +283,7 @@ export type TaskFields = Pick<
   | 'version'
   | 'due'
   | 'archived'
+  | 'tags'
 >;
 
 export type Project = {
@@ -244,6 +305,8 @@ export type Project = {
   workspace: string | null;
   /** Time spent on the project in AVA: day (YYYY-MM-DD) → seconds. */
   time?: Record<string, number>;
+  /** Where the time went on the days the Code tab was used: day → seconds by language, file and branch. */
+  timeDetail?: Record<string, TimeDetail>;
   /** Settings of this project only, over the user's (same keys as settings.json). */
   settings?: Record<string, unknown>;
   /** Saved views of the board. */
@@ -359,6 +422,9 @@ export type GitHubProfile = {
 };
 
 /** A file or folder of a project's folder; `path` is relative to it, with `/`. */
+/** A script or task of the project (Run view): `source` is where it is defined, `dir` where it runs. */
+export type Script = { source: string; name: string; command: string; dir: string; detail: string };
+
 export type FileEntry = { name: string; path: string; dir: boolean; symlink: boolean };
 
 export type GitStatus = {
@@ -429,7 +495,20 @@ export type ProjectSkills = {
   error: string | null;
 };
 
-export type SkillHit = { id: string; source: string; skillId: string; name: string; installs: number };
+export type SkillHit = {
+  id: string;
+  source: string;
+  skillId: string;
+  name: string;
+  installs: number;
+  /** Published by the tool's own makers, as skills.sh marks it. */
+  isOfficial?: boolean;
+  /** On the hot list: installs since yesterday. */
+  change?: number | null;
+};
+
+/** skills.sh's leaderboards: all time, the last 24 hours, and what is rising now. */
+export type SkillBoard = 'all' | 'trending' | 'hot';
 
 export type Audit = {
   provider: string;
@@ -508,7 +587,27 @@ export type ProjectSessions = {
 export type NewSession = { name: string; base: string | null; taskId: string | null; agent: AgentKind | null };
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
-export type FileContent = { text: string | null; size: number; binary: boolean; tooLarge: boolean };
+/** How a file is stored, kept when AVA saves it. A file neither UTF-8 nor UTF-16 reads as ISO-8859-1, losslessly. */
+export type Encoding = 'utf-8' | 'utf-8-bom' | 'utf-16le' | 'utf-16be' | 'latin-1';
+export type Eol = 'lf' | 'crlf';
+
+export const ENCODINGS: { id: Encoding; label: string }[] = [
+  { id: 'utf-8', label: 'UTF-8' },
+  { id: 'utf-8-bom', label: 'UTF-8 with BOM' },
+  { id: 'utf-16le', label: 'UTF-16 LE' },
+  { id: 'utf-16be', label: 'UTF-16 BE' },
+  { id: 'latin-1', label: 'ISO-8859-1' },
+];
+
+export type FileContent = {
+  /** With `\n` line endings, whatever the file has. */
+  text: string | null;
+  size: number;
+  binary: boolean;
+  tooLarge: boolean;
+  encoding: Encoding | null;
+  eol: Eol | null;
+};
 
 export type SearchOptions = {
   query: string;
@@ -517,6 +616,10 @@ export type SearchOptions = {
   regex: boolean;
   /** Globs such as `src/` or `*.ts`; empty for every file. */
   include: string[];
+  /** Globs of files left out. */
+  exclude?: string[];
+  /** Only these files (the open editors). */
+  only?: string[] | null;
 };
 /** `line` and `column` count from 1. */
 export type SearchHit = { path: string; line: number; column: number; text: string };
@@ -573,6 +676,12 @@ export type Quota = { windows: QuotaWindow[]; updatedAt: number };
 export type RailEntry =
   | { kind: 'project'; id: string }
   | { kind: 'folder'; id: string; name: string; open: boolean; projects: string[] };
+
+/** A ground for the app icon, generated by Codex; `url` is a `data:` URL. */
+export type IconBackground = { id: string; prompt: string; url: string };
+
+/** A branch built for the develop channel by the Branch build workflow. */
+export type BranchBuild = { branch: string; version: string | null; publishedAt: string | null; url: string };
 
 export type AppRelease = {
   tag: string;
@@ -706,14 +815,14 @@ export type Backend = {
     skill: string,
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
-  commitChanges: (projectId: string, message: string) => Promise<string>;
   /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
-  trackTime: (projectId: string, day: string, seconds: number) => Promise<void>;
+  trackTime: (projectId: string, day: string, seconds: number, detail?: TimeSpent[]) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
   /** AVA Code's releases on GitHub, newest first. */
   appReleases: () => Promise<AppRelease[]>;
+  appBranchBuilds: () => Promise<BranchBuild[]>;
   /** The names of the releases and tags of the project's GitHub services, newest first. */
   projectVersions: (projectId: string) => Promise<string[]>;
   sttStatus: () => Promise<SpeechStatus>;
@@ -779,6 +888,24 @@ export type Backend = {
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
   readNote: (projectId: string, vault: string, path: string) => Promise<string>;
   writeNote: (projectId: string, vault: string, path: string, text: string) => Promise<void>;
+  /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
+  vaultNotes: (vault: string) => Promise<VaultNote[]>;
+  readVaultNote: (vault: string, path: string) => Promise<string>;
+  /** Refused for Hermes's core memory (agents/<role>/MEMORY.md, USER.md), which only its memory tool writes. */
+  writeVaultNote: (vault: string, path: string, text: string) => Promise<void>;
+  /** The Mac folder Hermes sees as /vault, or null. */
+  hermesVault: (install: string) => Promise<string | null>;
+  /** Mounts the vault in Hermes (or takes it away, with null), recreating its container; sets the memory up. */
+  hermesLinkVault: (install: string, vault: string | null) => Promise<void>;
+  hermesConnectors: (install: string) => Promise<HermesConnector[]>;
+  /** Sets a connector up (a new token only when given) or removes it, then restarts Hermes. */
+  hermesSetConnector: (
+    install: string,
+    id: HermesConnector['id'],
+    token: string | null,
+    allowed: string,
+    remove: boolean,
+  ) => Promise<void>;
   hermesOverview: (install: string) => Promise<HermesOverview>;
   /** Released Hermes versions on Docker Hub, newest first. */
   hermesVersions: () => Promise<string[]>;
@@ -792,6 +919,7 @@ export type Backend = {
   clearProjectPath: (projectId: string) => Promise<Project>;
   projectSkills: (projectId: string) => Promise<ProjectSkills>;
   searchSkills: (query: string) => Promise<SkillHit[]>;
+  skillLeaderboard: (board: SkillBoard) => Promise<SkillHit[]>;
   skillAudit: (source: string, skill: string) => Promise<SkillAudit>;
   /** Opens Terminal in the project's folder on `npx skills add`. */
   addSkill: (projectId: string, source: string, skill: string) => Promise<void>;
@@ -803,7 +931,37 @@ export type Backend = {
   readFile: (projectId: string, path: string) => Promise<FileContent>;
   /** An image of the project's folder, as a `data:` URL. */
   readImage: (projectId: string, path: string) => Promise<string>;
-  writeFile: (projectId: string, path: string, text: string) => Promise<void>;
+  /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
+  formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
+  /** The language server for a file, started if needed (`lsp.rs`). */
+  lspStart: (projectId: string, path: string) => Promise<LspSession>;
+  /** The open folder's `.vscode/settings.json`, under the project's own settings. */
+  workspaceSettings: (projectId: string) => Promise<Record<string, unknown>>;
+  /** What `.editorconfig` says for a file. */
+  editorConfig: (projectId: string, path: string) => Promise<EditorConfig>;
+  /** Source control: staged, unstaged and conflicted changes, the branch and its upstream; null outside a repository. */
+  scmStatus: (projectId: string) => Promise<Scm | null>;
+  scmStage: (projectId: string, paths: string[]) => Promise<void>;
+  scmUnstage: (projectId: string, paths: string[]) => Promise<void>;
+  /** Unstaged changes thrown away: tracked files back to their staged text, new ones to the Trash. */
+  scmDiscard: (projectId: string, paths: string[]) => Promise<void>;
+  /** A file's text in the index (`index`), else at HEAD; empty when it is not there. */
+  scmShow: (projectId: string, path: string, index: boolean) => Promise<string>;
+  /** The staged text the gutter compares a file with; null for a file git does not track. */
+  scmBase: (projectId: string, path: string) => Promise<string | null>;
+  /** Who last changed a line (from 1) of the saved file; null for a line not committed yet. */
+  scmBlame: (
+    projectId: string,
+    path: string,
+    line: number,
+  ) => Promise<{ hash: string; author: string; time: number; summary: string } | null>;
+  /** Commits what is staged (`all`: everything); `amend` rewrites the last commit. The new short hash. */
+  scmCommit: (projectId: string, message: string, amend: boolean, all: boolean) => Promise<string>;
+  scmSync: (projectId: string, action: ScmAction) => Promise<void>;
+  scmBranches: (projectId: string) => Promise<ScmBranch[]>;
+  scmCheckout: (projectId: string, name: string, create: boolean) => Promise<void>;
+  /** Saves with the file's own encoding and line endings, or the ones given. */
+  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
   searchText: (projectId: string, options: SearchOptions) => Promise<SearchResult>;
@@ -815,6 +973,18 @@ export type Backend = {
   pasteEntries: (projectId: string, paths: string[], dir: string, cut: boolean) => Promise<string[]>;
   /** To the Trash. */
   trashEntries: (projectId: string, paths: string[]) => Promise<void>;
+  /** The imports that moves already made change, in each file; written when `apply`. */
+  updateImports: (
+    projectId: string,
+    moves: [string, string][],
+    apply: boolean,
+  ) => Promise<{ path: string; count: number }[]>;
+  /** Moves each `[from, to]` to exactly `to`: undoing a move or a rename. */
+  moveEntries: (projectId: string, moves: [string, string][]) => Promise<void>;
+  /** The project's scripts and tasks, for the Run view. */
+  projectScripts: (projectId: string) => Promise<Script[]>;
+  /** A file dropped from Finder, written into `dir`; resolves to its path. */
+  importFile: (projectId: string, dir: string, name: string, bytes: Uint8Array) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
   settingsFile: () => Promise<SettingsFile>;
@@ -822,7 +992,15 @@ export type Backend = {
   setSetting: (key: string, value: unknown) => Promise<SettingsFile>;
   /** Sets the Dock icon from a base64 PNG while AVA runs; `null` puts back the app's own. */
   setAppIcon: (png: string | null) => Promise<void>;
+  iconBackgrounds: () => Promise<IconBackground[]>;
+  generateIconBackground: (prompt: string) => Promise<IconBackground>;
+  deleteIconBackground: (id: string) => Promise<void>;
   openSettingsFile: () => Promise<void>;
+  /** keybindings.json, beside settings.json: the user's shortcuts. */
+  keybindingsFile: () => Promise<{ path: string; entries: unknown[]; error: string | null; modified: number }>;
+  openKeybindingsFile: () => Promise<void>;
+  /** settings.json changed: keep awake, quota tracking and agent accounts take its values. */
+  syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
@@ -853,6 +1031,8 @@ export type Backend = {
   moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
+  addTaskComment: (projectId: string, taskId: string, body: string) => Promise<Project>;
+  deleteTaskComment: (projectId: string, taskId: string, commentId: string) => Promise<Project>;
   saveTaskView: (projectId: string, view: TaskView) => Promise<Project>;
   deleteTaskView: (projectId: string, viewId: string) => Promise<Project>;
   agentsOverview: () => Promise<AgentsOverview>;
@@ -905,10 +1085,10 @@ const tauriBackend: Backend = {
   commitSkill: (source) => invoke('commit_skill', { source }),
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
-  commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
-  trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
+  trackTime: (projectId, day, seconds, detail) => invoke('track_time', { projectId, day, seconds, detail }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
+  appBranchBuilds: () => invoke('app_branch_builds'),
   projectVersions: (projectId) => invoke('project_versions', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
@@ -948,6 +1128,14 @@ const tauriBackend: Backend = {
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
+  vaultNotes: (vault) => invoke('vault_notes', { vault }),
+  readVaultNote: (vault, path) => invoke('read_vault_note', { vault, path }),
+  writeVaultNote: (vault, path, text) => invoke('write_vault_note', { vault, path, text }),
+  hermesVault: (install) => invoke('hermes_vault', { install }),
+  hermesLinkVault: (install, vault) => invoke('hermes_link_vault', { install, vault }),
+  hermesConnectors: (install) => invoke('hermes_connectors', { install }),
+  hermesSetConnector: (install, id, token, allowed, remove) =>
+    invoke('hermes_set_connector', { install, id, token, allowed, remove }),
   hermesOverview: (install) => invoke('hermes_overview', { install }),
   hermesVersions: () => invoke('hermes_versions'),
   hermesInstall: (version) => invoke('hermes_install', { version }),
@@ -959,6 +1147,7 @@ const tauriBackend: Backend = {
   clearProjectPath: (projectId) => invoke('clear_project_path', { projectId }),
   projectSkills: (projectId) => invoke('project_skills', { projectId }),
   searchSkills: (query) => invoke('search_skills', { query }),
+  skillLeaderboard: (board) => invoke('skill_leaderboard', { board }),
   skillAudit: (source, skill) => invoke('skill_audit', { source, skill }),
   addSkill: (projectId, source, skill) => invoke('add_skill', { projectId, source, skill }),
   removeSkill: (projectId, skill) => invoke('remove_skill', { projectId, skill }),
@@ -968,7 +1157,23 @@ const tauriBackend: Backend = {
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
-  writeFile: (projectId, path, text) => invoke('write_file', { projectId, path, text }),
+  formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
+  lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
+  workspaceSettings: (projectId) => invoke('workspace_settings', { projectId }),
+  editorConfig: (projectId, path) => invoke('editor_config', { projectId, path }),
+  scmStatus: (projectId) => invoke('scm_status', { projectId }),
+  scmStage: (projectId, paths) => invoke('scm_stage', { projectId, paths }),
+  scmUnstage: (projectId, paths) => invoke('scm_unstage', { projectId, paths }),
+  scmDiscard: (projectId, paths) => invoke('scm_discard', { projectId, paths }),
+  scmShow: (projectId, path, index) => invoke('scm_show', { projectId, path, index }),
+  scmBase: (projectId, path) => invoke('scm_base', { projectId, path }),
+  scmBlame: (projectId, path, line) => invoke('scm_blame', { projectId, path, line }),
+  scmCommit: (projectId, message, amend, all) => invoke('scm_commit', { projectId, message, amend, all }),
+  scmSync: (projectId, action) => invoke('scm_sync', { projectId, action }),
+  scmBranches: (projectId) => invoke('scm_branches', { projectId }),
+  scmCheckout: (projectId, name, create) => invoke('scm_checkout', { projectId, name, create }),
+  writeFile: (projectId, path, text, encoding, eol) =>
+    invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
   searchText: (projectId, options) => invoke('search_text', { projectId, options }),
   createEntry: (projectId, dir, name, folder) => invoke('create_entry', { projectId, dir, name, folder }),
@@ -976,11 +1181,28 @@ const tauriBackend: Backend = {
   duplicateEntry: (projectId, path) => invoke('duplicate_entry', { projectId, path }),
   pasteEntries: (projectId, paths, dir, cut) => invoke('paste_entries', { projectId, paths, dir, cut }),
   trashEntries: (projectId, paths) => invoke('trash_entries', { projectId, paths }),
+  updateImports: (projectId, moves, apply) => invoke('update_imports', { projectId, moves, apply }),
+  moveEntries: (projectId, moves) => invoke('move_entries', { projectId, moves }),
+  projectScripts: (projectId) => invoke('project_scripts', { projectId }),
+  importFile: (projectId, dir, name, bytes) =>
+    invoke('import_file', bytes, {
+      headers: {
+        'x-project': encodeURIComponent(projectId),
+        'x-dir': encodeURIComponent(dir),
+        'x-name': encodeURIComponent(name),
+      },
+    }),
   lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
   settingsFile: () => invoke('settings_file'),
   setSetting: (key, value) => invoke('set_setting', { key, value }),
   setAppIcon: (png) => invoke('set_app_icon', { png }),
+  iconBackgrounds: () => invoke('icon_backgrounds'),
+  generateIconBackground: (prompt) => invoke('generate_icon_background', { prompt }),
+  deleteIconBackground: (id) => invoke('delete_icon_background', { id }),
   openSettingsFile: () => invoke('open_settings_file'),
+  keybindingsFile: () => invoke('keybindings_file'),
+  openKeybindingsFile: () => invoke('open_keybindings_file'),
+  syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),
@@ -1002,6 +1224,8 @@ const tauriBackend: Backend = {
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
   moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
+  addTaskComment: (projectId, taskId, body) => invoke('add_task_comment', { projectId, taskId, body }),
+  deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),
   saveTaskView: (projectId, view) => invoke('save_task_view', { projectId, view }),
   deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
   agentsOverview: () => invoke('agents_overview'),

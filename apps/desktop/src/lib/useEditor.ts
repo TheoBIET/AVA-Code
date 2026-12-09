@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api, errorMessage } from './api';
+import { api, type Encoding, type Eol, errorMessage } from './api';
 
 /**
  * A tab of the Code tab: a file (a preview tab, from one click in the explorer, gives way to the next file opened, as
@@ -10,7 +10,7 @@ import { api, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff';
+  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff' | 'changes';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -28,6 +28,10 @@ export type EditorTab = {
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
+  /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
+  staged?: boolean;
+  /** Pinned: first in its group, never closed with the others. */
+  pinned?: boolean;
 };
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
@@ -35,7 +39,12 @@ export const isFilePath = (path: string) =>
   !path.startsWith('terminal:') &&
   !path.startsWith('browser-') &&
   !path.startsWith('docker:') &&
-  !path.startsWith('diff:');
+  !path.startsWith('diff:') &&
+  !path.startsWith('changes:') &&
+  !path.startsWith('staged:');
+
+/** The file a working tree diff edits: its text is that file's buffer. */
+const editsFile = (tab: EditorTab) => (tab.kind === 'changes' && !tab.staged ? (tab.file ?? null) : null);
 
 export type Buffer = {
   /** What the editor holds. */
@@ -46,6 +55,15 @@ export type Buffer = {
   error: string | null;
   binary: boolean;
   tooLarge: boolean;
+  /** How the file is stored, as read; changed from the status bar, it applies at the next save. */
+  encoding: Encoding | null;
+  eol: Eol | null;
+  /** The encoding or the line endings changed since the last save. */
+  reformatted: boolean;
+  /** The file changed on disk while it had unsaved changes here: saving asks first. */
+  conflict: boolean;
+  /** The file is gone from the disk. */
+  deleted: boolean;
 };
 
 export type Reveal = { line: number; column: number; length?: number; at: number };
@@ -61,6 +79,9 @@ export type EditorGroup = { id: string; paths: string[]; active: string | null }
 export type SplitDirection = 'columns' | 'rows';
 
 export const MAX_GROUPS = 4;
+
+/** A file dragged from the explorer onto the editor: its path, relative to the folder. */
+export const FILE_DRAG = 'application/x-ava-file';
 
 type Layout = { tabs: EditorTab[]; groups: EditorGroup[]; focus: number; direction: SplitDirection };
 
@@ -85,6 +106,17 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const loaded = useRef(new Set<string>());
   const buffersRef = useRef(buffers);
   buffersRef.current = buffers;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  // Unsaved text is written down as it is typed (a moment after), so a crash, an update or another worktree loses none.
+  const keeping = useRef(new Map<string, number>());
+  const keep = useCallback((path: string, text: string | null) => {
+    window.clearTimeout(keeping.current.get(path));
+    const where = keyRef.current;
+    const write = () => rememberUnsaved(where, path, text);
+    if (text === null) write();
+    else keeping.current.set(path, window.setTimeout(write, 400));
+  }, []);
 
   // Another worktree: its own files, the same terminals and browser tabs, the same groups.
   const shownKey = useRef(key);
@@ -108,7 +140,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
 
   useEffect(() => {
     if (shownKey.current !== key) return;
-    const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false }));
+    const files = tabs.filter(isFile).map((t) => ({ path: t.path, preview: false, pinned: t.pinned ?? false }));
     // The groups too, with what they show that outlives the app: files and pages.
     const kept = (p: string | null) => p !== null && (isFilePath(p) || p.startsWith('browser-'));
     const shape = groups.map((g) => ({ paths: g.paths.filter(kept), active: kept(g.active) ? g.active : null }));
@@ -124,7 +156,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
 
   // A tab no group shows any more: its text goes.
   useEffect(() => {
-    const open = new Set(tabs.map((t) => t.path));
+    const open = new Set(tabs.flatMap((t) => [t.path, editsFile(t) ?? []].flat()));
     const gone = [...loaded.current].filter((p) => !open.has(p));
     if (gone.length === 0) return;
     for (const path of gone) loaded.current.delete(path);
@@ -152,19 +184,33 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
         const current = buffersRef.current.get(path);
         // Unsaved changes win over the disk.
         if (current && current.text !== current.saved && current.text !== null) {
-          update(path, { saved: file.text, loading: false });
+          const conflict = current.conflict || (current.saved !== null && file.text !== current.saved);
+          update(path, { saved: file.text, loading: false, conflict, deleted: false });
           return;
         }
+        // Unsaved changes from before AVA stopped, or from before switching worktree, come back.
+        const kept = unsavedOf(keyRef.current)[path];
         update(path, {
-          text: file.text,
+          text: kept !== undefined && file.text !== null ? kept : file.text,
           saved: file.text,
           loading: false,
           error: null,
           binary: file.binary,
           tooLarge: file.tooLarge,
+          encoding: file.encoding,
+          eol: file.eol,
+          reformatted: false,
+          conflict: false,
+          deleted: false,
         });
       } catch (e) {
-        update(path, { loading: false, error: errorMessage(e) });
+        const message = errorMessage(e);
+        // Gone from the disk: an open file keeps its text, marked as deleted.
+        if (/os error 2\b/.test(message) && buffersRef.current.get(path)?.text != null) {
+          update(path, { loading: false, deleted: true });
+        } else {
+          update(path, { loading: false, error: message });
+        }
       }
     },
     [projectId, canRead, update],
@@ -172,7 +218,10 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
 
   // The tabs remembered from last time.
   useEffect(() => {
-    for (const tab of tabs) if (isFile(tab) && !loaded.current.has(tab.path)) void read(tab.path);
+    for (const tab of tabs) {
+      const path = isFile(tab) ? tab.path : editsFile(tab);
+      if (path && !loaded.current.has(path)) void read(path);
+    }
   }, [tabs, read]);
 
   useEffect(() => {
@@ -266,6 +315,26 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [add],
   );
 
+  /** A file's git changes, staged or not, in a tab of the focused group; shown again if already open. */
+  const openChanges = useCallback((file: string, staged: boolean) => {
+    const path = `${staged ? 'staged' : 'changes'}:${file}`;
+    const name = file.slice(file.lastIndexOf('/') + 1);
+    const title = `${name} (${staged ? 'staged' : 'changes'})`;
+    setLayout((l) => {
+      const at = l.groups.findIndex((g) => g.paths.includes(path));
+      const g = l.groups[at];
+      if (g) return { ...l, focus: at, groups: replace(l.groups, at, { ...g, active: path }) };
+      const focused = l.groups[l.focus];
+      if (!focused) return l;
+      const tab: EditorTab = { path, preview: false, kind: 'changes', title, file, staged };
+      return {
+        ...l,
+        tabs: [...l.tabs.filter((t) => t.path !== path), tab],
+        groups: replace(l.groups, l.focus, { ...focused, paths: [...focused.paths, path], active: path }),
+      };
+    });
+  }, []);
+
   /** Changes Claude Code proposes to a file, in a tab of the focused group (the same tab name replaces it). */
   const openDiff = useCallback((tab: string, file: string, proposed: string) => {
     const path = `diff:${tab}`;
@@ -358,29 +427,63 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
-  const closeOthers = useCallback(
-    (path: string) => {
-      setLayout((l) => {
-        const g = l.groups[l.focus];
-        if (!g) return l;
-        const id = g.id;
-        let next = l;
-        for (const p of g.paths) {
-          const t = l.tabs.find((x) => x.path === p);
-          if (p !== path && t?.kind !== 'terminal' && !dirty(buffersRef.current.get(p))) {
-            next = without(
-              next,
-              next.groups.findIndex((x) => x.id === id),
-              p,
-            );
-          }
-        }
-        return next;
+  /**
+   * Closes the tabs of group `at` that `which` picks: never a pinned one, a terminal (an agent may run there) or one
+   * with unsaved changes.
+   */
+  const closeWhere = useCallback((at: number, which: (path: string, index: number, paths: string[]) => boolean) => {
+    setLayout((l) => {
+      const g = l.groups[at];
+      if (!g) return l;
+      const id = g.id;
+      let next = l;
+      g.paths.forEach((p, index) => {
+        const t = l.tabs.find((x) => x.path === p);
+        if (!which(p, index, g.paths) || t?.pinned || t?.kind === 'terminal' || dirty(buffersRef.current.get(p)))
+          return;
+        next = without(
+          next,
+          next.groups.findIndex((x) => x.id === id),
+          p,
+        );
       });
-      setActive(path);
+      return next;
+    });
+  }, []);
+
+  /** Closes the other tabs of the group the tab is in (the one right-clicked). */
+  const closeOthers = useCallback(
+    (path: string, at: number) => {
+      closeWhere(at, (p) => p !== path);
+      activate(at, path);
     },
-    [setActive],
+    [closeWhere, activate],
   );
+
+  /** Pins a tab (first in its groups, kept by the bulk closes), or unpins it. */
+  const togglePinned = useCallback((path: string) => {
+    setLayout((l) => {
+      const tabs = l.tabs.map((t) => (t.path === path ? { ...t, pinned: !t.pinned, preview: false } : t));
+      const pinned = (p: string) => tabs.some((t) => t.path === p && t.pinned);
+      const groups = l.groups.map((g) =>
+        g.paths.includes(path) ? { ...g, paths: [...g.paths.filter(pinned), ...g.paths.filter((p) => !pinned(p))] } : g,
+      );
+      return { ...l, tabs, groups };
+    });
+  }, []);
+
+  // The tabs closed, newest last, for ⇧⌘T: files and pages (a new worktree's tabs are not closed ones).
+  const closed = useRef<EditorTab[]>([]);
+  const before = useRef<{ key: string; tabs: EditorTab[] }>({ key, tabs });
+  useEffect(() => {
+    const previous = before.current;
+    before.current = { key, tabs };
+    if (previous.key !== key) return;
+    const open = new Set(tabs.map((t) => t.path));
+    const gone = previous.tabs.filter((t) => !open.has(t.path) && (isFile(t) || t.kind === 'browser'));
+    if (gone.length > 0)
+      closed.current = [...closed.current.filter((t) => open.has(t.path) === false), ...gone].slice(-30);
+  }, [key, tabs]);
 
   /**
    * Splits the focused group: the new one, next to it, shows the same file, or a new terminal next to a terminal.
@@ -425,12 +528,21 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   }, []);
 
   /** Moves a tab to another group (dragged there), which shows it and takes the focus. */
-  const move = useCallback((path: string, from: number, to: number) => {
+  /** Moves a tab to another group, or to another place in its own: before the tab `before`, or last. */
+  const move = useCallback((path: string, from: number, to: number, before: string | null = null) => {
     setLayout((l) => {
       const target = l.groups[to];
-      if (from === to || !target || !l.groups[from]?.paths.includes(path)) return l;
-      const paths = target.paths.includes(path) ? target.paths : [...target.paths, path];
+      if (!target || !l.groups[from]?.paths.includes(path) || before === path) return l;
+      if (from === to && before === null) return l;
+      const rest = target.paths.filter((p) => p !== path);
+      const index = before === null ? rest.length : rest.indexOf(before);
+      const paths = [
+        ...rest.slice(0, index < 0 ? rest.length : index),
+        path,
+        ...rest.slice(index < 0 ? rest.length : index),
+      ];
       const added = { ...l, groups: replace(l.groups, to, { ...target, paths, active: path }) };
+      if (from === to) return { ...added, focus: to };
       const next = without(added, from, path);
       return {
         ...next,
@@ -442,17 +554,23 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
-  /** Moves a tab out of its group into a new one beside group `at`: dragged to that group's right or bottom edge. */
-  const splitWith = useCallback((path: string, from: number, at: number, how: SplitDirection) => {
+  /**
+   * Moves a tab out of its group into a new one beside group `at` (after it, or `first` before it): dragged to that
+   * group's edge. A file that is its group's only tab stays there too, as the same file split in two.
+   */
+  const splitWith = useCallback((path: string, from: number, at: number, how: SplitDirection, first = false) => {
     setLayout((l) => {
       const source = l.groups[from];
       if (l.groups.length >= MAX_GROUPS || !source?.paths.includes(path)) return l;
-      if (from === at && source.paths.length === 1) return l;
+      const copy = from === at && source.paths.length === 1;
+      if (copy && !isFilePath(path)) return l;
       const fresh = group([path], path);
       const groups = [...l.groups];
-      groups.splice(at + 1, 0, fresh);
+      const place = first ? at : at + 1;
+      groups.splice(place, 0, fresh);
       const direction = l.groups.length === 1 ? how : l.direction;
-      const next = without({ ...l, groups, direction }, from > at ? from + 1 : from, path);
+      const shifted = from >= place ? from + 1 : from;
+      const next = copy ? { ...l, groups, direction } : without({ ...l, groups, direction }, shifted, path);
       return {
         ...next,
         focus: Math.max(
@@ -468,26 +586,57 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       const buffer = buffersRef.current.get(path);
       if (buffer?.text === text) return;
       update(path, { text });
+      keep(path, buffer && text === buffer.saved ? null : text);
       // Typing in a preview keeps it, as VS Code does.
       if (buffer && text !== buffer.saved) pin(path);
     },
-    [update, pin],
+    [update, pin, keep],
   );
 
   const save = useCallback(
-    async (path: string) => {
+    async (path: string, overwrite = false, prepared?: string): Promise<boolean> => {
       const buffer = buffersRef.current.get(path);
-      if (!buffer || buffer.text === null || buffer.text === buffer.saved) return;
-      const text = buffer.text;
+      const text = prepared ?? buffer?.text ?? null;
+      if (!buffer || text === null || (text === buffer.saved && !buffer.reformatted)) return true;
+      // Changed on disk meanwhile: never overwritten without being asked.
+      if (buffer.conflict && !overwrite) {
+        setError(`${path} changed on disk: save it with ⌘S to choose which version to keep.`);
+        return false;
+      }
       try {
-        await api.writeFile(projectId, path, text);
-        update(path, { saved: text });
+        await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
+        update(path, { text, saved: text, reformatted: false, conflict: false, deleted: false });
+        keep(path, null);
         setError(null);
+        return true;
       } catch (e) {
         setError(errorMessage(e));
+        return false;
       }
     },
-    [projectId, update],
+    [projectId, update, keep],
+  );
+
+  /** The files with unsaved changes. */
+  const unsaved = useCallback(
+    () => [...buffersRef.current].filter(([path, buffer]) => isFilePath(path) && dirty(buffer)).map(([path]) => path),
+    [],
+  );
+
+  /** Saves every file with unsaved changes; whether they all saved. */
+  const saveAll = useCallback(async () => {
+    const results = await Promise.all(unsaved().map((path) => save(path)));
+    return results.every(Boolean);
+  }, [unsaved, save]);
+
+  /** Drops a file's unsaved changes: it shows what the disk holds. */
+  const discard = useCallback(
+    (path: string) => {
+      const buffer = buffersRef.current.get(path);
+      if (buffer) update(path, { text: buffer.saved, reformatted: false, conflict: false });
+      keep(path, null);
+    },
+    [update, keep],
   );
 
   /** The next or previous tab of the focused group. */
@@ -519,6 +668,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openBrowser,
     openDocker,
     openDiff,
+    openChanges,
     describe,
     pin,
     close,
@@ -529,7 +679,35 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     splitWith,
     edit,
     save,
+    saveAll,
+    unsaved,
+    discard,
+    /** Files changed on disk: the open ones are read again (unsaved changes stay, marked if the disk moved). */
+    diskChanged: (paths: string[]) => {
+      const changed = new Set(paths);
+      for (const path of loaded.current) if (changed.has(path)) void read(path);
+    },
+    /** Reads the file again from the disk, dropping its unsaved changes. */
+    revert: (path: string) => {
+      discard(path);
+      void read(path);
+    },
+    /** Saves the file with another encoding or other line endings, at the next save. */
+    reformat: (path: string, change: { encoding?: Encoding; eol?: Eol }) =>
+      update(path, { ...change, reformatted: true }),
     cycle,
+    closeWhere,
+    togglePinned,
+    /** Opens the tab closed last again (⇧⌘T); false when there is none. */
+    reopen: () => {
+      const shown = new Set(layout.tabs.map((t) => t.path));
+      let tab = closed.current.pop();
+      while (tab && shown.has(tab.path)) tab = closed.current.pop();
+      if (!tab) return false;
+      if (tab.kind === 'browser') openBrowser(tab.url ?? 'about:blank', tab.title);
+      else open(tab.path, { pin: true });
+      return true;
+    },
   };
 }
 
@@ -561,12 +739,52 @@ function without(l: Layout, at: number, path: string): Layout {
   return { ...l, tabs, groups, focus };
 }
 
+/** Unsaved text kept in localStorage, per worktree: path → text. Files over 1 MB are not kept. */
+const UNSAVED_PREFIX = 'ava.unsaved.';
+const MAX_KEPT = 1_000_000;
+
+function unsavedOf(key: string): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(UNSAVED_PREFIX + key) ?? '{}');
+    if (typeof value !== 'object' || value === null) return {};
+    return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch {
+    return {};
+  }
+}
+
+function rememberUnsaved(key: string, path: string, text: string | null) {
+  const kept = unsavedOf(key);
+  if (text === null || text.length > MAX_KEPT) delete kept[path];
+  else kept[path] = text;
+  try {
+    if (Object.keys(kept).length === 0) localStorage.removeItem(UNSAVED_PREFIX + key);
+    else localStorage.setItem(UNSAVED_PREFIX + key, JSON.stringify(kept));
+  } catch {
+    // localStorage is full: the text stays in the editor, only not across a restart.
+  }
+}
+
 export function dirty(buffer: Buffer | undefined): boolean {
-  return Boolean(buffer && buffer.text !== null && buffer.saved !== null && buffer.text !== buffer.saved);
+  return Boolean(
+    buffer && buffer.text !== null && buffer.saved !== null && (buffer.text !== buffer.saved || buffer.reformatted),
+  );
 }
 
 function empty(): Buffer {
-  return { text: null, saved: null, loading: false, error: null, binary: false, tooLarge: false };
+  return {
+    text: null,
+    saved: null,
+    loading: false,
+    error: null,
+    binary: false,
+    tooLarge: false,
+    encoding: null,
+    eol: null,
+    reformatted: false,
+    conflict: false,
+    deleted: false,
+  };
 }
 
 function storedBrowsers(projectId: string): EditorTab[] {
@@ -631,7 +849,7 @@ function stored(key: string): Stored {
     return {
       tabs: tabs.flatMap((t: unknown) =>
         typeof t === 'object' && t !== null && 'path' in t && typeof t.path === 'string' && isFilePath(t.path)
-          ? [{ path: t.path, preview: false }]
+          ? [{ path: t.path, preview: false, pinned: 'pinned' in t && t.pinned === true }]
           : [],
       ),
       active,

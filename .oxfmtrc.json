@@ -22,6 +22,7 @@
     ".agents/**",
     ".superpowers/**",
     "**/src-tauri/gen/**",
+    "**/src-tauri/vault/**",
     "**/target/**",
     "pnpm-lock.yaml"
   ]

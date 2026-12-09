@@ -1,6 +1,8 @@
-//! A project's memory: a folder of one Obsidian vault shared by every project (`Projects/<name>/`), plain Markdown
-//! that the person reads in Obsidian and agents read and write as files. AVA lays the vault and each project's folder
-//! out, with the rules agents follow (AGENTS.md), and reads and writes the notes.
+//! The agents' shared memory: one Obsidian vault that Hermes owns (AVA mounts it in Hermes's container at `/vault`) and
+//! the coding agents read and write on this Mac. Its layout follows `vault/` at the crate's root: a small curated
+//! `shared/` memory, a folder per project (`projects/<slug>/`: an index, notes and a daily log), journals, an inbox of
+//! proposals that Hermes consolidates every night, and the rules every agent follows (AGENTS.md, the `vault-memory`
+//! skill). AVA lays it out, makes a project's folder when the project is added, and reads and writes the notes.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -12,24 +14,90 @@ use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
 
-const VAULT_RULES: &str = "# How agents use this vault
+/// The setting holding the vault's folder.
+pub const VAULT_SETTING: &str = "memory.vault";
+
+/// The vault's own files, written where missing: never over a file a person or an agent has since changed.
+const LAYOUT: &[(&str, &str)] = &[
+    ("AGENTS.md", include_str!("../vault/AGENTS.md")),
+    ("CLAUDE.md", "@AGENTS.md\n"),
+    ("Home.md", include_str!("../vault/Home.md")),
+    ("_meta/ARCHITECTURE.md", include_str!("../vault/_meta/ARCHITECTURE.md")),
+    ("_meta/DREAMS.md", include_str!("../vault/_meta/DREAMS.md")),
+    (
+        "_meta/templates/fact.md",
+        include_str!("../vault/_meta/templates/fact.md"),
+    ),
+    (
+        "_meta/templates/decision.md",
+        include_str!("../vault/_meta/templates/decision.md"),
+    ),
+    (
+        "_meta/templates/proposal.md",
+        include_str!("../vault/_meta/templates/proposal.md"),
+    ),
+    (
+        "_meta/templates/team-journal.md",
+        include_str!("../vault/_meta/templates/team-journal.md"),
+    ),
+    ("_meta/templates/project-MEMORY.md", PROJECT_INDEX),
+    (
+        "_meta/bases/decisions.base",
+        include_str!("../vault/_meta/bases/decisions.base"),
+    ),
+    (
+        "_meta/bases/inbox.base",
+        include_str!("../vault/_meta/bases/inbox.base"),
+    ),
+    (
+        "_meta/bases/journal.base",
+        include_str!("../vault/_meta/bases/journal.base"),
+    ),
+    (
+        "_meta/bases/shared-memory.base",
+        include_str!("../vault/_meta/bases/shared-memory.base"),
+    ),
+    ("shared/MEMORY.md", include_str!("../vault/shared/MEMORY.md")),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        include_str!("../vault/shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md"),
+    ),
+    (
+        "shared/conventions/writing-in-the-vault.md",
+        include_str!("../vault/shared/conventions/writing-in-the-vault.md"),
+    ),
+    (
+        "shared/conventions/language-and-tone.md",
+        include_str!("../vault/shared/conventions/language-and-tone.md"),
+    ),
+    (
+        "shared/references/ava-environment.md",
+        include_str!("../vault/shared/references/ava-environment.md"),
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        include_str!("../vault/skills/vault-memory/SKILL.md"),
+    ),
+];
+
+/// Folders agents write into, made up front so Obsidian shows them.
+const FOLDERS: &[&str] = &["journal", "inbox/_processed", "research", "projects", "agents/hermes"];
+
+/// Where the earlier layout's `Projects/` waits while its folders move into `projects/`.
+const OLD_PROJECTS: &str = "Projects (old layout)";
+
+const PROJECT_INDEX: &str = include_str!("../vault/_meta/templates/project-MEMORY.md");
+
+/// The rules AVA wrote before this layout: replaced by the new ones when the file still says exactly this.
+const OLD_RULES: &str = "# How agents use this vault
 
 This is a shared memory for people and agents. Each project has a folder in `Projects/`.
-
-1. Read `Projects/<project>/index.md` first; search further only when needed.
-2. Write only inside the folder of the project you work on.
-3. Add what happened to `log.md`, at the end, as `## [YYYY-MM-DD] kind | title` (kind: decision, change, finding,
-   question). Never rewrite past entries.
-4. Record real decisions in `decisions/YYYY-MM-DD-<slug>.md` (context, decision, consequences) and link them from
-   `index.md`.
-5. Update a note rather than create a new one. Keep notes short. Link with `[[wikilinks]]`.
-6. Do not copy code or facts the repository already holds: link to them. Never put secrets here. Never delete.
 ";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
-    /// From the project's folder, e.g. `decisions/2026-12-09-db.md`.
+    /// From the folder listed, e.g. `notes/database.md`.
     pub path: String,
     pub title: String,
     /// Seconds since the epoch.
@@ -41,6 +109,8 @@ pub struct Note {
 pub struct ProjectMemory {
     /// The project's folder, absolute.
     pub folder: String,
+    /// The folder from the vault's root, `projects/<slug>`.
+    pub relative: String,
     pub notes: Vec<Note>,
 }
 
@@ -51,95 +121,287 @@ pub async fn pick_vault() -> Result<Option<String>> {
     crate::github::blocking(move || Ok(crate::folders::choose_folder(&start))).await
 }
 
-/// The project's folder name in the vault: its name, without what file systems refuse.
-fn folder_name(name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let clean = clean.trim().trim_matches('.').to_owned();
-    if clean.is_empty() { "Project".to_owned() } else { clean }
+/// A project's folder name in the vault: lowercase words joined by hyphens.
+pub(crate) fn slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() || c == '.' || c == '_' || c == '@' {
+            slug.push(c);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches(['-', '.']).to_owned();
+    if slug.is_empty() { "project".to_owned() } else { slug }
 }
 
-/// What Claude Code is told about the project's memory, with the folder it may read and write: `None` without a vault
-/// or before the project's folder exists in it.
-pub(crate) fn agent_args(store: &Store, settings: &PathBuf, project_id: &str) -> Option<Vec<String>> {
-    let vault = crate::user_settings::value(settings, "memory.vault")?;
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn write_new(path: &Path, text: &str) -> Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(path, text).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// Lays the vault out where something is missing, and moves the folders of the earlier layout (`Projects/<Name>/`)
+/// into the new one.
+pub(crate) fn lay_out(vault: &Path) -> Result<()> {
+    if !vault.is_absolute() {
+        return Err("Pick the vault's folder.".into());
+    }
+    // The Mac's disk ignores case: `Projects/` is `projects/`, so the old folder moves aside before the new one exists.
+    let has_old = fs::read_dir(vault)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .any(|e| e.file_name() == "Projects");
+    if has_old {
+        fs::rename(vault.join("Projects"), vault.join(OLD_PROJECTS)).map_err(|e| e.to_string())?;
+    }
+    let rules = vault.join("AGENTS.md");
+    if fs::read_to_string(&rules).is_ok_and(|text| text.starts_with(OLD_RULES)) {
+        fs::remove_file(&rules).map_err(|e| e.to_string())?;
+    }
+    for (path, text) in LAYOUT {
+        write_new(&vault.join(path), text)?;
+    }
+    for folder in FOLDERS {
+        fs::create_dir_all(vault.join(folder)).map_err(|e| e.to_string())?;
+    }
+    migrate(vault)
+}
+
+/// A project's folder, its index, notes and log: made when missing, and listed on the vault's Home.
+pub(crate) fn ensure_project(vault: &Path, name: &str) -> Result<PathBuf> {
+    let slug = slug(name);
+    let folder = vault.join("projects").join(&slug);
+    let date = today();
+    write_new(
+        &folder.join("MEMORY.md"),
+        &PROJECT_INDEX
+            .replace("{{title}}", name)
+            .replace("{{slug}}", &slug)
+            .replace("{{date}}", &date),
+    )?;
+    for sub in ["notes", "log"] {
+        fs::create_dir_all(folder.join(sub)).map_err(|e| e.to_string())?;
+    }
+    let home = vault.join("Home.md");
+    if let Ok(text) = fs::read_to_string(&home)
+        && !text.contains(&format!("[[projects/{slug}/MEMORY"))
+    {
+        let mut text = text.trim_end().to_owned();
+        text.push_str(&format!("\n- [[projects/{slug}/MEMORY|{name}]]\n"));
+        fs::write(&home, text).map_err(|e| e.to_string())?;
+    }
+    Ok(folder)
+}
+
+/// Moves `Projects/<Name>/` (index.md, log.md, decisions/) into `projects/<slug>/`: an index that says more than the
+/// template becomes `notes/overview.md`, a log with entries `log/earlier.md`, everything else goes to `notes/`. The
+/// old root `index.md`, a list of those folders, goes once they are moved.
+fn migrate(vault: &Path) -> Result<()> {
+    let old = vault.join(OLD_PROJECTS);
+    let Ok(entries) = fs::read_dir(&old) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        if !from.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let to = ensure_project(vault, &name)?;
+        let index = from.join("index.md");
+        if let Ok(text) = fs::read_to_string(&index) {
+            if text.trim() != old_index(&name).trim() {
+                move_into(&index, &to.join("notes/overview.md"))?;
+                note_in_index(
+                    &to.join("MEMORY.md"),
+                    &format!(
+                        "- [[projects/{}/notes/overview]] — the project's overview, from before this layout",
+                        slug(&name)
+                    ),
+                )?;
+            }
+            let _ = fs::remove_file(&index);
+        }
+        let log = from.join("log.md");
+        if let Ok(text) = fs::read_to_string(&log) {
+            if text.lines().filter(|l| !l.trim().is_empty()).count() > 1 {
+                move_into(&log, &to.join("log/earlier.md"))?;
+            }
+            let _ = fs::remove_file(&log);
+        }
+        for rest in fs::read_dir(&from).map_err(|e| e.to_string())?.flatten() {
+            let file_name = rest.file_name();
+            move_into(&rest.path(), &to.join("notes").join(&file_name))?;
+        }
+        let _ = fs::remove_dir(&from);
+    }
+    if fs::remove_dir(&old).is_ok() {
+        let index = vault.join("index.md");
+        if fs::read_to_string(&index).is_ok_and(|text| text.starts_with("# Index\n\nOne line per project.")) {
+            let _ = fs::remove_file(&index);
+        }
+    }
+    Ok(())
+}
+
+/// The index AVA wrote in a project's folder before this layout.
+fn old_index(name: &str) -> String {
+    format!(
+        "---\ntype: project\nproject: {name}\n---\n\n# {name}\n\nWhat the project is, the current focus and the key \
+         facts. Decisions are in `decisions/`, what happened in [[log]].\n"
+    )
+}
+
+/// Moves a file or folder, unless something is already there (then it stays where it was).
+fn move_into(from: &Path, to: &Path) -> Result<()> {
+    if to.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::rename(from, to).map_err(|e| format!("could not move {}: {e}", from.display()))
+}
+
+/// Adds a line under "Goal and status" in a project's index.
+fn note_in_index(index: &Path, line: &str) -> Result<()> {
+    let text = fs::read_to_string(index).map_err(|e| e.to_string())?;
+    if text.contains(line) {
+        return Ok(());
+    }
+    let text = match text.split_once("## Goal and status\n") {
+        Some((before, after)) => format!("{before}## Goal and status\n\n{line}\n{after}"),
+        None => format!("{}\n{line}\n", text.trim_end()),
+    };
+    fs::write(index, text).map_err(|e| e.to_string())
+}
+
+/// The vault set in settings, when it is a folder.
+pub(crate) fn vault(settings: &PathBuf) -> Option<PathBuf> {
+    let vault = crate::user_settings::value(settings, VAULT_SETTING)?;
     let vault = PathBuf::from(vault.as_str()?);
+    vault.is_dir().then_some(vault)
+}
+
+/// A project was added: its folder in the vault, when there is one.
+pub(crate) fn project_added(settings: &PathBuf, name: &str) {
+    if let Some(vault) = vault(settings) {
+        let _ = lay_out(&vault).and_then(|()| ensure_project(&vault, name));
+    }
+}
+
+/// What Claude Code is told about the project's memory, with the vault it may read and write: `None` without a vault
+/// or before the project's folder exists in it. `claude_json` is the account's `.claude.json`, where the vault is
+/// marked as trusted so Claude Code does not ask about the folder at every launch.
+pub(crate) fn agent_args(
+    store: &Store,
+    settings: &PathBuf,
+    project_id: &str,
+    claude_json: &Path,
+) -> Option<Vec<String>> {
+    let vault = vault(settings)?;
     let (folder, name) = project_folder(store, &vault, project_id).ok()?;
     if !folder.is_dir() {
         return None;
     }
-    let folder = folder.display().to_string();
+    trust_folder(claude_json, &vault);
+    let root = vault.display().to_string();
+    let slug = slug(&name);
     let prompt = format!(
-        "The project {name} has a memory in an Obsidian vault: {folder} (index.md, log.md, decisions/). Read index.md \
-         before large work. When you take a decision worth remembering, write it in decisions/ and add a dated line to \
-         log.md. The vault's rules are in {}/AGENTS.md.",
-        vault.display()
+        "The project {name} has its memory in the agents' shared Obsidian vault, {root}, owned by Hermes. Follow \
+         {root}/AGENTS.md, your role being claude-code: before large work read shared/MEMORY.md and the project's \
+         index, projects/{slug}/MEMORY.md; write project notes in projects/{slug}/notes/ and one line per notable \
+         action in projects/{slug}/log/YYYY-MM-DD.md; propose facts true for every project in inbox/. Everything you \
+         write there is in English."
     );
-    Some(vec![
-        "--add-dir".into(),
-        folder,
-        "--append-system-prompt".into(),
-        prompt,
-    ])
+    Some(vec!["--add-dir".into(), root, "--append-system-prompt".into(), prompt])
+}
+
+/// Marks a folder as trusted in Claude Code's `.claude.json`, as answering yes to its trust prompt there would: trust
+/// covers the folders inside it, such as the project's folder in the vault. Leaves the file alone when it is missing,
+/// unreadable or already says so; Claude Code writes the file too, so it is written only when something changes.
+fn trust_folder(claude_json: &Path, folder: &Path) {
+    let Ok(text) = fs::read_to_string(claude_json) else {
+        return;
+    };
+    let Some(json) = trusted(&text, &folder.display().to_string()) else {
+        return;
+    };
+    let temporary = claude_json.with_extension("json.ava");
+    if fs::write(&temporary, json).is_ok() && fs::rename(&temporary, claude_json).is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+}
+
+/// `.claude.json` with the folder trusted, `None` when it already is or the text is not a JSON object.
+fn trusted(text: &str, folder: &str) -> Option<String> {
+    let mut json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let projects = json
+        .as_object_mut()?
+        .entry("projects")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()?;
+    let project = projects
+        .entry(folder)
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()?;
+    if project.get("hasTrustDialogAccepted") == Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    project.insert("hasTrustDialogAccepted".into(), true.into());
+    serde_json::to_string_pretty(&json).ok()
 }
 
 fn project_folder(store: &Store, vault: &Path, project_id: &str) -> Result<(PathBuf, String)> {
     let name = store
         .read(|d| d.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone()))
         .ok_or("This project is gone.")?;
-    Ok((vault.join("Projects").join(folder_name(&name)), name))
+    Ok((vault.join("projects").join(slug(&name)), name))
 }
 
-/// Lays out the vault (rules, index) and the project's folder (index, log, decisions) when missing, then lists the
-/// project's notes, newest first.
+/// Lays out the vault and the project's folder when missing, then lists the project's notes, newest first.
 #[tauri::command]
 pub async fn project_memory(store: State<'_, Store>, project_id: String, vault: String) -> Result<ProjectMemory> {
     let vault = PathBuf::from(&vault);
-    if !vault.is_absolute() {
-        return Err("Pick the vault's folder.".into());
-    }
-    let (folder, name) = project_folder(&store, &vault, &project_id)?;
+    let (_, name) = project_folder(&store, &vault, &project_id)?;
     crate::github::blocking(move || {
-        let write_new = |path: &Path, text: &str| -> Result<()> {
-            if !path.exists() {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                fs::write(path, text).map_err(|e| e.to_string())?;
-            }
-            Ok(())
-        };
-        write_new(&vault.join("AGENTS.md"), VAULT_RULES)?;
-        write_new(&vault.join("CLAUDE.md"), "@AGENTS.md\n")?;
-        write_new(&vault.join("index.md"), "# Index\n\nOne line per project.\n")?;
-        let dir = folder_name(&name);
-        if !folder.exists() {
-            let index = vault.join("index.md");
-            let mut text = fs::read_to_string(&index).unwrap_or_default();
-            text.push_str(&format!("\n- [[Projects/{dir}/index|{name}]]\n"));
-            fs::write(&index, text).map_err(|e| e.to_string())?;
-        }
-        write_new(
-            &folder.join("index.md"),
-            &format!(
-                "---\ntype: project\nproject: {name}\n---\n\n# {name}\n\nWhat the project is, the current focus and the \
-                 key facts. Decisions are in `decisions/`, what happened in [[log]].\n"
-            ),
-        )?;
-        write_new(&folder.join("log.md"), &format!("# {name}: log\n"))?;
-        fs::create_dir_all(folder.join("decisions")).map_err(|e| e.to_string())?;
+        lay_out(&vault)?;
+        let folder = ensure_project(&vault, &name)?;
         let mut notes = Vec::new();
         collect(&folder, &folder, &mut notes);
         notes.sort_by_key(|n| std::cmp::Reverse(n.modified));
-        Ok(ProjectMemory { folder: folder.to_string_lossy().into_owned(), notes })
+        Ok(ProjectMemory {
+            folder: folder.to_string_lossy().into_owned(),
+            relative: format!("projects/{}", slug(&name)),
+            notes,
+        })
+    })
+    .await
+}
+
+/// The whole vault, laid out when something is missing, every project of AVA with its folder: its notes, newest first.
+#[tauri::command]
+pub async fn vault_notes(store: State<'_, Store>, vault: String) -> Result<Vec<Note>> {
+    let names = store.read(|d| d.projects.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+    crate::github::blocking(move || {
+        let vault = PathBuf::from(&vault);
+        lay_out(&vault)?;
+        for name in &names {
+            ensure_project(&vault, name)?;
+        }
+        let mut notes = Vec::new();
+        collect(&vault, &vault, &mut notes);
+        notes.sort_by_key(|n| std::cmp::Reverse(n.modified));
+        Ok(notes)
     })
     .await
 }
@@ -171,13 +433,29 @@ fn collect(root: &Path, dir: &Path, notes: &mut Vec<Note>) {
     }
 }
 
-/// A note of the project's folder, checked to stay inside it.
+/// A note of a folder, checked to stay inside it.
 fn note_path(folder: &Path, path: &str) -> Result<PathBuf> {
     let relative = Path::new(path);
     if relative.components().any(|c| !matches!(c, Component::Normal(_))) || !path.ends_with(".md") {
-        return Err("This note is outside the project's memory.".into());
+        return Err("This note is outside the memory.".into());
     }
     Ok(folder.join(relative))
+}
+
+/// Hermes's core memory, which only its `memory` tool may write (`§`-separated entries; a hand edit breaks it).
+fn owned_by_hermes(path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts.next() == Some("agents")
+        && parts.next().is_some()
+        && matches!(parts.next(), Some("MEMORY.md" | "USER.md"))
+        && parts.next().is_none()
+}
+
+fn write_text(file: &Path, path: &str, text: &str) -> Result<()> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(file, text).map_err(|e| format!("could not save {path}: {e}"))
 }
 
 #[tauri::command]
@@ -196,11 +474,21 @@ pub async fn write_note(
     text: String,
 ) -> Result<()> {
     let (folder, _) = project_folder(&store, Path::new(&vault), &project_id)?;
-    let file = note_path(&folder, &path)?;
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    write_text(&note_path(&folder, &path)?, &path, &text)
+}
+
+#[tauri::command]
+pub async fn read_vault_note(vault: String, path: String) -> Result<String> {
+    let file = note_path(Path::new(&vault), &path)?;
+    fs::read_to_string(&file).map_err(|e| format!("could not read {path}: {e}"))
+}
+
+#[tauri::command]
+pub async fn write_vault_note(vault: String, path: String, text: String) -> Result<()> {
+    if owned_by_hermes(&path) {
+        return Err("Only Hermes's memory tool writes this file.".into());
     }
-    fs::write(&file, text).map_err(|e| format!("could not save {path}: {e}"))
+    write_text(&note_path(Path::new(&vault), &path)?, &path, &text)
 }
 
 /// The vault as a git repository: its GitHub remote, and what is not synced yet.
@@ -339,13 +627,88 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_notes_inside_the_project() {
-        let folder = Path::new("/vault/Projects/Shop");
-        assert!(note_path(folder, "decisions/2026-db.md").is_ok());
-        assert!(note_path(folder, "../Other/index.md").is_err());
+    fn keeps_notes_inside_the_memory() {
+        let folder = Path::new("/vault/projects/shop");
+        assert!(note_path(folder, "notes/db.md").is_ok());
+        assert!(note_path(folder, "../other/MEMORY.md").is_err());
         assert!(note_path(folder, "/etc/passwd.md").is_err());
         assert!(note_path(folder, "script.sh").is_err());
-        assert_eq!(folder_name("Shop: web/app"), "Shop- web-app");
-        assert_eq!(folder_name("  "), "Project");
+        assert!(owned_by_hermes("agents/hermes/MEMORY.md"));
+        assert!(owned_by_hermes("agents/hermes/USER.md"));
+        assert!(!owned_by_hermes("agents/hermes/notes/MEMORY.md"));
+        assert!(!owned_by_hermes("projects/shop/MEMORY.md"));
+    }
+
+    #[test]
+    fn names_project_folders() {
+        assert_eq!(slug("AVA Code"), "ava-code");
+        assert_eq!(slug("Les Ongles de Caro"), "les-ongles-de-caro");
+        assert_eq!(slug("theobiet.dev"), "theobiet.dev");
+        assert_eq!(slug("@theobiet/ui-kit"), "@theobiet-ui-kit");
+        assert_eq!(slug("Shop: web/app"), "shop-web-app");
+        assert_eq!(slug("  "), "project");
+    }
+
+    #[test]
+    fn lays_the_vault_out_and_moves_the_old_folders() {
+        let vault = std::env::temp_dir().join(format!("ava-vault-{}", uuid::Uuid::new_v4()));
+        let old = vault.join("Projects/AVA Code");
+        fs::create_dir_all(old.join("decisions")).unwrap();
+        fs::write(vault.join("AGENTS.md"), format!("{OLD_RULES}\n1. Read …\n")).unwrap();
+        fs::write(
+            vault.join("index.md"),
+            "# Index\n\nOne line per project.\n\n- [[Projects/AVA Code/index|AVA Code]]\n",
+        )
+        .unwrap();
+        fs::write(old.join("index.md"), old_index("AVA Code")).unwrap();
+        fs::write(old.join("log.md"), "# AVA Code: log\n\n- 2026-12-01: shipped\n").unwrap();
+        fs::write(old.join("decisions/2026-12-01-db.md"), "# DB\n").unwrap();
+
+        lay_out(&vault).unwrap();
+
+        let project = vault.join("projects/ava-code");
+        assert!(project.join("MEMORY.md").is_file());
+        assert!(project.join("notes/decisions/2026-12-01-db.md").is_file());
+        assert!(project.join("log/earlier.md").is_file());
+        assert!(!project.join("notes/overview.md").exists());
+        assert!(!vault.join(OLD_PROJECTS).exists());
+        assert!(
+            fs::read_dir(&vault)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name() == "projects")
+        );
+        assert!(!vault.join("index.md").exists());
+        assert!(
+            fs::read_to_string(vault.join("AGENTS.md"))
+                .unwrap()
+                .contains("shared memory")
+        );
+        assert!(vault.join("skills/vault-memory/SKILL.md").is_file());
+        let home = fs::read_to_string(vault.join("Home.md")).unwrap();
+        assert!(home.contains("[[projects/ava-code/MEMORY|AVA Code]]"));
+        let index = fs::read_to_string(project.join("MEMORY.md")).unwrap();
+        assert!(index.contains("scope: project:ava-code") && !index.contains("{{"));
+
+        ensure_project(&vault, "AVA Code").unwrap();
+        let again = fs::read_to_string(vault.join("Home.md")).unwrap();
+        assert_eq!(again.matches("projects/ava-code/MEMORY").count(), 1);
+        fs::remove_dir_all(&vault).unwrap();
+    }
+
+    #[test]
+    fn trusts_the_vault_once() {
+        let json = trusted(
+            r#"{"theme":"dark","projects":{"/code":{"hasTrustDialogAccepted":true}}}"#,
+            "/vault",
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["projects"]["/vault"]["hasTrustDialogAccepted"], true);
+        assert_eq!(value["projects"]["/code"]["hasTrustDialogAccepted"], true);
+        assert_eq!(value["theme"], "dark");
+        assert!(trusted(&json, "/vault").is_none());
+        assert!(trusted("[]", "/vault").is_none());
+        assert!(trusted(r#"{"projects":{"/vault":{"allowedTools":[]}}}"#, "/vault").is_some());
     }
 }

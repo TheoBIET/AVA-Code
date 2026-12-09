@@ -27,6 +27,7 @@ import {
   ListCollapse,
   type LucideIcon,
   PanelTop,
+  Play,
   Pencil,
   RotateCw,
   Scissors,
@@ -36,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  type DragEvent,
   Fragment,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -48,23 +50,40 @@ import {
 } from 'react';
 
 import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
+import { useSettingValue } from '@/lib/appearance';
 import { shortcutLabel } from '@/lib/commands';
 import { useIconUrl } from '@/lib/fileIcons';
+import { excluder, outermost, sorted } from '@/lib/fileTree';
+import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
 import { serveFile } from '@/lib/native';
-import type { OpenOptions } from '@/lib/useEditor';
+import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { CommitBox } from './CommitBox';
 import { DockerPanel } from './DockerPanel';
 import { type MenuItem, useOverlay } from './Overlay';
+import { RunPanel } from './RunPanel';
 import { SearchPanel } from './SearchPanel';
+import { SourceControl } from './SourceControl';
 import { Tabs } from './Tabs';
 import { Button, IconButton } from './ui';
 
 type Listing = FileEntry[] | 'loading' | { error: string };
 
 type Row = { entry: FileEntry; depth: number };
+
+/** A change the explorer can take back: files moved (or renamed), or new ones. */
+type Undo =
+  | {
+      kind: 'move';
+      moves: [string, string][];
+      /** Whether the imports followed, so undoing puts them back too. */
+      imports?: boolean;
+    }
+  | { kind: 'create'; paths: string[] };
+
+/** Rows dragged inside the explorer: their paths, as JSON. */
+const ENTRIES_DRAG = 'application/x-ava-entries';
 
 /** A name being typed in the tree: a rename, or a new file or folder in `dir`. */
 type Editing = { kind: 'rename'; path: string } | { kind: 'new'; dir: string; folder: boolean };
@@ -88,10 +107,11 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search' | 'docker';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
-export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number };
+/** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
+export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number; reveal?: string; branches?: boolean };
 
 export function FileExplorer({
   project,
@@ -101,8 +121,15 @@ export function FileExplorer({
   onTerminal,
   onBrowser,
   onDocker,
+  onOpenChanges,
+  activeFile = null,
+  openFiles = [],
 }: {
+  /** The files open in the editor (search: open editors only, and files kept from replace while unsaved). */
+  openFiles?: { path: string; dirty: boolean }[];
   project: Project;
+  /** The file shown in the editor: revealed in the tree (`explorer.autoReveal`). */
+  activeFile?: string | null;
   actions: ProjectActions;
   request: ExplorerRequest | null;
   onOpenFile: (path: string, options?: OpenOptions) => void;
@@ -111,18 +138,38 @@ export function FileExplorer({
   onBrowser: (url: string, title?: string) => void;
   /** Opens the project's Docker dashboard in an editor tab. */
   onDocker: () => void;
+  /** A file's git changes in a diff tab: the staged ones, or the others. */
+  onOpenChanges: (path: string, staged: boolean) => void;
 }) {
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => stored(`ava.explorer.open.${project.id}`));
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Several rows, picked with ⌘-click and ⇧-click; `selected` is the one the keys move from.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const select = useCallback((path: string) => {
+    setSelected(path);
+    setPicked(new Set([path]));
+    anchor.current = path;
+  }, []);
+  /** What an action on a row applies to: the picked rows when it is one of them, else that row. */
+  const targetsOf = (path: string) => (picked.has(path) && picked.size > 1 ? outermost([...picked]) : [path]);
+  // ⌘Z: the explorer's last change, undone.
+  const undo = useRef<Undo[]>([]);
+  const settingsExclude = useSettingValue('files.exclude');
+  const sortOrder = useSettingValue('explorer.sortOrder');
+  const autoReveal = useSettingValue('explorer.autoReveal') !== false;
+  const importsOnMove = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
+  const [dropDir, setDropDir] = useState<string | null>(null);
+  const openTimer = useRef(-1);
   const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
-    return saved === 'changes' || saved === 'search' || saved === 'docker' ? saved : 'files';
+    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'docker' ? saved : 'files';
   });
   const [focusSearch, setFocusSearch] = useState(0);
   function show(next: ExplorerView) {
@@ -136,8 +183,38 @@ export function FileExplorer({
     if (request.focus && request.view === 'files') setFilter((f) => f ?? '');
     if (request.view === 'search') setFocusSearch(request.at);
     if (!request.focus && request.view === 'files') tree.current?.focus();
+    const target = request.reveal;
+    if (target) {
+      const folders = target
+        .split('/')
+        .slice(0, -1)
+        .map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+      setExpanded((set) => new Set([...set, ...folders]));
+      for (const folder of folders) void load(folder);
+      select(target);
+      setTimeout(() => {
+        tree.current?.querySelector(`[data-path="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'center' });
+      }, 300);
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [request]);
   const tree = useRef<HTMLDivElement>(null);
+  // explorer.autoReveal: the file shown in the editor, its folders opened and its row in view.
+  useEffect(() => {
+    if (!autoReveal || !activeFile || view !== 'files') return;
+    const folders = activeFile
+      .split('/')
+      .slice(0, -1)
+      .map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+    setExpanded((set) => (folders.every((f) => set.has(f)) ? set : new Set([...set, ...folders])));
+    for (const folder of folders) if (!listings.has(folder)) void load(folder);
+    if (!picked.has(activeFile) || picked.size !== 1) select(activeFile);
+    const timer = setTimeout(() => {
+      tree.current?.querySelector(`[data-path="${CSS.escape(activeFile)}"]`)?.scrollIntoView({ block: 'nearest' });
+    }, 200);
+    return () => clearTimeout(timer);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- when the shown file changes
+  }, [activeFile, autoReveal, view]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const { openMenu, confirm } = useOverlay();
   // The session chosen on the left, or the project's folder.
@@ -176,6 +253,10 @@ export function FileExplorer({
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, [refresh]);
+  // Files written outside AVA's editor (agents): the tree and git status follow.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => (root ? watchFolder(project.id, () => refreshRef.current()) : undefined), [project.id, root]);
 
   useEffect(() => {
     void api.preferredEditor().then(setEditor);
@@ -200,12 +281,14 @@ export function FileExplorer({
   }
 
   const query = filter?.trim().toLowerCase() ?? '';
+  const excluded = useMemo(() => excluder(settingsExclude), [settingsExclude]);
   const rows = useMemo(() => {
     const out: Row[] = [];
     const walk = (path: string, depth: number) => {
       const listing = listings.get(path);
       if (!Array.isArray(listing)) return;
-      for (const entry of listing) {
+      for (const entry of sorted(listing, sortOrder)) {
+        if (excluded(entry.path)) continue;
         out.push({ entry, depth });
         if (entry.dir && expanded.has(entry.path)) walk(entry.path, depth + 1);
       }
@@ -220,7 +303,7 @@ export function FileExplorer({
       for (let i = 1; i <= parts.length; i++) keep.add(parts.slice(0, i).join('/'));
     }
     return out.filter((r) => keep.has(r.entry.path));
-  }, [listings, expanded, query]);
+  }, [listings, expanded, query, excluded, sortOrder]);
 
   const decorations = useMemo(() => decorate(status), [status]);
   const changeCount = Object.keys(status?.files ?? {}).length;
@@ -239,14 +322,53 @@ export function FileExplorer({
   }
 
   /** Runs a change to the files, then lists again what it touched. */
-  async function change(task: () => Promise<unknown>, select?: (result: unknown) => string | undefined) {
+  async function change(
+    task: () => Promise<unknown>,
+    pick?: (result: unknown) => string | undefined,
+    record?: (result: unknown) => Undo | null,
+  ) {
     try {
       const result = await task();
       refresh();
-      const path = select?.(result);
-      if (path) setSelected(path);
+      const done = record?.(result);
+      if (done) undo.current = [...undo.current.slice(-49), done];
+      if (done?.kind === 'move')
+        void followImports(done.moves, false).then((followed) => {
+          done.imports = followed;
+        });
+      const path = pick?.(result);
+      if (path) select(path);
     } catch (e) {
       setActionError(errorMessage(e));
+    }
+  }
+
+  /**
+   * After a move or a rename, the imports that pointed to the files (and theirs) follow, as VS Code's
+   * `js/ts.updateImportsOnFileMove.enabled`: `prompt` (the default) asks first, `always` does not, `never` leaves them.
+   * Undoing a move puts them back without asking.
+   */
+  async function followImports(moves: [string, string][], undoing: boolean): Promise<boolean> {
+    if (importsOnMove === 'never' || moves.length === 0) return false;
+    try {
+      if (importsOnMove !== 'always' && !undoing) {
+        const found = await api.updateImports(project.id, moves, false);
+        if (found.length === 0) return false;
+        const imports = found.reduce((n, f) => n + f.count, 0);
+        const files = found.length === 1 ? baseName(found[0]?.path ?? '') : `${found.length} files`;
+        const ok = await confirm({
+          title: `Update ${imports === 1 ? 'the import' : `${imports} imports`} in ${files}?`,
+          body: 'They point to what you moved. Set js/ts.updateImportsOnFileMove.enabled to "always" or "never" in settings.json to stop asking.',
+          confirmLabel: 'Update imports',
+        });
+        if (!ok) return false;
+      }
+      const changed = await api.updateImports(project.id, moves, true);
+      if (changed.length) refresh();
+      return true;
+    } catch (e) {
+      setActionError(errorMessage(e));
+      return false;
     }
   }
 
@@ -264,22 +386,126 @@ export function FileExplorer({
   function paste(target: FileEntry | null) {
     const taken = clipboard;
     if (!taken || taken.projectId !== project.id) return;
-    const dir = folderOf(target);
     if (taken.cut) clipboard = null;
+    place(taken.paths, folderOf(target), !taken.cut);
+  }
+
+  /** Moves (or copies) paths into a folder: a paste, or a drop. */
+  function place(paths: string[], dir: string, copy: boolean) {
+    const moving = copy ? paths : paths.filter((p) => parentOf(p) !== dir && dir !== p && !dir.startsWith(`${p}/`));
+    if (!moving.length) return;
+    if (dir) toggle(dir, true);
     void change(
-      () => api.pasteEntries(project.id, taken.paths, dir, taken.cut),
+      () => api.pasteEntries(project.id, moving, dir, !copy),
       (r) => (Array.isArray(r) && typeof r[0] === 'string' ? r[0] : undefined),
+      (r) => {
+        if (!Array.isArray(r)) return null;
+        const to = r.filter((x): x is string => typeof x === 'string');
+        if (copy) return { kind: 'create', paths: to };
+        return {
+          kind: 'move',
+          moves: moving.flatMap((from, i): [string, string][] => (to[i] && to[i] !== from ? [[from, to[i]]] : [])),
+        };
+      },
     );
   }
 
-  async function remove(entry: FileEntry) {
+  async function remove(paths: string[]) {
+    const one = paths.length === 1 ? baseName(paths[0] ?? '') : null;
     const ok = await confirm({
-      title: `Move ${entry.name} to the Trash?`,
-      body: entry.dir ? 'The folder and everything in it go to the Trash.' : 'You can put it back from the Trash.',
+      title: one ? `Move ${one} to the Trash?` : `Move ${paths.length} items to the Trash?`,
+      body: 'You can put them back from the Trash in Finder.',
       confirmLabel: 'Move to Trash',
       danger: true,
     });
-    if (ok) void change(() => api.trashEntries(project.id, [entry.path]));
+    if (ok) void change(() => api.trashEntries(project.id, paths));
+  }
+
+  /** ⌘Z: moves and renames go back; new files and copies go to the Trash (after asking). */
+  async function undoLast() {
+    const last = undo.current.at(-1);
+    if (!last) return;
+    if (last.kind === 'create') {
+      const ok = await confirm({
+        title:
+          last.paths.length === 1
+            ? `Undo: move ${baseName(last.paths[0] ?? '')} to the Trash?`
+            : `Undo: move ${last.paths.length} new items to the Trash?`,
+        body: 'They were created or copied here; you can put them back from the Trash.',
+        confirmLabel: 'Move to Trash',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    undo.current = undo.current.slice(0, -1);
+    if (last.kind === 'move') {
+      const back = last.moves.map(([from, to]): [string, string] => [to, from]).reverse();
+      void change(
+        () => api.moveEntries(project.id, back),
+        () => last.moves[0]?.[0],
+      ).then(() => (last.imports ? followImports(back, true) : false));
+    } else void change(() => api.trashEntries(project.id, last.paths));
+  }
+
+  /** Files dropped from Finder: copied into the folder. Folders are not (the drop holds their name only). */
+  async function importDropped(files: File[], folders: number, dir: string) {
+    if (dir) toggle(dir, true);
+    const made: string[] = [];
+    try {
+      for (const file of files)
+        made.push(await api.importFile(project.id, dir, file.name, new Uint8Array(await file.arrayBuffer())));
+    } catch (e) {
+      setActionError(errorMessage(e));
+    }
+    if (folders) setActionError(`Folders from Finder are not copied yet (${folders} skipped): copy them in Finder.`);
+    refresh();
+    if (made.length) {
+      undo.current = [...undo.current.slice(-49), { kind: 'create', paths: made }];
+      select(made[0] ?? '');
+    }
+  }
+
+  /** A drag over a row or the tree: where it would land, highlighted; a closed folder opens after a moment. */
+  function dragOver(event: DragEvent, dir: string) {
+    const types = event.dataTransfer.types;
+    const ours = types.includes(ENTRIES_DRAG);
+    if (!ours && !types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = ours && !event.altKey ? 'move' : 'copy';
+    if (dropDir !== dir) {
+      setDropDir(dir);
+      clearTimeout(openTimer.current);
+      if (dir && !expanded.has(dir)) openTimer.current = window.setTimeout(() => toggle(dir, true), 700);
+    }
+  }
+
+  function drop(event: DragEvent, dir: string) {
+    clearTimeout(openTimer.current);
+    setDropDir(null);
+    const data = event.dataTransfer.getData(ENTRIES_DRAG);
+    if (data) {
+      event.preventDefault();
+      event.stopPropagation();
+      const paths: unknown = JSON.parse(data);
+      if (Array.isArray(paths))
+        place(
+          paths.filter((p): p is string => typeof p === 'string'),
+          dir,
+          event.altKey,
+        );
+      return;
+    }
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const items = [...event.dataTransfer.items];
+    const folders = items.filter((item) => item.webkitGetAsEntry()?.isDirectory).length;
+    const files = items
+      .filter((item) => item.kind === 'file' && !item.webkitGetAsEntry()?.isDirectory)
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    void importDropped(files, folders, dir);
   }
 
   function openInItems(path: string, dir: boolean): MenuItem[] {
@@ -311,7 +537,8 @@ export function FileExplorer({
 
   function menu(event: ReactMouseEvent, entry: FileEntry) {
     if (!root) return;
-    setSelected(entry.path);
+    if (!picked.has(entry.path)) select(entry.path);
+    const targets = targetsOf(entry.path);
     const absolute = `${root}/${entry.path}`;
     const canPaste = clipboard?.projectId === project.id;
     const item = (
@@ -329,8 +556,8 @@ export function FileExplorer({
       item('New file', FilePlus2, () => startNew(entry, false)),
       item('New folder', FolderPlus, () => startNew(entry, true)),
       'separator',
-      item('Copy', Copy, () => copyTo([entry.path], false), 'mod+c'),
-      item('Cut', Scissors, () => copyTo([entry.path], true), 'mod+x'),
+      item(targets.length > 1 ? `Copy ${targets.length} items` : 'Copy', Copy, () => copyTo(targets, false), 'mod+c'),
+      item(targets.length > 1 ? `Cut ${targets.length} items` : 'Cut', Scissors, () => copyTo(targets, true), 'mod+x'),
       ...(canPaste ? [item('Paste', ClipboardPaste, () => paste(entry), 'mod+v')] : []),
       item(
         'Duplicate',
@@ -339,6 +566,7 @@ export function FileExplorer({
           void change(
             () => api.duplicateEntry(project.id, entry.path),
             (r) => (typeof r === 'string' ? r : undefined),
+            (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
           ),
         'mod+d',
       ),
@@ -353,7 +581,15 @@ export function FileExplorer({
       item('Reveal in Finder', FolderSearch, () => void revealItemInDir(absolute), 'mod+alt+r'),
       'separator',
       { ...item('Rename', Pencil, () => setEditing({ kind: 'rename', path: entry.path })), shortcut: '↩' },
-      { ...item('Delete', Trash2, () => void remove(entry), 'mod+backspace'), danger: true },
+      {
+        ...item(
+          targets.length > 1 ? `Delete ${targets.length} items` : 'Delete',
+          Trash2,
+          () => void remove(targets),
+          'mod+backspace',
+        ),
+        danger: true,
+      },
     ]);
   }
 
@@ -398,6 +634,7 @@ export function FileExplorer({
       void change(
         () => api.renameEntry(project.id, current.path, name),
         (r) => (typeof r === 'string' ? r : undefined),
+        (r) => (typeof r === 'string' && r !== current.path ? { kind: 'move', moves: [[current.path, r]] } : null),
       );
     } else {
       void change(
@@ -407,6 +644,7 @@ export function FileExplorer({
           if (!current.folder) onOpenFile(r, { pin: true });
           return r;
         },
+        (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
       );
     }
   }
@@ -422,7 +660,7 @@ export function FileExplorer({
     const move = (i: number) => {
       const next = rows[Math.max(0, Math.min(rows.length - 1, i))];
       if (!next) return;
-      setSelected(next.entry.path);
+      select(next.entry.path);
       tree.current?.querySelector(`[data-path="${CSS.escape(next.entry.path)}"]`)?.scrollIntoView({ block: 'nearest' });
     };
     const mod = event.metaKey || event.ctrlKey;
@@ -431,15 +669,19 @@ export function FileExplorer({
       // As VS Code on a Mac: Enter renames, ⌘↓ opens.
       setEditing({ kind: 'rename', path: row.entry.path });
     } else if (row && mod && event.key === 'ArrowDown') open(row.entry);
-    else if (row && mod && event.key === 'Backspace') void remove(row.entry);
+    else if (row && mod && event.key === 'Backspace') void remove(targetsOf(row.entry.path));
+    else if (mod && !event.shiftKey && event.key.toLowerCase() === 'z') void undoLast();
+    else if (mod && !event.shiftKey && event.key.toLowerCase() === 'a')
+      setPicked(new Set(rows.map((r) => r.entry.path)));
     else if (row && mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'c')
-      copyTo([row.entry.path], false);
-    else if (row && mod && event.key.toLowerCase() === 'x') copyTo([row.entry.path], true);
+      copyTo(targetsOf(row.entry.path), false);
+    else if (row && mod && event.key.toLowerCase() === 'x') copyTo(targetsOf(row.entry.path), true);
     else if (mod && event.key.toLowerCase() === 'v') paste(row?.entry ?? null);
     else if (row && mod && event.key.toLowerCase() === 'd')
       void change(
         () => api.duplicateEntry(project.id, row.entry.path),
         (r) => (typeof r === 'string' ? r : undefined),
+        (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
       );
     else if (row && mod && event.altKey && event.code === 'KeyC')
       void navigator.clipboard.writeText(event.shiftKey ? row.entry.path : `${root}/${row.entry.path}`);
@@ -509,6 +751,7 @@ export function FileExplorer({
               { id: 'files', label: 'Files', icon: Files },
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
+              { id: 'run', label: 'Run', icon: Play },
               { id: 'docker', label: 'Docker', icon: Container },
             ]}
             onChange={show}
@@ -556,16 +799,22 @@ export function FileExplorer({
         />
       )}
 
-      {view === 'search' && root && <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} />}
-
-      {view === 'changes' && root && status && Object.keys(status.files).length > 0 && (
-        <CommitBox projectId={project.id} onCommitted={refresh} />
+      {view === 'run' && root && (
+        <RunPanel project={project} onRun={(command, title, dir) => onTerminal(command, title, dir || null)} />
       )}
+
+      {view === 'search' && root && (
+        <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} openFiles={openFiles} />
+      )}
+
       {view === 'changes' && root && (
-        <Changes
-          status={status}
-          editor={editor}
-          onOpen={(path) => onOpenFile(path, { pin: true })}
+        <SourceControl
+          project={project}
+          refreshKey={status}
+          onChanged={refresh}
+          pickBranch={request?.branches ? request.at : null}
+          onOpenChanges={onOpenChanges}
+          onOpenFile={(path) => onOpenFile(path, { pin: true })}
           onMenu={(event, path) => menu(event, { name: baseName(path), path, dir: false, symlink: false })}
         />
       )}
@@ -587,7 +836,7 @@ export function FileExplorer({
                 e.preventDefault();
                 const first = rows.find((r) => !r.entry.dir && r.entry.name.toLowerCase().includes(query)) ?? rows[0];
                 if (!first) return;
-                setSelected(first.entry.path);
+                select(first.entry.path);
                 if (e.key === 'Enter' && !first.entry.dir) onOpenFile(first.entry.path, { pin: true });
                 else tree.current?.focus();
               }
@@ -635,7 +884,15 @@ export function FileExplorer({
           tabIndex={0}
           onKeyDown={onKeyDown}
           onContextMenu={rootMenu}
-          className="min-h-0 flex-1 overflow-auto pb-2 outline-none"
+          onDragOver={(e) => dragOver(e, '')}
+          onDragLeave={(e) => {
+            if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) {
+              clearTimeout(openTimer.current);
+              setDropDir(null);
+            }
+          }}
+          onDrop={(e) => drop(e, '')}
+          className={`min-h-0 flex-1 overflow-auto pb-2 outline-none ${dropDir === '' ? 'bg-accent/5 ring-1 ring-accent/40 ring-inset' : ''}`}
         >
           {editing?.kind === 'new' && editing.dir === '' && (
             <NameInput depth={0} folder={editing.folder} initial="" onDone={commitName} />
@@ -651,20 +908,54 @@ export function FileExplorer({
                   data-path={entry.path}
                   aria-level={depth + 1}
                   aria-expanded={entry.dir ? isOpen : undefined}
-                  aria-selected={selected === entry.path}
+                  aria-selected={picked.has(entry.path) || selected === entry.path}
                   tabIndex={-1}
                   title={entry.path}
-                  onClick={() => {
-                    setSelected(entry.path);
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey) {
+                      // ⌘-click: one more row (or one less), nothing opens.
+                      setPicked((set) => {
+                        const next = new Set(set);
+                        if (next.has(entry.path)) next.delete(entry.path);
+                        else next.add(entry.path);
+                        return next;
+                      });
+                      setSelected(entry.path);
+                      anchor.current = entry.path;
+                      return;
+                    }
+                    if (e.shiftKey && anchor.current) {
+                      // ⇧-click: every row from the last one clicked.
+                      const from = rows.findIndex((r) => r.entry.path === anchor.current);
+                      const to = rows.findIndex((r) => r.entry.path === entry.path);
+                      if (from >= 0 && to >= 0) {
+                        const [a, b] = from < to ? [from, to] : [to, from];
+                        setPicked(new Set(rows.slice(a, b + 1).map((r) => r.entry.path)));
+                        setSelected(entry.path);
+                        return;
+                      }
+                    }
+                    select(entry.path);
                     if (entry.dir) toggle(entry.path);
                     else onOpenFile(entry.path);
                   }}
                   onDoubleClick={() => !entry.dir && open(entry)}
                   onContextMenu={(e) => menu(e, entry)}
+                  draggable
+                  onDragStart={(e) => {
+                    const paths = targetsOf(entry.path);
+                    e.dataTransfer.setData(ENTRIES_DRAG, JSON.stringify(paths));
+                    // One file also opens in the editor where it is dropped.
+                    if (paths.length === 1 && !entry.dir) e.dataTransfer.setData(FILE_DRAG, entry.path);
+                    e.dataTransfer.effectAllowed = 'copyMove';
+                  }}
+                  onDragEnd={() => setDropDir(null)}
+                  onDragOver={(e) => dragOver(e, entry.dir ? entry.path : parentOf(entry.path))}
+                  onDrop={(e) => drop(e, entry.dir ? entry.path : parentOf(entry.path))}
                   style={{ paddingLeft: depth * 12 + 6 }}
                   className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${
-                    selected === entry.path ? 'bg-active' : 'hover:bg-hover/70'
-                  }`}
+                    picked.has(entry.path) || selected === entry.path ? 'bg-active' : 'hover:bg-hover/70'
+                  } ${dropDir !== null && dropDir !== '' && (entry.path === dropDir || entry.path.startsWith(`${dropDir}/`)) ? 'bg-accent/10' : ''}`}
                 >
                   {entry.dir ? (
                     <ChevronRight
@@ -694,71 +985,6 @@ export function FileExplorer({
         </div>
       )}
     </aside>
-  );
-}
-
-const LABELS: Record<string, string> = {
-  M: 'Modified',
-  A: 'Added',
-  U: 'Untracked',
-  R: 'Renamed',
-  D: 'Deleted',
-  C: 'Conflict',
-};
-
-/** What changed in the working tree, as Orca's source control lists it: conflicts first, then by path. */
-function Changes({
-  status,
-  editor,
-  onOpen,
-  onMenu,
-}: {
-  status: GitStatus | null;
-  editor: string | null;
-  onOpen: (path: string) => void;
-  onMenu: (event: ReactMouseEvent, path: string) => void;
-}) {
-  if (!status) {
-    return <p className="px-3 py-2 text-xs text-muted">This folder is not a git repository.</p>;
-  }
-  const files = Object.entries(status.files).sort(
-    ([a, x], [b, y]) => PRIORITY.indexOf(x) - PRIORITY.indexOf(y) || a.localeCompare(b),
-  );
-  if (files.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-        <GitCompareArrows className="size-5 text-faint" />
-        <p className="text-xs text-muted">No changes: the working tree matches the last commit.</p>
-      </div>
-    );
-  }
-  return (
-    <ul aria-label="Changes" className="min-h-0 flex-1 overflow-auto pb-2">
-      {files.map(([path, letter]) => {
-        const name = baseName(path.replace(/\/$/, ''));
-        const dir = path.slice(0, path.length - name.length).replace(/\/$/, '');
-        const tone = TONES[letter]?.tone ?? '';
-        return (
-          <li key={path}>
-            <button
-              type="button"
-              title={`${path} · ${LABELS[letter] ?? letter}${letter !== 'D' && editor ? ` · open in ${editor}` : ''}`}
-              disabled={letter === 'D'}
-              onClick={() => onOpen(path)}
-              onContextMenu={(e) => onMenu(e, path)}
-              className="flex h-7 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-[13px] hover:bg-hover/70 disabled:opacity-70"
-            >
-              <EntryIcon entry={{ name, path, dir: false, symlink: false }} open={false} loading={false} />
-              <span className={`shrink-0 truncate ${tone} ${letter === 'D' ? 'line-through' : ''}`}>{name}</span>
-              <span className="min-w-0 flex-1 truncate text-xs text-faint">{dir}</span>
-              <span className={`shrink-0 text-[10px] font-semibold ${tone}`} aria-label={LABELS[letter]}>
-                {letter}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 

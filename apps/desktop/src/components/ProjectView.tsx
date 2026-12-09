@@ -16,11 +16,13 @@ import {
   SquareKanban,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState, type RefObject } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
-import { ActiveProject, shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { setBranchStatus } from '@/lib/branchStatus';
+import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { watchFolder } from '@/lib/folderWatch';
 import { reportActivity } from '@/lib/presence';
 import {
   cutOff,
@@ -37,7 +39,8 @@ import { setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { shownServices } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
-import { dirty, type OpenOptions, useEditor } from '@/lib/useEditor';
+import { reportUnsaved } from '@/lib/unsaved';
+import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -70,6 +73,7 @@ import { ServiceRow } from './ServiceRow';
 import { SkillsView } from './SkillsView';
 import { type TabOption, Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
+import { type PanelState, loadPanel, newPanelTerminal, savePanel } from './TerminalPanel';
 import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
@@ -103,6 +107,10 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'mcp', label: 'MCP', icon: Plug },
 ];
 
+const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
+/** The projects that got their default agent session since AVA started. */
+const startedProjects = new Set<string>();
+
 export function ProjectView({
   project,
   actions,
@@ -120,6 +128,42 @@ export function ProjectView({
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
   const editorState = useEditor(project.id, project.workspace, project.path !== null);
+  // Its unsaved files, for quitting AVA.
+  const { unsaved, saveAll, discard, buffers: editorBuffers } = editorState;
+  useEffect(() => {
+    reportUnsaved(project.id, {
+      name: project.name,
+      unsaved,
+      saveAll,
+      discardAll: () => {
+        for (const path of unsaved()) discard(path);
+      },
+    });
+  }, [project.id, project.name, editorBuffers, unsaved, saveAll, discard]);
+  useEffect(() => () => reportUnsaved(project.id, null), [project.id]);
+  // Open files follow the disk: what agents write shows at once.
+  const { diskChanged } = editorState;
+  const diskChangedRef = useRef(diskChanged);
+  diskChangedRef.current = diskChanged;
+  useEffect(
+    () => (project.path ? watchFolder(project.id, (change) => diskChangedRef.current(change.paths)) : undefined),
+    [project.id, project.path, project.workspace],
+  );
+  // settings.json's files.autoSave: off, afterDelay (files.autoSaveDelay, 1 s) or onFocusChange (AVA loses focus).
+  const autoSave = useSettingValue('files.autoSave');
+  const autoSaveDelay = useSettingValue('files.autoSaveDelay');
+  useEffect(() => {
+    if (autoSave !== 'afterDelay' || unsaved().length === 0) return;
+    const delay = typeof autoSaveDelay === 'number' && autoSaveDelay >= 100 ? autoSaveDelay : 1000;
+    const timer = window.setTimeout(() => void saveAll(), delay);
+    return () => window.clearTimeout(timer);
+  }, [autoSave, autoSaveDelay, editorBuffers, unsaved, saveAll]);
+  useEffect(() => {
+    if (autoSave !== 'onFocusChange') return;
+    const blur = () => void saveAll();
+    window.addEventListener('blur', blur);
+    return () => window.removeEventListener('blur', blur);
+  }, [autoSave, saveAll]);
   const overviewScroller = useRef<HTMLDivElement>(null);
   const overviewAside = useRef<HTMLElement>(null);
   const asideTop = useStickyTop(overviewScroller, overviewAside);
@@ -130,7 +174,6 @@ export function ProjectView({
     localStorage.setItem('ava.rail', rail ? 'hidden' : 'shown');
     setRail(!rail);
   }
-  const { confirm } = useOverlay();
   useEffect(() => {
     reportActivity({
       view: TABS.find((t) => t.id === tab)?.label ?? null,
@@ -144,16 +187,7 @@ export function ProjectView({
       if (here) startAgent(here);
       return;
     }
-    const unsaved = editorState.tabs.filter((t) => dirty(editorState.buffers.get(t.path)));
-    if (unsaved.length > 0) {
-      const ok = await confirm({
-        title: 'Switch with unsaved changes?',
-        body: `${unsaved.length === 1 ? 'One file has' : `${unsaved.length} files have`} unsaved changes; they will be lost.`,
-        confirmLabel: 'Switch',
-        danger: true,
-      });
-      if (!ok) return;
-    }
+    // Unsaved changes stay with their worktree: they come back with it.
     await actions.setWorkspace(project.id, path);
     // The project's folder has its agent too: the default session, on main, as in Orca.
     const here = path ?? project.path;
@@ -185,6 +219,77 @@ export function ProjectView({
     return () => window.clearInterval(timer);
   }, [autofetch, project.id, project.path]);
 
+  // The editor's open files, for the search's "open editors only" and its replace.
+  const openFiles = useMemo(
+    () =>
+      editorState.tabs
+        .filter((t) => isFilePath(t.path))
+        .map((t) => ({ path: t.path, dirty: dirty(editorState.buffers.get(t.path)) })),
+    [editorState.tabs, editorState.buffers],
+  );
+
+  // The bottom panel's terminals (⌃`): they keep running while the Code tab is not shown.
+  const [panel, setPanel] = useState<PanelState>(loadPanel);
+  const panelHeight = panel.height;
+  useEffect(() => savePanel(panelHeight), [panelHeight]);
+
+  // The branch in the status bar, for the project on screen: read again when git's state moves.
+  const [gitRead, setGitRead] = useState(0);
+  useEffect(() => {
+    if (!active || !project.path) return undefined;
+    let live = true;
+    void api.scmStatus(project.id).then(
+      (scm) =>
+        live &&
+        setBranchStatus(scm && { branch: scm.branch, upstream: scm.upstream, ahead: scm.ahead, behind: scm.behind }),
+      () => live && setBranchStatus(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [active, project.id, project.path, project.workspace, gitRead]);
+  useEffect(() => {
+    if (!active || !project.path) return undefined;
+    const again = () => setGitRead((n) => n + 1);
+    window.addEventListener('focus', again);
+    const stop = watchFolder(project.id, (change) => change.git && again());
+    return () => {
+      window.removeEventListener('focus', again);
+      stop();
+    };
+  }, [active, project.id, project.path]);
+  const { choose } = useOverlay();
+  async function gitSync(action: ScmAction) {
+    try {
+      await api.scmSync(project.id, action);
+    } catch (e) {
+      await choose({ title: `Git ${action} failed`, body: errorMessage(e), choices: [{ id: 'ok', label: 'OK' }] });
+    }
+    setGitRead((n) => n + 1);
+  }
+
+  // .vscode/settings.json, under the project's own settings: the open folder's (a session's worktree has its own).
+  const [folderSettings, setFolderSettings] = useState<Record<string, unknown>>({});
+  useEffect(() => {
+    if (!project.path) return undefined;
+    let live = true;
+    const read = () =>
+      void api.workspaceSettings(project.id).then(
+        (values) => live && setFolderSettings((old) => (JSON.stringify(old) === JSON.stringify(values) ? old : values)),
+        () => {},
+      );
+    read();
+    window.addEventListener('focus', read);
+    return () => {
+      live = false;
+      window.removeEventListener('focus', read);
+    };
+  }, [project.id, project.path, project.workspace]);
+  const settings = useMemo(
+    () => ({ ...folderSettings, ...(project.settings ?? {}) }),
+    [folderSettings, project.settings],
+  );
+
   // Arriving on a session opens its agent (settings: sessions.agent), unless one already runs there.
   // This view is outside its own ProjectSettings: the project's values are read here.
   const own = (key: string, user: unknown) =>
@@ -192,12 +297,13 @@ export function ProjectView({
   const agentSetting = sessionAgent(own(AGENT_KEY, useSettingValue(AGENT_KEY)));
   const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
   const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
-  function startAgent(workspace: string) {
+  /** Opens the folder's agent (or shows the one running there); `show` brings the Code tab up. */
+  function startAgent(workspace: string, show = true) {
     if (agentSetting === 'none') return;
     if (editorState.tabs.some((t) => t.agent && t.workspace === workspace)) {
       const existing = editorState.tabs.find((t) => t.agent && t.workspace === workspace);
-      if (existing) editorState.setActive(existing.path);
-      onTab('code');
+      if (existing && show) editorState.setActive(existing.path);
+      if (show) onTab('code');
       return;
     }
     const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
@@ -211,8 +317,21 @@ export function ProjectView({
       workspace,
       launch.conversation,
     );
-    onTab('code');
+    if (show) onTab('code');
   }
+
+  // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its default agent session,
+  // on main (or the session it was left on), as in Orca. Not when agents of its were cut off: they may be resumed.
+  const openOnStart = own(OPEN_ON_START_KEY, useSettingValue(OPEN_ON_START_KEY)) !== false;
+  useEffect(() => {
+    if (!active || !openOnStart || !project.path || startedProjects.has(project.id)) return;
+    startedProjects.add(project.id);
+    if (cutOff().agents.some((a) => a.projectId === project.id)) return;
+    if (editorState.tabs.some((t) => t.agent)) return;
+    startAgent(project.workspace ?? project.path, false);
+    // Once per project and launch.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, project.id, project.path]);
   // The agents at work, written down so a crash or a restart can resume them.
   useEffect(() => {
     recordLive(
@@ -276,6 +395,14 @@ export function ProjectView({
       'showChanges',
       'search',
       'findInExplorer',
+      'revealInExplorer',
+      'gitFetch',
+      'gitPull',
+      'gitPush',
+      'gitSync',
+      'gitSwitchBranch',
+      'gitCommit',
+      'runTask',
       'nextView',
       'previousView',
       'view.overview',
@@ -287,13 +414,22 @@ export function ProjectView({
       'newTerminal',
       'newBrowser',
       'toggleSessions',
+      'togglePanel',
+      'newPanelTerminal',
     ],
     (id) => {
       if (id === 'toggleSessions') {
         toggleRail();
         return;
       }
-      if (id === 'newTerminal') {
+      if (id === 'newPanelTerminal') {
+        setPanel(newPanelTerminal);
+        onTab('code');
+      } else if (id === 'togglePanel') {
+        // From another view, ⌃` brings the panel up rather than hiding it.
+        setPanel((s) => (s.terminals.length ? { ...s, open: tab === 'code' ? !s.open : true } : newPanelTerminal(s)));
+        onTab('code');
+      } else if (id === 'newTerminal') {
         editorState.openTerminal();
         onTab('code');
       } else if (id === 'newBrowser') {
@@ -301,8 +437,19 @@ export function ProjectView({
         onTab('code');
       } else if (id === 'toggleExplorer') setExplorer(!explorer);
       else if (id === 'showFiles') showExplorer('files', false);
-      else if (id === 'showChanges') showExplorer('changes', false);
-      else if (id === 'search') showExplorer('search', true);
+      else if (id === 'showChanges' || id === 'gitCommit') showExplorer('changes', false);
+      else if (id === 'runTask') showExplorer('run', false);
+      else if (id === 'gitFetch') void gitSync('fetch');
+      else if (id === 'gitPull') void gitSync('pull');
+      else if (id === 'gitPush') void gitSync('push');
+      else if (id === 'gitSync') void gitSync('sync');
+      else if (id === 'gitSwitchBranch') {
+        setExplorer(true);
+        setExplorerRequest({ view: 'changes', focus: false, at: Date.now(), branches: true });
+      } else if (id === 'revealInExplorer' && editorState.active && isFilePath(editorState.active)) {
+        setExplorer(true);
+        setExplorerRequest({ view: 'files', focus: false, at: Date.now(), reveal: editorState.active });
+      } else if (id === 'search') showExplorer('search', true);
       else if (id === 'findInExplorer') showExplorer('files', true);
       else if (id === 'nextView' || id === 'previousView') {
         const at = TABS.findIndex((t) => t.id === tab);
@@ -331,11 +478,11 @@ export function ProjectView({
   }, []);
   const [editing, setEditing] = useState(false);
 
-  // A GitHub repository is read once, when first seen: its manifest and, for a monorepo, its packages.
+  // A repository is read once, when first seen: its manifest and, for a monorepo, its packages.
   const attempted = useRef(new Set<string>());
   useEffect(() => {
     for (const service of project.services) {
-      if (service.repo?.provider !== 'github' || service.inspectedAt !== null || service.parentId !== null) continue;
+      if (!service.repo || service.inspectedAt !== null || service.parentId !== null) continue;
       if (attempted.current.has(service.id)) continue;
       attempted.current.add(service.id);
       void actions.inspectService(project.id, service.id, true);
@@ -344,7 +491,7 @@ export function ProjectView({
 
   return (
     <ActiveProject value={active}>
-      <ProjectSettings value={project.settings ?? null}>
+      <ProjectSettings value={settings}>
         {/* Only the project on screen fills the title bar: the others stay mounted, hidden, for their terminals. */}
         {active && (
           <TitleBarSlot>
@@ -358,7 +505,7 @@ export function ProjectView({
               </IconButton>
               <span className="mx-1 h-4 w-px bg-border" />
               <IconButton
-                label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
+                label={`${rail ? 'Hide' : 'Show'} sessions (${commandShortcut('toggleSessions')})`}
                 aria-pressed={rail}
                 className={rail ? 'text-foreground' : ''}
                 onClick={toggleRail}
@@ -393,8 +540,14 @@ export function ProjectView({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
-            {(tab === 'code' || editorState.tabs.length > 0) && (
-              <CodeView project={project} editor={editorState} visible={active && tab === 'code'} />
+            {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (
+              <CodeView
+                project={project}
+                editor={editorState}
+                visible={active && tab === 'code'}
+                panel={panel}
+                onPanel={setPanel}
+              />
             )}
             {tab === 'skills' && <SkillsView project={project} actions={actions} />}
             {tab === 'mcp' && <McpView project={project} actions={actions} />}
@@ -572,6 +725,10 @@ export function ProjectView({
               project={project}
               actions={actions}
               request={explorerRequest}
+              openFiles={openFiles}
+              activeFile={
+                tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
+              }
               onOpenFile={openFile}
               onTerminal={(command, title, dir) => {
                 editorState.openTerminal(command, title, dir ?? null);
@@ -583,6 +740,10 @@ export function ProjectView({
               }}
               onDocker={() => {
                 editorState.openDocker();
+                onTab('code');
+              }}
+              onOpenChanges={(path, staged) => {
+                editorState.openChanges(path, staged);
                 onTab('code');
               }}
             />

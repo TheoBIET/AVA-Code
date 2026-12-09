@@ -1,5 +1,7 @@
 import {
   Archive,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   CircleDashed,
@@ -7,14 +9,15 @@ import {
   GitBranch,
   GitPullRequest,
   Plus,
+  Settings2,
   SignalHigh,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useState } from 'react';
+import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
 
-import type { NewTask, Project, Task, TaskGroupBy } from '@/lib/api';
+import type { NewTask, Person, Project, Task, TaskGroupBy } from '@/lib/api';
 import {
   PRIORITIES,
   STATUSES,
@@ -28,10 +31,12 @@ import {
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { AvatarStack, assigneesOf, usePullRequestPeople, useTaskAssignees } from './Assignees';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
+import { TagChip } from './TaskActivity';
 import { NewTaskInput } from './TaskBoard';
 
 type Props = {
@@ -52,10 +57,109 @@ type Group = {
   add: Omit<NewTask, 'title'>;
 };
 
-// Links, sub-tasks and the date show when the list has the room.
-const COLUMNS =
-  'grid-cols-[minmax(0,1fr)_96px_80px_128px] @4xl:grid-cols-[minmax(0,1fr)_104px_88px_144px_52px_64px_72px]';
-const WIDE = 'hidden @4xl:flex';
+type ColumnId = 'priority' | 'version' | 'service' | 'tags' | 'assignees' | 'links' | 'subTasks' | 'due';
+type SortId = 'name' | ColumnId;
+type Sort = { by: SortId; desc: boolean } | null;
+
+/** What a column's cell and its sort read: the task, and what the list knows around it. */
+type Row = { project: Project; task: Task; people: Person[] };
+
+const PRIORITY_RANK = (task: Task) => {
+  const at = PRIORITIES.findIndex((p) => p.id === task.priority);
+  return at < 0 ? PRIORITIES.length : at;
+};
+
+/** The list's columns after the name, in order: their width and what sorting by them compares. */
+const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row) => string | number | null }[] = [
+  {
+    id: 'priority',
+    label: 'Priority',
+    width: '104px',
+    key: ({ task }) => (task.priority ? PRIORITY_RANK(task) : null),
+  },
+  { id: 'version', label: 'Version', width: '88px', key: ({ task }) => task.version },
+  {
+    id: 'service',
+    label: 'Service',
+    width: '144px',
+    key: ({ project, task }) => servicesOf(project, task)[0]?.name.toLowerCase() ?? null,
+  },
+  { id: 'tags', label: 'Tags', width: '148px', key: ({ task }) => task.tags?.[0]?.toLowerCase() ?? null },
+  {
+    id: 'assignees',
+    label: 'Assignees',
+    width: '92px',
+    key: ({ people }) => people[0]?.login.toLowerCase() ?? null,
+  },
+  {
+    id: 'links',
+    label: 'Links',
+    width: '56px',
+    key: ({ task }) => Number(Boolean(task.issue)) + Number(Boolean(task.pullRequest)) || null,
+  },
+  {
+    id: 'subTasks',
+    label: 'Sub-tasks',
+    width: '72px',
+    key: ({ project, task }) => progress(project.tasks, task.id).total || null,
+  },
+  { id: 'due', label: 'Due', width: '80px', key: ({ task }) => task.due ?? null },
+];
+
+const COLUMNS_KEY = 'taskList.columns';
+const SORT_KEY = 'taskList.sort';
+const ALL_COLUMNS = COLUMN_DEFS.map((c) => c.id);
+
+function loadColumns(): ColumnId[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null');
+    if (Array.isArray(saved)) return ALL_COLUMNS.filter((id) => saved.includes(id));
+  } catch {
+    // The defaults.
+  }
+  return ALL_COLUMNS;
+}
+
+function loadSort(): Sort {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SORT_KEY) ?? 'null');
+    if (saved && typeof saved === 'object' && 'by' in saved && 'desc' in saved) {
+      const by = (['name', ...ALL_COLUMNS] as const).find((id) => id === saved.by);
+      if (by) return { by, desc: saved.desc === true };
+    }
+  } catch {
+    // Unsorted.
+  }
+  return null;
+}
+
+/** The grid of a row: the name, then the shown columns. */
+const gridOf = (columns: ColumnId[]): CSSProperties => ({
+  gridTemplateColumns: ['minmax(220px,1fr)', ...columns.map((id) => COLUMN_DEFS.find((c) => c.id === id)?.width)].join(
+    ' ',
+  ),
+});
+
+/** Sorts tasks by a column; empty values go last either way, the board's order breaks ties. */
+function sortTasks(tasks: Task[], sort: Sort, rowOf: (task: Task) => Row): Task[] {
+  if (!sort) return tasks;
+  const key =
+    sort.by === 'name'
+      ? (row: Row) => row.task.title.toLowerCase()
+      : (COLUMN_DEFS.find((c) => c.id === sort.by)?.key ?? (() => null));
+  const keyed = tasks.map((task, i) => ({ task, i, k: key(rowOf(task)) }));
+  keyed.sort((a, b) => {
+    if (a.k === null && b.k === null) return a.i - b.i;
+    if (a.k === null) return 1;
+    if (b.k === null) return -1;
+    const order =
+      typeof a.k === 'number' && typeof b.k === 'number'
+        ? a.k - b.k
+        : String(a.k).localeCompare(String(b.k), undefined, { numeric: true });
+    return (sort.desc ? -order : order) || a.i - b.i;
+  });
+  return keyed.map((k) => k.task);
+}
 
 /** The tasks as rows, ClickUp-like: in collapsible groups, sub-tasks folded under their task. */
 export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
@@ -79,6 +183,55 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
       return next;
     });
   const picked = project.tasks.filter((t) => selected.has(t.id));
+  const { openMenu } = useOverlay();
+  const people = usePullRequestPeople();
+  const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
+  const [sort, setSort] = useState<Sort>(loadSort);
+  const showColumn = (id: ColumnId, on: boolean) =>
+    setColumns((list) => {
+      const next = ALL_COLUMNS.filter((c) => (c === id ? on : list.includes(c)));
+      localStorage.setItem(COLUMNS_KEY, JSON.stringify(next));
+      return next;
+    });
+  // Ascending, descending, then the board's order.
+  const sortBy = (by: SortId) =>
+    setSort((now) => {
+      let next: Sort = { by, desc: false };
+      if (now?.by === by) next = now.desc ? null : { by, desc: true };
+      localStorage.setItem(SORT_KEY, JSON.stringify(next));
+      return next;
+    });
+  const rowOf = (task: Task): Row => ({ project, task, people: assigneesOf(people, project.tasks, task) });
+  const order = (list: Task[]) => sortTasks(list, sort, rowOf);
+  const columnsMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    openMenu(
+      e,
+      COLUMN_DEFS.map((c) => ({
+        label: c.label,
+        checked: columns.includes(c.id),
+        onSelect: () => showColumn(c.id, !columns.includes(c.id)),
+      })),
+    );
+  };
+  const grid = gridOf(columns);
+  const header = (by: SortId, label: string) => {
+    const active = sort?.by === by;
+    let ariaSort: 'ascending' | 'descending' | 'none' = 'none';
+    if (active) ariaSort = sort.desc ? 'descending' : 'ascending';
+    return (
+      <span key={by} role="columnheader" aria-sort={ariaSort}>
+        <button
+          type="button"
+          onClick={() => sortBy(by)}
+          className={`-ml-1 flex h-6 items-center gap-1 rounded px-1 hover:bg-hover hover:text-foreground ${active ? 'text-foreground' : ''}`}
+        >
+          {label}
+          {active && (sort.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />)}
+        </button>
+      </span>
+    );
+  };
 
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col overflow-auto px-4 pt-2 pb-6">
@@ -115,26 +268,28 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 {group.tasks.length > 0 && (
                   <div
                     role="row"
-                    className={`grid ${COLUMNS} h-8 items-center gap-3 border-b border-border pr-3 pl-8 text-xs text-faint`}
+                    onContextMenu={columnsMenu}
+                    style={grid}
+                    className="group/columns relative grid h-8 items-center gap-3 border-b border-border pr-8 pl-8 text-xs text-faint"
                   >
-                    <span role="columnheader">Name</span>
-                    <span role="columnheader">Priority</span>
-                    <span role="columnheader">Version</span>
-                    <span role="columnheader">Service</span>
-                    <span role="columnheader" className={WIDE}>
-                      Links
-                    </span>
-                    <span role="columnheader" className={WIDE}>
-                      Sub-tasks
-                    </span>
-                    <span role="columnheader" className={WIDE}>
-                      Due
-                    </span>
+                    {header('name', 'Name')}
+                    {columns.map((id) => header(id, COLUMN_DEFS.find((c) => c.id === id)?.label ?? id))}
+                    <button
+                      type="button"
+                      aria-label="Choose the columns"
+                      title="Choose the columns"
+                      onClick={columnsMenu}
+                      className="absolute right-1 grid size-6 place-items-center rounded text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
+                    >
+                      <Settings2 className="size-3.5" />
+                    </button>
                   </div>
                 )}
-                {group.tasks.map((task) => (
+                {order(group.tasks).map((task) => (
                   <Rows
                     key={task.id}
+                    columns={columns}
+                    order={order}
                     project={project}
                     actions={actions}
                     task={task}
@@ -267,6 +422,8 @@ function BulkBar({
 
 /** A task's row, and its sub-tasks' when unfolded. */
 function Rows({
+  columns,
+  order,
   project,
   actions,
   task,
@@ -275,6 +432,8 @@ function Rows({
   selected,
   onSelect,
 }: {
+  columns: ColumnId[];
+  order: (tasks: Task[]) => Task[];
   project: Project;
   actions: ProjectActions;
   task: Task;
@@ -286,7 +445,8 @@ function Rows({
   const ticked = selected.has(task.id);
   const [open, setOpen] = useState(false);
   const { openMenu } = useOverlay();
-  const subs = subTasks(project.tasks, task.id);
+  const subs = order(subTasks(project.tasks, task.id));
+  const people = useTaskAssignees(project.tasks, task);
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
   const services = servicesOf(project, task);
@@ -312,6 +472,83 @@ function Rows({
     ]);
   };
 
+  const cells: Record<ColumnId, ReactNode> = {
+    priority: (
+      <span key="priority" role="cell">
+        <button
+          type="button"
+          onClick={priorityMenu}
+          className="flex h-7 items-center gap-1.5 rounded px-1.5 text-muted hover:bg-active hover:text-foreground"
+        >
+          <PriorityIcon priority={task.priority} />
+          {PRIORITIES.find((p) => p.id === task.priority)?.label ?? <span className="text-faint">—</span>}
+        </button>
+      </span>
+    ),
+    version: (
+      <span key="version" role="cell" className="truncate">
+        {task.version ? (
+          <span className="rounded border border-border px-1.5 py-0.5 text-xs text-muted">{task.version}</span>
+        ) : (
+          <span className="text-faint">—</span>
+        )}
+      </span>
+    ),
+    service: (
+      <span key="service" role="cell" className="flex min-w-0 items-center gap-1.5 text-muted">
+        {service ? (
+          <>
+            {service.repo?.provider === 'github' ? (
+              <GitHubMark className="size-3.5 shrink-0" />
+            ) : (
+              <GitBranch className="size-3.5 shrink-0" />
+            )}
+            <span className="truncate" title={services.map((s) => s.name).join(', ')}>
+              {services.map((s) => s.name).join(', ')}
+            </span>
+          </>
+        ) : (
+          <span className="text-faint">—</span>
+        )}
+      </span>
+    ),
+    tags: (
+      <span key="tags" role="cell" className="flex min-w-0 items-center gap-1 overflow-hidden">
+        {task.tags?.length ? (
+          task.tags.map((tag) => <TagChip key={tag} tag={tag} />)
+        ) : (
+          <span className="text-faint">—</span>
+        )}
+      </span>
+    ),
+    assignees: (
+      <span key="assignees" role="cell" className="flex items-center">
+        {people.length > 0 ? <AvatarStack people={people} max={3} size={20} /> : <span className="text-faint">—</span>}
+      </span>
+    ),
+    links: (
+      <span key="links" role="cell" className="flex items-center gap-1.5 text-muted">
+        {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
+        {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
+        {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
+      </span>
+    ),
+    subTasks: (
+      <span key="subTasks" role="cell" className="text-muted tabular-nums">
+        {total > 0 ? `${done}/${total}` : <span className="text-faint">—</span>}
+      </span>
+    ),
+    due: (
+      <span key="due" role="cell" className="text-muted tabular-nums">
+        {due ? (
+          <span className={due.late ? 'text-danger' : ''}>{due.text}</span>
+        ) : (
+          <span className="text-faint">—</span>
+        )}
+      </span>
+    ),
+  };
+
   return (
     <>
       <div
@@ -319,10 +556,10 @@ function Rows({
         tabIndex={0}
         onClick={() => onOpen(task.id)}
         onKeyDown={(e) => e.key === 'Enter' && onOpen(task.id)}
-        className={`group/row grid ${COLUMNS} h-10 cursor-pointer items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 ${
+        style={{ ...gridOf(columns), paddingLeft: 8 + depth * 22 }}
+        className={`group/row grid h-10 cursor-pointer items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 ${
           ticked ? 'bg-accent/8' : 'hover:bg-hover/60'
         }`}
-        style={{ paddingLeft: 8 + depth * 22 }}
       >
         <span role="cell" className="flex min-w-0 items-center gap-2">
           <input
@@ -358,59 +595,14 @@ function Rows({
           </button>
           <span className={`truncate ${task.status === 'done' ? 'text-muted line-through' : ''}`}>{task.title}</span>
         </span>
-        <span role="cell">
-          <button
-            type="button"
-            onClick={priorityMenu}
-            className="flex h-7 items-center gap-1.5 rounded px-1.5 text-muted hover:bg-active hover:text-foreground"
-          >
-            <PriorityIcon priority={task.priority} />
-            {PRIORITIES.find((p) => p.id === task.priority)?.label ?? <span className="text-faint">—</span>}
-          </button>
-        </span>
-        <span role="cell" className="truncate">
-          {task.version ? (
-            <span className="rounded border border-border px-1.5 py-0.5 text-xs text-muted">{task.version}</span>
-          ) : (
-            <span className="text-faint">—</span>
-          )}
-        </span>
-        <span role="cell" className="flex min-w-0 items-center gap-1.5 text-muted">
-          {service ? (
-            <>
-              {service.repo?.provider === 'github' ? (
-                <GitHubMark className="size-3.5 shrink-0" />
-              ) : (
-                <GitBranch className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate" title={services.map((s) => s.name).join(', ')}>
-                {services.map((s) => s.name).join(', ')}
-              </span>
-            </>
-          ) : (
-            <span className="text-faint">—</span>
-          )}
-        </span>
-        <span role="cell" className={`${WIDE} items-center gap-1.5 text-muted`}>
-          {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
-          {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
-          {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
-        </span>
-        <span role="cell" className={`${WIDE} text-muted tabular-nums`}>
-          {total > 0 ? `${done}/${total}` : <span className="text-faint">—</span>}
-        </span>
-        <span role="cell" className={`${WIDE} text-muted tabular-nums`}>
-          {due ? (
-            <span className={due.late ? 'text-danger' : ''}>{due.text}</span>
-          ) : (
-            <span className="text-faint">—</span>
-          )}
-        </span>
+        {columns.map((id) => cells[id])}
       </div>
       {open &&
         subs.map((sub) => (
           <Rows
             key={sub.id}
+            columns={columns}
+            order={order}
             project={project}
             actions={actions}
             task={sub}

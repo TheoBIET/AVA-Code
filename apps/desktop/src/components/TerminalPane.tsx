@@ -1,16 +1,49 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Terminal } from '@xterm/xterm';
+import { type ILink, Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
-import { Mic } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
+import { playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
 import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
+
+import { useOverlay } from './Overlay';
+
+/** The terminal last focused, for the palette's terminal commands. */
+let focusedTerminal: { clear: () => void; find: () => void } | null = null;
+
+/** Clears the terminal last focused (its scrollback too). */
+export function clearFocusedTerminal() {
+  focusedTerminal?.clear();
+}
+
+/** Opens the find bar of the terminal last focused. */
+export function findInFocusedTerminal() {
+  focusedTerminal?.find();
+}
+
+/** `src/pay.ts:12:3`, `./a/b.rs:4`, `/abs/path.py(7)`: a file with an extension, then a line and maybe a column. */
+const FILE_LINK =
+  /(?:^|[\s'"`([])((?:\.{0,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.[A-Za-z]\w*)(?::(\d+)(?::(\d+))?|\((\d+)(?:,\s*(\d+))?\))/g;
+
+/** The `file:line` places in a line of the terminal. */
+export function fileLinks(text: string): { start: number; end: number; path: string; line: number }[] {
+  const found = [];
+  for (const match of text.matchAll(FILE_LINK)) {
+    const path = match[1] ?? '';
+    const start = match.index + match[0].indexOf(path);
+    const line = Number(match[2] ?? match[4]);
+    found.push({ start, end: match.index + match[0].length, path, line });
+  }
+  return found;
+}
 
 function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -58,6 +91,7 @@ export function TerminalPane({
   workspace,
   visible,
   onTitle,
+  onOpenFile,
 }: {
   projectId: string;
   command: string[] | null;
@@ -67,12 +101,37 @@ export function TerminalPane({
   workspace?: string | null;
   visible: boolean;
   onTitle: (title: string) => void;
+  /** A `file:line` clicked with ⌘: the path as the terminal wrote it, relative or absolute. */
+  onOpenFile?: (path: string, line: number) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const id = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const search = useRef<SearchAddon | null>(null);
+  const [finding, setFinding] = useState(false);
+  const findingRef = useRef(setFinding);
+  const { openMenu, choose } = useOverlay();
+  const chooseRef = useRef(choose);
+  chooseRef.current = choose;
+  const openFileRef = useRef(onOpenFile);
+  openFileRef.current = onOpenFile;
+  const fontSize = useSettingValue('terminal.fontSize');
+  const fontFamily = useSettingValue('terminal.fontFamily');
+  const familyRef = useRef(fontFamily);
+  familyRef.current = fontFamily;
+  const family = () =>
+    typeof familyRef.current === 'string' && familyRef.current.trim()
+      ? familyRef.current
+      : cssVar('--font-mono') || 'monospace';
+  const lineHeight = useSettingValue('terminal.lineHeight');
+  const copyOnSelection = useSettingValue('terminal.copyOnSelection') === true;
+  const copyRef = useRef(copyOnSelection);
+  copyRef.current = copyOnSelection;
+  const pasteWarning = useSettingValue('terminal.enableMultiLinePasteWarning');
+  const pasteWarningRef = useRef(pasteWarning);
+  pasteWarningRef.current = pasteWarning;
   const sensitivity = useSettingValue('terminal.scrollSensitivity');
   const shiftEnter = useSettingValue('terminal.shiftEnterNewline') !== false;
   const shiftEnterRef = useRef(shiftEnter);
@@ -100,6 +159,24 @@ export function TerminalPane({
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
+    const searchAddon = new SearchAddon();
+    terminal.loadAddon(searchAddon);
+    search.current = searchAddon;
+    // ⌘-click on `src/pay.ts:12` opens the file at that line.
+    const links = terminal.registerLinkProvider({
+      provideLinks(row, callback) {
+        const line = terminal.buffer.active.getLine(row - 1)?.translateToString(true) ?? '';
+        const found: ILink[] = fileLinks(line).map((link) => ({
+          range: { start: { x: link.start + 1, y: row }, end: { x: link.end, y: row } },
+          text: line.slice(link.start, link.end),
+          decorations: { pointerCursor: true, underline: true },
+          activate: (event) => {
+            if (event.metaKey || event.ctrlKey) openFileRef.current?.(link.path, link.line);
+          },
+        }));
+        callback(found.length ? found : undefined);
+      },
+    });
     terminal.loadAddon(new WebLinksAddon((_, uri) => void openUrl(uri)));
     terminal.open(root);
     term.current = terminal;
@@ -107,6 +184,11 @@ export function TerminalPane({
     if (root.clientWidth > 0) fitAddon.fit();
 
     terminal.attachCustomKeyEventHandler((event) => {
+      if (event.type === 'keydown' && event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        findingRef.current(true);
+        return false;
+      }
       if (event.type === 'keydown' && event.key === 'Enter' && event.shiftKey && shiftEnterRef.current) {
         if (id.current !== null) void terminalWrite(id.current, '\x1b\r');
         return false;
@@ -120,6 +202,41 @@ export function TerminalPane({
       return true;
     });
     terminal.onTitleChange((title) => titleRef.current(title));
+    terminal.onSelectionChange(() => {
+      const text = terminal.getSelection();
+      if (copyRef.current && text) void navigator.clipboard.writeText(text);
+    });
+    const api = { clear: () => terminal.clear(), find: () => findingRef.current(true) };
+    const onFocus = () => {
+      focusedTerminal = api;
+    };
+    terminal.textarea?.addEventListener('focus', onFocus);
+    // Several lines pasted run as several commands: asked first, unless the program takes pastes as a block.
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      const lines = text.replace(/\r?\n$/, '').split(/\r?\n/).length;
+      const setting = pasteWarningRef.current;
+      if (lines < 2 || setting === 'never' || setting === false) return;
+      if (setting !== 'always' && terminal.modes.bracketedPasteMode) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void chooseRef
+        .current({
+          title: `Paste ${lines} lines?`,
+          body: 'Each line may run as a command in the terminal.',
+          choices: [
+            { id: 'paste', label: 'Paste' },
+            { id: 'one', label: 'Paste as one line' },
+            { id: 'cancel', label: 'Cancel' },
+          ],
+        })
+        .then((picked) => {
+          if (picked === 'paste') terminal.paste(text);
+          if (picked === 'one') terminal.paste(text.replace(/\r?\n/g, ' ').trim());
+          terminal.focus();
+        });
+    };
+    root.addEventListener('paste', onPaste, true);
 
     const run = { closed: false };
     const exits = onTerminalExit((ended, code) => {
@@ -128,9 +245,9 @@ export function TerminalPane({
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
     });
-    if (!native) {
-      terminal.write('Terminals open in the AVA Code app, not in a browser.\r\n');
-    } else {
+    // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead.
+    const stopDemo = native ? null : playDemoTerminal((text) => terminal.write(text), agent);
+    if (native) {
       terminalOpen(projectId, command, agent, dir, terminal.cols, terminal.rows, (bytes) => {
         terminal.write(bytes);
         if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
@@ -161,14 +278,19 @@ export function TerminalPane({
     // The theme or the fonts changed.
     const restyle = new MutationObserver(() => {
       terminal.options.theme = theme();
-      terminal.options.fontFamily = cssVar('--font-mono') || 'monospace';
+      terminal.options.fontFamily = family();
     });
     restyle.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
 
     return () => {
       run.closed = true;
+      stopDemo?.();
       resize.disconnect();
       restyle.disconnect();
+      links.dispose();
+      root.removeEventListener('paste', onPaste, true);
+      terminal.textarea?.removeEventListener('focus', onFocus);
+      if (focusedTerminal === api) focusedTerminal = null;
       input.dispose();
       root.removeEventListener(DICTATION_EVENT, dictated);
       void exits.then((stop) => stop());
@@ -183,6 +305,42 @@ export function TerminalPane({
     if (term.current) term.current.options.scrollSensitivity = typeof sensitivity === 'number' ? sensitivity : 3;
   }, [sensitivity]);
 
+  // terminal.fontSize, terminal.fontFamily, terminal.lineHeight: applied as they change.
+  useEffect(() => {
+    const terminal = term.current;
+    if (!terminal) return;
+    terminal.options.fontSize =
+      typeof fontSize === 'number' && fontSize > 0 ? fontSize : Number.parseFloat(cssVar('--ava-code-size')) || 12.5;
+    terminal.options.fontFamily = family();
+    terminal.options.lineHeight = typeof lineHeight === 'number' && lineHeight >= 1 ? lineHeight : 1.25;
+    if (host.current && host.current.clientWidth > 0) fit.current?.fit();
+  }, [fontSize, fontFamily, lineHeight]);
+
+  function contextMenu(event: MouseEvent) {
+    const terminal = term.current;
+    if (!terminal) return;
+    event.preventDefault();
+    openMenu(event, [
+      {
+        label: 'Copy',
+        icon: Copy,
+        shortcut: '⌘C',
+        disabled: !terminal.hasSelection(),
+        onSelect: () => void navigator.clipboard.writeText(terminal.getSelection()),
+      },
+      {
+        label: 'Paste',
+        icon: ClipboardPaste,
+        shortcut: '⌘V',
+        onSelect: () => void navigator.clipboard.readText().then((text) => terminal.paste(text)),
+      },
+      { label: 'Select all', icon: TextSelect, shortcut: '⌘A', onSelect: () => terminal.selectAll() },
+      'separator',
+      { label: 'Find', icon: Search, shortcut: '⌘F', onSelect: () => setFinding(true) },
+      { label: 'Clear', icon: Eraser, onSelect: () => terminal.clear() },
+    ]);
+  }
+
   useEffect(() => {
     if (!visible) return;
     const frame = requestAnimationFrame(() => {
@@ -196,9 +354,19 @@ export function TerminalPane({
     <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
-      <div className="group/term relative min-h-0 flex-1 overflow-hidden">
+      <div className="group/term relative min-h-0 flex-1 overflow-hidden" onContextMenu={contextMenu}>
         <div ref={host} className="ava-terminal absolute inset-0 py-2 pl-3" />
-        {agent && <DictateButton onFocus={() => term.current?.focus()} />}
+        {finding && search.current && (
+          <FindBar
+            search={search.current}
+            onClose={() => {
+              setFinding(false);
+              search.current?.clearDecorations();
+              term.current?.focus();
+            }}
+          />
+        )}
+        {agent && !finding && <DictateButton onFocus={() => term.current?.focus()} />}
       </div>
     </div>
   );
@@ -226,6 +394,82 @@ function DictateButton({ onFocus }: { onFocus: () => void }) {
       } ${busy ? 'opacity-100' : ''}`}
     >
       <Mic className={`size-4 ${busy ? 'animate-pulse text-accent' : ''}`} />
+    </button>
+  );
+}
+
+/** Find in the terminal's text and scrollback: Enter for the next match, ⇧Enter for the one before. */
+function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const [count, setCount] = useState<{ index: number; total: number } | null>(null);
+  useEffect(() => {
+    const results = search.onDidChangeResults(({ resultIndex, resultCount }) =>
+      setCount({ index: resultIndex, total: resultCount }),
+    );
+    return () => results.dispose();
+  }, [search]);
+  const options = {
+    decorations: {
+      matchOverviewRuler: cssVar('--ava-warning'),
+      activeMatchColorOverviewRuler: cssVar('--ava-accent'),
+      matchBackground: `${cssVar('--ava-warning')}55`,
+      activeMatchBackground: `${cssVar('--ava-accent')}88`,
+    },
+  };
+  const next = (back = false) => {
+    if (!query) return;
+    if (back) search.findPrevious(query, options);
+    else search.findNext(query, options);
+  };
+  let label = '';
+  if (query && count) label = count.total ? `${count.index + 1} of ${count.total}` : 'No results';
+  return (
+    <div className="absolute top-2 right-4 z-20 flex h-8 items-center gap-1 rounded-md border border-border bg-panel pr-1 pl-2 shadow-sm">
+      <Search className="size-3.5 text-faint" />
+      <input
+        // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by ⌘F to type in
+        autoFocus
+        aria-label="Find in the terminal"
+        value={query}
+        placeholder="Find"
+        onChange={(e) => {
+          setQuery(e.target.value);
+          if (e.target.value) search.findNext(e.target.value, { ...options, incremental: true });
+          else {
+            search.clearDecorations();
+            setCount(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') next(e.shiftKey);
+          if (e.key === 'Escape') onClose();
+        }}
+        className="w-44 bg-transparent text-xs outline-none placeholder:text-faint"
+      />
+      <span className="min-w-14 text-right text-[11px] text-faint tabular-nums">{label}</span>
+      <IconButton label="Previous match (⇧Enter)" onClick={() => next(true)}>
+        <ArrowUp className="size-3.5" />
+      </IconButton>
+      <IconButton label="Next match (Enter)" onClick={() => next()}>
+        <ArrowDown className="size-3.5" />
+      </IconButton>
+      <IconButton label="Close (Esc)" onClick={onClose}>
+        <X className="size-3.5" />
+      </IconButton>
+    </div>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+    >
+      {children}
     </button>
   );
 }

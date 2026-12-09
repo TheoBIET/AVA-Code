@@ -35,6 +35,7 @@ export function taskFields(task: Task): TaskFields {
     version: task.version,
     due: task.due,
     archived: task.archived ?? false,
+    tags: task.tags ?? [],
   };
 }
 

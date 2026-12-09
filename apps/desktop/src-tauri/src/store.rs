@@ -83,6 +83,9 @@ pub struct Project {
     /// Time spent on the project in AVA: day (`YYYY-MM-DD`, local) → seconds.
     #[serde(default)]
     pub time: std::collections::BTreeMap<String, u64>,
+    /// The same time where it went, for the days the Code tab was used: day → language, file and branch → seconds.
+    #[serde(default)]
+    pub time_detail: std::collections::BTreeMap<String, crate::projects::TimeDetail>,
     /// Settings of this project only, over the user's (same keys as settings.json): its agent, its accounts…
     #[serde(default)]
     pub settings: std::collections::BTreeMap<String, serde_json::Value>,
@@ -205,6 +208,7 @@ mod tests {
                     sessions: vec![],
                     workspace: None,
                     time: Default::default(),
+                    time_detail: Default::default(),
                     settings: Default::default(),
                     views: vec![],
                 });

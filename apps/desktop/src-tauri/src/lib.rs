@@ -12,14 +12,18 @@ mod complete;
 mod cover;
 mod discord;
 mod docker;
+mod editorconfig;
 mod file_ops;
 mod files;
 mod folders;
+mod format;
 mod github;
 mod hermes;
 mod ide;
+mod imports;
 mod inline_edit;
 mod lint;
+mod lsp;
 mod manifest;
 mod mcp;
 mod memory;
@@ -30,6 +34,8 @@ mod quota;
 mod rail;
 mod repo;
 mod repo_overview;
+mod scm;
+mod scripts;
 mod sessions;
 mod skills;
 mod status;
@@ -40,10 +46,36 @@ mod terminal;
 mod updates;
 mod usage;
 mod user_settings;
+mod watch;
 mod website;
 
 use tauri::Manager;
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+
+/// Whether files are unsaved in the page, as it last said.
+static UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn set_unsaved(unsaved: bool) {
+    UNSAVED.store(unsaved, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Quits, once the page has dealt with the unsaved files.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    UNSAVED.store(false, std::sync::atomic::Ordering::Relaxed);
+    app.exit(0);
+}
+
+/// With unsaved files, a quit waits: the page is asked (`ava://quit`) and quits with `quit_app` when it may.
+fn hold_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    use tauri::Emitter;
+    if !UNSAVED.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let _ = app.emit("ava://quit", ());
+    true
+}
 
 /// The macOS menu bar, without the default Close Window item: ⌘W closes the open file, as in an editor. Edit keeps
 /// copy and paste working in the web view.
@@ -132,14 +164,23 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 save_window_soon(window.app_handle().clone());
             }
+            // Closing the window with unsaved files: the page asks what to do with them first.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && hold_quit(window.app_handle())
+            {
+                api.prevent_close();
+            }
         })
         .setup(|app| {
             std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
             let store = store::Store::open(dir.join("ava.json"))?;
-            let keep_awake = store.read(|d| d.settings.keep_awake);
+            let settings = user_settings::SettingsPath(dir.join("settings.json"));
+            // Keep awake, quota tracking and agent accounts live in settings.json: moved there once, then read.
+            let keep_awake =
+                user_settings::migrate(&settings, &store).unwrap_or_else(|| store.read(|d| d.settings.keep_awake));
             app.manage(store);
-            app.manage(user_settings::SettingsPath(dir.join("settings.json")));
+            app.manage(settings);
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
             app.manage(updates::Pending::default());
@@ -147,6 +188,8 @@ pub fn run() {
             app.manage(ide::Ide::start(app.handle().clone()));
             board::start(app.handle().clone());
             app.manage(browser::Servers::default());
+            app.manage(watch::Watches::default());
+            app.manage(lsp::Servers::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
@@ -164,9 +207,15 @@ pub fn run() {
             file_ops::duplicate_entry,
             file_ops::paste_entries,
             file_ops::trash_entries,
+            file_ops::move_entries,
+            file_ops::import_file,
+            scripts::project_scripts,
             user_settings::settings_file,
             user_settings::set_setting,
             app_icon::set_app_icon,
+            app_icon::icon_backgrounds,
+            app_icon::delete_icon_background,
+            app_icon::generate_icon_background,
             user_settings::open_settings_file,
             user_settings::list_fonts,
             projects::list_projects,
@@ -186,6 +235,8 @@ pub fn run() {
             tasks::update_task,
             tasks::move_task,
             tasks::delete_task,
+            tasks::add_task_comment,
+            tasks::delete_task_comment,
             agents::agents_overview,
             agents::agent_add_account,
             agents::agent_sign_in,
@@ -244,13 +295,15 @@ pub fn run() {
             discord::discord_presence,
             commit::commit_skill,
             commit::generate_commit_message,
-            commit::commit_changes,
             inline_edit::inline_edit,
             ide::ide_selection,
+            ide::ide_diagnostics,
+            ide::ide_at_mention,
             board::board_mcp_url,
             updates::update_check,
             updates::update_install,
             updates::app_releases,
+            updates::app_branch_builds,
             projects::track_time,
             stt::stt_status,
             stt::stt_install,
@@ -287,10 +340,17 @@ pub fn run() {
             hermes::hermes_use_model,
             hermes::hermes_boards,
             hermes::hermes_connect_boards,
+            hermes::hermes_vault,
+            hermes::hermes_link_vault,
+            hermes::hermes_connectors,
+            hermes::hermes_set_connector,
             memory::pick_vault,
             memory::project_memory,
             memory::read_note,
             memory::write_note,
+            memory::vault_notes,
+            memory::read_vault_note,
+            memory::write_vault_note,
             memory::vault_sync_status,
             memory::vault_sync,
             memory::vault_publish,
@@ -298,6 +358,7 @@ pub fn run() {
             mcp::remove_mcp,
             skills::project_skills,
             skills::search_skills,
+            skills::skill_leaderboard,
             skills::skill_audit,
             skills::add_skill,
             skills::remove_skill,
@@ -308,12 +369,41 @@ pub fn run() {
             github::github_repos,
             profile::profile,
             profile::save_profile,
+            set_unsaved,
+            watch::watch_folder,
+            format::format_file,
+            editorconfig::editor_config,
+            lsp::lsp_start,
+            lsp::lsp_send,
+            scm::scm_status,
+            scm::scm_stage,
+            scm::scm_unstage,
+            scm::scm_discard,
+            scm::scm_show,
+            scm::scm_base,
+            user_settings::workspace_settings,
+            user_settings::keybindings_file,
+            imports::update_imports,
+            user_settings::sync_settings,
+            user_settings::open_keybindings_file,
+            scm::scm_blame,
+            scm::scm_commit,
+            scm::scm_sync,
+            scm::scm_branches,
+            scm::scm_checkout,
+            quit_app,
             profile::github_profile,
             website::link_icon,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Ava")
         .run(|app, event| {
+            // ⌘Q or Quit from the Dock with unsaved files (an exit AVA asks for itself has a code and goes through).
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event
+                && hold_quit(app)
+            {
+                api.prevent_exit();
+            }
             // Claude Code must not find a lock file of an AVA that is gone.
             if let tauri::RunEvent::Exit = event
                 && let Some(ide) = app.try_state::<Option<ide::Ide>>().and_then(|s| s.inner().clone())

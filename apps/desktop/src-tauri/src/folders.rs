@@ -77,7 +77,10 @@ pub async fn pick_project_path(store: State<'_, Store>, project_id: String) -> R
 /// Makes a project of a folder already on this Mac, picked with the system's folder picker: named after the folder, its
 /// repository and services read from it. A folder that is already a project opens that project. `None` when cancelled.
 #[tauri::command]
-pub async fn open_project_folder(store: State<'_, Store>) -> Result<Option<Project>> {
+pub async fn open_project_folder(
+    store: State<'_, Store>,
+    settings: State<'_, crate::user_settings::SettingsPath>,
+) -> Result<Option<Project>> {
     let picked = crate::github::blocking(move || Ok(choose_folder(&default_root()))).await?;
     let Some(path) = picked else {
         return Ok(None);
@@ -96,6 +99,7 @@ pub async fn open_project_folder(store: State<'_, Store>) -> Result<Option<Proje
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Project".to_owned());
     let project = crate::projects::new_project(&store, name, Some(path))?;
+    crate::memory::project_added(&settings.0, &project.name);
     link_repo(&store, &project.id).await.map(Some)
 }
 
@@ -143,14 +147,16 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
         return Ok(project);
     }
     // Read before writing, so the project gets its services in one step; offline, the service still gets added.
-    let (manifest, workspace) = if repo.provider == Provider::Github {
-        crate::manifest::read_repo(&repo, "").await.unwrap_or((None, None))
+    // GitHub through its API; another host from the folder itself.
+    let read = if repo.provider == Provider::Github {
+        crate::manifest::read_repo(&repo, "").await
     } else {
-        (None, None)
+        crate::manifest::read_folder(Path::new(project.path.as_deref().unwrap_or_default()), "").await
     };
+    let inspected = read.is_ok().then(now);
+    let (manifest, workspace) = read.unwrap_or((None, None));
     let service_id = Uuid::new_v4().to_string();
     let name = repo.path.rsplit('/').next().unwrap_or(&repo.path).to_owned();
-    let inspected = (repo.provider == Provider::Github).then(now);
     store.write(|d| {
         let project = find(d, project_id)?;
         let paths: Vec<String> = workspace
@@ -364,6 +370,7 @@ mod tests {
             sessions: vec![],
             workspace: None,
             time: Default::default(),
+            time_detail: Default::default(),
             settings: Default::default(),
             views: vec![],
         }

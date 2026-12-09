@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -15,11 +16,12 @@ import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
-import type { Project } from './lib/api';
+import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
 import { reportActivity, usePresence } from './lib/presence';
+import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
@@ -68,7 +70,39 @@ export function App() {
     localStorage.setItem('ava.page', JSON.stringify({ projectId: selectedId, home, profile, tab: projectTab }));
   }, [selectedId, home, profile, projectTab]);
 
-  const { confirm } = useOverlay();
+  const { confirm, choose } = useOverlay();
+
+  // Quitting with unsaved files: save them, drop them, or stay.
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    let asking = false;
+    const stop = listen('ava://quit', () => {
+      if (asking) return;
+      asking = true;
+      void (async () => {
+        const { count, projects } = unsavedEverywhere();
+        if (count === 0) {
+          quitApp();
+          return;
+        }
+        const choice = await choose({
+          title: `Save the changes to ${count === 1 ? 'one file' : `${count} files`} before quitting?`,
+          body: `In ${projects.join(', ')}. Your changes will be lost if you don’t save them.`,
+          choices: [
+            { id: 'discard', label: 'Don’t save' },
+            { id: 'save', label: count === 1 ? 'Save' : 'Save all' },
+          ],
+        });
+        asking = false;
+        if (choice === 'save' && (await saveEverywhere())) quitApp();
+        if (choice === 'discard') {
+          discardEverywhere();
+          quitApp();
+        }
+      })();
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [choose]);
 
   async function deleteProject(project: Project) {
     const ok = await confirm({
@@ -137,8 +171,13 @@ export function App() {
     });
   }
   useCommand(['toggleProjects'], toggleSidebar);
-  useCommand(['palette', 'quickOpen', 'commands'], (id) => {
-    const modes: Partial<Record<CommandId, PaletteMode>> = { quickOpen: 'files', commands: 'commands' };
+  useCommand(['palette', 'quickOpen', 'commands', 'goToSymbol', 'goToWorkspaceSymbol'], (id) => {
+    const modes: Partial<Record<CommandId, PaletteMode>> = {
+      quickOpen: 'files',
+      commands: 'commands',
+      goToSymbol: 'symbols',
+      goToWorkspaceSymbol: 'workspace',
+    };
     const mode = modes[id] ?? 'all';
     setPalette((open) => (open === mode ? null : mode));
   });
@@ -146,6 +185,7 @@ export function App() {
     [
       'home',
       'settings',
+      'openKeybindings',
       'profile',
       'newProject',
       'nextProject',
@@ -166,6 +206,7 @@ export function App() {
         setProfile(true);
         setSettings(null);
       } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
+      else if (id === 'openKeybindings') void api.openKeybindingsFile();
       else if (id === 'newProject') setCreating(true);
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
@@ -286,11 +327,11 @@ export function App() {
           current={selected}
           onOpenProject={(id) => openProject(id)}
           onOpenTask={(id) => openProject(id, 'tasks')}
-          onOpenFile={(path) => {
+          onOpenFile={(path, line) => {
             if (!selected) return;
             openProject(selected.id, 'code');
             // After the project view is on screen.
-            requestAnimationFrame(() => requestOpenFile(path));
+            requestAnimationFrame(() => requestOpenFile(path, line));
           }}
           onClose={() => setPalette(null)}
         />

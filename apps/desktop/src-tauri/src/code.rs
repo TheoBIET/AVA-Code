@@ -28,6 +28,105 @@ pub struct FileContent {
     pub size: u64,
     pub binary: bool,
     pub too_large: bool,
+    /// How the text is stored, kept when it is saved: `None` for a binary or too large file.
+    pub encoding: Option<Encoding>,
+    pub eol: Option<Eol>,
+}
+
+/// A file's encoding. A file that is not UTF-8 nor UTF-16 reads as ISO-8859-1, which maps every byte to a character
+/// and back: saving it changes only what was edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Encoding {
+    Utf8,
+    Utf8Bom,
+    Utf16le,
+    Utf16be,
+    Latin1,
+}
+
+/// A file's line endings: the text the editor gets always has `\n`, the file gets them back on save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Eol {
+    Lf,
+    Crlf,
+}
+
+/// The text of a file's bytes and its encoding; `None` for a binary file.
+fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
+    let utf16 = |rest: &[u8], little: bool| -> Option<String> {
+        let (pairs, []) = rest.as_chunks::<2>() else {
+            return None;
+        };
+        let units = pairs.iter().map(|&pair| {
+            if little {
+                u16::from_le_bytes(pair)
+            } else {
+                u16::from_be_bytes(pair)
+            }
+        });
+        char::decode_utf16(units)
+            .collect::<std::result::Result<String, _>>()
+            .ok()
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        if let Ok(text) = std::str::from_utf8(rest) {
+            return Some((text.to_owned(), Encoding::Utf8Bom));
+        }
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16(rest, true).map(|text| (text, Encoding::Utf16le));
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return utf16(rest, false).map(|text| (text, Encoding::Utf16be));
+    }
+    if bytes.iter().take(8000).any(|&b| b == 0) {
+        return None;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some((text.to_owned(), Encoding::Utf8)),
+        Err(_) => Some((bytes.iter().map(|&b| char::from(b)).collect(), Encoding::Latin1)),
+    }
+}
+
+fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>> {
+    Ok(match encoding {
+        Encoding::Utf8 => text.as_bytes().to_vec(),
+        Encoding::Utf8Bom => [&[0xEF, 0xBB, 0xBF][..], text.as_bytes()].concat(),
+        Encoding::Utf16le => [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect(),
+        Encoding::Utf16be => [0xFE, 0xFF]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+            .collect(),
+        Encoding::Latin1 => text
+            .chars()
+            .map(|c| {
+                u8::try_from(u32::from(c))
+                    .map_err(|_| format!("“{c}” does not exist in ISO-8859-1: save the file as UTF-8."))
+            })
+            .collect::<Result<Vec<u8>>>()?,
+    })
+}
+
+/// The text with `\n` only, and the endings most of its lines had.
+fn split_eol(text: &str) -> (String, Eol) {
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count();
+    if crlf > 0 && crlf * 2 >= lf {
+        (text.replace("\r\n", "\n"), Eol::Crlf)
+    } else {
+        (text.to_owned(), Eol::Lf)
+    }
+}
+
+fn join_eol(text: &str, eol: Eol) -> String {
+    let lf = text.replace("\r\n", "\n");
+    match eol {
+        Eol::Lf => lf,
+        Eol::Crlf => lf.replace('\n', "\r\n"),
+    }
 }
 
 #[tauri::command]
@@ -43,20 +142,31 @@ pub async fn read_file(store: State<'_, Store>, project_id: String, path: String
                 size,
                 binary: false,
                 too_large: true,
+                encoding: None,
+                eol: None,
             });
         }
         let bytes = fs::read(&file).map_err(|e| format!("Could not read {path}: {e}"))?;
-        let binary = bytes.iter().take(8000).any(|&b| b == 0);
-        let text = if binary {
-            None
-        } else {
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        };
-        Ok(FileContent {
-            text,
-            size,
-            binary,
-            too_large: false,
+        Ok(match decode(&bytes) {
+            Some((text, encoding)) => {
+                let (text, eol) = split_eol(&text);
+                FileContent {
+                    text: Some(text),
+                    size,
+                    binary: false,
+                    too_large: false,
+                    encoding: Some(encoding),
+                    eol: Some(eol),
+                }
+            }
+            None => FileContent {
+                text: None,
+                size,
+                binary: true,
+                too_large: false,
+                encoding: None,
+                eol: None,
+            },
         })
     })
     .await
@@ -86,12 +196,30 @@ pub async fn read_image(store: State<'_, Store>, project_id: String, path: Strin
 
 /// Saves the file; it must already exist (the explorer creates nothing).
 #[tauri::command]
-pub async fn write_file(store: State<'_, Store>, project_id: String, path: String, text: String) -> Result<()> {
+pub async fn write_file(
+    store: State<'_, Store>,
+    project_id: String,
+    path: String,
+    text: String,
+    encoding: Option<Encoding>,
+    eol: Option<Eol>,
+) -> Result<()> {
     let file = inside(&root(&store, &project_id)?, &path)?;
     if !file.is_file() {
         return Err(format!("{path} does not exist anymore."));
     }
-    fs::write(&file, text).map_err(|e| format!("Could not save {path}: {e}"))
+    // What the file holds now decides, unless the editor asks for other endings or another encoding.
+    let (kept_encoding, kept_eol) = fs::read(&file)
+        .ok()
+        .and_then(|bytes| decode(&bytes))
+        .map_or((Encoding::Utf8, Eol::Lf), |(old, encoding)| {
+            (encoding, split_eol(&old).1)
+        });
+    let bytes = encode(
+        &join_eol(&text, eol.unwrap_or(kept_eol)),
+        encoding.unwrap_or(kept_encoding),
+    )?;
+    fs::write(&file, bytes).map_err(|e| format!("Could not save {path}: {e}"))
 }
 
 /// Every file git would show, tracked or new, relative to the folder; outside a repository, a walk that skips the
@@ -135,6 +263,12 @@ pub struct SearchOptions {
     /// Glob patterns the files must match, such as `src/**` or `*.ts`; empty for all.
     #[serde(default)]
     include: Vec<String>,
+    /// Glob patterns of files left out (and `search.exclude`).
+    #[serde(default)]
+    exclude: Vec<String>,
+    /// Only these files (the open editors), when given.
+    #[serde(default)]
+    only: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -180,10 +314,30 @@ pub async fn search_text(store: State<'_, Store>, project_id: String, options: S
         if options.whole_word {
             command.arg("-w");
         }
-        command.arg(if options.regex { "-E" } else { "-F" });
+        // Perl-compatible: the same expressions as the editor's JavaScript (`\d`, lookarounds).
+        command.arg(if options.regex { "-P" } else { "-F" });
         command.arg("-e").arg(&options.query).arg("--");
+        if let Some(only) = &options.only {
+            if only.is_empty() {
+                return Ok(SearchResult {
+                    hits: Vec::new(),
+                    truncated: false,
+                });
+            }
+            for path in only {
+                command.arg(format!(":(literal){path}"));
+            }
+        }
         for pattern in options.include.iter().filter(|p| !p.trim().is_empty()) {
             command.arg(pathspec(pattern.trim()));
+        }
+        let excluded: Vec<&String> = options.exclude.iter().filter(|p| !p.trim().is_empty()).collect();
+        if !excluded.is_empty() && options.include.iter().all(|p| p.trim().is_empty()) && options.only.is_none() {
+            // An exclude alone leaves nothing to search in: everything is included first.
+            command.arg(":(glob)**");
+        }
+        for pattern in excluded {
+            command.arg(pathspec(pattern.trim()).replacen(":(glob)", ":(exclude,glob)", 1));
         }
         let output = command.output().map_err(|e| format!("git did not run: {e}"))?;
         // 1 means no match.
@@ -276,6 +430,27 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_line_endings_and_encodings() {
+        let (text, eol) = split_eol("a\r\nb\r\nc\n");
+        assert_eq!((text.as_str(), eol), ("a\nb\nc\n", Eol::Crlf));
+        assert_eq!(join_eol("a\nb\n", Eol::Crlf), "a\r\nb\r\n");
+        assert_eq!(split_eol("a\nb\n").1, Eol::Lf);
+
+        // Not UTF-8 (ISO-8859-1 “é”, Windows-1252 “€”): every byte comes back as it was.
+        let latin = b"caf\xe9 \x80 ok".to_vec();
+        let (text, encoding) = decode(&latin).unwrap();
+        assert_eq!(encoding, Encoding::Latin1);
+        assert_eq!(encode(&text, encoding).unwrap(), latin);
+        assert!(encode("→", Encoding::Latin1).is_err());
+
+        for encoding in [Encoding::Utf8, Encoding::Utf8Bom, Encoding::Utf16le, Encoding::Utf16be] {
+            let bytes = encode("héllo ✨\n", encoding).unwrap();
+            assert_eq!(decode(&bytes), Some(("héllo ✨\n".to_owned(), encoding)));
+        }
+        assert_eq!(decode(b"\x00\x01binary"), None);
+    }
 
     #[test]
     fn reads_git_grep_lines() {

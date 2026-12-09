@@ -1,33 +1,40 @@
 ---
 name: ava-memory
-description: Keep the project's memory in its Obsidian vault up to date while working in AVA Code. Use when AVA Code has told you about the project's memory folder (index.md, log.md, decisions/), at the start of large work and whenever a decision, a finding or a change of plan is worth remembering.
+description: Keep the agents' shared memory in the Obsidian vault up to date while working in AVA Code. Use when AVA Code has told you about the project's memory in the vault (projects/<slug>/MEMORY.md, AGENTS.md), at the start of large work and whenever a decision, a finding or a change of plan is worth remembering.
 ---
 
-# The project's memory
+# The agents' shared memory
 
-AVA Code gives each project a folder in an Obsidian vault, and says where in your instructions ("The project … has a
-memory in an Obsidian vault: <folder>"). Without that line there is no memory to keep: skip this skill.
+AVA Code links one Obsidian vault to every project: the shared memory of Hermes, the orchestrator that owns it, and of
+the coding agents. Your instructions say where it is ("The project … has its memory in the agents' shared Obsidian
+vault, <vault>"). Without that line there is no memory to keep: skip this skill.
+
+The vault's `AGENTS.md` and its `vault-memory` skill (`skills/vault-memory/SKILL.md`) are the rules; follow them where
+they say more than this. Your role id is `claude-code` (or `codex`). Everything you write in the vault is in English.
 
 ## Read
 
-Before large work, read `index.md` in that folder: what the project is, where things stand, links to the decisions.
-Read a note in `decisions/` when the work touches what it decided.
+Before large work, read `shared/MEMORY.md` (what holds for every project), then the project's index
+`projects/<slug>/MEMORY.md`, and today's team journal `journal/YYYY-MM-DD.md` if it exists. Follow the links that
+touch your work. What is not in an index is invisible: do not skip this.
 
 ## Write
 
 Write when something would help the next person, or agent, who works on the project:
 
-- **A decision** (a choice between ways, a rule, something tried and dropped): a note `decisions/YYYY-MM-DD-<slug>.md`
-  with what was decided, why, and what else was weighed. Link it from `index.md` if it changes how the project works.
-- **The log**: one dated line at the end of `log.md` per piece of work that mattered: `- YYYY-MM-DD: <what changed>,
-  <link to the decision or the pull request>`.
-- **The index**: keep `index.md` true when the state it describes changes. Edit it, do not append to it.
-
-Write short notes in plain Markdown, with Obsidian links (`[[decisions/…]]`) between them. Follow the vault's
-`AGENTS.md` when it says otherwise.
+- **A project note** (a decision, a design, a pitfall, something tried and dropped): `projects/<slug>/notes/<subject>.md`
+  with the frontmatter of `_meta/templates/fact.md` (`scope: project:<slug>`, `agent: claude-code`). Search first: if a
+  note on the subject exists, update it instead of writing a second one.
+- **The log**: one line per notable action in `projects/<slug>/log/YYYY-MM-DD.md`, `- HH:MM [claude-code] text`,
+  append only. To have Hermes add a note to the project's index, write `- HH:MM [claude-code] index: [[path]] —
+  summary`.
+- **A fact true for every project** (a convention, a tool, a lesson): a proposal in
+  `inbox/YYYY-MM-DD-claude-code-<slug>.md` from `_meta/templates/proposal.md`. Hermes sorts the inbox every night.
 
 ## Never
 
+- No edits to `shared/` or to a project's `MEMORY.md`: Hermes alone writes them. Propose instead.
+- Nothing in `agents/<another-agent>/`, and never `agents/hermes/MEMORY.md` or `USER.md`.
 - No secrets, tokens, keys or personal data in the vault: it is synced to a GitHub repository.
-- Not a diary of every step: only what is still worth reading in a month.
-- Nothing outside the project's folder, except what the vault's `AGENTS.md` allows.
+- No task state (that is the job of AVA's boards), no raw dumps, and not a diary of every step: only what is still worth
+  reading in a month.

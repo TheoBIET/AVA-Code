@@ -1,0 +1,100 @@
+name: Branch build
+
+# The develop channel: a build of one branch, to try it in a real copy of AVA Code before it is merged. Run it from the
+# Actions tab with the branch's name; it replaces the `branch-<slug>` pre-release (slug: the name in lower case, every
+# other character a dash), whose latest.json copies following that branch read (Settings → Updates → Develop).
+# The version is the branch's, with `-dev.<run>`: each build is a new version. Signed with the release key, so build
+# only branches whose code you have read; a contributor's fork is pushed to a branch here first.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch to build
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: branch-build-${{ inputs.branch }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Replace the branch's pre-release
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.draft.outputs.tag }}
+      version: ${{ steps.draft.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+      - name: Create it as a draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          slug=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+          tag="branch-$slug"
+          base=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          version="${base%%-*}-dev.${GITHUB_RUN_NUMBER}"
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          printf 'Version %s\n\nA build of the branch `%s` (%s), for the develop channel. Not a release.\n' \
+            "$version" "$BRANCH" "$(git rev-parse --short HEAD)" > notes.md
+          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$(git rev-parse HEAD)" \
+            -f name="Branch $BRANCH" -F body=@notes.md -F draft=true -F prerelease=true --jq .id)
+          test -n "$id"
+          { echo "id=$id"; echo "tag=$tag"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (macOS universal)
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      # The build's own version, so the updater tells builds apart and the app shows which one it is.
+      - name: Set the version
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          for file in apps/desktop/src-tauri/tauri.conf.json apps/desktop/package.json; do
+            jq --arg v "$VERSION" '.version = $v' "$file" > tmp.json && mv tmp.json "$file"
+          done
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          projectPath: apps/desktop
+          releaseId: ${{ needs.release.outputs.id }}
+          tagName: ${{ needs.release.outputs.tag }}
+          releaseDraft: true
+          prerelease: true
+          includeUpdaterJson: true
+          args: --target universal-apple-darwin
+
+  publish:
+    name: Publish it
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

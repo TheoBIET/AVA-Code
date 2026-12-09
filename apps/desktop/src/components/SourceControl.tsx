@@ -1,0 +1,549 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronRight,
+  CloudUpload,
+  Ellipsis,
+  FileText,
+  GitBranch,
+  GitBranchPlus,
+  Minus,
+  Plus,
+  RefreshCw,
+  Undo2,
+} from 'lucide-react';
+import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } from 'react';
+
+import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
+import { baseName } from '@/lib/format';
+
+import { CommitBox } from './CommitBox';
+import { FileIcon } from './FileExplorer';
+import { useOverlay } from './Overlay';
+import { IconButton } from './ui';
+
+const TONES: Record<string, string> = {
+  M: 'text-warning',
+  A: 'text-success',
+  U: 'text-success',
+  R: 'text-success',
+  D: 'text-danger',
+  C: 'text-danger',
+};
+
+const LABELS: Record<string, string> = {
+  M: 'Modified',
+  A: 'Added',
+  U: 'Untracked',
+  R: 'Renamed',
+  D: 'Deleted',
+  C: 'Conflict',
+};
+
+type Section = 'conflicts' | 'staged' | 'changes';
+
+/**
+ * The Source control view, as VS Code's: the branch and its sync with the upstream, the commit, then the conflicts,
+ * the staged changes and the other changes, each file with its actions. A click opens its diff.
+ */
+export function SourceControl({
+  project,
+  refreshKey,
+  pickBranch,
+  onChanged,
+  onOpenChanges,
+  onOpenFile,
+  onMenu,
+}: {
+  project: Project;
+  /** Changes whenever the folder or its git state may have moved: the view reads git again. */
+  refreshKey: unknown;
+  /** Changes when the branch picker is asked for (the status bar's branch). */
+  pickBranch: number | null;
+  /** After an action here: the explorer reads git again too. */
+  onChanged: () => void;
+  onOpenChanges: (path: string, staged: boolean) => void;
+  onOpenFile: (path: string) => void;
+  onMenu: (event: ReactMouseEvent, path: string) => void;
+}) {
+  const { openMenu, choose } = useOverlay();
+  const [scm, setScm] = useState<Scm | null | undefined>(undefined);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [folded, setFolded] = useState<Set<Section>>(new Set());
+  const [branching, setBranching] = useState(false);
+  useEffect(() => {
+    if (pickBranch !== null) setBranching(true);
+  }, [pickBranch]);
+
+  const load = useCallback(() => {
+    api.scmStatus(project.id).then(setScm, () => setScm(null));
+  }, [project.id]);
+  useEffect(() => load(), [load, refreshKey]);
+
+  /** Runs a git action, then reads the state again; its error shows above the lists. */
+  async function run(label: string, action: () => Promise<unknown>) {
+    setBusy(label);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(null);
+    load();
+    onChanged();
+  }
+
+  const sync = (action: ScmAction) => run(action, () => api.scmSync(project.id, action));
+
+  async function discard(changes: ScmChange[]) {
+    if (changes.length === 0) return;
+    const fresh = changes.filter((c) => c.letter === 'U').length;
+    const one = changes.length === 1 ? changes[0] : null;
+    const choice = await choose({
+      title: one ? `Discard the changes to ${baseName(one.path)}?` : `Discard ${changes.length} changes?`,
+      body:
+        fresh > 0
+          ? `This cannot be undone here. ${one ? 'This new file goes' : `${fresh} new files go`} to the Trash.`
+          : 'This cannot be undone.',
+      choices: [{ id: 'discard', label: 'Discard', danger: true }],
+    });
+    if (choice !== 'discard') return;
+    await run('discard', () =>
+      api.scmDiscard(
+        project.id,
+        changes.map((c) => c.path),
+      ),
+    );
+  }
+
+  if (scm === undefined) return null;
+  if (scm === null) {
+    return <p className="px-3 py-2 text-xs text-muted">This folder is not a git repository.</p>;
+  }
+
+  const total = scm.staged.length + scm.changes.length + scm.conflicts.length;
+  const fold = (section: Section) =>
+    setFolded((f) => {
+      const next = new Set(f);
+      if (!next.delete(section)) next.add(section);
+      return next;
+    });
+
+  function moreMenu(event: ReactMouseEvent) {
+    openMenu(event, [
+      { label: 'Fetch', icon: RefreshCw, onSelect: () => void sync('fetch') },
+      { label: 'Pull', icon: ArrowDown, onSelect: () => void sync('pull'), disabled: !scm?.upstream },
+      { label: 'Push', icon: ArrowUp, onSelect: () => void sync('push') },
+      'separator',
+      {
+        label: 'Stage all changes',
+        icon: Plus,
+        disabled: !scm?.changes.length,
+        onSelect: () =>
+          void run('stage', () =>
+            api.scmStage(
+              project.id,
+              (scm?.changes ?? []).map((c) => c.path),
+            ),
+          ),
+      },
+      {
+        label: 'Unstage all changes',
+        icon: Minus,
+        disabled: !scm?.staged.length,
+        onSelect: () =>
+          void run('unstage', () =>
+            api.scmUnstage(
+              project.id,
+              (scm?.staged ?? []).map((c) => c.path),
+            ),
+          ),
+      },
+      {
+        label: 'Discard all changes',
+        icon: Undo2,
+        danger: true,
+        disabled: !scm?.changes.length,
+        onSelect: () => void discard(scm?.changes ?? []),
+      },
+    ]);
+  }
+
+  let syncLabel = `Up to date with ${scm.upstream}`;
+  if (!scm.upstream) syncLabel = 'Publish the branch';
+  else if (scm.ahead || scm.behind) syncLabel = `Sync: pull ${scm.behind}, push ${scm.ahead}`;
+  const syncing = busy === 'sync' || busy === 'push' || busy === 'pull' || busy === 'fetch';
+  let syncIcon = (
+    <>
+      <span className="flex items-center">
+        <ArrowDown className="size-3.5" />
+        {scm.behind}
+      </span>
+      <span className="flex items-center">
+        <ArrowUp className="size-3.5" />
+        {scm.ahead}
+      </span>
+    </>
+  );
+  if (!scm.upstream) syncIcon = <CloudUpload className="size-4" />;
+  if (syncing) syncIcon = <RefreshCw className="size-3.5 animate-spin" />;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex shrink-0 items-center gap-1 px-2 pb-1.5">
+        <button
+          type="button"
+          title="Switch or create a branch"
+          onClick={() => setBranching((b) => !b)}
+          className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] hover:bg-hover"
+        >
+          <GitBranch className="size-4 shrink-0 text-muted" />
+          <span className="truncate font-medium">{scm.branch ?? 'Detached HEAD'}</span>
+        </button>
+        {scm.branch && (
+          <button
+            type="button"
+            title={syncLabel}
+            aria-label={syncLabel}
+            disabled={busy !== null}
+            onClick={() => void sync(scm.upstream ? 'sync' : 'push')}
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted tabular-nums hover:bg-hover hover:text-foreground disabled:opacity-60"
+          >
+            {syncIcon}
+          </button>
+        )}
+        <IconButton label="More actions" size="sm" onClick={moreMenu}>
+          <Ellipsis className="size-4" />
+        </IconButton>
+        {branching && (
+          <BranchPicker
+            projectId={project.id}
+            onClose={() => setBranching(false)}
+            onPick={(name, create) => {
+              setBranching(false);
+              void run('checkout', () => api.scmCheckout(project.id, name, create));
+            }}
+          />
+        )}
+      </div>
+
+      {total > 0 && (
+        <CommitBox
+          projectId={project.id}
+          staged={scm.staged.length}
+          changes={scm.changes.length}
+          canAmend={scm.hasCommits}
+          onCommitted={(push) => {
+            load();
+            onChanged();
+            if (push) void sync(scm.upstream ? 'sync' : 'push');
+          }}
+        />
+      )}
+      {error && (
+        <button
+          type="button"
+          title="Dismiss"
+          onClick={() => setError(null)}
+          className="mx-2 mb-1.5 rounded-md bg-danger/10 px-2 py-1.5 text-left text-xs whitespace-pre-wrap text-danger"
+        >
+          {error}
+        </button>
+      )}
+
+      {total === 0 ? (
+        <p className="px-3 py-6 text-center text-xs text-muted">
+          No changes: the working tree matches the last commit.
+        </p>
+      ) : (
+        <div aria-label="Changes" className="min-h-0 flex-1 overflow-auto pb-2">
+          {scm.conflicts.length > 0 && (
+            <Group
+              title="Merge conflicts"
+              items={scm.conflicts}
+              folded={folded.has('conflicts')}
+              onFold={() => fold('conflicts')}
+              actions={null}
+              row={(change) => (
+                <Row
+                  key={change.path}
+                  change={change}
+                  onOpen={() => onOpenFile(change.path)}
+                  onMenu={(e) => onMenu(e, change.path)}
+                  actions={
+                    <IconButton
+                      label="Mark as resolved (stage)"
+                      size="sm"
+                      onClick={() => void run('stage', () => api.scmStage(project.id, [change.path]))}
+                    >
+                      <Check className="size-3.5" />
+                    </IconButton>
+                  }
+                />
+              )}
+            />
+          )}
+          {scm.staged.length > 0 && (
+            <Group
+              title="Staged changes"
+              items={scm.staged}
+              folded={folded.has('staged')}
+              onFold={() => fold('staged')}
+              actions={
+                <IconButton
+                  label="Unstage all"
+                  size="sm"
+                  onClick={() =>
+                    void run('unstage', () =>
+                      api.scmUnstage(
+                        project.id,
+                        scm.staged.map((c) => c.path),
+                      ),
+                    )
+                  }
+                >
+                  <Minus className="size-3.5" />
+                </IconButton>
+              }
+              row={(change) => (
+                <Row
+                  key={change.path}
+                  change={change}
+                  onOpen={() => onOpenChanges(change.path, true)}
+                  onMenu={(e) => onMenu(e, change.path)}
+                  actions={
+                    <>
+                      {change.letter !== 'D' && (
+                        <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
+                          <FileText className="size-3.5" />
+                        </IconButton>
+                      )}
+                      <IconButton
+                        label="Unstage"
+                        size="sm"
+                        onClick={() => void run('unstage', () => api.scmUnstage(project.id, [change.path]))}
+                      >
+                        <Minus className="size-3.5" />
+                      </IconButton>
+                    </>
+                  }
+                />
+              )}
+            />
+          )}
+          {scm.changes.length > 0 && (
+            <Group
+              title="Changes"
+              items={scm.changes}
+              folded={folded.has('changes')}
+              onFold={() => fold('changes')}
+              actions={
+                <>
+                  <IconButton label="Discard all changes" size="sm" onClick={() => void discard(scm.changes)}>
+                    <Undo2 className="size-3.5" />
+                  </IconButton>
+                  <IconButton
+                    label="Stage all changes"
+                    size="sm"
+                    onClick={() =>
+                      void run('stage', () =>
+                        api.scmStage(
+                          project.id,
+                          scm.changes.map((c) => c.path),
+                        ),
+                      )
+                    }
+                  >
+                    <Plus className="size-3.5" />
+                  </IconButton>
+                </>
+              }
+              row={(change) => (
+                <Row
+                  key={change.path}
+                  change={change}
+                  onOpen={() => onOpenChanges(change.path, false)}
+                  onMenu={(e) => onMenu(e, change.path)}
+                  actions={
+                    <>
+                      {change.letter !== 'D' && (
+                        <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
+                          <FileText className="size-3.5" />
+                        </IconButton>
+                      )}
+                      <IconButton label="Discard the changes" size="sm" onClick={() => void discard([change])}>
+                        <Undo2 className="size-3.5" />
+                      </IconButton>
+                      <IconButton
+                        label="Stage"
+                        size="sm"
+                        onClick={() => void run('stage', () => api.scmStage(project.id, [change.path]))}
+                      >
+                        <Plus className="size-3.5" />
+                      </IconButton>
+                    </>
+                  }
+                />
+              )}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A section of the list, with its count and its actions on the right, shown on hover. */
+function Group({
+  title,
+  items,
+  folded,
+  onFold,
+  actions,
+  row,
+}: {
+  title: string;
+  items: ScmChange[];
+  folded: boolean;
+  onFold: () => void;
+  actions: React.ReactNode;
+  row: (change: ScmChange) => React.ReactNode;
+}) {
+  const sorted = [...items].sort((a, b) => a.path.localeCompare(b.path));
+  return (
+    <section aria-label={title}>
+      <div className="group flex h-7 items-center gap-1 pr-2 pl-1.5">
+        <button
+          type="button"
+          aria-expanded={!folded}
+          onClick={onFold}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase"
+        >
+          <ChevronRight
+            className={`size-3.5 shrink-0 transition-transform duration-100 ${folded ? '' : 'rotate-90'}`}
+          />
+          <span className="truncate">{title}</span>
+        </button>
+        <span className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">{actions}</span>
+        <span className="min-w-4 rounded-full bg-hover px-1.5 text-center text-[10px] font-semibold text-muted tabular-nums">
+          {items.length}
+        </span>
+      </div>
+      {!folded && <ul>{sorted.map(row)}</ul>}
+    </section>
+  );
+}
+
+function Row({
+  change,
+  onOpen,
+  onMenu,
+  actions,
+}: {
+  change: ScmChange;
+  onOpen: () => void;
+  onMenu: (event: ReactMouseEvent) => void;
+  actions: React.ReactNode;
+}) {
+  const name = baseName(change.path);
+  const dir = change.path.slice(0, change.path.length - name.length).replace(/\/$/, '');
+  const tone = TONES[change.letter] ?? '';
+  const label = LABELS[change.letter] ?? change.letter;
+  return (
+    <li className="group relative flex h-7 items-center hover:bg-hover/70">
+      <button
+        type="button"
+        title={`${change.from ? `${change.from} → ` : ''}${change.path} · ${label}`}
+        onClick={onOpen}
+        onContextMenu={onMenu}
+        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-2 pl-5 text-left text-[13px]"
+      >
+        <FileIcon name={name} className="size-4" />
+        <span className={`shrink-0 truncate ${tone} ${change.letter === 'D' ? 'line-through' : ''}`}>{name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-faint">{dir}</span>
+      </button>
+      <span className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">{actions}</span>
+      <span className={`w-5 shrink-0 pr-2 text-right text-[10px] font-semibold ${tone}`} aria-label={label}>
+        {change.letter}
+      </span>
+    </li>
+  );
+}
+
+/** The branches, filtered as you type; a name that is not one creates it from HEAD. */
+function BranchPicker({
+  projectId,
+  onClose,
+  onPick,
+}: {
+  projectId: string;
+  onClose: () => void;
+  onPick: (name: string, create: boolean) => void;
+}) {
+  const [branches, setBranches] = useState<ScmBranch[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.scmBranches(projectId).then(setBranches, (e: unknown) => setError(errorMessage(e)));
+  }, [projectId]);
+  const name = query.trim();
+  const shown = (branches ?? []).filter((b) => b.name.toLowerCase().includes(name.toLowerCase())).slice(0, 50);
+  const exists = (branches ?? []).some((b) => b.name === name);
+  return (
+    <>
+      <div aria-hidden className="fixed inset-0 z-20" onClick={onClose} />
+      <div className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+        <input
+          autoFocus
+          aria-label="Branch"
+          placeholder="Switch to a branch, or name a new one"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            if (e.key === 'Enter' && name) onPick(name, !exists);
+          }}
+          className="h-8 w-full border-b border-border bg-transparent px-2.5 text-[13px] outline-none placeholder:text-faint"
+        />
+        <ul className="max-h-72 overflow-y-auto py-1">
+          {name && !exists && (
+            <li>
+              <button
+                type="button"
+                onClick={() => onPick(name, true)}
+                className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-hover"
+              >
+                <GitBranchPlus className="size-4 shrink-0 text-accent" />
+                <span className="truncate">
+                  Create <span className="font-medium">{name}</span> from here
+                </span>
+              </button>
+            </li>
+          )}
+          {branches === null && !error && <li className="px-2.5 py-1 text-xs text-muted">Reading the branches…</li>}
+          {error && <li className="px-2.5 py-1 text-xs text-danger">{error}</li>}
+          {shown.map((branch) => (
+            <li key={branch.name}>
+              <button
+                type="button"
+                disabled={branch.current}
+                onClick={() => onPick(branch.name, false)}
+                className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-hover disabled:cursor-default"
+              >
+                {branch.current ? (
+                  <Check className="size-4 shrink-0 text-accent" />
+                ) : (
+                  <GitBranch className={`size-4 shrink-0 ${branch.remote ? 'text-faint' : 'text-muted'}`} />
+                )}
+                <span className={`truncate ${branch.remote ? 'text-muted' : ''}`}>{branch.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}

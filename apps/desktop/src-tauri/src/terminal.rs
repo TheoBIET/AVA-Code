@@ -98,12 +98,22 @@ pub fn terminal_open(
                 line.extend(crate::board::codex_args(home.as_deref()));
             }
             line.extend(command.unwrap_or_default());
-            // Claude Code knows the project's memory, and may read and write it.
+            // Claude Code knows the project's memory, and may read and write it. Its settings file is in the account's
+            // folder, or next to `~/.claude` for the default account.
             if kind == crate::agents::AgentKind::Claude
                 && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
-                && let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id)
             {
-                line.extend(args);
+                let claude_json = env
+                    .iter()
+                    .find(|(variable, _)| variable.as_str() == "CLAUDE_CONFIG_DIR")
+                    .and_then(|(_, value)| value.as_deref())
+                    .map_or_else(
+                        || crate::agents::home().join(".claude.json"),
+                        |dir| std::path::Path::new(dir).join(".claude.json"),
+                    );
+                if let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id, &claude_json) {
+                    line.extend(args);
+                }
             }
             Some(line)
         }

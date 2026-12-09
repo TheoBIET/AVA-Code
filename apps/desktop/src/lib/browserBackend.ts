@@ -22,25 +22,40 @@ import {
   type GitHubRepoCard,
   type Profile,
   MAX_TASK_DEPTH,
+  type IconBackground,
   type Project,
   type Repo,
   type Session,
   type SettingsFile,
   type Task,
   type RailEntry,
+  type Scm,
+  type HermesConnector,
 } from './api';
+import { ICONS, SESSIONS, sampleAgents, sampleFiles, sampleProjects, sampleSessions, sampleTexts } from './sampleData';
 
 const hour = 3_600_000;
 const day = 24 * hour;
 
 /** A stand-in favicon: the real backend fetches the website's. */
-const sampleIcon = `data:image/svg+xml;base64,${btoa(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f766e"/><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-)}`;
+const sampleIcon = ICONS.store;
 
 let rail: RailEntry[] = [];
 
 /** As the backend keeps it: each project once, folders of two or more. */
+/** Sample notes of the memory vault, by path. */
+function sampleNote(path: string): string {
+  if (path.endsWith('MEMORY.md') && path.startsWith('agents/'))
+    return 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.';
+  if (path === 'shared/MEMORY.md')
+    return '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals';
+  if (path.endsWith('MEMORY.md'))
+    return '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout';
+  if (path.includes('log/') || path.startsWith('journal/'))
+    return '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to Stripe Elements.\n- 10:40 [hermes] index: Stripe Elements decision';
+  return `# ${path.split('/').pop()?.replace(/\.md$/, '')}\n\nOne fact, decision or lesson.`;
+}
+
 function railOf(entries: RailEntry[]): RailEntry[] {
   const seen = new Set<string>();
   const keep = (id: string) => projects.some((p) => p.id === id) && !seen.has(id) && Boolean(seen.add(id));
@@ -58,85 +73,29 @@ function railOf(entries: RailEntry[]): RailEntry[] {
   return structuredClone(out);
 }
 
-let projects: Project[] = [
-  {
-    id: 'sample-checkout',
-    name: 'Checkout revamp',
-    time: Object.fromEntries(
-      Array.from({ length: 14 }, (_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
-        return [
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
-          i % 6 === 5 ? 0 : 1800 + ((i * 2731) % 9000),
-        ];
-      }),
-    ),
-    description:
-      'New payment flow for the web store, shipping **before the spring sale**.\n\n## Milestones\n\n- [x] Checkout mockups signed off\n- [ ] Payments API in staging\n- [ ] Load test with `k6`',
-    createdAt: Date.now(),
-    services: [
-      { ...newService('Web app', 'https://github.com/acme/store-web'), id: 's1' },
-      { ...newService('Payments API', 'https://gitlab.com/acme/store/payments-api'), id: 's2' },
-      { ...newService('Email worker', ''), id: 's3' },
-    ],
-    tasks: [
-      {
-        ...task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', 's1'),
-        priority: 'high',
-        version: '0.4.0',
-      },
-      task('t1a', 'Card field', 'done', 's1', 't1'),
-      task('t1b', 'Apple Pay button', 'todo', 's1', 't1'),
-      task('t1c', '3-D Secure challenge', 'todo', 's1', 't1'),
-      task('t1c1', 'Test cards for each bank flow', 'todo', 's1', 't1c'),
-      { ...task('t2', 'Idempotency keys on payment intents', 'todo', 's2'), priority: 'urgent', version: '0.4.0' },
-      { ...task('t3', 'Receipt email template', 'todo', 's3'), due: '2026-12-05' },
-      task('t4', 'Decide on the PayPal fallback', 'todo', null),
-      task('t5', 'Checkout mockups review', 'done', 's1'),
-      task('t7', 'Saved cards for returning buyers', 'backlog', 's1'),
-      task('t8', 'Apple Pay button', 'draft', 's1'),
-      {
-        ...task('t9', 'Coupon codes at checkout', 'inReview', 's1'),
-        version: '0.5.0',
-        priority: 'medium',
-        pullRequest: 'https://github.com/acme/store-web/pull/212',
-      },
-      {
-        ...task('t10', 'Tax per country', 'waitingForMerge', 's2'),
-        version: '0.4.0',
-        priority: 'low',
-        pullRequest: 'https://github.com/acme/payments-api/pull/87',
-      },
-      task('t11', 'Address autocomplete', 'inTesting', 's1'),
-      {
-        ...task('t6', 'Refund endpoint', 'inProgress', 's2'),
-        due: '2026-12-12',
-        pullRequest: 'https://github.com/acme/payments-api/pull/91',
-      },
-    ],
-    website: 'https://store.acme.dev/',
-    icon: sampleIcon,
-    path: '/Users/pm/work/store-web',
-    banner: null,
-    workspace: null,
-  },
-  {
-    id: 'sample-mobile',
-    name: 'Mobile app',
-    description: '',
-    createdAt: Date.now(),
-    services: [],
-    tasks: [],
-    website: null,
-    icon: null,
-    path: '/Users/sample/work/mobile-app',
-    banner: null,
-    workspace: null,
-  },
-];
+let sampleBackgrounds: IconBackground[] = [];
 
-let account: GitHubAccount | null = null;
+let projects: Project[] = sampleProjects();
+
+/** A stand-in avatar: initials on a colour, as no real person's picture belongs in the demo. */
+function initials(name: string, color: string): string {
+  const letters = name
+    .split(/[\s-]+/)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join('')
+    .slice(0, 2);
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${color}"/><text x="20" y="25.5" font-family="Inter,system-ui,sans-serif" font-weight="600" font-size="${letters.length > 1 ? 14 : 17}" fill="white" text-anchor="middle">${letters}</text></svg>`)}`;
+}
+
+const PALETTE = ['#5e6ad2', '#10a37f', '#d97757', '#e2a336', '#2563eb', '#b45309', '#7c3aed', '#0f766e', '#db2777'];
+const avatarOf = (login: string) =>
+  initials(login, PALETTE[[...login].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length] ?? '#5e6ad2');
+
+let account: GitHubAccount | null = {
+  login: 'jules-moreau',
+  name: 'Jules Moreau',
+  avatarUrl: initials('Jules Moreau', '#5e6ad2'),
+};
 
 const inHours = (h: number) => Date.now() + h * hour;
 
@@ -146,20 +105,20 @@ let agents: AgentsOverview = {
     {
       kind: 'claude',
       name: 'Claude Code',
-      path: '/Users/pm/.local/bin/claude',
+      path: '/Users/jules/.local/bin/claude',
       version: '2.1.339',
       accounts: [
         {
           id: 'claude-default',
           kind: 'claude',
           label: 'Default',
-          home: '/Users/pm/.claude',
+          home: '/Users/jules/.claude',
           isDefault: true,
           active: true,
           signedIn: true,
-          email: 'pm@acme.dev',
+          email: 'jules@halden.dev',
           plan: 'Max',
-          organization: 'Acme',
+          organization: 'Halden',
           quota: {
             updatedAt: Date.now() - 12 * 60_000,
             windows: [
@@ -172,7 +131,7 @@ let agents: AgentsOverview = {
           id: 'claude-work',
           kind: 'claude',
           label: 'Client work',
-          home: '/Users/pm/Library/Application Support/dev.theobiet.ava/agent-accounts/claude/work',
+          home: '/Users/jules/Library/Application Support/dev.theobiet.ava/agent-accounts/claude/work',
           isDefault: false,
           active: false,
           signedIn: true,
@@ -186,18 +145,18 @@ let agents: AgentsOverview = {
     {
       kind: 'codex',
       name: 'Codex',
-      path: '/Users/pm/.local/bin/codex',
+      path: '/Users/jules/.local/bin/codex',
       version: '0.169.0',
       accounts: [
         {
           id: 'codex-default',
           kind: 'codex',
           label: 'Default',
-          home: '/Users/pm/.codex',
+          home: '/Users/jules/.codex',
           isDefault: true,
           active: true,
           signedIn: true,
-          email: 'pm@acme.dev',
+          email: 'jules@halden.dev',
           plan: 'Plus',
           organization: null,
           quota: {
@@ -210,14 +169,14 @@ let agents: AgentsOverview = {
     {
       kind: 'cursor',
       name: 'Cursor',
-      path: '/Users/pm/.local/bin/cursor-agent',
+      path: '/Users/jules/.local/bin/cursor-agent',
       version: '2025.09.18-7ae6800',
       accounts: [
         {
           id: 'cursor-default',
           kind: 'cursor',
           label: 'Default',
-          home: '/Users/pm/.cursor',
+          home: '/Users/jules/.cursor',
           isDefault: true,
           active: true,
           signedIn: true,
@@ -254,8 +213,8 @@ const sampleRepos: GitHubRepo[] = [
   ['infra', 'Terraform for every environment', true, 24 * 40],
 ].map(([name, description, isPrivate, hoursAgo]) => ({
   name: String(name),
-  fullName: `acme/${String(name)}`,
-  url: `https://github.com/acme/${String(name)}`,
+  fullName: `halden/${String(name)}`,
+  url: `https://github.com/halden/${String(name)}`,
   description: description === null ? null : String(description),
   private: Boolean(isPrivate),
   pushedAt: new Date(Date.now() - Number(hoursAgo) * hour).toISOString(),
@@ -343,16 +302,16 @@ function manifest(path: string, name: string, version: string, description: stri
 
 /** What reading a repository finds, in the sample: `store-web` is a monorepo. */
 function sampleInspection(service: Service): Pick<Service, 'manifest' | 'workspace'> {
-  if (service.repo?.path === 'acme/store-web') {
+  if (service.repo?.path === 'halden/store-web') {
     return {
-      manifest: manifest('', 'store-web', '2.4.0', 'The Acme store, web and admin', ['Turborepo']),
+      manifest: manifest('', 'store-web', '2.4.0', 'The Halden store, web and admin', ['Turborepo']),
       workspace: {
         tool: 'pnpm workspace',
         packages: [
-          manifest('apps/admin', '@acme/admin', '0.9.2', 'Back office for orders and refunds', ['Vite', 'React']),
-          manifest('apps/web', '@acme/web', '2.4.0', 'The storefront', ['Next.js', 'React', 'Tailwind']),
-          manifest('packages/checkout', '@acme/checkout', '1.1.0', 'Checkout flow and payment widgets', ['React']),
-          manifest('packages/ui', '@acme/ui', '0.12.0', null, ['React', 'Tailwind']),
+          manifest('apps/admin', '@halden/admin', '0.9.2', 'Back office for orders and refunds', ['Vite', 'React']),
+          manifest('apps/web', '@halden/web', '2.4.0', 'The storefront', ['Next.js', 'React', 'Tailwind']),
+          manifest('packages/checkout', '@halden/checkout', '1.1.0', 'Checkout flow and payment widgets', ['React']),
+          manifest('packages/ui', '@halden/ui', '0.12.0', null, ['React', 'Tailwind']),
         ],
       },
     };
@@ -369,10 +328,60 @@ function port(number: number, name: string, address: string, folder: string | nu
   return { port: number, pid: number * 7, name, address, cwd: folder, folder, external: folder === null };
 }
 
+/** The sessions of a project, kept by its folder's name. */
+function sessionsOf(project: Project): Session[] {
+  const folder = project.path?.split('/').pop();
+  if (!folder) return [];
+  sampleSessions[folder] ??= [];
+  return sampleSessions[folder];
+}
+
 const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 let boardAccess: BoardAccess = { links: [], outside: true };
 let hermesBoards = false;
+let hermesVault: string | null = null;
+const sampleConnectors: HermesConnector[] = [
+  { id: 'telegram', configured: true, allowed: '123456789', state: 'connected', error: null },
+  { id: 'discord', configured: false, allowed: '', state: null, error: null },
+];
+const VAULT = '/Users/jules/Documents/Halden Vault';
+const vaultHours: [string, number][] = [
+  ['journal/2026-12-09.md', 1],
+  ['projects/halden-store/log/2026-12-09.md', 2],
+  ['projects/halden-store/MEMORY.md', 3],
+  ['projects/halden-store/notes/stripe-elements.md', 30],
+  ['inbox/2026-12-09-claude-code-release-day.md', 4],
+  ['shared/MEMORY.md', 50],
+  ['shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md', 300],
+  ['shared/conventions/writing-in-the-vault.md', 300],
+  ['shared/conventions/language-and-tone.md', 300],
+  ['shared/references/ava-environment.md', 300],
+  ['agents/hermes/MEMORY.md', 6],
+  ['agents/hermes/USER.md', 80],
+  ['research/multi-agent-memory-hermes-obsidian.md', 900],
+  ['skills/vault-memory/SKILL.md', 300],
+  ['_meta/ARCHITECTURE.md', 300],
+  ['_meta/DREAMS.md', 20],
+  ['Home.md', 300],
+  ['AGENTS.md', 300],
+];
+
+const sampleScm: Scm = {
+  branch: 'stripe-elements',
+  upstream: 'origin/stripe-elements',
+  ahead: 1,
+  behind: 2,
+  hasCommits: true,
+  staged: [{ path: 'packages/ui/src/button.tsx', letter: 'A', from: null }],
+  changes: [
+    { path: 'apps/web/src/checkout/CheckoutForm.tsx', letter: 'M', from: null },
+    { path: 'apps/web/src/checkout/pay.ts', letter: 'M', from: null },
+    { path: 'docs/old.md', letter: 'D', from: null },
+    { path: 'apps/web/src/checkout/CouponField.tsx', letter: 'U', from: null },
+  ],
+  conflicts: [],
+};
 
 export const browserBackend: Backend = {
   listProjects: async () => structuredClone(projects),
@@ -393,7 +402,7 @@ export const browserBackend: Backend = {
       tasks: [],
       website: null,
       icon: null,
-      path: `/Users/pm/Development/${folderSlug(name)}`,
+      path: `/Users/jules/Development/${folderSlug(name)}`,
       banner: null,
       workspace: null,
     };
@@ -419,7 +428,7 @@ export const browserBackend: Backend = {
     const project = find(projectId);
     return save({ ...project, icon: project.website ? sampleIcon : project.icon });
   },
-  pickProjectPath: async (projectId) => save({ ...find(projectId), path: '/Users/pm/work/store-web' }),
+  pickProjectPath: async (projectId) => save({ ...find(projectId), path: '/Users/jules/dev/halden-store' }),
   setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
   searchCovers: async (query) => {
     await delay();
@@ -444,9 +453,15 @@ export const browserBackend: Backend = {
     ),
   readFile: async (_projectId, path) => {
     await delay();
-    if (/\.(png|jpe?g|ico|svg)$/.test(path)) return { text: null, size: 2048, binary: true, tooLarge: false };
+    if (/\.(png|jpe?g|ico|svg)$/.test(path)) {
+      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null };
+    }
     const text = sampleText.get(path) ?? sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+  },
+  formatFile: async (_projectId, _path, text) => {
+    await delay();
+    return { text: text.replace(/[ \t]+$/gm, ''), formatter: 'oxfmt' };
   },
   writeFile: async (_projectId, path, text) => {
     sampleText.set(path, text);
@@ -457,6 +472,15 @@ export const browserBackend: Backend = {
   duplicateEntry: async (_projectId, path) => `${path} copy`,
   pasteEntries: async (_projectId, paths, dir) => paths.map((p) => `${dir}/${p.split('/').pop() ?? p}`),
   trashEntries: async () => {},
+  updateImports: async () => [{ path: 'apps/web/src/main.tsx', count: 2 }],
+  moveEntries: async () => {},
+  projectScripts: async () => [
+    { source: 'package.json', name: 'dev', command: 'pnpm run dev', dir: '', detail: 'turbo dev' },
+    { source: 'package.json', name: 'build', command: 'pnpm run build', dir: '', detail: 'turbo build' },
+    { source: 'apps/web/package.json', name: 'dev', command: 'pnpm run dev', dir: 'apps/web', detail: 'vite' },
+    { source: 'Makefile', name: 'deploy', command: 'make deploy', dir: '', detail: 'make deploy' },
+  ],
+  importFile: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   lintFile: async (_projectId, path) => {
     await delay();
     if (!/\.(tsx?|jsx?)$/.test(path)) return { linters: [], diagnostics: [] };
@@ -485,6 +509,18 @@ export const browserBackend: Backend = {
     };
   },
   settingsFile: async () => sampleSettings(),
+  iconBackgrounds: async () => sampleBackgrounds,
+  generateIconBackground: async (prompt) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    const hue = Math.floor(Math.random() * 360);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g" cx="30%" cy="25%" r="90%"><stop offset="0" stop-color="hsl(${hue} 80% 65%)"/><stop offset="1" stop-color="hsl(${(hue + 80) % 360} 70% 18%)"/></radialGradient></defs><rect width="64" height="64" fill="url(#g)"/></svg>`;
+    const made = { id: crypto.randomUUID(), prompt, url: `data:image/svg+xml,${encodeURIComponent(svg)}` };
+    sampleBackgrounds = [made, ...sampleBackgrounds];
+    return made;
+  },
+  deleteIconBackground: async (id) => {
+    sampleBackgrounds = sampleBackgrounds.filter((b) => b.id !== id);
+  },
   setAppIcon: async () => {
     await delay();
   },
@@ -497,6 +533,9 @@ export const browserBackend: Backend = {
     return sampleSettings();
   },
   openSettingsFile: async () => {},
+  keybindingsFile: async () => ({ path: '~/keybindings.json', entries: [], error: null, modified: 0 }),
+  openKeybindingsFile: async () => {},
+  syncSettings: async () => {},
   listFonts: async () =>
     ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({
       name,
@@ -533,27 +572,48 @@ export const browserBackend: Backend = {
       .map(([name, dir]) => ({ name, path: prefix + name, dir, symlink: false }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
-  pickVault: async () => '/Users/pm/Documents/AVA Vault',
+  pickVault: async () => '/Users/jules/Documents/Halden Vault',
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;
     return {
-      folder: '/Users/pm/Documents/AVA Vault/Projects/Checkout revamp',
+      folder: `${VAULT}/projects/halden-store`,
+      relative: 'projects/halden-store',
       notes: [
-        { path: 'log.md', title: 'log', modified: now - 3600 },
-        { path: 'index.md', title: 'index', modified: now - 86400 },
-        {
-          path: 'decisions/2026-12-02-stripe-elements.md',
-          title: '2026-12-02-stripe-elements',
-          modified: now - 7 * 86400,
-        },
+        { path: 'log/2026-12-09.md', title: '2026-12-09', modified: now - 3600 },
+        { path: 'MEMORY.md', title: 'MEMORY', modified: now - 86400 },
+        { path: 'notes/stripe-elements.md', title: 'stripe-elements', modified: now - 7 * 86400 },
       ],
     };
   },
-  readNote: async (_projectId, _vault, path) =>
-    path === 'log.md'
-      ? '# Checkout revamp: log\n\n## [2026-12-08] decision | Stripe Elements over Checkout\n\nKeeps the form on our page.'
-      : `# ${path}\n\nWhat the project is, the current focus and the key facts.`,
+  readNote: async (_projectId, _vault, path) => sampleNote(path),
+  vaultNotes: async () => {
+    await delay();
+    const now = Date.now() / 1000;
+    return vaultHours.map(([path, hours]) => ({
+      path,
+      title: path.split('/').pop()?.replace(/\.md$/, '') ?? path,
+      modified: now - hours * 3600,
+    }));
+  },
+  readVaultNote: async (_vault, path) => sampleNote(path),
+  writeVaultNote: async () => {
+    await delay();
+  },
+  hermesVault: async () => hermesVault,
+  hermesLinkVault: async (_install, vault) => {
+    await delay();
+    hermesVault = vault;
+  },
+  hermesConnectors: async () => sampleConnectors.map((c) => ({ ...c })),
+  hermesSetConnector: async (_install, id, token, allowed, remove) => {
+    await delay();
+    const connector = sampleConnectors.find((c) => c.id === id);
+    if (!connector) return;
+    connector.configured = remove ? false : connector.configured || token !== null;
+    connector.allowed = remove ? '' : allowed;
+    connector.state = connector.configured ? 'connected' : null;
+  },
   writeNote: async () => {
     await delay();
   },
@@ -687,7 +747,7 @@ export const browserBackend: Backend = {
       },
       {
         name: 'ava-memory',
-        description: "Keep the project's memory in its Obsidian vault up to date.",
+        description: "Keep the agents' shared memory in the Obsidian vault up to date.",
         claude: 'outdated',
         codex: 'missing',
       },
@@ -702,17 +762,16 @@ export const browserBackend: Backend = {
   pullRequestPeople: async (urls) => {
     await delay();
     const team = [
-      ['ana', '#5e6ad2'],
-      ['bo', '#10a37f'],
-      ['cy', '#d97757'],
-      ['dee', '#e2a336'],
+      ['mara', '#5e6ad2'],
+      ['kai', '#10a37f'],
+      ['tomasz', '#d97757'],
+      ['ines', '#e2a336'],
     ] as const;
-    const avatar = (name: string, color: string) =>
-      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${color}"/><text x="20" y="26" font-family="sans-serif" font-size="18" fill="white" text-anchor="middle">${name.charAt(0).toUpperCase()}</text></svg>`)}`;
+    const avatar = (name: string, color: string) => initials(name, color);
     return Object.fromEntries(
       urls.map((url, i) => [
         url,
-        team.slice(0, 1 + (i % team.length)).map(([login, color]) => ({ login, avatarUrl: avatar(login, color) })),
+        team.slice(i % 3, (i % 3) + 1 + (i % 2)).map(([login, color]) => ({ login, avatarUrl: avatar(login, color) })),
       ]),
     );
   },
@@ -744,6 +803,20 @@ export const browserBackend: Backend = {
   },
   trackTime: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
+  appBranchBuilds: async () => [
+    {
+      branch: 'feat/dark-board',
+      version: '0.3.0-dev.12',
+      publishedAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+      url: 'https://github.com/TheoBIET/AVA-Code/releases',
+    },
+    {
+      branch: 'fix/terminal-paste',
+      version: '0.3.0-dev.9',
+      publishedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      url: 'https://github.com/TheoBIET/AVA-Code/releases',
+    },
+  ],
   appReleases: async () => [
     {
       tag: 'v0.2.0-exp.2',
@@ -783,17 +856,80 @@ export const browserBackend: Backend = {
     }
   },
   sttTranscribe: async () => 'Sample dictated text.',
-  commitChanges: async () => {
+  lspStart: async () => ({ kind: 'none' }),
+  workspaceSettings: async () => ({}),
+  editorConfig: async () => ({
+    indentStyle: null,
+    indentSize: null,
+    tabWidth: null,
+    insertFinalNewline: null,
+    trimTrailingWhitespace: null,
+  }),
+  scmStatus: async () => {
     await delay();
+    return structuredClone(sampleScm);
+  },
+  scmStage: async (_projectId, paths) => {
+    const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
+    sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+    for (const change of moved) {
+      sampleScm.staged = sampleScm.staged.filter((c) => c.path !== change.path);
+      sampleScm.staged.push({ ...change, letter: change.letter === 'U' ? 'A' : change.letter });
+    }
+  },
+  scmUnstage: async (_projectId, paths) => {
+    const moved = sampleScm.staged.filter((c) => paths.includes(c.path));
+    sampleScm.staged = sampleScm.staged.filter((c) => !paths.includes(c.path));
+    for (const change of moved) {
+      if (sampleScm.changes.some((c) => c.path === change.path)) continue;
+      sampleScm.changes.push({ ...change, letter: change.letter === 'A' ? 'U' : change.letter });
+    }
+  },
+  scmDiscard: async (_projectId, paths) => {
+    sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+  },
+  scmShow: async (_projectId, path) => {
+    await delay();
+    return path.endsWith('.md') ? '# Notes\n\nFirst line.\n' : 'export const total = 1;\n';
+  },
+  scmBase: async (_projectId, path) =>
+    path.endsWith('checkout/pay.ts')
+      ? "import { createPaymentIntent } from '@halden/checkout';\n\nexport const old = 1;\n"
+      : null,
+  scmBlame: async () => ({
+    hash: 'a1b2c3d4',
+    author: 'Ada',
+    time: Math.floor(Date.now() / 1000) - 3 * 86_400,
+    summary: '✨ pay',
+  }),
+  scmCommit: async (_projectId, _message, _amend, all) => {
+    await delay();
+    if (all) sampleScm.changes = [];
+    sampleScm.staged = [];
+    sampleScm.ahead += 1;
     return 'a1b2c3d';
   },
+  scmSync: async (_projectId, action) => {
+    await delay();
+    if (action !== 'fetch') sampleScm.ahead = 0;
+    if (action === 'pull' || action === 'sync') sampleScm.behind = 0;
+  },
+  scmBranches: async () => [
+    { name: 'stripe-elements', current: true, remote: false },
+    { name: 'main', current: false, remote: false },
+    { name: 'origin/main', current: false, remote: true },
+    { name: 'origin/fix/tax', current: false, remote: true },
+  ],
+  scmCheckout: async (_projectId, name) => {
+    sampleScm.branch = name.replace(/^origin\//, '');
+  },
   gitStatus: async () => ({
-    branch: 'feat/checkout-v2',
+    branch: 'stripe-elements',
     files: {
-      'apps/web/src/checkout.tsx': 'M',
-      'apps/web/src/pay.ts': 'M',
+      'apps/web/src/checkout/CheckoutForm.tsx': 'M',
+      'apps/web/src/checkout/pay.ts': 'M',
       'packages/ui/src/button.tsx': 'A',
-      'notes.md': 'U',
+      'apps/web/src/checkout/CouponField.tsx': 'U',
       'docs/old.md': 'D',
     },
     ignored: ['node_modules/', '.env', 'apps/web/.next/'],
@@ -818,6 +954,15 @@ export const browserBackend: Backend = {
         lockedSkill('shady-helper', 'someone/skills'),
       ],
     };
+  },
+  skillLeaderboard: async (board) => {
+    await delay();
+    const hits = [...sampleHits].sort((a, b) => b.installs - a.installs);
+    if (board === 'hot') return hits.reverse().map((h, i) => ({ ...h, change: 40 - i * 5 }));
+    return hits.map((h) => ({
+      ...h,
+      isOfficial: h.source.startsWith('vercel-labs') || h.source.startsWith('anthropics'),
+    }));
   },
   searchSkills: async (query) => {
     await delay();
@@ -873,9 +1018,9 @@ export const browserBackend: Backend = {
       repository: project.path !== null,
       hasCommits: true,
       branch: 'main',
-      branches: ['main', 'feat/checkout-v2', 'release/2.4'],
-      root: `/Users/pm/ava/sessions/${project.path?.split('/').pop() ?? 'project'}`,
-      sessions: project.path ? sampleSessions : [],
+      branches: ['main', 'release/2.5', ...sessionsOf(project).flatMap((s) => (s.branch ? [s.branch] : []))],
+      root: `${SESSIONS}/${project.path?.split('/').pop() ?? 'project'}`,
+      sessions: sessionsOf(project),
     };
   },
   createSession: async (projectId, session) => {
@@ -885,10 +1030,10 @@ export const browserBackend: Backend = {
     const name = session.name.trim() || task?.title || 'session';
     const branch = folderSlug(name) || 'session';
     const id = crypto.randomUUID();
-    sampleSessions.unshift({
+    sessionsOf(find(projectId)).unshift({
       id,
       name,
-      path: `/Users/pm/ava/sessions/${folder}/${branch}`,
+      path: `${SESSIONS}/${folder}/${branch}`,
       branch,
       base: session.base ?? 'main',
       createdAt: Date.now(),
@@ -906,13 +1051,14 @@ export const browserBackend: Backend = {
   sessionAgent: async () => {},
   openSession: async () => {},
   setWorkspace: async (projectId, path) => save({ ...find(projectId), workspace: path }),
-  importSessions: async (_projectId, paths) => {
+  importSessions: async (projectId, paths) => {
     await delay();
-    for (const s of sampleSessions) if (paths.includes(s.path)) s.id = crypto.randomUUID();
+    for (const s of sessionsOf(find(projectId))) if (paths.includes(s.path)) s.id = crypto.randomUUID();
   },
-  removeSession: async (_projectId, path) => {
-    const at = sampleSessions.findIndex((s) => s.path === path);
-    if (at >= 0) sampleSessions.splice(at, 1);
+  removeSession: async (projectId, path) => {
+    const sessions = sessionsOf(find(projectId));
+    const at = sessions.findIndex((s) => s.path === path);
+    if (at >= 0) sessions.splice(at, 1);
   },
   addService: async (projectId, name, repoUrl) => {
     const project = find(projectId);
@@ -1011,6 +1157,27 @@ export const browserBackend: Backend = {
     );
     return save({ ...project, tasks });
   },
+  addTaskComment: async (projectId, taskId, body) => {
+    const project = find(projectId);
+    const comment = { id: crypto.randomUUID(), author: 'you', body: required(body, 'comment'), createdAt: Date.now() };
+    const tasks = project.tasks.map((t) =>
+      t.id === taskId
+        ? {
+            ...t,
+            comments: [...(t.comments ?? []), comment],
+            activity: [...(t.activity ?? []), { at: Date.now(), actor: 'you', action: 'commented' }],
+          }
+        : t,
+    );
+    return save({ ...project, tasks });
+  },
+  deleteTaskComment: async (projectId, taskId, commentId) => {
+    const project = find(projectId);
+    const tasks = project.tasks.map((t) =>
+      t.id === taskId ? { ...t, comments: (t.comments ?? []).filter((c) => c.id !== commentId) } : t,
+    );
+    return save({ ...project, tasks });
+  },
   moveTask: async (projectId, taskId, status, beforeId) => {
     const project = find(projectId);
     const moved = project.tasks.find((t) => t.id === taskId);
@@ -1047,7 +1214,7 @@ export const browserBackend: Backend = {
       id: crypto.randomUUID(),
       kind,
       label: required(label, 'account name'),
-      home: `/Users/pm/Library/Application Support/dev.theobiet.ava/agent-accounts/${kind}/new`,
+      home: `/Users/jules/Library/Application Support/dev.theobiet.ava/agent-accounts/${kind}/new`,
       isDefault: false,
       active: false,
       signedIn: false,
@@ -1090,41 +1257,21 @@ export const browserBackend: Backend = {
     const wobble = () => 1 + (Math.random() - 0.5) * 0.08;
     return {
       app: { cpu: 0.4, memory: 182e6 * wobble() },
-      agents: [
-        {
-          pid: 66792,
-          kind: 'claude',
-          cwd: '/Users/pm/work/store-web',
-          folder: '/Users/pm/work/store-web',
-          load: { cpu: 12.3 * wobble(), memory: 1.24e9 * wobble() },
-          processes: 23,
-          elapsed: 3811,
-        },
-        {
-          pid: 8262,
-          kind: 'codex',
-          cwd: '/Users/pm/work/payments-api/src',
-          folder: '/Users/pm/work/payments-api',
-          load: { cpu: 0.1, memory: 412e6 * wobble() },
-          processes: 4,
-          elapsed: 98_000,
-        },
-        {
-          pid: 9120,
-          kind: 'claude',
-          cwd: '/Users/pm/scratch',
-          folder: '/Users/pm/scratch',
-          load: { cpu: 0, memory: 286e6 * wobble() },
-          processes: 6,
-          elapsed: 420,
-        },
-      ],
+      agents: sampleAgents.map((agent, i) => ({
+        pid: 66_792 + i * 311,
+        kind: agent.kind,
+        cwd: agent.cwd,
+        folder: agent.cwd,
+        load: { cpu: agent.cpu * wobble(), memory: agent.memory * wobble() },
+        processes: 6 + i * 5,
+        elapsed: agent.elapsed,
+      })),
     };
   },
   listeningPorts: async () => [
-    port(1430, 'node', '[::1]:1430', '/Users/pm/work/store-web'),
-    port(3000, 'node', '*:3000', '/Users/pm/work/store-web'),
-    port(8080, 'payments-api', '127.0.0.1:8080', '/Users/pm/work/payments-api'),
+    port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
+    port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
+    port(8080, 'payments-api', '127.0.0.1:8080', '/Users/jules/dev/halden-store/services/payments'),
     port(5000, 'ControlCenter', '*:5000', null),
     port(7000, 'ControlCenter', '*:7000', null),
     port(49152, 'rapportd', '*:49152', null),
@@ -1149,9 +1296,9 @@ export const browserBackend: Backend = {
         usageGroup('claude-haiku-5-5', 'claude', days / 300),
       ],
       byFolder: [
-        usageGroup('/Users/pm/Development/store-web', null, days / 8),
-        usageGroup('/Users/pm/Development/payments-api', null, days / 12),
-        usageGroup('/Users/pm/Development/scratch', null, days / 60),
+        usageGroup('/Users/jules/dev/halden-store', null, days / 8),
+        usageGroup('/Users/jules/dev/tidewater', null, days / 12),
+        usageGroup('/Users/jules/dev/atlas', null, days / 60),
       ],
       byAccount: [usageGroup('claude-default', 'claude', days / 5), usageGroup('codex-default', 'codex', days / 30)],
       unpricedModels: [],
@@ -1164,7 +1311,7 @@ export const browserBackend: Backend = {
   },
   connectGitHub: async () => {
     await delay();
-    account = { login: 'octo-pm', name: 'Octo PM', avatarUrl: '' };
+    account = { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2') };
     return account;
   },
   disconnectGitHub: async () => {
@@ -1205,12 +1352,20 @@ let profile: Profile = {
   blocks: null,
 };
 
+const REPO_DESCRIPTIONS: Record<string, string> = {
+  'store-web': 'The Halden store: storefront, back office and the shared checkout.',
+  'payments-api': 'Payment intents, refunds and webhooks, in Rust.',
+  'design-tokens': 'Colours, type and spacing shared by every Halden app.',
+  'release-bot': 'Writes the release notes from the merged pull requests.',
+  'internal-tools': 'Scripts the team runs by hand, until they deserve an app.',
+};
+
 function repoCard(name: string, stars: number, language: string | null, color: string | null): GitHubRepoCard {
   return {
     name,
-    fullName: `octo-pm/${name}`,
-    description: `${name.replace(/-/g, ' ')}: a sample repository for the browser preview.`,
-    url: `https://github.com/octo-pm/${name}`,
+    fullName: `halden/${name}`,
+    description: REPO_DESCRIPTIONS[name] ?? null,
+    url: `https://github.com/halden/${name}`,
     stars,
     forks: Math.round(stars / 7),
     language,
@@ -1239,32 +1394,32 @@ function sampleGitHubProfile(): GitHubProfile {
     repoCard('release-bot', 41, 'Go', '#00ADD8'),
   ];
   return {
-    login: account?.login ?? 'octo-pm',
-    name: account?.name ?? 'Octo PM',
+    login: account?.login ?? 'jules-moreau',
+    name: account?.name ?? 'Jules Moreau',
     avatarUrl: account?.avatarUrl ?? '',
-    url: 'https://github.com/octo-pm',
-    bio: 'Product manager who ships. Running three teams on payments and checkout.',
-    company: '@acme',
+    url: 'https://github.com/jules-moreau',
+    bio: 'Product manager at Halden. Running the store, Tidewater and the developer portal, with a team of agents.',
+    company: '@halden',
     location: 'Paris, France',
-    website: 'https://octo.example',
-    twitter: 'octopm',
+    website: 'https://jules.halden.dev',
+    twitter: 'julesships',
     hireable: true,
     createdAt: '2016-03-02T10:00:00Z',
-    status: { emoji: '🚀', emojiUrl: null, message: 'Shipping the checkout revamp' },
+    status: { emoji: '🚀', emojiUrl: null, message: 'Shipping the new checkout' },
     followers: 248,
     following: 51,
     repositories: 37,
     gists: 6,
     stars: 612,
     socials: [
-      { provider: 'twitter', label: '@octopm', url: 'https://twitter.com/octopm' },
-      { provider: 'bluesky', label: '@octo.pm', url: 'https://bsky.app/profile/octo.pm' },
-      { provider: 'linkedin', label: 'octo-pm', url: 'https://www.linkedin.com/in/octo-pm' },
+      { provider: 'twitter', label: '@julesships', url: 'https://twitter.com/julesships' },
+      { provider: 'bluesky', label: '@jules.halden.dev', url: 'https://bsky.app/profile/jules.halden.dev' },
+      { provider: 'linkedin', label: 'jules-moreau', url: 'https://www.linkedin.com/in/jules-moreau' },
     ],
-    orgs: ['acme', 'acme-labs', 'open-payments'].map((login) => ({
+    orgs: ['halden', 'halden-labs', 'tidewater-surf'].map((login) => ({
       login,
       name: login,
-      avatarUrl: '',
+      avatarUrl: avatarOf(login),
       url: `https://github.com/${login}`,
     })),
     pinned,
@@ -1378,7 +1533,7 @@ function sampleAudits(skill: string): Audit[] {
   ];
 }
 
-const sampleText = new Map<string, string>();
+const sampleText = new Map<string, string>(Object.entries(sampleTexts));
 
 /** Plausible contents for a sample file, by its extension. */
 function sampleSource(path: string): string {
@@ -1389,38 +1544,9 @@ function sampleSource(path: string): string {
     return `{\n  "name": "${path.split('/').slice(-2, -1)[0] ?? 'store-web'}",\n  "private": true,\n  "scripts": {\n    "dev": "next dev",\n    "build": "next build"\n  }\n}\n`;
   if (/\.(ya?ml)$/.test(name)) return `packages:\n  - apps/*\n  - packages/*\n`;
   if (/\.(tsx?|jsx?)$/.test(name))
-    return `import { createPaymentIntent } from '@acme/checkout';\n\n/** Starts the payment for the cart, once per idempotency key. */\nexport async function pay(cartId: string, amount: number): Promise<string> {\n  const key = \`cart-\${cartId}\`;\n  const intent = await createPaymentIntent({ amount, currency: 'eur', idempotencyKey: key });\n  // TODO: handle 3-D Secure\n  return intent.clientSecret;\n}\n`;
+    return `import { createPaymentIntent } from '@halden/checkout';\n\n/** Starts the payment for the cart, once per idempotency key. */\nexport async function pay(cartId: string, amount: number): Promise<string> {\n  const key = \`cart-\${cartId}\`;\n  const intent = await createPaymentIntent({ amount, currency: 'eur', idempotencyKey: key });\n  // TODO: handle 3-D Secure\n  return intent.clientSecret;\n}\n`;
   return `${name}\n`;
 }
-
-const sampleFiles = [
-  'apps/admin/package.json',
-  'apps/admin/src/main.tsx',
-  'apps/admin/src/orders.tsx',
-  'apps/web/.next/cache',
-  'apps/web/package.json',
-  'apps/web/next.config.ts',
-  'apps/web/public/logo.svg',
-  'apps/web/src/checkout.tsx',
-  'apps/web/src/pay.ts',
-  'apps/web/src/layout.tsx',
-  'docs/architecture.md',
-  'node_modules/react/index.js',
-  'packages/checkout/package.json',
-  'packages/checkout/src/index.ts',
-  'packages/ui/package.json',
-  'packages/ui/src/button.tsx',
-  'packages/ui/src/input.tsx',
-  '.env',
-  '.gitignore',
-  'notes.md',
-  'package.json',
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
-  'README.md',
-  'skills-lock.json',
-  'turbo.json',
-];
 
 function sampleOverview(path: string): RepoOverview {
   const now = Date.now();
@@ -1434,9 +1560,9 @@ function sampleOverview(path: string): RepoOverview {
   return {
     path,
     url: `https://github.com/${path}`,
-    description: 'The Acme web store: storefront, back office and the shared checkout.',
-    homepage: 'https://store.acme.dev',
-    pages: 'https://acme.github.io/store-web/',
+    description: 'The Halden web store: storefront, back office and the shared checkout.',
+    homepage: 'https://store.halden.dev',
+    pages: 'https://halden.github.io/store-web/',
     topics: ['ecommerce', 'nextjs', 'stripe', 'turborepo', 'typescript'],
     stars: 1284,
     forks: 96,
@@ -1455,7 +1581,7 @@ function sampleOverview(path: string): RepoOverview {
       { name: 'Shell', bytes: 6_000 },
       { name: 'Dockerfile', bytes: 2_000 },
     ],
-    readmeHtml: `<div id="readme" class="md" data-path="README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">Acme store</h1><a id="user-content-acme-store" class="anchor" href="#acme-store">#</a></div>
+    readmeHtml: `<div id="readme" class="md" data-path="README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">Halden Store</h1><a id="user-content-halden-store" class="anchor" href="#halden-store">#</a></div>
 <p>The web store, its back office and the checkout they share. <strong>Next.js 15</strong>, Stripe and a pnpm workspace run by Turborepo.</p>
 <p><img src="docs/screenshot.png" alt="Storefront"></p>
 <div class="markdown-heading"><h2 class="heading-element">Getting started</h2></div>
@@ -1492,7 +1618,7 @@ pnpm dev</pre></div>
     tags: ['v2.4.0', 'v2.4.0-rc.1', 'v2.3.2', 'v2.3.1'],
     contributors: ['mara', 'jpk', 'lea-dev', 'tomasz', 'sam', 'robin', 'ines', 'kai', 'noor'].map((login, i) => ({
       login,
-      avatar: `https://i.pravatar.cc/80?u=${login}`,
+      avatar: avatarOf(login),
       url: `https://github.com/${login}`,
       contributions: Math.round(420 / (i + 1)),
     })),
@@ -1507,7 +1633,7 @@ pnpm dev</pre></div>
       sha: `a1b2c3d${i}e5f6`,
       title: String(title),
       author: String(author),
-      avatar: `https://i.pravatar.cc/40?u=${String(author)}`,
+      avatar: avatarOf(String(author)),
       date: iso(Number(ago)),
       url: `https://github.com/${path}/commit/a1b2c3d${i}`,
     })),
@@ -1517,54 +1643,6 @@ pnpm dev</pre></div>
     })),
   };
 }
-
-const sampleSessions: Session[] = [
-  {
-    id: 's1',
-    name: 'Idempotency keys on payment intents',
-    path: '/Users/pm/ava/sessions/store-web/idempotency-keys-on-payment-intents',
-    branch: 'idempotency-keys-on-payment-intents',
-    base: 'main',
-    createdAt: Date.now() - 26 * 3600_000,
-    taskId: null,
-    agent: 'claude',
-    changes: 4,
-    ahead: 3,
-    behind: 1,
-    lastCommit: { subject: 'Store the idempotency key with the intent', time: Date.now() - 40 * 60_000 },
-    missing: false,
-  },
-  {
-    id: 's2',
-    name: 'Refund endpoint',
-    path: '/Users/pm/ava/sessions/store-web/refund-endpoint',
-    branch: 'refund-endpoint',
-    base: 'main',
-    createdAt: Date.now() - 3 * 86400_000,
-    taskId: null,
-    agent: 'codex',
-    changes: 0,
-    ahead: 6,
-    behind: 0,
-    lastCommit: { subject: 'Refunds: partial amounts and webhooks', time: Date.now() - 5 * 3600_000 },
-    missing: false,
-  },
-  {
-    id: null,
-    name: 'spike/paypal',
-    path: '/Users/pm/work/store-web-paypal',
-    branch: 'spike/paypal',
-    base: 'main',
-    createdAt: null,
-    taskId: null,
-    agent: null,
-    changes: 0,
-    ahead: 0,
-    behind: 12,
-    lastCommit: { subject: 'Try the PayPal SDK', time: Date.now() - 9 * 86400_000 },
-    missing: false,
-  },
-];
 
 const sampleMcp: McpServer[] = [
   {

@@ -1,0 +1,15 @@
+filters:
+  and:
+    - type == "decision"
+views:
+  - type: table
+    name: Decisions
+    order:
+      - file.name
+      - scope
+      - status
+      - agent
+      - created
+    sort:
+      - property: created
+        direction: DESC

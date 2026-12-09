@@ -22,15 +22,19 @@ export async function updateOnLaunch(): Promise<boolean> {
 }
 
 /**
- * settings.json: `"updates.channel"`. Stable: the releases cut from `main`. Experimental: pre-releases cut from the
- * `experimental` branch, and the stable ones when newer.
+ * settings.json: `"updates.channel"`. Stable: the releases cut from `main`. Release candidate: the `-rc.N` versions
+ * before a stable one. Experimental: the pre-releases cut from the `experimental` branch, and anything newer. Develop:
+ * the builds of one branch, `"updates.branch"`, made on demand.
  */
 export const CHANNEL_KEY = 'updates.channel';
+export const BRANCH_KEY = 'updates.branch';
 
-export type UpdateChannel = 'stable' | 'experimental';
+export const UPDATE_CHANNELS = ['stable', 'rc', 'experimental', 'develop'] as const;
+
+export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
 
 export function updateChannel(value: unknown): UpdateChannel {
-  return value === 'experimental' ? 'experimental' : 'stable';
+  return UPDATE_CHANNELS.find((c) => c === value) ?? 'stable';
 }
 
 /** A newer version, found on the channel. */
@@ -39,12 +43,15 @@ export type Update = { version: string; body: string | null };
 /** A newer version on the channel set in settings.json, or `null`. */
 export async function check(): Promise<Update | null> {
   let channel: UpdateChannel = 'stable';
+  let branch: string | null = null;
   try {
-    channel = updateChannel((await api.settingsFile()).values[CHANNEL_KEY]);
+    const { values } = await api.settingsFile();
+    channel = updateChannel(values[CHANNEL_KEY]);
+    branch = typeof values[BRANCH_KEY] === 'string' ? values[BRANCH_KEY] : null;
   } catch {
     // The stable channel.
   }
-  return invoke<Update | null>('update_check', { channel });
+  return invoke<Update | null>('update_check', { channel, branch });
 }
 
 type Download =

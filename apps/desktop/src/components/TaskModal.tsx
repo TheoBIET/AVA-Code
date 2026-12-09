@@ -33,11 +33,12 @@ import {
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { AvatarStack, useAssignees } from './Assignees';
+import { AvatarStack, useTaskAssignees } from './Assignees';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
+import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { NewTaskInput } from './TaskBoard';
 import { Button, IconButton } from './ui';
 
@@ -56,7 +57,7 @@ type Props = {
 export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { openMenu } = useOverlay();
-  const people = useAssignees(task.pullRequest);
+  const people = useTaskAssignees(project.tasks, task);
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
@@ -204,6 +205,8 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             )}
 
             <TaskSessions project={project} taskId={task.id} />
+
+            <TaskActivityFeed project={project} task={task} actions={actions} />
           </main>
 
           <aside
@@ -247,6 +250,9 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <Property label="Version">
               <Tag className="size-3.5 shrink-0 text-muted" />
               <VersionField value={task.version} versions={versions} onSave={(version) => void save({ version })} />
+            </Property>
+            <Property label="Tags">
+              <TagsField tags={task.tags ?? []} known={tagsOf(project.tasks)} onSave={(tags) => void save({ tags })} />
             </Property>
             <Property label="Due date">
               <CalendarDays className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`} />

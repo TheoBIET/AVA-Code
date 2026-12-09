@@ -203,6 +203,10 @@ export function useProjects() {
       run(async () => replace(await api.moveTask(projectId, taskId, status, beforeId))),
     deleteTask: (projectId: string, taskId: string) =>
       run(async () => replace(await api.deleteTask(projectId, taskId))),
+    addTaskComment: (projectId: string, taskId: string, body: string) =>
+      run(async () => replace(await api.addTaskComment(projectId, taskId, body))),
+    deleteTaskComment: (projectId: string, taskId: string, commentId: string) =>
+      run(async () => replace(await api.deleteTaskComment(projectId, taskId, commentId))),
     saveTaskView: (projectId: string, view: TaskView) =>
       run(async () => replace(await api.saveTaskView(projectId, view))),
     deleteTaskView: (projectId: string, viewId: string) =>

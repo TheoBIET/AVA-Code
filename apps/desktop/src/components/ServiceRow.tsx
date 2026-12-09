@@ -1,5 +1,5 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Boxes, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
+import { Boxes, GitBranch, Package, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Repo, Service, ServiceIcon } from '@/lib/api';
@@ -43,7 +43,8 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   }
 
   const { repo, manifest } = service;
-  const canRead = repo?.provider === 'github';
+  // GitHub through its API; GitLab from the project's folder, or its API for a public repository.
+  const canRead = Boolean(repo);
 
   async function remove() {
     const ok = await confirm({
@@ -114,10 +115,12 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
                 key={label}
                 className="flex h-6 items-center gap-1.5 rounded-md bg-hover/70 px-2 text-[11px] text-muted"
               >
-                {logo && (
+                {logo ? (
                   <svg viewBox="0 0 24 24" className="size-3" fill={logoColor(logo.hex)} aria-hidden>
                     <path d={logo.path} />
                   </svg>
+                ) : (
+                  <Package className="size-3 text-faint" aria-hidden />
                 )}
                 {label}
               </span>

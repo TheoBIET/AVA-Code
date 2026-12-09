@@ -26,6 +26,25 @@ fn defaults() -> Value {
         "font.size": 13,
         "editor.fontSize": 12.5,
         "editor.ligatures": true,
+        "files.autoSave": "off",
+        "editor.formatOnSave": false,
+        "editor.wordWrap": "off",
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": true,
+        "editor.autoClosingBrackets": "always",
+        "editor.rulers": [],
+        "editor.renderWhitespace": "none",
+        "editor.guides.indentation": true,
+        "files.trimTrailingWhitespace": false,
+        "files.insertFinalNewline": false,
+        "explorer.autoReveal": true,
+        "explorer.sortOrder": "default",
+        "js/ts.updateImportsOnFileMove.enabled": "prompt",
+        "files.exclude": {},
+        "terminal.lineHeight": 1.25,
+        "terminal.copyOnSelection": false,
+        "terminal.enableMultiLinePasteWarning": "auto",
         "zoom": 1
     })
 }
@@ -176,6 +195,162 @@ pub fn open_settings_file(path: State<'_, SettingsPath>) -> Result<()> {
     crate::files::open_path(file).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Settings kept in ava.json before, now in settings.json too: the file is the reference.
+
+const KEEP_AWAKE: &str = "system.keepAwake";
+const QUOTA: &str = "agents.claudeQuotaTracking";
+const ACCOUNTS: &str = "agents.accounts";
+const ACTIVE: &str = "agents.active";
+
+/// ava.json's copy of them, as settings.json writes them.
+fn from_store(store: &crate::store::Store) -> [(&'static str, Value); 4] {
+    store.read(|d| {
+        let s = &d.settings;
+        [
+            (KEEP_AWAKE, serde_json::to_value(s.keep_awake).unwrap_or(Value::Null)),
+            (QUOTA, Value::Bool(!s.claude_quota_off)),
+            (ACCOUNTS, serde_json::to_value(&s.agent_accounts).unwrap_or(Value::Null)),
+            (ACTIVE, serde_json::to_value(&s.active_agents).unwrap_or(Value::Null)),
+        ]
+    })
+}
+
+/// Writes keep awake, quota tracking and the agent accounts to settings.json after AVA changed them.
+pub(crate) fn publish(path: &SettingsPath, store: &crate::store::Store) -> Result<()> {
+    let mut values = read(&path.0)?.unwrap_or_else(default_map);
+    let mut changed = false;
+    for (key, value) in from_store(store) {
+        if values.get(key) != Some(&value) {
+            values.insert(key.to_owned(), value);
+            changed = true;
+        }
+    }
+    if changed { write(&path.0, &values) } else { Ok(()) }
+}
+
+/// At launch: settings.json gets the keys it lacks from ava.json (once, the move), then its values are applied.
+pub(crate) fn migrate(path: &SettingsPath, store: &crate::store::Store) -> Option<crate::status::KeepAwake> {
+    let values = read(&path.0).ok()?.unwrap_or_default();
+    let missing: Vec<(&str, Value)> = from_store(store)
+        .into_iter()
+        .filter(|(k, _)| !values.contains_key(*k))
+        .collect();
+    if !missing.is_empty() {
+        let mut values = if values.is_empty() { default_map() } else { values };
+        for (key, value) in missing {
+            values.insert(key.to_owned(), value);
+        }
+        let _ = write(&path.0, &values);
+    }
+    apply(path, store).ok()?;
+    Some(store.read(|d| d.settings.keep_awake))
+}
+
+/// settings.json's keep awake, quota tracking and accounts, put into ava.json; returns whether quota tracking
+/// changed (it then needs its status line installed or removed).
+fn apply(path: &SettingsPath, store: &crate::store::Store) -> Result<Option<bool>> {
+    let Some(values) = read(&path.0)? else { return Ok(None) };
+    let keep = values
+        .get(KEEP_AWAKE)
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let quota = values.get(QUOTA).and_then(Value::as_bool);
+    let accounts = values
+        .get(ACCOUNTS)
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let active = values.get(ACTIVE).and_then(|v| serde_json::from_value(v.clone()).ok());
+    store.write(|d| {
+        let s = &mut d.settings;
+        let quota_changed = quota.filter(|on| *on == s.claude_quota_off);
+        if let Some(keep) = keep {
+            s.keep_awake = keep;
+        }
+        if let Some(on) = quota {
+            s.claude_quota_off = !on;
+        }
+        if let Some(accounts) = accounts {
+            s.agent_accounts = accounts;
+        }
+        if let Some(active) = active {
+            s.active_agents = active;
+        }
+        Ok(quota_changed)
+    })
+}
+
+/// settings.json changed (by hand): its keep awake, quota tracking and accounts take effect.
+#[tauri::command]
+pub fn sync_settings(
+    path: State<'_, SettingsPath>,
+    store: State<'_, crate::store::Store>,
+    awake: State<'_, crate::status::Awake>,
+) -> Result<()> {
+    let quota = apply(&path, &store)?;
+    awake.set(store.read(|d| d.settings.keep_awake));
+    match quota {
+        Some(true) => crate::quota::claude_quota_enable(store, path),
+        Some(false) => crate::quota::claude_quota_disable(store, path),
+        None => Ok(()),
+    }
+}
+
+/// `keybindings.json`, beside settings.json: the user's shortcuts, as VS Code's file
+/// (`[{ "key": "mod+shift+t", "command": "reopenClosedEditor" }]`, comments allowed).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeybindingsFile {
+    path: String,
+    /// The entries, when the file parses; empty without a file.
+    entries: Vec<Value>,
+    error: Option<String>,
+    modified: u64,
+}
+
+fn keybindings_path(settings: &SettingsPath) -> PathBuf {
+    settings.0.with_file_name("keybindings.json")
+}
+
+const KEYBINDINGS_TEMPLATE: &str = r#"// AVA's keyboard shortcuts, read as you save. Each entry gives a command a key; the key leaves any other command.
+// Keys: mod (⌘, Ctrl works too), ctrl, alt (⌥), shift, then the key: "mod+shift+t", "ctrl+`", "alt+z".
+// "-command" takes a command's key away: { "key": "mod+t", "command": "-goToWorkspaceSymbol" }.
+// The command ids are in AVA's palette (⇧⌘P): hover a command, or see lib/commands.ts.
+[
+  // { "key": "mod+shift+t", "command": "reopenClosedEditor" },
+]
+"#;
+
+#[tauri::command]
+pub fn keybindings_file(path: State<'_, SettingsPath>) -> KeybindingsFile {
+    let file = keybindings_path(&path);
+    let (entries, error) = match fs::read_to_string(&file) {
+        Err(_) => (vec![], None),
+        Ok(text) => match serde_json::from_str::<Value>(&strip_jsonc(&text)) {
+            Ok(Value::Array(entries)) => (entries, None),
+            Ok(_) => (vec![], Some("keybindings.json should hold a list: [ … ].".to_owned())),
+            Err(e) => (vec![], Some(format!("keybindings.json: {e}"))),
+        },
+    };
+    KeybindingsFile {
+        path: file.display().to_string(),
+        entries,
+        error,
+        modified: modified(&file),
+    }
+}
+
+/// Opens keybindings.json in the editor, writing a commented template first when there is none.
+#[tauri::command]
+pub fn open_keybindings_file(path: State<'_, SettingsPath>) -> Result<()> {
+    let file = keybindings_path(&path);
+    if !file.exists() {
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        fs::write(&file, KEYBINDINGS_TEMPLATE).map_err(|e| e.to_string())?;
+    }
+    crate::files::open_path(&file).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 pub struct Font {
     name: String,
@@ -220,8 +395,89 @@ pub async fn list_fonts() -> Result<Vec<Font>> {
     .await
 }
 
+/// The open folder's `.vscode/settings.json` (comments and trailing commas allowed), under the project's own settings.
+#[tauri::command]
+pub async fn workspace_settings(
+    store: State<'_, crate::store::Store>,
+    project_id: String,
+) -> Result<Map<String, Value>> {
+    let root = crate::files::root(&store, &project_id)?;
+    crate::github::blocking(move || {
+        let Ok(text) = fs::read_to_string(root.join(".vscode/settings.json")) else {
+            return Ok(Map::new());
+        };
+        match serde_json::from_str::<Value>(&strip_jsonc(&text)) {
+            Ok(Value::Object(values)) => Ok(values),
+            _ => Ok(Map::new()),
+        }
+    })
+    .await
+}
+
+/// JSON with comments, as VS Code writes its settings, made plain JSON: no comments, no trailing commas.
+pub(crate) fn strip_jsonc(text: &str) -> String {
+    let text = strip_comments(text);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if in_string {
+            in_string = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ',' && matches!(chars[i + 1..].iter().find(|c| !c.is_whitespace()), Some('}' | ']')) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn moves_ava_json_settings_into_settings_json_then_follows_the_file() {
+        let dir = std::env::temp_dir().join(format!("ava-settings-{}", uuid::Uuid::new_v4()));
+        let store = crate::store::Store::open(dir.join("ava.json")).unwrap();
+        store
+            .write(|d| {
+                d.settings.keep_awake = crate::status::KeepAwake::On;
+                d.settings.claude_quota_off = true;
+                Ok(())
+            })
+            .unwrap();
+        let path = SettingsPath(dir.join("settings.json"));
+        assert_eq!(migrate(&path, &store), Some(crate::status::KeepAwake::On));
+        let values = read(&path.0).unwrap().unwrap();
+        assert_eq!(values[KEEP_AWAKE], json!("on"));
+        assert_eq!(values[QUOTA], json!(false));
+        assert_eq!(values[ACCOUNTS], json!([]));
+        // Edited by hand: the file wins.
+        let mut values = values;
+        values.insert(KEEP_AWAKE.into(), json!("agent"));
+        values.insert(QUOTA.into(), json!(true));
+        write(&path.0, &values).unwrap();
+        assert_eq!(apply(&path, &store).unwrap(), Some(true));
+        assert_eq!(store.read(|d| d.settings.keep_awake), crate::status::KeepAwake::Agent);
+        assert!(!store.read(|d| d.settings.claude_quota_off));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_keybindings_template_parses() {
+        let value: Value = serde_json::from_str(&strip_jsonc(KEYBINDINGS_TEMPLATE)).unwrap();
+        assert_eq!(value, json!([]));
+    }
+
+    #[test]
+    fn reads_vs_code_settings_with_comments() {
+        let text = "{\n  // the width\n  \"editor.tabSize\": 4, /* inline */\n  \"a\": \"http://x//y\",\n  \"b\": [1, 2,],\n}\n";
+        let value: Value = serde_json::from_str(&strip_jsonc(text)).unwrap();
+        assert_eq!(value, json!({ "editor.tabSize": 4, "a": "http://x//y", "b": [1, 2] }));
+    }
     use super::*;
 
     #[test]

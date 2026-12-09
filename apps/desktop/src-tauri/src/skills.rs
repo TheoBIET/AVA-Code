@@ -47,12 +47,66 @@ pub struct LockedSkill {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillHit {
+    #[serde(default)]
     pub id: String,
     pub source: String,
     pub skill_id: String,
     pub name: String,
     #[serde(default)]
     pub installs: u64,
+    /// Published by the tool's own makers, as skills.sh marks it.
+    #[serde(default)]
+    pub is_official: bool,
+    /// On the hot list: installs since yesterday.
+    #[serde(default)]
+    pub change: Option<i64>,
+}
+
+/// A skills.sh leaderboard: `all` (all time), `trending` (24 hours) or `hot`, as its pages list them. skills.sh has no
+/// API for them: the page's own data is read.
+#[tauri::command]
+pub async fn skill_leaderboard(board: String) -> Result<Vec<SkillHit>> {
+    let path = match board.as_str() {
+        "trending" => "/trending",
+        "hot" => "/hot",
+        _ => "/",
+    };
+    let response = http()?
+        .get(format!("{SKILLS_SH}{path}"))
+        .send()
+        .await
+        .map_err(|e| format!("skills.sh did not answer: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("skills.sh answered {}.", response.status()));
+    }
+    let page = response.text().await.map_err(|e| e.to_string())?;
+    let hits = leaderboard_of(&page);
+    if hits.is_empty() {
+        return Err("skills.sh's leaderboard could not be read: its page changed.".into());
+    }
+    Ok(hits)
+}
+
+/// The skills a leaderboard page carries (`{"source":…,"skillId":…}` in its escaped data), in order, each once.
+fn leaderboard_of(page: &str) -> Vec<SkillHit> {
+    const START: &str = r#"{\"source\":\""#;
+    let mut seen = std::collections::HashSet::new();
+    let mut hits = vec![];
+    let mut rest = page;
+    while let Some(at) = rest.find(START) {
+        rest = &rest[at..];
+        let Some(end) = rest.find('}') else { break };
+        let object = rest[..=end].replace(r#"\""#, "\"");
+        rest = &rest[end..];
+        let Ok(mut hit) = serde_json::from_str::<SkillHit>(&object) else {
+            continue;
+        };
+        hit.id = format!("{}/{}", hit.source, hit.skill_id);
+        if seen.insert(hit.id.clone()) {
+            hits.push(hit);
+        }
+    }
+    hits
 }
 
 /// What the security scanners skills.sh runs said about a skill.
@@ -298,6 +352,16 @@ fn parse_lock(text: &str) -> Option<Vec<LockedSkill>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_leaderboard_page() {
+        let page = r#"x [{\"source\":\"vercel-labs/skills\",\"skillId\":\"find-skills\",\"name\":\"find-skills\",\"installs\":4740569,\"weeklyInstalls\":[1,2],\"isOfficial\":true},{\"source\":\"a/b\",\"skillId\":\"c\",\"name\":\"c\",\"installs\":9,\"installsYesterday\":0,\"change\":9}] then again {\"source\":\"a/b\",\"skillId\":\"c\",\"name\":\"c\",\"installs\":9}"#;
+        let hits = leaderboard_of(page);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].id, "vercel-labs/skills/find-skills");
+        assert!(hits[0].is_official);
+        assert_eq!(hits[1].change, Some(9));
+    }
 
     #[test]
     fn parses_a_lock_file() {

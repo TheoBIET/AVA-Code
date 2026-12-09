@@ -1,7 +1,14 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { type SettingsFile, api } from './api';
-import { APP_ICONS, type AppIconId, applyAppIcon } from './appIcon';
+import { APP_ICONS, type AppIconId, BACKGROUND_PREFIX, applyAppIcon } from './appIcon';
+
+function appIconOf(value: unknown): AppIconId {
+  if (typeof value === 'string' && value.startsWith(BACKGROUND_PREFIX))
+    return `bg:${value.slice(BACKGROUND_PREFIX.length)}`;
+  return APP_ICONS.find((i) => i.id === value)?.id ?? 'default';
+}
+import { loadKeybindings } from './keybindings';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
 export const THEMES = [
@@ -163,7 +170,7 @@ function parse(values: Record<string, unknown>): Appearance {
     codeSize: num(KEYS.codeSize, DEFAULTS.codeSize, 8, 32),
     ligatures: typeof ligatures === 'boolean' ? ligatures : DEFAULTS.ligatures,
     zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
-    appIcon: APP_ICONS.find((i) => i.id === values[KEYS.appIcon])?.id ?? DEFAULTS.appIcon,
+    appIcon: appIconOf(values[KEYS.appIcon]),
   };
 }
 
@@ -228,6 +235,8 @@ export async function loadSettings() {
     const before = state.file;
     if (before && file.modified === before.modified && file.error === before.error) return;
     publish({ file, appearance: file.error ? state.appearance : parse(file.values) });
+    // Keep awake, quota tracking and agent accounts follow the file too.
+    if (before && !file.error) void api.syncSettings().catch(() => {});
   } catch {
     // Keeps what is shown.
   }
@@ -236,9 +245,15 @@ export async function loadSettings() {
 /** Follows settings.json: read at launch, when AVA comes to the front, and every few seconds while it is. */
 export function watchSettings() {
   void loadSettings();
-  window.addEventListener('focus', () => void loadSettings());
+  void loadKeybindings();
+  window.addEventListener('focus', () => {
+    void loadSettings();
+    void loadKeybindings();
+  });
   setInterval(() => {
-    if (document.hasFocus()) void loadSettings();
+    if (!document.hasFocus()) return;
+    void loadSettings();
+    void loadKeybindings();
   }, 2000);
 }
 
@@ -256,6 +271,16 @@ export function setAppearance(change: Partial<Appearance>) {
     }
     notify();
   })();
+}
+
+/** Writes one setting to settings.json (null removes it). */
+export async function setSetting(key: string, value: unknown) {
+  try {
+    state = { ...state, file: await api.setSetting(key, value) };
+    notify();
+  } catch (e) {
+    console.warn(`settings.json: ${key}`, e);
+  }
 }
 
 /** Back to the defaults: the keys leave settings.json. */
