@@ -67,6 +67,30 @@ fn folder_name(name: &str) -> String {
     if clean.is_empty() { "Project".to_owned() } else { clean }
 }
 
+/// What Claude Code is told about the project's memory, with the folder it may read and write: `None` without a vault
+/// or before the project's folder exists in it.
+pub(crate) fn agent_args(store: &Store, settings: &PathBuf, project_id: &str) -> Option<Vec<String>> {
+    let vault = crate::user_settings::value(settings, "memory.vault")?;
+    let vault = PathBuf::from(vault.as_str()?);
+    let (folder, name) = project_folder(store, &vault, project_id).ok()?;
+    if !folder.is_dir() {
+        return None;
+    }
+    let folder = folder.display().to_string();
+    let prompt = format!(
+        "The project {name} has a memory in an Obsidian vault: {folder} (index.md, log.md, decisions/). Read index.md \
+         before large work. When you take a decision worth remembering, write it in decisions/ and add a dated line to \
+         log.md. The vault's rules are in {}/AGENTS.md.",
+        vault.display()
+    );
+    Some(vec![
+        "--add-dir".into(),
+        folder,
+        "--append-system-prompt".into(),
+        prompt,
+    ])
+}
+
 fn project_folder(store: &Store, vault: &Path, project_id: &str) -> Result<(PathBuf, String)> {
     let name = store
         .read(|d| d.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone()))

@@ -129,6 +129,11 @@ fn default_map() -> Map<String, Value> {
     }
 }
 
+/// One setting as the file has it, `None` when unset or unreadable.
+pub(crate) fn value(path: &PathBuf, key: &str) -> Option<Value> {
+    read(path).ok().flatten().and_then(|mut values| values.remove(key))
+}
+
 #[tauri::command]
 pub fn settings_file(path: State<'_, SettingsPath>) -> SettingsFile {
     let path = &path.0;

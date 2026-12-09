@@ -91,6 +91,13 @@ pub fn terminal_open(
             }
             let mut line = vec![program.to_string_lossy().into_owned()];
             line.extend(command.unwrap_or_default());
+            // Claude Code knows the project's memory, and may read and write it.
+            if kind == crate::agents::AgentKind::Claude
+                && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
+                && let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id)
+            {
+                line.extend(args);
+            }
             Some(line)
         }
         None => command,
