@@ -7,10 +7,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::store::{Project, Store};
+use crate::store::{Data, Project, Store};
 use crate::tasks::{self, NewTask, Priority, Status, TaskFields};
 
 pub const PORT: u16 = 9130;
@@ -34,12 +35,27 @@ pub fn board_mcp_url() -> String {
     format!("http://127.0.0.1:{PORT}/mcp")
 }
 
+/// The environment variable that carries the project an agent works in, sent to the server as a bearer token.
+pub const PROJECT_VARIABLE: &str = "AVA_PROJECT_ID";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum McpState {
+    Missing,
+    Added,
+    /// Added before agents said which project they work in: added again, it does.
+    Outdated,
+}
+
 /// Whether an agent already has the boards among its MCP servers: its own CLI says (`mcp get ava-boards`).
 #[tauri::command]
-pub async fn board_mcp_status(store: tauri::State<'_, Store>, agent: crate::agents::AgentKind) -> Result<bool, String> {
+pub async fn board_mcp_status(
+    store: tauri::State<'_, Store>,
+    agent: crate::agents::AgentKind,
+) -> Result<McpState, String> {
     use crate::agents::AgentKind;
     if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
-        return Ok(false);
+        return Ok(McpState::Missing);
     }
     let (program, env) = crate::agents::active_launch(&store, agent)?;
     crate::github::blocking(move || {
@@ -51,7 +67,19 @@ pub async fn board_mcp_status(store: tauri::State<'_, Store>, agent: crate::agen
                 None => command.env_remove(key),
             };
         }
-        Ok(crate::agents::run(&mut command, std::time::Duration::from_secs(20)).is_some_and(|o| o.status.success()))
+        let Some(out) = crate::agents::run(&mut command, std::time::Duration::from_secs(20)) else {
+            return Ok(McpState::Missing);
+        };
+        if !out.status.success() {
+            return Ok(McpState::Missing);
+        }
+        // Codex gets the project when AVA launches it (`codex_args`); Claude Code, from the header added here.
+        let said = String::from_utf8_lossy(&out.stdout);
+        Ok(if agent == AgentKind::Claude && !said.contains(PROJECT_VARIABLE) {
+            McpState::Outdated
+        } else {
+            McpState::Added
+        })
     })
     .await
 }
@@ -61,6 +89,7 @@ pub async fn board_mcp_status(store: tauri::State<'_, Store>, agent: crate::agen
 pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::AgentKind) -> Result<(), String> {
     use crate::agents::AgentKind;
     let url = board_mcp_url();
+    let header = format!("Authorization: Bearer ${{{PROJECT_VARIABLE}:-}}");
     let args: Vec<&str> = match agent {
         AgentKind::Claude => vec![
             "mcp",
@@ -71,20 +100,29 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
             "http",
             "ava-boards",
             &url,
+            "--header",
+            &header,
         ],
         AgentKind::Codex => vec!["mcp", "add", "ava-boards", "--url", &url],
         _ => return Err("Only Claude Code and Codex are set up from AVA; give the address to the others.".into()),
     };
     let (program, env) = crate::agents::active_launch(&store, agent)?;
-    let mut command = std::process::Command::new(program);
-    command.args(args);
-    for (key, value) in env {
-        match value {
-            Some(value) => command.env(key, value),
-            None => command.env_remove(key),
-        };
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(&program);
+        command.args(args);
+        for (key, value) in &env {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        command.output().map_err(|e| e.to_string())
+    };
+    // An older entry without the project header goes first.
+    if agent == AgentKind::Claude {
+        let _ = cli(&["mcp", "remove", "--scope", "user", "ava-boards"]);
     }
-    let out = command.output().map_err(|e| e.to_string())?;
+    let out = cli(&args)?;
     let said = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
     // Already added: nothing to do.
     if out.status.success() || said.contains("already exists") {
@@ -100,6 +138,18 @@ pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::A
     }
 }
 
+/// What Codex is told when AVA launches it in a project: send the project to the boards, if it has them.
+pub fn codex_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
+    let home = codex_home.map_or_else(|| crate::agents::home().join(".codex"), std::path::Path::to_path_buf);
+    let has_boards = std::fs::read_to_string(home.join("config.toml"))
+        .is_ok_and(|config| config.contains("[mcp_servers.ava-boards]"));
+    if has_boards {
+        vec!["-c".into(), format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\"")]
+    } else {
+        Vec::new()
+    }
+}
+
 fn serve(mut stream: TcpStream, app: &AppHandle) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let Ok(reader_stream) = stream.try_clone() else { return };
@@ -110,6 +160,8 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     }
     let method = line.split_whitespace().next().unwrap_or_default().to_owned();
     let (mut length, mut host, mut origin) = (0usize, String::new(), false);
+    // The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`).
+    let mut caller = None;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
@@ -123,6 +175,13 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
             "content-length" => length = value.parse().unwrap_or(0),
             "host" => host = value.to_owned(),
             "origin" => origin = true,
+            "authorization" => {
+                caller = value
+                    .strip_prefix("Bearer ")
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned);
+            }
             _ => {}
         }
     }
@@ -140,7 +199,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
         return reply(&mut stream, "400 Bad Request", None);
     };
-    match answer(&request, app) {
+    match answer(&request, app, caller.as_deref()) {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
         None => reply(&mut stream, "202 Accepted", None),
     }
@@ -157,7 +216,7 @@ fn reply(stream: &mut TcpStream, status: &str, body: Option<Value>) {
 }
 
 /// The JSON-RPC answer; `None` for a notification.
-fn answer(request: &Value, app: &AppHandle) -> Option<Value> {
+fn answer(request: &Value, app: &AppHandle, caller: Option<&str>) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
     let result = match method {
@@ -175,7 +234,7 @@ fn answer(request: &Value, app: &AppHandle) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            match call(name, &args, app) {
+            match call(name, &args, app, caller) {
                 Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
             }
@@ -209,7 +268,8 @@ fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "list_projects",
-            "description": "The projects in AVA Code: id, name, folder on this Mac, and tasks per status.",
+            "description": "The projects in AVA Code: id, name, folder on this Mac, tasks per status, whether it is \
+                the project you were launched in (`yours`) and whether you may write to its board (`writable`).",
             "inputSchema": { "type": "object", "properties": {} },
         }),
         json!({
@@ -290,7 +350,7 @@ fn tools() -> Vec<Value> {
     ]
 }
 
-fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
+fn call(name: &str, args: &Value, app: &AppHandle, caller: Option<&str>) -> Result<String, String> {
     let store = app.state::<Store>();
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     let changed = |project: Project| {
@@ -310,7 +370,14 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
                         let n = counts.get(&key).and_then(Value::as_u64).unwrap_or(0);
                         counts.insert(key, json!(n + 1));
                     }
-                    json!({ "id": p.id, "name": p.name, "folder": p.workspace.as_ref().or(p.path.as_ref()), "tasks": counts })
+                    json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "folder": p.workspace.as_ref().or(p.path.as_ref()),
+                        "tasks": counts,
+                        "yours": caller == Some(p.id.as_str()),
+                        "writable": d.settings.board_access.may_write(caller, &p.id, d),
+                    })
                 })
                 .collect();
             json!(projects).to_string()
@@ -328,6 +395,7 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
             let project = text("project").unwrap_or_default();
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
+                guard(d, caller, index)?;
                 let p = &mut d.projects[index];
                 let task = NewTask {
                     title: text("title").unwrap_or_default(),
@@ -361,6 +429,7 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
             let id = text("task_id").unwrap_or_default();
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
+                guard(d, caller, index)?;
                 let p = &mut d.projects[index];
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
@@ -400,6 +469,7 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
             let archived = args.get("archived").and_then(Value::as_bool).unwrap_or(true);
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
+                guard(d, caller, index)?;
                 let p = &mut d.projects[index];
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
@@ -415,6 +485,7 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
             let id = text("task_id").unwrap_or_default();
             let project = store.write(|d| {
                 let index = position(&d.projects, &project)?;
+                guard(d, caller, index)?;
                 let p = &mut d.projects[index];
                 tasks::delete(p, &id)?;
                 Ok(p.clone())
@@ -424,6 +495,80 @@ fn call(name: &str, args: &Value, app: &AppHandle) -> Result<String, String> {
         }
         _ => Err(format!("{name} is not a tool of AVA Code's boards.")),
     }
+}
+
+/// Which boards agents may write to. An agent launched by AVA in a project writes to that project's board and the
+/// boards linked from it; any other agent, as `outside` says. Reading is open to all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardAccess {
+    /// A project's agents may also write to these boards: `from` → `to`.
+    #[serde(default)]
+    pub links: Vec<BoardLink>,
+    /// Agents not launched from a project in AVA (a terminal elsewhere) may write to every board.
+    #[serde(default = "yes")]
+    pub outside: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardLink {
+    pub from: String,
+    pub to: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for BoardAccess {
+    fn default() -> Self {
+        Self { links: Vec::new(), outside: true }
+    }
+}
+
+impl BoardAccess {
+    pub(crate) fn may_write(&self, caller: Option<&str>, target: &str, data: &Data) -> bool {
+        match caller.filter(|c| data.projects.iter().any(|p| p.id == *c)) {
+            Some(from) => from == target || self.links.iter().any(|l| l.from == from && l.to == target),
+            None => self.outside,
+        }
+    }
+}
+
+fn guard(data: &Data, caller: Option<&str>, index: usize) -> Result<(), String> {
+    let target = &data.projects[index];
+    if data.settings.board_access.may_write(caller, &target.id, data) {
+        return Ok(());
+    }
+    let from = caller.and_then(|c| data.projects.iter().find(|p| p.id == c));
+    Err(match from {
+        Some(from) => format!(
+            "You work in {}: you may write to its board, not to {}'s. The user links boards in AVA, Settings, \
+             Integrations.",
+            from.name, target.name
+        ),
+        None => format!(
+            "Only agents launched from a project in AVA may write to the boards; {}'s is read-only here.",
+            target.name
+        ),
+    })
+}
+
+#[tauri::command]
+pub fn board_access(store: tauri::State<'_, Store>) -> BoardAccess {
+    store.read(|d| d.settings.board_access.clone())
+}
+
+#[tauri::command]
+pub fn set_board_access(store: tauri::State<'_, Store>, access: BoardAccess) -> Result<BoardAccess, String> {
+    store.write(|d| {
+        let mut access = access;
+        let known = |id: &str| d.projects.iter().any(|p| p.id == id);
+        access.links.retain(|l| l.from != l.to && known(&l.from) && known(&l.to));
+        access.links.dedup();
+        d.settings.board_access = access.clone();
+        Ok(access)
+    })
 }
 
 /// `None`: not given; `Some(None)`: removed.
@@ -462,5 +607,28 @@ mod tests {
         assert_eq!(priority(Some("high".into())).ok(), Some(Some(Some(Priority::High))));
         assert_eq!(priority(None).ok(), Some(None));
         assert_eq!(STATUSES.len(), 8);
+    }
+
+    #[test]
+    fn agents_write_to_their_project_and_linked_boards() {
+        let data: Data = serde_json::from_str(
+            r#"{"projects":[{"id":"a","name":"A","createdAt":1},{"id":"b","name":"B","createdAt":1},
+               {"id":"c","name":"C","createdAt":1}]}"#,
+        )
+        .unwrap();
+        let mut access = BoardAccess::default();
+        access.links.push(BoardLink { from: "a".into(), to: "b".into() });
+        assert!(access.may_write(Some("a"), "a", &data));
+        assert!(access.may_write(Some("a"), "b", &data));
+        assert!(!access.may_write(Some("a"), "c", &data));
+        assert!(!access.may_write(Some("b"), "a", &data), "links go one way");
+        // Outside AVA, or from a project that is gone: the outside rule.
+        assert!(access.may_write(None, "c", &data));
+        assert!(access.may_write(Some("gone"), "c", &data));
+        access.outside = false;
+        assert!(!access.may_write(None, "c", &data));
+        // An old ava.json, without the field: outside agents still write.
+        let old: crate::store::Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.board_access.outside);
     }
 }

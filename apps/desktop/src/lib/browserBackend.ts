@@ -3,6 +3,7 @@
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
  */
 import {
+  type BoardAccess,
   type McpHit,
   type McpServer,
   type AgentsOverview,
@@ -355,6 +356,8 @@ function port(number: number, name: string, address: string, folder: string | nu
 
 const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
 
+let boardAccess: BoardAccess = { links: [], outside: true };
+
 export const browserBackend: Backend = {
   listProjects: async () => structuredClone(projects),
   projectRail: async () => railOf(rail),
@@ -637,7 +640,12 @@ export const browserBackend: Backend = {
     return selection ? selection.toUpperCase() : '// written by the agent\n';
   },
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
-  boardMcpStatus: async (agent) => agent === 'claude',
+  boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
+  boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
+  setBoardAccess: async (access) => {
+    boardAccess = { ...access, links: access.links.filter((l) => l.from !== l.to) };
+    return boardAccess;
+  },
   avaSkills: async () => {
     await delay();
     return [

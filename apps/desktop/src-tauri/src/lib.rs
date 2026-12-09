@@ -262,6 +262,8 @@ pub fn run() {
             complete::code_complete,
             board::board_mcp_install,
             board::board_mcp_status,
+            board::board_access,
+            board::set_board_access,
             ava_skills::ava_skills,
             ava_skills::install_ava_skills,
             ava_skills::remove_ava_skills,

@@ -1,4 +1,4 @@
-import { Check, Copy, Plus, SquareKanban } from 'lucide-react';
+import { Check, Copy, Plus, RefreshCw, SquareKanban } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { AGENT_NAMES, api, errorMessage } from '@/lib/api';
@@ -9,7 +9,7 @@ const AGENTS: Agent[] = ['claude', 'codex'];
 /** What an agent can do with the boards: the server's tools. */
 const TOOLS = ['list_projects', 'list_tasks', 'create_task', 'update_task', 'archive_task', 'delete_task'];
 
-type State = 'checking' | 'added' | 'missing' | 'busy' | { error: string };
+type State = 'checking' | 'added' | 'missing' | 'outdated' | 'busy' | { error: string };
 
 function tone(state: State): string {
   if (state === 'added') return 'text-success';
@@ -23,8 +23,8 @@ function tone(state: State): string {
 export function BoardsMcpCard() {
   const [url, setUrl] = useState<string | null>(null);
   const [states, setStates] = useState<Record<Agent, State>>(() => ({
-    claude: peek<boolean>('boards-mcp:claude') === true ? 'added' : 'checking',
-    codex: peek<boolean>('boards-mcp:codex') === true ? 'added' : 'checking',
+    claude: peek<string>('boards-mcp:claude') === 'added' ? 'added' : 'checking',
+    codex: peek<string>('boards-mcp:codex') === 'added' ? 'added' : 'checking',
   }));
   const [copied, setCopied] = useState(false);
   const set = (agent: Agent, state: State) => setStates((s) => ({ ...s, [agent]: state }));
@@ -33,7 +33,7 @@ export function BoardsMcpCard() {
     void api.boardMcpUrl().then(setUrl, () => {});
     for (const agent of AGENTS) {
       void api.boardMcpStatus(agent).then(
-        (added) => set(agent, keep(`boards-mcp:${agent}`, added) ? 'added' : 'missing'),
+        (state) => set(agent, keep(`boards-mcp:${agent}`, state)),
         () => set(agent, 'missing'),
       );
     }
@@ -43,7 +43,7 @@ export function BoardsMcpCard() {
     set(agent, 'busy');
     try {
       await api.boardMcpInstall(agent);
-      keep(`boards-mcp:${agent}`, true);
+      keep(`boards-mcp:${agent}`, 'added');
       set(agent, 'added');
     } catch (e) {
       set(agent, { error: errorMessage(e) });
@@ -93,6 +93,7 @@ export function BoardsMcpCard() {
                     {added && <span className="size-1.5 rounded-full bg-success" />}
                     {added && 'Connected'}
                     {state === 'missing' && 'Not added yet'}
+                    {state === 'outdated' && 'An update is ready'}
                     {state === 'checking' && 'Checking…'}
                     {state === 'busy' && 'Adding…'}
                     {typeof state === 'object' && <span className="truncate">{state.error}</span>}
@@ -107,7 +108,8 @@ export function BoardsMcpCard() {
                     onClick={() => void add(agent)}
                     className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[13px] font-medium text-white transition-opacity duration-100 hover:opacity-90 disabled:opacity-50"
                   >
-                    <Plus className="size-3.5" /> Add
+                    {state === 'outdated' ? <RefreshCw className="size-3.5" /> : <Plus className="size-3.5" />}
+                    {state === 'outdated' ? 'Update' : 'Add'}
                   </button>
                 )}
               </div>

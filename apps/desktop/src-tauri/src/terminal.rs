@@ -83,13 +83,20 @@ pub fn terminal_open(
     let command = match agent {
         Some(kind) => {
             let (program, env) = crate::agents::launch_for(&store, kind, Some(&project_id))?;
-            for (variable, value) in env {
+            for (variable, value) in &env {
                 match value {
                     Some(value) => cmd.env(variable, value),
                     None => cmd.env_remove(variable),
                 }
             }
             let mut line = vec![program.to_string_lossy().into_owned()];
+            if kind == crate::agents::AgentKind::Codex {
+                let home = env
+                    .iter()
+                    .find(|(variable, _)| variable.as_str() == "CODEX_HOME")
+                    .and_then(|(_, value)| value.as_deref().map(std::path::PathBuf::from));
+                line.extend(crate::board::codex_args(home.as_deref()));
+            }
             line.extend(command.unwrap_or_default());
             // Claude Code knows the project's memory, and may read and write it.
             if kind == crate::agents::AgentKind::Claude
@@ -113,6 +120,8 @@ pub fn terminal_open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "AVA");
+    // The boards know which project an agent started here works in.
+    cmd.env(crate::board::PROJECT_VARIABLE, &project_id);
     // Claude Code connects to AVA as its IDE: it sees the open file and the selection.
     if let Some(ide) = app
         .try_state::<Option<crate::ide::Ide>>()

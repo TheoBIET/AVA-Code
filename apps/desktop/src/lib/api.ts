@@ -179,6 +179,12 @@ export type TaskFilter = {
   archived?: boolean;
 };
 
+/**
+ * Which boards agents may write to: an agent launched by AVA in a project writes to its board and the boards linked
+ * from it (`from` → `to`); other agents, as `outside` says. Reading is open to all.
+ */
+export type BoardAccess = { links: { from: string; to: string }[]; outside: boolean };
+
 /** How an agent has one of AVA's skills: `linked` is a link to a folder of its own, left alone. */
 export type AvaSkillState = 'missing' | 'current' | 'outdated' | 'linked';
 
@@ -724,8 +730,11 @@ export type Backend = {
   boardMcpUrl: () => Promise<string>;
   /** Adds the boards' MCP server to Claude Code or Codex, for every project. */
   boardMcpInstall: (agent: AgentKind) => Promise<void>;
-  /** Whether the agent already has the boards among its MCP servers. */
-  boardMcpStatus: (agent: AgentKind) => Promise<boolean>;
+  /** Whether the agent has the boards among its MCP servers; `outdated`: added before it said its project. */
+  boardMcpStatus: (agent: AgentKind) => Promise<'missing' | 'added' | 'outdated'>;
+  /** Which boards agents may write to. */
+  boardAccess: () => Promise<BoardAccess>;
+  setBoardAccess: (access: BoardAccess) => Promise<BoardAccess>;
   /** AVA's own skills (`/draft`, the board, the memory), and whether Claude Code and Codex have them. */
   avaSkills: () => Promise<AvaSkill[]>;
   /** Installs AVA's skills for the agent, or brings them up to date. */
@@ -901,6 +910,8 @@ const tauriBackend: Backend = {
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
+  boardAccess: () => invoke('board_access'),
+  setBoardAccess: (access) => invoke('set_board_access', { access }),
   avaSkills: () => invoke('ava_skills'),
   installAvaSkills: (agent) => invoke('install_ava_skills', { agent }),
   removeAvaSkills: (agent) => invoke('remove_ava_skills', { agent }),

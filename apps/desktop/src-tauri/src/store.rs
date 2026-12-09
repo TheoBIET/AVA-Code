@@ -44,6 +44,9 @@ pub struct Settings {
     /// The user's page: its layout and the words shown in place of GitHub's.
     #[serde(default)]
     pub profile: Profile,
+    /// Which boards agents may write to through the boards MCP server.
+    #[serde(default)]
+    pub board_access: crate::board::BoardAccess,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

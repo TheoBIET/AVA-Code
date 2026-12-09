@@ -55,6 +55,7 @@ import type { GitHub } from '@/lib/useGitHub';
 import { AgentList } from './AgentsView';
 import { AppearanceSettings, Toggle } from './AppearanceSettings';
 import { AvaSkillsCard } from './AvaSkillsCard';
+import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
 import { CommitSettings, CommitWriting, Field } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
@@ -283,7 +284,7 @@ export function SettingsModal({
                 </Group>
               )}
               {section === 'sessions' && <SessionAgentSettings />}
-              {section === 'integrations' && <BoardsMcp />}
+              {section === 'integrations' && <BoardsMcp projects={projects} />}
               {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
               {section === 'awake' && <KeepAwakeSettings />}
               {section === 'editor' && <EditorSettings />}
@@ -801,11 +802,17 @@ function CliAction({ github }: { github: GitHub }) {
 }
 
 /** The task boards as an MCP server: agents read the board and move their tasks as they work. */
-function BoardsMcp() {
+function BoardsMcp({ projects }: { projects: Project[] }) {
   return (
     <>
       <Group title="Task boards for agents">
         <BoardsMcpCard />
+      </Group>
+      <Group
+        title="Who writes where"
+        detail="An agent started in a project writes to its own board. Drag from one project to another to let its agents write there too; click an arrow to remove it."
+      >
+        <BoardAccessGraph projects={projects} />
       </Group>
       <Group title="Skills for agents">
         <AvaSkillsCard />
