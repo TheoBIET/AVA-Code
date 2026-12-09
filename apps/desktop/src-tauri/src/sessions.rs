@@ -515,6 +515,29 @@ async fn worktree(store: &Store, project_id: &str, path: &str) -> Result<PathBuf
     .await
 }
 
+/// Fetches every remote of the project's repository, quietly: no prompt for credentials (`git.autofetch`).
+#[tauri::command]
+pub async fn git_fetch(store: State<'_, Store>, project_id: String) -> Result<()> {
+    let root = crate::files::root(&store, &project_id)?;
+    crate::github::blocking(move || {
+        let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
+        let output = Command::new(program)
+            .arg("-C")
+            .arg(&root)
+            .args(["fetch", "--all", "--prune", "--quiet"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+            .output()
+            .map_err(|e| format!("git did not run: {e}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        }
+    })
+    .await
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
     let output = Command::new(program)

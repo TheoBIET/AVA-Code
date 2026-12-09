@@ -278,3 +278,6 @@ export function useSettingValue(key: string): unknown {
 
 /** The Ollama model that completes code as you type; unset: no autocomplete. */
 export const AUTOCOMPLETE_KEY = 'editor.autocomplete';
+
+/** Fetch the open project's remotes every few minutes, as VS Code's `git.autofetch`. */
+export const AUTOFETCH_KEY = 'git.autofetch';

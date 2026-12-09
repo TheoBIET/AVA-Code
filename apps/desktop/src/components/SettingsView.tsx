@@ -19,7 +19,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type KeepAwakeStatus, type Project, api, errorMessage } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, loadSettings, useSettingValue } from '@/lib/appearance';
+import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue } from '@/lib/appearance';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import {
   AGENT_KEY,
@@ -416,6 +416,7 @@ function KeepAwakeSettings() {
 
 function EditorSettings() {
   const [editor, setEditor] = useState<string | null | undefined>(undefined);
+  const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
   useEffect(() => {
     void api.preferredEditor().then(setEditor, () => setEditor(null));
   }, []);
@@ -427,6 +428,18 @@ function EditorSettings() {
       >
         <Row label="Editor">
           <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
+        </Row>
+      </Group>
+      <Group title="Git">
+        <Row
+          label="Fetch automatically"
+          detail="Fetches the open project's remotes every three minutes, so behind counts stay true."
+        >
+          <Toggle
+            label="Fetch automatically"
+            on={autofetch}
+            onChange={(on) => void api.setSetting(AUTOFETCH_KEY, on ? true : null).then(loadSettings)}
+          />
         </Row>
       </Group>
       <Group

@@ -602,6 +602,7 @@ export const browserBackend: Backend = {
     if (before.endsWith('(')) return 'value)';
     return before.endsWith(' ') ? '' : ' // suggested by the local model';
   },
+  gitFetch: async () => {},
   commitChanges: async () => {
     await delay();
     return 'a1b2c3d';

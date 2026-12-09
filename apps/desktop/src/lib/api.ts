@@ -510,6 +510,8 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
+  /** `git fetch --all`, without asking for credentials. */
+  gitFetch: (projectId: string) => Promise<void>;
   /** Autocomplete from a local Ollama model: what goes between `before` and `after`. */
   codeComplete: (model: string, before: string, after: string) => Promise<string>;
   vaultSyncStatus: (vault: string) => Promise<VaultSync>;
@@ -660,6 +662,7 @@ const tauriBackend: Backend = {
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
+  gitFetch: (projectId) => invoke('git_fetch', { projectId }),
   codeComplete: (model, before, after) => invoke('code_complete', { model, before, after }),
   vaultSyncStatus: (vault) => invoke('vault_sync_status', { vault }),
   vaultSync: (vault) => invoke('vault_sync', { vault }),

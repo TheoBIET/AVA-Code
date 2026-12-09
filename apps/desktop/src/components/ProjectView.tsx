@@ -20,7 +20,7 @@ import {
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
-import { useSettingValue } from '@/lib/appearance';
+import { AUTOFETCH_KEY, useSettingValue } from '@/lib/appearance';
 import { shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { reportActivity } from '@/lib/presence';
 import {
@@ -132,6 +132,16 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
     await actions.setWorkspace(project.id, path);
     if (path) startAgent(path);
   }
+
+  // git.autofetch: the remotes, fetched now and every three minutes while the project is open.
+  const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
+  useEffect(() => {
+    if (!autofetch || !project.path) return undefined;
+    const fetch = () => void api.gitFetch(project.id).catch(() => {});
+    fetch();
+    const timer = window.setInterval(fetch, 3 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [autofetch, project.id, project.path]);
 
   // Arriving on a session opens its agent (settings: sessions.agent), unless one already runs there.
   const agentSetting = sessionAgent(useSettingValue(AGENT_KEY));
