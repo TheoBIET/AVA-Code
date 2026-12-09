@@ -15,7 +15,7 @@ import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { MAX_TASK_DEPTH, type Project, type ProjectSessions, type Task, type TaskFields, api } from '@/lib/api';
-import { peek } from '@/lib/cache';
+import { keep, peek } from '@/lib/cache';
 import {
   PRIORITIES,
   STATUSES,
@@ -53,7 +53,15 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const subs = subTasks(project.tasks, task.id);
   const { done, total } = progress(project.tasks, task.id);
   const canNest = parents.length < MAX_TASK_DEPTH;
-  const versions = versionsOf(project.tasks);
+  // The versions tasks use, then the services' releases and tags.
+  const [published, setPublished] = useState<string[]>(() => peek<string[]>(`versions:${project.id}`) ?? []);
+  useEffect(() => {
+    void api.projectVersions(project.id).then(
+      (list) => setPublished(keep(`versions:${project.id}`, list)),
+      () => {},
+    );
+  }, [project.id]);
+  const versions = [...new Set([...versionsOf(project.tasks), ...published])];
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });

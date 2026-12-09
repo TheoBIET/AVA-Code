@@ -248,6 +248,7 @@ pub fn run() {
             stt::stt_download,
             stt::stt_transcribe,
             projects::set_project_setting,
+            repo_overview::project_versions,
             tasks::save_task_view,
             tasks::delete_task_view,
             sessions::git_fetch,

@@ -502,3 +502,42 @@ mod tests {
         );
     }
 }
+
+/// The versions a project's GitHub services name: their releases' and tags' names, newest first, without repeats.
+#[tauri::command]
+pub async fn project_versions(store: tauri::State<'_, crate::store::Store>, project_id: String) -> Result<Vec<String>> {
+    let repos: Vec<String> = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| {
+                p.services
+                    .iter()
+                    .filter_map(|s| s.repo.as_ref())
+                    .filter(|r| r.provider == crate::repo::Provider::Github)
+                    .map(|r| r.path.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    if repos.is_empty() {
+        return Ok(vec![]);
+    }
+    let token = github::blocking(github::gh_token).await?;
+    let client = github::client()?;
+    let mut names = Vec::new();
+    for path in repos.iter().collect::<std::collections::BTreeSet<_>>() {
+        if let Ok(list) =
+            github::get::<Vec<ApiRelease>>(&client, &token, &format!("/repos/{path}/releases?per_page=20")).await
+        {
+            names.extend(list.into_iter().map(|r| r.tag_name));
+        }
+        if let Ok(list) = github::get::<Vec<ApiTag>>(&client, &token, &format!("/repos/{path}/tags?per_page=20")).await
+        {
+            names.extend(list.into_iter().map(|t| t.name));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|n| seen.insert(n.clone()));
+    Ok(names)
+}

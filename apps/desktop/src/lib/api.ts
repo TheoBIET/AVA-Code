@@ -560,6 +560,8 @@ export type Backend = {
   /** whisper.cpp and the speech models on this Mac. */
   /** AVA Code's releases on GitHub, newest first. */
   appReleases: () => Promise<AppRelease[]>;
+  /** The names of the releases and tags of the project's GitHub services, newest first. */
+  projectVersions: (projectId: string) => Promise<string[]>;
   sttStatus: () => Promise<SpeechStatus>;
   /** Installs whisper.cpp with Homebrew, in Terminal. */
   sttInstall: () => Promise<void>;
@@ -724,6 +726,7 @@ const tauriBackend: Backend = {
   trackTime: (projectId, day, seconds) => invoke('track_time', { projectId, day, seconds }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
+  projectVersions: (projectId) => invoke('project_versions', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
   sttDownload: (model, onProgress) => {

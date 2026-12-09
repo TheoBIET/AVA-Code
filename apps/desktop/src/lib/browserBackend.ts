@@ -627,6 +627,7 @@ export const browserBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
+  projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
   appReleases: async () => [
     {
       tag: 'v0.2.0-exp.2',
