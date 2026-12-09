@@ -20,6 +20,23 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.3 (2026-12-09)
+
+### New
+
+- Claude Code's proposed edits open as a diff tab in the Code tab: accept or reject them there.
+- Tasks have a due date: late ones show in red, and the filters find overdue tasks or those due this week.
+- Tick tasks in the list to change their status, priority or version, or delete them, all at once.
+- Settings → Patch notes: every version's notes, from AVA's GitHub releases.
+
+### Improved
+
+- Drag the line between editor groups to resize them, double-click it to even them out. Groups, tabs and sizes come
+  back next time.
+- A task's version is offered from your services' GitHub releases and tags.
+- Add a task straight into a priority or version group of the list.
+- Dictation: hold ⌘⇧D to talk and let go to type, or click the mic on an agent's terminal.
+
 ## 0.2.0-exp.2 (2026-12-09)
 
 ### New
