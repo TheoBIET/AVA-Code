@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.9 (2026-12-09)
+
+### New
+
+- Hermes can see and move every project's tasks: connect AVA's boards from the Hermes tab, then ask it where things
+  stand or to plan the work. It writes as agents started outside AVA may (Settings, Integrations).
+
 ## 0.2.0-exp.8 (2026-12-09)
 
 ### New
