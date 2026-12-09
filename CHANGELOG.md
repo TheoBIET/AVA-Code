@@ -20,6 +20,20 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.2.0-exp.4 (2026-12-09)
+
+### New
+
+- Split the editor by dragging a tab to the right or bottom edge of a group; a hint shows where it lands.
+- The MCP tab opens on AVA's task boards: whether Claude Code and Codex have them, and adding them in one click.
+
+### Fixed
+
+- Terminals and the agents in them no longer close when you open another project or go Home.
+- Whether Claude Code and Codex have the task boards is no longer forgotten each time.
+- The Markdown preview shows the project's images.
+- Each skill scanner links to its own report on skills.sh, instead of a missing page.
+
 ## 0.2.0-exp.3 (2026-12-09)
 
 ### New
