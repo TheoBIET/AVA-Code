@@ -16,6 +16,8 @@ pub struct RepoOverview {
     pub url: String,
     pub description: Option<String>,
     pub homepage: Option<String>,
+    /// Its GitHub Pages site, when it has one.
+    pub pages: Option<String>,
     pub topics: Vec<String>,
     pub stars: u64,
     pub forks: u64,
@@ -91,6 +93,8 @@ pub struct Week {
 
 #[derive(Deserialize)]
 struct ApiRepo {
+    #[serde(default)]
+    has_pages: bool,
     full_name: String,
     html_url: String,
     description: Option<String>,
@@ -180,6 +184,21 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
     let base = format!("/repos/{path}");
 
     let repo: ApiRepo = github::get(&client, &token, &base).await?;
+    let pages = if repo.has_pages {
+        #[derive(Deserialize)]
+        struct ApiPages {
+            html_url: Option<String>,
+        }
+        let site = github::get::<ApiPages>(&client, &token, &format!("{base}/pages"))
+            .await
+            .ok();
+        site.and_then(|p| p.html_url).or_else(|| {
+            let (owner, name) = repo.full_name.split_once('/')?;
+            Some(format!("https://{}.github.io/{name}/", owner.to_lowercase()))
+        })
+    } else {
+        None
+    };
 
     // The rest at the same time; a part that fails is left empty rather than failing the page.
     let spawn = |suffix: &'static str| {
@@ -300,6 +319,7 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
         url: repo.html_url,
         description: repo.description.filter(|d| !d.trim().is_empty()),
         homepage: repo.homepage.filter(|h| !h.trim().is_empty()),
+        pages,
         topics: repo.topics,
         stars: repo.stargazers_count,
         forks: repo.forks_count,

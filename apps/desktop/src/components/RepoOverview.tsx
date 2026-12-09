@@ -1,5 +1,17 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Archive, CircleDot, Eye, GitFork, GitPullRequest, Lock, RotateCw, Scale, Star, Tag } from 'lucide-react';
+import {
+  Archive,
+  CircleDot,
+  Eye,
+  GitFork,
+  GitPullRequest,
+  Globe,
+  Lock,
+  RotateCw,
+  Scale,
+  Star,
+  Tag,
+} from 'lucide-react';
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type RepoOverview, api, errorMessage } from '@/lib/api';
@@ -77,7 +89,17 @@ export function useRepoOverview(path: string | null): RepoState {
 }
 
 /** The numbers and links under the project's name: one quiet row, each a link to its page on GitHub. */
-export function RepoStats({ repo, state }: { repo: RepoOverview; state: RepoState }) {
+export function RepoStats({
+  repo,
+  state,
+  onBrowse,
+}: {
+  repo: RepoOverview;
+  state: RepoState;
+  /** Opens a page in AVA's built-in browser. */
+  onBrowse?: (url: string, title: string) => void;
+}) {
+  const site = (url: string, title: string) => (onBrowse ? () => onBrowse(url, title) : () => void openUrl(url));
   const items: { icon: typeof Star; label: string; title: string; href: string }[] = [
     { icon: GitPullRequest, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
   ];
@@ -95,6 +117,18 @@ export function RepoStats({ repo, state }: { repo: RepoOverview; state: RepoStat
           <span className="tabular-nums">{label}</span>
         </Chip>
       ))}
+      {repo.pages && (
+        <Chip href={repo.pages} title="Open its GitHub Pages site in AVA" onClick={site(repo.pages, 'GitHub Pages')}>
+          <Globe className="size-4" />
+          GitHub Pages
+        </Chip>
+      )}
+      {repo.homepage && repo.homepage !== repo.pages && (
+        <Chip href={repo.homepage} title={`Open ${repo.homepage} in AVA`} onClick={site(repo.homepage, 'Website')}>
+          <Globe className="size-4" />
+          <span className="max-w-48 truncate">{repo.homepage.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
+        </Chip>
+      )}
       {repo.license && (
         <Chip href={`${repo.url}/blob/${repo.defaultBranch}/LICENSE`} title="License">
           <Scale className="size-4" />
@@ -117,12 +151,22 @@ export function RepoStats({ repo, state }: { repo: RepoOverview; state: RepoStat
   );
 }
 
-function Chip({ href, title, children }: { href: string; title: string; children: React.ReactNode }) {
+function Chip({
+  href,
+  title,
+  children,
+  onClick,
+}: {
+  href: string;
+  title: string;
+  children: React.ReactNode;
+  onClick?: () => void;
+}) {
   return (
     <button
       type="button"
       title={title}
-      onClick={() => void openUrl(href)}
+      onClick={onClick ?? (() => void openUrl(href))}
       className="flex h-7 items-center gap-1.5 rounded-md px-2 transition-colors duration-100 hover:bg-hover hover:text-foreground"
     >
       {children}

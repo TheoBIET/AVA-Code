@@ -241,6 +241,8 @@ export type RepoOverview = {
   url: string;
   description: string | null;
   homepage: string | null;
+  /** Its GitHub Pages site, when it has one. */
+  pages: string | null;
   topics: string[];
   stars: number;
   forks: number;

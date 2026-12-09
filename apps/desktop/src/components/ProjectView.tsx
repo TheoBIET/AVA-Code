@@ -407,7 +407,16 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
                       className="self-start"
                     />
                   )}
-                  {repo.overview && <RepoStats repo={repo.overview} state={repo} />}
+                  {repo.overview && (
+                    <RepoStats
+                      repo={repo.overview}
+                      state={repo}
+                      onBrowse={(url, title) => {
+                        editorState.openBrowser(url, title);
+                        onTab('code');
+                      }}
+                    />
+                  )}
                   {repo.overview && <Topics topics={repo.overview.topics} />}
                   {repo.error && !repo.overview && <p className="text-xs text-muted">GitHub: {repo.error}</p>}
                 </div>

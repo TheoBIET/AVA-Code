@@ -1201,6 +1201,7 @@ function sampleOverview(path: string): RepoOverview {
     url: `https://github.com/${path}`,
     description: 'The Acme web store: storefront, back office and the shared checkout.',
     homepage: 'https://store.acme.dev',
+    pages: 'https://acme.github.io/store-web/',
     topics: ['ecommerce', 'nextjs', 'stripe', 'turborepo', 'typescript'],
     stars: 1284,
     forks: 96,
