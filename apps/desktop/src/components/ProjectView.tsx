@@ -21,7 +21,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
-import { shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { ActiveProject, shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { reportActivity } from '@/lib/presence';
 import {
   cutOff,
@@ -88,6 +88,8 @@ type ViewProps = Props & {
   onTab: (tab: ProjectTab) => void;
   /** Asks, then deletes the project. */
   onDelete: () => void;
+  /** On screen: a project opened before stays mounted, hidden, so its terminals keep running. */
+  active: boolean;
 };
 
 const TABS: TabOption<ProjectTab>[] = [
@@ -100,7 +102,7 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'mcp', label: 'MCP', icon: Plug },
 ];
 
-export function ProjectView({ project, actions, github, onOpenSettings, tab, onTab, onDelete }: ViewProps) {
+export function ProjectView({ project, actions, github, onOpenSettings, tab, onTab, onDelete, active }: ViewProps) {
   const [adding, setAdding] = useState(false);
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
@@ -148,7 +150,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   useEffect(() => setSound(sound), [sound]);
 
   // Time spent on the project, while it is on screen.
-  useTimeTracking(project.id, true);
+  useTimeTracking(project.id, active);
 
   // git.autofetch: the remotes, fetched now and every three minutes while the project is open.
   const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
@@ -303,236 +305,241 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
   }, [project.services, project.id, actions]);
 
   return (
-    <ProjectSettings value={project.settings ?? null}>
-      <TitleBarSlot>
-        <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
-        <div className="ml-auto flex items-center gap-0.5">
-          <IconButton label="Rename project" onClick={() => setEditing(true)}>
-            <Pencil className="size-4" />
-          </IconButton>
-          <IconButton label="Delete project" onClick={onDelete}>
-            <Trash2 className="size-4" />
-          </IconButton>
-          <span className="mx-1 h-4 w-px bg-border" />
-          <IconButton
-            label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
-            aria-pressed={rail}
-            className={rail ? 'text-foreground' : ''}
-            onClick={toggleRail}
-          >
-            {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
-          </IconButton>
-          <IconButton
-            label={explorer ? 'Hide files' : 'Show files'}
-            aria-pressed={explorer}
-            className={explorer ? 'text-foreground' : ''}
-            onClick={() => setExplorer(!explorer)}
-          >
-            {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
-          </IconButton>
-        </div>
-      </TitleBarSlot>
+    <ActiveProject value={active}>
+      <ProjectSettings value={project.settings ?? null}>
+        <TitleBarSlot>
+          <Tabs label="Project views" value={tab} options={TABS} onChange={onTab} compact className="ml-1" />
+          <div className="ml-auto flex items-center gap-0.5">
+            <IconButton label="Rename project" onClick={() => setEditing(true)}>
+              <Pencil className="size-4" />
+            </IconButton>
+            <IconButton label="Delete project" onClick={onDelete}>
+              <Trash2 className="size-4" />
+            </IconButton>
+            <span className="mx-1 h-4 w-px bg-border" />
+            <IconButton
+              label={`${rail ? 'Hide' : 'Show'} sessions (${shortcutLabel('toggleSessions')})`}
+              aria-pressed={rail}
+              className={rail ? 'text-foreground' : ''}
+              onClick={toggleRail}
+            >
+              {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
+            </IconButton>
+            <IconButton
+              label={explorer ? 'Hide files' : 'Show files'}
+              aria-pressed={explorer}
+              className={explorer ? 'text-foreground' : ''}
+              onClick={() => setExplorer(!explorer)}
+            >
+              {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
+            </IconButton>
+          </div>
+        </TitleBarSlot>
 
-      <div className="flex min-h-0 flex-1">
-        {rail && project.path && (
-          <WorkspaceRail
-            agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
-            project={project}
-            onChoose={(path) => void chooseWorkspace(path)}
-            onNewSession={() => onTab('sessions')}
-            onImport={() => onTab('sessions')}
-          />
-        )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
-          {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
-          {(tab === 'code' || editorState.tabs.length > 0) && (
-            <CodeView project={project} editor={editorState} visible={tab === 'code'} />
+        <div className="flex min-h-0 flex-1">
+          {rail && project.path && (
+            <WorkspaceRail
+              agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
+              project={project}
+              onChoose={(path) => void chooseWorkspace(path)}
+              onNewSession={() => onTab('sessions')}
+              onImport={() => onTab('sessions')}
+            />
           )}
-          {tab === 'skills' && <SkillsView project={project} actions={actions} />}
-          {tab === 'mcp' && <McpView project={project} actions={actions} />}
-          {tab === 'memory' && <MemoryView project={project} />}
+          <div className="flex min-w-0 flex-1 flex-col">
+            {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
+            {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
+            {(tab === 'code' || editorState.tabs.length > 0) && (
+              <CodeView project={project} editor={editorState} visible={active && tab === 'code'} />
+            )}
+            {tab === 'skills' && <SkillsView project={project} actions={actions} />}
+            {tab === 'mcp' && <McpView project={project} actions={actions} />}
+            {tab === 'memory' && <MemoryView project={project} />}
 
-          <div className={`flex-1 overflow-y-auto ${tab === 'overview' ? 'animate-enter' : 'hidden'}`}>
-            <ProjectBanner project={project} onChange={(banner) => void actions.setProjectBanner(project.id, banner)} />
-            <div className="@container mx-auto flex max-w-6xl flex-col gap-8 px-10 pb-12">
-              <div className="flex flex-col gap-3">
-                <ProjectLogo
-                  project={project}
-                  loading={actions.loadingIcons.has(project.id)}
-                  className="-mt-8 size-16 bg-panel p-[5px] text-2xl"
-                />
-                <div className="flex flex-wrap items-center gap-3">
-                  {editing ? (
-                    <ProjectNameEditor project={project} actions={actions} onDone={() => setEditing(false)} />
-                  ) : (
-                    <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance">{project.name}</h1>
-                  )}
-                  {project.path && (
-                    <div className="ml-auto flex items-center gap-1.5">
-                      <Button onClick={() => void api.openInEditor(project.id, '')}>
-                        <Code2 className="size-3.5" /> {editor ? `Open in ${editor}` : 'Open folder'}
-                      </Button>
-                      <IconButton label="Open in Terminal" onClick={() => void api.openInTerminal(project.id, '')}>
-                        <SquareTerminal className="size-4" />
-                      </IconButton>
-                    </div>
-                  )}
-                </div>
-                {repo.overview?.description && (
-                  <p className="text-[15px] text-pretty text-muted">{repo.overview.description}</p>
-                )}
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                  <WebsiteField key={project.website} project={project} actions={actions} />
-                  <FolderField project={project} actions={actions} />
-                </div>
-                {repoPaths.length > 1 && (
-                  <Tabs
-                    label="Repository"
-                    value={repoPath ?? ''}
-                    options={repoPaths.map((p) => ({ id: p, label: p }))}
-                    onChange={setRepoChoice}
-                    className="self-start"
+            <div className={`flex-1 overflow-y-auto ${tab === 'overview' ? 'animate-enter' : 'hidden'}`}>
+              <ProjectBanner
+                project={project}
+                onChange={(banner) => void actions.setProjectBanner(project.id, banner)}
+              />
+              <div className="@container mx-auto flex max-w-6xl flex-col gap-8 px-10 pb-12">
+                <div className="flex flex-col gap-3">
+                  <ProjectLogo
+                    project={project}
+                    loading={actions.loadingIcons.has(project.id)}
+                    className="-mt-8 size-16 bg-panel p-[5px] text-2xl"
                   />
-                )}
-                {repo.overview && <RepoStats repo={repo.overview} state={repo} />}
-                {repo.overview && <Topics topics={repo.overview.topics} />}
-                {repo.error && !repo.overview && <p className="text-xs text-muted">GitHub: {repo.error}</p>}
-              </div>
-
-              <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
-                <div className="flex min-w-0 flex-col gap-8">
-                  <section className="flex flex-col gap-3">
-                    <div className="flex h-7 items-center gap-2">
-                      <h2 className="font-medium">Services</h2>
-                      <span className="text-muted tabular-nums">{services.length}</span>
-                      <div className="ml-auto flex gap-2">
-                        <Button onClick={() => setPicking(true)}>
-                          <GitHubMark className="size-3.5" /> From GitHub
-                        </Button>
-                        {!adding && (
-                          <Button onClick={() => setAdding(true)}>
-                            <Plus className="size-3.5" /> Add service
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    {services.length > 0 || adding ? (
-                      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-                        {services.map((s) => (
-                          <ServiceRow
-                            key={s.id}
-                            service={s}
-                            inspecting={actions.inspecting.has(s.id)}
-                            onUpdate={(name, repoUrl) => actions.updateService(project.id, s.id, name, repoUrl)}
-                            onRemove={() => void actions.removeService(project.id, s.id)}
-                            onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
-                            onIcon={(icon) => void actions.setServiceIcon(project.id, s.id, icon)}
-                          />
-                        ))}
-                        {project.services
-                          .filter((s) => s.workspace !== null)
-                          .map((monorepo) => (
-                            <MonorepoSplit
-                              key={monorepo.id}
-                              service={monorepo}
-                              subServices={project.services.filter((s) => s.parentId === monorepo.id)}
-                              onSplit={(paths) => actions.splitService(project.id, monorepo.id, paths)}
-                            />
-                          ))}
-                        {adding && (
-                          <ServiceForm
-                            submitLabel="Add service"
-                            onSubmit={async (name, repoUrl) => {
-                              const ok = await actions.addService(project.id, name, repoUrl);
-                              if (ok) setAdding(false);
-                              return ok;
-                            }}
-                            onCancel={() => setAdding(false)}
-                          />
-                        )}
-                      </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {editing ? (
+                      <ProjectNameEditor project={project} actions={actions} onDone={() => setEditing(false)} />
                     ) : (
-                      <p className="max-w-[65ch] text-muted">
-                        No services yet. A service is one part of the project, like an API, a web app or a worker, and
-                        can be linked to its GitHub or GitLab repository.
-                      </p>
+                      <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance">{project.name}</h1>
                     )}
-                  </section>
-                  {repo.overview?.readmeHtml ? (
-                    <section className="flex flex-col gap-2">
-                      <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                        <BookOpen className="size-3.5" /> {repo.overview.readmePath ?? 'README'}
-                      </h2>
-                      <div className="rounded-xl border border-border px-7 py-6">
-                        <Readme repo={repo.overview} />
+                    {project.path && (
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <Button onClick={() => void api.openInEditor(project.id, '')}>
+                          <Code2 className="size-3.5" /> {editor ? `Open in ${editor}` : 'Open folder'}
+                        </Button>
+                        <IconButton label="Open in Terminal" onClick={() => void api.openInTerminal(project.id, '')}>
+                          <SquareTerminal className="size-4" />
+                        </IconButton>
                       </div>
-                    </section>
-                  ) : (
-                    <MarkdownEditor
-                      label="Project description"
-                      placeholder="Add a description…"
-                      value={project.description}
-                      onSave={(description) => void actions.updateProject(project.id, project.name, description)}
+                    )}
+                  </div>
+                  {repo.overview?.description && (
+                    <p className="text-[15px] text-pretty text-muted">{repo.overview.description}</p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                    <WebsiteField key={project.website} project={project} actions={actions} />
+                    <FolderField project={project} actions={actions} />
+                  </div>
+                  {repoPaths.length > 1 && (
+                    <Tabs
+                      label="Repository"
+                      value={repoPath ?? ''}
+                      options={repoPaths.map((p) => ({ id: p, label: p }))}
+                      onChange={setRepoChoice}
+                      className="self-start"
                     />
                   )}
+                  {repo.overview && <RepoStats repo={repo.overview} state={repo} />}
+                  {repo.overview && <Topics topics={repo.overview.topics} />}
+                  {repo.error && !repo.overview && <p className="text-xs text-muted">GitHub: {repo.error}</p>}
                 </div>
 
-                {repoPath && (
-                  <aside className="flex min-w-0 flex-col gap-3 @3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100vh-7rem)] @3xl:[scrollbar-width:none] @3xl:overflow-y-auto">
-                    <TimeCard project={project} />
-                    {repo.overview ? (
-                      <>
-                        <RepoNumbers repo={repo.overview} />
-                        <Activity repo={repo.overview} />
-                        <Releases repo={repo.overview} />
-                        <Languages repo={repo.overview} />
-                        <Contributors repo={repo.overview} />
-                        <Commits repo={repo.overview} />
-                      </>
+                <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
+                  <div className="flex min-w-0 flex-col gap-8">
+                    <section className="flex flex-col gap-3">
+                      <div className="flex h-7 items-center gap-2">
+                        <h2 className="font-medium">Services</h2>
+                        <span className="text-muted tabular-nums">{services.length}</span>
+                        <div className="ml-auto flex gap-2">
+                          <Button onClick={() => setPicking(true)}>
+                            <GitHubMark className="size-3.5" /> From GitHub
+                          </Button>
+                          {!adding && (
+                            <Button onClick={() => setAdding(true)}>
+                              <Plus className="size-3.5" /> Add service
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {services.length > 0 || adding ? (
+                        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                          {services.map((s) => (
+                            <ServiceRow
+                              key={s.id}
+                              service={s}
+                              inspecting={actions.inspecting.has(s.id)}
+                              onUpdate={(name, repoUrl) => actions.updateService(project.id, s.id, name, repoUrl)}
+                              onRemove={() => void actions.removeService(project.id, s.id)}
+                              onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
+                              onIcon={(icon) => void actions.setServiceIcon(project.id, s.id, icon)}
+                            />
+                          ))}
+                          {project.services
+                            .filter((s) => s.workspace !== null)
+                            .map((monorepo) => (
+                              <MonorepoSplit
+                                key={monorepo.id}
+                                service={monorepo}
+                                subServices={project.services.filter((s) => s.parentId === monorepo.id)}
+                                onSplit={(paths) => actions.splitService(project.id, monorepo.id, paths)}
+                              />
+                            ))}
+                          {adding && (
+                            <ServiceForm
+                              submitLabel="Add service"
+                              onSubmit={async (name, repoUrl) => {
+                                const ok = await actions.addService(project.id, name, repoUrl);
+                                if (ok) setAdding(false);
+                                return ok;
+                              }}
+                              onCancel={() => setAdding(false)}
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <p className="max-w-[65ch] text-muted">
+                          No services yet. A service is one part of the project, like an API, a web app or a worker, and
+                          can be linked to its GitHub or GitLab repository.
+                        </p>
+                      )}
+                    </section>
+                    {repo.overview?.readmeHtml ? (
+                      <section className="flex flex-col gap-2">
+                        <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                          <BookOpen className="size-3.5" /> {repo.overview.readmePath ?? 'README'}
+                        </h2>
+                        <div className="rounded-xl border border-border px-7 py-6">
+                          <Readme repo={repo.overview} />
+                        </div>
+                      </section>
                     ) : (
-                      repo.loading && <AsideSkeleton />
+                      <MarkdownEditor
+                        label="Project description"
+                        placeholder="Add a description…"
+                        value={project.description}
+                        onSave={(description) => void actions.updateProject(project.id, project.name, description)}
+                      />
                     )}
-                  </aside>
-                )}
+                  </div>
+
+                  {repoPath && (
+                    <aside className="flex min-w-0 flex-col gap-3 @3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100vh-7rem)] @3xl:[scrollbar-width:none] @3xl:overflow-y-auto">
+                      <TimeCard project={project} />
+                      {repo.overview ? (
+                        <>
+                          <RepoNumbers repo={repo.overview} />
+                          <Activity repo={repo.overview} />
+                          <Releases repo={repo.overview} />
+                          <Languages repo={repo.overview} />
+                          <Contributors repo={repo.overview} />
+                          <Commits repo={repo.overview} />
+                        </>
+                      ) : (
+                        repo.loading && <AsideSkeleton />
+                      )}
+                    </aside>
+                  )}
+                </div>
               </div>
             </div>
           </div>
+          {explorer && (
+            <FileExplorer
+              key={project.workspace ?? 'project'}
+              project={project}
+              actions={actions}
+              request={explorerRequest}
+              onOpenFile={openFile}
+              onTerminal={(command, title, dir) => {
+                editorState.openTerminal(command, title, dir ?? null);
+                onTab('code');
+              }}
+              onBrowser={(url, title) => {
+                editorState.openBrowser(url, title);
+                onTab('code');
+              }}
+              onDocker={() => {
+                editorState.openDocker();
+                onTab('code');
+              }}
+            />
+          )}
         </div>
-        {explorer && (
-          <FileExplorer
-            key={project.workspace ?? 'project'}
-            project={project}
-            actions={actions}
-            request={explorerRequest}
-            onOpenFile={openFile}
-            onTerminal={(command, title, dir) => {
-              editorState.openTerminal(command, title, dir ?? null);
-              onTab('code');
-            }}
-            onBrowser={(url, title) => {
-              editorState.openBrowser(url, title);
-              onTab('code');
-            }}
-            onDocker={() => {
-              editorState.openDocker();
-              onTab('code');
-            }}
+
+        {picking && (
+          <RepoPicker
+            connected={Boolean(github.account)}
+            linkedUrls={new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url] : [])))}
+            onAdd={(services) => actions.addServices(project.id, services)}
+            onClose={() => setPicking(false)}
+            onOpenSettings={onOpenSettings}
           />
         )}
-      </div>
-
-      {picking && (
-        <RepoPicker
-          connected={Boolean(github.account)}
-          linkedUrls={new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url] : [])))}
-          onAdd={(services) => actions.addServices(project.id, services)}
-          onClose={() => setPicking(false)}
-          onOpenSettings={onOpenSettings}
-        />
-      )}
-    </ProjectSettings>
+      </ProjectSettings>
+    </ActiveProject>
   );
 }
 

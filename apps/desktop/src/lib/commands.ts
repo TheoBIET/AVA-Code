@@ -1,4 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
+
+/**
+ * Whether the project around a component is the one on screen. Projects opened once stay mounted, hidden, so their
+ * terminals and agents keep running: a hidden one does not answer commands.
+ */
+export const ActiveProject = createContext(true);
 
 /**
  * AVA's commands: each has a name, a shortcut and a place in the ⌘K palette. A key press or the palette emits the
@@ -135,8 +141,10 @@ export function runCommand(id: CommandId) {
 export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId) => void) {
   const latest = useRef(handler);
   latest.current = handler;
+  const active = useContext(ActiveProject);
   const ids = Array.isArray(id) ? id.join(' ') : id;
   useEffect(() => {
+    if (!active) return undefined;
     const wanted = new Set(ids.split(' '));
     const listener = (event: Event) => {
       if (!(event instanceof CustomEvent) || !isCommand(event.detail)) return;
@@ -144,7 +152,7 @@ export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId)
     };
     window.addEventListener(EVENT, listener);
     return () => window.removeEventListener(EVENT, listener);
-  }, [ids]);
+  }, [ids, active]);
 }
 
 const isMac = navigator.platform.toLowerCase().includes('mac');
@@ -257,7 +265,9 @@ export function requestOpenFile(path: string, line?: number) {
 export function useOpenFileRequest(handler: (path: string, line?: number) => void) {
   const latest = useRef(handler);
   latest.current = handler;
+  const active = useContext(ActiveProject);
   useEffect(() => {
+    if (!active) return undefined;
     const listener = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
@@ -268,5 +278,5 @@ export function useOpenFileRequest(handler: (path: string, line?: number) => voi
     };
     window.addEventListener(OPEN_FILE, listener);
     return () => window.removeEventListener(OPEN_FILE, listener);
-  }, []);
+  }, [active]);
 }

@@ -109,6 +109,9 @@ export function App() {
 
   // Falls back to the first project when none is chosen or the chosen one was deleted.
   const selected = projects?.find((p) => p.id === selectedId) ?? projects?.[0] ?? null;
+  // The projects opened since launch: they stay mounted, so their terminals outlive a visit elsewhere.
+  const [opened, setOpened] = useState<string[]>([]);
+  if (selected && !home && !opened.includes(selected.id)) setOpened([...opened, selected.id]);
 
   useShortcuts();
   const [palette, setPalette] = useState<PaletteMode | null>(null);
@@ -212,18 +215,27 @@ export function App() {
         <main
           className={`mr-2 ${sidebar ? '' : 'ml-2'} flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel`}
         >
-          {selected && !home && (
-            <ProjectView
-              key={selected.id}
-              onDelete={() => void deleteProject(selected)}
-              project={selected}
-              actions={actions}
-              github={github}
-              onOpenSettings={() => setSettings('accounts')}
-              tab={projectTab}
-              onTab={setProjectTab}
-            />
-          )}
+          {/* Every project opened since launch stays mounted, the others hidden: leaving one for another or for Home
+              never closes its terminals, nor the agents running in them. */}
+          {(projects ?? [])
+            .filter((p) => opened.includes(p.id))
+            .map((p) => {
+              const on = !home && p.id === selected?.id;
+              return (
+                <div key={p.id} className={on ? 'contents' : 'hidden'}>
+                  <ProjectView
+                    active={on}
+                    onDelete={() => void deleteProject(p)}
+                    project={p}
+                    actions={actions}
+                    github={github}
+                    onOpenSettings={() => setSettings('accounts')}
+                    tab={projectTab}
+                    onTab={setProjectTab}
+                  />
+                </div>
+              );
+            })}
           {(home || !selected) && projects && (
             <HomeView
               projects={projects}
