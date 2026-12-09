@@ -391,6 +391,7 @@ mod tests {
             .collect();
         assert!(names.contains(&"getCurrentSelection".to_owned()));
         assert!(names.contains(&"openFile".to_owned()));
-        assert!(!names.contains(&"openDiff".to_owned()));
+        assert!(names.contains(&"openDiff".to_owned()));
+        assert!(names.contains(&"close_tab".to_owned()));
     }
 }
