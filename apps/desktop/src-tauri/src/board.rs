@@ -386,8 +386,8 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_tasks",
-            "description": "A project's board: every task with its id, status, priority, version, parent, links, tags, \
-                description and comments. Archived tasks are left out unless `archived` is true, which lists only them.",
+            "description": "A project's board: every task with its id, key (STO-12), status, priority, version, parent, \
+                links, tags, estimate, description, checklist progress and comments. Archived tasks are left out unless `archived` is true, which lists only them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -411,6 +411,10 @@ fn tools() -> Vec<Value> {
                     "version": { "type": "string", "description": "The version that ships it, e.g. 0.2.0." },
                     "services": services,
                     "tags": tags,
+                    "estimate": {
+                        "type": "integer",
+                        "description": "Story points, 0 to 100; on update, 0 removes it.",
+                    },
                     "parent_id": { "type": "string" },
                     "assignee": {
                         "type": "string",
@@ -424,7 +428,9 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "update_task",
             "description": "Changes a task: its status (to move it on the board), title, description, priority, \
-                pull request or issue link, assignee, parent. Fields left out stay as they are.",
+                pull request or issue link, assignee, parent. Fields left out stay as they are. `task_id` takes the id, \
+                the key (STO-12) or the number (12): use the key in branch names and commits. The description's \
+                `- [ ]` list is the task's checklist; tick items with `- [x]`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -440,6 +446,10 @@ fn tools() -> Vec<Value> {
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
                     "services": services,
                     "tags": tags,
+                    "estimate": {
+                        "type": "integer",
+                        "description": "Story points, 0 to 100; on update, 0 removes it.",
+                    },
                     "blocked_by": {
                         "type": "array",
                         "items": { "type": "string" },
@@ -536,6 +546,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         "yours": caller.project.as_deref() == Some(p.id.as_str()),
                         "writable": may_write(d, caller, &p.id),
                         "team": p.team.members.len(),
+                        "wipLimits": p.settings.get("board.wipLimits"),
                     })
                 })
                 .collect();
@@ -555,6 +566,11 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         let mut task = json!(t);
                         if let Some(task) = task.as_object_mut() {
                             task.remove("activity");
+                            task.insert("key".into(), json!(tasks::key_of(p, t)));
+                            let (done, total) = tasks::checklist(&t.description);
+                            if total > 0 {
+                                task.insert("checklist".into(), json!({ "done": done, "total": total }));
+                            }
                             // Not to be started yet: the tasks it waits on.
                             let waiting: Vec<&str> = tasks::open_blockers(p, t).iter().map(|b| b.id.as_str()).collect();
                             if !waiting.is_empty() {
@@ -590,12 +606,14 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let version = text("version");
                 let services = services_of(p, args.get("services"))?;
                 let tags = tags_of(args.get("tags"));
+                let estimate = estimate_of(args)?;
                 if description.is_some()
                     || priority.is_some()
                     || version.is_some()
                     || services.is_some()
                     || tags.is_some()
                     || assignee.is_some()
+                    || estimate.is_some()
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
@@ -611,17 +629,21 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     if assignee.is_some() {
                         fields.assignee = Some(assignee.clone());
                     }
+                    if let Some(estimate) = estimate {
+                        fields.estimate = Some(estimate);
+                    }
                     tasks::update(p, &created, fields, &actor)?;
                 }
-                Ok((p.clone(), created, assignee))
+                let note = wip_note(p, &created);
+                Ok((p.clone(), created, assignee, note))
             })?;
-            let (project, created, assignee) = project;
+            let (project, created, assignee, note) = project;
             let project_id = project.id.clone();
             changed(project);
             if let Some(member) = assignee {
                 crate::workforce::tell_assigned(app, caller, &project_id, &created, &member);
             }
-            Ok(format!("Created task {created}."))
+            Ok(format!("Created task {created}.{note}"))
         }
         "update_task" => {
             let project = text("project").unwrap_or_default();
@@ -631,6 +653,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 guard(d, caller, index)?;
                 let actor = by(d);
                 let p = &mut d.projects[index];
+                let id = tasks::task_id(p, &id).ok_or("No task has this id, key or number.")?;
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
                 if let Some(status) = text("status") {
@@ -675,11 +698,15 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(ids) = tags_of(args.get("blocked_by")) {
                     fields.blocked_by = Some(ids);
                 }
+                if let Some(estimate) = estimate_of(args)? {
+                    fields.estimate = Some(estimate);
+                }
                 let before = d.projects[index]
                     .tasks
                     .iter()
                     .find(|t| t.id == id)
                     .and_then(|t| t.assignee.clone());
+                let was = d.projects[index].tasks.iter().find(|t| t.id == id).map(|t| t.status);
                 if let Some(assignee) = text("assignee") {
                     fields.assignee = Some(member_of(&*d, index, &assignee)?);
                 }
@@ -689,15 +716,20 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(parent) = text("parent_id") {
                     tasks::reparent(p, &id, Some(parent), &actor)?;
                 }
-                Ok((p.clone(), given))
+                let note = if was == p.tasks.iter().find(|t| t.id == id).map(|t| t.status) {
+                    String::new()
+                } else {
+                    wip_note(p, &id)
+                };
+                Ok((p.clone(), given, id, note))
             })?;
-            let (project, given) = project;
+            let (project, given, id, note) = project;
             let project_id = project.id.clone();
             changed(project);
             if let Some(member) = given {
                 crate::workforce::tell_assigned(app, caller, &project_id, &id, &member);
             }
-            Ok(format!("Updated task {id}."))
+            Ok(format!("Updated task {id}.{note}"))
         }
         "add_comment" => {
             let project = text("project").unwrap_or_default();
@@ -708,6 +740,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 guard(d, caller, index)?;
                 let actor = by(d);
                 let p = &mut d.projects[index];
+                let id = tasks::task_id(p, &id).ok_or("No task has this id, key or number.")?;
                 tasks::comment(p, &id, &body, &actor)?;
                 Ok(p.clone())
             })?;
@@ -723,6 +756,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 guard(d, caller, index)?;
                 let actor = by(d);
                 let p = &mut d.projects[index];
+                let id = tasks::task_id(p, &id).ok_or("No task has this id, key or number.")?;
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
                 fields.archived = archived;
@@ -739,6 +773,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let index = position(&d.projects, &project)?;
                 guard(d, caller, index)?;
                 let p = &mut d.projects[index];
+                let id = tasks::task_id(p, &id).ok_or("No task has this id, key or number.")?;
                 tasks::delete(p, &id)?;
                 Ok(p.clone())
             })?;
@@ -748,6 +783,33 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
         _ => crate::workforce::call(name, args, app, caller)
             .unwrap_or_else(|| Err(format!("{name} is not a tool of AVA Code's boards."))),
     }
+}
+
+/// What to tell an agent whose task now sits in a column over its WIP limit.
+fn wip_note(project: &Project, id: &str) -> String {
+    let Some(status) = project.tasks.iter().find(|t| t.id == id).map(|t| t.status) else {
+        return String::new();
+    };
+    let count = tasks::in_column(project, status);
+    match tasks::wip_limit(project, status) {
+        Some(limit) if count > limit as usize => format!(
+            " Note: {} has {count} tasks, over its WIP limit of {limit}.",
+            status.label()
+        ),
+        _ => String::new(),
+    }
+}
+
+/// An `estimate` argument: `None` when left out, `Some(None)` for 0 (removes it).
+fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
+    let Some(value) = args.get("estimate").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let points = value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or("The estimate is a whole number of story points.")?;
+    Ok(Some(Some(points).filter(|n| *n > 0)))
 }
 
 /// A `tags` argument: strings, or nothing when left out.

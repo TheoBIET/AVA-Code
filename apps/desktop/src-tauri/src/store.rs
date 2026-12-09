@@ -107,6 +107,12 @@ pub struct Project {
     /// The Railway project linked in Settings: its tab shows the environments, services and usage.
     #[serde(default)]
     pub railway_project_id: Option<String>,
+    /// The prefix of its task keys (`STO` in `STO-12`).
+    #[serde(default)]
+    pub key: String,
+    /// The last task number given; numbers are never reused.
+    #[serde(default)]
+    pub task_seq: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -229,6 +235,8 @@ mod tests {
                     history: vec![],
                     team: Default::default(),
                     railway_project_id: None,
+                    key: String::new(),
+                    task_seq: 0,
                 });
                 Ok(())
             })

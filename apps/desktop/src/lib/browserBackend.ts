@@ -1654,6 +1654,7 @@ export const browserBackend: Backend = {
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
+      number: Math.max(0, ...project.tasks.map((t) => t.number ?? 0)) + 1,
       priority: priority ?? null,
       version: version ?? null,
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),

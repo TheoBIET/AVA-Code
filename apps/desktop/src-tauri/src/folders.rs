@@ -376,6 +376,8 @@ mod tests {
             history: vec![],
             team: Default::default(),
             railway_project_id: None,
+            key: String::new(),
+            task_seq: 0,
         }
     }
 

@@ -10,6 +10,9 @@ use crate::store::{Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
 
+/// The most story points a task can have.
+pub const MAX_ESTIMATE: u32 = 100;
+
 /// How many levels of sub-tasks a board task can have: sub-tasks, and their own sub-tasks.
 pub const MAX_DEPTH: usize = 2;
 
@@ -76,6 +79,12 @@ pub struct Task {
     /// The team member working on it (`bots::Member::id`); the people of its pull request are shown apart.
     #[serde(default)]
     pub assignee: Option<String>,
+    /// Story points.
+    #[serde(default)]
+    pub estimate: Option<u32>,
+    /// Its number in the project, for its key (`STO-12`); 0 until numbered.
+    #[serde(default)]
+    pub number: u32,
     #[serde(default)]
     pub comments: Vec<Comment>,
     /// What happened to the task, oldest first: who changed what, from what to what.
@@ -104,7 +113,7 @@ pub struct Activity {
     pub at: u64,
     /// `you` or `agent`.
     pub actor: String,
-    /// `created`, `status`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `archived`,
+    /// `created`, `status`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `estimate`, `archived`,
     /// `restored`, `commented`.
     pub action: String,
     #[serde(default)]
@@ -209,6 +218,9 @@ pub struct TaskFields {
     /// The member working on it: left out, it stays; `null`, nobody.
     #[serde(default, deserialize_with = "given")]
     pub(crate) assignee: Option<Option<String>>,
+    /// Story points: left out, they stay; `null`, none.
+    #[serde(default, deserialize_with = "given")]
+    pub(crate) estimate: Option<Option<u32>>,
 }
 
 /// A field that was given, even as `null`: `Some(None)`, where a missing one stays `None`.
@@ -236,6 +248,7 @@ impl TaskFields {
             tags: Some(task.tags.clone()),
             blocked_by: Some(task.blocked_by.clone()),
             assignee: Some(task.assignee.clone()),
+            estimate: Some(task.estimate),
         }
     }
 }
@@ -371,6 +384,11 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         tags: Vec::new(),
         blocked_by: Vec::new(),
         assignee: None,
+        estimate: None,
+        number: {
+            project.task_seq += 1;
+            project.task_seq
+        },
         comments: Vec::new(),
         activity: vec![Activity {
             at: created_at,
@@ -448,6 +466,10 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
             .and_then(|t| t.assignee.clone()),
     };
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    let estimate = fields.estimate.unwrap_or(task.estimate);
+    if estimate.is_some_and(|e| e > MAX_ESTIMATE) {
+        return Err(format!("An estimate goes up to {MAX_ESTIMATE} points."));
+    }
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
     let archiving = task.archived != archived;
     // What changed, for the activity log; the description and services are left out.
@@ -475,6 +497,11 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     );
     differs("blockedBy", blockers_before, blockers_after);
     differs("assignee", task.assignee.clone(), assignee.clone());
+    differs(
+        "estimate",
+        task.estimate.map(|e| e.to_string()),
+        estimate.map(|e| e.to_string()),
+    );
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
     }
@@ -495,6 +522,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.tags = tags;
     task.blocked_by = blocked_by;
     task.assignee = assignee;
+    task.estimate = estimate;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
@@ -719,6 +747,117 @@ pub(crate) fn migrate(data: &mut crate::store::Data) {
             task.service_ids.push(id.clone());
         }
     }
+    for project in &mut data.projects {
+        number_tasks(project);
+    }
+}
+
+/// The key a project gets from its name: the first three ASCII letters of its first word, upper-case.
+pub(crate) fn key_from(name: &str) -> String {
+    let key: String = name
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .take(3)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if key.is_empty() { "TSK".to_owned() } else { key }
+}
+
+/// Files from before task keys: gives the project a key and numbers its tasks in the order they were created.
+fn number_tasks(project: &mut Project) {
+    if project.key.is_empty() {
+        project.key = key_from(&project.name);
+    }
+    let mut seq = project
+        .task_seq
+        .max(project.tasks.iter().map(|t| t.number).max().unwrap_or(0));
+    let mut unnumbered: Vec<usize> = (0..project.tasks.len())
+        .filter(|&i| project.tasks[i].number == 0)
+        .collect();
+    unnumbered.sort_by_key(|&i| project.tasks[i].created_at);
+    for i in unnumbered {
+        seq += 1;
+        project.tasks[i].number = seq;
+    }
+    project.task_seq = seq;
+}
+
+/// A task from what an agent wrote: its id, its key (`STO-12`) or its number (`12`).
+pub(crate) fn task_id(project: &Project, given: &str) -> Option<String> {
+    let given = given.trim();
+    if let Some(task) = project.tasks.iter().find(|t| t.id == given) {
+        return Some(task.id.clone());
+    }
+    let number = match given.rsplit_once('-') {
+        Some((key, n)) if key.eq_ignore_ascii_case(&project.key) => n,
+        Some(_) => return None,
+        None => given,
+    };
+    let number: u32 = number.parse().ok()?;
+    project.tasks.iter().find(|t| t.number == number).map(|t| t.id.clone())
+}
+
+/// The task's key: `STO-12`.
+pub(crate) fn key_of(project: &Project, task: &Task) -> String {
+    format!("{}-{}", project.key, task.number)
+}
+
+/// The items of the description's Markdown task list, done and in all.
+pub(crate) fn checklist(description: &str) -> (u32, u32) {
+    let (mut done, mut total) = (0, 0);
+    for line in description.lines() {
+        let line = line.trim_start();
+        let Some(rest) = line.strip_prefix(['-', '*', '+']).and_then(|r| r.strip_prefix(' ')) else {
+            continue;
+        };
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 4 && bytes[0] == b'[' && bytes[2] == b']' && bytes[3] == b' ' {
+            match bytes[1] {
+                b' ' => total += 1,
+                b'x' | b'X' => {
+                    total += 1;
+                    done += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    (done, total)
+}
+
+/// The most tasks a column should hold, when the project sets one (`board.wipLimits` in its settings).
+pub(crate) fn wip_limit(project: &Project, status: Status) -> Option<u32> {
+    let key = serde_json::to_value(status).ok()?;
+    let limit = project.settings.get("board.wipLimits")?.get(key.as_str()?)?.as_u64()?;
+    u32::try_from(limit).ok().filter(|n| *n > 0)
+}
+
+impl Status {
+    /// The column's name.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Backlog => "Backlog",
+            Self::Draft => "Draft",
+            Self::Todo => "Todo",
+            Self::InProgress => "In progress",
+            Self::InTesting => "In testing",
+            Self::InReview => "In review",
+            Self::WaitingForMerge => "Waiting for merge",
+            Self::Done => "Done",
+        }
+    }
+}
+
+/// The board tasks in the column, archived ones and sub-tasks apart.
+pub(crate) fn in_column(project: &Project, status: Status) -> usize {
+    project
+        .tasks
+        .iter()
+        .filter(|t| !t.archived && t.status == status)
+        .count()
 }
 
 fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>> {
@@ -775,6 +914,70 @@ mod tests {
             ]
         );
         assert_eq!(task.comments[0].body, "Looks done");
+    }
+
+    #[test]
+    fn estimates_are_kept_cleared_and_capped() {
+        let mut p = project();
+        let id = add(&mut p, "Size it", None, None).unwrap();
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = Some(Some(5));
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].estimate, Some(5));
+        // Left out, it stays.
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = None;
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].estimate, Some(5));
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = Some(Some(101));
+        assert!(update(&mut p, &id, fields, YOU).is_err());
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = Some(None);
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].estimate, None);
+        let log: Vec<(&str, Option<&str>)> = p.tasks[0]
+            .activity
+            .iter()
+            .map(|a| (a.action.as_str(), a.to.as_deref()))
+            .collect();
+        assert_eq!(log, [("created", None), ("estimate", Some("5")), ("estimate", None)]);
+    }
+
+    #[test]
+    fn numbers_tasks_and_finds_them_by_key() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"Halden store","createdAt":1,"tasks":[
+                {"id":"b","title":"B","createdAt":20,"serviceIds":[]},
+                {"id":"a","title":"A","createdAt":10,"serviceIds":[]}]}"#,
+        )
+        .unwrap();
+        number_tasks(&mut p);
+        assert_eq!(p.key, "HAL");
+        assert_eq!(p.task_seq, 2);
+        assert_eq!(key_of(&p, &p.tasks[1]), "HAL-1");
+        assert_eq!(task_id(&p, "hal-2").as_deref(), Some("b"));
+        assert_eq!(task_id(&p, "1").as_deref(), Some("a"));
+        assert_eq!(task_id(&p, "b").as_deref(), Some("b"));
+        assert_eq!(task_id(&p, "XYZ-1"), None);
+        // Deleting leaves a gap: numbers are never reused.
+        delete(&mut p, "b").unwrap();
+        let id = add(&mut p, "C", None, None).unwrap();
+        assert_eq!(p.tasks.iter().find(|t| t.id == id).unwrap().number, 3);
+        assert_eq!(key_from("42 !"), "TSK");
+    }
+
+    #[test]
+    fn reads_the_checklist_and_the_wip_limit() {
+        let text = "Intro\n- [x] one\n  * [ ] two\n+ [X] three\n- [] no\n- [y] no\n- [ ]no\n[ ] no";
+        assert_eq!(checklist(text), (2, 3));
+        assert_eq!(checklist("nothing"), (0, 0));
+        let mut p = project();
+        assert_eq!(wip_limit(&p, Status::InProgress), None);
+        p.settings
+            .insert("board.wipLimits".into(), serde_json::json!({ "inProgress": 3 }));
+        assert_eq!(wip_limit(&p, Status::InProgress), Some(3));
+        assert_eq!(wip_limit(&p, Status::Todo), None);
     }
 
     #[test]

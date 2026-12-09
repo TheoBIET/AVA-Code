@@ -337,6 +337,10 @@ export type Task = {
   blockedBy?: string[];
   /** The team member working on it (`Member.id`). */
   assignee?: string | null;
+  /** Story points. */
+  estimate?: number | null;
+  /** Its number in the project, for its key (`STO-12`). */
+  number?: number;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
@@ -350,7 +354,7 @@ export type TaskComment = { id: string; author: TaskActor; body: string; created
 export type TaskActivity = {
   at: number;
   actor: TaskActor;
-  /** created, status, priority, title, version, due, pullRequest, issue, tags, blockedBy, archived, restored, commented. */
+  /** created, status, priority, title, version, due, pullRequest, issue, tags, blockedBy, estimate, archived, restored, commented. */
   action: string;
   from?: string | null;
   to?: string | null;
@@ -365,7 +369,7 @@ export type TaskView = {
   groupBy: TaskGroupBy | null;
 };
 
-export type TaskGroupBy = 'status' | 'priority' | 'version' | 'service';
+export type TaskGroupBy = 'status' | 'priority' | 'version' | 'service' | 'tag' | 'member';
 
 /** Empty lists match everything; `none` matches a task without the field. */
 export type TaskFilter = {
@@ -376,6 +380,9 @@ export type TaskFilter = {
   versions?: string[];
   links?: ('pullRequest' | 'issue' | 'none')[];
   dues?: ('overdue' | 'week' | 'none')[];
+  tags?: string[];
+  /** Member ids. */
+  members?: string[];
   /** The archived tasks only, in place of the others. */
   archived?: boolean;
 };
@@ -429,11 +436,14 @@ export type TaskFields = Pick<
   | 'tags'
   | 'blockedBy'
   | 'assignee'
+  | 'estimate'
 >;
 
 export type Project = {
   id: string;
   name: string;
+  /** The prefix of its task keys (`STO` in `STO-12`). */
+  key?: string;
   description: string;
   createdAt: number;
   services: Service[];

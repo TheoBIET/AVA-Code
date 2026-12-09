@@ -151,6 +151,8 @@ export function sentence({ action, from, to }: Activity): string {
       return set('the tags', to ?? '');
     case 'blockedBy':
       return to ? `made it wait on ${to}` : 'removed what it waited on';
+    case 'estimate':
+      return to ? `set the estimate to ${to} pts` : 'removed the estimate';
     case 'archived':
       return 'archived it';
     case 'restored':

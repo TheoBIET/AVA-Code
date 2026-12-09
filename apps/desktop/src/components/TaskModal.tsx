@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CircleDot,
   ExternalLink,
+  Gauge,
   GitBranch,
   GitPullRequest,
   Plus,
@@ -21,10 +22,12 @@ import { createPortal } from 'react-dom';
 import { MAX_TASK_DEPTH, type Project, type ProjectSessions, type Task, type TaskFields, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import {
+  ESTIMATES,
   PRIORITIES,
   STATUSES,
   ancestors,
   dueLabel,
+  keyOf,
   progress,
   servicesOf,
   shownServices,
@@ -121,6 +124,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
               </span>
             ))}
             <ChevronRight className="size-3.5 shrink-0 text-faint" />
+            {task.number ? <span className="shrink-0 font-mono text-[11px]">{keyOf(project, task)}</span> : null}
             <span className="truncate text-foreground">{task.title}</span>
           </nav>
           <IconButton
@@ -274,6 +278,22 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 {PRIORITIES.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
+                  </option>
+                ))}
+              </PropertySelect>
+            </Property>
+            <Property label="Estimate">
+              <Gauge className="size-3.5 shrink-0 text-muted" />
+              <PropertySelect
+                label="Estimate"
+                value={String(task.estimate ?? '')}
+                empty={!task.estimate}
+                onChange={(value) => void save({ estimate: value ? Number(value) : null })}
+              >
+                <option value="">No estimate</option>
+                {ESTIMATES.map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? 'point' : 'points'}
                   </option>
                 ))}
               </PropertySelect>

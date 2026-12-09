@@ -28,6 +28,12 @@ a task you create needs another done first, say so with `update_task` and `block
 | It is approved and waits to be merged | `status: "waitingForMerge"`                   |
 | It is merged or delivered             | `status: "done"`                              |
 
+Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
+the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
+(`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `estimate` sets story points. A column can
+have a WIP limit (`wipLimits` in `list_projects`): when a reply says a column is over it, finish work in it before
+starting more.
+
 Add what you learned that the next person needs to the description (keep what is there). Create sub-tasks
 (`create_task` with `parent_id`) for real pieces of a large task, not for every step.
 

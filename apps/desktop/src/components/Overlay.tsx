@@ -52,6 +52,8 @@ type Dialog = { title: string; body: string; choices: Choice<string>[]; resolve:
 type Overlay = {
   /** Opens a menu at the pointer instead of the system's. Call it from `onContextMenu`. */
   openMenu: (event: ReactMouseEvent, items: MenuItem[]) => void;
+  /** The same at a point of the window, for a menu a key opens. */
+  openMenuAt: (x: number, y: number, items: MenuItem[]) => void;
   /** Asks before something that cannot be undone; resolves to whether the user confirmed. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
   /** Asks to pick one of a few choices, Cancel aside; resolves to the choice, or null for Cancel. */
@@ -79,6 +81,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     event.stopPropagation();
     setMenu({ x: event.clientX, y: event.clientY, items });
   }, []);
+  const openMenuAt = useCallback((x: number, y: number, items: MenuItem[]) => setMenu({ x, y, items }), []);
 
   const choose = useCallback(
     <T extends string>(options: ChooseOptions<T>) =>
@@ -123,7 +126,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('contextmenu', onContextMenu);
   }, []);
 
-  const value = useMemo(() => ({ openMenu, confirm, choose }), [openMenu, confirm, choose]);
+  const value = useMemo(() => ({ openMenu, openMenuAt, confirm, choose }), [openMenu, openMenuAt, confirm, choose]);
   const close = (id: string | null) => {
     dialog?.resolve(id);
     setDialog(null);

@@ -38,7 +38,43 @@ export function taskFields(task: Task): TaskFields {
     tags: task.tags ?? [],
     blockedBy: task.blockedBy ?? [],
     assignee: task.assignee ?? null,
+    estimate: task.estimate ?? null,
   };
+}
+
+/** The story points a task can be given. */
+export const ESTIMATES = [1, 2, 3, 5, 8, 13];
+
+/** The points of the tasks, or null when none has an estimate. */
+export function points(tasks: Task[]): number | null {
+  const sized = tasks.filter((t) => t.estimate);
+  return sized.length ? sized.reduce((sum, t) => sum + (t.estimate ?? 0), 0) : null;
+}
+
+/** A task's key: `STO-12`; empty until it is numbered. */
+export function keyOf(project: Project, task: Task): string {
+  return task.number ? `${project.key || 'TSK'}-${task.number}` : '';
+}
+
+/** The items of the description's Markdown task list (`- [ ]`, `- [x]`), done and in all. */
+export function checklist(description: string): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  for (const line of description.split('\n')) {
+    const item = /^\s*[-*+] \[( |x|X)\] /.exec(line);
+    if (!item) continue;
+    total += 1;
+    if (item[1] !== ' ') done += 1;
+  }
+  return { done, total };
+}
+
+/** The most tasks the column should hold, when the project sets one. */
+export function wipLimit(project: Project, status: TaskStatus): number | null {
+  const limits = project.settings?.['board.wipLimits'];
+  if (!limits || typeof limits !== 'object') return null;
+  const limit = Object.entries(limits).find(([key]) => key === status)?.[1];
+  return typeof limit === 'number' && limit > 0 ? limit : null;
 }
 
 /** The versions tasks name, newest first (numbers compared as numbers). */
@@ -53,10 +89,11 @@ export function servicesOf(project: Project, task: Task): Service[] {
 }
 
 /** Does the task pass the filter? Empty lists let everything through. */
-export function matches(task: Task, filter: TaskFilter): boolean {
+export function matches(project: Project, task: Task, filter: TaskFilter): boolean {
   if (Boolean(task.archived) !== Boolean(filter.archived)) return false;
   const text = filter.text?.trim().toLowerCase();
-  if (text && !`${task.title}\n${task.description}`.toLowerCase().includes(text)) return false;
+  if (text && !`${task.title}\n${task.description}`.toLowerCase().includes(text) && !keyMatches(project, task, text))
+    return false;
   const any = <T>(list: T[] | undefined, test: (value: T) => boolean) => !list?.length || list.some(test);
   return (
     any(filter.statuses, (s) => task.status === s) &&
@@ -64,8 +101,16 @@ export function matches(task: Task, filter: TaskFilter): boolean {
     any(filter.services, (s) => (s === 'none' ? task.serviceIds.length === 0 : task.serviceIds.includes(s))) &&
     any(filter.versions, (v) => (v === 'none' ? !task.version : task.version === v)) &&
     any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
-    any(filter.dues, (d) => dueIs(task, d))
+    any(filter.dues, (d) => dueIs(task, d)) &&
+    any(filter.tags, (t) => (t === 'none' ? !task.tags?.length : Boolean(task.tags?.includes(t)))) &&
+    any(filter.members, (m) => (m === 'none' ? !task.assignee : task.assignee === m))
   );
+}
+
+/** `STO-12` or `12` finds the task. */
+function keyMatches(project: Project, task: Task, text: string): boolean {
+  if (!task.number) return false;
+  return keyOf(project, task).toLowerCase() === text || String(task.number) === text;
 }
 
 /** Today as `YYYY-MM-DD`, in local time. */
@@ -96,10 +141,16 @@ export function dueLabel(task: Task): { text: string; late: boolean } | null {
 
 /** How many conditions the filter sets (the search aside). */
 export function filterCount(filter: TaskFilter): number {
-  return [filter.statuses, filter.priorities, filter.services, filter.versions, filter.links, filter.dues].reduce(
-    (n, list) => n + (list?.length ? 1 : 0),
-    filter.archived ? 1 : 0,
-  );
+  return [
+    filter.statuses,
+    filter.priorities,
+    filter.services,
+    filter.versions,
+    filter.links,
+    filter.dues,
+    filter.tags,
+    filter.members,
+  ].reduce((n, list) => n + (list?.length ? 1 : 0), filter.archived ? 1 : 0);
 }
 
 export function isStarted(status: TaskStatus): boolean {

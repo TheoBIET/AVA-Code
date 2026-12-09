@@ -46,6 +46,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
     store.write(|d| {
         let project = Project {
             id: Uuid::new_v4().to_string(),
+            key: crate::tasks::key_from(&name),
             name,
             description: String::new(),
             created_at: now(),
@@ -64,6 +65,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             history: vec![],
             team: Default::default(),
             railway_project_id: None,
+            task_seq: 0,
         };
         d.projects.push(project.clone());
         Ok(project)

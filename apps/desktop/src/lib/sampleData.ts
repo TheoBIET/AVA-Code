@@ -64,7 +64,19 @@ function service(id: string, name: string, url: string): Service {
 }
 
 type Extra = Partial<
-  Pick<Task, 'priority' | 'version' | 'due' | 'pullRequest' | 'issue' | 'description' | 'parentId' | 'blockedBy'>
+  Pick<
+    Task,
+    | 'priority'
+    | 'version'
+    | 'due'
+    | 'pullRequest'
+    | 'issue'
+    | 'description'
+    | 'parentId'
+    | 'blockedBy'
+    | 'estimate'
+    | 'tags'
+  >
 > & {
   services?: string[];
 };
@@ -200,6 +212,21 @@ const stripeTask = `The card field is a plain input that posts to our API. Repla
 > Keep the form on our page: no redirect to Stripe Checkout (decided on Dec 2, see the memory).`;
 
 export function sampleProjects(): Project[] {
+  const keys: Record<string, string> = {
+    'sample-checkout': 'STO',
+    'sample-tidewater': 'TID',
+    'sample-atlas': 'ATL',
+    'sample-relay': 'REL',
+  };
+  // Keys and numbers as the app gives them: tasks numbered in board order.
+  return rawProjects().map((project) => ({
+    ...project,
+    key: keys[project.id],
+    tasks: project.tasks.map((t, i) => ({ ...t, number: i + 1 })),
+  }));
+}
+
+function rawProjects(): Project[] {
   return [
     {
       id: 'sample-checkout',
@@ -228,6 +255,8 @@ export function sampleProjects(): Project[] {
       ],
       tasks: [
         task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
+          tags: ['payments'],
+          estimate: 8,
           ...p('high'),
           version: '2.5.0',
           services: ['s1'],
@@ -239,12 +268,20 @@ export function sampleProjects(): Project[] {
         task('t1c', '3-D Secure challenge', 'todo', { services: ['s1'], parentId: 't1' }),
         task('t1c1', 'Test cards for each bank flow', 'todo', { services: ['s1'], parentId: 't1c' }),
         task('t2', 'Idempotency keys on payment intents', 'inReview', {
+          tags: ['payments', 'backend'],
+          estimate: 3,
           ...p('urgent'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/88',
         }),
         task('t3', 'Partial refunds from the back office', 'inProgress', {
+          estimate: 5,
+          description: `Refund part of an order from the back office.
+
+- [x] Refund amount field, capped at what was paid
+- [x] Payments API: refund endpoint with an idempotency key
+- [ ] Receipt email says what was refunded`,
           ...p('medium'),
           version: '2.5.0',
           services: ['s2', 's1'],
@@ -252,40 +289,55 @@ export function sampleProjects(): Project[] {
           pullRequest: 'https://github.com/halden/payments-api/pull/91',
         }),
         task('t4', 'Receipt email in the shopper’s language', 'todo', {
+          estimate: 2,
           ...p('medium'),
           version: '2.5.0',
           services: ['s3'],
           due: inDays(6),
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
+          estimate: 3,
           ...p('medium'),
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/212',
         }),
         task('t6', 'Tax per country, from the shipping address', 'inTesting', {
+          estimate: 5,
           ...p('high'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/87',
         }),
         task('t7', 'Address autocomplete', 'inTesting', {
+          estimate: 2,
           ...p('low'),
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/219',
         }),
         task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
+          tags: ['performance'],
+          estimate: 5,
           ...p('high'),
           // Retries under load would charge twice without them.
           blockedBy: ['t2'],
           version: '2.5.0',
           services: ['s2'],
         }),
-        task('t9', 'Decide on the PayPal fallback', 'todo', { ...p('low'), due: inDays(-1) }),
-        task('t10', 'Saved cards for returning shoppers', 'backlog', { version: '2.6.0', services: ['s1', 's2'] }),
-        task('t11', 'Klarna in Germany and Sweden', 'backlog', { version: '2.6.0', services: ['s2'] }),
-        task('t12', 'Gift cards', 'draft', { services: ['s1'] }),
+        task('t9', 'Decide on the PayPal fallback', 'todo', {
+          tags: ['decision'],
+          estimate: 1,
+          ...p('low'),
+          due: inDays(-1),
+        }),
+        task('t10', 'Saved cards for returning shoppers', 'backlog', {
+          estimate: 8,
+          version: '2.6.0',
+          services: ['s1', 's2'],
+        }),
+        task('t11', 'Klarna in Germany and Sweden', 'backlog', { estimate: 13, version: '2.6.0', services: ['s2'] }),
+        task('t12', 'Gift cards', 'draft', { tags: ['design'], services: ['s1'] }),
         task('t13', 'Checkout mockups review', 'done', { version: '2.5.0', services: ['s1'] }),
         task('t14', 'Payment Intents in place of Charges', 'done', {
           ...p('high'),
@@ -305,6 +357,7 @@ export function sampleProjects(): Project[] {
       path: `${HOME}/dev/halden-store`,
       banner: pattern('rings', 'teal'),
       workspace: null,
+      settings: { 'board.wipLimits': { inProgress: 2, inTesting: 1 } },
     },
     {
       id: 'sample-tidewater',

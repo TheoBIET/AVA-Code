@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleDashed,
   CircleDot,
+  Gauge,
   GitBranch,
   GitPullRequest,
   Plus,
@@ -17,11 +18,16 @@ import {
 } from 'lucide-react';
 import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
 
-import type { NewTask, Person, Project, Task, TaskGroupBy } from '@/lib/api';
+import type { Bot, NewTask, Person, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
+import { peek } from '@/lib/cache';
 import {
+  ESTIMATES,
   PRIORITIES,
   STATUSES,
+  checklist,
   dueLabel,
+  keyOf,
+  points,
   progress,
   servicesOf,
   shownServices,
@@ -30,14 +36,16 @@ import {
   versionsOf,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
+import { botOf, memberName } from '@/lib/workforce';
 
 import { AvatarStack, assigneesOf, usePullRequestPeople, useTaskAssignees } from './Assignees';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
-import { TagChip } from './TaskActivity';
+import { TagChip, tagsOf } from './TaskActivity';
 import { NewTaskInput } from './TaskBoard';
+import { BotAvatar } from './team/BotAvatar';
 
 type Props = {
   project: Project;
@@ -48,16 +56,28 @@ type Props = {
   onOpen: (id: string) => void;
 };
 
-type Group = {
+export type Group = {
   id: string;
   label: string;
   icon: ReactNode;
   tasks: Task[];
   /** What a task added to the group gets. */
   add: Omit<NewTask, 'title'>;
+  /** What a task dropped in the group takes on, for the fields the grouping reads. */
+  set?: Partial<TaskFields>;
 };
 
-type ColumnId = 'priority' | 'version' | 'service' | 'tags' | 'assignees' | 'links' | 'subTasks' | 'due';
+type ColumnId =
+  | 'priority'
+  | 'estimate'
+  | 'version'
+  | 'checklist'
+  | 'service'
+  | 'tags'
+  | 'assignees'
+  | 'links'
+  | 'subTasks'
+  | 'due';
 type SortId = 'name' | ColumnId;
 type Sort = { by: SortId; desc: boolean } | null;
 
@@ -77,7 +97,17 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
     width: '104px',
     key: ({ task }) => (task.priority ? PRIORITY_RANK(task) : null),
   },
+  { id: 'estimate', label: 'Points', width: '64px', key: ({ task }) => task.estimate || null },
   { id: 'version', label: 'Version', width: '88px', key: ({ task }) => task.version },
+  {
+    id: 'checklist',
+    label: 'Checklist',
+    width: '72px',
+    key: ({ task }) => {
+      const { done, total } = checklist(task.description);
+      return total ? done / total : null;
+    },
+  },
   {
     id: 'service',
     label: 'Service',
@@ -253,6 +283,9 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 {group.label}
               </span>
               <span className="text-[13px] text-muted tabular-nums">{group.tasks.length}</span>
+              {points(group.tasks) !== null && (
+                <span className="text-[13px] text-muted tabular-nums">· {points(group.tasks)} pts</span>
+              )}
               {
                 <button
                   type="button"
@@ -321,7 +354,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
 }
 
 /** What to do to the ticked tasks: their status, priority, version, or delete them. */
-function BulkBar({
+export function BulkBar({
   project,
   actions,
   tasks,
@@ -366,6 +399,22 @@ function BulkBar({
         }
       >
         <SignalHigh className="size-3.5" /> Priority
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={(e) =>
+          openMenu(e, [
+            ...ESTIMATES.map((n) => ({
+              label: `${n} ${n === 1 ? 'point' : 'points'}`,
+              onSelect: () => void all({ estimate: n }),
+            })),
+            'separator',
+            { label: 'No estimate', onSelect: () => void all({ estimate: null }) },
+          ])
+        }
+      >
+        <Gauge className="size-3.5" /> Estimate
       </button>
       <button
         type="button"
@@ -449,6 +498,7 @@ function Rows({
   const people = useTaskAssignees(project.tasks, task);
   const { done, total } = progress(project.tasks, task.id);
   const due = dueLabel(task);
+  const list = checklist(task.description);
   const services = servicesOf(project, task);
   const service = services[0];
   const save = (changes: Partial<Task>) =>
@@ -483,6 +533,16 @@ function Rows({
           <PriorityIcon priority={task.priority} />
           {PRIORITIES.find((p) => p.id === task.priority)?.label ?? <span className="text-faint">—</span>}
         </button>
+      </span>
+    ),
+    estimate: (
+      <span key="estimate" role="cell" className="text-muted tabular-nums">
+        {task.estimate ? task.estimate : <span className="text-faint">—</span>}
+      </span>
+    ),
+    checklist: (
+      <span key="checklist" role="cell" className="text-muted tabular-nums">
+        {list.total > 0 ? `${list.done}/${list.total}` : <span className="text-faint">—</span>}
       </span>
     ),
     version: (
@@ -593,6 +653,9 @@ function Rows({
           >
             <StatusIcon status={task.status} className={`size-3.5 ${statusColor(task.status)}`} />
           </button>
+          {task.number ? (
+            <span className="shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>
+          ) : null}
           <span className={`truncate ${task.status === 'done' ? 'text-muted line-through' : ''}`}>{task.title}</span>
         </span>
         {columns.map((id) => cells[id])}
@@ -616,9 +679,50 @@ function Rows({
   );
 }
 
-function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
-  const none = (label: string, list: Task[], add: Group['add']): Group[] =>
-    list.length ? [{ id: 'none', label, icon: null, tasks: list, add }] : [];
+/** The groups a grouping makes of the tasks: the board's lanes, and the list's sections. */
+export function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
+  const none = (label: string, list: Task[], add: Group['add'], set?: Group['set']): Group[] =>
+    list.length ? [{ id: 'none', label, icon: null, tasks: list, add, set }] : [];
+  if (by === 'tag') {
+    const first = (t: Task) => t.tags?.[0];
+    return [
+      ...tagsOf(tasks)
+        .map((tag) => ({
+          id: tag,
+          label: tag,
+          icon: <Tag className="size-3.5 text-muted" />,
+          tasks: tasks.filter((t) => first(t) === tag),
+          add: {},
+        }))
+        .filter((g) => g.tasks.length > 0),
+      ...none(
+        'No tag',
+        tasks.filter((t) => !first(t)),
+        {},
+      ),
+    ];
+  }
+  if (by === 'member') {
+    const bots = peek<Bot[]>('workforce.bots') ?? [];
+    return [
+      ...(project.team?.members ?? [])
+        .map((m) => ({
+          id: m.id,
+          label: memberName(project, bots, m.id),
+          icon: <BotAvatar bot={botOf(project, bots, m)} size={16} />,
+          tasks: tasks.filter((t) => t.assignee === m.id),
+          add: {},
+          set: { assignee: m.id },
+        }))
+        .filter((g) => g.tasks.length > 0),
+      ...none(
+        'No member',
+        tasks.filter((t) => !t.assignee || !project.team?.members.some((m) => m.id === t.assignee)),
+        {},
+        { assignee: null },
+      ),
+    ];
+  }
   if (by === 'priority') {
     return [
       ...PRIORITIES.map((p) => ({
@@ -627,11 +731,13 @@ function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
         icon: <PriorityIcon priority={p.id} />,
         tasks: tasks.filter((t) => t.priority === p.id),
         add: { priority: p.id },
+        set: { priority: p.id },
       })).filter((g) => g.tasks.length > 0),
       ...none(
         'No priority',
         tasks.filter((t) => t.priority === null),
         {},
+        { priority: null },
       ),
     ];
   }
@@ -643,11 +749,13 @@ function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
         icon: null,
         tasks: tasks.filter((t) => t.version === v),
         add: { version: v },
+        set: { version: v },
       })),
       ...none(
         'No version',
         tasks.filter((t) => !t.version),
         {},
+        { version: null },
       ),
     ];
   }
