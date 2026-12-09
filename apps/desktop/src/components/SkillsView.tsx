@@ -491,7 +491,13 @@ function Report({ audit }: { audit: AuditState }) {
               <Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} />
               <div className="flex min-w-0 flex-col gap-0.5">
                 <p className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium">{a.provider}</span>
+                  <button
+                    type="button"
+                    onClick={() => void openUrl(`${audit.url}/security/${a.slug}`)}
+                    className="flex items-center gap-1 font-medium hover:underline"
+                  >
+                    {a.provider} <ExternalLink className="size-3 text-faint" />
+                  </button>
                   <span className={`text-xs ${tone}`}>{riskText(a)}</span>
                 </p>
                 {a.summary && <p className="text-muted">{a.summary}</p>}
@@ -509,10 +515,10 @@ function Report({ audit }: { audit: AuditState }) {
       </ul>
       <button
         type="button"
-        onClick={() => void openUrl(`${audit.url}/security`)}
+        onClick={() => void openUrl(audit.url)}
         className="flex items-center gap-1 self-start text-xs text-muted hover:text-foreground"
       >
-        Full reports on skills.sh <ExternalLink className="size-3.5" />
+        The skill on skills.sh <ExternalLink className="size-3.5" />
       </button>
     </div>
   );
