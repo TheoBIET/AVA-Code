@@ -20,6 +20,27 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.26 (2026-12-09)
+
+### New
+
+- Home has four tabs: Overview, Conversations, Memory and Hermes. Conversations lists what Hermes was asked, wherever
+  it was asked; Hermes holds its configuration.
+- The agents' memory: one Obsidian vault that Hermes owns and every agent shares, laid out as a shared memory (an
+  index of facts true for every project, decisions, conventions), a folder per project (its index, notes and daily
+  log), team journals and an inbox of proposals. Home, Memory shows all of it, edits it and syncs it with GitHub.
+- Give the vault to Hermes (Home, Memory): AVA mounts it in Hermes's container, links Hermes's own memory into it,
+  loads its skills and schedules a consolidation every night at 03:00.
+- A project gets its folder in the vault as soon as it is added.
+- Hermes answers on Telegram and Discord: set the bot up from Home, Hermes, Connectors. The token goes straight to
+  Hermes; AVA keeps none.
+
+### Changed
+
+- The vault's old `Projects/<name>/` folders move into the new layout the first time Memory opens.
+- Claude Code, started from AVA, gets the whole vault and its rules, and no longer asks to trust the vault's folder at
+  every launch.
+
 ## 0.3.0-exp.25 (2026-12-09)
 
 ### New
