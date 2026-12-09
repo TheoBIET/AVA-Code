@@ -51,6 +51,10 @@ export type Buffer = {
   eol: Eol | null;
   /** The encoding or the line endings changed since the last save. */
   reformatted: boolean;
+  /** The file changed on disk while it had unsaved changes here: saving asks first. */
+  conflict: boolean;
+  /** The file is gone from the disk. */
+  deleted: boolean;
 };
 
 export type Reveal = { line: number; column: number; length?: number; at: number };
@@ -168,7 +172,8 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
         const current = buffersRef.current.get(path);
         // Unsaved changes win over the disk.
         if (current && current.text !== current.saved && current.text !== null) {
-          update(path, { saved: file.text, loading: false });
+          const conflict = current.conflict || (current.saved !== null && file.text !== current.saved);
+          update(path, { saved: file.text, loading: false, conflict, deleted: false });
           return;
         }
         // Unsaved changes from before AVA stopped, or from before switching worktree, come back.
@@ -183,9 +188,17 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
           encoding: file.encoding,
           eol: file.eol,
           reformatted: false,
+          conflict: false,
+          deleted: false,
         });
       } catch (e) {
-        update(path, { loading: false, error: errorMessage(e) });
+        const message = errorMessage(e);
+        // Gone from the disk: an open file keeps its text, marked as deleted.
+        if (/os error 2\b/.test(message) && buffersRef.current.get(path)?.text != null) {
+          update(path, { loading: false, deleted: true });
+        } else {
+          update(path, { loading: false, error: message });
+        }
       }
     },
     [projectId, canRead, update],
@@ -497,13 +510,18 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   );
 
   const save = useCallback(
-    async (path: string): Promise<boolean> => {
+    async (path: string, overwrite = false): Promise<boolean> => {
       const buffer = buffersRef.current.get(path);
       if (!buffer || buffer.text === null || (buffer.text === buffer.saved && !buffer.reformatted)) return true;
+      // Changed on disk meanwhile: never overwritten without being asked.
+      if (buffer.conflict && !overwrite) {
+        setError(`${path} changed on disk: save it with ⌘S to choose which version to keep.`);
+        return false;
+      }
       const text = buffer.text;
       try {
         await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
-        update(path, { saved: text, reformatted: false });
+        update(path, { saved: text, reformatted: false, conflict: false, deleted: false });
         keep(path, null);
         setError(null);
         return true;
@@ -531,7 +549,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const discard = useCallback(
     (path: string) => {
       const buffer = buffersRef.current.get(path);
-      if (buffer) update(path, { text: buffer.saved, reformatted: false, encoding: buffer.encoding, eol: buffer.eol });
+      if (buffer) update(path, { text: buffer.saved, reformatted: false, conflict: false });
       keep(path, null);
     },
     [update, keep],
@@ -579,6 +597,11 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     saveAll,
     unsaved,
     discard,
+    /** Files changed on disk: the open ones are read again (unsaved changes stay, marked if the disk moved). */
+    diskChanged: (paths: string[]) => {
+      const changed = new Set(paths);
+      for (const path of loaded.current) if (changed.has(path)) void read(path);
+    },
     /** Reads the file again from the disk, dropping its unsaved changes. */
     revert: (path: string) => {
       discard(path);
@@ -662,6 +685,8 @@ function empty(): Buffer {
     encoding: null,
     eol: null,
     reformatted: false,
+    conflict: false,
+    deleted: false,
   };
 }
 

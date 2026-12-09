@@ -21,6 +21,7 @@ import { type FormEvent, useEffect, useRef, useState, type RefObject } from 'rea
 import { AGENT_NAMES, type AgentKind, type Project, api } from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { ActiveProject, shortcutLabel, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { watchFolder } from '@/lib/folderWatch';
 import { reportActivity } from '@/lib/presence';
 import {
   cutOff,
@@ -133,6 +134,14 @@ export function ProjectView({
     });
   }, [project.id, project.name, editorBuffers, unsaved, saveAll, discard]);
   useEffect(() => () => reportUnsaved(project.id, null), [project.id]);
+  // Open files follow the disk: what agents write shows at once.
+  const { diskChanged } = editorState;
+  const diskChangedRef = useRef(diskChanged);
+  diskChangedRef.current = diskChanged;
+  useEffect(
+    () => (project.path ? watchFolder(project.id, (change) => diskChangedRef.current(change.paths)) : undefined),
+    [project.id, project.path, project.workspace],
+  );
   // settings.json's files.autoSave: off, afterDelay (files.autoSaveDelay, 1 s) or onFocusChange (AVA loses focus).
   const autoSave = useSettingValue('files.autoSave');
   const autoSaveDelay = useSettingValue('files.autoSaveDelay');

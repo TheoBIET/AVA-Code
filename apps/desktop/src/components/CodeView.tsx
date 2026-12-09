@@ -196,7 +196,25 @@ export function CodeView({ project, editor, visible }: { project: Project; edito
 
   // A page AVA serves reloads when one of its files is saved.
   async function saveAndReload(path: string) {
-    await editor.save(path);
+    // Changed on disk while edited here (by an agent, often): which version stays.
+    if (buffers.get(path)?.conflict) {
+      const choice = await choose({
+        title: `${baseName(path)} changed on disk`,
+        body: 'It was changed outside the editor while you edited it here.',
+        choices: [
+          { id: 'theirs', label: 'Take the disk’s version' },
+          { id: 'mine', label: 'Keep mine' },
+        ],
+      });
+      if (choice === null) return;
+      if (choice === 'theirs') {
+        editor.revert(path);
+        return;
+      }
+      await editor.save(path, true);
+    } else {
+      await editor.save(path);
+    }
     for (const tab of tabs) {
       if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
         void browserGo(tab.path, 'reload').catch(() => {});
@@ -874,7 +892,11 @@ function GroupStrip({
                 />
               )}
               <TabIcon tab={tab} />
-              <span className={`truncate ${tab.preview ? 'italic' : ''}`}>{tabLabel(tab)}</span>
+              <span
+                className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
+              >
+                {tabLabel(tab)}
+              </span>
               <button
                 type="button"
                 aria-label={`Close ${tabLabel(tab)}`}

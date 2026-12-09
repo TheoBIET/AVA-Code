@@ -40,6 +40,7 @@ mod terminal;
 mod updates;
 mod usage;
 mod user_settings;
+mod watch;
 mod website;
 
 use tauri::Manager;
@@ -178,6 +179,7 @@ pub fn run() {
             app.manage(ide::Ide::start(app.handle().clone()));
             board::start(app.handle().clone());
             app.manage(browser::Servers::default());
+            app.manage(watch::Watches::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
@@ -340,6 +342,7 @@ pub fn run() {
             profile::profile,
             profile::save_profile,
             set_unsaved,
+            watch::watch_folder,
             quit_app,
             profile::github_profile,
             website::link_icon,

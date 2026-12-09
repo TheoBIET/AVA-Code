@@ -50,6 +50,7 @@ import {
 import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
 import { shortcutLabel } from '@/lib/commands';
 import { useIconUrl } from '@/lib/fileIcons';
+import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
 import { serveFile } from '@/lib/native';
 import type { OpenOptions } from '@/lib/useEditor';
@@ -176,6 +177,10 @@ export function FileExplorer({
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, [refresh]);
+  // Files written outside AVA's editor (agents): the tree and git status follow.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => (root ? watchFolder(project.id, () => refreshRef.current()) : undefined), [project.id, root]);
 
   useEffect(() => {
     void api.preferredEditor().then(setEditor);
