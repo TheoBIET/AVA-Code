@@ -15,6 +15,7 @@ mod hermes;
 mod lint;
 mod manifest;
 mod mcp;
+mod memory;
 mod pricing;
 mod projects;
 mod quota;
@@ -231,6 +232,10 @@ pub fn run() {
             hermes::hermes_versions,
             hermes::hermes_install,
             hermes::hermes_set_version,
+            memory::pick_vault,
+            memory::project_memory,
+            memory::read_note,
+            memory::write_note,
             docker::docker_action,
             mcp::remove_mcp,
             skills::project_skills,

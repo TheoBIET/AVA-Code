@@ -1,0 +1,146 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { Brain, ExternalLink, FileText, FolderOpen } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+
+import { type Project, type ProjectMemory, api, errorMessage } from '@/lib/api';
+import { loadSettings, useSettingValue } from '@/lib/appearance';
+
+import { MarkdownEditor } from './MarkdownEditor';
+import { Button } from './ui';
+
+export const VAULT_KEY = 'memory.vault';
+
+/**
+ * A project's memory: its folder in the Obsidian vault every project shares, `Projects/<name>/`. The notes, newest
+ * first, and the chosen one to read and edit. Agents follow the vault's AGENTS.md: read the index, add to the log,
+ * write decisions down.
+ */
+export function MemoryView({ project }: { project: Project }) {
+  const saved = useSettingValue(VAULT_KEY);
+  // The vault just picked, shown before settings.json is read again.
+  const [picked, setPicked] = useState<string | null>(null);
+  const vault = picked ?? (typeof saved === 'string' && saved ? saved : null);
+  const [memory, setMemory] = useState<ProjectMemory | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
+
+  const load = useCallback(() => {
+    if (!vault) return;
+    api.projectMemory(project.id, vault).then(setMemory, (e) => setError(errorMessage(e)));
+  }, [project.id, vault]);
+  useEffect(() => {
+    setMemory(null);
+    setOpen(null);
+    load();
+  }, [load]);
+
+  const show = (path: string) => {
+    if (!vault) return;
+    api.readNote(project.id, vault, path).then(
+      (text) => setOpen({ path, text }),
+      (e) => setError(errorMessage(e)),
+    );
+  };
+  useEffect(() => {
+    if (memory && !open) show(memory.notes.find((n) => n.path === 'index.md')?.path ?? memory.notes[0]?.path ?? '');
+    // Opens the index once the notes are known.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [memory]);
+
+  async function choose() {
+    const picked = await api.pickVault();
+    if (picked) {
+      setPicked(picked);
+      await api.setSetting(VAULT_KEY, picked);
+      await loadSettings();
+    }
+  }
+
+  if (!vault) {
+    return (
+      <div className="grid flex-1 animate-enter place-items-center p-10">
+        <div className="flex max-w-md flex-col items-center gap-3 text-center">
+          <div className="grid size-11 place-items-center rounded-xl bg-accent/12 text-accent">
+            <Brain className="size-5" />
+          </div>
+          <h1 className="font-medium">A memory for every project</h1>
+          <p className="text-muted">
+            One Obsidian vault holds a folder per project: what it is, the decisions taken and what happened, written by
+            you and by the agents. Pick a vault, or an empty folder to start one.
+          </p>
+          <Button variant="primary" onClick={() => void choose()}>
+            <FolderOpen /> Choose the vault…
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 animate-enter">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-border">
+        <div className="flex items-center gap-2 px-3 py-2.5">
+          <span className="min-w-0 flex-1 truncate text-xs text-muted" title={memory?.folder}>
+            {memory ? `Projects/${memory.folder.split('/').pop() ?? ''}` : 'Reading the vault…'}
+          </span>
+          {memory && (
+            <button
+              type="button"
+              title="Open in Obsidian"
+              aria-label="Open in Obsidian"
+              onClick={() =>
+                void openUrl(
+                  `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'index.md'}`)}`,
+                )
+              }
+              className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+            >
+              <ExternalLink className="size-3.5" />
+            </button>
+          )}
+        </div>
+        <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
+          {memory?.notes.map((note) => (
+            <li key={note.path}>
+              <button
+                type="button"
+                aria-current={open?.path === note.path}
+                onClick={() => show(note.path)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] hover:bg-hover/70 aria-[current=true]:bg-hover"
+              >
+                <FileText className="size-3.5 shrink-0 text-faint" />
+                <span className="min-w-0 flex-1 truncate">{note.title}</span>
+                {note.path.includes('/') && (
+                  <span className="shrink-0 text-xs text-faint">{note.path.split('/')[0]}</span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          onClick={() => void choose()}
+          className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
+          title={vault}
+        >
+          Vault: {vault.split('/').pop()}
+        </button>
+      </aside>
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        {error && <p className="px-8 pt-6 text-danger">{error}</p>}
+        {open && (
+          <div key={open.path} className="mx-auto max-w-3xl px-8 py-6">
+            <MarkdownEditor
+              label={open.path}
+              value={open.text}
+              onSave={(text) => {
+                setOpen({ path: open.path, text });
+                void api.writeNote(project.id, vault, open.path, text).then(load, (e) => setError(errorMessage(e)));
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

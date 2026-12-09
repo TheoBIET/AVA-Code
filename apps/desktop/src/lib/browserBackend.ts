@@ -408,6 +408,7 @@ export const browserBackend: Backend = {
     if (value === null) delete values[key];
     else values[key] = value;
     localStorage.setItem('ava.sample.settings', JSON.stringify(values));
+    localStorage.setItem('ava.sample.settings.modified', String(Date.now()));
     return sampleSettings();
   },
   openSettingsFile: async () => {},
@@ -446,6 +447,30 @@ export const browserBackend: Backend = {
     return [...names]
       .map(([name, dir]) => ({ name, path: prefix + name, dir, symlink: false }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+  pickVault: async () => '/Users/pm/Documents/AVA Vault',
+  projectMemory: async () => {
+    await delay();
+    const now = Date.now() / 1000;
+    return {
+      folder: '/Users/pm/Documents/AVA Vault/Projects/Checkout revamp',
+      notes: [
+        { path: 'log.md', title: 'log', modified: now - 3600 },
+        { path: 'index.md', title: 'index', modified: now - 86400 },
+        {
+          path: 'decisions/2026-12-02-stripe-elements.md',
+          title: '2026-12-02-stripe-elements',
+          modified: now - 7 * 86400,
+        },
+      ],
+    };
+  },
+  readNote: async (_projectId, _vault, path) =>
+    path === 'log.md'
+      ? '# Checkout revamp: log\n\n## [2026-12-08] decision | Stripe Elements over Checkout\n\nKeeps the form on our page.'
+      : `# ${path}\n\nWhat the project is, the current focus and the key facts.`,
+  writeNote: async () => {
+    await delay();
   },
   hermesInstalls: async () => [
     {
@@ -1295,5 +1320,10 @@ function sampleSettings(): SettingsFile {
   } catch {
     values = {};
   }
-  return { path: '~/Library/Application Support/com.ava.code/settings.json', values, error: null, modified: 0 };
+  return {
+    path: '~/Library/Application Support/com.ava.code/settings.json',
+    values,
+    error: null,
+    modified: Number(localStorage.getItem('ava.sample.settings.modified') ?? 0),
+  };
 }

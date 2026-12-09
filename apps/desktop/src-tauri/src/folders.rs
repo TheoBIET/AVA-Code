@@ -191,7 +191,7 @@ pub(crate) fn default_root() -> PathBuf {
 }
 
 /// `choose folder` through AppleScript, which needs no plugin.
-fn choose_folder(start: &Path) -> Option<String> {
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     let script = format!(
         "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
         start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")

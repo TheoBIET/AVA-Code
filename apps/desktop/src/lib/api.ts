@@ -72,6 +72,8 @@ export type Service = {
 /** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
 export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
 
+export type ProjectMemory = { folder: string; notes: { path: string; title: string; modified: number }[] };
+
 /** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
 export type HermesInstall = {
   id: string;
@@ -471,6 +473,11 @@ export type Backend = {
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   commitChanges: (projectId: string, message: string) => Promise<string>;
   hermesInstalls: () => Promise<HermesInstall[]>;
+  pickVault: () => Promise<string | null>;
+  /** Lays the vault and the project's folder out when missing, and lists its notes. */
+  projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
+  readNote: (projectId: string, vault: string, path: string) => Promise<string>;
+  writeNote: (projectId: string, vault: string, path: string, text: string) => Promise<void>;
   hermesOverview: (install: string) => Promise<HermesOverview>;
   /** Released Hermes versions on Docker Hub, newest first. */
   hermesVersions: () => Promise<string[]>;
@@ -584,6 +591,10 @@ const tauriBackend: Backend = {
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   commitChanges: (projectId, message) => invoke('commit_changes', { projectId, message }),
   hermesInstalls: () => invoke('hermes_installs'),
+  pickVault: () => invoke('pick_vault'),
+  projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
+  readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
+  writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
   hermesOverview: (install) => invoke('hermes_overview', { install }),
   hermesVersions: () => invoke('hermes_versions'),
   hermesInstall: (version) => invoke('hermes_install', { version }),

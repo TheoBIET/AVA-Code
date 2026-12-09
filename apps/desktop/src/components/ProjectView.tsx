@@ -1,4 +1,5 @@
 import {
+  Brain,
   BookOpen,
   Code2,
   FileCode2,
@@ -44,6 +45,7 @@ import { FolderField } from './FolderField';
 import { GitHubMark } from './GitHubMark';
 import { MarkdownEditor } from './MarkdownEditor';
 import { McpView } from './McpView';
+import { MemoryView } from './MemoryView';
 import { MonorepoSplit } from './MonorepoSplit';
 import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
@@ -75,7 +77,7 @@ import { WorkspaceRail } from './WorkspaceRail';
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab = 'overview' | 'tasks' | 'sessions' | 'code' | 'skills' | 'mcp';
+export type ProjectTab = 'overview' | 'tasks' | 'sessions' | 'code' | 'memory' | 'skills' | 'mcp';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;
@@ -90,6 +92,7 @@ const TABS: TabOption<ProjectTab>[] = [
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'code', label: 'Code', icon: FileCode2 },
+  { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'mcp', label: 'MCP', icon: Plug },
 ];
@@ -317,6 +320,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
           )}
           {tab === 'skills' && <SkillsView project={project} actions={actions} />}
           {tab === 'mcp' && <McpView project={project} actions={actions} />}
+          {tab === 'memory' && <MemoryView project={project} />}
 
           <div className={`flex-1 overflow-y-auto ${tab === 'overview' ? 'animate-enter' : 'hidden'}`}>
             <ProjectBanner project={project} onChange={(banner) => void actions.setProjectBanner(project.id, banner)} />
