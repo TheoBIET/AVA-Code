@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.3.0-exp.25 (2026-12-09)
+
+### New
+
+- The task list has an Assignees column, and its columns sort: click a heading for ascending, again for descending,
+  a third time for the board's order. Empty values stay at the bottom.
+- Choose the list's columns from the heading's menu (hover it, or right-click it); AVA remembers them and the sort.
+
 ## 0.3.0-exp.24 (2026-12-09)
 
 ### Changed
