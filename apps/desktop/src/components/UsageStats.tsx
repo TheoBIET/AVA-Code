@@ -8,7 +8,7 @@ import { useUsage } from '@/lib/useAgents';
 
 import { ProjectLogo } from './ProjectLogo';
 import { ProviderIcon } from './ProviderIcon';
-import { UsageChart } from './UsageChart';
+import { CumulativeArea, UsageChart } from './UsageChart';
 
 const RANGES = [7, 30, 90];
 const PROVIDERS: { kind: 'claude' | 'codex'; name: string; color: string }[] = [
@@ -49,7 +49,7 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
       </div>
 
       {error && <p className="text-danger">{error}</p>}
-      {!report && !error && <p className="text-muted">Reading the agents’ logs…</p>}
+      {!report && !error && <UsageSkeleton />}
       {report && (
         <div className={`flex flex-col gap-4 transition-opacity ${loading ? 'opacity-60' : ''}`}>
           <Headline report={report} days={days} />
@@ -72,6 +72,50 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
         </div>
       )}
     </section>
+  );
+}
+
+/** The page's shape while the logs are read: the headline, the chart's bars, the four cards. */
+function UsageSkeleton() {
+  const bars = [38, 52, 30, 66, 48, 72, 40, 58, 80, 46, 62, 34, 70, 54, 88, 44, 60, 36, 74, 50, 64, 42, 78, 56];
+  const block = 'animate-pulse rounded bg-hover';
+  return (
+    <div className="flex flex-col gap-4" aria-label="Reading the agents’ logs" aria-busy="true">
+      <div className="grid grid-cols-[1fr_minmax(0,320px)] gap-10 rounded-lg border border-border p-5">
+        <div className="flex flex-col gap-3">
+          <div className={`h-3 w-40 ${block}`} />
+          <div className={`h-10 w-48 ${block}`} />
+          <div className={`h-3 w-64 ${block}`} />
+        </div>
+        <div className="flex flex-col justify-center gap-3">
+          <div className={`h-12 ${block}`} />
+          <div className={`h-2 rounded-full ${block}`} />
+          <div className={`h-3 w-3/4 ${block}`} />
+        </div>
+      </div>
+      <div className="flex flex-col gap-4 rounded-lg border border-border p-5">
+        <div className={`h-3 w-56 ${block}`} />
+        <div className="flex h-44 items-end gap-[3px] pl-14">
+          {bars.map((h, i) => (
+            <div
+              key={i}
+              className="flex-1 animate-pulse rounded-t-[4px] bg-hover"
+              style={{ height: `${h}%`, animationDelay: `${i * 40}ms` }}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        {[0, 1].map((i) => (
+          <div key={i} className="flex flex-col gap-3 rounded-lg border border-border p-5">
+            <div className={`h-3 w-24 ${block}`} />
+            {[0, 1, 2].map((j) => (
+              <div key={j} className={`h-2 ${block}`} style={{ width: `${90 - j * 20}%` }} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -123,6 +167,7 @@ function Headline({ report, days }: { report: UsageReport; days: number }) {
         </div>
 
         <div className="flex flex-col justify-center gap-3">
+          <CumulativeArea days={report.days} />
           <div className="flex h-2 gap-[2px] overflow-hidden rounded-full bg-active" aria-hidden="true">
             {perProvider.map(
               (p) => p.cost > 0 && <span key={p.kind} className={p.color} style={{ flexGrow: p.cost }} />,
