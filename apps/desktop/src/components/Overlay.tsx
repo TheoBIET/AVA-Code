@@ -22,6 +22,8 @@ export type MenuItem =
       /** A second, quieter line, e.g. the current value. */
       hint?: string;
       icon?: LucideIcon;
+      /** A drawn mark instead of `icon`, e.g. an agent's logo. */
+      mark?: ReactNode;
       /** A shortcut written on the right, as the Mac writes it: ⌘⌥C. */
       shortcut?: string;
       onSelect?: () => void;
@@ -249,7 +251,8 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
                   : 'hover:bg-hover focus-visible:bg-hover'
               } ${open === i ? 'bg-hover' : ''}`}
             >
-              {Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} strokeWidth={1.75} />}
+              {item.mark ??
+                (Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} strokeWidth={1.75} />)}
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span className="truncate">{item.label}</span>
                 {item.hint && <span className="truncate text-xs text-faint">{item.hint}</span>}

@@ -31,7 +31,7 @@ import {
   useState,
 } from 'react';
 
-import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
@@ -54,6 +54,8 @@ import {
 } from '@/lib/native';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
+import { claudeLaunch } from '@/lib/resume';
+import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -73,6 +75,7 @@ import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { useOverlay } from './Overlay';
+import { ProviderIcon } from './ProviderIcon';
 import { SkeletonCode } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal } from './TerminalPane';
@@ -395,6 +398,29 @@ export function CodeView({
     }
   }
 
+  // The agents installed on this Mac, for the + menu; read again when the window regains focus (an install in Terminal).
+  const [installedAgents, setInstalledAgents] = useState<AgentKind[]>([]);
+  useEffect(() => {
+    const load = () =>
+      api.agentsOverview().then(
+        (o) => setInstalledAgents(o.agents.filter((a) => a.path !== null).map((a) => a.kind)),
+        () => {},
+      );
+    void load();
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, []);
+  const claudeMode = useSettingValue(CLAUDE_PERMISSIONS_KEY);
+  const codexMode = useSettingValue(CODEX_APPROVAL_KEY);
+
+  /** An agent in a new terminal tab of the focused group, in the current folder. */
+  function openAgent(kind: AgentKind) {
+    const args = agentArgs(kind, kind === 'claude' ? claudeMode : codexMode);
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    const name = (root ?? '').split('/').pop() ?? '';
+    editor.openTerminal(launch.args, `${AGENT_NAMES[kind]} · ${name}`, null, kind, root ?? null, launch.conversation);
+  }
+
   function addMenu(event: MouseEvent, at: number) {
     editor.focusGroup(at);
     openMenu(event, [
@@ -410,6 +436,12 @@ export function CodeView({
         shortcut: commandShortcut('newBrowser'),
         onSelect: () => editor.openBrowser('https://duckduckgo.com', 'New tab'),
       },
+      ...(installedAgents.length > 0 ? ['separator' as const] : []),
+      ...installedAgents.map((kind) => ({
+        label: AGENT_NAMES[kind],
+        mark: <ProviderIcon kind={kind} className="size-4" />,
+        onSelect: () => openAgent(kind),
+      })),
     ]);
   }
 
