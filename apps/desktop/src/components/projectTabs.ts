@@ -26,8 +26,7 @@ export type ProjectTab =
   | 'team'
   | 'code'
   | 'memory'
-  | 'skills'
-  | 'mcp';
+  | 'skills';
 
 /** A project's views, in the order ⌘⇧] and ⌘⇧[ go through them. */
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
@@ -39,8 +38,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'team', label: 'Team', icon: Users },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'skills', label: 'Skills', icon: Sparkles },
-  { id: 'mcp', label: 'MCP', icon: Plug },
+  { id: 'skills', label: 'Skills & MCP', icon: Sparkles },
 ];
 
 /** The five the sidebar shows; the others fold into More. */
@@ -54,20 +52,28 @@ export const TAB_COMMANDS: Partial<Record<ProjectTab, CommandId>> = {
   team: 'view.team',
   code: 'view.code',
   skills: 'view.skills',
-  mcp: 'view.mcp',
 };
 
 /** The halves of a view that holds two, switched in the title bar. */
 export type TeamPart = 'members' | 'room';
+export type SkillsPart = 'skills' | 'mcp';
 
 export const TEAM_PARTS: TabOption<TeamPart>[] = [
   { id: 'members', label: 'Members', icon: Users },
   { id: 'room', label: 'Room', icon: Building2 },
 ];
 
-type Parts = { team: TeamPart };
+export const SKILLS_PARTS: TabOption<SkillsPart>[] = [
+  { id: 'skills', label: 'Skills', icon: Sparkles },
+  { id: 'mcp', label: 'MCP servers', icon: Plug },
+];
 
-const PARTS: { [T in keyof Parts]: TabOption<Parts[T]>[] } = { team: TEAM_PARTS };
+type Parts = { team: TeamPart; skills: SkillsPart };
+
+const PARTS: { [T in keyof Parts]: TabOption<Parts[T]>[] } = {
+  team: TEAM_PARTS,
+  skills: SKILLS_PARTS,
+};
 const PART_KEY = (tab: keyof Parts) => `ava.part.${tab}`;
 
 /** The half last shown, else the first. */
@@ -98,12 +104,16 @@ export function usePart<T extends keyof Parts>(tab: T): [Parts[T], (part: Parts[
 
 /**
  * Views that were merged into another or taken out, and where they lead now, so a saved page or a link from before
- * still lands somewhere: the Room is half of Team.
+ * still lands somewhere: the Room is half of Team, MCP half of Skills.
  */
 const MOVED: Record<string, () => ProjectTab> = {
   room: () => {
     setPart('team', 'room');
     return 'team';
+  },
+  mcp: () => {
+    setPart('skills', 'mcp');
+    return 'skills';
   },
 };
 

@@ -46,7 +46,7 @@ import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
 import { ProjectLogo } from './ProjectLogo';
 import { ProjectOverview } from './ProjectOverview';
-import { PROJECT_TABS, type ProjectTab, TEAM_PARTS, usePart } from './projectTabs';
+import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import { SessionsView } from './SessionsView';
@@ -103,6 +103,8 @@ export function ProjectView({
   const [teamPart, setTeamPart] = usePart('team');
   const [teamFocus, setTeamFocus] = useState<string | null>(null);
   const room = tab === 'team' && teamPart === 'room';
+  // Skills & MCP: the agents' skills and the project's MCP servers, the same way.
+  const [skillsPart, setSkillsPart] = usePart('skills');
   const editorState = useEditor(project.id, project.workspace, project.path !== null, project.path);
   // Its unsaved files, for quitting AVA.
   const { unsaved, saveAll, discard, buffers: editorBuffers } = editorState;
@@ -494,7 +496,10 @@ export function ProjectView({
         setExplorerRequest({ view: 'files', focus: false, at: Date.now(), reveal: editorState.active });
       } else if (id === 'search') showExplorer('search', true);
       else if (id === 'findInExplorer') showExplorer('files', true);
-      else if (id === 'view.room' || id === 'view.team') {
+      else if (id === 'view.skills' || id === 'view.mcp') {
+        setSkillsPart(id === 'view.mcp' ? 'mcp' : 'skills');
+        onTab('skills');
+      } else if (id === 'view.room' || id === 'view.team') {
         setTeamPart(id === 'view.room' ? 'room' : 'members');
         onTab('team');
       } else if (id === 'nextView' || id === 'previousView') {
@@ -547,6 +552,15 @@ export function ProjectView({
             </nav>
             {tab === 'team' && (
               <Tabs label="Team" value={teamPart} options={TEAM_PARTS} onChange={setTeamPart} className="ml-1" />
+            )}
+            {tab === 'skills' && (
+              <Tabs
+                label="Skills & MCP"
+                value={skillsPart}
+                options={SKILLS_PARTS}
+                onChange={setSkillsPart}
+                className="ml-1"
+              />
             )}
             {/* Last, whatever the view adds to the bar after it (the board's tools). */}
             <div className="order-last ml-auto flex items-center gap-0.5">
@@ -648,8 +662,8 @@ export function ProjectView({
                 onPanel={setPanel}
               />
             )}
-            {tab === 'skills' && <SkillsView project={project} actions={actions} />}
-            {tab === 'mcp' && <McpView project={project} actions={actions} />}
+            {tab === 'skills' && skillsPart === 'skills' && <SkillsView project={project} actions={actions} />}
+            {tab === 'skills' && skillsPart === 'mcp' && <McpView project={project} actions={actions} />}
             {tab === 'memory' && <MemoryView project={project} showNotes={explorer} />}
 
             <ProjectOverview
