@@ -149,7 +149,7 @@ export function FileExplorer({
   openFiles = [],
   side = 'right',
 }: {
-  /** Which side of the window it stands on: left in the code session, as in the editors people know. */
+  /** Which side of the window it stands on: `explorer.side` in settings.json, the right by default. */
   side?: 'left' | 'right';
   /** The files open in the editor (search: open editors only, and files kept from replace while unsaved). */
   openFiles?: { path: string; dirty: boolean }[];
@@ -824,7 +824,7 @@ export function FileExplorer({
     <aside
       aria-label="Files"
       style={{ width }}
-      className={`rounded-plate relative mr-2 mb-0.5 flex shrink-0 animate-slide-in flex-col bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${
+      className={`relative mr-2 mb-0.5 flex shrink-0 animate-slide-in flex-col rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${
         side === 'right' ? 'ml-1' : ''
       }`}
     >
@@ -939,7 +939,7 @@ export function FileExplorer({
                 else tree.current?.focus();
               }
             }}
-            className="rounded-control h-7 w-full border border-border-strong bg-panel px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent focus:ring-3 focus:ring-accent/20"
+            className="h-7 w-full rounded-control border border-border-strong bg-panel px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent focus:ring-3 focus:ring-accent/20"
           />
           <button
             type="button"

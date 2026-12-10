@@ -136,6 +136,8 @@ export function ProjectView({
     return () => window.removeEventListener('blur', blur);
   }, [autoSave, saveAll]);
   const [explorerRequest, setExplorerRequest] = useState<ExplorerRequest | null>(null);
+  // settings.json's explorer.side: the files on the right (default) or the left, on every tab.
+  const explorerSide = useSettingValue('explorer.side') === 'left' ? 'left' : 'right';
   // The sessions on the left of the Code tab.
   const [rail, setRail] = useState(() => localStorage.getItem('ava.rail') !== 'hidden');
   function toggleRail() {
@@ -541,7 +543,7 @@ export function ProjectView({
                 className={explorer ? 'text-foreground' : ''}
                 onClick={() => setExplorer(!explorer)}
               >
-                <ExplorerIcon side={tab === 'code' ? 'left' : 'right'} open={explorer} />
+                <ExplorerIcon side={explorerSide} open={explorer} />
               </IconButton>
               <IconButton
                 label="Project actions"
@@ -581,7 +583,6 @@ export function ProjectView({
                   )
                 }
                 project={project}
-                compact={tab === 'code'}
                 onChoose={(path) => void chooseWorkspace(path)}
                 onNewSession={() => onTab('sessions')}
                 onImport={() => onTab('sessions')}
@@ -649,13 +650,13 @@ export function ProjectView({
               }}
             />
           </div>
-          {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. In the
-              code session the files stand on the left, as in the editors people know. */}
+          {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. The
+              files stand on the side chosen in Settings, the same on every tab. */}
           {explorer && tab !== 'room' && (
-            <div className={explorerPlace(tab)}>
+            <div className={explorerPlace(tab, explorerSide)}>
               <FileExplorer
                 key={project.workspace ?? 'project'}
-                side={tab === 'code' ? 'left' : 'right'}
+                side={explorerSide}
                 project={project}
                 actions={actions}
                 request={explorerRequest}
@@ -695,10 +696,10 @@ function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean })
   return open ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />;
 }
 
-/** Where the explorer stands: hidden behind the Memory tab's notes, first in the code session, else on the right. */
-function explorerPlace(tab: ProjectTab): string {
+/** Where the explorer stands: hidden behind the Memory tab's notes, else first (left) or last (right). */
+function explorerPlace(tab: ProjectTab, side: 'left' | 'right'): string {
   if (tab === 'memory') return 'hidden';
-  return tab === 'code' ? 'order-first flex shrink-0' : 'contents';
+  return side === 'left' ? 'order-first flex shrink-0' : 'contents';
 }
 
 /** Whether the file explorer shows, remembered across projects and launches. */

@@ -294,6 +294,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Blinking cursor',
           'Close brackets and quotes|auto close',
           'Suggestions as you type|autocomplete intellisense quick suggestions',
+          'Explorer side|left right file explorer',
           'Reveal the open file|explorer',
           'Sort order|explorer',
           'File icons|material icon theme',
@@ -664,10 +665,10 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className={`rounded-sheet glass relative mx-auto flex size-full max-w-[1040px] gap-2 p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
+        className={`glass relative mx-auto flex size-full max-w-[1040px] gap-2 rounded-sheet p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
       >
         <nav aria-label="Settings sections" className="flex w-[232px] shrink-0 flex-col gap-1.5 px-0.5 pt-1.5">
-          <div className="rounded-control bg-well relative flex h-[30px] items-center shadow-[inset_0_0_0_1px_var(--color-border)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">
+          <div className="relative flex h-[30px] items-center rounded-control bg-well shadow-[inset_0_0_0_1px_var(--color-border)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">
             <Search aria-hidden className="pointer-events-none absolute left-2 size-4 text-faint" />
             <input
               ref={searchField}
@@ -734,7 +735,7 @@ export function SettingsModal({
         </nav>
 
         {/* Forms never sit on glass: the page is an opaque plate. */}
-        <div className="rounded-glass relative z-[2] flex min-w-0 flex-1 flex-col overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+        <div className="relative z-[2] flex min-w-0 flex-1 flex-col overflow-hidden rounded-glass bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
           <header className="flex shrink-0 items-start gap-4 pt-[22px] pr-4 pb-5 pl-8">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <h2 className="text-title font-semibold">{title}</h2>
@@ -1430,7 +1431,7 @@ function ProjectNavItem({
           aria-label="Another project"
           title="Another project"
           onClick={() => setOpen((o) => !o)}
-          className={`rounded-chip absolute top-1 right-1 grid size-5 place-items-center text-faint transition-opacity duration-[120ms] hover:bg-hover hover:text-foreground focus-visible:opacity-100 ${
+          className={`absolute top-1 right-1 grid size-5 place-items-center rounded-chip text-faint transition-opacity duration-[120ms] hover:bg-hover hover:text-foreground focus-visible:opacity-100 ${
             open || selected ? 'opacity-100' : 'opacity-0 group-hover/project:opacity-100'
           }`}
         >
@@ -1449,7 +1450,7 @@ function ProjectNavItem({
           <div
             role="listbox"
             aria-label="Projects"
-            className="rounded-plate glass absolute inset-x-0 top-8 z-20 flex max-h-72 animate-lift flex-col gap-px overflow-y-auto p-[5px] glass-strong"
+            className="glass absolute inset-x-0 top-8 z-20 flex max-h-72 animate-lift flex-col gap-px overflow-y-auto rounded-plate p-[5px] glass-strong"
           >
             {projects.map((p) => (
               <button

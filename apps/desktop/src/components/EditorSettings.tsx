@@ -5,6 +5,7 @@ import { useSettingValue } from '@/lib/appearance';
 import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
 
 import { Card, FieldSelect, NumberSetting, Row, Section, Stepper, Toggle, ToggleRow, save } from './SettingsParts';
+import { type TabOption, Tabs } from './Tabs';
 import { Input } from './ui';
 
 const AUTO_SAVE = [
@@ -84,6 +85,11 @@ function RulersField({ rulers }: { rulers: number[] }) {
   );
 }
 
+const EXPLORER_SIDES: TabOption<'left' | 'right'>[] = [
+  { id: 'left', label: 'Left' },
+  { id: 'right', label: 'Right' },
+];
+
 /**
  * Settings › Editor: the Code tab's saving, indentation, display and typing, the explorer, the git marks in the
  * gutter, and the app files open in outside AVA. All VS Code's keys in settings.json.
@@ -96,6 +102,7 @@ export function EditorSettings() {
   const trim = useSettingValue('files.trimTrailingWhitespace') === true;
   const finalNewline = useSettingValue('files.insertFinalNewline') === true;
   const sortOrder = useSettingValue('explorer.sortOrder');
+  const explorerSide = useSettingValue('explorer.side') === 'left' ? 'left' : 'right';
   const autoReveal = useSettingValue('explorer.autoReveal') !== false;
   const icons = useSettingValue('icons.theme');
   const imports = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
@@ -238,6 +245,14 @@ export function EditorSettings() {
 
       <Section title="File explorer">
         <Card>
+          <Row label="Explorer side" detail="Where the files stand, the same on every tab.">
+            <Tabs
+              label="Explorer side"
+              value={explorerSide}
+              options={EXPLORER_SIDES}
+              onChange={(side) => save('explorer.side', side === 'right' ? null : side)}
+            />
+          </Row>
           <ToggleRow
             label="Reveal the open file"
             detail="Opens its folders in the explorer and scrolls to it."
