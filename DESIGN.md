@@ -116,6 +116,8 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 - The Settings sheet rises in 340 ms (`animate-sheet`) and leaves in 150 ms (`animate-sheet-out`).
 - Segmented controls (`Tabs`): the pill slides with a slight overshoot.
 - The project's light cross-fades in 700 ms. A waiting agent's dot breathes every 2.4 s.
+- On Home and the user's page, figures roll up to their value (900 ms, easing out) and rings and bars fill once when
+  they appear (`useRoll`, `useMounted`); never again while you look, and not at all under reduced motion.
 
 ## The shell
 
@@ -175,6 +177,27 @@ Multi-line text is edited in place with `MarkdownEditor`, no box around it: 14/2
   opaque plate. GitHub data keeps GitHub's conventions (language colours) in AVA's type.
 - A project's cover is a pattern in one of ten colours mixed into the plate colour, or an image. Its colour is also
   the project's light.
+
+## Home and the profile: one widget system
+
+Home and the user's page are the two screens apart from the work, meant to be a pleasure: gamified and customizable.
+They share one grid (`profile/ProfileGrid`), one registry of widgets (`lib/profile.ts › BLOCKS`; `only: 'home'` keeps
+a widget to Home), one edit mode (`profile/LayoutEditor`: Customize or ⌘E or a long press, drag, resize, add from the
+gallery, remove, ⌘Z) and the same cards. A new widget joins the registry; it is never drawn twice.
+
+**Home** is a dashboard across the canvas, six columns (fewer when narrow): the greeting on the ground (no card: the day
+in a sentence and the one thing that waits on you, as an "Up next" button), then plates: today against the goal as a
+ring, the streak's flame, the level and its next badge, tasks shipped, the agents at work as creatures, what needs you,
+the projects in flight with their two weeks as sparklines, coding activity, the agents' usage, the year, the
+companion, the badges and the hours. Its layout is data in settings (`home` in `ava.json`, `origin: user | hermes`),
+so Hermes can arrange the morning's Home; when it has, the date line says so.
+
+- **Charts**: projects take the categorical series in the project list's order (accent, then `series-2` to `series-5`,
+  the rest in "Other"), so a project keeps its colour whatever the range; providers take `series-claude` and
+  `series-codex`; magnitude (the year) is one hue, the accent mixed into the plate. A legend or a label always names
+  a colour, and big charts carry a table for screen readers.
+- **Rings**: the goal ring fills in the accent and turns mint once the goal is met; locked badges show their progress
+  as a ring, earned ones a tinted squircle.
 
 ## Profile
 

@@ -19,6 +19,7 @@ import { isStarted } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 
 import { ErrorBoundary } from '../ErrorBoundary';
+import { HomeBlock } from '../home/HomeWidgets';
 import { ProjectLogo } from '../ProjectLogo';
 import { Skeleton } from '../Skeleton';
 import { useInterval } from '../statusbar/Segment';
@@ -115,6 +116,8 @@ function BlockContent(props: BlockProps) {
       return <BookingTile {...props} />;
     case 'stack':
       return <StackTile {...props} />;
+    default:
+      return <HomeBlock {...props} />;
   }
 }
 
