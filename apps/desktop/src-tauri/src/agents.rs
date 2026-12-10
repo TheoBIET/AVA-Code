@@ -226,6 +226,8 @@ pub struct AccountView {
     pub plan: Option<String>,
     pub organization: Option<String>,
     pub quota: Option<Quota>,
+    /// Why there are no figures, when the provider says (Cursor).
+    pub quota_note: Option<String>,
 }
 
 /// One account to show: the default one or an added one.
@@ -251,6 +253,19 @@ pub async fn agents_overview(store: State<'_, Store>, usage: State<'_, UsageStat
         .find(|a| a.kind == AgentKind::Kilo && a.path.is_some())
     {
         kilo.balance = kilo_balance().await;
+    }
+    if let Some(account) = result
+        .agents
+        .iter_mut()
+        .find(|a| a.kind == AgentKind::Cursor && a.path.is_some())
+        .and_then(|cursor| cursor.accounts.first_mut())
+    {
+        let usage = crate::cursor_usage::cursor_usage().await;
+        account.signed_in |= usage.signed_in;
+        account.email = account.email.take().or(usage.email);
+        account.plan = usage.plan;
+        account.quota = usage.quota;
+        account.quota_note = usage.note;
     }
     Ok(result)
 }
@@ -530,6 +545,7 @@ fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView 
         plan: identity.plan,
         organization: identity.organization,
         quota,
+        quota_note: None,
     }
 }
 

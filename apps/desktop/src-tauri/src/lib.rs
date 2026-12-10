@@ -15,6 +15,7 @@ mod complete;
 mod copilot;
 mod cover;
 mod cursor;
+mod cursor_usage;
 mod discord;
 mod docker;
 mod editorconfig;

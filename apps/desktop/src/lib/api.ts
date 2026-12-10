@@ -1171,6 +1171,8 @@ export type AgentAccount = {
   plan: string | null;
   organization: string | null;
   quota: Quota | null;
+  /** Why there are no figures, when the provider says (Cursor). */
+  quotaNote?: string | null;
 };
 
 export type Agent = {

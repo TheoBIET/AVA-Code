@@ -2,6 +2,7 @@ import { RotateCw } from 'lucide-react';
 import { useState } from 'react';
 
 import { type Agent, type AgentAccount, type QuotaWindow } from '@/lib/api';
+import { setSetting, useUserSettingValue } from '@/lib/appearance';
 import { formatDuration } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 import type { Agents } from '@/lib/useAgents';
@@ -9,6 +10,35 @@ import type { Agents } from '@/lib/useAgents';
 import { ProviderIcon } from '../ProviderIcon';
 import { Button } from '../ui';
 import { PanelHeader, Segment } from './Segment';
+
+/** The providers the user took out of the title bar (`settings.json`); the panel still lists them. */
+const HIDDEN_PROVIDERS_KEY = 'usage.hiddenProviders';
+
+export function useHiddenProviders(): string[] {
+  const value = useUserSettingValue(HIDDEN_PROVIDERS_KEY);
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** A small switch: whether the provider has its ring in the title bar. */
+function TitleBarSwitch({ name, on, onChange }: { name: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={`Show ${name} in the title bar`}
+      title={on ? 'Shown in the title bar' : 'Hidden from the title bar'}
+      onClick={() => onChange(!on)}
+      className={`relative h-3.5 w-6 shrink-0 rounded-full transition-colors duration-150 ${on ? 'bg-accent' : 'bg-border-strong'}`}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 size-2.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+          on ? 'translate-x-2.5' : ''
+        }`}
+      />
+    </button>
+  );
+}
 
 /**
  * One status bar item for every installed agent: each one's logo and its active account's tightest usage limit;
@@ -49,6 +79,7 @@ export function QuotaPanel({
   today?: { claude: number; codex: number } | null;
 }) {
   const [refreshing, setRefreshing] = useState(false);
+  const hidden = useHiddenProviders();
   const installed = agents.overview?.agents.filter((a) => a.path !== null) ?? [];
 
   async function refresh() {
@@ -76,10 +107,23 @@ export function QuotaPanel({
             <h3 className="flex items-center gap-2 px-3 pt-3 text-xs text-muted">
               <ProviderIcon kind={agent.kind} className="size-3.5" />
               <span className="font-medium text-foreground">{agent.name}</span>
-              {agent.version && <span className="tabular-nums">{agent.version}</span>}
-              {today && (agent.kind === 'claude' || agent.kind === 'codex') && (
-                <span className="ml-auto tabular-nums">${today[agent.kind].toFixed(2)} today</span>
-              )}
+              {agent.kind === 'cursor' && agent.accounts[0]?.plan && <span>· {agent.accounts[0].plan}</span>}
+              {agent.version && <span className="truncate tabular-nums">{agent.version}</span>}
+              <span className="ml-auto flex shrink-0 items-center gap-3">
+                {today && (agent.kind === 'claude' || agent.kind === 'codex') && (
+                  <span className="tabular-nums">${today[agent.kind].toFixed(2)} today</span>
+                )}
+                <TitleBarSwitch
+                  name={agent.name}
+                  on={!hidden.includes(agent.kind)}
+                  onChange={(on) =>
+                    void setSetting(
+                      HIDDEN_PROVIDERS_KEY,
+                      on ? hidden.filter((kind) => kind !== agent.kind) : [...hidden, agent.kind],
+                    )
+                  }
+                />
+              </span>
             </h3>
             <div className="flex flex-col divide-y divide-border">
               {agent.accounts.map((a) => (
@@ -132,7 +176,8 @@ function Tightest({ agent }: { agent: Agent }) {
 function AccountQuota({ account, balance }: { account: AgentAccount; balance?: number | null }) {
   let unavailable = account.signedIn ? 'No limits reported yet: they show after the next run.' : 'Not signed in.';
   if (account.kind === 'kilo') unavailable = 'Balance not available.';
-  if (account.kind === 'cursor' || account.kind === 'antigravity') unavailable = 'Usage not available.';
+  if (account.kind === 'antigravity') unavailable = 'Usage not available.';
+  if (account.kind === 'cursor') unavailable = account.quotaNote ?? 'Usage not available.';
   return (
     <section className="flex flex-col gap-2 px-3 py-3">
       <div className="flex items-baseline gap-2">

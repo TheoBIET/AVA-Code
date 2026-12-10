@@ -1,3 +1,4 @@
+import { Gauge } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { type Agent, api, type QuotaWindow } from '@/lib/api';
@@ -5,7 +6,7 @@ import { formatDuration } from '@/lib/format';
 import type { Agents } from '@/lib/useAgents';
 
 import { ProviderIcon, providerColor } from './ProviderIcon';
-import { QuotaPanel } from './statusbar/QuotaSegment';
+import { QuotaPanel, useHiddenProviders } from './statusbar/QuotaSegment';
 import { Segment } from './statusbar/Segment';
 
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -35,8 +36,10 @@ function useTodayCost() {
 /** One ring per installed agent in the title bar: its tightest usage limit, and today's estimated API cost. */
 export function UsageRings({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
   const cost = useTodayCost();
+  const hidden = useHiddenProviders();
   const installed = agents.overview?.agents.filter((a) => a.path !== null) ?? [];
   if (installed.length === 0) return null;
+  const shown = installed.filter((agent) => !hidden.includes(agent.kind));
   return (
     <div className="text-xs">
       <Segment
@@ -45,13 +48,20 @@ export function UsageRings({ agents, onOpenAgents }: { agents: Agents; onOpenAge
         align="right"
         below
         buttonClass="h-7 gap-3 rounded-md"
-        button={installed.map((agent) => (
-          <Counter
-            key={agent.kind}
-            agent={agent}
-            today={agent.kind === 'claude' || agent.kind === 'codex' ? (cost?.[agent.kind] ?? null) : null}
-          />
-        ))}
+        button={
+          shown.length > 0 ? (
+            shown.map((agent) => (
+              <Counter
+                key={agent.kind}
+                agent={agent}
+                today={agent.kind === 'claude' || agent.kind === 'codex' ? (cost?.[agent.kind] ?? null) : null}
+              />
+            ))
+          ) : (
+            // Every ring hidden: the panel still opens from here.
+            <Gauge className="size-3.5 text-muted" />
+          )
+        }
       >
         {(close) => <QuotaPanel agents={agents} onOpenAgents={onOpenAgents} close={close} today={cost} />}
       </Segment>
@@ -66,11 +76,12 @@ function Counter({ agent, today }: { agent: Agent; today: number | null }) {
   const percent = tightest ? Math.min(100, Math.max(0, tightest.usedPercent)) : null;
   let unavailable = 'No limits reported yet';
   if (agent.kind === 'kilo') unavailable = 'Balance not available';
-  if (agent.kind === 'cursor' || agent.kind === 'antigravity') unavailable = 'Usage not available';
+  if (agent.kind === 'antigravity') unavailable = 'Usage not available';
+  if (agent.kind === 'cursor') unavailable = account?.quotaNote ?? 'Usage not available';
   let value = percent !== null ? `${Math.round(percent)}%` : '–';
   if (agent.kind === 'kilo' && agent.balance != null) value = money(agent.balance);
   const tip = [
-    agent.name,
+    agent.kind === 'cursor' && account?.plan ? `${agent.name} · ${account.plan}` : agent.name,
     ...windows.map(
       (w) =>
         `${w.label}: ${Math.round(w.usedPercent)}% used${w.resetsAt !== null ? `, resets in ${until(w.resetsAt)}` : ''}`,
