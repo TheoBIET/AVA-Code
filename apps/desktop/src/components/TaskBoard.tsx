@@ -277,7 +277,8 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
     fold('todo', false);
     setNewTask((n) => n + 1);
   }
-  // Once cards run under the column headers, the headers float on glass.
+  // Once cards run under the column headers, the headers float on glass. Without lanes each column scrolls on its own
+  // and knows it; with lanes the board scrolls as a whole, and this says so for all of them.
   const [scrolled, setScrolled] = useState(false);
   const order = cells.flatMap((c) => c.ids);
 
@@ -487,6 +488,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
       folded={folded.has(status.id)}
       onFold={(on) => fold(status.id, on)}
       scrolled={scrolled}
+      ownScroll={!laned}
       newTask={lane.id === laneList[0]?.id && status.id === 'todo' ? newTask : 0}
       project={project}
       actions={actions}
@@ -541,7 +543,13 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
                 const below = e.currentTarget.scrollTop > 2;
                 if (below !== scrolled) setScrolled(below);
               }}
-              className="min-h-0 min-w-0 flex-1 overflow-auto outline-none"
+              onDragOver={(e) => {
+                if (!dragId) return;
+                edgeScroll(e, e.currentTarget, 'x');
+                // With lanes the board scrolls down as a whole; without, the column under the pointer does.
+                if (laned) edgeScroll(e, e.currentTarget, 'y');
+              }}
+              className={`min-h-0 min-w-0 flex-1 outline-none ${laned ? 'overflow-auto' : 'overflow-x-auto overflow-y-hidden'}`}
             >
               {laned ? (
                 <div className="flex w-max min-w-full flex-col gap-5 pt-1 pr-4 pb-6 pl-3">
@@ -583,7 +591,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
                   ))}
                 </div>
               ) : (
-                <div className="flex min-h-full w-max min-w-full gap-2.5 pt-1 pr-4 pb-6 pl-3">
+                <div className="flex h-full w-max min-w-full gap-2.5 pt-1 pr-4 pl-3">
                   {STATUSES.map((s) => columnOf(single, s))}
                 </div>
               )}
@@ -1100,8 +1108,10 @@ type ColumnProps = Props & {
   /** Folded to a narrow strip that opens on a click (and still takes a dropped card). */
   folded: boolean;
   onFold: (folded: boolean) => void;
-  /** Cards run under the header: it floats on glass. */
+  /** Cards run under the header (the board scrolled, with lanes): it floats on glass. */
   scrolled: boolean;
+  /** The column scrolls on its own, under its header (a board without lanes). */
+  ownScroll: boolean;
   /** Asks for the title field when it changes (the toolbar's New task); 0 never does. */
   newTask: number;
   onOpen: (id: string) => void;
@@ -1126,12 +1136,16 @@ function Column({
   folded,
   onFold,
   scrolled,
+  ownScroll,
   newTask,
   onCardClick,
   ...handlers
 }: ColumnProps) {
   const list = useRef<HTMLUListElement>(null);
   const [adding, setAdding] = useState(false);
+  // Its own cards run under its header.
+  const [underHeader, setUnderHeader] = useState(false);
+  const glass = ownScroll ? underHeader : scrolled;
   const [asked, setAsked] = useState(newTask);
   if (asked !== newTask) {
     setAsked(newTask);
@@ -1145,6 +1159,7 @@ function Column({
   function dragOver(event: DragEvent) {
     if (!dragId) return;
     event.preventDefault();
+    if (ownScroll) edgeScroll(event, event.currentTarget, 'y');
     const cards = [...(list.current?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [])];
     const below = cards.find((card) => {
       const box = card.getBoundingClientRect();
@@ -1236,13 +1251,26 @@ function Column({
       aria-label={label}
       onDragOver={dragOver}
       onDrop={handlers.onDrop}
-      className="flex w-[220px] shrink-0 flex-col gap-2"
+      onScroll={
+        ownScroll
+          ? (e) => {
+              const now = e.currentTarget.scrollTop > 2;
+              if (now !== underHeader) setUnderHeader(now);
+            }
+          : undefined
+      }
+      className={`flex shrink-0 flex-col gap-2 ${
+        // A scrolling column clips what overflows it: 4px on each side keep a focused card's outline whole.
+        ownScroll
+          ? '-mx-1 min-h-0 w-[228px] [scrollbar-width:thin] overflow-y-auto overscroll-contain px-1 pb-6'
+          : 'w-[220px]'
+      }`}
     >
       <h2
         onContextMenu={columnMenu}
-        className={`group/column sticky top-1 z-10 flex h-[30px] shrink-0 items-center gap-1.5 rounded-control pr-0.5 pl-1.5 transition-[background-color,box-shadow] duration-200 ${
-          scrolled ? 'glass' : ''
-        }`}
+        className={`group/column sticky z-10 flex h-[30px] shrink-0 items-center gap-1.5 rounded-control pr-0.5 pl-1.5 transition-[background-color,box-shadow] duration-200 ${
+          ownScroll ? 'top-0' : 'top-1'
+        } ${glass ? 'glass' : ''}`}
       >
         <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
         <span className="min-w-0 truncate font-semibold">{label}</span>
@@ -1297,6 +1325,26 @@ function Column({
       )}
     </section>
   );
+}
+
+/** How near an edge of a scrolling box the pointer starts scrolling it while a card is dragged, in pixels. */
+const EDGE = 56;
+
+/**
+ * Scrolls `box` along `axis` while a dragged card is near one of its edges, faster the nearer: a drag fires `dragover`
+ * every few milliseconds even when the pointer rests, so each one moves it a step.
+ */
+function edgeScroll(event: DragEvent, box: Element, axis: 'x' | 'y') {
+  const rect = box.getBoundingClientRect();
+  const [at, start, end] =
+    axis === 'y' ? [event.clientY, rect.top, rect.bottom] : [event.clientX, rect.left, rect.right];
+  const step = (distance: number) => Math.ceil(((EDGE - distance) / EDGE) * 18);
+  let delta = 0;
+  if (at - start < EDGE) delta = -step(at - start);
+  else if (end - at < EDGE) delta = step(end - at);
+  if (delta === 0) return;
+  if (axis === 'y') box.scrollTop += delta;
+  else box.scrollLeft += delta;
 }
 
 type CardProps = {
