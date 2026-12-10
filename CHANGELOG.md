@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.22 (2026-12-10)
+
+- **Usage:** Cursor's real limits (Cursor Models, Other Models, plan) get a ring in the title bar, and each provider has a switch in the usage panel to show or hide it there.
+- **Chat:** tables and every Markdown construct read well; `/` commands and `@` files complete in the composer; a side panel lists the tool calls, the agent's processes and a terminal.
+- **Settings:** clear categories, plain wording ("Tab completion"), wide pages where needed, agent cards with logos, terminal vs chat previews, a Simulator page, Railway linking easy to find, a Companion gallery.
+- **Memory:** an Obsidian-like graph around the open note, and the note tree folds and sits on the right like the Code explorer; wikilinks work in a project's memory.
+- **Companion:** the pet draws its real sprite and lives on the desktop, bottom right of the screen.
+- **Room:** cleaner furniture, a built-in bookcase and a cushion bed per pet.
+- **Bots:** a simple creation dialog with an avatar; global bots are on in every project, with a per-project switch; import the bots of an old Hermes setup.
+- **Board:** assignees picked among people and bots, task types (Epic, Feature, Bug, Improvement, Chore), estimates in hours that roll up to parent tasks.
+- **Profile:** stacks you build yourself, Map, Music, Video, Post and Booking widgets, a sticky identity column.
+- **Everywhere:** changes show at once and roll back with a toast (and Retry) when saving fails.
+
 ## 0.4.0-exp.21 (2026-12-10)
 
 ### New
