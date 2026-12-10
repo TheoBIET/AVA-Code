@@ -5,7 +5,11 @@
 //! minutes, by its hash), never stored. Owners approve who joins; members and their agents write to the board;
 //! viewers read it. The server is the authority: it stamps every change with its own clock, so the latest write wins
 //! field by field, and it hands out claims one agent at a time.
+//!
+//! A server with admins (`AVA_SYNC_ADMINS`) is closed: only its admins and the accounts or organisations on its
+//! allowlist use it. Admins keep the allowlist and read the audit log at `/admin`, signed in with GitHub.
 
+pub mod admin;
 pub mod db;
 
 use std::collections::HashMap;
@@ -35,11 +39,37 @@ pub enum Verifier {
     Fixed(HashMap<String, String>),
 }
 
+/// Who runs the server and who may use it.
+#[derive(Default)]
+pub struct Access {
+    /// GitHub logins, lowercase. Empty: the server is open to every GitHub account and has no admin page.
+    pub admins: Vec<String>,
+    /// The GitHub OAuth App admins sign in with.
+    pub oauth: Option<OAuth>,
+    /// With fixed tokens: the organisations each login belongs to (tests, trying the allowlist on one Mac).
+    pub dev_orgs: HashMap<String, Vec<String>>,
+}
+
+/// A GitHub OAuth App: its callback is `<public_url>/admin/callback`.
+pub struct OAuth {
+    pub client_id: String,
+    pub client_secret: String,
+    /// The server's address as people reach it, `https://code.example.com`.
+    pub public_url: String,
+}
+
 pub struct AppState {
     db: Db,
     verifier: Verifier,
+    access: Access,
+    /// For GitHub's OAuth and organisation checks.
+    http: reqwest::Client,
     /// Token hash → login and when it was checked.
     seen: Mutex<HashMap<[u8; 32], (String, Instant)>>,
+    /// Token hash and organisation → whether the account is in it, and when it was checked.
+    orgs: Mutex<HashMap<([u8; 32], String), (bool, Instant)>>,
+    /// Refused logins and when the refusal was last logged, so a retrying client does not flood the audit log.
+    refused: Mutex<HashMap<String, Instant>>,
     channels: Mutex<HashMap<String, broadcast::Sender<String>>>,
     last_stamp: Mutex<u64>,
     /// Turns true when the server stops: the event streams end, so a graceful shutdown does not wait on them.
@@ -49,13 +79,32 @@ pub struct AppState {
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
 
 impl AppState {
+    /// An open server: every GitHub account may use it.
     pub fn new(db: Db, verifier: Verifier) -> Arc<Self> {
+        Self::with_access(db, verifier, Access::default())
+    }
+
+    pub fn with_access(db: Db, verifier: Verifier, mut access: Access) -> Arc<Self> {
         // Stamps go on from the latest stored one, should the clock now be behind it.
         let last_stamp = db.last_stamp().unwrap_or(0);
+        access.admins = access
+            .admins
+            .iter()
+            .map(|a| a.trim().to_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect();
         Arc::new(Self {
             db,
             verifier,
+            access,
+            http: reqwest::Client::builder()
+                .user_agent("AVA-Code-sync")
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap_or_default(),
             seen: Mutex::new(HashMap::new()),
+            orgs: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashMap::new()),
             channels: Mutex::new(HashMap::new()),
             last_stamp: Mutex::new(last_stamp),
             closing: watch::channel(false).0,
@@ -93,6 +142,79 @@ impl AppState {
             .clone()
     }
 
+    /// Keeps an entry of the audit log. A failure to write it is logged, never the caller's problem.
+    fn audit(&self, actor: &str, action: &str, project: Option<&str>, detail: &str) {
+        if let Err(e) = self.db.audit(self.wall(), actor, action, project, detail) {
+            eprintln!("ava-sync: audit: {e}");
+        }
+    }
+
+    fn is_admin(&self, login: &str) -> bool {
+        self.access.admins.iter().any(|a| a == login)
+    }
+
+    /// Whether the server is closed to accounts off its allowlist.
+    fn closed(&self) -> bool {
+        !self.access.admins.is_empty()
+    }
+
+    /// Lets an account use the server: anyone on an open one; on a closed one, admins, allowed logins and members of
+    /// allowed organisations.
+    async fn check_allowed(&self, login: &str, token: &str) -> Result<(), ApiError> {
+        if !self.closed() || self.is_admin(login) {
+            return Ok(());
+        }
+        let refused = || {
+            ApiError::coded(
+                StatusCode::FORBIDDEN,
+                "This sync server is private: ask its admin to let your GitHub account in.",
+                "not-allowed",
+            )
+        };
+        if self.db.is_allowed(login).map_err(ApiError::internal)? {
+            return Ok(());
+        }
+        for org in self.db.allowed_orgs().map_err(ApiError::internal)? {
+            if self.in_org(login, token, &org).await {
+                return Ok(());
+            }
+        }
+        let log = {
+            let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+            refused.retain(|_, at| at.elapsed() < TOKEN_CACHE);
+            refused.insert(login.to_owned(), Instant::now()).is_none()
+        };
+        if log {
+            self.audit(login, "access.refused", None, "not on the allowlist");
+        }
+        Err(refused())
+    }
+
+    /// Whether the account is a member of the GitHub organisation, cached with the token.
+    async fn in_org(&self, login: &str, token: &str, org: &str) -> bool {
+        let client = match &self.verifier {
+            Verifier::Fixed(_) => {
+                return self
+                    .access
+                    .dev_orgs
+                    .get(login)
+                    .is_some_and(|orgs| orgs.iter().any(|o| o.eq_ignore_ascii_case(org)));
+            }
+            Verifier::GitHub(client) => client,
+        };
+        let key = (Sha256::digest(token.as_bytes()).into(), org.to_owned());
+        if let Some((member, at)) = self.orgs.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+            && at.elapsed() < TOKEN_CACHE
+        {
+            return *member;
+        }
+        let member = github_in_org(client, token, org).await;
+        let mut orgs = self.orgs.lock().unwrap_or_else(|e| e.into_inner());
+        orgs.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
+        orgs.insert(key, (member, Instant::now()));
+        member
+    }
+
     /// Tells the project's event streams, if any is open.
     fn publish(&self, project: &str, event: Value) {
         if let Some(channel) = self.channels.lock().unwrap_or_else(|e| e.into_inner()).get(project) {
@@ -115,10 +237,17 @@ impl AppState {
             })?
             .to_owned();
         let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-        if let Some((login, at)) = self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(&hash)
-            && at.elapsed() < TOKEN_CACHE
-        {
-            return Ok((login.clone(), token));
+        let cached = self
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&hash)
+            .filter(|(_, at)| at.elapsed() < TOKEN_CACHE)
+            .map(|(login, _)| login.clone());
+        if let Some(login) = cached {
+            // Checked each time: an entry taken off the allowlist counts at once.
+            self.check_allowed(&login, &token).await?;
+            return Ok((login, token));
         }
         let login = match &self.verifier {
             Verifier::Fixed(tokens) => tokens.get(&token).cloned(),
@@ -126,10 +255,12 @@ impl AppState {
         }
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "GitHub did not accept this token."))?
         .to_lowercase();
-        self.seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(hash, (login.clone(), Instant::now()));
+        {
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            seen.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
+            seen.insert(hash, (login.clone(), Instant::now()));
+        }
+        self.check_allowed(&login, &token).await?;
         Ok((login, token))
     }
 
@@ -164,9 +295,8 @@ impl AppState {
             None => {
                 let requested = self.db.has_request(project, login).map_err(ApiError::internal)?;
                 Err(ApiError {
-                    status: StatusCode::FORBIDDEN,
-                    message: "You are not a member of this shared project.".into(),
                     access: Some(if requested { "requested" } else { "none" }),
+                    ..ApiError::new(StatusCode::FORBIDDEN, "You are not a member of this shared project.")
                 })
             }
         }
@@ -215,6 +345,28 @@ async fn github_repo(client: &reqwest::Client, token: &str, repo: &str) -> Optio
     response.json().await.ok()
 }
 
+/// Whether the token's account is an active member of the organisation (needs `read:org`, which `gh` asks for).
+async fn github_in_org(client: &reqwest::Client, token: &str, org: &str) -> bool {
+    if org.is_empty() || !org.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return false;
+    }
+    let Ok(response) = client
+        .get(format!("https://api.github.com/user/memberships/orgs/{org}"))
+        .bearer_auth(token)
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    response
+        .json::<Value>()
+        .await
+        .is_ok_and(|body| body["state"] == "active")
+}
+
 async fn github_login(client: &reqwest::Client, token: &str) -> Option<String> {
     let response = client
         .get("https://api.github.com/user")
@@ -234,6 +386,8 @@ pub struct ApiError {
     message: String,
     /// On a 403 for a project: whether the person already asked to join.
     access: Option<&'static str>,
+    /// What the client acts on, beyond the status: `not-allowed` (the server is closed to this account).
+    code: Option<&'static str>,
 }
 
 impl ApiError {
@@ -242,6 +396,14 @@ impl ApiError {
             status,
             message: message.into(),
             access: None,
+            code: None,
+        }
+    }
+
+    fn coded(status: StatusCode, message: &str, code: &'static str) -> Self {
+        Self {
+            code: Some(code),
+            ..Self::new(status, message)
         }
     }
 
@@ -270,6 +432,9 @@ impl IntoResponse for ApiError {
         if let Some(access) = self.access {
             body["access"] = json!(access);
         }
+        if let Some(code) = self.code {
+            body["code"] = json!(code);
+        }
         (self.status, Json(body)).into_response()
     }
 }
@@ -292,6 +457,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/order", put(set_order))
         .route("/projects/{id}/tasks/{task}/claim", post(claim).delete(release))
         .route("/projects/{id}/heartbeat", post(heartbeat))
+        .merge(admin::routes())
         .with_state(state)
 }
 
@@ -356,6 +522,7 @@ async fn create_project(State(s): Shared, headers: HeaderMap, Json(body): Json<N
     let id =
         s.db.create_project(name, repo, &login, &body.tasks, &body.order, s.now())
             .map_err(ApiError::internal)?;
+    s.audit(&login, "project.created", Some(&id), name);
     Ok(Json(json!({ "id": id, "login": login })))
 }
 
@@ -466,6 +633,12 @@ async fn settings(
     s.owner(&id, &login)?;
     s.db.set_auto_accept(&id, body.auto_accept)
         .map_err(ApiError::internal)?;
+    s.audit(
+        &login,
+        "project.auto-accept",
+        Some(&id),
+        if body.auto_accept { "on" } else { "off" },
+    );
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "ok": true })))
 }
@@ -486,11 +659,13 @@ async fn request_access(State(s): Shared, headers: HeaderMap, Path(id): Path<Str
     let can_push = s.can_push(&token, info.repo.as_deref()).await;
     if info.auto_accept && can_push {
         s.db.set_member(&id, &login, Role::Member).map_err(ApiError::internal)?;
+        s.audit(&login, "member.auto-joined", Some(&id), "can push to the repository");
         s.publish(&id, json!({ "kind": "access" }));
         return Ok(Json(json!({ "access": "member" })));
     }
     s.db.add_request(&id, &login, can_push, s.now())
         .map_err(ApiError::internal)?;
+    s.audit(&login, "request.made", Some(&id), "");
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "access": "requested" })))
 }
@@ -498,8 +673,9 @@ async fn request_access(State(s): Shared, headers: HeaderMap, Path(id): Path<Str
 async fn decline(State(s): Shared, headers: HeaderMap, Path((id, who)): Path<(String, String)>) -> ApiResult {
     let (login, _) = s.login(&headers).await?;
     s.owner(&id, &login)?;
-    s.db.remove_request(&id, &who.to_lowercase())
-        .map_err(ApiError::internal)?;
+    let who = who.to_lowercase();
+    s.db.remove_request(&id, &who).map_err(ApiError::internal)?;
+    s.audit(&login, "request.declined", Some(&id), &who);
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "ok": true })))
 }
@@ -519,8 +695,15 @@ async fn set_member(
     let (login, _) = s.login(&headers).await?;
     s.owner(&id, &login)?;
     let role = Role::parse(&body.role).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "Unknown role."))?;
-    s.db.set_member(&id, &who.to_lowercase(), role)
-        .map_err(ApiError::membership)?;
+    let who = who.to_lowercase();
+    let before = s.db.role(&id, &who).map_err(ApiError::internal)?;
+    s.db.set_member(&id, &who, role).map_err(ApiError::membership)?;
+    let action = if before.is_some() {
+        "member.role"
+    } else {
+        "member.approved"
+    };
+    s.audit(&login, action, Some(&id), &format!("{who}: {}", role.as_str()));
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "ok": true })))
 }
@@ -534,6 +717,11 @@ async fn remove_member(State(s): Shared, headers: HeaderMap, Path((id, who)): Pa
         s.owner(&id, &login)?;
     }
     s.db.remove_member(&id, &who).map_err(ApiError::membership)?;
+    if who == login {
+        s.audit(&login, "member.left", Some(&id), "");
+    } else {
+        s.audit(&login, "member.removed", Some(&id), &who);
+    }
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "ok": true })))
 }
@@ -645,6 +833,9 @@ async fn release(
     let (login, _) = s.login(&headers).await?;
     s.writer(&id, &login)?;
     let released = s.db.release(&id, &task, &login, q.force).map_err(ApiError::internal)?;
+    if released && q.force {
+        s.audit(&login, "claim.forced", Some(&id), &task);
+    }
     if released {
         publish_claims(&s, &id)?;
     }
@@ -1016,5 +1207,132 @@ mod tests {
         call(&app, "POST", &format!("/projects/{id}/requests"), "tb", Value::Null).await;
         let (_, found) = call(&app, "GET", "/projects?repo=halden/store", "tb", Value::Null).await;
         assert_eq!(found["projects"][0]["access"], "requested");
+    }
+
+    /// A closed server: Alice is its admin; Bob and Carol (`tc`, in the `halden` organisation) are not yet allowed.
+    fn closed() -> (Router, Arc<AppState>) {
+        let tokens = HashMap::from([
+            ("ta".to_owned(), "Alice".to_owned()),
+            ("tb".to_owned(), "bob".to_owned()),
+            ("tc".to_owned(), "carol".to_owned()),
+        ]);
+        let access = Access {
+            admins: vec!["alice".into()],
+            oauth: None,
+            dev_orgs: HashMap::from([("carol".to_owned(), vec!["Halden".to_owned()])]),
+        };
+        let state = AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access);
+        (router(state.clone()), state)
+    }
+
+    #[tokio::test]
+    async fn a_closed_server_lets_in_its_admins_and_allowlist_only() {
+        let (app, state) = closed();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "ta", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "the admin");
+        let (status, refused) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refused["code"], "not-allowed");
+        state.db.allow("bob", "alice", 1).unwrap();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "an allowed login");
+        state.db.disallow("bob").unwrap();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "taken off the list: refused at once, cached token or not"
+        );
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tc", Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        state.db.allow("org:halden", "alice", 1).unwrap();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tc", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "a member of an allowed organisation");
+    }
+
+    #[tokio::test]
+    async fn an_open_server_lets_everyone_in() {
+        let app = app();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, html) = page(&app, "/admin").await;
+        assert!(html.contains("No admin on this server"));
+    }
+
+    #[tokio::test]
+    async fn the_audit_log_keeps_access_and_membership() {
+        let (app, state) = closed();
+        call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        state.db.allow("bob", "alice", 1).unwrap();
+        shared(&app).await;
+        let log = state.db.audit_log(50).unwrap();
+        let actions: Vec<(&str, &str)> = log.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect();
+        assert_eq!(
+            actions,
+            [
+                ("alice", "member.approved"),
+                ("alice", "project.created"),
+                ("bob", "access.refused")
+            ],
+            "newest first, and one refusal for two tries"
+        );
+        assert_eq!(log[0].detail, "bob: member");
+        assert_eq!(log[1].project_name.as_deref(), Some("Store"));
+    }
+
+    async fn admin_page(app: &Router, uri: &str, cookie: Option<&str>, form: Option<&str>) -> (StatusCode, String) {
+        let mut request = Request::builder().uri(uri);
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", format!("other=1; ava_admin={cookie}"));
+        }
+        let request = match form {
+            Some(form) => request
+                .method("POST")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(form.to_owned())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    async fn admins_keep_the_allowlist_from_the_admin_page() {
+        let (app, state) = closed();
+        let (_, html) = admin_page(&app, "/admin", None, None).await;
+        assert!(html.contains("Sign-in is not set up"), "no OAuth App: says what to set");
+        let (token, csrf) = admin::test_session(&state, "alice");
+        let (status, html) = admin_page(&app, "/admin", Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("Signed in as alice") && html.contains(&csrf));
+        let (status, _) = admin_page(&app, "/admin/allowed", Some(&token), Some("csrf=forged&entry=bob")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a form from elsewhere");
+        assert!(!state.db.is_allowed("bob").unwrap());
+        let form = format!("csrf={csrf}&entry=%40Bob");
+        let (status, _) = admin_page(&app, "/admin/allowed", Some(&token), Some(&form)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert!(state.db.is_allowed("bob").unwrap());
+        let (_, html) = admin_page(&app, "/admin", Some(&token), None).await;
+        assert!(html.contains("<code>bob</code>") && html.contains("allowlist.added"));
+        let form = format!("csrf={csrf}&entry=bob");
+        admin_page(&app, "/admin/allowed/remove", Some(&token), Some(&form)).await;
+        assert!(!state.db.is_allowed("bob").unwrap());
+        // Someone who is no longer an admin, with a session from before: signed out.
+        let (token, _) = admin::test_session(&state, "bob");
+        let (_, html) = admin_page(&app, "/admin", Some(&token), None).await;
+        assert!(!html.contains("Signed in"));
+    }
+
+    #[tokio::test]
+    async fn the_admin_page_escapes_what_it_shows() {
+        let (app, state) = closed();
+        state.db.audit(1, "<script>", "x", None, "<b>").unwrap();
+        let (token, _) = admin::test_session(&state, "alice");
+        let (_, html) = admin_page(&app, "/admin", Some(&token), None).await;
+        assert!(!html.contains("<script>") && html.contains("&lt;script&gt;"));
     }
 }

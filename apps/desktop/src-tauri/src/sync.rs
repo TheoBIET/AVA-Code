@@ -188,6 +188,11 @@ struct HttpError {
 }
 
 impl HttpError {
+    /// The server is closed to this account (not on its allowlist): not the same as leaving the project.
+    fn not_allowed(&self) -> bool {
+        self.status == 403 && self.body["code"] == "not-allowed"
+    }
+
     fn message(&self) -> String {
         match self.body["error"].as_str() {
             _ if self.status == 401 => SIGN_IN.to_owned(),
@@ -342,11 +347,12 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
                 let _ = tx.send(Msg::Snapshot(id.clone(), snapshot));
                 wait = Duration::from_secs(1);
             }
-            Err(e) if e.status == 403 => {
+            Err(e) if e.status == 403 && !e.not_allowed() => {
                 let _ = tx.send(Msg::Removed(id.clone()));
                 break;
             }
-            Err(e) if e.status == 404 => {
+            // Closed to this account, or no longer there: asked again every few minutes.
+            Err(e) if e.status == 404 || e.not_allowed() => {
                 let _ = tx.send(Msg::Gone(id.clone(), e.message()));
                 break;
             }
@@ -688,8 +694,10 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
                     None,
                 ) {
                     Ok(snapshot) => apply_snapshot(app, id, &snapshot),
-                    Err(e) if e.status == 403 => handle(app, Msg::Removed(id.to_owned())),
-                    Err(e) if e.status == 404 => handle(app, Msg::Gone(id.to_owned(), e.message())),
+                    Err(e) if e.status == 403 && !e.not_allowed() => handle(app, Msg::Removed(id.to_owned())),
+                    Err(e) if e.status == 404 || e.not_allowed() => {
+                        handle(app, Msg::Gone(id.to_owned(), e.message()));
+                    }
                     // Unreachable: the event stream notices and reconnects.
                     Err(_) => {}
                 }
@@ -2030,6 +2038,73 @@ mod shared_tests {
         );
         assert!(pump(&host, &rx, || host.store().read(|d| d.projects.is_empty())));
         assert!(folder.exists(), "the folder stays on disk");
+    }
+
+    /// A sync server closed to all but its admin, bob: theo is not on its allowlist.
+    fn closed_server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async move {
+                let tokens = HashMap::from([("t1".into(), "theo".into()), ("t2".into(), "bob".into())]);
+                let access = ava_sync::Access {
+                    admins: vec!["bob".into()],
+                    ..Default::default()
+                };
+                let state = ava_sync::AppState::with_access(
+                    ava_sync::db::Db::open(":memory:").unwrap(),
+                    ava_sync::Verifier::Fixed(tokens),
+                    access,
+                );
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, ava_sync::router(state)).await.unwrap();
+            });
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn a_server_closed_to_us_keeps_the_project() {
+        let server = closed_server();
+        let host = host(&server);
+        let created = bob(
+            &server,
+            reqwest::Method::POST,
+            "/projects",
+            Some(json!({ "name": "Atlas", "tasks": [] })),
+        );
+        let remote = created["id"].as_str().unwrap().to_owned();
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{remote}/members/theo"),
+            Some(json!({ "role": "member" })),
+        );
+        let id = project_with_task(&host);
+        host.store()
+            .write(|d| {
+                crate::projects::find(d, &id)?.shared = Some(SharedLink {
+                    server: server.clone(),
+                    id: remote.clone(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || live()
+            .get(&id)
+            .is_some_and(|l| l.state.error.is_some())));
+        assert_eq!(
+            host.store().read(|d| d.projects.len()),
+            1,
+            "not removed: the admin may let us in"
+        );
+        let error = live()[&id].state.error.clone().unwrap();
+        assert!(error.contains("private"), "{error}");
+        let refused = join(&host, format!("{server}/join/{remote}")).err().unwrap();
+        assert!(refused.contains("private"), "{refused}");
     }
 
     #[test]

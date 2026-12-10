@@ -1,5 +1,6 @@
 //! The server's data, in one SQLite file: shared projects, their members and access requests, their tasks (each field
-//! with the time it last changed, so the latest write wins field by field) and the claims agents put on tasks.
+//! with the time it last changed, so the latest write wins field by field) and the claims agents put on tasks. Also
+//! the server's own administration: the accounts allowed to use it, its audit log and its admins' sessions.
 
 use std::sync::Mutex;
 
@@ -9,6 +10,9 @@ use serde_json::{Map, Value, json};
 
 /// A claim nobody renewed for this long is free again: AVA renews its agents' claims every few minutes.
 pub const CLAIM_TTL_MS: u64 = 15 * 60 * 1000;
+
+/// How long the audit log keeps an entry.
+pub const AUDIT_DAYS: u64 = 90;
 
 /// What `set_member` and `remove_member` answer when the change would leave a project without an owner.
 pub const LAST_OWNER: &str = "A shared project keeps at least one owner.";
@@ -110,7 +114,15 @@ impl Db {
              CREATE TABLE IF NOT EXISTS claims (
                project_id TEXT NOT NULL, task_id TEXT NOT NULL, login TEXT NOT NULL, agent TEXT NOT NULL,
                session TEXT NOT NULL, at INTEGER NOT NULL, heartbeat INTEGER NOT NULL,
-               PRIMARY KEY (project_id, task_id));",
+               PRIMARY KEY (project_id, task_id));
+             CREATE TABLE IF NOT EXISTS allowed (
+               entry TEXT PRIMARY KEY, added_by TEXT NOT NULL, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS audit (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
+               project_id TEXT, detail TEXT NOT NULL DEFAULT '');
+             CREATE INDEX IF NOT EXISTS audit_at ON audit (at);
+             CREATE TABLE IF NOT EXISTS admin_sessions (
+               token_hash TEXT PRIMARY KEY, login TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);",
         )
         .map_err(sql)?;
         Ok(Self(Mutex::new(conn)))
@@ -655,6 +667,186 @@ fn union(old: Option<&Value>, new: &Value, key: impl Fn(&Value) -> Option<String
     }
     items.sort_by_key(|i| i.get(by).and_then(Value::as_u64).unwrap_or(0));
     Value::Array(items)
+}
+
+/// An entry of the allowlist: a GitHub login, or `org:<name>` for everyone in that organisation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Allowed {
+    pub entry: String,
+    pub added_by: String,
+    pub at: u64,
+}
+
+/// Something the audit log keeps: who did what, where.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEntry {
+    pub at: u64,
+    pub actor: String,
+    pub action: String,
+    pub project: Option<String>,
+    /// The project's name, while it exists.
+    pub project_name: Option<String>,
+    pub detail: String,
+}
+
+/// An admin signed in to the admin page.
+#[derive(Debug, Clone)]
+pub struct AdminSession {
+    pub login: String,
+    pub csrf: String,
+}
+
+impl Db {
+    pub fn allowed(&self) -> Result<Vec<Allowed>> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare("SELECT entry, added_by, at FROM allowed ORDER BY entry")
+            .map_err(sql)?;
+        statement
+            .query_map([], |row| {
+                Ok(Allowed {
+                    entry: row.get(0)?,
+                    added_by: row.get(1)?,
+                    at: row.get::<_, i64>(2)? as u64,
+                })
+            })
+            .map_err(sql)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sql)
+    }
+
+    /// Whether `entry` (a login, or `org:<name>`) is on the allowlist.
+    pub fn is_allowed(&self, entry: &str) -> Result<bool> {
+        self.conn()
+            .query_row("SELECT 1 FROM allowed WHERE entry = ?1", params![entry], |_| Ok(()))
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(sql)
+    }
+
+    /// The organisations on the allowlist, without their `org:` prefix.
+    pub fn allowed_orgs(&self) -> Result<Vec<String>> {
+        Ok(self
+            .allowed()?
+            .into_iter()
+            .filter_map(|a| a.entry.strip_prefix("org:").map(str::to_owned))
+            .collect())
+    }
+
+    /// Adds an entry; false when it was there already.
+    pub fn allow(&self, entry: &str, by: &str, now: u64) -> Result<bool> {
+        self.conn()
+            .execute(
+                "INSERT OR IGNORE INTO allowed (entry, added_by, at) VALUES (?1, ?2, ?3)",
+                params![entry, by, now as i64],
+            )
+            .map(|n| n > 0)
+            .map_err(sql)
+    }
+
+    /// Removes an entry; false when it was not there.
+    pub fn disallow(&self, entry: &str) -> Result<bool> {
+        self.conn()
+            .execute("DELETE FROM allowed WHERE entry = ?1", params![entry])
+            .map(|n| n > 0)
+            .map_err(sql)
+    }
+
+    /// Keeps an entry of the audit log, and forgets those older than [`AUDIT_DAYS`].
+    pub fn audit(&self, now: u64, actor: &str, action: &str, project: Option<&str>, detail: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO audit (at, actor, action, project_id, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![now as i64, actor, action, project, detail],
+        )
+        .map_err(sql)?;
+        let oldest = now.saturating_sub(AUDIT_DAYS * 24 * 3600 * 1000);
+        conn.execute("DELETE FROM audit WHERE at < ?1", params![oldest as i64])
+            .map_err(sql)?;
+        Ok(())
+    }
+
+    /// The latest entries of the audit log, newest first.
+    pub fn audit_log(&self, limit: usize) -> Result<Vec<AuditEntry>> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT a.at, a.actor, a.action, a.project_id, p.name, a.detail FROM audit a
+                 LEFT JOIN projects p ON p.id = a.project_id ORDER BY a.id DESC LIMIT ?1",
+            )
+            .map_err(sql)?;
+        statement
+            .query_map(params![limit as i64], |row| {
+                Ok(AuditEntry {
+                    at: row.get::<_, i64>(0)? as u64,
+                    actor: row.get(1)?,
+                    action: row.get(2)?,
+                    project: row.get(3)?,
+                    project_name: row.get(4)?,
+                    detail: row.get(5)?,
+                })
+            })
+            .map_err(sql)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sql)
+    }
+
+    /// Opens an admin's session; `token_hash` is the hash of the cookie's token, which is never stored itself.
+    pub fn open_session(&self, token_hash: &str, login: &str, csrf: &str, expires: u64) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT OR REPLACE INTO admin_sessions (token_hash, login, csrf, expires) VALUES (?1, ?2, ?3, ?4)",
+            params![token_hash, login, csrf, expires as i64],
+        )
+        .map_err(sql)?;
+        Ok(())
+    }
+
+    /// The session of a cookie's token hash, while it has not expired.
+    pub fn session(&self, token_hash: &str, now: u64) -> Result<Option<AdminSession>> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM admin_sessions WHERE expires < ?1", params![now as i64])
+            .map_err(sql)?;
+        conn.query_row(
+            "SELECT login, csrf FROM admin_sessions WHERE token_hash = ?1",
+            params![token_hash],
+            |row| {
+                Ok(AdminSession {
+                    login: row.get(0)?,
+                    csrf: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(sql)
+    }
+
+    pub fn close_session(&self, token_hash: &str) -> Result<()> {
+        self.conn()
+            .execute("DELETE FROM admin_sessions WHERE token_hash = ?1", params![token_hash])
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// How much the server holds, for the admin page.
+    pub fn counts(&self) -> Result<(u64, u64, u64)> {
+        self.conn()
+            .query_row(
+                "SELECT (SELECT count(*) FROM projects), (SELECT count(DISTINCT login) FROM members),
+                        (SELECT count(*) FROM tasks WHERE deleted = 0)",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)? as u64,
+                        row.get::<_, i64>(1)? as u64,
+                        row.get::<_, i64>(2)? as u64,
+                    ))
+                },
+            )
+            .map_err(sql)
+    }
 }
 
 #[cfg(test)]
