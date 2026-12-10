@@ -1,22 +1,44 @@
+import { PanelLeft } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { commandShortcut } from '@/lib/commands';
 import type { Agents } from '@/lib/useAgents';
 
+import { IconButton } from './ui';
 import { UsageRings } from './UsageRings';
 
 const SLOT = 'title-bar-slot';
 
 /**
- * The window's only bar, as in Orca: the traffic lights (placed by `trafficLightPosition` in tauri.conf.json), then
- * whatever the current view puts there through `TitleBarSlot` (its path, tabs and actions). The bar
- * and its empty space drag the window; a double click zooms it.
+ * The canvas's quiet top bar, right of the sidebar: whatever the current view puts there through `TitleBarSlot` (where
+ * you are, its tabs and actions). It and its empty space drag the window; a double click zooms it. With the sidebar
+ * hidden, it makes room for the traffic lights, offers the sidebar back and carries the agents' limits.
  */
-export function TitleBar({ agents, onOpenAgents }: { agents: Agents; onOpenAgents: () => void }) {
+export function TitleBar({
+  agents,
+  onOpenAgents,
+  sidebar,
+  onShowSidebar,
+}: {
+  agents: Agents;
+  onOpenAgents: () => void;
+  /** The sidebar shows (and holds the limits). */
+  sidebar: boolean;
+  onShowSidebar: () => void;
+}) {
   return (
-    <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-3 pr-3 pl-[92px] select-none">
+    <div
+      data-tauri-drag-region
+      className={`flex h-[52px] shrink-0 items-center gap-2 pr-4 select-none ${sidebar ? 'pl-1' : 'pl-[84px]'}`}
+    >
+      {!sidebar && (
+        <IconButton label={`Show the sidebar (${commandShortcut('toggleProjects') ?? ''})`} onClick={onShowSidebar}>
+          <PanelLeft className="size-4" />
+        </IconButton>
+      )}
       <div id={SLOT} data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-1.5" />
-      <UsageRings agents={agents} onOpenAgents={onOpenAgents} />
+      {!sidebar && <UsageRings agents={agents} onOpenAgents={onOpenAgents} />}
     </div>
   );
 }

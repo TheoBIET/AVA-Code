@@ -1,7 +1,4 @@
-import { PanelLeft, PanelLeftClose } from 'lucide-react';
-
 import type { Project } from '@/lib/api';
-import { commandShortcut } from '@/lib/commands';
 
 import { AppUpdateSegment } from './AppUpdateSegment';
 import { BranchSegment } from './BranchSegment';
@@ -12,29 +9,13 @@ import { ProblemsSegment } from './ProblemsSegment';
 import { ResourcesSegment } from './ResourcesSegment';
 import { UpdatesSegment } from './UpdatesSegment';
 
-/** The window's bottom bar: the branch and problems on the left, the Mac's state on the right. */
-export function StatusBar({
-  projects,
-  sidebar,
-  onToggleSidebar,
-}: {
-  projects: Project[];
-  /** The projects' bar on the left is shown. */
-  sidebar: boolean;
-  onToggleSidebar: () => void;
-}) {
-  const Toggle = sidebar ? PanelLeftClose : PanelLeft;
+/**
+ * The window's bottom bar, one quiet line under the canvas: the branch and problems on the left, the Mac's state on
+ * the right. Only an agent waiting for you moves.
+ */
+export function StatusBar({ projects }: { projects: Project[] }) {
   return (
-    <footer className="flex h-8 shrink-0 items-center gap-1 px-2 text-xs select-none">
-      <button
-        type="button"
-        onClick={onToggleSidebar}
-        aria-pressed={!sidebar}
-        title={`${sidebar ? 'Hide' : 'Show'} the projects (${commandShortcut('toggleProjects')})`}
-        className="flex size-6 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-foreground"
-      >
-        <Toggle className="size-4" />
-      </button>
+    <footer className="flex h-7 shrink-0 items-center gap-1 pr-2.5 pl-1 text-[11.5px] text-faint select-none">
       <BranchSegment />
       <ProblemsSegment />
       <div className="flex-1" />

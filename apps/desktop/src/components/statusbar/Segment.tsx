@@ -13,6 +13,8 @@ export function Segment({
   below = false,
   title,
   buttonClass = 'h-6',
+  plain = false,
+  className = '',
 }: {
   /** The panel's accessible name and the button's tooltip. */
   label: string;
@@ -25,6 +27,10 @@ export function Segment({
   /** The button's tooltip, when it says more than the label. */
   title?: string;
   buttonClass?: string;
+  /** `buttonClass` is the button's whole look (the sidebar's quota row), not its height alone. */
+  plain?: boolean;
+  /** Classes for the item's own box. */
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -51,14 +57,18 @@ export function Segment({
   }[`${below ? 'below' : 'above'}-${align}` as const];
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={`relative ${className}`}>
       <button
         type="button"
         title={open ? undefined : (title ?? label)}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
-        className={`flex ${buttonClass} items-center gap-1.5 rounded px-1.5 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground`}
+        className={
+          plain
+            ? buttonClass
+            : `flex ${buttonClass} rounded-chip items-center gap-1.5 px-1.5 transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground`
+        }
       >
         {button}
       </button>

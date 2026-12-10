@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import { type CSSProperties, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { DictationIndicator } from './components/DictationIndicator';
@@ -178,6 +178,12 @@ export function App() {
     ];
   }
 
+  function goHome() {
+    setHome(true);
+    setProfile(false);
+    setSettings(null);
+  }
+
   function openProject(id: string, tab?: ProjectTab) {
     setSelectedId(id);
     setHome(false);
@@ -285,42 +291,51 @@ export function App() {
   }
 
   // The window's light: the project's colour, iris on Home and on the user's page.
-  const light = shownProject ? projectColor(shownProject) : HOME_LIGHT;
+  const light: Record<string, string> = { '--ava-project': shownProject ? projectColor(shownProject) : HOME_LIGHT };
 
   return (
-    <div className="project-light relative flex h-full flex-col" style={{ '--ava-project': light } as CSSProperties}>
-      <TitleBar agents={agents} onOpenAgents={() => setSettings('agents')} />
-      <div className="flex min-h-0 flex-1">
-        {projects && sidebar && (
-          <Sidebar
-            loadingIcons={actions.loadingIcons}
-            projectMenu={projectMenu}
-            projects={projects}
-            rail={actions.rail}
-            onRail={(next) => void actions.setRail(next)}
-            selectedId={selected?.id ?? null}
-            onSelect={openProject}
-            home={home || !selected}
-            onHome={() => {
-              setHome(true);
-              setProfile(false);
-              setSettings(null);
-            }}
-            onCreate={() => setCreating(true)}
-            settingsOpen={settings !== null}
-            onOpenSettings={() => setSettings('general')}
-            profileOpen={profile}
-            avatarUrl={github.account?.avatarUrl ?? null}
-            onOpenProfile={() => {
-              setProfile(true);
-              setSettings(null);
-            }}
-          />
-        )}
+    <div className="project-light relative flex h-full" style={{ ...light }}>
+      {projects && sidebar && (
+        <Sidebar
+          loadingIcons={actions.loadingIcons}
+          projectMenu={projectMenu}
+          projects={projects}
+          rail={actions.rail}
+          onRail={(next) => void actions.setRail(next)}
+          selectedId={selected?.id ?? null}
+          onSelect={openProject}
+          home={home || !selected}
+          onHome={goHome}
+          onCreate={() => setCreating(true)}
+          settingsOpen={settings !== null}
+          onOpenSettings={() => setSettings('general')}
+          onOpenAgents={() => setSettings('agents')}
+          profileOpen={profile}
+          account={github.account ?? null}
+          onOpenProfile={() => {
+            setProfile(true);
+            setSettings(null);
+          }}
+          project={shownProject}
+          tab={projectTab}
+          onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
+          agents={agents}
+          onNewSession={() => (selected ? openProject(selected.id, 'sessions') : setCreating(true))}
+          onSearch={() => setPalette('all')}
+          onHide={toggleSidebar}
+          folded={shownProject !== null && projectTab === 'code'}
+        />
+      )}
 
-        <main
-          className={`mr-2 ${sidebar ? '' : 'ml-2'} flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel`}
-        >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TitleBar
+          agents={agents}
+          onOpenAgents={() => setSettings('agents')}
+          sidebar={Boolean(projects && sidebar)}
+          onShowSidebar={toggleSidebar}
+        />
+        {/* No panel: the views sit on the window's ground, their content on plates. */}
+        <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${sidebar ? 'mr-2' : 'mx-2'}`}>
           {profile && projects && (
             <ErrorBoundary label="The profile">
               <ProfileView
@@ -363,6 +378,7 @@ export function App() {
             />
           )}
         </main>
+        <StatusBar projects={projects ?? []} />
       </div>
 
       {joining !== null && (
@@ -414,7 +430,6 @@ export function App() {
       <CompanionOverlay onOpenSettings={() => setSettings('companion')} />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
-      <StatusBar projects={projects ?? []} sidebar={sidebar} onToggleSidebar={toggleSidebar} />
       <StarNudge projects={projects ?? []} />
 
       <Toaster />

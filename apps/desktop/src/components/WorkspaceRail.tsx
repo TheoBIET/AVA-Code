@@ -1,22 +1,23 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderGit2, Plus } from 'lucide-react';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type Project, type ProjectSessions, type Session, api } from '@/lib/api';
+import { type AgentKind, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
 import { reportActivity } from '@/lib/presence';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
 
+import { Creature, type CreatureState } from './Creature';
 import { type MenuItem, useOverlay } from './Overlay';
-import { ProviderIcon } from './ProviderIcon';
 import { useSessionMenu } from './SessionsView';
 import { IconButton, Input } from './ui';
 
 /**
- * The project's worktrees on the left, as Orca lists its workspaces: the project's folder, then each session. The one
- * chosen is where the explorer, the Code tab, search, problems and new terminals work.
+ * The project's sessions in the sidebar, as creatures: the project's folder, then each session (a worktree). The one
+ * chosen is where the explorer, the Code tab, search, problems and new terminals work. Folded into the code
+ * session's rail (`compact`), they are the creatures alone, their names in the tooltip.
  */
 type Status = 'working' | 'waiting' | 'news' | 'stopped';
 
@@ -27,10 +28,12 @@ const STATUS_LABELS: Record<Status, string> = {
   stopped: 'No agent running',
 };
 
-const STATUS_DOTS: Record<Exclude<Status, 'stopped'>, string> = {
-  working: 'animate-pulse bg-success',
-  waiting: 'bg-success/60',
-  news: 'bg-accent',
+/** The creature's eyes for each status: news is what waits for you, and the one state that pulses. */
+const STATUS_STATES: Record<Status, CreatureState> = {
+  working: 'working',
+  waiting: 'done',
+  news: 'waiting',
+  stopped: 'idle',
 };
 
 export function WorkspaceRail({
@@ -39,8 +42,11 @@ export function WorkspaceRail({
   onNewSession,
   onImport,
   agents = new Set(),
+  compact = false,
 }: {
   project: Project;
+  /** The code session's rail: creatures only. */
+  compact?: boolean;
   /** The folders an agent's terminal is open in. */
   agents?: ReadonlySet<string>;
   onChoose: (path: string | null) => void;
@@ -138,26 +144,31 @@ export function WorkspaceRail({
   const sessions = visible.filter((s) => s.id !== null);
   const outside = visible.length - sessions.length;
 
+  const folderName = project.path?.split('/').pop() ?? project.name;
+
   return (
-    <aside aria-label="Sessions" className="flex w-56 shrink-0 flex-col border-r border-border bg-window/40">
-      <header className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
-        <span className="flex-1 text-xs font-medium text-muted">Sessions</span>
-        <IconButton label="New session" onClick={onNewSession}>
-          <Plus className="size-4" />
-        </IconButton>
-      </header>
+    <section aria-label="Sessions" className={compact ? 'flex flex-col items-center' : 'flex flex-col'}>
+      {!compact && (
+        <header className="flex items-center justify-between px-2 pt-3.5 pb-1.5 text-[11px] font-medium text-faint">
+          <span>Sessions</span>
+          <IconButton label="New session" size="sm" onClick={onNewSession}>
+            <Plus className="size-3.5!" />
+          </IconButton>
+        </header>
+      )}
       <div
         role="listbox"
         aria-label="Where to work"
-        className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-1.5 pb-2"
+        className={compact ? 'flex flex-col items-center gap-1' : 'grid grid-cols-3 gap-0.5 px-0.5'}
       >
         <Item
+          compact={compact}
           selected={current === null}
           onSelect={() => onChoose(null)}
-          icon={<FolderGit2 className="size-4 text-muted" />}
-          name={project.path?.split('/').pop() ?? project.name}
-          branch={data?.branch ?? null}
-          detail="Project folder"
+          kind={null}
+          folder
+          name={folderName}
+          title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
           status={status(project.path)}
           menu={folderMenu}
         />
@@ -166,27 +177,21 @@ export function WorkspaceRail({
           if (renaming === session.path) {
             return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
           }
+          const counts = [
+            session.changes > 0 ? `${session.changes} changed` : '',
+            session.ahead > 0 ? `↑${session.ahead}` : '',
+            session.behind > 0 ? `↓${session.behind}` : '',
+          ].filter(Boolean);
           return (
             <Item
               key={session.path}
+              compact={compact}
               selected={current === session.path}
               onSelect={() => onChoose(session.path)}
-              icon={
-                session.agent ? (
-                  <ProviderIcon kind={session.agent} className="size-4" />
-                ) : (
-                  <state.Icon className={`size-4 ${state.tone}`} />
-                )
-              }
+              kind={session.agent}
               name={session.name}
-              branch={session.branch}
-              branchIcon={session.agent && state.title ? <state.Icon className={`size-3 ${state.tone}`} /> : null}
-              branchTone={state.branchTone}
-              title={state.title ?? undefined}
+              title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
               status={status(session.path)}
-              changes={session.changes}
-              ahead={session.ahead}
-              behind={session.behind}
               menu={() => [
                 { label: 'Open', onSelect: () => onChoose(session.path) },
                 'separator' as const,
@@ -196,102 +201,109 @@ export function WorkspaceRail({
           );
         })}
         {!data &&
-          [0, 1, 2].map((i) => (
-            <div key={i} className="flex items-center gap-2 px-2 py-2" aria-hidden>
-              <div className="skeleton size-4 rounded" />
-              <div className="flex flex-1 flex-col gap-1.5">
-                <div className="skeleton h-2.5 w-24 rounded" />
-                <div className="skeleton h-2 w-16 rounded" />
-              </div>
+          [0, 1].map((i) => (
+            <div key={i} className="flex flex-col items-center gap-1.5 py-2" aria-hidden>
+              <div className="skeleton size-[30px] rounded-[10px]" />
+              {!compact && <div className="skeleton h-2 w-12 rounded" />}
             </div>
           ))}
-        {outside > 0 && onImport && (
+        {!compact && (
           <button
             type="button"
-            onClick={onImport}
-            className="mx-1 mt-2 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-xs text-muted transition-colors duration-100 hover:border-accent hover:text-foreground"
+            onClick={onNewSession}
+            className="flex press flex-col items-center gap-1 rounded-[10px] px-0.5 pt-2 pb-1.5 text-[11px] leading-[15px] text-faint hover:bg-hover hover:text-foreground"
           >
-            {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
+            <span className="grid size-[30px] place-items-center rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+              <Plus className="size-3.5" />
+            </span>
+            <span className="min-h-[30px]">New</span>
           </button>
         )}
-        {data && sessions.length === 0 && (
-          <p className="px-2 pt-3 text-xs leading-relaxed text-faint">
-            No session yet. A session is a branch in a folder of its own, where an agent works without touching the
-            project&rsquo;s folder.
-          </p>
-        )}
       </div>
-    </aside>
+      {!compact && outside > 0 && onImport && (
+        <button
+          type="button"
+          onClick={onImport}
+          className="rounded-control mx-2 mt-2 px-2 py-1.5 text-left text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-100 hover:text-foreground"
+        >
+          {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
+        </button>
+      )}
+      {!compact && data && sessions.length === 0 && (
+        <p className="px-2 pt-2 text-xs leading-relaxed text-faint">
+          A session is a branch in a folder of its own, where an agent works without touching the project&rsquo;s
+          folder.
+        </p>
+      )}
+    </section>
   );
 }
 
 function Item({
+  compact,
   selected,
   onSelect,
-  icon,
+  kind,
+  folder = false,
   name,
-  branch,
-  detail,
-  branchIcon = null,
-  branchTone = '',
   title,
-  changes = 0,
-  ahead = 0,
-  behind = 0,
-  status = 'stopped',
+  status,
   menu,
 }: {
-  status?: Status;
+  compact: boolean;
+  status: Status;
   /** Its menu: on a right click, the context-menu key or Shift+F10. */
   menu: () => MenuItem[];
   selected: boolean;
   onSelect: () => void;
-  icon: ReactNode;
+  /** The session's agent, for its creature's colour. */
+  kind: AgentKind | null;
+  /** The project's own folder: a folder unless an agent works there. */
+  folder?: boolean;
   name: string;
-  branch: string | null;
-  detail?: string;
-  /** The branch's state, beside its name, when the main icon is the agent's. */
-  branchIcon?: ReactNode;
-  branchTone?: string;
-  title?: string;
-  changes?: number;
-  ahead?: number;
-  behind?: number;
+  title: string;
 }) {
   const { openMenu, menuKey } = useOverlay();
+  const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
+  const mark =
+    folder && status === 'stopped' ? (
+      <span className="grid size-[30px] shrink-0 place-items-center rounded-[10px] bg-hover text-muted">
+        <FolderGit2 className="size-4" />
+      </span>
+    ) : (
+      <Creature
+        kind={kind}
+        state={STATUS_STATES[status]}
+        size={compact ? 26 : 30}
+        pulse={status === 'news'}
+        ring={ring}
+        title={`${title} · ${STATUS_LABELS[status]}`}
+      />
+    );
   return (
     <button
       type="button"
       role="option"
       aria-selected={selected}
-      title={title}
+      aria-label={name}
+      title={compact ? title : undefined}
       onClick={onSelect}
       onContextMenu={(e) => openMenu(e, menu())}
       onKeyDown={(e) => menuKey(e, menu)}
-      className={`flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 ${
-        selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+      className={`flex press flex-col items-center rounded-[10px] text-[11px] leading-[15px] ${
+        compact ? 'p-1' : 'gap-1 px-0.5 pt-2 pb-1.5'
+      } ${
+        selected
+          ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
+          : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
-      <span className="relative mt-0.5 shrink-0">
-        {icon}
-        {status !== 'stopped' && (
-          <span
-            title={STATUS_LABELS[status]}
-            aria-label={STATUS_LABELS[status]}
-            className={`absolute -right-1 -bottom-1 size-2 rounded-full ring-2 ring-window ${STATUS_DOTS[status]}`}
-          />
-        )}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium">{name}</span>
-        <span className="flex items-center gap-1.5 text-[11px] text-faint tabular-nums">
-          {branchIcon}
-          <span className={`truncate ${branchTone}`}>{branch ?? detail ?? 'detached'}</span>
-          {changes > 0 && <span className="shrink-0 text-warning">{changes}●</span>}
-          {ahead > 0 && <span className="shrink-0">↑{ahead}</span>}
-          {behind > 0 && <span className="shrink-0">↓{behind}</span>}
+      {mark}
+      {!compact && (
+        <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
+          {name}
         </span>
-      </span>
+      )}
     </button>
   );
 }
@@ -311,7 +323,7 @@ function RenameItem({ name, onDone }: { name: string; onDone: (name: string) => 
     finish(value);
   };
   return (
-    <form onSubmit={submit} className="px-1 py-1">
+    <form onSubmit={submit} className="col-span-3 px-1 py-1">
       <Input
         autoFocus
         aria-label="Session name"

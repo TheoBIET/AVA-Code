@@ -1,25 +1,16 @@
 import {
   BookOpen,
-  Brain,
+  ChevronRight,
   Code2,
-  FileCode2,
-  GitBranch,
-  LayoutGrid,
+  Ellipsis,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
   PanelRightClose,
   Pencil,
-  Plug,
-  TrainFront,
   Plus,
-  Rocket,
-  Sparkles,
-  SquareKanban,
   SquareTerminal,
   Trash2,
-  Users,
-  Building2,
 } from 'lucide-react';
 import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
@@ -63,6 +54,7 @@ import { MonorepoSplit } from './MonorepoSplit';
 import { useOverlay } from './Overlay';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
+import { PROJECT_TABS, type ProjectTab } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import {
@@ -82,8 +74,9 @@ import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
 import { SessionsView } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
+import { SidebarSlot } from './SidebarSlot';
 import { SkillsView } from './SkillsView';
-import { type TabOption, Tabs } from './Tabs';
+import { Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
 import { TeamView } from './team/TeamView';
 import { type PanelState, loadPanel, newPanelTerminal, savePanel } from './TerminalPanel';
@@ -96,18 +89,7 @@ import { WorkspaceRail } from './WorkspaceRail';
 type Props = { project: Project; actions: ProjectActions };
 const synced = new Set<string>();
 
-export type ProjectTab =
-  | 'overview'
-  | 'tasks'
-  | 'releases'
-  | 'railway'
-  | 'sessions'
-  | 'team'
-  | 'room'
-  | 'code'
-  | 'memory'
-  | 'skills'
-  | 'mcp';
+export type { ProjectTab } from './projectTabs';
 type ViewProps = Props & {
   github: GitHub;
   onOpenSettings: () => void;
@@ -120,20 +102,6 @@ type ViewProps = Props & {
   /** Opens the join dialog on a shared project's link. */
   onJoinShared: (link: string) => void;
 };
-
-const TABS: TabOption<ProjectTab>[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'tasks', label: 'Tasks', icon: SquareKanban },
-  { id: 'releases', label: 'Releases', icon: Rocket },
-  { id: 'railway', label: 'Railway', icon: TrainFront },
-  { id: 'sessions', label: 'Sessions', icon: GitBranch },
-  { id: 'team', label: 'Team', icon: Users },
-  { id: 'room', label: 'Room', icon: Building2 },
-  { id: 'code', label: 'Code', icon: FileCode2 },
-  { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'skills', label: 'Skills', icon: Sparkles },
-  { id: 'mcp', label: 'MCP', icon: Plug },
-];
 
 // The 3D room is heavy: its own chunk, loaded when the tab first opens.
 const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.RoomView })));
@@ -155,7 +123,7 @@ export function ProjectView({
 }: ViewProps) {
   const [adding, setAdding] = useState(false);
   // Every project has a Railway tab: unlinked, it offers to link one.
-  const shownTabs = TABS;
+  const shownTabs = PROJECT_TABS;
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
@@ -208,7 +176,7 @@ export function ProjectView({
   }
   useEffect(() => {
     reportActivity({
-      view: TABS.find((t) => t.id === tab)?.label ?? null,
+      view: PROJECT_TABS.find((t) => t.id === tab)?.label ?? null,
       session: project.workspace ? (project.workspace.split('/').pop() ?? null) : null,
     });
   }, [tab, project.workspace]);
@@ -282,7 +250,7 @@ export function ProjectView({
       stop();
     };
   }, [active, project.id, project.path]);
-  const { choose } = useOverlay();
+  const { choose, openMenuAt } = useOverlay();
   async function gitSync(action: ScmAction) {
     try {
       await api.scmSync(project.id, action);
@@ -593,23 +561,19 @@ export function ProjectView({
         {/* Only the project on screen fills the title bar: the others stay mounted, hidden, for their terminals. */}
         {active && (
           <TitleBarSlot>
-            <Tabs label="Project views" value={tab} options={shownTabs} onChange={onTab} compact className="ml-1" />
-            <div className="ml-auto flex items-center gap-0.5">
-              <IconButton label="Rename project" onClick={() => setEditing(true)}>
-                <Pencil className="size-4" />
-              </IconButton>
-              <IconButton label="Delete project" onClick={onDelete}>
-                <Trash2 className="size-4" />
-              </IconButton>
-              <span className="mx-1 h-4 w-px bg-border" />
-              <IconButton
-                label={`${rail ? 'Hide' : 'Show'} sessions (${commandShortcut('toggleSessions')})`}
-                aria-pressed={rail}
-                className={rail ? 'text-foreground' : ''}
-                onClick={toggleRail}
+            <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 font-medium text-muted">
+              <button
+                type="button"
+                onClick={() => onTab('overview')}
+                className="rounded-control flex min-w-0 press items-center gap-2 px-1 py-0.5 text-foreground hover:bg-hover"
               >
-                {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
-              </IconButton>
+                <ProjectLogo project={project} className="size-4 bg-active text-[9px]" />
+                <span className="truncate font-semibold">{project.name}</span>
+              </button>
+              <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+              <span className="truncate">{PROJECT_TABS.find((t) => t.id === tab)?.label}</span>
+            </nav>
+            <div className="ml-auto flex items-center gap-0.5">
               <IconButton
                 label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
                 aria-pressed={explorer}
@@ -618,19 +582,42 @@ export function ProjectView({
               >
                 {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
               </IconButton>
+              <IconButton
+                label="Project actions"
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  openMenuAt(box.right - 220, box.bottom + 6, [
+                    { label: 'Rename project', icon: Pencil, onSelect: () => setEditing(true) },
+                    {
+                      label: rail ? 'Hide sessions' : 'Show sessions',
+                      icon: rail ? PanelLeftClose : PanelLeft,
+                      shortcut: commandShortcut('toggleSessions'),
+                      onSelect: toggleRail,
+                    },
+                    'separator',
+                    { label: 'Delete project…', icon: Trash2, danger: true, onSelect: onDelete },
+                  ]);
+                }}
+              >
+                <Ellipsis className="size-4" />
+              </IconButton>
             </div>
           </TitleBarSlot>
         )}
 
         <div className="flex min-h-0 flex-1">
-          {rail && project.path && (
-            <WorkspaceRail
-              agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
-              project={project}
-              onChoose={(path) => void chooseWorkspace(path)}
-              onNewSession={() => onTab('sessions')}
-              onImport={() => onTab('sessions')}
-            />
+          {/* The project's sessions live in the sidebar, as creatures: only the project on screen puts them there. */}
+          {active && rail && project.path && (
+            <SidebarSlot>
+              <WorkspaceRail
+                agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
+                project={project}
+                compact={tab === 'code'}
+                onChoose={(path) => void chooseWorkspace(path)}
+                onNewSession={() => onTab('sessions')}
+                onImport={() => onTab('sessions')}
+              />
+            </SidebarSlot>
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <SharedBanner project={project} onJoin={onJoinShared} />
