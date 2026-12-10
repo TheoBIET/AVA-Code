@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.33 (2026-12-10)
+
+- **A sync server you set up from its page**: a new server prints a setup code in its logs; open its address, enter the code and sign in with GitHub to become its owner. No secret or variable to configure.
+- **Its address says what it is**: the server's home page explains how to connect AVA Code to it, or how to finish its setup, instead of an error.
+- **Admins**: the owner adds and removes the people who manage who may use the server, from the admin page.
+
 ## 0.4.0-exp.32 (2026-12-10)
 
 - **Home is a dashboard**: full width, built from the profile's widgets: a greeting with what's up next, today's ring against your goal, streak, level and the next badge, shipped tasks, agents at work, what needs you, projects in flight with sparklines, activity, usage and cost, heatmap. Customize moves, resizes, adds and removes widgets; the layout is saved (and Hermes will be able to arrange it).
