@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.20 (2026-12-10)
+
+- **Shared projects (first version).** Share a project's board with your team from Settings › Sharing. It lives on a sync server you pick, and everyone who joins sees the same tasks live. Teammates join with the link (⌘K › Join a shared project). Owners approve each request as a member or a viewer, or let anyone who can push to the repository in at once. Agents claim a task before working on it, so two agents never take the same one. The card shows who holds it, and an owner can take over. Offline or as a viewer, the board is read-only. Your edits are kept and sent once it reconnects.
+
 ## 0.4.0-exp.19 (2026-12-09)
 
 - **Discord presence on par with vscord**: its placeholders (git owner, repository and branch, relative path, line and column, problem counts, language case variants), ignored repositories, a toggle per line, and an option to restart the elapsed time after idle. Settings › Discord lists every placeholder.
