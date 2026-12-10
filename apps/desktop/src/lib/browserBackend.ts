@@ -797,6 +797,38 @@ const sampleBackend: Backend = {
     sampleText.set(path, text);
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
+  // The demo chat's agent while it runs the billing tests; the numbers move a little, as they do live.
+  chatProcesses: async () => {
+    const jitter = (value: number) => Math.max(0, value * (0.8 + Math.random() * 0.4));
+    return [
+      { pid: 48213, command: 'claude -p --input-format stream-json', cpu: 4.2, memory: 312e6, elapsed: 754, depth: 0 },
+      {
+        pid: 48390,
+        command: '/bin/zsh -c pnpm test --filter @halden/billing',
+        cpu: 0,
+        memory: 3.1e6,
+        elapsed: 9,
+        depth: 1,
+      },
+      {
+        pid: 48391,
+        command: 'node /Users/jules/dev/halden-store/node_modules/.bin/vitest run',
+        cpu: 62,
+        memory: 184e6,
+        elapsed: 9,
+        depth: 2,
+      },
+      { pid: 48402, command: 'node vitest/dist/workers/forks.js', cpu: 38, memory: 96e6, elapsed: 7, depth: 3 },
+      {
+        pid: 48271,
+        command: 'npx -y @modelcontextprotocol/server-github',
+        cpu: 0.1,
+        memory: 41e6,
+        elapsed: 750,
+        depth: 1,
+      },
+    ].map((p) => ({ ...p, cpu: jitter(p.cpu), memory: Math.round(jitter(p.memory)) }));
+  },
   createEntry: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   renameEntry: async (_projectId, path, name) => [...path.split('/').slice(0, -1), name].join('/'),
   duplicateEntry: async (_projectId, path) => `${path} copy`,

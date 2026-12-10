@@ -49,6 +49,10 @@ pub enum ChatEvent {
     Message {
         text: String,
     },
+    /// What the model thought before answering (Claude's thinking, Codex's reasoning summary).
+    Thinking {
+        text: String,
+    },
     Tool {
         id: String,
         name: String,
@@ -56,6 +60,9 @@ pub enum ChatEvent {
         status: ToolStatus,
         #[serde(default)]
         output: Option<String>,
+        /// The whole input, as JSON (Claude Code) or the command (Codex), for the expanded call.
+        #[serde(default)]
+        input: Option<String>,
     },
     Permission {
         request: String,
@@ -81,6 +88,27 @@ pub enum ChatEvent {
         #[serde(default)]
         error: Option<String>,
     },
+    /// The slash commands the agent knows, for the composer's completion. Not kept in the transcript.
+    Commands {
+        commands: Vec<SlashCommand>,
+    },
+}
+
+/// A command the composer offers after `/`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashCommand {
+    name: String,
+    description: String,
+    /// What it takes after its name, as the agent words it (`<file>`, `[low|high]`).
+    #[serde(default)]
+    hint: String,
+    /// Where it comes from: `built-in`, `user`, `project`, a plugin, `skill`, `prompt`.
+    #[serde(default)]
+    source: String,
+    /// What the composer gets instead of `/name ` (a Codex prompt's text, a Codex skill's `$name`).
+    #[serde(default)]
+    insert: Option<String>,
 }
 
 /// What is needed to answer a permission request later.
@@ -139,6 +167,52 @@ fn tool_summary(input: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// A tool's whole input, as readable JSON.
+fn tool_input(input: &Value) -> Option<String> {
+    match input {
+        Value::Null => None,
+        Value::Object(map) if map.is_empty() => None,
+        _ => serde_json::to_string_pretty(input).ok().map(|s| cap(&s)),
+    }
+}
+
+/// The commands of Claude Code's answer to `initialize`: built-ins, the user's and the project's commands, skills,
+/// plugins. Their descriptions end with where they come from (" (user)"), taken off into `source`.
+fn claude_commands(response: &Value) -> Vec<SlashCommand> {
+    response
+        .get("commands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = text_of(c.get("name"))?;
+            let ending = text_of(c.get("descriptionEnding")).unwrap_or_default();
+            let description = text_of(c.get("description")).unwrap_or_default();
+            let description = description
+                .strip_suffix(&ending)
+                .unwrap_or(&description)
+                .trim()
+                .to_owned();
+            let source = ending.trim().trim_start_matches('(').trim_end_matches(')').to_owned();
+            let source = if !source.is_empty() {
+                source
+            } else if let Some((plugin, _)) = name.split_once(':') {
+                plugin.to_owned()
+            } else {
+                String::new()
+            };
+            Some(SlashCommand {
+                description,
+                hint: text_of(c.get("argumentHint")).unwrap_or_default(),
+                source,
+                insert: None,
+                name,
+            })
+        })
+        .filter(|c| !c.name.starts_with("__"))
+        .collect()
+}
+
 /// A tool result's content: a string, or blocks with some text.
 fn result_text(content: Option<&Value>) -> Option<String> {
     let text = match content? {
@@ -194,6 +268,17 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
             },
         }];
     }
+    if kind == "control_response" {
+        let response = frame.get("response").unwrap_or(&Value::Null);
+        if response.get("request_id").and_then(Value::as_str) == Some("ava-init")
+            && let Some(body) = response.get("response")
+        {
+            return vec![Incoming::Event(ChatEvent::Commands {
+                commands: claude_commands(body),
+            })];
+        }
+        return Vec::new();
+    }
     // A subagent's own lines stay out of the conversation.
     if frame.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
         return Vec::new();
@@ -229,13 +314,22 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
                             out.push(Incoming::Event(ChatEvent::Message { text }));
                         }
                     }
-                    Some("tool_use") => out.push(Incoming::Event(ChatEvent::Tool {
-                        id: text_of(block.get("id")).unwrap_or_default(),
-                        name: text_of(block.get("name")).unwrap_or_default(),
-                        summary: tool_summary(block.get("input").unwrap_or(&Value::Null)),
-                        status: ToolStatus::Running,
-                        output: None,
-                    })),
+                    Some("thinking") => {
+                        if let Some(text) = text_of(block.get("thinking")).filter(|t| !t.trim().is_empty()) {
+                            out.push(Incoming::Event(ChatEvent::Thinking { text }));
+                        }
+                    }
+                    Some("tool_use") => {
+                        let input = block.get("input").unwrap_or(&Value::Null);
+                        out.push(Incoming::Event(ChatEvent::Tool {
+                            id: text_of(block.get("id")).unwrap_or_default(),
+                            name: text_of(block.get("name")).unwrap_or_default(),
+                            summary: tool_summary(input),
+                            status: ToolStatus::Running,
+                            output: None,
+                            input: tool_input(input),
+                        }));
+                    }
                     _ => {}
                 }
             }
@@ -255,6 +349,7 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
                         summary: String::new(),
                         status: if failed { ToolStatus::Failed } else { ToolStatus::Done },
                         output: result_text(block.get("content")),
+                        input: None,
                     }));
                 }
             }
@@ -281,6 +376,7 @@ fn codex_tool(item: &Value, finished: bool) -> Option<ChatEvent> {
     let id = text_of(item.get("id")).unwrap_or_default();
     let (name, summary) = match item.get("type").and_then(Value::as_str)? {
         "commandExecution" => ("Shell".to_owned(), text_of(item.get("command")).unwrap_or_default()),
+        "webSearch" => ("WebSearch".to_owned(), text_of(item.get("query")).unwrap_or_default()),
         "fileChange" => (
             "Edit".to_owned(),
             item.get("changes")
@@ -312,6 +408,11 @@ fn codex_tool(item: &Value, finished: bool) -> Option<ChatEvent> {
     } else {
         ToolStatus::Done
     };
+    let input = match item.get("type").and_then(Value::as_str) {
+        Some("mcpToolCall") => item.get("arguments").and_then(tool_input),
+        Some("fileChange") => item.get("changes").and_then(tool_input),
+        _ => None,
+    };
     Some(ChatEvent::Tool {
         id,
         name,
@@ -320,6 +421,7 @@ fn codex_tool(item: &Value, finished: bool) -> Option<ChatEvent> {
         output: text_of(item.get("aggregatedOutput"))
             .filter(|o| !o.is_empty())
             .map(|o| cap(&o)),
+        input: if finished { None } else { input },
     })
 }
 
@@ -371,12 +473,33 @@ fn parse_codex(line: &str) -> Vec<Incoming> {
         "item/started" => params.get("item").and_then(|i| codex_tool(i, false)),
         "item/completed" => {
             let item = params.get("item").unwrap_or(&Value::Null);
-            if item.get("type").and_then(Value::as_str) == Some("agentMessage") {
-                text_of(item.get("text"))
+            match item.get("type").and_then(Value::as_str) {
+                Some("agentMessage") => text_of(item.get("text"))
                     .filter(|t| !t.trim().is_empty())
-                    .map(|text| ChatEvent::Message { text })
-            } else {
-                codex_tool(item, true)
+                    .map(|text| ChatEvent::Message { text }),
+                // A review's findings arrive as the item that ends review mode.
+                Some("exitedReviewMode") => text_of(item.get("review"))
+                    .filter(|t| !t.trim().is_empty())
+                    .map(|text| ChatEvent::Message { text }),
+                Some("contextCompaction") => Some(ChatEvent::Notice {
+                    text: "The conversation was compacted.".into(),
+                }),
+                Some("reasoning") => {
+                    let parts = |key: &str| {
+                        item.get(key)
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n\n"))
+                            .unwrap_or_default()
+                    };
+                    let summary = parts("summary");
+                    let text = if summary.trim().is_empty() {
+                        parts("content")
+                    } else {
+                        summary
+                    };
+                    (!text.trim().is_empty()).then_some(ChatEvent::Thinking { text })
+                }
+                _ => codex_tool(item, true),
             }
         }
         "turn/completed" => {
@@ -412,7 +535,102 @@ enum Rpc {
     ThreadStart,
     ThreadResume,
     TurnStart,
+    Skills,
     Other,
+}
+
+/// Codex's own commands that work over the app-server: AVA carries them out (see `chat_send`).
+fn codex_builtins() -> Vec<SlashCommand> {
+    [
+        ("init", "Create an AGENTS.md file with instructions for Codex"),
+        ("compact", "Summarize the conversation to free up context"),
+        ("review", "Review the uncommitted changes"),
+    ]
+    .map(|(name, description)| SlashCommand {
+        name: name.into(),
+        description: description.into(),
+        source: "built-in".into(),
+        ..SlashCommand::default()
+    })
+    .to_vec()
+}
+
+/// What `/init` asks Codex, as its own command does.
+const CODEX_INIT: &str = "Generate a file named AGENTS.md that serves as a contributor guide for this repository. \
+Look at the project's structure, its build, test and lint commands, its coding style and naming conventions, and how \
+commits and pull requests are written, then write a concise, well-organised guide (200 to 400 words) with a heading \
+per topic. If an AGENTS.md exists, improve it instead.";
+
+/// The user's Codex prompts (`$CODEX_HOME/prompts/*.md`): picked, their text fills the composer, as in Codex.
+fn codex_prompts(codex_home: &std::path::Path) -> Vec<SlashCommand> {
+    let Ok(entries) = std::fs::read_dir(codex_home.join("prompts")) else {
+        return Vec::new();
+    };
+    let mut prompts: Vec<SlashCommand> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                return None;
+            }
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).ok()?;
+            let (front, body) = match text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---")) {
+                Some((front, body)) => (front, body.trim_start_matches('-').trim_start()),
+                None => ("", text.as_str()),
+            };
+            let field = |key: &str| {
+                front
+                    .lines()
+                    .find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix(':'))
+                    .map(|v| v.trim().trim_matches('"').to_owned())
+            };
+            let description = field("description")
+                .or_else(|| body.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_owned()))
+                .unwrap_or_default();
+            Some(SlashCommand {
+                name: format!("prompts:{name}"),
+                description,
+                hint: field("argument-hint").unwrap_or_default(),
+                source: "prompt".into(),
+                insert: Some(body.trim().to_owned()),
+            })
+        })
+        .collect();
+    prompts.sort_by(|a, b| a.name.cmp(&b.name));
+    prompts
+}
+
+/// Codex's skills from `skills/list`, offered as `$name` (how Codex mentions a skill); their paths, to send them.
+fn codex_skills(result: &Value) -> (Vec<SlashCommand>, HashMap<String, String>) {
+    let mut commands = Vec::new();
+    let mut paths = HashMap::new();
+    for skill in result
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("skills").and_then(Value::as_array))
+        .flatten()
+    {
+        let Some(name) = text_of(skill.get("name")) else {
+            continue;
+        };
+        if skill.get("enabled").and_then(Value::as_bool) == Some(false) || paths.contains_key(&name) {
+            continue;
+        }
+        paths.insert(name.clone(), text_of(skill.get("path")).unwrap_or_default());
+        commands.push(SlashCommand {
+            description: text_of(skill.get("shortDescription"))
+                .or_else(|| text_of(skill.get("description")))
+                .unwrap_or_default(),
+            source: "skill".into(),
+            insert: Some(format!("${name} ")),
+            name,
+            ..SlashCommand::default()
+        });
+    }
+    (commands, paths)
 }
 
 #[derive(Default)]
@@ -425,6 +643,8 @@ struct Shared {
     rpc: HashMap<u64, Rpc>,
     next_rpc: u64,
     interrupts: u32,
+    /// Codex's skills by name: a `$name` in a message sends the skill with it.
+    skills: HashMap<String, String>,
 }
 
 struct Session {
@@ -438,21 +658,25 @@ struct Session {
     events: Channel<ChatEvent>,
     log: PathBuf,
     closed: AtomicBool,
+    /// The user's Codex prompts, read when the chat opened.
+    prompts: Vec<SlashCommand>,
 }
 
 impl Session {
     fn emit(&self, event: ChatEvent) {
-        // Streamed text is in the reply that follows it: only the rest is kept.
-        if !matches!(event, ChatEvent::Delta { .. }) {
+        // Streamed text is in the reply that follows it, and the commands are asked again: only the rest is kept.
+        if !matches!(event, ChatEvent::Delta { .. } | ChatEvent::Commands { .. }) {
             self.keep(&event);
         }
         let _ = self.events.send(event);
     }
 
+    /// Appends the event to the transcript, with the time it happened (`at`, milliseconds since the epoch).
     fn keep(&self, event: &ChatEvent) {
-        let Ok(line) = serde_json::to_string(event) else {
+        let Ok(mut line) = serde_json::to_value(event) else {
             return;
         };
+        line["at"] = json!(now_ms());
         if let Some(dir) = self.log.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -566,6 +790,14 @@ impl Session {
                             conversation: thread,
                             model: result.and_then(|r| text_of(r.get("model"))),
                         });
+                        let mut commands = codex_builtins();
+                        commands.extend(self.prompts.iter().cloned());
+                        self.emit(ChatEvent::Commands { commands });
+                        let _ = self.request(
+                            "skills/list",
+                            &json!({"cwds": [self.cwd.to_string_lossy()]}),
+                            Rpc::Skills,
+                        );
                     }
                     (None, error) if matches!(purpose, Rpc::ThreadResume) => {
                         self.emit(ChatEvent::Notice {
@@ -588,6 +820,14 @@ impl Session {
                 }),
                 None => self.shared().turn = result.and_then(|r| text_of(r.pointer("/turn/id"))),
             },
+            Rpc::Skills => {
+                let (skills, paths) = result.map(codex_skills).unwrap_or_default();
+                self.shared().skills = paths;
+                let mut commands = codex_builtins();
+                commands.extend(self.prompts.iter().cloned());
+                commands.extend(skills);
+                self.emit(ChatEvent::Commands { commands });
+            }
             Rpc::Other => {}
         }
     }
@@ -630,6 +870,12 @@ impl Chats {
             .cloned()
             .ok_or_else(|| "This chat has closed.".to_owned())
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn log_path(app: &AppHandle, chat_id: &str) -> Result<PathBuf> {
@@ -743,6 +989,17 @@ pub fn chat_open(
         events,
         log,
         closed: AtomicBool::new(false),
+        prompts: if agent == AgentKind::Codex {
+            let home = launch
+                .env
+                .iter()
+                .find(|(variable, _)| variable == "CODEX_HOME")
+                .and_then(|(_, value)| value.clone())
+                .map_or_else(|| crate::agents::home().join(".codex"), PathBuf::from);
+            codex_prompts(&home)
+        } else {
+            Vec::new()
+        },
     });
     let id = chats.next.fetch_add(1, Ordering::Relaxed) + 1;
     chats
@@ -872,14 +1129,96 @@ pub fn chat_send(chats: State<'_, Chats>, id: u32, text: String) -> Result<()> {
         }))?;
     } else {
         let thread = session.shared().thread.clone().ok_or("The chat is not ready yet.")?;
-        session.request(
-            "turn/start",
-            &json!({"threadId": thread, "input": [{"type": "text", "text": text}]}),
-            Rpc::TurnStart,
-        )?;
+        // Codex's TUI carries out its own commands; over the app-server, AVA does.
+        match text.trim() {
+            "/compact" => session.request("thread/compact/start", &json!({"threadId": thread}), Rpc::TurnStart)?,
+            "/review" => session.request(
+                "review/start",
+                &json!({"threadId": thread, "target": {"type": "uncommittedChanges"}}),
+                Rpc::TurnStart,
+            )?,
+            said => {
+                let said = if said == "/init" { CODEX_INIT } else { text.as_str() };
+                let mut input = vec![json!({"type": "text", "text": said})];
+                input.extend(codex_skill_inputs(said, &session.shared().skills));
+                session.request(
+                    "turn/start",
+                    &json!({"threadId": thread, "input": input}),
+                    Rpc::TurnStart,
+                )?;
+            }
+        }
     }
     session.emit(ChatEvent::User { text });
     Ok(())
+}
+
+/// The skills a Codex message names with `$name`, as inputs of their own (how Codex's TUI sends them).
+fn codex_skill_inputs(text: &str, skills: &HashMap<String, String>) -> Vec<Value> {
+    let mut named: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | ')' | '('))
+        .filter_map(|word| word.strip_prefix('$'))
+        .filter(|name| skills.contains_key(*name))
+        .collect();
+    named.dedup();
+    named
+        .into_iter()
+        .map(|name| json!({"type": "skill", "name": name, "path": skills[name]}))
+        .collect()
+}
+
+/// A process the chat's agent runs, for the side panel.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProcess {
+    pid: u32,
+    command: String,
+    /// Percent of one core.
+    cpu: f64,
+    /// Resident memory in bytes.
+    memory: u64,
+    /// Seconds since it started.
+    elapsed: u64,
+    /// 0 for the agent, 1 for what it started, and so on.
+    depth: usize,
+}
+
+/// The chat's agent and everything it started, parents before children.
+#[tauri::command]
+pub async fn chat_processes(chats: State<'_, Chats>, id: u32) -> Result<Vec<ChatProcess>> {
+    let root = chats.get(id)?.child.lock().unwrap_or_else(|e| e.into_inner()).id();
+    tauri::async_runtime::spawn_blocking(move || process_tree(root, crate::status::processes()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn process_tree(root: u32, procs: Vec<crate::status::Proc>) -> Vec<ChatProcess> {
+    let mut children: HashMap<u32, Vec<&crate::status::Proc>> = HashMap::new();
+    for p in &procs {
+        if p.pid != p.ppid {
+            children.entry(p.ppid).or_default().push(p);
+        }
+    }
+    let mut out = Vec::new();
+    let mut stack: Vec<(&crate::status::Proc, usize)> =
+        procs.iter().filter(|p| p.pid == root).map(|p| (p, 0)).collect();
+    while let Some((p, depth)) = stack.pop() {
+        if out.len() >= 200 {
+            break;
+        }
+        out.push(ChatProcess {
+            pid: p.pid,
+            command: p.command.clone(),
+            cpu: p.cpu,
+            memory: p.rss_kb * 1024,
+            elapsed: p.elapsed,
+            depth,
+        });
+        if let Some(kids) = children.get(&p.pid) {
+            stack.extend(kids.iter().rev().map(|k| (*k, depth + 1)));
+        }
+    }
+    out
 }
 
 /// The user's answer to a permission card; `always` keeps allowing that tool for the rest of the chat.
@@ -949,17 +1288,21 @@ pub fn chat_close(chats: State<'_, Chats>, id: u32) -> Result<()> {
     Ok(())
 }
 
-/// What a chat has said so far, from its transcript.
+/// What a chat has said so far, from its transcript: events with the time they happened (`at`), when known.
 #[tauri::command]
-pub fn chat_history(app: AppHandle, chat_id: String) -> Result<Vec<ChatEvent>> {
+pub fn chat_history(app: AppHandle, chat_id: String) -> Result<Vec<Value>> {
     let path = log_path(&app, &chat_id)?;
     let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(Vec::new());
     };
-    Ok(text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<ChatEvent>(l).ok())
-        .collect())
+    Ok(text.lines().filter_map(history_line).collect())
+}
+
+/// A transcript line the page can read: a known event, its `at` kept.
+fn history_line(line: &str) -> Option<Value> {
+    let value = serde_json::from_str::<Value>(line).ok()?;
+    serde_json::from_value::<ChatEvent>(value.clone()).ok()?;
+    Some(value)
 }
 
 #[cfg(test)]
@@ -1001,7 +1344,8 @@ mod tests {
                     name: "Bash".into(),
                     summary: "ls".into(),
                     status: ToolStatus::Running,
-                    output: None
+                    output: None,
+                    input: Some("{\n  \"command\": \"ls\\nmore\"\n}".into())
                 }
             ]
         );
@@ -1017,7 +1361,8 @@ mod tests {
                 name: String::new(),
                 summary: String::new(),
                 status: ToolStatus::Done,
-                output: Some("out".into())
+                output: Some("out".into()),
+                input: None
             }]
         );
         let long = format!(
@@ -1118,7 +1463,8 @@ mod tests {
                 name: "Shell".into(),
                 summary: "pwd".into(),
                 status: ToolStatus::Failed,
-                output: Some("/x\n".into())
+                output: Some("/x\n".into()),
+                input: None
             }]
         );
         let edit = r#"{"method":"item/started","params":{"item":{"type":"fileChange","id":"f","changes":[{"path":"a.ts"},{"path":"b.ts"}]}}}"#;
@@ -1141,6 +1487,20 @@ mod tests {
         assert_eq!(name, "ava.list_tasks");
         let unknown = r#"{"method":"item/started","params":{"item":{"type":"reasoning","id":"r"}}}"#;
         assert!(parse_codex(unknown).is_empty());
+        let reasoning = r#"{"method":"item/completed","params":{"item":{"type":"reasoning","id":"r","summary":["Look at **invoice.ts**"],"content":[]}}}"#;
+        assert_eq!(
+            events(parse_codex(reasoning)),
+            vec![ChatEvent::Thinking {
+                text: "Look at **invoice.ts**".into()
+            }]
+        );
+        let review = r#"{"method":"item/completed","params":{"item":{"type":"exitedReviewMode","id":"v","review":"No issues."}}}"#;
+        assert_eq!(
+            events(parse_codex(review)),
+            vec![ChatEvent::Message {
+                text: "No issues.".into()
+            }]
+        );
         let failed =
             r#"{"method":"turn/completed","params":{"turn":{"id":"t","status":"failed","error":{"message":"Nope"}}}}"#;
         assert_eq!(
@@ -1196,6 +1556,128 @@ mod tests {
                 error: Some("no thread".into())
             }]
         );
+    }
+
+    #[test]
+    fn claude_thinking_and_commands() {
+        let thinking = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Where is the total?"}]},"parent_tool_use_id":null}"#;
+        assert_eq!(
+            events(parse_claude(thinking)),
+            vec![ChatEvent::Thinking {
+                text: "Where is the total?".into()
+            }]
+        );
+        let init = r#"{"type":"control_response","response":{"subtype":"success","request_id":"ava-init","response":{"commands":[
+            {"name":"compact","description":"Free up context","argumentHint":"<instructions>"},
+            {"name":"ava-board","description":"Keep the board in step. (user)","argumentHint":"","descriptionEnding":" (user)"},
+            {"name":"stripe:test-cards","description":"(stripe) Test cards","argumentHint":"[scenario]"},
+            {"name":"__internal","description":"x"}],"pid":42}}}"#;
+        let [ChatEvent::Commands { commands }] = &events(parse_claude(init))[..] else {
+            panic!("commands");
+        };
+        assert_eq!(
+            commands
+                .iter()
+                .map(|c| (
+                    c.name.as_str(),
+                    c.description.as_str(),
+                    c.hint.as_str(),
+                    c.source.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("compact", "Free up context", "<instructions>", ""),
+                ("ava-board", "Keep the board in step.", "", "user"),
+                ("stripe:test-cards", "(stripe) Test cards", "[scenario]", "stripe"),
+            ]
+        );
+        let other = r#"{"type":"control_response","response":{"subtype":"success","request_id":"ava-int-1"}}"#;
+        assert!(parse_claude(other).is_empty());
+    }
+
+    #[test]
+    fn codex_prompts_skills_and_builtins() {
+        let home = std::env::temp_dir().join(format!("ava-codex-prompts-{}", std::process::id()));
+        let prompts = home.join("prompts");
+        let _ = std::fs::create_dir_all(&prompts);
+        let _ = std::fs::write(
+            prompts.join("ship.md"),
+            "---\ndescription: \"Ship the branch\"\nargument-hint: [branch]\n---\nPush $1 and open a PR.\n",
+        );
+        let _ = std::fs::write(prompts.join("plain.md"), "\nTidy the imports.\n");
+        let _ = std::fs::write(prompts.join("notes.txt"), "not a prompt");
+        let found = codex_prompts(&home);
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(
+            found
+                .iter()
+                .map(|c| (
+                    c.name.as_str(),
+                    c.description.as_str(),
+                    c.hint.as_str(),
+                    c.insert.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("prompts:plain", "Tidy the imports.", "", Some("Tidy the imports.")),
+                (
+                    "prompts:ship",
+                    "Ship the branch",
+                    "[branch]",
+                    Some("Push $1 and open a PR.")
+                ),
+            ]
+        );
+        let listed = json!({"data": [{"cwd": "/p", "errors": [], "skills": [
+            {"name": "gitmoji", "description": "Commits", "enabled": true, "path": "/s/gitmoji/SKILL.md", "scope": "user"},
+            {"name": "off", "description": "x", "enabled": false, "path": "/s/off/SKILL.md", "scope": "user"}]}]});
+        let (skills, paths) = codex_skills(&listed);
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].insert.as_deref(), Some("$gitmoji "));
+        assert_eq!(
+            codex_skill_inputs("Commit with $gitmoji, not $unknown.", &paths),
+            vec![json!({"type": "skill", "name": "gitmoji", "path": "/s/gitmoji/SKILL.md"})]
+        );
+        assert!(codex_builtins().iter().any(|c| c.name == "review"));
+    }
+
+    #[test]
+    fn process_tree_follows_children() {
+        let proc = |pid, ppid, command: &str| crate::status::Proc {
+            pid,
+            ppid,
+            cpu: 1.5,
+            rss_kb: 2,
+            elapsed: 3,
+            command: command.into(),
+        };
+        let tree = process_tree(
+            10,
+            vec![
+                proc(1, 0, "launchd"),
+                proc(10, 1, "claude"),
+                proc(11, 10, "zsh -c pnpm test"),
+                proc(12, 11, "node vitest"),
+                proc(13, 10, "rg invoice"),
+                proc(20, 1, "other"),
+            ],
+        );
+        assert_eq!(
+            tree.iter().map(|p| (p.pid, p.depth)).collect::<Vec<_>>(),
+            vec![(10, 0), (11, 1), (12, 2), (13, 1)]
+        );
+        assert_eq!(tree[0].memory, 2048);
+    }
+
+    #[test]
+    fn history_keeps_times_and_skips_unknown_lines() {
+        let line = r#"{"type":"user","text":"Hi","at":1765000000000}"#;
+        assert_eq!(
+            history_line(line).and_then(|v| v["at"].as_u64()),
+            Some(1_765_000_000_000)
+        );
+        assert!(history_line(r#"{"type":"nope"}"#).is_none());
+        assert!(history_line("garbage").is_none());
     }
 
     #[test]

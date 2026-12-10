@@ -3,7 +3,7 @@ import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { type Editor, EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect, useRef } from 'react';
 
@@ -31,6 +31,12 @@ type Props = {
   readOnly?: boolean;
   /** Whether a `[[wikilink]]` names a note that exists: the others are drawn dimmed. */
   wikilinkExists?: (target: string) => boolean;
+  /** Sees a key before the editor does (a completion list open over it); true when it took the key. */
+  onKeyDown?: (event: KeyboardEvent) => boolean;
+  /** The text typed before the caret in its paragraph, and whether that paragraph is the first: for completions. */
+  onCaret?: (before: string, first: boolean) => void;
+  /** The editor, for a caller that inserts into it (a completion picked). */
+  editorRef?: { current: Editor | null };
 };
 
 /**
@@ -48,12 +54,35 @@ export function MarkdownEditor({
   onWikilink,
   readOnly = false,
   wikilinkExists,
+  onKeyDown,
+  onCaret,
+  editorRef,
 }: Props) {
   // The editor is created once; its callbacks read the latest props through this ref.
-  const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists });
+  const latest = useRef({
+    value,
+    onSave,
+    onChange,
+    onSubmit,
+    submitOnEnter,
+    onWikilink,
+    wikilinkExists,
+    onKeyDown,
+    onCaret,
+  });
   useEffect(() => {
-    latest.current = { value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists };
-  }, [value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists]);
+    latest.current = {
+      value,
+      onSave,
+      onChange,
+      onSubmit,
+      submitOnEnter,
+      onWikilink,
+      wikilinkExists,
+      onKeyDown,
+      onCaret,
+    };
+  }, [value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists, onKeyDown, onCaret]);
 
   const editor = useEditor({
     extensions: [
@@ -72,6 +101,7 @@ export function MarkdownEditor({
     editorProps: {
       attributes: { class: 'markdown', 'aria-label': label, 'aria-multiline': 'true', role: 'textbox' },
       handleKeyDown: (_view, event) => {
+        if (!event.isComposing && latest.current.onKeyDown?.(event)) return true;
         if (event.key !== 'Enter' || !latest.current.onSubmit || event.isComposing) return false;
         if (!event.metaKey && !(latest.current.submitOnEnter && !event.shiftKey)) return false;
         latest.current.onSubmit();
@@ -119,6 +149,12 @@ export function MarkdownEditor({
       },
     },
     onUpdate: ({ editor: current }) => latest.current.onChange?.(withoutEmptyTasks(current.getMarkdown()).trim()),
+    onTransaction: ({ editor: current }) => {
+      const report = latest.current.onCaret;
+      if (!report) return;
+      const { $from } = current.state.selection;
+      report($from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc'), $from.index(0) === 0);
+    },
     onBlur: ({ editor: current }) => {
       const markdown = withoutEmptyTasks(current.getMarkdown()).trim();
       if (markdown === latest.current.value.trim()) return;
@@ -139,6 +175,14 @@ export function MarkdownEditor({
     if (withoutEmptyTasks(editor.getMarkdown()).trim() === value.trim()) return;
     editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
   }, [editor, value]);
+
+  useEffect(() => {
+    if (!editorRef) return;
+    editorRef.current = editor;
+    return () => {
+      editorRef.current = null;
+    };
+  }, [editor, editorRef]);
 
   return <EditorContent editor={editor} />;
 }

@@ -465,6 +465,8 @@ textarea {
   }
   & table {
     display: block;
+    /* As wide as its content, at most the column: then it scrolls sideways. */
+    width: max-content;
     max-width: 100%;
     overflow-x: auto;
     border-collapse: collapse;
@@ -475,10 +477,21 @@ textarea {
     padding: 6px 12px;
     border: 1px solid var(--color-border);
     text-align: left;
+    /* `anywhere` would let a column shrink to one letter: cells break long words only when they must. */
+    overflow-wrap: break-word;
   }
   & th {
     background: var(--color-window);
     font-weight: 600;
+    white-space: nowrap;
+  }
+  & th[align='right'],
+  & td[align='right'] {
+    text-align: right;
+  }
+  & th[align='center'],
+  & td[align='center'] {
+    text-align: center;
   }
   & img {
     display: inline;
@@ -570,6 +583,123 @@ textarea {
     font-family: var(--font-mono);
     font-size: 12px;
     white-space: pre-wrap;
+  }
+}
+
+/* Markdown in a chat reply: tighter than a README, made for answers (headings, tables, code blocks with a header). */
+.chat-markdown .readme {
+  font-size: 13px;
+  line-height: 1.6;
+
+  & > :last-child {
+    margin-bottom: 0;
+  }
+  & h1,
+  & h2,
+  & h3,
+  & h4,
+  & h5,
+  & h6 {
+    margin: 1.3em 0 0.5em;
+  }
+  & h1 {
+    font-size: 1.3em;
+  }
+  & h2 {
+    font-size: 1.15em;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  & h3,
+  & h4,
+  & h5,
+  & h6 {
+    font-size: 1em;
+  }
+  & ul ul,
+  & ol ul {
+    list-style: circle;
+  }
+  & ul ul ul {
+    list-style: square;
+  }
+  & li > ul,
+  & li > ol {
+    margin: 0.25em 0 0;
+  }
+  & li:has(> input[type='checkbox']) {
+    list-style: none;
+    margin-left: -1.3em;
+  }
+  & li > input[type='checkbox'] {
+    margin: 0 0.45em 0 0;
+    vertical-align: -0.1em;
+    accent-color: var(--color-accent);
+    pointer-events: none;
+  }
+  & li::marker {
+    font-variant-numeric: normal;
+  }
+  & table {
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  & th,
+  & td {
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+    padding: 5px 12px;
+  }
+  & tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  & td code {
+    white-space: nowrap;
+  }
+  & th {
+    color: var(--color-muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  & img {
+    max-height: 360px;
+  }
+  & .code-block {
+    margin: 0 0 1em;
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-window);
+    & pre {
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+    }
+  }
+  & .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 28px;
+    padding: 0 4px 0 12px;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-muted);
+    font-size: 11px;
+  }
+  & .code-copy {
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    color: var(--color-muted);
+    transition:
+      background-color 100ms,
+      color 100ms;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-foreground);
+    }
   }
 }
 

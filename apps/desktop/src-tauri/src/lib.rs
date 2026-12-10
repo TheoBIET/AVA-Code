@@ -357,6 +357,7 @@ pub fn run() {
             chat::chat_interrupt,
             chat::chat_close,
             chat::chat_history,
+            chat::chat_processes,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_go,

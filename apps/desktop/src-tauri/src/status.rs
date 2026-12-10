@@ -457,16 +457,17 @@ fn parse_lsof_listen(text: &str) -> Vec<Port> {
 // ---------------------------------------------------------------------------------------------------------------
 // Processes
 
-struct Proc {
-    pid: u32,
-    ppid: u32,
-    cpu: f64,
-    rss_kb: u64,
-    elapsed: u64,
-    command: String,
+pub(crate) struct Proc {
+    pub(crate) pid: u32,
+    pub(crate) ppid: u32,
+    pub(crate) cpu: f64,
+    pub(crate) rss_kb: u64,
+    pub(crate) elapsed: u64,
+    pub(crate) command: String,
 }
 
-fn processes() -> Vec<Proc> {
+/// Every process of the Mac, from one `ps` call (the chat's side panel reads its agent's tree from it too).
+pub(crate) fn processes() -> Vec<Proc> {
     let Some(output) = run(
         Command::new(PS).args(["-axww", "-o", "pid=,ppid=,pcpu=,rss=,etime=,command="]),
         Duration::from_secs(5),

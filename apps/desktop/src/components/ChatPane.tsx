@@ -1,16 +1,18 @@
-import { ArrowUp, Check, ChevronRight, Loader2, Square, SquareTerminal, X } from 'lucide-react';
+import { ArrowDown, Loader2, PanelRight, SquareTerminal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type AgentKind, type ChatEvent } from '@/lib/api';
-import { type ChatRow, type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
+import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
 import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
-import { MarkdownEditor } from './MarkdownEditor';
-import { MarkdownPreview } from './MarkdownPreview';
+import { ChatComposer } from './chat/ChatComposer';
+import { type Focus, grouped, Row, Tools } from './chat/ChatRows';
+import { ChatSidePanel } from './chat/ChatSidePanel';
+import { plainText } from './MarkdownEditor';
 import { ProviderIcon } from './ProviderIcon';
-import { Button, IconButton } from './ui';
+import { IconButton } from './ui';
 
 /** The agents of the chats, by chat: to end one before its conversation goes on elsewhere. */
 const processes = new Map<string, number>();
@@ -24,6 +26,9 @@ export async function stopChat(chatId: string): Promise<void> {
 
 /** Resume notes already sent, so a chat that mounts again does not send its note twice. */
 const sentPrompts = new Set<string>();
+
+/** What is typed in a chat and not sent yet, kept per chat across tabs and restarts. */
+const draftKey = (chatId: string) => `ava.chat.draft.${chatId}`;
 
 /**
  * A chat with an agent, in a tab: what the agent says as it is written, its tool calls on one line each, and a
@@ -66,10 +71,18 @@ export function ChatPane({
   const [chat, setChat] = useState<ChatState>(emptyChat);
   const [running, setRunning] = useState(false);
   const [ready, setReady] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState(() => localStorage.getItem(draftKey(chatId)) ?? '');
   const [queue, setQueue] = useState<string[]>([]);
   const [generation, setGeneration] = useState(0);
   const [stopped, setStopped] = useState(false);
+  const [panel, setPanel] = useState(() => localStorage.getItem('ava.chat.panel') === 'open');
+  const [focus, setFocus] = useState<Focus>(null);
+  // Once opened, the panel stays mounted while hidden: its terminal keeps its shell.
+  const [panelOpened, setPanelOpened] = useState(panel);
+  if (panel && !panelOpened) setPanelOpened(true);
+  const [atBottom, setAtBottom] = useState(true);
+  // The process id, as state too: the side panel reads its processes.
+  const [processId, setProcessId] = useState<number | null>(null);
   const process = useRef<number | null>(null);
   const demo = useRef<DemoChat | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -109,8 +122,9 @@ export function ChatPane({
       buffered.current = [];
       if (events.length) setChat((c) => events.reduce(foldChat, c));
     };
-    const onEvent = (event: ChatEvent) => {
+    const onEvent = (arrived: ChatEvent) => {
       if (cancelled) return;
+      const event = arrived.at === undefined ? { ...arrived, at: Date.now() } : arrived;
       buffered.current.push(event);
       frame.current ||= requestAnimationFrame(flush);
       const where = latest.current.workspace;
@@ -165,6 +179,7 @@ export function ChatPane({
       if (cancelled) void chatClose(started);
       else {
         process.current = started;
+        setProcessId(started);
         processes.set(chatId, started);
       }
     })();
@@ -176,6 +191,7 @@ export function ChatPane({
       demo.current = null;
       if (process.current !== null) void chatClose(process.current);
       process.current = null;
+      setProcessId(null);
       processes.delete(chatId);
       const where = latest.current.workspace;
       if (where) agentEnded(where);
@@ -197,8 +213,40 @@ export function ChatPane({
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [chat.rows, queue, running]);
 
+  // Replies grow after they render (Markdown a beat later, code coloured, images loaded): the chat follows them.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const inner = content.current;
+    const el = scroller.current;
+    if (!inner || !el) return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
+
+  function setDraft(text: string) {
+    setDraftState(text);
+    if (text) localStorage.setItem(draftKey(chatId), text);
+    else localStorage.removeItem(draftKey(chatId));
+  }
+
+  function togglePanel() {
+    setPanel(!panel);
+    localStorage.setItem('ava.chat.panel', panel ? 'closed' : 'open');
+  }
+
+  function scrollToBottom() {
+    const el = scroller.current;
+    if (!el) return;
+    pinned.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }
+
   function submit() {
-    const text = draft.trim();
+    // The agent reads plain text: the editor's Markdown escapes (`snake\_case`) are taken out.
+    const text = plainText(draft).trim();
     if (!text) return;
     setDraft('');
     if (running || !ready) setQueue((q) => [...q, text]);
@@ -219,248 +267,116 @@ export function ChatPane({
   }
 
   const groups = useMemo(() => grouped(chat.rows), [chat.rows]);
+  const last = chat.rows.at(-1);
   const working =
     running &&
     !chat.rows.some((r) => r.kind === 'permission' && r.answer === null) &&
-    !(chat.rows.at(-1)?.kind === 'assistant' && (chat.rows.at(-1) as { streaming?: boolean }).streaming);
+    !(last?.kind === 'assistant' && last.streaming);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-window">
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3 text-[12px] text-muted">
-        <ProviderIcon kind={agent} className="size-3.5" />
-        <span className="font-medium text-foreground">{AGENT_NAMES[agent]}</span>
-        {chat.model && <span className="truncate font-mono">{chat.model}</span>}
-        <span className="flex-1" />
-        <IconButton label="Open as terminal" size="sm" onClick={onSwitch}>
-          <SquareTerminal />
-        </IconButton>
-      </header>
-      <div
-        ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-        }}
-      >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 text-[13px]">
-          {chat.rows.length === 0 && !running && (
-            <p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>
+    <div className="flex min-h-0 flex-1 bg-window">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3 text-[12px] text-muted">
+          <ProviderIcon kind={agent} className="size-3.5 shrink-0" />
+          <span className="shrink-0 font-medium whitespace-nowrap text-foreground">{AGENT_NAMES[agent]}</span>
+          {chat.model && <span className="truncate font-mono">{chat.model}</span>}
+          <span className="flex-1" />
+          <IconButton label="Open as terminal" size="sm" onClick={onSwitch}>
+            <SquareTerminal />
+          </IconButton>
+          <IconButton
+            label={panel ? 'Hide tools, processes and terminal' : 'Show tools, processes and terminal'}
+            size="sm"
+            aria-pressed={panel}
+            className={panel ? 'text-foreground' : ''}
+            onClick={togglePanel}
+          >
+            <PanelRight />
+          </IconButton>
+        </header>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scroller}
+            className="min-h-0 flex-1 overflow-y-auto"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+              pinned.current = bottom;
+              if (bottom !== atBottom) setAtBottom(bottom);
+            }}
+          >
+            <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 text-[13px]">
+              {chat.rows.length === 0 && !running && (
+                <p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>
+              )}
+              {groups.map((group) =>
+                group.kind === 'tools' ? (
+                  <Tools key={group.key} tools={group.tools} focus={focus} />
+                ) : (
+                  <Row
+                    key={group.key}
+                    row={group.row}
+                    projectId={projectId}
+                    onOpenFile={onOpenFile}
+                    onAnswer={answer}
+                    onRestart={() => setGeneration((g) => g + 1)}
+                    agent={agent}
+                  />
+                ),
+              )}
+              {queue.map((text, i) => (
+                <p key={`${i}-${text}`} className="truncate rounded-lg px-3 py-1 text-muted">
+                  Queued · {text}
+                </p>
+              ))}
+              {working && (
+                <p className="flex items-center gap-2 text-muted">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Working
+                </p>
+              )}
+            </div>
+          </div>
+          {!atBottom && (
+            <IconButton
+              label="Scroll to the latest message"
+              variant="secondary"
+              onClick={scrollToBottom}
+              className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2 bg-panel"
+            >
+              <ArrowDown />
+            </IconButton>
           )}
-          {groups.map((group) =>
-            group.kind === 'tools' ? (
-              <Tools key={group.key} tools={group.tools} />
-            ) : (
-              <Row
-                key={group.key}
-                row={group.row}
-                projectId={projectId}
-                onOpenFile={onOpenFile}
-                onAnswer={answer}
-                onRestart={() => setGeneration((g) => g + 1)}
-                agent={agent}
-              />
-            ),
-          )}
-          {queue.map((text, i) => (
-            <p key={`${i}-${text}`} className="truncate rounded-lg px-3 py-1 text-muted">
-              Queued · {text}
-            </p>
-          ))}
-          {working && (
-            <p className="flex items-center gap-2 text-muted">
-              <Loader2 className="size-3.5 animate-spin" />
-              Working
-            </p>
-          )}
+        </div>
+        <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-1 pb-4">
+          <ChatComposer
+            projectId={projectId}
+            agentName={AGENT_NAMES[agent]}
+            commands={chat.commands}
+            draft={draft}
+            onDraft={setDraft}
+            onSubmit={submit}
+            onStop={stop}
+            running={running}
+            stopped={stopped}
+            cost={chat.cost}
+          />
         </div>
       </div>
-      <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4">
-        <div className="rounded-lg border border-border-strong bg-panel focus-within:border-accent">
-          <div className="max-h-48 overflow-y-auto px-3 pt-2 text-[13px]">
-            <MarkdownEditor
-              value={draft}
-              onChange={setDraft}
-              onSubmit={submit}
-              submitOnEnter
-              label={`Message ${AGENT_NAMES[agent]}`}
-              placeholder={stopped ? 'The agent stopped.' : `Message ${AGENT_NAMES[agent]}`}
-            />
-          </div>
-          <div className="flex h-9 items-center gap-2 px-2">
-            <span className="flex-1 truncate px-1 text-[11px] text-muted">
-              {chat.cost !== null && `Last turn $${chat.cost.toFixed(2)} · `}Enter sends, Shift+Enter adds a line
-            </span>
-            {running ? (
-              <Button variant="secondary" onClick={stop} aria-label="Stop">
-                <Square className="fill-current" />
-                Stop
-              </Button>
-            ) : (
-              <IconButton label="Send" variant="primary" disabled={!draft.trim() || stopped} onClick={submit}>
-                <ArrowUp />
-              </IconButton>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type Group =
-  | { kind: 'row'; key: string; row: Exclude<ChatRow, { kind: 'tool' }> }
-  | { kind: 'tools'; key: string; tools: Extract<ChatRow, { kind: 'tool' }>[] };
-
-/** The rows, with consecutive tool calls together. */
-function grouped(rows: ChatRow[]): Group[] {
-  const out: Group[] = [];
-  rows.forEach((row, i) => {
-    if (row.kind !== 'tool') {
-      out.push({ kind: 'row', key: `row-${i}`, row });
-      return;
-    }
-    const last = out.at(-1);
-    if (last?.kind === 'tools') last.tools.push(row);
-    else out.push({ kind: 'tools', key: `tools-${row.id}`, tools: [row] });
-  });
-  return out;
-}
-
-function StatusIcon({ status }: { status: 'running' | 'done' | 'failed' }) {
-  if (status === 'running') return <Loader2 className="size-3.5 shrink-0 animate-spin text-muted" />;
-  if (status === 'failed') return <X className="size-3.5 shrink-0 text-danger" />;
-  return <Check className="size-3.5 shrink-0 text-success" />;
-}
-
-type ToolRow = Extract<ChatRow, { kind: 'tool' }>;
-
-/** One tool call on a line; its output shows on a click. Several in a row fold into "N tool calls". */
-function Tools({ tools }: { tools: ToolRow[] }) {
-  const [open, setOpen] = useState(false);
-  if (tools.length === 1 && tools[0]) return <Tool tool={tools[0]} />;
-  let status: ToolRow['status'] = 'done';
-  if (tools.some((t) => t.status === 'failed')) status = 'failed';
-  if (tools.some((t) => t.status === 'running')) status = 'running';
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex h-7 w-full cursor-default items-center gap-2 rounded-md px-2 text-left text-muted hover:bg-hover"
-      >
-        <ChevronRight className={`size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-        <StatusIcon status={status} />
-        <span className="font-medium text-foreground">{tools.length} tool calls</span>
-      </button>
-      {open && (
-        <div className="ml-4 border-l border-border pl-1">
-          {tools.map((t) => (
-            <Tool key={t.id} tool={t} />
-          ))}
-        </div>
+      {panelOpened && (
+        <ChatSidePanel
+          shown={panel}
+          rows={chat.rows}
+          process={processId}
+          running={running}
+          projectId={projectId}
+          workspace={workspace}
+          visible={visible && panel}
+          onJump={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
+          onOpenFile={onOpenFile}
+          onClose={togglePanel}
+        />
       )}
     </div>
   );
-}
-
-function Tool({ tool }: { tool: ToolRow }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        disabled={!tool.output}
-        onClick={() => setOpen(!open)}
-        className="flex h-7 w-full cursor-default items-center gap-2 rounded-md px-2 text-left hover:bg-hover disabled:hover:bg-transparent"
-      >
-        <StatusIcon status={tool.status} />
-        <span className="shrink-0 font-medium text-foreground">{tool.name}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{tool.summary}</span>
-      </button>
-      {open && tool.output && (
-        <pre className="mx-2 mt-1 max-h-60 overflow-auto rounded-md bg-hover px-3 py-2 font-mono text-[12px] leading-snug whitespace-pre-wrap text-muted">
-          {tool.output}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-function Row({
-  row,
-  projectId,
-  agent,
-  onOpenFile,
-  onAnswer,
-  onRestart,
-}: {
-  row: Exclude<ChatRow, { kind: 'tool' }>;
-  projectId: string;
-  agent: AgentKind;
-  onOpenFile: (path: string) => void;
-  onAnswer: (request: string, allow: boolean, always: boolean) => void;
-  onRestart: () => void;
-}) {
-  switch (row.kind) {
-    case 'user':
-      return <p className="rounded-lg bg-hover px-3 py-2 break-words whitespace-pre-wrap">{row.text}</p>;
-    case 'assistant':
-      return (
-        <div className="[&_.readme]:text-[13px] [&_.readme]:leading-relaxed">
-          <MarkdownPreview projectId={projectId} text={row.text} path="" onOpenFile={onOpenFile} inline />
-        </div>
-      );
-    case 'permission':
-      return row.answer === null ? (
-        <div className="rounded-lg border border-border-strong bg-panel p-3">
-          <p className="text-muted">
-            <span className="font-medium text-foreground">{row.tool}</span> asks to run
-          </p>
-          {row.summary && (
-            <pre className="mt-2 max-h-32 overflow-auto rounded-md bg-hover px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
-              {row.summary}
-            </pre>
-          )}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button variant="primary" onClick={() => onAnswer(row.request, true, false)}>
-              Allow
-            </Button>
-            <Button variant="secondary" onClick={() => onAnswer(row.request, true, true)}>
-              Always allow in this chat
-            </Button>
-            <Button variant="ghost" onClick={() => onAnswer(row.request, false, false)}>
-              Deny
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <p className="flex items-center gap-2 px-2 text-muted">
-          {row.answer ? <Check className="size-3.5 text-success" /> : <X className="size-3.5 text-danger" />}
-          <span>{row.answer ? 'Allowed' : 'Denied'}</span>
-          <span className="shrink-0 font-medium text-foreground">{row.tool}</span>
-          <span className="min-w-0 truncate font-mono text-[12px]">{row.summary}</span>
-        </p>
-      );
-    case 'notice':
-      return <p className="px-2 text-[12px] text-muted">{row.text}</p>;
-    case 'error':
-      return <p className="rounded-md bg-danger/10 px-3 py-2 text-danger">{row.text}</p>;
-    case 'exit':
-      return (
-        <div className="flex flex-col gap-2 px-2 text-muted">
-          <div className="flex items-center gap-3">
-            <span>{AGENT_NAMES[agent]} stopped.</span>
-            <Button variant="secondary" onClick={onRestart}>
-              Restart
-            </Button>
-          </div>
-          {row.error && (
-            <pre className="max-h-32 overflow-auto font-mono text-[12px] whitespace-pre-wrap">{row.error}</pre>
-          )}
-        </div>
-      );
-  }
 }

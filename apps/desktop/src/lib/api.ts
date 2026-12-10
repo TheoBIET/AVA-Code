@@ -1040,12 +1040,28 @@ export type McpHit = {
   options: McpInstall[];
 };
 
-/** What happens in a chat with an agent (chat.rs). `tool` events of one call share an id; later ones leave name and summary empty. */
-export type ChatEvent =
+/** A command the chat's composer offers after `/` (chat.rs). */
+export type SlashCommand = {
+  name: string;
+  description: string;
+  /** What it takes after its name (`<file>`, `[low|high]`). */
+  hint: string;
+  /** Where it comes from: `built-in`, `user`, `project`, a plugin, `skill`, `prompt`; empty when the agent does not say. */
+  source: string;
+  /** What the composer gets instead of `/name ` (a Codex prompt's text, a Codex skill's `$name`). */
+  insert?: string | null;
+};
+
+/**
+ * What happens in a chat with an agent (chat.rs). `tool` events of one call share an id; later ones leave name and
+ * summary empty. `at` is when it happened (ms), from the transcript or stamped as it arrives.
+ */
+export type ChatEvent = { at?: number } & (
   | { type: 'ready'; conversation: string; model?: string | null }
   | { type: 'user'; text: string }
   | { type: 'delta'; text: string }
   | { type: 'message'; text: string }
+  | { type: 'thinking'; text: string }
   | {
       type: 'tool';
       id: string;
@@ -1053,12 +1069,28 @@ export type ChatEvent =
       summary: string;
       status: 'running' | 'done' | 'failed';
       output?: string | null;
+      input?: string | null;
     }
   | { type: 'permission'; request: string; tool: string; summary: string }
   | { type: 'answered'; request: string; allowed: boolean }
   | { type: 'turnEnd'; error?: string | null; cost?: number | null }
   | { type: 'notice'; text: string }
-  | { type: 'exit'; code?: number | null; error?: string | null };
+  | { type: 'exit'; code?: number | null; error?: string | null }
+  | { type: 'commands'; commands: SlashCommand[] }
+);
+
+/** A process a chat's agent runs: the agent itself (depth 0) and what it started. */
+export type ChatProcess = {
+  pid: number;
+  command: string;
+  /** Percent of one core. */
+  cpu: number;
+  /** Resident memory in bytes. */
+  memory: number;
+  /** Seconds since it started. */
+  elapsed: number;
+  depth: number;
+};
 
 export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
 
@@ -1478,6 +1510,8 @@ export type Backend = {
   writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
+  /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
+  chatProcesses: (id: number) => Promise<ChatProcess[]>;
   searchText: (projectId: string, options: SearchOptions) => Promise<SearchResult>;
   /** A new empty file or folder in `dir`; resolves to its path. */
   createEntry: (projectId: string, dir: string, name: string, folder: boolean) => Promise<string>;
@@ -1796,6 +1830,7 @@ const tauriBackend: Backend = {
   writeFile: (projectId, path, text, encoding, eol) =>
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
+  chatProcesses: (id) => invoke('chat_processes', { id }),
   searchText: (projectId, options) => invoke('search_text', { projectId, options }),
   createEntry: (projectId, dir, name, folder) => invoke('create_entry', { projectId, dir, name, folder }),
   renameEntry: (projectId, path, name) => invoke('rename_entry', { projectId, path, name }),
