@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.32 (2026-12-10)
+
+- **Home is a dashboard**: full width, built from the profile's widgets: a greeting with what's up next, today's ring against your goal, streak, level and the next badge, shipped tasks, agents at work, what needs you, projects in flight with sparklines, activity, usage and cost, heatmap. Customize moves, resizes, adds and removes widgets; the layout is saved (and Hermes will be able to arrange it).
+- **Agents show their provider's logo** (Claude, Codex, Cursor, Kilo, Antigravity…) with a state dot; faces are for bots, with a provider badge. Agents at work lists real sessions only, in plain words.
+- **Activity badges** on sessions and projects: a red ? when an agent asks, a bell when one needs you, a spinner with a count while they work. The folded rail shows project logos at Discord's scale and view icons at VS Code's.
+- **Project Overview**: the cover is back, with motion that draws the cards in; a Notion-like icon picker (emoji, icon and colour, your image) changes a project's or a service's icon; rename a project by clicking its name or "Rename…" in its menu. Side columns stick while you scroll on the Overview, Hermes and the profile.
+- **Board**: each column scrolls on its own; a task moved to In progress gets an assignee (you, or the bot that moved it).
+- **App icons**: a gallery of new icons in Settings › Appearance, laid out across the page.
+- **Fixes**: external links (VirusTotal in a release…) open in your browser; the Hermes dashboard has rounded corners; Docker, Discord, Railway, Ollama and Copilot show their logos; the chat side panel caps the tool calls list with its own scrollbar.
+
 ## 0.4.0-exp.31 (2026-12-10)
 
 - **Sidebar**: Home is a button of its own showing your app icon (generated ones too) and lists its views (Overview, Team, Chat, Dashboard…); the selected project is filled with its own colour; the limits are coloured rings with each provider's logo; folding leaves an icon rail; sessions show as a list or a grid; Settings › Editor › Explorer side puts the file explorer left or right on every tab.
