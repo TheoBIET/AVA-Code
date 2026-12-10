@@ -358,9 +358,48 @@ fn answer(stream: TcpStream, root: &Path) -> std::io::Result<()> {
     stream.flush()
 }
 
+/// Whether a navigation leaves the app: the web, mail or a phone number. The app's own page (`tauri://`, the dev
+/// server on localhost) and local servers stay in.
+fn leaves_app(url: &Url) -> bool {
+    match url.scheme() {
+        "mailto" | "tel" => true,
+        "http" | "https" => !matches!(
+            url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost")
+        ),
+        _ => false,
+    }
+}
+
+/// The last guard for links AVA does not control: the app's own pages (the window and the pet's) never navigate off
+/// the app; such a link opens in the system browser instead. The built-in browser's webviews go anywhere.
+pub fn external_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("external-links")
+        .on_navigation(|webview, url| {
+            let ours = webview.label() == "main" || webview.label() == crate::pets::WINDOW;
+            if !ours || !leaves_app(url) {
+                return true;
+            }
+            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            false
+        })
+        .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_app_in_and_sends_the_web_out() {
+        let leaves = |url: &str| leaves_app(&Url::parse(url).unwrap());
+        assert!(leaves("https://www.virustotal.com/gui/file/abc"));
+        assert!(leaves("mailto:hello@halden.dev"));
+        assert!(!leaves("tauri://localhost/index.html"));
+        assert!(!leaves("http://localhost:1430/"));
+        assert!(!leaves("http://127.0.0.1:9129/dashboard"));
+        assert!(!leaves("about:blank"));
+    }
 
     #[test]
     fn reads_addresses() {

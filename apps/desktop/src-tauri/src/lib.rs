@@ -161,6 +161,7 @@ pub fn run() {
     tauri::Builder::default()
         .menu(menu)
         .plugin(tauri_plugin_opener::init())
+        .plugin(browser::external_links())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         // The window opens at the size and place it was closed at.
