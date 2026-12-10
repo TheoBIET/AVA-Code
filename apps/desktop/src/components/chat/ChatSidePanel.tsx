@@ -1,5 +1,13 @@
 import { Check, CircleDashed, Loader2 } from 'lucide-react';
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { api, type ChatProcess, type Project } from '@/lib/api';
 import type { ChatRow } from '@/lib/chatRows';
@@ -298,10 +306,27 @@ function ToolList({ tools, onJump }: { tools: ToolRow[]; onJump: (id: string) =>
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [runningCount]);
+  // In the order they ran, the newest at the bottom: kept in view as calls arrive, unless the user scrolled up.
+  const calls = useMemo(() => [...tools].reverse(), [tools]);
+  const list = useRef<HTMLUListElement>(null);
+  const pinned = useRef(true);
+  const newest = calls.at(-1)?.id;
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [newest, calls.length]);
   if (tools.length === 0) return <p className="text-[12.5px] text-muted">No tool called yet.</p>;
+  // Capped, with a scrollbar of its own, so a long session leaves the task, processes and figures in view.
   return (
-    <ul className="-mx-2 flex flex-col">
-      {tools.map((tool) => {
+    <ul
+      ref={list}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+      }}
+      className="-mx-2 flex max-h-[min(320px,40vh)] flex-col overflow-y-auto overscroll-contain"
+    >
+      {calls.map((tool) => {
         const end = tool.ended ?? (tool.status === 'running' ? now : undefined);
         const kind = toolKind(tool.name);
         const Icon = kind.icon;
