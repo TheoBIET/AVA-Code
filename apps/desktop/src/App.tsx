@@ -390,7 +390,7 @@ export function App() {
 
       <LaunchUpdate />
       <DictationIndicator />
-      <CompanionOverlay projects={projects ?? []} onOpenSettings={() => setSettings('companion')} />
+      <CompanionOverlay onOpenSettings={() => setSettings('companion')} />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
       <StatusBar projects={projects ?? []} sidebar={sidebar} onToggleSidebar={toggleSidebar} />

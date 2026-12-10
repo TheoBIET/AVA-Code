@@ -191,7 +191,7 @@ export function petFrame(sheet: PetSheet, anim: PetAnim, index = 0): { x: number
   return { x: (index % frames) * sheet.frameW, y: row * sheet.frameH, w: sheet.frameW, h: sheet.frameH };
 }
 
-/** A pet's name for the tooltips. */
+/** A pet's name, as its catalogue gives it. */
 export function petName(pets: Pet[] | null, slug: string): string {
   return (
     pets?.find((p) => p.slug === slug)?.displayName ?? slug.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase())
@@ -236,7 +236,7 @@ export function useInstalledPets(): { pets: Pet[] | null; reload: () => void } {
  * The desktop pet is a window of its own (`CompanionWindow`) that only draws: the app's window works out what it shows
  * and sends it there, and the pet sends back what the user asks of it.
  */
-export type CompanionView = { slug: string; name: string; anim: PetAnim; size: number; detail: string };
+export type CompanionView = { slug: string; name: string; anim: PetAnim; size: number };
 export type CompanionAction = 'open' | 'hide';
 export const COMPANION_VIEW = 'companion-view';
 export const COMPANION_READY = 'companion-ready';
@@ -251,16 +251,22 @@ export const COMPANION_PAD = 8;
 export const OPEN_COMPANION = 'ava-open-companion';
 export const openCompanionSettings = () => window.dispatchEvent(new Event(OPEN_COMPANION));
 
-/** settings.json: `"companion.enabled": false` hides the companion; `"companion.size"` is its height, 64 to 160. */
+/**
+ * settings.json: `"companion.enabled": false` hides the companion; `"companion.size"` is its height, 64 to 160;
+ * `"companion.roam": true` lets it out of AVA's window onto the desktop.
+ */
 export const COMPANION_ENABLED_KEY = 'companion.enabled';
 export const COMPANION_SIZE_KEY = 'companion.size';
+export const COMPANION_ROAM_KEY = 'companion.roam';
 export const COMPANION_SIZES = { min: 64, max: 160, default: 96 };
 
-export function useCompanionSettings(): { enabled: boolean; size: number } {
+export function useCompanionSettings(): { enabled: boolean; size: number; roam: boolean } {
   const enabled = useUserSettingValue(COMPANION_ENABLED_KEY);
   const size = useUserSettingValue(COMPANION_SIZE_KEY);
+  const roam = useUserSettingValue(COMPANION_ROAM_KEY);
   return {
     enabled: enabled !== false,
+    roam: roam === true,
     size:
       typeof size === 'number'
         ? Math.min(COMPANION_SIZES.max, Math.max(COMPANION_SIZES.min, Math.round(size)))

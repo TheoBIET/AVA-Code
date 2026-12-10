@@ -7,6 +7,7 @@ import { api, type Bot, errorMessage, type Pet, type Project } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
 import {
   COMPANION_ENABLED_KEY,
+  COMPANION_ROAM_KEY,
   COMPANION_SIZE_KEY,
   COMPANION_SIZES,
   installPet,
@@ -100,7 +101,7 @@ function emptyLine(shelf: Shelf, query: string, installed: number): string {
 
 /** The companion in the corner: big and moving, with its switch and its size. */
 function Hero({ pets, chosen }: { pets: Pet[] | null; chosen: string | null }) {
-  const { enabled, size } = useCompanionSettings();
+  const { enabled, size, roam } = useCompanionSettings();
   const pet = pets?.find((p) => p.slug === chosen);
   return (
     <div className="flex flex-wrap items-stretch gap-4">
@@ -124,12 +125,15 @@ function Hero({ pets, chosen }: { pets: Pet[] | null; chosen: string | null }) {
       </div>
       <div className="min-w-72 flex-1">
         <Card>
-          <Row label="Show the companion" detail="On your desktop, bottom right of the screen. Drag it anywhere.">
+          <Row label="Show the companion" detail="Bottom right of AVA’s window, above the status bar.">
             <Toggle
               label="Show the companion"
               on={enabled}
               onChange={(on) => void setSetting(COMPANION_ENABLED_KEY, on)}
             />
+          </Row>
+          <Row label="Roam the desktop" detail="Out of AVA’s window, above every app. Drag it anywhere.">
+            <Toggle label="Roam the desktop" on={roam} onChange={(on) => void setSetting(COMPANION_ROAM_KEY, on)} />
           </Row>
           <Row label="Size" detail="Its height on screen.">
             <Stepper

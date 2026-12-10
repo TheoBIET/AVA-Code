@@ -2,7 +2,7 @@ import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useRef, useState } from 'react';
 
-import { api, type Presence, type Project } from '@/lib/api';
+import { api } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
 import { useCompanionTime } from '@/lib/companionTime';
 import { native } from '@/lib/native';
@@ -22,24 +22,21 @@ import {
   useInstalledPets,
 } from '@/lib/pets';
 import { useSessionStates } from '@/lib/sessionActivity';
-import { hoursLabel } from '@/lib/stats';
-import { localDay } from '@/lib/timeTracking';
-import { botOf, describeEvent, memberName, useBots, useMemberStates } from '@/lib/workforce';
+import { useMemberStates } from '@/lib/workforce';
 
 import { useOverlay } from '../Overlay';
 import { PetSprite } from './PetSprite';
 
 /**
  * The companion: it mirrors what the agents do (running while one works, waiting when one needs you), jumps when
- * hovered, waves when clicked. In the app it lives on the desktop, bottom right of the screen, in a window of its own
- * (`CompanionWindow`) this sends what to show; in a browser it floats bottom right of the page. Its time with you is
- * counted while it shows.
+ * hovered, waves when clicked. By default it lives in AVA's window, bottom right above the status bar; with
+ * `companion.roam` on, the app puts it on the desktop instead, in a window of its own (`CompanionWindow`) this sends
+ * what to show. Its time with you is counted while it shows.
  */
-export function CompanionOverlay({ projects, onOpenSettings }: { projects: Project[]; onOpenSettings: () => void }) {
+export function CompanionOverlay({ onOpenSettings }: { onOpenSettings: () => void }) {
   const companion = useCompanion();
-  const { enabled, size } = useCompanionSettings();
+  const { enabled, size, roam } = useCompanionSettings();
   const { pets } = useInstalledPets();
-  const { bots } = useBots();
   const members = useMemberStates();
   const sessions = useSessionStates();
   const { openMenu } = useOverlay();
@@ -48,16 +45,15 @@ export function CompanionOverlay({ projects, onOpenSettings }: { projects: Proje
   const wave = useRef(0);
   const slug = companion?.pet ?? null;
   const visible = enabled && slug !== null;
+  // Only the app has a desktop to roam; a browser keeps the pet in the page.
+  const desktop = native && roam;
   useCompanionTime(slug, visible);
   useEffect(() => () => window.clearTimeout(wave.current), []);
 
   const name = slug ? petName(pets, slug) : '';
   const mood = companionMood(members, sessions);
-  const today = slug ? (companion?.time[localDay()]?.[slug] ?? 0) : 0;
-  const doing = whatAgentsDo(projects, bots ?? [], members);
-  const detail = `${today >= 60 ? `${hoursLabel(today)} together today` : 'just got here today'}${doing ? ` · ${doing}` : ''}`;
-  useDesktopPet(visible && slug ? { slug, name, anim: mood, size, detail } : null, onOpenSettings);
-  if (native || !visible || !slug) return null;
+  useDesktopPet(visible && desktop && slug ? { slug, name, anim: mood, size } : null, onOpenSettings);
+  if (desktop || !visible || !slug) return null;
 
   let anim: PetAnim = mood;
   if (hover) anim = 'jumping';
@@ -65,22 +61,10 @@ export function CompanionOverlay({ projects, onOpenSettings }: { projects: Proje
 
   return (
     <div
-      className="fixed right-4 bottom-10 z-40 flex flex-col items-end gap-1.5"
+      className="fixed right-4 bottom-10 z-40"
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      {hover && (
-        <div
-          role="status"
-          className="line-clamp-3 max-w-64 animate-pop rounded-lg border border-border-strong bg-panel px-2.5 py-1.5 text-xs shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
-        >
-          <span className="font-medium">{name}</span>
-          <span className="text-muted">
-            {' · '}
-            {detail}
-          </span>
-        </div>
-      )}
       <button
         type="button"
         aria-label={`${name}, your companion. Open its settings`}
@@ -98,7 +82,7 @@ export function CompanionOverlay({ projects, onOpenSettings }: { projects: Proje
             { label: 'Settings', onSelect: onOpenSettings },
           ])
         }
-        className="cursor-default rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="block cursor-default rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         style={{ filter: 'drop-shadow(0 4px 6px rgb(0 0 0 / 0.18))' }}
       >
         <PetSprite slug={slug} name={name} anim={anim} size={size} />
@@ -153,24 +137,4 @@ function useDesktopPet(view: CompanionView | null, onOpenSettings: () => void) {
       for (const stop of stops) void stop.then((f) => f());
     };
   }, []);
-}
-
-/** "Developer is testing": the most pressing thing an agent of any project is doing, or nothing. */
-function whatAgentsDo(
-  projects: Project[],
-  bots: Parameters<typeof botOf>[1],
-  states: ReturnType<typeof useMemberStates>,
-): string | null {
-  const rank: Partial<Record<Presence, number>> = { blocked: 0, waiting: 1, working: 2 };
-  let best: { rank: number; text: string } | null = null;
-  for (const project of projects) {
-    for (const member of project.team?.members ?? []) {
-      const state = states[member.id];
-      const r = state ? rank[state.state] : undefined;
-      if (!state?.last || r === undefined || (best && best.rank <= r)) continue;
-      const who = botOf(project, bots, member) ? memberName(project, bots, member.id) : 'An agent';
-      best = { rank: r, text: `${who} ${describeEvent(state.last)}` };
-    }
-  }
-  return best?.text ?? null;
 }

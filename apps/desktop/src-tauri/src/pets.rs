@@ -514,8 +514,8 @@ pub fn track_companion_time(
 
 // The desktop pet -----------------------------------------------------------------------------------------------
 
-/// The companion's own window: transparent, borderless and above everything, on every Space. The pet sits in its
-/// bottom right corner; the rest is room for its speech bubble and lets clicks through.
+/// The companion's own window when it roams the desktop (`companion.roam`): transparent, borderless and above
+/// everything, on every Space. The pet sits in its bottom right corner; the rest lets clicks through.
 pub const WINDOW: &str = "companion";
 /// The window's width and the room above the pet, in points. `CompanionWindow.tsx` lays the pet out the same way.
 const WINDOW_W: f64 = 280.0;

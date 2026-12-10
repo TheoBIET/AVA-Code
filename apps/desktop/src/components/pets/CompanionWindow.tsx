@@ -19,8 +19,9 @@ import { PetSprite } from './PetSprite';
 const act = (action: CompanionAction) => void emitTo('main', COMPANION_ACTION, action);
 
 /**
- * The desktop pet: the whole page of the companion's transparent window, the pet in its bottom right corner. It draws
- * what the app's window sends; it jumps when the cursor is on it, waves when clicked, and goes where it is dragged.
+ * The desktop pet (`companion.roam`): the whole page of the companion's transparent window, the pet in its bottom
+ * right corner. It draws what the app's window sends; it jumps when the cursor is on it, waves when clicked, and goes
+ * where it is dragged.
  */
 export function CompanionWindow() {
   const [view, setView] = useState<CompanionView | null>(null);
@@ -49,19 +50,6 @@ export function CompanionWindow() {
 
   return (
     <div className="fixed inset-0 overflow-hidden">
-      {hover && (
-        <div
-          role="status"
-          className="absolute line-clamp-3 max-w-64 animate-pop rounded-lg border border-border-strong bg-panel px-2.5 py-1.5 text-xs shadow-[0_2px_8px_rgb(0_0_0/0.16)]"
-          style={{ right: COMPANION_PAD, bottom: COMPANION_PAD + view.size + 6 }}
-        >
-          <span className="font-medium">{view.name}</span>
-          <span className="text-muted">
-            {' · '}
-            {view.detail}
-          </span>
-        </div>
-      )}
       <button
         type="button"
         aria-label={`${view.name}, your companion. Open its settings`}
