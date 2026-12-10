@@ -1,4 +1,4 @@
-import { CloudOff, Eye, LoaderCircle, Users, X } from 'lucide-react';
+import { CloudOff, Eye, LoaderCircle, TriangleAlert, Users, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import { type JoinResult, type PendingJoin, type Project, type SharedMatch, api, errorMessage } from '@/lib/api';
@@ -8,7 +8,8 @@ import { connecting, useShared } from '@/lib/shared';
 import { Button, IconButton, Input } from './ui';
 
 /**
- * Above a project's views: a shared board that is offline (read-only until it reconnects), or, for a local project,
+ * Above a project's views: a shared board that is offline (read-only until it reconnects) or has something to say, or,
+ * for a local project,
  * a shared project of the same repository the user may join.
  */
 export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (link: string) => void }) {
@@ -25,6 +26,14 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
         </Line>
       );
     }
+    // Online, but something to know: changes the server refused, or a join that came without a folder.
+    const notice = shared?.online ? (shared.error ?? shared.warning) : null;
+    if (notice)
+      return (
+        <Line icon={<TriangleAlert className="size-4 shrink-0 text-muted" />}>
+          <span className="truncate">{notice}</span>
+        </Line>
+      );
     if (shared?.online && shared.role === 'viewer')
       return (
         <Line icon={<Eye className="size-4 shrink-0 text-muted" />}>
@@ -191,7 +200,7 @@ export function JoinSharedDialog({
     try {
       const joined = await api.joinShared(link.trim());
       joinsChanged();
-      if (joined.project && !joined.localCopy) {
+      if (joined.project && !joined.localCopy && !joined.warning) {
         onJoined(joined.project);
         onClose();
         return;
@@ -218,9 +227,10 @@ export function JoinSharedDialog({
 
   const joined = result?.project ?? null;
   const copy = joined ? result?.localCopy : null;
-  let step: 'link' | 'requested' | 'copy' = 'link';
+  let step: 'link' | 'requested' | 'copy' | 'joined' = 'link';
   if (result?.access === 'requested') step = 'requested';
   else if (copy) step = 'copy';
+  else if (joined) step = 'joined';
   const tasks = (n: number) => `${n} open ${n === 1 ? 'task' : 'tasks'}`;
   return (
     <div
@@ -248,6 +258,7 @@ export function JoinSharedDialog({
             too?
           </p>
         )}
+        {result?.warning && <p className="text-[13px] text-muted">{result.warning}</p>}
         {step === 'link' && (
           <label className="flex flex-col gap-1.5">
             <span className="text-xs text-muted">The link a teammate sent you</span>
@@ -285,6 +296,18 @@ export function JoinSharedDialog({
           {step === 'requested' && (
             <Button type="button" variant="primary" onClick={onClose}>
               Done
+            </Button>
+          )}
+          {step === 'joined' && joined && (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                onJoined(joined);
+                onClose();
+              }}
+            >
+              Open {joined.name}
             </Button>
           )}
           {step === 'copy' && copy && joined && (

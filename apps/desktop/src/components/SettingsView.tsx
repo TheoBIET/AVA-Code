@@ -68,7 +68,7 @@ import {
   CODEX_MODES,
   sessionAgent,
 } from '@/lib/sessionAgent';
-import { refreshShared, useShared } from '@/lib/shared';
+import { connecting, refreshShared, useShared } from '@/lib/shared';
 import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
@@ -1478,7 +1478,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
     <Group
       title="Sharing"
       detail={
-        shared && !shared.online && shared.error !== 'Connecting…'
+        shared && !shared.online && !connecting(shared)
           ? `Offline: ${shared.error ?? 'the sync server does not answer'}. The board is read-only until it reconnects.`
           : 'The board lives on the team’s sync server. Send the link to a teammate: an owner approves them.'
       }

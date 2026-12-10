@@ -77,6 +77,13 @@ impl AppState {
         *last
     }
 
+    /// The wall clock, in milliseconds: claims expire by it, since `now` runs ahead of it after the clock went back.
+    fn wall(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    }
+
     fn channel(&self, project: &str) -> broadcast::Sender<String> {
         self.channels
             .lock()
@@ -300,14 +307,10 @@ async fn join_page(State(s): Shared, Path(id): Path<String>) -> Response {
         )
             .into_response();
     };
+    // The name only: anyone with the link sees this page, and a private repository's name is not theirs to know.
     let name = escape(&info.name);
-    let repo = info
-        .repo
-        .as_deref()
-        .map(|r| format!("<p class=\"muted\">{}</p>", escape(r)))
-        .unwrap_or_default();
     let body = format!(
-        "<h1>{name}</h1>{repo}<p>A shared project in AVA Code. To join it, open AVA and press <kbd>⌘K</kbd>, choose \
+        "<h1>{name}</h1><p>A shared project in AVA Code. To join it, open AVA and press <kbd>⌘K</kbd>, choose \
          <b>Join a shared project</b>, then paste this page's link. Its owners approve who joins.</p>"
     );
     Html(page(&info.name, &body)).into_response()
@@ -408,7 +411,7 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "requests": requests,
         "tasks": s.db.tasks(&id).map_err(ApiError::internal)?,
         "order": order,
-        "claims": s.db.claims(&id, s.now()).map_err(ApiError::internal)?,
+        "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
     })))
 }
 
@@ -594,7 +597,7 @@ struct ClaimBody {
 }
 
 fn publish_claims(s: &AppState, id: &str) -> Result<(), ApiError> {
-    let claims = s.db.claims(id, s.now()).map_err(ApiError::internal)?;
+    let claims = s.db.claims(id, s.wall()).map_err(ApiError::internal)?;
     s.publish(id, json!({ "kind": "claims", "claims": claims }));
     Ok(())
 }
@@ -608,7 +611,7 @@ async fn claim(
 ) -> Result<Response, ApiError> {
     let (login, _) = s.login(&headers).await?;
     s.writer(&id, &login)?;
-    let now = s.now();
+    let now = s.wall();
     let wanted = Claim {
         task_id: task,
         login,
@@ -663,7 +666,7 @@ async fn heartbeat(
     let (login, _) = s.login(&headers).await?;
     s.role(&id, &login)?;
     let renewed =
-        s.db.heartbeat(&id, &login, &body.sessions, s.now())
+        s.db.heartbeat(&id, &login, &body.sessions, s.wall())
             .map_err(ApiError::internal)?;
     Ok(Json(json!({ "renewed": renewed })))
 }
@@ -841,6 +844,10 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("Store &lt;beta&gt;"), "the name, escaped");
         assert!(html.contains("Join a shared project"));
+        assert!(
+            !html.contains("halden/store"),
+            "not the repository: anyone with the link sees the page"
+        );
     }
 
     #[tokio::test]
@@ -944,6 +951,12 @@ mod tests {
         let (status, changed) = call(&app, "PUT", &format!("/projects/{id}/tasks/t1"), "ta", change).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(changed["task"]["title"], "B", "not dropped behind the stored stamps");
+        // Claims still expire by the wall clock, not by the stamps a day ahead.
+        let claim = json!({ "agent": "claude", "session": "feat" });
+        let (status, held) = call(&app, "POST", &format!("/projects/{id}/tasks/t1/claim"), "ta", claim).await;
+        assert_eq!(status, StatusCode::OK);
+        let at = held["claim"]["heartbeat"].as_u64().unwrap();
+        assert!(at < ahead, "claimed at the wall clock's time");
     }
 
     #[tokio::test]

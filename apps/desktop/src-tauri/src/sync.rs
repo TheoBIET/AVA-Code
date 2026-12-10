@@ -11,7 +11,7 @@
 //! written anywhere). Comments and activity get real authors: "you" becomes the GitHub login, "agent" the login's
 //! agent.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -92,6 +92,8 @@ pub struct PendingJoin {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedState {
+    /// Got its first snapshot since AVA started: until then the board is connecting, not offline.
+    pub synced: bool,
     pub online: bool,
     pub error: Option<String>,
     pub login: Option<String>,
@@ -101,6 +103,8 @@ pub struct SharedState {
     pub requests: Vec<Value>,
     pub claims: Vec<Value>,
     pub link: String,
+    /// Why the joined project has no folder, when git could not make one.
+    pub warning: Option<String>,
 }
 
 #[derive(Default)]
@@ -115,6 +119,8 @@ struct Live {
     synced: bool,
     /// After a failed push, when to try again; the board stays online meanwhile.
     push_retry: Option<(Instant, Duration)>,
+    /// Changes the server refused for good (a 4xx), by task: not sent again until the task changes, and why.
+    refused: BTreeMap<String, (Map<String, Value>, String)>,
     /// The server no longer knows the project: listen again only after this.
     gone_until: Option<Instant>,
 }
@@ -381,20 +387,31 @@ const SILENCE: Duration = Duration::from_secs(60);
 
 /// Reads server-sent events until the stream ends, fails or stays silent too long.
 fn read_events(mut stream: reqwest::Response, mut on_event: impl FnMut(Value)) {
-    let mut buffer = String::new();
+    let mut buffer: Vec<u8> = Vec::new();
     loop {
         let chunk = tauri::async_runtime::block_on(async { tokio::time::timeout(SILENCE, stream.chunk()).await });
         let Ok(Ok(Some(bytes))) = chunk else { return };
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(end) = buffer.find('\n') {
-            let line: String = buffer.drain(..=end).collect();
-            if let Some(data) = line.trim_end().strip_prefix("data:")
-                && let Ok(event) = serde_json::from_str::<Value>(data.trim())
-            {
-                on_event(event);
-            }
+        buffer.extend_from_slice(&bytes);
+        for event in take_events(&mut buffer) {
+            on_event(event);
         }
     }
+}
+
+/// The events in the whole lines received so far; the rest waits for more bytes. Lines are decoded whole, so a
+/// character split across two network chunks stays intact.
+fn take_events(buffer: &mut Vec<u8>) -> Vec<Value> {
+    let mut events = Vec::new();
+    while let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+        let line: Vec<u8> = buffer.drain(..=end).collect();
+        let line = String::from_utf8_lossy(&line);
+        if let Some(data) = line.trim_end().strip_prefix("data:")
+            && let Ok(event) = serde_json::from_str::<Value>(data.trim())
+        {
+            events.push(event);
+        }
+    }
+    events
 }
 
 /// Where a project's mirror is kept between launches.
@@ -422,7 +439,11 @@ fn save_mirror(app: &impl Host, project_id: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, saved.to_string());
+    // Written whole then renamed, so a crash never leaves half a mirror.
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, saved.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
 }
 
 fn changed(app: &impl Host, project_id: &str) {
@@ -489,6 +510,20 @@ fn three_way(base: &Value, ours: &Value, theirs: &Value) -> Value {
 /// The task fields each member keeps for themselves: services are each one's own, never sent.
 const OWN_FIELDS: [&str; 2] = ["serviceId", "serviceIds"];
 
+/// A merged task with the local task's own fields: the server's version never has them, so a merge alone would drop
+/// them.
+fn with_own(mut merged: Value, local: &Value) -> Value {
+    if let Some(out) = merged.as_object_mut() {
+        for key in OWN_FIELDS {
+            match local.get(key) {
+                Some(value) => out.insert(key.to_owned(), value.clone()),
+                None => out.remove(key),
+            };
+        }
+    }
+    merged
+}
+
 /// Replaces the project's tasks, emitting the change. Services this copy does not have (another member's) are dropped.
 fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)) {
     let store = app.store();
@@ -528,8 +563,9 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         let mut map = live();
         let entry = map.entry(id.to_owned()).or_default();
         let s = &mut entry.state;
+        s.synced = true;
         s.online = true;
-        s.error = None;
+        s.error = refusal(&entry.refused);
         s.login = snapshot["login"].as_str().map(str::to_owned);
         s.role = snapshot["role"].as_str().map(str::to_owned);
         s.auto_accept = snapshot["autoAccept"].as_bool().unwrap_or(false);
@@ -546,7 +582,6 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         entry.gone_until = None;
         old
     };
-    save_mirror(app, id);
     write_tasks(app, id, |tasks| {
         let local: HashMap<String, Value> = tasks
             .iter()
@@ -556,7 +591,11 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         for theirs in &server {
             let Some(task_id) = theirs["id"].as_str() else { continue };
             let value = match (old_mirror.get(task_id), local.get(task_id)) {
-                (Some(base), Some(ours)) => three_way(base, ours, theirs),
+                (Some(base), Some(ours)) => with_own(three_way(base, ours, theirs), ours),
+                (None, Some(ours)) => with_own(theirs.clone(), ours),
+                // Deleted here and not sent yet: the delete goes with the next push, unless the server changed the
+                // task meanwhile.
+                (Some(base), None) if base == theirs => continue,
                 _ => theirs.clone(),
             };
             if let Some(task) = to_task(&value) {
@@ -572,6 +611,8 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         sort_by_order(&mut merged, &order);
         *tasks = merged;
     });
+    // After the store: a crash in between then looks like edits made here, which equal the server's.
+    save_mirror(app, id);
     changed(app, id);
 }
 
@@ -592,12 +633,11 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             let base = live()
                 .get_mut(id)
                 .and_then(|entry| entry.mirror.insert(task_id.clone(), theirs.clone()));
-            save_mirror(app, id);
             write_tasks(app, id, |tasks| match tasks.iter_mut().find(|t| t.id == task_id) {
                 Some(task) => {
                     let ours = serde_json::to_value(&*task).unwrap_or_default();
                     let value = base.map_or_else(|| theirs.clone(), |base| three_way(&base, &ours, &theirs));
-                    if let Some(merged) = to_task(&value) {
+                    if let Some(merged) = to_task(&with_own(value, &ours)) {
                         *task = merged;
                     }
                 }
@@ -607,6 +647,7 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
                     }
                 }
             });
+            save_mirror(app, id);
         }
         Some("deleted") => {
             let Some(task_id) = event["id"].as_str().map(str::to_owned) else {
@@ -615,16 +656,16 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             if let Some(entry) = live().get_mut(id) {
                 entry.mirror.remove(&task_id);
             }
-            save_mirror(app, id);
             write_tasks(app, id, |tasks| tasks.retain(|t| t.id != task_id));
+            save_mirror(app, id);
         }
         Some("order") => {
             let order: Vec<String> = serde_json::from_value(event["order"].clone()).unwrap_or_default();
             if let Some(entry) = live().get_mut(id) {
                 entry.order = order.clone();
             }
-            save_mirror(app, id);
             write_tasks(app, id, |tasks| sort_by_order(tasks, &order));
+            save_mirror(app, id);
         }
         Some("claims") => {
             if let Some(entry) = live().get_mut(id) {
@@ -715,7 +756,7 @@ fn diff(base: Option<&Value>, ours: &Value) -> Map<String, Value> {
 
 /// Sends the board's local changes: changed and new tasks, deleted ones, the order.
 fn push(app: &impl Host, id: &str, link: &SharedLink) {
-    let (login, mirror, order) = {
+    let (login, mirror, order, refused) = {
         let map = live();
         let Some(entry) = map.get(id) else { return };
         let s = &entry.state;
@@ -729,8 +770,11 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             s.login.clone().unwrap_or_default(),
             entry.mirror.clone(),
             entry.order.clone(),
+            entry.refused.clone(),
         )
     };
+    // Refused changes still waiting: those of tasks that did not change since.
+    let mut still_refused = BTreeMap::new();
     let local: Vec<Value> = app.store().read(|d| {
         d.projects
             .iter()
@@ -746,6 +790,10 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             continue;
         }
         real_authors(&mut fields, &login);
+        if let Some(refusal) = refused.get(task_id).filter(|(f, _)| *f == fields) {
+            still_refused.insert(task_id.to_owned(), refusal.clone());
+            continue;
+        }
         let path = format!("/projects/{}/tasks/{task_id}", link.id);
         match http(
             reqwest::Method::PUT,
@@ -762,15 +810,23 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
                 if let Some(entry) = live().get_mut(id) {
                     entry.mirror.insert(task_id.to_owned(), theirs.clone());
                 }
-                save_mirror(app, id);
                 write_tasks(app, id, |tasks| {
                     if let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) {
                         let now = serde_json::to_value(&*task).unwrap_or_default();
-                        if let Some(merged) = to_task(&three_way(ours, &now, &theirs)) {
+                        if let Some(merged) = to_task(&with_own(three_way(ours, &now, &theirs), &now)) {
                             *task = merged;
                         }
                     }
                 });
+                save_mirror(app, id);
+            }
+            // Refused for good (a change the server will never take): kept here, the rest still goes.
+            Err(e) if matches!(e.status, 400 | 409 | 413 | 422) => {
+                // Kept at once too, should a later step of this push fail.
+                if let Some(entry) = live().get_mut(id) {
+                    entry.refused.insert(task_id.to_owned(), (fields.clone(), e.message()));
+                }
+                still_refused.insert(task_id.to_owned(), (fields, e.message()));
             }
             Err(e) => return failed(app, id, &e),
         }
@@ -806,14 +862,29 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             Err(e) => return failed(app, id, &e),
         }
     }
-    // Everything went: a later failure starts its backoff afresh.
-    let cleared = live().get_mut(id).is_some_and(|l| l.push_retry.take().is_some());
-    if cleared {
-        if let Some(entry) = live().get_mut(id) {
-            entry.state.error = None;
-        }
+    // Everything went, but what the server refused: a later failure starts its backoff afresh.
+    let shown = {
+        let mut map = live();
+        let Some(entry) = map.get_mut(id) else { return };
+        entry.push_retry = None;
+        entry.refused = still_refused;
+        let error = refusal(&entry.refused);
+        let shown = entry.state.error != error;
+        entry.state.error = error;
+        shown
+    };
+    if shown {
         changed(app, id);
     }
+}
+
+/// What the board says while the server refuses some of its changes.
+fn refusal(refused: &BTreeMap<String, (Map<String, Value>, String)>) -> Option<String> {
+    let (_, why) = refused.values().next()?;
+    Some(match refused.len() {
+        1 => format!("A change was refused by the sync server: {why}"),
+        n => format!("{n} changes were refused by the sync server: {why}"),
+    })
 }
 
 /// A push the server refused: a 403 or 404 may mean the role changed or the user was removed, so the project is
@@ -963,7 +1034,11 @@ fn poll_joins(app: &impl Host) {
             None,
         ) {
             Ok(snapshot) => {
-                if let Ok(project) = add_joined(app, &link, &snapshot) {
+                if let Ok((project, warning)) = add_joined(app, &link, &snapshot) {
+                    // Approved later, with no dialog open: the board says it.
+                    if warning.is_some() {
+                        live().entry(project.id.clone()).or_default().state.warning = warning;
+                    }
                     app.emit_json("project-changed", json!(&project));
                     app.emit_json("shared-joined", json!(&project.id));
                 }
@@ -1000,47 +1075,81 @@ fn local_copy(data: &Data, repo: &str) -> Option<(String, String)> {
     })
 }
 
-/// Makes the joined project's folder: a worktree of the local copy next to it, `<folder>-shared`, on a branch of the
-/// same name (claims need a branch).
-fn worktree_of(folder: &str) -> Option<String> {
+/// Makes the joined project's folder: a worktree of the local copy next to it, `<folder>-shared`, on its own branch,
+/// `<folder>-shared` as a branch name git takes (claims need a branch). Says why when git cannot.
+fn worktree_of(folder: &str) -> std::result::Result<String, String> {
     let base = std::path::Path::new(folder);
-    let name = base.file_name()?.to_string_lossy().into_owned();
-    (1..20).find_map(|i| {
-        let suffix = if i == 1 {
-            "-shared".to_owned()
+    let name = base
+        .file_name()
+        .ok_or("The local copy has no folder name.")?
+        .to_string_lossy()
+        .into_owned();
+    let slug = branch_slug(&name);
+    let mut last = String::new();
+    for i in 1..20 {
+        let (folder_name, branch) = if i == 1 {
+            (format!("{name}-shared"), format!("{slug}-shared"))
         } else {
-            format!("-shared-{i}")
+            (format!("{name}-shared-{i}"), format!("{slug}-shared-{i}"))
         };
-        let branch = format!("{name}{suffix}");
-        let target = base.with_file_name(&branch);
+        let target = base.with_file_name(&folder_name);
         if target.exists() {
-            return None;
+            continue;
         }
-        // Fails when the branch exists already: the next name is tried.
-        let made = std::process::Command::new("git")
+        let output = std::process::Command::new("git")
             .args(["-C", folder, "worktree", "add", "-b", &branch])
             .arg(&target)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        made.then(|| target.to_string_lossy().into_owned())
-    })
+            // English messages, to tell an existing branch from another failure.
+            .env("LC_ALL", "C")
+            .output()
+            .map_err(|e| format!("AVA could not run git: {e}"))?;
+        if output.status.success() {
+            return Ok(target.to_string_lossy().into_owned());
+        }
+        last = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        // The branch exists already (an earlier join): the next name is tried.
+        if !last.contains("exists") {
+            break;
+        }
+    }
+    Err(format!("AVA could not make the shared project's folder: {last}"))
 }
 
-/// Adds the shared project once its owners let us in; its tasks come with the first snapshot.
-fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<Project> {
+/// A folder name as a branch name git takes: `My Project` → `my-project`.
+fn branch_slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        "project".into()
+    } else {
+        slug.to_owned()
+    }
+}
+
+/// Adds the shared project once its owners let us in; its tasks come with the first snapshot. Also says why it has no
+/// folder, when git could not make one.
+fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(Project, Option<String>)> {
     let store = app.store();
     if let Some(existing) = store.read(|d| d.projects.iter().find(|p| p.shared.as_ref() == Some(link)).cloned()) {
         drop_pending(app, link);
-        return Ok(existing);
+        return Ok((existing, None));
     }
     let name = snapshot["name"].as_str().unwrap_or("Shared project").to_owned();
     let repo = snapshot["repo"].as_str().map(str::to_owned);
-    let folder = repo
-        .as_deref()
-        .and_then(|repo| store.read(|d| local_copy(d, repo)))
-        .and_then(|(_, path)| worktree_of(&path));
+    let (folder, warning) = match repo.as_deref().and_then(|repo| store.read(|d| local_copy(d, repo))) {
+        Some((_, path)) => match worktree_of(&path) {
+            Ok(folder) => (Some(folder), None),
+            Err(why) => (None, Some(why)),
+        },
+        None => (None, None),
+    };
     let mut project = crate::projects::new_project(store, name, folder)?;
     project = store.write(|d| {
         d.settings
@@ -1066,7 +1175,7 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<Pr
         }
         Ok(p.clone())
     })?;
-    Ok(project)
+    Ok((project, warning))
 }
 
 /// Parses a share link, `https://server/join/<id>`.
@@ -1097,8 +1206,8 @@ pub fn shared_state(store: State<'_, Store>, project_id: String) -> Option<Share
             .and_then(|p| p.shared.clone())
     })?;
     let state = live().get(&project_id).map(|l| l.state.clone());
+    // Not synced yet: connecting.
     Some(state.unwrap_or_else(|| SharedState {
-        error: Some("Connecting…".into()),
         link: link.url(),
         ..Default::default()
     }))
@@ -1178,6 +1287,8 @@ pub struct JoinResult {
     project: Option<Project>,
     /// A local project on the same repository, whose open tasks may be copied to the shared board.
     local_copy: Option<LocalCopy>,
+    /// Why the project came without a folder, when git could not make one.
+    warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1230,6 +1341,7 @@ pub(crate) fn join(app: &impl Host, link: String) -> Result<JoinResult> {
             access: "requested".into(),
             project: None,
             local_copy: None,
+            warning: None,
         });
     };
     let local_copy = snapshot["repo"].as_str().and_then(|repo| {
@@ -1243,12 +1355,13 @@ pub(crate) fn join(app: &impl Host, link: String) -> Result<JoinResult> {
             })
         })
     });
-    let project = add_joined(app, &link, &snapshot)?;
+    let (project, warning) = add_joined(app, &link, &snapshot)?;
     app.emit_json("project-changed", json!(&project));
     Ok(JoinResult {
         access: "joined".into(),
         project: Some(project),
         local_copy: local_copy.filter(|c| c.open_tasks > 0),
+        warning,
     })
 }
 
@@ -1560,6 +1673,81 @@ mod tests {
         assert_eq!(link.url(), "https://sync.example.com/join/abc-123");
         assert!(parse_link("abc").is_err());
         assert!(parse_link("ftp://x/join/1").is_err());
+    }
+
+    #[test]
+    fn events_split_inside_a_character_stay_intact() {
+        let line = "data: {\"kind\":\"task\",\"title\":\"Été\"}\n".as_bytes();
+        // Cut inside the two bytes of "É".
+        let cut = line.iter().position(|&b| b == 0xC3).unwrap() + 1;
+        let mut buffer = line[..cut].to_vec();
+        assert!(take_events(&mut buffer).is_empty(), "half a line waits");
+        buffer.extend_from_slice(&line[cut..]);
+        let events = take_events(&mut buffer);
+        assert_eq!(events[0]["title"], "Été");
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn merges_keep_the_local_services() {
+        let base = json!({ "id": "t", "title": "A" });
+        let ours = json!({ "id": "t", "title": "A", "serviceIds": ["mine"], "serviceId": "mine" });
+        let theirs = json!({ "id": "t", "title": "B" });
+        let merged = with_own(three_way(&base, &ours, &theirs), &ours);
+        assert_eq!(merged["title"], "B");
+        assert_eq!(merged["serviceIds"], json!(["mine"]));
+        assert_eq!(merged["serviceId"], "mine");
+    }
+
+    #[test]
+    fn a_joined_folder_gets_its_own_branch() {
+        let root = std::env::temp_dir().join(format!("ava-worktree-{}", uuid::Uuid::new_v4()));
+        let repo = root.join("My Store");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ]);
+        // An earlier join's branch, and one named like a folder of branches.
+        git(&["branch", "my-store-shared"]);
+        git(&["branch", "shared"]);
+        let folder = worktree_of(&repo.to_string_lossy()).unwrap();
+        assert!(
+            folder.ends_with("My Store-shared-2"),
+            "numbered with its branch: {folder}"
+        );
+        let branch = std::process::Command::new("git")
+            .args(["-C", &folder, "branch", "--show-current"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "my-store-shared-2");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn branch_names_git_takes() {
+        assert_eq!(branch_slug("My Project"), "my-project");
+        assert_eq!(branch_slug("store.v2 (old)"), "store-v2-old");
+        assert_eq!(branch_slug("..."), "project");
     }
 }
 
@@ -1944,6 +2132,115 @@ mod shared_tests {
             "services are never sent"
         );
         assert_eq!(fields["title"], "A");
+    }
+
+    #[test]
+    fn own_services_survive_snapshots_and_edits() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        host.store()
+            .write(|d| {
+                let p = crate::projects::find(d, &id)?;
+                p.services.push(crate::store::Service {
+                    id: "web".into(),
+                    name: "web".into(),
+                    repo: None,
+                    created_at: 1,
+                    parent_id: None,
+                    path: None,
+                    manifest: None,
+                    workspace: None,
+                    inspected_at: None,
+                    icon: None,
+                });
+                p.tasks[0].service_ids = vec!["web".into()];
+                p.tasks[0].service_id = Some("web".into());
+                Ok(())
+            })
+            .unwrap();
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(
+            task(&host, &id).unwrap().service_ids,
+            ["web"],
+            "the first snapshot keeps them"
+        );
+        host.store()
+            .write(|d| {
+                crate::projects::find(d, &id)?.tasks[0].title = "Cart, again".into();
+                Ok(())
+            })
+            .unwrap();
+        push(&host, &id, &link);
+        let task = task(&host, &id).unwrap();
+        assert_eq!(task.title, "Cart, again");
+        assert_eq!(task.service_ids, ["web"], "an edit keeps them");
+    }
+
+    #[test]
+    fn an_unsent_delete_is_not_undone() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        write_tasks(&host, &id, Vec::clear);
+        // A reconnect before the delete was sent.
+        let snapshot = http(reqwest::Method::GET, &server, &format!("/projects/{}", link.id), None)
+            .ok()
+            .unwrap();
+        apply_snapshot(&host, &id, &snapshot);
+        assert!(task(&host, &id).is_none(), "still deleted here");
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["tasks"], json!([]), "and then on the server");
+    }
+
+    #[test]
+    fn a_refused_change_does_not_hold_back_the_others() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        write_tasks(&host, &id, |tasks| {
+            let mut other = tasks[0].clone();
+            other.id = "second".into();
+            other.title = "Search".into();
+            tasks.push(other);
+        });
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        host.store()
+            .write(|d| {
+                let p = crate::projects::find(d, &id)?;
+                // A comment signed by someone else: the server refuses it for good.
+                p.tasks[0].comments.push(crate::tasks::Comment {
+                    id: "c1".into(),
+                    author: "bob".into(),
+                    body: "Not mine".into(),
+                    created_at: 2,
+                });
+                p.tasks[1].title = "Search, faster".into();
+                Ok(())
+            })
+            .unwrap();
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        let second = snapshot["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "second")
+            .unwrap();
+        assert_eq!(second["title"], "Search, faster", "the other change went");
+        let map = live();
+        let entry = &map[&id];
+        assert!(entry.push_retry.is_none(), "no retry loop");
+        assert_eq!(entry.refused.len(), 1);
+        assert!(entry.state.error.as_deref().is_some_and(|e| e.contains("refused")));
     }
 
     #[test]

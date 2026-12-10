@@ -607,6 +607,7 @@ let boardAccess: BoardAccess = { links: [], outside: true };
 
 /** Halden Store's team on the sample sync server. */
 let sampleShared: SharedState = {
+  synced: true,
   online: true,
   error: null,
   login: 'jules',
@@ -637,6 +638,7 @@ let sampleShared: SharedState = {
     },
   ],
   link: 'https://sync.halden.dev/join/halden-store',
+  warning: null,
 };
 
 /** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
@@ -647,6 +649,7 @@ const sampleJoined = new Set<string>();
 function soloShared(project: Project): SharedState {
   const link = project.shared;
   return {
+    synced: true,
     online: true,
     error: null,
     login: 'jules',
@@ -656,6 +659,7 @@ function soloShared(project: Project): SharedState {
     requests: [],
     claims: [],
     link: link ? `${link.server}/join/${link.id}` : '',
+    warning: null,
   };
 }
 
@@ -1363,7 +1367,7 @@ export const browserBackend: Backend = {
     if (sharedId !== 'tidewater-team') {
       if (!samplePending.some((j) => j.server === server && j.id === sharedId))
         samplePending = [...samplePending, { server, id: sharedId, at: Date.now() }];
-      return { access: 'requested', project: null, localCopy: null };
+      return { access: 'requested', project: null, localCopy: null, warning: null };
     }
     const local = find('sample-tidewater');
     sampleJoined.add(sharedId);
@@ -1382,6 +1386,7 @@ export const browserBackend: Backend = {
       access: 'joined',
       project: structuredClone(joined),
       localCopy: { projectId: local.id, name: local.name, openTasks },
+      warning: null,
     };
   },
   copyOpenTasks: async (from, to) => {

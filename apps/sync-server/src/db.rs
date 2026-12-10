@@ -284,8 +284,7 @@ impl Db {
                 "SELECT max(stamp) FROM (
                    SELECT max(j.value) AS stamp FROM tasks t, json_each(t.stamps) j WHERE j.type = 'integer'
                    UNION ALL SELECT max(created_at) FROM projects
-                   UNION ALL SELECT max(at) FROM requests
-                   UNION ALL SELECT max(heartbeat) FROM claims)",
+                   UNION ALL SELECT max(at) FROM requests)",
                 [],
                 |row| row.get::<_, Option<i64>>(0),
             )

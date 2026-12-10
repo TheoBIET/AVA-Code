@@ -552,8 +552,10 @@ export type SharedClaim = {
 
 /** A shared project as the sync server last said it is; volatile, kept in memory by the backend. */
 export type SharedState = {
+  /** Got its first snapshot since AVA started: until then the board is connecting, not offline. */
+  synced: boolean;
   online: boolean;
-  /** Why it is offline, or "Connecting…". */
+  /** Why it is offline, or which changes the server refused. */
   error: string | null;
   login: string | null;
   role: SharedRole | null;
@@ -564,6 +566,8 @@ export type SharedState = {
   claims: SharedClaim[];
   /** The link to send teammates. */
   link: string;
+  /** Why the joined project has no folder, when git could not make one. */
+  warning: string | null;
 };
 
 export type PendingJoin = { server: string; id: string; at: number };
@@ -573,6 +577,8 @@ export type JoinResult = {
   project: Project | null;
   /** A local project on the same repository, whose open tasks may be copied to the shared board. */
   localCopy: { projectId: string; name: string; openTasks: number } | null;
+  /** Why the project came without a folder, when git could not make one. */
+  warning: string | null;
 };
 
 /** A shared project of a local project's repository, with the user's access to it. */

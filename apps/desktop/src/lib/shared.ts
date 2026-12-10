@@ -53,7 +53,7 @@ function subscribe(projectId: string, listener: () => void): () => void {
     const stopEvents = onSharedEvent((event) => {
       if (event.projectId === projectId && event.kind === 'changed') refreshShared(projectId);
     });
-    // The connection's own state ("Connecting…", reconnecting) changes without an event at first.
+    // The connection's own state (connecting, reconnecting) changes without an event at first.
     const timer = window.setInterval(() => refreshShared(projectId), 5000);
     entry.stop = () => {
       stopEvents();
@@ -85,9 +85,9 @@ export function readOnlyOf(project: Project, state: SharedState | null): boolean
   return Boolean(project.shared) && (!state?.online || state.role === 'viewer');
 }
 
-/** Still connecting, as opposed to offline: the backend has not answered yet, or says so. */
+/** Still connecting, as opposed to offline: no snapshot since AVA started, and no failure yet. */
 export function connecting(state: SharedState | null): boolean {
-  return !state || (!state.online && state.error === 'Connecting…');
+  return !state || (!state.synced && !state.error);
 }
 
 const AGENTS: Record<string, string> = {
@@ -95,6 +95,7 @@ const AGENTS: Record<string, string> = {
   codex: 'Codex',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
+  kilo: 'Kilo',
 };
 
 /** `claude` → Claude; an unknown agent keeps its name. */
