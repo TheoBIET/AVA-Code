@@ -6,8 +6,11 @@
 //! bot lives in its project (`Team::bots`) and goes with it. A member references its bot, never copies it: editing the
 //! bot changes every member, while each member keeps its runtime, its own instructions and its own memory in the vault.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
@@ -1199,6 +1202,116 @@ pub fn import_bots(app: AppHandle, store: State<'_, Store>, bots: Vec<BotInput>)
     Ok(list)
 }
 
+// ---- Avatars drawn by Codex ----------------------------------------------------------------------------------------
+
+/// Image generation takes about a minute; past this, Codex is stopped.
+const DRAW_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The largest picture read back from Codex: the UI makes it 128 px.
+const DRAWN_MAX: u64 = 25_000_000;
+
+/// What Codex is asked: a square avatar for the bot, saved where AVA reads it back.
+fn draw_prompt(name: &str, role: &str) -> String {
+    let who = if role.is_empty() {
+        format!("\"{name}\"")
+    } else {
+        format!("\"{name}\", whose role is \"{role}\"")
+    };
+    format!(
+        "Create a square avatar image for a software team bot named {who}. Use your image generation tool: a \
+         friendly, simple flat illustration, one character or emblem centred, on a plain soft background, no text, \
+         no letters, no border. Save the final image as {DRAWN_FILE} in the current directory (copy it here if your \
+         tool saved it elsewhere). Change nothing else. Reply with the file's path only."
+    )
+}
+
+const DRAWN_FILE: &str = "avatar.png";
+
+/// The picture Codex left in `dir`: `avatar.png`, else the first image there, with its type.
+fn drawn_picture(dir: &Path) -> Option<(&'static str, PathBuf)> {
+    let kind = |path: &Path| match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    };
+    let named = dir.join(DRAWN_FILE);
+    if named.is_file() {
+        return Some(("image/png", named));
+    }
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && kind(p).is_some())
+        .collect();
+    found.sort();
+    let path = found.into_iter().next()?;
+    Some((kind(&path)?, path))
+}
+
+/// Whether Codex is installed: the bot dialog then offers to have it draw the bot's avatar.
+#[tauri::command]
+pub async fn can_draw_bot_avatar() -> bool {
+    tauri::async_runtime::spawn_blocking(|| crate::agents::find_command(AgentKind::Codex).is_some())
+        .await
+        .unwrap_or(false)
+}
+
+/// Asks Codex, with the account it launches with, to draw a square avatar for a bot from its name and role, in an
+/// empty folder of its own. The picture as a data URL: the UI crops it to 128 px like an uploaded one.
+#[tauri::command]
+pub async fn draw_bot_avatar(store: State<'_, Store>, name: String, role: String) -> Result<String> {
+    let name = required(name, "bot name")?;
+    let (program, env) = crate::agents::active_launch(&store, AgentKind::Codex)?;
+    crate::github::blocking(move || {
+        let dir = std::env::temp_dir().join(format!("ava-avatar-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let drawn = draw(&program, &env, &dir, &draw_prompt(&name, role.trim()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drawn
+    })
+    .await
+}
+
+fn draw(program: &Path, env: &[crate::agents::EnvChange], dir: &Path, prompt: &str) -> Result<String> {
+    let mut command = Command::new(program);
+    command.current_dir(dir);
+    for (key, value) in env {
+        match value {
+            Some(v) => command.env(key, v),
+            None => command.env_remove(key),
+        };
+    }
+    // Its own folder, writable, nothing kept: the session is not one the user wants in Codex's history.
+    command
+        .args([
+            "exec",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--sandbox",
+            "workspace-write",
+        ])
+        .args(["--color", "never"])
+        .arg(prompt);
+    let output = crate::agents::run(&mut command, DRAW_TIMEOUT).ok_or("Codex took too long, or did not start.")?;
+    let Some((mime, path)) = drawn_picture(dir) else {
+        return Err(if output.status.success() {
+            "Codex made no image: its image generation may be off for this account.".into()
+        } else {
+            "Codex stopped before it made the image.".into()
+        });
+    };
+    if std::fs::metadata(&path).map_or(0, |m| m.len()) > DRAWN_MAX {
+        return Err("Codex’s image is too large to use.".into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1484,6 +1597,23 @@ mod tests {
             post(&mut d, "a", YOU, "hermes", MessageKind::Message, None, "x").unwrap();
         }
         assert_eq!(d.workforce.messages.len(), MESSAGES_KEPT);
+    }
+
+    #[test]
+    fn codex_is_asked_for_a_square_avatar_and_its_picture_is_found() {
+        let prompt = draw_prompt("Ada", "Fullstack developer");
+        assert!(prompt.contains("\"Ada\", whose role is \"Fullstack developer\""));
+        assert!(prompt.contains("avatar.png") && prompt.contains("square"));
+        assert!(draw_prompt("Ada", "").contains("named \"Ada\"."));
+        let dir = std::env::temp_dir().join(format!("ava-drawn-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(drawn_picture(&dir).is_none());
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::write(dir.join("ada.webp"), "x").unwrap();
+        assert_eq!(drawn_picture(&dir).map(|(mime, _)| mime), Some("image/webp"));
+        std::fs::write(dir.join("avatar.png"), "x").unwrap();
+        assert_eq!(drawn_picture(&dir).map(|(_, p)| p), Some(dir.join("avatar.png")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

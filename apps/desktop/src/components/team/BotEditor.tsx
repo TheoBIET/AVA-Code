@@ -1,8 +1,8 @@
-import { Check, ChevronRight, ImageUp, Shuffle, X } from 'lucide-react';
+import { Check, ChevronRight, ImageUp, Loader2, Shuffle, X } from 'lucide-react';
 import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { AGENT_NAMES, type AgentKind, type Bot, type BotInput } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, api, type Bot, type BotInput, errorMessage } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 
@@ -94,12 +94,26 @@ export function BotEditor({
   const [skills, setSkills] = useState(bot.skills.join(', '));
   const [advanced, setAdvanced] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Codex draws an avatar when it is installed; `drawing` is when it started.
+  const [codex, setCodex] = useState(false);
+  const [drawing, setDrawing] = useState<number | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const set = (fields: Partial<BotInput>) => setDraft((d) => ({ ...d, ...fields }));
   let avatar = face;
   if (kind === 'emoji') avatar = EMOJI_AVATAR;
   else if (kind === 'image' && image) avatar = image;
   const preview = { ...draft, avatar, id: draft.id ?? 'new', name: draft.name || '?' };
+
+  useEffect(() => {
+    let live = true;
+    api.canDrawBotAvatar().then(
+      (can) => live && setCodex(can),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     // A menu or a field that handles Escape itself keeps it.
@@ -145,6 +159,20 @@ export function BotEditor({
       setError(null);
     } catch {
       setError('This file is not an image AVA can read.');
+    }
+  }
+
+  // Codex's picture is cropped like an uploaded one; the bot keeps its face until it comes.
+  async function draw() {
+    setDrawing(Date.now());
+    setError(null);
+    try {
+      setImage(await squarePicture(await api.drawBotAvatar(draft.name, draft.role)));
+      setKind('image');
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setDrawing(null);
     }
   }
 
@@ -291,12 +319,32 @@ export function BotEditor({
                 )}
                 {kind === 'image' && (
                   <div className="flex flex-col items-start gap-2">
-                    <Button onClick={() => upload.current?.click()}>
-                      <ImageUp /> {image ? 'Another image…' : 'Choose an image…'}
-                    </Button>
-                    <p className="text-xs text-muted">
-                      {image ? 'Cropped to a square.' : 'Until you choose one, it keeps its face.'}
-                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button onClick={() => upload.current?.click()} disabled={drawing !== null}>
+                        <ImageUp /> {image ? 'Another image…' : 'Choose an image…'}
+                      </Button>
+                      {codex && (
+                        <Button
+                          onClick={() => void draw()}
+                          disabled={drawing !== null || !draft.name.trim()}
+                          title={
+                            draft.name.trim()
+                              ? `Codex draws ${draft.name.trim()} from its name and role`
+                              : 'Give the bot a name first'
+                          }
+                        >
+                          {drawing === null ? <ProviderIcon kind="codex" /> : <Loader2 className="animate-spin" />}
+                          Generate with Codex
+                        </Button>
+                      )}
+                    </div>
+                    {drawing !== null ? (
+                      <Drawing since={drawing} name={draft.name.trim()} />
+                    ) : (
+                      <p className="text-xs text-muted">
+                        {image ? 'Cropped to a square.' : 'Until you choose one, it keeps its face.'}
+                      </p>
+                    )}
                   </div>
                 )}
                 <input ref={upload} type="file" accept="image/*" className="hidden" onChange={(e) => void onFile(e)} />
@@ -406,6 +454,21 @@ export function BotEditor({
       </form>
     </div>,
     document.body,
+  );
+}
+
+/** Codex at work: what it does and for how long, as image generation takes about a minute. */
+function Drawing({ since, name }: { since: number; name: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  return (
+    <p className="text-xs text-muted" role="status">
+      Codex is drawing {name}… <span className="num">{seconds}</span> s, usually about a minute.
+    </p>
   );
 }
 

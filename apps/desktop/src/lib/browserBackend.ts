@@ -54,6 +54,7 @@ import {
 } from './api';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { newBlock } from './profile';
+import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import {
   ICONS,
   SESSIONS,
@@ -1770,6 +1771,13 @@ const sampleBackend: Backend = {
     if (at >= 0) sampleMcp.splice(at, 1);
   },
   listBots: async () => structuredClone(bots),
+  canDrawBotAvatar: async () => agents.agents.some((a) => a.kind === 'codex' && a.path !== null),
+  drawBotAvatar: async (name) => {
+    required(name, 'bot name');
+    // Codex takes about a minute; the demo, a few seconds.
+    await delay(4000);
+    return SAMPLE_DRAWN_AVATAR;
+  },
   findHermesBots: async (pick) => {
     await delay();
     const found = pick

@@ -238,6 +238,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bots::list_bots,
+            bots::can_draw_bot_avatar,
+            bots::draw_bot_avatar,
             bots::save_bot,
             bots::delete_bot,
             bots::save_project_bot,

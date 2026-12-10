@@ -1664,6 +1664,10 @@ export type Backend = {
   saveBot: (bot: BotInput) => Promise<Bot[]>;
   /** Deletes a global bot and its members in every project. */
   deleteBot: (botId: string) => Promise<Bot[]>;
+  /** Whether Codex is installed, so it can draw a bot's avatar. */
+  canDrawBotAvatar: () => Promise<boolean>;
+  /** Codex draws a square avatar for a bot from its name and role (about a minute); the picture as a data URL. */
+  drawBotAvatar: (name: string, role: string) => Promise<string>;
   saveProjectBot: (projectId: string, bot: BotInput) => Promise<Project>;
   deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
   addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
@@ -2011,6 +2015,8 @@ const tauriBackend: Backend = {
   importBots: (bots) => invoke('import_bots', { bots }),
   saveBot: (bot) => invoke('save_bot', { bot }),
   deleteBot: (botId) => invoke('delete_bot', { botId }),
+  canDrawBotAvatar: () => invoke('can_draw_bot_avatar'),
+  drawBotAvatar: (name, role) => invoke('draw_bot_avatar', { name, role }),
   saveProjectBot: (projectId, bot) => invoke('save_project_bot', { projectId, bot }),
   deleteProjectBot: (projectId, botId) => invoke('delete_project_bot', { projectId, botId }),
   addMember: (projectId, botId, runtime) => invoke('add_member', { projectId, botId, runtime }),
