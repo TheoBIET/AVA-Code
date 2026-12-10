@@ -2,7 +2,6 @@ import {
   Brain,
   Building2,
   FileCode2,
-  GitBranch,
   LayoutGrid,
   Plug,
   Rocket,
@@ -17,16 +16,7 @@ import type { CommandId } from '@/lib/commands';
 
 import type { TabOption } from './Tabs';
 
-export type ProjectTab =
-  | 'overview'
-  | 'tasks'
-  | 'releases'
-  | 'railway'
-  | 'sessions'
-  | 'team'
-  | 'code'
-  | 'memory'
-  | 'skills';
+export type ProjectTab = 'overview' | 'tasks' | 'releases' | 'railway' | 'team' | 'code' | 'memory' | 'skills';
 
 /** A project's views, in the order ⌘⇧] and ⌘⇧[ go through them. */
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
@@ -34,7 +24,6 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'railway', label: 'Railway', icon: TrainFront },
-  { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
@@ -48,7 +37,6 @@ export const MAIN_TABS: ProjectTab[] = ['overview', 'tasks', 'code', 'releases',
 export const TAB_COMMANDS: Partial<Record<ProjectTab, CommandId>> = {
   overview: 'view.overview',
   tasks: 'view.tasks',
-  sessions: 'view.sessions',
   team: 'view.team',
   code: 'view.code',
   skills: 'view.skills',
@@ -104,7 +92,7 @@ export function usePart<T extends keyof Parts>(tab: T): [Parts[T], (part: Parts[
 
 /**
  * Views that were merged into another or taken out, and where they lead now, so a saved page or a link from before
- * still lands somewhere: the Room is half of Team, MCP half of Skills.
+ * still lands somewhere: the Room is half of Team, MCP half of Skills, and sessions live in the sidebar.
  */
 const MOVED: Record<string, () => ProjectTab> = {
   room: () => {
@@ -115,6 +103,7 @@ const MOVED: Record<string, () => ProjectTab> = {
     setPart('skills', 'mcp');
     return 'skills';
   },
+  sessions: () => 'overview',
 };
 
 /** A saved view's id as a view of today, or null when it is none. */

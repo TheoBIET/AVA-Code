@@ -6,6 +6,7 @@ import {
   PanelRight,
   PanelRightClose,
   Pencil,
+  Plus,
   Trash2,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -49,7 +50,7 @@ import { ProjectOverview } from './ProjectOverview';
 import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
-import { SessionsView } from './SessionsView';
+import { useSessionTools } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
 import { SidebarSlot } from './SidebarSlot';
 import { SkillsView } from './SkillsView';
@@ -151,6 +152,8 @@ export function ProjectView({
     localStorage.setItem('ava.rail', rail ? 'hidden' : 'shown');
     setRail(!rail);
   }
+  // A new session, worktrees to bring in, merged sessions to remove: from the sidebar, the palette and the menu.
+  const sessionTools = useSessionTools(project);
   useEffect(() => {
     reportActivity({
       view: PROJECT_TABS.find((t) => t.id === tab)?.label ?? null,
@@ -451,6 +454,9 @@ export function ProjectView({
       'view.overview',
       'view.tasks',
       'view.sessions',
+      'newSession',
+      'importSessions',
+      'removeMergedSessions',
       'view.team',
       'view.room',
       'view.code',
@@ -465,6 +471,23 @@ export function ProjectView({
     (id) => {
       if (id === 'toggleSessions') {
         toggleRail();
+        return;
+      }
+      // The Sessions tab is gone: its key shows the sessions in the sidebar.
+      if (id === 'view.sessions') {
+        if (!rail) toggleRail();
+        return;
+      }
+      if (id === 'newSession') {
+        sessionTools.newSession();
+        return;
+      }
+      if (id === 'importSessions') {
+        sessionTools.bringIn();
+        return;
+      }
+      if (id === 'removeMergedSessions') {
+        sessionTools.removeMerged();
         return;
       }
       if (id === 'newPanelTerminal') {
@@ -578,6 +601,7 @@ export function ProjectView({
                   const box = e.currentTarget.getBoundingClientRect();
                   openMenuAt(box.right - 220, box.bottom + 6, [
                     { label: 'Rename project', icon: Pencil, onSelect: () => setEditing(true) },
+                    ...(project.path ? [{ label: 'New session…', icon: Plus, onSelect: sessionTools.newSession }] : []),
                     {
                       label: rail ? 'Hide sessions' : 'Show sessions',
                       icon: rail ? PanelLeftClose : PanelLeft,
@@ -611,8 +635,10 @@ export function ProjectView({
                 }
                 project={project}
                 onChoose={(path) => void chooseWorkspace(path)}
-                onNewSession={() => onTab('sessions')}
-                onImport={() => onTab('sessions')}
+                onNewSession={sessionTools.newSession}
+                onImport={sessionTools.bringIn}
+                onRemoveMerged={sessionTools.removeMerged}
+                onForgetMissing={sessionTools.forgetMissing}
               />
             </SidebarSlot>
           )}
@@ -630,7 +656,6 @@ export function ProjectView({
             )}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'railway' && <RailwayView project={project} />}
-            {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
             {tab === 'team' && !room && (
               <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
             )}
@@ -717,6 +742,7 @@ export function ProjectView({
             </div>
           )}
         </div>
+        {sessionTools.dialogs}
       </ProjectSettings>
     </ActiveProject>
   );

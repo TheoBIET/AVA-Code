@@ -1,5 +1,5 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { FolderGit2, FolderInput } from 'lucide-react';
+import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
@@ -50,6 +50,8 @@ export function WorkspaceRail({
   onChoose,
   onNewSession,
   onImport,
+  onRemoveMerged,
+  onForgetMissing,
   agents = new Map(),
 }: {
   project: Project;
@@ -59,6 +61,10 @@ export function WorkspaceRail({
   onNewSession: () => void;
   /** Shows the worktrees made outside AVA, to bring them in. */
   onImport?: () => void;
+  /** Removes the sessions merged into the default branch, asked first. */
+  onRemoveMerged?: () => void;
+  /** Forgets the sessions whose folder is gone, asked first. */
+  onForgetMissing?: () => void;
 }) {
   const key = `sessions:${project.id}`;
   const [data, setData] = useState<ProjectSessions | null>(() => peek(key));
@@ -81,11 +87,15 @@ export function WorkspaceRail({
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
     const timer = window.setInterval(() => document.hasFocus() && void load(), 15_000);
+    // A session made, imported or removed from the palette or a dialog.
+    const onChanged = (e: Event) => e instanceof CustomEvent && e.detail === project.id && void load();
+    window.addEventListener(SESSIONS_CHANGED, onChanged);
     return () => {
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener(SESSIONS_CHANGED, onChanged);
       window.clearInterval(timer);
     };
-  }, [load]);
+  }, [load, project.id]);
 
   const current = project.workspace;
   const states = useSessionStates();
@@ -119,7 +129,7 @@ export function WorkspaceRail({
       ...data,
       sessions: data.sessions.map((s) => (s.path === session.path ? { ...s, name: next } : s)),
     };
-    // Saved, the Sessions tab, if open, reads the cache then the backend again.
+    // Saved, whatever else shows the sessions reads them again.
     const told = () => window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: project.id }));
     void optimistic({
       // The cache too, so the sidebar painted again (another project and back, a relaunch) shows the new name.
@@ -142,6 +152,11 @@ export function WorkspaceRail({
 
   const folderMenu = (): MenuItem[] => [
     { label: 'Open', onSelect: () => onChoose(null) },
+    { label: 'New session…', onSelect: onNewSession },
+    ...(outside > 0 && onImport ? [{ label: 'Bring in worktrees started outside AVA…', onSelect: onImport }] : []),
+    ...(merged > 0 && onRemoveMerged
+      ? [{ label: `Remove merged sessions (${merged})…`, onSelect: onRemoveMerged }]
+      : []),
     'separator',
     ...(project.path
       ? [
@@ -167,9 +182,11 @@ export function WorkspaceRail({
     reportActivity({ branch: branch ?? null });
   }, [data, current]);
   const visible = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
-  // Worktrees AVA did not open stay out until imported, from the Sessions tab.
+  // Worktrees AVA did not open stay out until imported, from the banner below or the palette.
   const sessions = visible.filter((s) => s.id !== null);
   const outside = visible.length - sessions.length;
+  const merged = sessions.filter((s) => s.state === 'merged').length;
+  const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
 
   const folderName = project.path?.split('/').pop() ?? project.name;
 
@@ -196,6 +213,20 @@ export function WorkspaceRail({
                 {outside === 1 ? 'A worktree' : `${outside} worktrees`} outside AVA
               </span>
               <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Bring in</span>
+            </button>
+          )}
+          {/* Sessions whose folder was deleted outside AVA: as quiet, to forget them. */}
+          {missing > 0 && onForgetMissing && (
+            <button
+              type="button"
+              onClick={onForgetMissing}
+              className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
+            >
+              <FolderX className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {missing === 1 ? 'A session’s folder is gone' : `${missing} sessions’ folders are gone`}
+              </span>
+              <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Forget</span>
             </button>
           )}
           {data && sessions.length === 0 && (

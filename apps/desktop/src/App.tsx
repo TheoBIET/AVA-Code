@@ -24,7 +24,7 @@ import { TitleBar } from './components/TitleBar';
 import { Toaster } from './components/Toaster';
 import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
-import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
+import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
 import { OPEN_COMPANION } from './lib/pets';
@@ -40,7 +40,7 @@ function lastPage(): { projectId: string | null; home: boolean; profile: boolean
     if (typeof value !== 'object' || value === null) throw new Error('no page');
     const projectId = 'projectId' in value && typeof value.projectId === 'string' ? value.projectId : null;
     const home = 'home' in value && typeof value.home === 'boolean' ? value.home : projectId === null;
-    // A view merged into another since (the Room, now in Team) leads to where it went.
+    // A view merged into another or taken out since (the Room, MCP, Sessions) leads to where it went.
     const tab = ('tab' in value && toProjectTab(value.tab)) || 'overview';
     const profile = 'profile' in value && value.profile === true;
     return { projectId, home, profile, tab };
@@ -330,7 +330,15 @@ export function App() {
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
           agents={agents}
-          onNewSession={() => (selected ? openProject(selected.id, 'sessions') : setCreating(true))}
+          onNewSession={() => {
+            if (!selected) {
+              setCreating(true);
+              return;
+            }
+            // The project's view asks for the session, once it is on screen.
+            openProject(selected.id);
+            requestAnimationFrame(() => runCommand('newSession'));
+          }}
           onSearch={() => setPalette('all')}
           onToggle={toggleSidebar}
           folded={inCode ? codeRail : rail}

@@ -44,6 +44,9 @@ export type CommandId =
   | 'toggleExplorer'
   | 'toggleProjects'
   | 'toggleSessions'
+  | 'newSession'
+  | 'importSessions'
+  | 'removeMergedSessions'
   | 'newTerminal'
   | 'togglePanel'
   | 'newPanelTerminal'
@@ -136,13 +139,17 @@ export const COMMANDS: Command[] = [
   { id: 'previousView', label: 'Previous tab', group: 'Views', keys: ['mod+shift+[', 'mod+alt+left'] },
   { id: 'view.overview', label: 'Show overview', group: 'Views', keys: ['ctrl+1'] },
   { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: ['ctrl+2'] },
-  { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: ['ctrl+3'] },
-  { id: 'view.team', label: 'Show team', group: 'Views', keys: [] },
+  // Sessions are in the sidebar now: kept so keybindings.json files naming it still work.
+  { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: [], hidden: true },
+  { id: 'view.team', label: 'Show team', group: 'Views', keys: ['ctrl+3'] },
   { id: 'view.room', label: 'Show the room', group: 'Views', keys: [] },
   { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
   { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
   { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
   { id: 'toggleSessions', label: 'Show or hide sessions', group: 'Files', keys: ['ctrl+b'] },
+  { id: 'newSession', label: 'New session…', group: 'Files', keys: [] },
+  { id: 'importSessions', label: 'Bring in worktrees started outside AVA…', group: 'Files', keys: [] },
+  { id: 'removeMergedSessions', label: 'Remove merged sessions…', group: 'Files', keys: [] },
   { id: 'toggleExplorer', label: 'Show or hide the file explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Fold or unfold the sidebar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal tab', group: 'Editor', keys: ['ctrl+shift+`'] },

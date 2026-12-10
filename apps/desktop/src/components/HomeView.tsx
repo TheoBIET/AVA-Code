@@ -248,7 +248,7 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
         <AgentTile
           key={work.agent.pid}
           work={work}
-          onOpen={work.project ? () => onOpen(work.project?.id ?? '', 'sessions') : undefined}
+          onOpen={work.project ? () => onOpen(work.project?.id ?? '', 'code') : undefined}
         />
       ))}
     </div>
@@ -513,7 +513,7 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
         .filter(Boolean)
         .join(' · '),
       action: 'Open',
-      run: () => onOpen(project.id, 'sessions'),
+      run: () => onOpen(project.id, 'code'),
     });
   }
   for (const project of projects) {
