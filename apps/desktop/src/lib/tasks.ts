@@ -1,4 +1,4 @@
-import type { Project, Service, Task, TaskFields, TaskFilter, TaskPriority, TaskStatus } from './api';
+import type { Project, Service, Task, TaskFields, TaskFilter, TaskPriority, TaskStatus, TaskType } from './api';
 
 /** The board's columns, in order. */
 export const STATUSES: { id: TaskStatus; label: string }[] = [
@@ -20,6 +20,17 @@ export const PRIORITIES: { id: TaskPriority; label: string }[] = [
   { id: 'low', label: 'Low' },
 ];
 
+/** What a task can be, the default (feature) first. Icons and colours: `TaskTypeIcon`. */
+export const TASK_TYPES: { id: TaskType; label: string }[] = [
+  { id: 'feature', label: 'Feature' },
+  { id: 'bug', label: 'Bug' },
+  { id: 'improvement', label: 'Improvement' },
+  { id: 'chore', label: 'Chore' },
+  { id: 'epic', label: 'Epic' },
+];
+
+export const typeOf = (task: Task): TaskType => task.type ?? 'feature';
+
 /** Started and not done: the work under way, from in progress to waiting for merge. */
 /** The fields of a task, to change some and send them all back. */
 export function taskFields(task: Task): TaskFields {
@@ -27,6 +38,7 @@ export function taskFields(task: Task): TaskFields {
     title: task.title,
     description: task.description,
     status: task.status,
+    type: typeOf(task),
     serviceId: task.serviceId,
     serviceIds: task.serviceIds,
     priority: task.priority,
@@ -37,18 +49,63 @@ export function taskFields(task: Task): TaskFields {
     archived: task.archived ?? false,
     tags: task.tags ?? [],
     blockedBy: task.blockedBy ?? [],
-    assignee: task.assignee ?? null,
-    estimate: task.estimate ?? null,
+    assignees: task.assignees ?? [],
+    estimateMinutes: task.estimateMinutes ?? null,
   };
 }
 
-/** The story points a task can be given. */
-export const ESTIMATES = [1, 2, 3, 5, 8, 13];
+/** Estimates offered in menus, in minutes: 30m to two days of work. */
+export const ESTIMATES = [30, 60, 120, 240, 480, 960];
 
-/** The points of the tasks, or null when none has an estimate. */
-export function points(tasks: Task[]): number | null {
-  const sized = tasks.filter((t) => t.estimate);
-  return sized.length ? sized.reduce((sum, t) => sum + (t.estimate ?? 0), 0) : null;
+/** The longest estimate, in minutes: mirrors `tasks::MAX_ESTIMATE`. */
+const MAX_ESTIMATE = 1000 * 60;
+
+/** A duration as people write it, in minutes: `2h`, `1h30`, `1h 30m`, `45m`, or hours alone (`1.5`). Null when unreadable. */
+export function parseDuration(text: string): number | null {
+  const t = text.trim().toLowerCase().replace(',', '.').replace(/\s+/g, '');
+  if (!t) return null;
+  let minutes: number | null = null;
+  if (/^\d+(\.\d+)?$/.test(t)) minutes = Number(t) * 60;
+  else {
+    const m = /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)(?:m|min)?)?$/.exec(t);
+    // `30` alone is hours (above); after an `h` it is minutes; `45m` is minutes.
+    if (m && (m[1] !== undefined || t.endsWith('m') || t.endsWith('min'))) {
+      minutes = Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
+    }
+  }
+  if (minutes === null || !Number.isFinite(minutes) || minutes > MAX_ESTIMATE) return null;
+  return Math.round(minutes);
+}
+
+/** Minutes as ClickUp writes them: `2h 30m`, `45m`, `3h`. */
+export function formatDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/**
+ * A task's estimate as ClickUp counts it: its own, and the total with its sub-tasks' at every depth (done ones
+ * included, archived ones not). `total` is null when neither the task nor a sub-task has one.
+ */
+export function estimateOf(tasks: Task[], task: Task): { own: number | null; total: number | null } {
+  let total: number | null = task.estimateMinutes ?? null;
+  const walk = (id: string) => {
+    for (const sub of tasks) {
+      if (sub.parentId !== id || sub.archived) continue;
+      if (sub.estimateMinutes) total = (total ?? 0) + sub.estimateMinutes;
+      walk(sub.id);
+    }
+  };
+  walk(task.id);
+  return { own: task.estimateMinutes ?? null, total };
+}
+
+/** The tasks' estimates with their sub-tasks', in minutes; null when none has one. */
+export function estimateTotal(tasks: Task[], all: Task[]): number | null {
+  const totals = tasks.map((t) => estimateOf(all, t).total).filter((n): n is number => n !== null);
+  return totals.length ? totals.reduce((a, b) => a + b, 0) : null;
 }
 
 /** A task's key: `STO-12`; empty until it is numbered. */
@@ -97,13 +154,14 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
   const any = <T>(list: T[] | undefined, test: (value: T) => boolean) => !list?.length || list.some(test);
   return (
     any(filter.statuses, (s) => task.status === s) &&
+    any(filter.types, (k) => typeOf(task) === k) &&
     any(filter.priorities, (p) => (p === 'none' ? task.priority === null : task.priority === p)) &&
     any(filter.services, (s) => (s === 'none' ? task.serviceIds.length === 0 : task.serviceIds.includes(s))) &&
     any(filter.versions, (v) => (v === 'none' ? !task.version : task.version === v)) &&
     any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
     any(filter.dues, (d) => dueIs(task, d)) &&
     any(filter.tags, (t) => (t === 'none' ? !task.tags?.length : Boolean(task.tags?.includes(t)))) &&
-    any(filter.members, (m) => (m === 'none' ? !task.assignee : task.assignee === m))
+    any(filter.members, (m) => (m === 'none' ? !task.assignees?.length : Boolean(task.assignees?.includes(m))))
   );
 }
 
@@ -143,6 +201,7 @@ export function dueLabel(task: Task): { text: string; late: boolean } | null {
 export function filterCount(filter: TaskFilter): number {
   return [
     filter.statuses,
+    filter.types,
     filter.priorities,
     filter.services,
     filter.versions,

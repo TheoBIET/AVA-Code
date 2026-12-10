@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Project, TaskActivity } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 
+import { useAssigneeOf } from './Assignees';
 import { ActorMark, actorName, sentence } from './TaskActivity';
 import { Button } from './ui';
 
@@ -36,6 +37,7 @@ const PAGE = 200;
 export function ProjectHistory({ project }: { project: Project }) {
   const [who, setWho] = useState('');
   const [what, setWhat] = useState<'' | 'tasks' | 'project'>('');
+  const nameOf = useAssigneeOf(project);
   const [shown, setShown] = useState(PAGE);
 
   const all = useMemo(() => {
@@ -114,7 +116,9 @@ export function ProjectHistory({ project }: { project: Project }) {
                   <ActorMark actor={activity.actor} />
                   <span className="min-w-0 flex-1 truncate">
                     <span className="text-foreground/80">{actorName(activity.actor)}</span>{' '}
-                    {task === null ? projectSentence(activity) : sentence(activity)}
+                    {task === null
+                      ? projectSentence(activity)
+                      : sentence(activity, (id) => nameOf(id)?.name ?? 'someone')}
                     {task !== null && (
                       <>
                         {' · '}

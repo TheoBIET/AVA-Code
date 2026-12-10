@@ -141,7 +141,9 @@ export function TeamView({
               const bot = botOf(project, bots ?? [], m);
               const state = states[m.id];
               const presence = m.enabled ? (state?.state ?? 'offline') : 'disabled';
-              const open = project.tasks.filter((t) => t.assignee === m.id && t.status !== 'done' && !t.archived);
+              const open = project.tasks.filter(
+                (t) => t.assignees?.includes(m.id) && t.status !== 'done' && !t.archived,
+              );
               return (
                 <li key={m.id}>
                   <button
@@ -278,7 +280,7 @@ function MemberDetail({
   const [memory, setMemory] = useState<MemberMemory | null>(null);
   const [taskId, setTaskId] = useState('');
   const runtime = runtimeOf(member, bot);
-  const tasks = project.tasks.filter((t) => t.assignee === member.id && !t.archived);
+  const tasks = project.tasks.filter((t) => t.assignees?.includes(member.id) && !t.archived);
   const startable = project.tasks.filter((t) => t.status !== 'done' && !t.archived && !t.parentId);
 
   useEffect(() => {

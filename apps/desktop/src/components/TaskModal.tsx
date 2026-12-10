@@ -2,18 +2,18 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Archive,
   ArchiveRestore,
-  Bot,
   Box,
   CalendarDays,
   ChevronRight,
   CircleDot,
   ExternalLink,
-  Gauge,
+  Timer,
   GitBranch,
   GitPullRequest,
   Plus,
   Tag,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
@@ -21,6 +21,7 @@ import { createPortal } from 'react-dom';
 
 import {
   MAX_TASK_DEPTH,
+  type NewPerson,
   type Project,
   type ProjectSessions,
   type Task,
@@ -32,23 +33,27 @@ import { keep, peek } from '@/lib/cache';
 import { formatAgo } from '@/lib/format';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import {
-  ESTIMATES,
   PRIORITIES,
   STATUSES,
+  TASK_TYPES,
   ancestors,
   dueLabel,
+  estimateOf,
+  formatDuration,
   keyOf,
+  parseDuration,
   progress,
   servicesOf,
   shownServices,
   subTasks,
   taskFields,
+  typeOf,
   versionsOf,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
-import { botOf, memberName, useBots } from '@/lib/workforce';
+import { useBots } from '@/lib/workforce';
 
-import { AvatarStack, useTaskAssignees } from './Assignees';
+import { AssigneeAvatar, assigneeItems, useEveryone, useRepoPeople, useTaskAssignees } from './Assignees';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -56,7 +61,7 @@ import { StatusIcon, statusColor } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
 import { TaskLinks } from './TaskLinks';
-import { BotAvatar } from './team/BotAvatar';
+import { TaskTypeIcon } from './TaskTypeIcon';
 import { Button, IconButton } from './ui';
 
 type Props = {
@@ -76,10 +81,9 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const { openMenu } = useOverlay();
   // A shared board offline, or the user a viewer: everything shows, nothing changes.
   const readOnly = useReadOnly();
-  const people = useTaskAssignees(project.tasks, task);
-  const { bots } = useBots();
-  const assigned = project.team?.members.find((m) => m.id === task.assignee);
-  const assigneeBot = assigned ? botOf(project, bots ?? [], assigned) : null;
+  // Loads the bots for the assignees' faces and names.
+  useBots();
+  const estimate = estimateOf(project.tasks, task);
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
@@ -266,28 +270,24 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   ))}
                 </PropertySelect>
               </Property>
-              {(project.team?.members.length ?? 0) > 0 && (
-                <Property label="Member">
-                  {assigned ? (
-                    <BotAvatar bot={assigneeBot} size={16} />
-                  ) : (
-                    <Bot className="size-3.5 shrink-0 text-muted" />
-                  )}
-                  <PropertySelect
-                    label="Member"
-                    value={task.assignee ?? ''}
-                    empty={!task.assignee}
-                    onChange={(value) => void save({ assignee: value || null })}
-                  >
-                    <option value="">No one</option>
-                    {project.team?.members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {memberName(project, bots ?? [], m.id)}
-                      </option>
-                    ))}
-                  </PropertySelect>
-                </Property>
-              )}
+              <Property label="Type">
+                <TaskTypeIcon type={typeOf(task)} />
+                <PropertySelect
+                  label="Type"
+                  value={typeOf(task)}
+                  onChange={(value) => {
+                    const type = TASK_TYPES.find((t) => t.id === value)?.id;
+                    if (type) void save({ type });
+                  }}
+                >
+                  {TASK_TYPES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </PropertySelect>
+              </Property>
+              <AssigneesField project={project} task={task} actions={actions} />
               <Property label="Priority">
                 <PriorityIcon priority={task.priority} className="text-muted" />
                 <PropertySelect
@@ -305,20 +305,12 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </PropertySelect>
               </Property>
               <Property label="Estimate">
-                <Gauge className="size-3.5 shrink-0 text-muted" />
-                <PropertySelect
-                  label="Estimate"
-                  value={String(task.estimate ?? '')}
-                  empty={!task.estimate}
-                  onChange={(value) => void save({ estimate: value ? Number(value) : null })}
-                >
-                  <option value="">No estimate</option>
-                  {ESTIMATES.map((n) => (
-                    <option key={n} value={n}>
-                      {n} {n === 1 ? 'point' : 'points'}
-                    </option>
-                  ))}
-                </PropertySelect>
+                <Timer className="size-3.5 shrink-0 text-muted" />
+                <EstimateField
+                  minutes={estimate.own}
+                  total={estimate.total !== estimate.own ? estimate.total : null}
+                  onSave={(estimateMinutes) => void save({ estimateMinutes })}
+                />
               </Property>
               <Property label="Version">
                 <Tag className="size-3.5 shrink-0 text-muted" />
@@ -377,14 +369,6 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
               </Property>
             </fieldset>
             <div className="my-2 border-t border-border" />
-            {people.length > 0 && (
-              <Property label="Assignees">
-                <AvatarStack people={people} max={6} size={22} />
-                <span className="min-w-0 truncate pl-1 text-[13px] text-muted">
-                  {people.map((p) => p.login).join(', ')}
-                </span>
-              </Property>
-            )}
             <Property label="Pull request">
               <GitPullRequest className="size-3.5 shrink-0 text-muted" />
               <LinkField
@@ -443,6 +427,129 @@ function PropertySelect({
     >
       {children}
     </select>
+  );
+}
+
+/**
+ * Who works on the task, people and bots alike: a face and a name each, removable; the picker adds the user, the
+ * project's people and bots, the repositories' committers, or someone new by name.
+ */
+function AssigneesField({ project, task, actions }: { project: Project; task: Task; actions: ProjectActions }) {
+  const { openMenu } = useOverlay();
+  const assigned = useTaskAssignees(project, task);
+  const everyone = useEveryone(project);
+  const committers = useRepoPeople(project);
+  const [naming, setNaming] = useState(false);
+  const ids = task.assignees ?? [];
+  const set = (assignees: string[]) => void actions.updateTask(project.id, task.id, { ...taskFields(task), assignees });
+  const toggle = (id: string) => set(ids.includes(id) ? ids.filter((a) => a !== id) : [...ids, id]);
+  const add = (person: NewPerson) => void api.assignPerson(project.id, task.id, person).then(actions.replace, () => {});
+
+  function pick(event: React.MouseEvent) {
+    openMenu(
+      event,
+      assigneeItems({
+        everyone,
+        committers,
+        isOn: (id) => ids.includes(id),
+        onToggle: toggle,
+        onGitHub: (p) => add({ name: p.name ?? p.login, login: p.login, avatarUrl: p.avatarUrl }),
+        onSomeoneElse: () => setNaming(true),
+      }),
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
+      <span className="text-xs text-faint">Assignees</span>
+      {assigned.length > 0 && (
+        <ul className="flex flex-col">
+          {assigned.map((a) => (
+            <li key={a.id} className="group/assignee flex h-7 items-center gap-2 rounded px-1.5 hover:bg-hover">
+              <AssigneeAvatar assignee={a} size={18} />
+              <span className="min-w-0 flex-1 truncate text-[13px]">{a.name}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${a.name}`}
+                onClick={() => toggle(a.id)}
+                className="grid size-5 place-items-center rounded text-muted opacity-0 group-hover/assignee:opacity-100 hover:bg-active hover:text-foreground focus-visible:opacity-100"
+              >
+                <X className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {naming ? (
+        <input
+          autoFocus
+          aria-label="Name"
+          placeholder="Their name"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setNaming(false);
+            } else if (e.key === 'Enter') {
+              const name = e.currentTarget.value.trim();
+              if (name) add({ name });
+              setNaming(false);
+            }
+          }}
+          onBlur={() => setNaming(false)}
+          className="h-7 min-w-0 rounded bg-hover px-1.5 text-[13px] outline-none placeholder:text-muted"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={pick}
+          className="flex h-7 items-center gap-2 rounded px-1.5 text-left text-[13px] text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover"
+        >
+          <UserPlus className="size-3.5 shrink-0" />
+          {assigned.length ? 'Add someone' : 'Assign'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The estimate, written as time ("2h", "1h30", "45m", "1.5"); a parent's total with its sub-tasks beside it. */
+function EstimateField({
+  minutes,
+  total,
+  onSave,
+}: {
+  minutes: number | null;
+  total: number | null;
+  onSave: (minutes: number | null) => void;
+}) {
+  const shown = minutes ? formatDuration(minutes) : '';
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <>
+      <input
+        key={shown}
+        aria-label="Estimate"
+        aria-invalid={invalid}
+        defaultValue={shown}
+        placeholder={total ? '—' : 'No estimate'}
+        title="2h, 1h30, 45m or 1.5"
+        onBlur={(e) => {
+          const text = e.target.value.trim();
+          const next = text ? parseDuration(text) : null;
+          if (text && next === null) return setInvalid(true);
+          setInvalid(false);
+          if ((next || null) !== minutes) onSave(next || null);
+          else e.target.value = shown;
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        className={`field-sizing-content h-7 min-w-10 shrink rounded bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted hover:bg-hover focus:bg-hover ${invalid ? 'text-danger' : ''} ${total ? '' : 'flex-1'}`}
+      />
+      {total !== null && (
+        <span className="truncate text-[13px] text-muted tabular-nums" title="With its sub-tasks">
+          {minutes ? `(${formatDuration(total)} total)` : `${formatDuration(total)} total`}
+        </span>
+      )}
+    </>
   );
 }
 

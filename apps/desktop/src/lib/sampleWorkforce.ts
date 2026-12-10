@@ -84,6 +84,14 @@ export function withTeams(projects: Project[]): Project[] {
           member('m-qa', 'bot-qa', 'claude'),
           member('m-pay', 'bot-payments', 'claude', { autonomy: 'ask' }),
         ],
+        // The people the store's tasks go to besides Jules (the user), and Mara's own review bot.
+        people: [
+          { id: 'p-mara', name: 'Mara Lindqvist', login: 'mara-lindqvist' },
+          { id: 'p-kai', name: 'Kai Okafor', login: 'kai-okafor' },
+          { id: 'p-tomasz', name: 'Tomasz Wróbel', login: 'twrobel' },
+          { id: 'p-ines', name: 'Inès Carvalho', login: 'ines-carvalho' },
+          { id: 'p-copilot', name: 'Copilot', owner: 'p-mara' },
+        ],
       },
       assignees: { t1b: 'm-dev', t1c: 'm-pay', t2: 'm-review', t3: 'm-pay', t6: 'm-qa', t1c1: 'm-qa' },
     },
@@ -105,7 +113,10 @@ export function withTeams(projects: Project[]): Project[] {
     return {
       ...project,
       team: found.team,
-      tasks: project.tasks.map((t) => (found.assignees[t.id] ? { ...t, assignee: found.assignees[t.id] } : t)),
+      tasks: project.tasks.map((t) => {
+        const member = found.assignees[t.id];
+        return member ? { ...t, assignees: [...(t.assignees ?? []), member] } : t;
+      }),
     };
   });
 }

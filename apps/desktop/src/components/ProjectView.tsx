@@ -375,8 +375,11 @@ export function ProjectView({
         await actions.setWorkspace(project.id, created.path);
         workspace = created.path;
       }
-      if (task.assignee !== member.id)
-        await actions.updateTask(project.id, task.id, { ...taskFields(task), assignee: member.id });
+      if (!task.assignees?.includes(member.id))
+        await actions.updateTask(project.id, task.id, {
+          ...taskFields(task),
+          assignees: [...(task.assignees ?? []), member.id],
+        });
     }
     if (!workspace) throw new Error('Choose the project’s folder first.');
     const modes: Record<Member['autonomy'], [unknown, unknown]> = {

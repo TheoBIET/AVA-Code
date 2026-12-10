@@ -74,7 +74,9 @@ type Extra = Partial<
     | 'description'
     | 'parentId'
     | 'blockedBy'
-    | 'estimate'
+    | 'estimateMinutes'
+    | 'type'
+    | 'assignees'
     | 'tags'
     | 'activity'
   >
@@ -258,28 +260,48 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
+          type: 'epic',
+          estimateMinutes: 240,
+          assignees: ['p-mara'],
           tags: ['payments'],
-          estimate: 8,
           ...p('high'),
           version: '2.5.0',
           services: ['s1'],
           description: stripeTask,
           pullRequest: 'https://github.com/halden/store-web/pull/231',
         }),
-        task('t1a', 'Payment Element in place of the card input', 'done', { services: ['s1'], parentId: 't1' }),
-        task('t1b', 'Apple Pay button', 'inProgress', { services: ['s1'], parentId: 't1' }),
-        task('t1c', '3-D Secure challenge', 'todo', { services: ['s1'], parentId: 't1' }),
-        task('t1c1', 'Test cards for each bank flow', 'todo', { services: ['s1'], parentId: 't1c' }),
+        task('t1a', 'Payment Element in place of the card input', 'done', {
+          estimateMinutes: 120,
+          assignees: ['p-mara'],
+          services: ['s1'],
+          parentId: 't1',
+        }),
+        task('t1b', 'Apple Pay button', 'inProgress', { estimateMinutes: 180, services: ['s1'], parentId: 't1' }),
+        task('t1c', '3-D Secure challenge', 'todo', {
+          estimateMinutes: 90,
+          assignees: ['p-tomasz'],
+          services: ['s1'],
+          parentId: 't1',
+        }),
+        task('t1c1', 'Test cards for each bank flow', 'todo', {
+          type: 'chore',
+          estimateMinutes: 60,
+          services: ['s1'],
+          parentId: 't1c',
+        }),
         task('t2', 'Idempotency keys on payment intents', 'inReview', {
+          type: 'improvement',
+          estimateMinutes: 180,
+          assignees: ['p-tomasz'],
           tags: ['payments', 'backend'],
-          estimate: 3,
           ...p('urgent'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/88',
         }),
         task('t3', 'Partial refunds from the back office', 'inProgress', {
-          estimate: 5,
+          estimateMinutes: 300,
+          assignees: ['p-tomasz'],
           description: `Refund part of an order from the back office.
 
 - [x] Refund amount field, capped at what was paid
@@ -297,36 +319,44 @@ function rawProjects(): Project[] {
           ],
         }),
         task('t4', 'Receipt email in the shopper’s language', 'todo', {
-          estimate: 2,
+          type: 'bug',
+          estimateMinutes: 90,
+          assignees: ['p-kai'],
           ...p('medium'),
           version: '2.5.0',
           services: ['s3'],
           due: inDays(6),
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
-          estimate: 3,
+          estimateMinutes: 120,
+          assignees: ['p-kai', 'p-copilot'],
           ...p('medium'),
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/212',
         }),
         task('t6', 'Tax per country, from the shipping address', 'inTesting', {
-          estimate: 5,
+          estimateMinutes: 240,
+          assignees: ['p-tomasz'],
           ...p('high'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/87',
         }),
         task('t7', 'Address autocomplete', 'inTesting', {
-          estimate: 2,
+          type: 'improvement',
+          estimateMinutes: 60,
+          assignees: ['p-kai'],
           ...p('low'),
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/219',
         }),
         task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
+          type: 'chore',
+          estimateMinutes: 300,
+          assignees: ['you'],
           tags: ['performance'],
-          estimate: 5,
           ...p('high'),
           // Retries under load would charge twice without them.
           blockedBy: ['t2'],
@@ -334,26 +364,40 @@ function rawProjects(): Project[] {
           services: ['s2'],
         }),
         task('t9', 'Decide on the PayPal fallback', 'todo', {
+          type: 'chore',
+          estimateMinutes: 30,
+          assignees: ['you'],
           tags: ['decision'],
-          estimate: 1,
           ...p('low'),
           due: inDays(-1),
         }),
         task('t10', 'Saved cards for returning shoppers', 'backlog', {
-          estimate: 8,
+          estimateMinutes: 480,
           version: '2.6.0',
           services: ['s1', 's2'],
         }),
-        task('t11', 'Klarna in Germany and Sweden', 'backlog', { estimate: 13, version: '2.6.0', services: ['s2'] }),
-        task('t12', 'Gift cards', 'draft', { tags: ['design'], services: ['s1'] }),
-        task('t13', 'Checkout mockups review', 'done', { version: '2.5.0', services: ['s1'] }),
+        task('t11', 'Klarna in Germany and Sweden', 'backlog', {
+          estimateMinutes: 960,
+          version: '2.6.0',
+          services: ['s2'],
+        }),
+        task('t12', 'Gift cards', 'draft', { assignees: ['p-ines'], tags: ['design'], services: ['s1'] }),
+        task('t13', 'Checkout mockups review', 'done', {
+          type: 'chore',
+          assignees: ['p-ines', 'you'],
+          version: '2.5.0',
+          services: ['s1'],
+        }),
         task('t14', 'Payment Intents in place of Charges', 'done', {
+          type: 'improvement',
+          assignees: ['p-tomasz'],
           ...p('high'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/79',
         }),
         task('t15', 'One-page checkout layout', 'done', {
+          assignees: ['p-mara'],
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/204',

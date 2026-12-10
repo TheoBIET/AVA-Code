@@ -280,6 +280,18 @@ const PALETTE = ['#5e6ad2', '#10a37f', '#d97757', '#e2a336', '#2563eb', '#b45309
 const avatarOf = (login: string) =>
   initials(login, PALETTE[[...login].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length] ?? '#5e6ad2');
 
+// People met on GitHub show their picture: stand-ins here, as for the account.
+projects = projects.map((p) => ({
+  ...p,
+  team: p.team && {
+    ...p.team,
+    people: p.team.people?.map((person) => ({
+      ...person,
+      avatarUrl: person.avatarUrl ?? (person.login ? avatarOf(person.login) : null),
+    })),
+  },
+}));
+
 let account: GitHubAccount | null = {
   login: 'jules-moreau',
   name: 'Jules Moreau',
@@ -1191,21 +1203,38 @@ const sampleBackend: Backend = {
   removeAvaSkills: async () => {
     await delay();
   },
-  pullRequestPeople: async (urls) => {
-    await delay();
-    const team = [
-      ['mara', '#5e6ad2'],
-      ['kai', '#10a37f'],
-      ['tomasz', '#d97757'],
-      ['ines', '#e2a336'],
-    ] as const;
-    const avatar = (name: string, color: string) => initials(name, color);
-    return Object.fromEntries(
-      urls.map((url, i) => [
-        url,
-        team.slice(i % 3, (i % 3) + 1 + (i % 2)).map(([login, color]) => ({ login, avatarUrl: avatar(login, color) })),
-      ]),
+  assignPerson: async (projectId, taskId, person) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const people = team.people ?? [];
+    const name = required(person.name, 'name');
+    const login = person.login?.toLowerCase();
+    let found = people.find(
+      (p) => (login && p.login?.toLowerCase() === login) || p.name.toLowerCase() === name.toLowerCase(),
     );
+    const added = found
+      ? []
+      : [(found = { id: crypto.randomUUID(), name, login: person.login ?? null, avatarUrl: person.avatarUrl ?? null })];
+    const id = found.id;
+    return save({
+      ...project,
+      team: { ...team, people: [...people, ...added] },
+      tasks: project.tasks.map((t) =>
+        t.id === taskId && !t.assignees?.includes(id) ? { ...t, assignees: [...(t.assignees ?? []), id] } : t,
+      ),
+    });
+  },
+  // The demo's tasks already have their people.
+  syncTaskPeople: async () => {},
+  repoPeople: async () => {
+    await delay();
+    return [
+      { login: 'mara-lindqvist', name: 'Mara Lindqvist', avatarUrl: avatarOf('mara-lindqvist') },
+      { login: 'twrobel', name: 'Tomasz Wróbel', avatarUrl: avatarOf('twrobel') },
+      { login: 'kai-okafor', name: 'Kai Okafor', avatarUrl: avatarOf('kai-okafor') },
+      { login: 'noor-haddad', name: 'Noor Haddad', avatarUrl: avatarOf('noor-haddad') },
+      { login: 'sven-aalto', name: null, avatarUrl: avatarOf('sven-aalto') },
+    ];
   },
   boardMcpInstall: async () => {
     await delay();
@@ -1652,7 +1681,7 @@ const sampleBackend: Backend = {
     return save({
       ...project,
       team: { ...team, members: team.members.filter((m) => m.id !== memberId) },
-      tasks: project.tasks.map((t) => (t.assignee === memberId ? { ...t, assignee: null } : t)),
+      tasks: project.tasks.map((t) => ({ ...t, assignees: t.assignees?.filter((a) => a !== memberId) })),
     });
   },
   projectMessages: async (projectId) => structuredClone(messages.filter((m) => m.projectId === projectId)),
@@ -1813,7 +1842,7 @@ const sampleBackend: Backend = {
     services.splice(last + 1, 0, ...added);
     return save({ ...project, services });
   },
-  createTask: async (projectId, { title, parentId, status, serviceId, priority, version }) => {
+  createTask: async (projectId, { title, parentId, status, serviceId, priority, version, type }) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
     if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
@@ -1829,6 +1858,7 @@ const sampleBackend: Backend = {
       number: Math.max(0, ...project.tasks.map((t) => t.number ?? 0)) + 1,
       priority: priority ?? null,
       version: version ?? null,
+      type: type ?? 'feature',
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
     };
     return save({ ...project, tasks: [...project.tasks, created] });

@@ -95,7 +95,8 @@ fn yes() -> bool {
     true
 }
 
-/// A project's team: its private bots, and the members (global or private bots) working on it.
+/// A project's team: its private bots, the members (global or private bots) working on it, and the people tasks are
+/// assigned to besides the user.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Team {
@@ -103,6 +104,8 @@ pub struct Team {
     pub bots: Vec<Bot>,
     #[serde(default)]
     pub members: Vec<Member>,
+    #[serde(default)]
+    pub people: Vec<crate::assignees::Person>,
 }
 
 /// AVA's own part of the workforce: the global bots and every project's messages.
@@ -455,9 +458,7 @@ pub(crate) fn remove_member(project: &mut Project, member_id: &str) -> Result<()
         return Err(not_found());
     }
     for task in &mut project.tasks {
-        if task.assignee.as_deref() == Some(member_id) {
-            task.assignee = None;
-        }
+        task.assignees.retain(|a| a != member_id);
     }
     for session in &mut project.sessions {
         if session.member_id.as_deref() == Some(member_id) {

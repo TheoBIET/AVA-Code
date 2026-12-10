@@ -73,7 +73,7 @@ pub fn tools() -> Vec<Value> {
             "claim_task",
             "Takes a task for yourself before working on it, so no one else does the same work: you become its \
              assignee and it moves to in progress. Refused when another member has it, or while the tasks it waits \
-             on are not done. To give a task to someone else, set its `assignee` with update_task or create_task: \
+             on are not done. To give a task to someone else, set its `assignees` with update_task or create_task: \
              they are told. On a shared board (a team's, synced between people), any agent claims: the task is \
              yours on the team's server for your git branch, and fails with who holds it when it is taken; \
              release_task when you are done.",
@@ -295,7 +295,7 @@ fn member_id(d: &Data, index: usize, key: &str) -> Result<String> {
 fn calling_member(d: &Data, caller: &Caller, index: usize) -> Result<String> {
     let member = caller
         .member_id()
-        .ok_or("Only a team member started by AVA claims a task; to give one, set its assignee (update_task).")?;
+        .ok_or("Only a team member started by AVA claims a task; to give one, set its assignees (update_task).")?;
     if caller.project.as_deref() != Some(d.projects[index].id.as_str()) {
         return Err("You can only do this in your own project.".into());
     }
@@ -363,7 +363,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             let open: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignee.as_deref() == Some(m.id.as_str()) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
             out["tasks"] = json!(open);
@@ -418,7 +418,7 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
             let tasks: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignee.as_deref() == Some(m.id.as_str()) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
             let sessions: Vec<Value> = p
@@ -602,19 +602,31 @@ fn task_title(p: &Project, id: &str) -> Result<String> {
         .ok_or_else(|| "No task has this id.".to_owned())
 }
 
-/// Sets a task's assignee and status through the usual update, so it is checked and logged.
+/// The task's assignees once given to `member`: its people stay, the team's other members make way.
+fn given_to(p: &Project, task: &tasks::Task, member: &str) -> Vec<String> {
+    let mut list: Vec<String> = task
+        .assignees
+        .iter()
+        .filter(|a| !p.team.members.iter().any(|m| &m.id == *a))
+        .cloned()
+        .collect();
+    list.push(member.to_owned());
+    list
+}
+
+/// Sets a task's assignees and status through the usual update, so it is checked and logged.
 fn set_task(
     p: &mut Project,
     id: &str,
-    assignee: Option<Option<String>>,
+    assignees: Option<Vec<String>>,
     status: Option<Status>,
     tags: Option<Vec<String>>,
     actor: &str,
 ) -> Result<()> {
     let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
     let mut fields = TaskFields::of(task);
-    if let Some(assignee) = assignee {
-        fields.assignee = Some(assignee);
+    if assignees.is_some() {
+        fields.assignees = assignees;
     }
     if let Some(status) = status {
         fields.status = status;
@@ -651,8 +663,10 @@ fn claim_in(
     let me = calling_member(d, caller, index)?;
     let p = &d.projects[index];
     let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
-    if let Some(other) = task.assignee.as_deref().filter(|a| *a != me)
-        && p.team.members.iter().any(|m| m.id == other && m.enabled)
+    if let Some(other) = task
+        .assignees
+        .iter()
+        .find(|a| **a != me && p.team.members.iter().any(|m| m.id == **a && m.enabled))
     {
         return Err(format!(
             "{} already has this task: ask them (send_message) or Hermes.",
@@ -666,14 +680,8 @@ fn claim_in(
     let status = matches!(task.status, Status::Backlog | Status::Draft | Status::Todo).then_some(Status::InProgress);
     let title = task.title.clone();
     let project_id = p.id.clone();
-    set_task(
-        &mut d.projects[index],
-        task_id,
-        Some(Some(me.clone())),
-        status,
-        None,
-        actor,
-    )?;
+    let assignees = given_to(p, task, &me);
+    set_task(&mut d.projects[index], task_id, Some(assignees), status, None, actor)?;
     Ok((project_id, me, title))
 }
 
@@ -724,7 +732,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
         let p = &d.projects[index];
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
         if let Some(me) = caller.member_id()
-            && task.assignee.as_deref() != Some(me)
+            && !task.assignees.iter().any(|a| a == me)
         {
             return Err("This task is not yours: claim it first (claim_task), or tell its assignee.".into());
         }
@@ -962,19 +970,13 @@ fn handoff(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Res
             .find(|t| t.id == task_id)
             .ok_or("No task has this id.")?;
         if let Some(me) = caller.member_id()
-            && task.assignee.as_deref() != Some(me)
+            && !task.assignees.iter().any(|a| a == me)
         {
             return Err("Only the member who has a task hands it over.".into());
         }
         let title = task.title.clone();
-        set_task(
-            &mut d.projects[index],
-            &task_id,
-            Some(Some(to.clone())),
-            None,
-            None,
-            actor,
-        )?;
+        let assignees = given_to(&d.projects[index], task, &to);
+        set_task(&mut d.projects[index], &task_id, Some(assignees), None, None, actor)?;
         let body = format!("Handing “{title}” over to you.\n\n{}", text("body").unwrap_or_default())
             .trim()
             .to_owned();
@@ -1051,6 +1053,7 @@ mod tests {
                 service_id: None,
                 priority: None,
                 version: None,
+                kind: None,
             };
             tasks::create(p, task, 1, "you").unwrap();
         }
@@ -1074,12 +1077,12 @@ mod tests {
         let (_, who, title) = claim_in(&mut d, &member("a", &m1), 0, &t1, "Developer").unwrap();
         assert_eq!((who.as_str(), title.as_str()), (m1.as_str(), "First"));
         let task = &d.projects[0].tasks[0];
-        assert_eq!(task.assignee.as_deref(), Some(m1.as_str()));
+        assert_eq!(task.assignees, std::slice::from_ref(&m1));
         assert_eq!(task.status, Status::InProgress);
         assert!(
             task.activity
                 .iter()
-                .any(|a| a.action == "assignee" && a.actor == "Developer")
+                .any(|a| a.action == "assignees" && a.actor == "Developer")
         );
         let refused = claim_in(&mut d, &member("a", &m2), 0, &t1, "Reviewer").unwrap_err();
         assert!(refused.contains("Developer already has"), "{refused}");

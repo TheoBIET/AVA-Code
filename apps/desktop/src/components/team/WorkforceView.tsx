@@ -138,7 +138,7 @@ export function WorkforceView({
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-3">
               {active.map(({ project, member, bot, state }) => {
                 const task = project.tasks.find(
-                  (t) => t.assignee === member.id && t.status === 'inProgress' && !t.archived,
+                  (t) => t.assignees?.includes(member.id) && t.status === 'inProgress' && !t.archived,
                 );
                 return (
                   <li key={member.id}>

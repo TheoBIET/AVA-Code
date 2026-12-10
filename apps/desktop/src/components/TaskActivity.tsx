@@ -6,9 +6,10 @@ import { useState } from 'react';
 import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
-import { PRIORITIES, STATUSES } from '@/lib/tasks';
+import { PRIORITIES, STATUSES, TASK_TYPES, formatDuration } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { useAssigneeOf } from './Assignees';
 import { LoginAvatar } from './LoginAvatar';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Button, IconButton } from './ui';
@@ -131,8 +132,8 @@ export const actorName = (actor: TaskActor) => {
 const statusLabel = (id?: string | null) => STATUSES.find((s) => s.id === id)?.label ?? id ?? '';
 const priorityLabel = (id?: string | null) => PRIORITIES.find((p) => p.id === id)?.label ?? id ?? '';
 
-/** What an entry of the log says, after its actor's name. */
-export function sentence({ action, from, to }: Activity): string {
+/** What an entry of the log says, after its actor's name; `name` says who an assignee id is. */
+export function sentence({ action, from, to }: Activity, name: (id: string) => string = () => 'someone'): string {
   const set = (what: string, value: string) => (to ? `set ${what} to ${value}` : `removed ${what}`);
   switch (action) {
     case 'created':
@@ -157,6 +158,21 @@ export function sentence({ action, from, to }: Activity): string {
       return to ? `made it wait on ${to}` : 'removed what it waited on';
     case 'estimate':
       return to ? `set the estimate to ${to} pts` : 'removed the estimate';
+    case 'timeEstimate':
+      return set('the estimate', to ? formatDuration(Number(to)) : '');
+    case 'type':
+      return set('the type', TASK_TYPES.find((t) => t.id === to)?.label ?? to ?? '');
+    case 'assignees': {
+      const before = new Set(from?.split(',').filter(Boolean));
+      const after = new Set(to?.split(',').filter(Boolean));
+      const added = [...after].filter((id) => !before.has(id)).map(name);
+      const removed = [...before].filter((id) => !after.has(id)).map(name);
+      const parts = [
+        added.length ? `assigned ${added.join(', ')}` : '',
+        removed.length ? `unassigned ${removed.join(', ')}` : '',
+      ];
+      return parts.filter(Boolean).join(' and ') || 'changed the assignees';
+    }
     case 'archived':
       return 'archived it';
     case 'restored':
@@ -186,6 +202,7 @@ export function TaskActivityFeed({
   const shared = useSharedContext();
   // A shared board offline, or the user a viewer: the thread reads, takes no comment.
   const readOnly = useReadOnly();
+  const nameOf = useAssigneeOf(project);
   const entries: Entry[] = [
     ...(task.comments ?? []).map((comment) => ({ at: comment.createdAt, comment })),
     // A comment shows itself.
@@ -222,7 +239,7 @@ export function TaskActivityFeed({
                 <ActorMark actor={entry.activity.actor} />
                 <span className="min-w-0">
                   <span className="text-foreground/80">{actorName(entry.activity.actor)}</span>{' '}
-                  {sentence(entry.activity)}
+                  {sentence(entry.activity, (id) => nameOf(id)?.name ?? 'someone')}
                 </span>
                 <span className="shrink-0 text-faint" title={new Date(entry.at).toLocaleString()}>
                   · {formatAgo(entry.at / 1000)}

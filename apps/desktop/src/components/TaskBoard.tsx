@@ -22,7 +22,9 @@ import {
   Rows3,
   Search,
   SignalHigh,
+  Shapes,
   Tag,
+  Timer,
   User,
   X,
 } from 'lucide-react';
@@ -37,7 +39,6 @@ import {
 } from 'react';
 
 import {
-  type Bot,
   type Project,
   type SharedClaim,
   type Task,
@@ -47,30 +48,40 @@ import {
   type TaskView,
   api,
 } from '@/lib/api';
-import { peek } from '@/lib/cache';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import {
   ESTIMATES,
   PRIORITIES,
   STATUSES,
+  TASK_TYPES,
   checklist,
   dueLabel,
+  estimateOf,
+  estimateTotal,
   filterCount,
+  formatDuration,
   keyOf,
   matches,
-  points,
   progress,
   servicesOf,
   shownServices,
   subTasks,
   taskFields,
+  typeOf,
   versionsOf,
   wipLimit,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
-import { botOf, memberName, useBots } from '@/lib/workforce';
+import { useBots } from '@/lib/workforce';
 
-import { AssigneesProvider, AvatarStack, useTaskAssignees } from './Assignees';
+import {
+  AssigneesProvider,
+  AvatarStack,
+  assigneeItems,
+  useAssigneeOf,
+  useEveryone,
+  useTaskAssignees,
+} from './Assignees';
 import { GitHubMark } from './GitHubMark';
 import { LoginAvatar } from './LoginAvatar';
 import { type MenuItem, useOverlay } from './Overlay';
@@ -81,7 +92,7 @@ import { TagChip, tagsOf } from './TaskActivity';
 import { openBlockers } from './TaskLinks';
 import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
-import { BotAvatar } from './team/BotAvatar';
+import { TaskTypeIcon } from './TaskTypeIcon';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
@@ -99,11 +110,12 @@ const LAYOUTS: TabOption<TaskView['layout']>[] = [
 
 const GROUPS: { id: TaskGroupBy; label: string }[] = [
   { id: 'status', label: 'Status' },
+  { id: 'type', label: 'Type' },
   { id: 'priority', label: 'Priority' },
   { id: 'version', label: 'Version' },
   { id: 'service', label: 'Service' },
   { id: 'tag', label: 'Tag' },
-  { id: 'member', label: 'Member' },
+  { id: 'member', label: 'Assignee' },
 ];
 
 const draftOf = (view: TaskView | null, layout: TaskView['layout']): Draft =>
@@ -115,10 +127,21 @@ const draftOf = (view: TaskView | null, layout: TaskView['layout']): Draft =>
  * The project's tasks: a kanban or a list, filtered, in views saved with the project. The open task shows in a modal.
  */
 export function TaskBoard({ project, actions }: Props) {
-  // Loads the bots once for the cards' members (they read them from the cache).
-  useBots();
   const shared = useShared(project);
   const readOnly = readOnlyOf(project, shared);
+  return (
+    <SharedContext value={{ state: shared, readOnly }}>
+      <AssigneesProvider project={project}>
+        <Board project={project} actions={actions} />
+      </AssigneesProvider>
+    </SharedContext>
+  );
+}
+
+function Board({ project, actions }: Props) {
+  // Loads the bots once for the cards' assignees (they read them from the cache).
+  useBots();
+  const readOnly = useReadOnly();
   const [openId, setOpenId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
@@ -146,7 +169,10 @@ export function TaskBoard({ project, actions }: Props) {
   const boardTasks = project.tasks.filter((t) => t.parentId === null && matches(project, t, draft.filter));
 
   // Status is the columns themselves; any other grouping stacks lanes of columns.
-  const lanes: Group[] | null = draft.groupBy === 'status' ? null : groupsOf(project, boardTasks, draft.groupBy);
+  const nameOf = useAssigneeOf(project);
+  const everyone = useEveryone(project);
+  const lanes: Group[] | null =
+    draft.groupBy === 'status' ? null : groupsOf(project, boardTasks, draft.groupBy, nameOf);
   const laned = (lanes?.length ?? 0) > 0;
   const single: Group = { id: 'all', label: '', icon: null, tasks: boardTasks, add: {} };
   const laneList: Group[] = lanes?.length ? lanes : [single];
@@ -198,7 +224,6 @@ export function TaskBoard({ project, actions }: Props) {
   }, [cursor]);
 
   const { openMenuAt } = useOverlay();
-  const bots = peek<Bot[]>('workforce.bots') ?? [];
 
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target;
@@ -289,16 +314,35 @@ export function TaskBoard({ project, actions }: Props) {
         { label: 'No priority', onSelect: () => void apply({ priority: null })() },
       ]);
     } else if (key === 'e') {
-      menu(estimateItems((estimate) => void apply({ estimate })()));
-    } else if (key === 'm' && (project.team?.members.length ?? 0) > 0) {
-      menu([
-        ...(project.team?.members ?? []).map((m) => ({
-          label: memberName(project, bots, m.id),
-          checked: targets.every((t) => t.assignee === m.id),
-          onSelect: () => void apply({ assignee: m.id })(),
+      menu(estimateItems((estimateMinutes) => void apply({ estimateMinutes })()));
+    } else if (key === 't') {
+      menu(
+        TASK_TYPES.map((t) => ({
+          label: t.label,
+          checked: targets.every((task) => typeOf(task) === t.id),
+          onSelect: () => void apply({ type: t.id })(),
         })),
+      );
+    } else if (key === 'a') {
+      // On all the targets: added to those without, or taken off all when every one has it.
+      const on = (id: string) => targets.every((t) => t.assignees?.includes(id));
+      menu([
+        ...assigneeItems({
+          everyone,
+          committers: [],
+          isOn: on,
+          onToggle: (id) =>
+            void (async () => {
+              const off = on(id);
+              for (const task of targets) {
+                const ids = task.assignees ?? [];
+                const assignees = off ? ids.filter((a) => a !== id) : [...new Set([...ids, id])];
+                await actions.updateTask(project.id, task.id, { ...taskFields(task), assignees });
+              }
+            })(),
+        }),
         'separator',
-        { label: 'No member', onSelect: () => void apply({ assignee: null })() },
+        { label: 'No one', onSelect: () => void apply({ assignees: [] })() },
       ]);
     }
   }
@@ -315,12 +359,20 @@ export function TaskBoard({ project, actions }: Props) {
       const set = laneList.find((l) => l.id === drop.lane)?.set;
       void (async () => {
         await actions.moveTask(project.id, task.id, drop.status, drop.beforeId);
-        // A lane stands for a value of its field: dropping in it gives the card that value.
+        // A lane stands for a value of its field: dropping in it gives the card that value. An assignee's lane puts
+        // them first, the others staying on the task.
+        const lead = set?.assignees?.[0];
+        const changes = set?.assignees
+          ? { assignees: lead ? [lead, ...(task.assignees ?? []).filter((a) => a !== lead)] : [] }
+          : set;
         if (
-          set &&
-          (['priority', 'version', 'assignee'] as const).some((k) => k in set && (task[k] ?? null) !== (set[k] ?? null))
+          changes &&
+          ((['priority', 'version', 'type'] as const).some(
+            (k) => k in changes && (task[k] ?? null) !== (changes[k] ?? null),
+          ) ||
+            (changes.assignees && changes.assignees.join() !== (task.assignees ?? []).join()))
         ) {
-          await actions.updateTask(project.id, task.id, { ...taskFields(task), ...set, status: drop.status });
+          await actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes, status: drop.status });
         }
       })();
     }
@@ -351,110 +403,107 @@ export function TaskBoard({ project, actions }: Props) {
   );
 
   return (
-    <SharedContext value={{ state: shared, readOnly }}>
-      <AssigneesProvider project={project}>
-        <div className="flex min-h-0 flex-1 animate-enter flex-col">
-          <Toolbar
-            project={project}
-            actions={actions}
-            views={views}
-            current={saved}
-            draft={draft}
-            changed={changed}
-            onSelect={select}
-            onChange={change}
-          />
-          {draft.layout === 'list' ? (
-            <TaskList
-              project={project}
-              actions={actions}
-              tasks={boardTasks}
-              groupBy={draft.groupBy}
-              onOpen={setOpenId}
-            />
-          ) : (
-            <div className="relative flex min-h-0 flex-1 flex-col">
-              <div
-                ref={region}
-                tabIndex={-1}
-                onKeyDown={onKeyDown}
-                className={`flex min-h-0 min-w-0 flex-1 outline-none ${laned ? 'flex-col gap-4 overflow-auto' : 'gap-3 overflow-x-auto'} p-3`}
-              >
-                {laned
-                  ? laneList.map((lane) => (
-                      <section
-                        key={lane.id}
-                        aria-label={lane.label || 'Tasks'}
-                        className="flex w-max min-w-full flex-col gap-2"
-                      >
-                        <h2 className="sticky left-0 flex w-fit items-center gap-1.5">
-                          <button
-                            type="button"
-                            aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
-                            onClick={() =>
-                              setClosedLanes((set) => {
-                                const next = new Set(set);
-                                if (next.has(lane.id)) next.delete(lane.id);
-                                else next.add(lane.id);
-                                return next;
-                              })
-                            }
-                            className="flex h-7 items-center gap-1.5 rounded-md pr-2 pl-1 text-[13px] font-medium hover:bg-hover"
-                          >
-                            {closedLanes.has(lane.id) ? (
-                              <ChevronRight className="size-4 text-muted" />
-                            ) : (
-                              <ChevronDown className="size-4 text-muted" />
-                            )}
-                            {lane.icon}
-                            {lane.label}
-                            <span className="font-normal text-muted tabular-nums">{lane.tasks.length}</span>
-                          </button>
-                        </h2>
-                        {!closedLanes.has(lane.id) && (
-                          <div className="flex gap-3">{STATUSES.map((s) => columnOf(lane, s))}</div>
-                        )}
-                      </section>
-                    ))
-                  : STATUSES.map((s) => columnOf(single, s))}
-              </div>
-              {pickedTasks.length > 0 && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-                  <div className="pointer-events-auto">
-                    <BulkBar
-                      project={project}
-                      actions={actions}
-                      tasks={pickedTasks}
-                      onDone={() => setPicked(new Set())}
-                    />
-                  </div>
-                </div>
-              )}
+    <>
+      <div className="flex min-h-0 flex-1 animate-enter flex-col">
+        <Toolbar
+          project={project}
+          actions={actions}
+          views={views}
+          current={saved}
+          draft={draft}
+          changed={changed}
+          onSelect={select}
+          onChange={change}
+        />
+        {draft.layout === 'list' ? (
+          <TaskList project={project} actions={actions} tasks={boardTasks} groupBy={draft.groupBy} onOpen={setOpenId} />
+        ) : (
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={region}
+              tabIndex={-1}
+              onKeyDown={onKeyDown}
+              className={`flex min-h-0 min-w-0 flex-1 outline-none ${laned ? 'flex-col gap-4 overflow-auto' : 'gap-3 overflow-x-auto'} p-3`}
+            >
+              {laned
+                ? laneList.map((lane) => (
+                    <section
+                      key={lane.id}
+                      aria-label={lane.label || 'Tasks'}
+                      className="flex w-max min-w-full flex-col gap-2"
+                    >
+                      <h2 className="sticky left-0 flex w-fit items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
+                          onClick={() =>
+                            setClosedLanes((set) => {
+                              const next = new Set(set);
+                              if (next.has(lane.id)) next.delete(lane.id);
+                              else next.add(lane.id);
+                              return next;
+                            })
+                          }
+                          className="flex h-7 items-center gap-1.5 rounded-md pr-2 pl-1 text-[13px] font-medium hover:bg-hover"
+                        >
+                          {closedLanes.has(lane.id) ? (
+                            <ChevronRight className="size-4 text-muted" />
+                          ) : (
+                            <ChevronDown className="size-4 text-muted" />
+                          )}
+                          {lane.icon}
+                          {lane.label}
+                          <span className="font-normal text-muted tabular-nums">{lane.tasks.length}</span>
+                          {estimateTotal(lane.tasks, project.tasks) !== null && (
+                            <span className="font-normal text-muted tabular-nums">
+                              · {formatDuration(estimateTotal(lane.tasks, project.tasks) ?? 0)}
+                            </span>
+                          )}
+                        </button>
+                      </h2>
+                      {!closedLanes.has(lane.id) && (
+                        <div className="flex gap-3">{STATUSES.map((s) => columnOf(lane, s))}</div>
+                      )}
+                    </section>
+                  ))
+                : STATUSES.map((s) => columnOf(single, s))}
             </div>
-          )}
-          {open && (
-            <TaskModal
-              key={open.id}
-              project={project}
-              task={open}
-              actions={actions}
-              onOpen={setOpenId}
-              onClose={() => {
-                setOpenId(null);
-                region.current?.focus({ preventScroll: true });
-              }}
-            />
-          )}
-        </div>
-      </AssigneesProvider>
-    </SharedContext>
+            {pickedTasks.length > 0 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-auto">
+                  <BulkBar
+                    project={project}
+                    actions={actions}
+                    tasks={pickedTasks}
+                    onDone={() => setPicked(new Set())}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {open && (
+          <TaskModal
+            key={open.id}
+            project={project}
+            task={open}
+            actions={actions}
+            onOpen={setOpenId}
+            onClose={() => {
+              setOpenId(null);
+              region.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+      </div>
+    </>
   );
 }
 
-/** The estimates a task can be given, as menu items. */
+/** The estimates a task can be given, as menu items, in minutes. */
 export function estimateItems(onPick: (estimate: number | null) => void): MenuItem[] {
   return [
-    ...ESTIMATES.map((n) => ({ label: `${n} ${n === 1 ? 'point' : 'points'}`, onSelect: () => onPick(n) })),
+    ...ESTIMATES.map((n) => ({ label: formatDuration(n), onSelect: () => onPick(n) })),
     'separator',
     { label: 'No estimate', onSelect: () => onPick(null) },
   ];
@@ -486,8 +535,8 @@ function Toolbar({
   const versions = versionsOf(project.tasks);
   const services = shownServices(project.services);
   const tags = tagsOf(project.tasks);
-  const members = project.team?.members ?? [];
-  const bots = peek<Bot[]>('workforce.bots') ?? [];
+  const everyone = useEveryone(project);
+  const nameOf = useAssigneeOf(project);
 
   type ListKey = Exclude<keyof TaskFilter, 'text' | 'archived'>;
   const listOf = (key: ListKey): readonly string[] => filter[key] ?? [];
@@ -508,6 +557,30 @@ function Toolbar({
           checked: has('statuses', s.id),
           onSelect: () => toggle('statuses', s.id),
         })),
+      },
+      {
+        label: 'Type',
+        icon: Shapes,
+        submenu: TASK_TYPES.map((t) => ({
+          label: t.label,
+          mark: <TaskTypeIcon type={t.id} />,
+          checked: has('types', t.id),
+          onSelect: () => toggle('types', t.id),
+        })),
+      },
+      {
+        label: 'Assignee',
+        icon: User,
+        submenu: [
+          ...assigneeItems({
+            everyone,
+            committers: [],
+            isOn: (id) => has('members', id),
+            onToggle: (id) => toggle('members', id),
+          }),
+          'separator' as const,
+          { label: 'No one', checked: has('members', 'none'), onSelect: () => toggle('members', 'none') },
+        ],
       },
       {
         label: 'Priority',
@@ -553,23 +626,6 @@ function Toolbar({
           { label: 'No tag', checked: has('tags', 'none'), onSelect: () => toggle('tags', 'none') },
         ],
       },
-      ...(members.length
-        ? [
-            {
-              label: 'Member',
-              icon: User,
-              submenu: [
-                ...members.map((m) => ({
-                  label: memberName(project, bots, m.id),
-                  checked: has('members', m.id),
-                  onSelect: () => toggle('members', m.id),
-                })),
-                'separator' as const,
-                { label: 'No member', checked: has('members', 'none'), onSelect: () => toggle('members', 'none') },
-              ],
-            },
-          ]
-        : []),
       {
         label: 'Links',
         icon: GitPullRequest,
@@ -655,15 +711,22 @@ function Toolbar({
       'separator',
       row('Status', 's'),
       row('Priority', 'p'),
+      row('Type', 't'),
       row('Estimate', 'e'),
-      row('Member', 'm'),
+      row('Assignees', 'a'),
       'separator',
       row('Copy the key', '⌘C'),
       row('Clear the selection', 'Esc'),
     ]);
   }
 
-  const chips = chipsOf(filter, project, bots, toggle, (archived) => onChange({ filter: { ...filter, archived } }));
+  const chips = chipsOf(
+    filter,
+    project,
+    (id) => nameOf(id)?.name ?? 'Someone',
+    toggle,
+    (archived) => onChange({ filter: { ...filter, archived } }),
+  );
   const viewTab = (active: boolean) =>
     `flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors duration-100 ${
       active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
@@ -738,7 +801,7 @@ function Toolbar({
             onClick={(e) =>
               openMenu(
                 e,
-                GROUPS.filter((g) => g.id !== 'member' || members.length > 0).map((g) => ({
+                GROUPS.map((g) => ({
                   label: g.label,
                   checked: draft.groupBy === g.id,
                   onSelect: () => onChange({ groupBy: g.id }),
@@ -826,7 +889,7 @@ type Chip = { key: string; field: string; label: string; remove: () => void };
 function chipsOf(
   filter: TaskFilter,
   project: Project,
-  bots: Bot[],
+  nameOf: (id: string) => string,
   toggle: (key: Exclude<keyof TaskFilter, 'text' | 'archived'>, value: string) => void,
   onArchived: (archived: boolean) => void,
 ): Chip[] {
@@ -843,6 +906,7 @@ function chipsOf(
   });
   return [
     ...(filter.statuses ?? []).map((s) => chip('statuses', 'Status', s, STATUSES.find((x) => x.id === s)?.label ?? s)),
+    ...(filter.types ?? []).map((t) => chip('types', 'Type', t, TASK_TYPES.find((x) => x.id === t)?.label ?? t)),
     ...(filter.priorities ?? []).map((p) =>
       chip('priorities', 'Priority', p, PRIORITIES.find((x) => x.id === p)?.label ?? 'None'),
     ),
@@ -851,9 +915,7 @@ function chipsOf(
       chip('services', 'Service', s, project.services.find((x) => x.id === s)?.name ?? 'None'),
     ),
     ...(filter.tags ?? []).map((t) => chip('tags', 'Tag', t, t === 'none' ? 'None' : t)),
-    ...(filter.members ?? []).map((m) =>
-      chip('members', 'Member', m, m === 'none' ? 'None' : memberName(project, bots, m)),
-    ),
+    ...(filter.members ?? []).map((m) => chip('members', 'Assignee', m, m === 'none' ? 'No one' : nameOf(m))),
     ...(filter.dues ?? []).map((d) =>
       chip('dues', 'Due', d, { overdue: 'Overdue', week: 'Next 7 days', none: 'No date' }[d]),
     ),
@@ -998,7 +1060,11 @@ function Column({
         >
           {limit === null || lane !== 'all' ? tasks.length : `${total}/${limit}`}
         </span>
-        {points(tasks) !== null && <span className="text-muted tabular-nums">· {points(tasks)} pts</span>}
+        {estimateTotal(tasks, project.tasks) !== null && (
+          <span className="text-muted tabular-nums" title="Estimated, with the sub-tasks">
+            · {formatDuration(estimateTotal(tasks, project.tasks) ?? 0)}
+          </span>
+        )}
         <button
           type="button"
           aria-label={`${label} column options`}
@@ -1092,16 +1158,15 @@ function Card({
 }: CardProps) {
   const services = servicesOf(project, task);
   const service = services[0];
-  const people = useTaskAssignees(project.tasks, task);
+  const people = useTaskAssignees(project, task);
   const { done, total } = progress(project.tasks, task.id);
+  const estimate = estimateOf(project.tasks, task).total;
   const due = dueLabel(task);
   const list = checklist(task.description);
   let edge = 'border-border';
   if (selected || picked) edge = 'border-accent';
   else if (focused) edge = 'border-border-strong';
   const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
-  const member = project.team?.members.find((m) => m.id === task.assignee);
-  const bot = member ? botOf(project, peek<Bot[]>('workforce.bots') ?? [], member) : null;
   const claim = useClaim(task.id);
 
   return (
@@ -1120,7 +1185,10 @@ function Card({
       className={`flex w-full flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors duration-100 hover:border-border-strong ${picked ? 'bg-accent/8' : 'bg-panel'} ${edge} ${focused ? 'ring-1 ring-border-strong' : ''} ${dragging ? 'opacity-40' : ''}`}
     >
       <span className="flex items-start gap-2">
-        {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
+        <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
+          <TaskTypeIcon type={typeOf(task)} />
+          {task.priority && <PriorityIcon priority={task.priority} className="text-muted" />}
+        </span>
         <span className={`line-clamp-3 min-w-0 flex-1 ${task.status === 'done' ? 'text-muted' : ''}`}>
           {task.title}
         </span>
@@ -1152,11 +1220,10 @@ function Card({
         task.pullRequest ||
         task.issue ||
         task.version ||
-        task.estimate ||
+        estimate ||
         list.total > 0 ||
         due ||
-        people.length > 0 ||
-        member) && (
+        people.length > 0) && (
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
           {service && (
             <span className="flex min-w-0 items-center gap-1.5">
@@ -1182,10 +1249,13 @@ function Card({
           {task.version && (
             <span className="shrink-0 rounded border border-border px-1.5 text-[11px] leading-4">{task.version}</span>
           )}
-          {task.estimate ? (
-            <span className="flex shrink-0 items-center gap-1 tabular-nums" title="Estimate in story points">
-              <Gauge className="size-3.5" />
-              {task.estimate}
+          {estimate ? (
+            <span
+              className="flex shrink-0 items-center gap-1 tabular-nums"
+              title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}
+            >
+              <Timer className="size-3.5" />
+              {formatDuration(estimate)}
             </span>
           ) : null}
           {list.total > 0 && (
@@ -1209,14 +1279,9 @@ function Card({
               {done}/{total}
             </span>
           )}
-          {(people.length > 0 || member) && (
-            <span className={`flex items-center gap-1 ${total > 0 ? '' : 'ml-auto'}`}>
-              {member && (
-                <span title={bot?.name ?? 'A member'}>
-                  <BotAvatar bot={bot} size={18} />
-                </span>
-              )}
-              {people.length > 0 && <AvatarStack people={people} />}
+          {people.length > 0 && (
+            <span className={`flex items-center ${total > 0 ? '' : 'ml-auto'}`}>
+              <AvatarStack people={people} size={18} />
             </span>
           )}
         </span>

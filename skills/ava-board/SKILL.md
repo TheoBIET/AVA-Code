@@ -30,9 +30,19 @@ a task you create needs another done first, say so with `update_task` and `block
 
 Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
 the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
-(`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `estimate` sets story points. A column can
-have a WIP limit (`wipLimits` in `list_projects`): when a reply says a column is over it, finish work in it before
-starting more.
+(`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `estimate` is time in hours (`2`, `1.5`,
+`"1h30"`, `"45m"`); a parent's sub-tasks add theirs on top (`estimateTotal` in `list_tasks`). A column can have a WIP
+limit (`wipLimits` in `list_projects`): when a reply says a column is over it, finish work in it before starting more.
+
+## People, bots and types
+
+- `assignees` is everyone on a task, people and bots alike, the whole list: `you` for the user, a teammate by name
+  (`"Lucas"`, added to the project when new), a team bot by its name, someone's bot as `"Bot (Owner)"`. `list_projects`
+  gives each project's `people`; `list_tasks` shows each task's assignees by name. Team bots given a task are told.
+- Never put people in `tags`: tags are free labels (`design`, `payments`). If a board has tags naming people, move them
+  to `assignees` and drop the tags.
+- `type` says what kind of work a task is: `feature` (the default), `bug`, `improvement`, `chore`, or `epic` for a large
+  task split into sub-tasks. Never use a tag for it.
 
 ## Shared projects
 

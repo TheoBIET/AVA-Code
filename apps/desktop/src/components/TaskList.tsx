@@ -6,47 +6,59 @@ import {
   ChevronRight,
   CircleDashed,
   CircleDot,
-  Gauge,
   GitBranch,
   GitPullRequest,
   Plus,
   Settings2,
+  Shapes,
   SignalHigh,
   Tag,
+  Timer,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
 
-import type { Bot, NewTask, Person, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
-import { peek } from '@/lib/cache';
+import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import {
   ESTIMATES,
   PRIORITIES,
   STATUSES,
+  TASK_TYPES,
   checklist,
   dueLabel,
+  estimateOf,
+  estimateTotal,
+  formatDuration,
   keyOf,
-  points,
   progress,
   servicesOf,
   shownServices,
   subTasks,
   taskFields,
+  typeOf,
   versionsOf,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
-import { botOf, memberName } from '@/lib/workforce';
 
-import { AvatarStack, assigneesOf, usePullRequestPeople, useTaskAssignees } from './Assignees';
+import {
+  type Assignee,
+  AssigneeAvatar,
+  AvatarStack,
+  assigneeItems,
+  useAssigneeOf,
+  useEveryone,
+  useTaskAssignees,
+} from './Assignees';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
-import { BotAvatar } from './team/BotAvatar';
+import { TaskTypeIcon } from './TaskTypeIcon';
 
 type Props = {
   project: Project;
@@ -83,7 +95,7 @@ type SortId = 'name' | ColumnId;
 type Sort = { by: SortId; desc: boolean } | null;
 
 /** What a column's cell and its sort read: the task, and what the list knows around it. */
-type Row = { project: Project; task: Task; people: Person[] };
+type Row = { project: Project; task: Task; people: Assignee[] };
 
 const PRIORITY_RANK = (task: Task) => {
   const at = PRIORITIES.findIndex((p) => p.id === task.priority);
@@ -98,7 +110,12 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
     width: '104px',
     key: ({ task }) => (task.priority ? PRIORITY_RANK(task) : null),
   },
-  { id: 'estimate', label: 'Points', width: '64px', key: ({ task }) => task.estimate || null },
+  {
+    id: 'estimate',
+    label: 'Estimate',
+    width: '80px',
+    key: ({ project, task }) => estimateOf(project.tasks, task).total || null,
+  },
   { id: 'version', label: 'Version', width: '88px', key: ({ task }) => task.version },
   {
     id: 'checklist',
@@ -120,7 +137,7 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
     id: 'assignees',
     label: 'Assignees',
     width: '92px',
-    key: ({ people }) => people[0]?.login.toLowerCase() ?? null,
+    key: ({ people }) => people[0]?.name.toLowerCase() ?? null,
   },
   {
     id: 'links',
@@ -203,7 +220,8 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
       else next.add(id);
       return next;
     });
-  const groups = groupsOf(project, tasks, groupBy);
+  const nameOf = useAssigneeOf(project);
+  const groups = groupsOf(project, tasks, groupBy, nameOf);
   // Tasks ticked for a change to all of them at once.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const select = (id: string) =>
@@ -216,7 +234,6 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
   const picked = project.tasks.filter((t) => selected.has(t.id));
   const readOnly = useReadOnly();
   const { openMenu } = useOverlay();
-  const people = usePullRequestPeople();
   const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
   const [sort, setSort] = useState<Sort>(loadSort);
   const showColumn = (id: ColumnId, on: boolean) =>
@@ -233,7 +250,11 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
       localStorage.setItem(SORT_KEY, JSON.stringify(next));
       return next;
     });
-  const rowOf = (task: Task): Row => ({ project, task, people: assigneesOf(people, project.tasks, task) });
+  const rowOf = (task: Task): Row => ({
+    project,
+    task,
+    people: (task.assignees ?? []).flatMap((id) => nameOf(id) ?? []),
+  });
   const order = (list: Task[]) => sortTasks(list, sort, rowOf);
   const columnsMenu = (e: MouseEvent) => {
     e.preventDefault();
@@ -285,8 +306,10 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 {group.label}
               </span>
               <span className="text-[13px] text-muted tabular-nums">{group.tasks.length}</span>
-              {points(group.tasks) !== null && (
-                <span className="text-[13px] text-muted tabular-nums">· {points(group.tasks)} pts</span>
+              {estimateTotal(group.tasks, project.tasks) !== null && (
+                <span className="text-[13px] text-muted tabular-nums">
+                  · {formatDuration(estimateTotal(group.tasks, project.tasks) ?? 0)}
+                </span>
               )}
               {!readOnly && (
                 <button
@@ -372,6 +395,7 @@ export function BulkBar({
     for (const task of tasks) await actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
   };
   const versions = versionsOf(project.tasks);
+  const everyone = useEveryone(project);
   const button =
     'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground';
   return (
@@ -408,15 +432,57 @@ export function BulkBar({
         onClick={(e) =>
           openMenu(e, [
             ...ESTIMATES.map((n) => ({
-              label: `${n} ${n === 1 ? 'point' : 'points'}`,
-              onSelect: () => void all({ estimate: n }),
+              label: formatDuration(n),
+              onSelect: () => void all({ estimateMinutes: n }),
             })),
             'separator',
-            { label: 'No estimate', onSelect: () => void all({ estimate: null }) },
+            { label: 'No estimate', onSelect: () => void all({ estimateMinutes: null }) },
           ])
         }
       >
-        <Gauge className="size-3.5" /> Estimate
+        <Timer className="size-3.5" /> Estimate
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={(e) =>
+          openMenu(
+            e,
+            TASK_TYPES.map((t) => ({
+              label: t.label,
+              mark: <TaskTypeIcon type={t.id} />,
+              onSelect: () => void all({ type: t.id }),
+            })),
+          )
+        }
+      >
+        <Shapes className="size-3.5" /> Type
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={(e) =>
+          openMenu(e, [
+            ...assigneeItems({
+              everyone,
+              committers: [],
+              isOn: (id) => tasks.every((t) => t.assignees?.includes(id)),
+              onToggle: (id) =>
+                void (async () => {
+                  const off = tasks.every((t) => t.assignees?.includes(id));
+                  for (const task of tasks) {
+                    const ids = task.assignees ?? [];
+                    const assignees = off ? ids.filter((a) => a !== id) : [...new Set([...ids, id])];
+                    await actions.updateTask(project.id, task.id, { ...taskFields(task), assignees });
+                  }
+                })(),
+            }),
+            'separator',
+            { label: 'No one', onSelect: () => void all({ assignees: [] }) },
+          ])
+        }
+      >
+        <User className="size-3.5" /> Assignees
       </button>
       <button
         type="button"
@@ -499,8 +565,9 @@ function Rows({
   const [open, setOpen] = useState(false);
   const { openMenu } = useOverlay();
   const subs = order(subTasks(project.tasks, task.id));
-  const people = useTaskAssignees(project.tasks, task);
+  const people = useTaskAssignees(project, task);
   const { done, total } = progress(project.tasks, task.id);
+  const estimate = estimateOf(project.tasks, task);
   const due = dueLabel(task);
   const list = checklist(task.description);
   const services = servicesOf(project, task);
@@ -542,8 +609,17 @@ function Rows({
       </span>
     ),
     estimate: (
-      <span key="estimate" role="cell" className="text-muted tabular-nums">
-        {task.estimate ? task.estimate : <span className="text-faint">—</span>}
+      <span
+        key="estimate"
+        role="cell"
+        className="truncate text-muted tabular-nums"
+        title={
+          estimate.total && estimate.total !== estimate.own
+            ? `${estimate.own ? formatDuration(estimate.own) : 'None'} of its own, ${formatDuration(estimate.total)} with its sub-tasks`
+            : undefined
+        }
+      >
+        {estimate.total ? formatDuration(estimate.total) : <span className="text-faint">—</span>}
       </span>
     ),
     checklist: (
@@ -660,6 +736,7 @@ function Rows({
           >
             <StatusIcon status={task.status} className={`size-3.5 ${statusColor(task.status)}`} />
           </button>
+          <TaskTypeIcon type={typeOf(task)} />
           {task.number ? (
             <span className="shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>
           ) : null}
@@ -692,7 +769,12 @@ function Rows({
 }
 
 /** The groups a grouping makes of the tasks: the board's lanes, and the list's sections. */
-export function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Group[] {
+export function groupsOf(
+  project: Project,
+  tasks: Task[],
+  by: TaskGroupBy,
+  nameOf: (id: string) => Assignee | null,
+): Group[] {
   const none = (label: string, list: Task[], add: Group['add'], set?: Group['set']): Group[] =>
     list.length ? [{ id: 'none', label, icon: null, tasks: list, add, set }] : [];
   if (by === 'tag') {
@@ -714,24 +796,47 @@ export function groupsOf(project: Project, tasks: Task[], by: TaskGroupBy): Grou
       ),
     ];
   }
+  if (by === 'type') {
+    return TASK_TYPES.map((t) => ({
+      id: t.id,
+      label: t.label,
+      icon: <TaskTypeIcon type={t.id} />,
+      tasks: tasks.filter((task) => typeOf(task) === t.id),
+      add: { type: t.id },
+      set: { type: t.id },
+    })).filter((g) => g.tasks.length > 0);
+  }
   if (by === 'member') {
-    const bots = peek<Bot[]>('workforce.bots') ?? [];
+    // A task goes in the lane of its first assignee; dropping it in a lane puts that one first.
+    const lead = (t: Task) => (t.assignees ?? []).find((id) => nameOf(id));
+    const ids = [
+      'you',
+      ...(project.team?.people ?? []).map((p) => p.id),
+      ...(project.team?.members ?? []).map((m) => m.id),
+    ];
     return [
-      ...(project.team?.members ?? [])
-        .map((m) => ({
-          id: m.id,
-          label: memberName(project, bots, m.id),
-          icon: <BotAvatar bot={botOf(project, bots, m)} size={16} />,
-          tasks: tasks.filter((t) => t.assignee === m.id),
-          add: {},
-          set: { assignee: m.id },
-        }))
+      ...ids
+        .flatMap((id) => {
+          const who = nameOf(id);
+          return who
+            ? [
+                {
+                  id,
+                  label: who.name,
+                  icon: <AssigneeAvatar assignee={who} size={16} />,
+                  tasks: tasks.filter((t) => lead(t) === id),
+                  add: {},
+                  set: { assignees: [id] },
+                },
+              ]
+            : [];
+        })
         .filter((g) => g.tasks.length > 0),
       ...none(
-        'No member',
-        tasks.filter((t) => !t.assignee || !project.team?.members.some((m) => m.id === t.assignee)),
+        'No one',
+        tasks.filter((t) => !lead(t)),
         {},
-        { assignee: null },
+        { assignees: [] },
       ),
     ];
   }

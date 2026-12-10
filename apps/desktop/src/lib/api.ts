@@ -324,6 +324,8 @@ export type Task = {
   /** Markdown. */
   description: string;
   status: TaskStatus;
+  /** What kind of work it is; feature when left out. */
+  type?: TaskType;
   /** The first of `serviceIds`. */
   serviceId: string | null;
   /** The project services the task is about. */
@@ -345,10 +347,12 @@ export type Task = {
   tags?: string[];
   /** The tasks that must be done first: this one requires them, they block it. */
   blockedBy?: string[];
-  /** The team member working on it (`Member.id`). */
-  assignee?: string | null;
-  /** Story points. */
-  estimate?: number | null;
+  /** Who works on it, people and bots alike: `you`, the project's people (`Person.id`), its team members (`Member.id`). */
+  assignees?: string[];
+  /** The GitHub logins AVA assigned from the pull request: one removed since is not added back. */
+  githubPeople?: string[];
+  /** How long it should take, in minutes; sub-tasks add theirs on top (`estimateOf`). */
+  estimateMinutes?: number | null;
   /** Its number in the project, for its key (`STO-12`). */
   number?: number;
   comments?: TaskComment[];
@@ -364,7 +368,10 @@ export type TaskComment = { id: string; author: TaskActor; body: string; created
 export type TaskActivity = {
   at: number;
   actor: TaskActor;
-  /** created, status, priority, title, version, due, pullRequest, issue, tags, blockedBy, estimate, archived, restored, commented. */
+  /**
+   * created, status, type, priority, title, version, due, pullRequest, issue, tags, blockedBy, assignees (ids),
+   * timeEstimate (minutes; estimate, story points, before), archived, restored, commented.
+   */
   action: string;
   from?: string | null;
   to?: string | null;
@@ -379,19 +386,20 @@ export type TaskView = {
   groupBy: TaskGroupBy | null;
 };
 
-export type TaskGroupBy = 'status' | 'priority' | 'version' | 'service' | 'tag' | 'member';
+export type TaskGroupBy = 'status' | 'type' | 'priority' | 'version' | 'service' | 'tag' | 'member';
 
 /** Empty lists match everything; `none` matches a task without the field. */
 export type TaskFilter = {
   text?: string;
   statuses?: TaskStatus[];
+  types?: TaskType[];
   priorities?: (TaskPriority | 'none')[];
   services?: string[];
   versions?: string[];
   links?: ('pullRequest' | 'issue' | 'none')[];
   dues?: ('overdue' | 'week' | 'none')[];
   tags?: string[];
-  /** Member ids. */
+  /** Assignee ids (`you`, people, members). */
   members?: string[];
   /** The archived tasks only, in place of the others. */
   archived?: boolean;
@@ -412,8 +420,23 @@ export type BoardAccess = {
 export type AvaSkillState = 'missing' | 'current' | 'outdated' | 'linked';
 
 export type AvaSkill = { name: string; description: string; claude: AvaSkillState; codex: AvaSkillState };
-/** A GitHub account, as a task's assignee. */
-export type Person = { login: string; avatarUrl: string };
+/** Someone tasks are assigned to besides the user and the team's members: by name, met on GitHub, or a bot of theirs. */
+export type Person = {
+  id: string;
+  name: string;
+  login?: string | null;
+  avatarUrl?: string | null;
+  /** For a bot: the person it belongs to (`Person.id`), shown "Bot (Owner)". */
+  owner?: string | null;
+};
+
+/** Someone to assign who may not be in the project yet: by name, or a GitHub account. */
+export type NewPerson = { name: string; login?: string | null; avatarUrl?: string | null };
+
+/** A GitHub account seen on the project's repositories. */
+export type GitHubPerson = { login: string; name: string | null; avatarUrl: string };
+
+export type TaskType = 'epic' | 'feature' | 'bug' | 'chore' | 'improvement';
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
@@ -428,6 +451,7 @@ export type NewTask = {
   serviceId?: string;
   priority?: TaskPriority;
   version?: string;
+  type?: TaskType;
 };
 
 export type TaskFields = Pick<
@@ -435,6 +459,7 @@ export type TaskFields = Pick<
   | 'title'
   | 'description'
   | 'status'
+  | 'type'
   | 'serviceId'
   | 'serviceIds'
   | 'priority'
@@ -445,8 +470,8 @@ export type TaskFields = Pick<
   | 'archived'
   | 'tags'
   | 'blockedBy'
-  | 'assignee'
-  | 'estimate'
+  | 'assignees'
+  | 'estimateMinutes'
 >;
 
 export type Project = {
@@ -590,7 +615,7 @@ export type SharedMatch = {
 
 export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
 
-export type Team = { bots: Bot[]; members: Member[] };
+export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
 
 export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
 
@@ -1273,8 +1298,12 @@ export type Backend = {
   /** Installs AVA's skills for the agent, or brings them up to date. */
   installAvaSkills: (agent: AgentKind) => Promise<void>;
   removeAvaSkills: (agent: AgentKind) => Promise<void>;
-  /** Who worked on each GitHub pull request: its author, then its commit authors. */
-  pullRequestPeople: (urls: string[]) => Promise<Record<string, Person[]>>;
+  /** Assigns someone to a task: a person of the project found by GitHub login or name, or added. */
+  assignPerson: (projectId: string, taskId: string, person: NewPerson) => Promise<Project>;
+  /** Assigns the people of the tasks' GitHub pull requests, once each; the board follows through `project-changed`. */
+  syncTaskPeople: (projectId: string) => Promise<void>;
+  /** Who committed to the project's GitHub repositories, for the assignee picker. */
+  repoPeople: (projectId: string) => Promise<GitHubPerson[]>;
   /** Ctrl+K: the provider's code for the selection (or the cursor, when empty), from an instruction, streamed. */
   inlineEdit: (
     projectId: string,
@@ -1637,7 +1666,9 @@ const tauriBackend: Backend = {
   avaSkills: () => invoke('ava_skills'),
   installAvaSkills: (agent) => invoke('install_ava_skills', { agent }),
   removeAvaSkills: (agent) => invoke('remove_ava_skills', { agent }),
-  pullRequestPeople: (urls) => invoke('pull_request_people', { urls }),
+  assignPerson: (projectId, taskId, person) => invoke('assign_person', { projectId, taskId, person }),
+  syncTaskPeople: (projectId) => invoke('sync_task_people', { projectId }),
+  repoPeople: (projectId) => invoke('repo_people', { projectId }),
   inlineEdit: (projectId, provider, model, path, before, selection, after, instruction, onChunk) => {
     const channel = new Channel<string>();
     channel.onmessage = onChunk;
