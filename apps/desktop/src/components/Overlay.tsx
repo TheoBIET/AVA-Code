@@ -213,8 +213,9 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: Me
   );
 }
 
+/** Menus float, so they are glass (denser than the sidebar, to read over anything), and lift in from where they open. */
 const MENU_CLASS =
-  'flex min-w-48 origin-top-left animate-pop flex-col rounded-lg border border-border-strong bg-panel p-1 text-[13px] shadow-[0_8px_24px_rgb(0_0_0/0.22),0_1px_3px_rgb(0_0_0/0.12)]';
+  'glass glass-strong relative flex min-w-52 origin-top-left animate-lift flex-col rounded-plate p-[5px] text-[13px]';
 
 /** Menu rows, Orca-sized: one line each, an icon, the label, a shortcut or an arrow to a submenu. */
 function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClose: () => void; className?: string }) {
@@ -233,7 +234,7 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
       {items.map((item, i) => {
         if (item === 'separator') {
           // oxlint-disable-next-line no-array-index-key -- separators have nothing else to tell them apart
-          return <div key={`separator-${i}`} role="separator" className="mx-1 my-1 h-px bg-border" />;
+          return <div key={`separator-${i}`} role="separator" className="mx-1.5 my-1 h-px bg-border" />;
         }
         const Icon = item.icon;
         const sub = item.submenu;
@@ -265,7 +266,7 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
                   );
                 }
               }}
-              className={`flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none disabled:opacity-40 ${
+              className={`relative z-[2] flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] outline-none disabled:opacity-40 ${
                 item.danger
                   ? 'text-danger hover:bg-danger/10 focus-visible:bg-danger/10'
                   : 'hover:bg-hover focus-visible:bg-hover'
@@ -329,7 +330,7 @@ function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/50 p-6"
+      className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/30 p-6 backdrop-blur-[4px]"
       onMouseDown={(e) => e.target === e.currentTarget && onClose(null)}
     >
       <div
@@ -337,7 +338,7 @@ function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-body"
-        className="flex w-full max-w-sm animate-pop flex-col gap-2 rounded-xl border border-border-strong bg-panel p-5 shadow-[0_16px_48px_rgb(0_0_0/0.3)]"
+        className="rounded-sheet glass relative flex w-full max-w-sm animate-sheet flex-col gap-2 p-5 glass-strong"
       >
         <h2 id="confirm-title" className="text-[15px] font-semibold">
           {title}

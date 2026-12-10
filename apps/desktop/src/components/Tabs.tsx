@@ -68,13 +68,13 @@ export function Tabs<T extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={onKeyDown}
-      className={`relative flex items-center gap-0.5 rounded-lg bg-active/50 p-0.5 ${className}`}
+      className={`relative flex items-center gap-0.5 rounded-[9px] bg-hover p-0.5 ${className}`}
     >
       {pill && (
         <span
           aria-hidden="true"
           style={{ transform: `translateX(${pill.left - 2}px)`, width: pill.width }}
-          className={`absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-panel shadow-[inset_0_1px_0_rgb(255_255_255/0.05),0_1px_2px_rgb(0_0_0/0.25)] ${
+          className={`bg-selected absolute top-0.5 bottom-0.5 left-0.5 rounded-[7px] shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)] ${
             placed ? `transition-[transform,width] duration-[260ms] ${EASE}` : ''
           }`}
         />
@@ -96,11 +96,13 @@ export function Tabs<T extends string>({
               aria-label={option.label}
               disabled={option.disabled}
               onClick={() => onChange(option.id)}
-              className={`group/tab relative z-10 flex h-6 items-center rounded-md px-1.5 text-[13px] transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
+              className={`group/tab relative z-10 flex h-6 items-center rounded-[7px] px-1.5 text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
                 selected ? 'text-foreground' : 'text-muted hover:text-foreground'
               }`}
             >
-              <Icon className={`size-4 shrink-0 transition-colors duration-150 ${selected ? 'text-accent' : ''}`} />
+              <Icon
+                className={`size-4 shrink-0 transition-colors duration-150 ${selected ? 'text-accent-text' : ''}`}
+              />
               <span
                 data-label
                 style={{ gridTemplateColumns: selected ? '1fr' : '0fr' }}
@@ -127,11 +129,11 @@ export function Tabs<T extends string>({
             aria-label={option.label}
             disabled={option.disabled}
             onClick={() => onChange(option.id)}
-            className={`group/tab relative z-10 flex h-6 items-center gap-1.5 rounded-md text-[13px] transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
+            className={`group/tab relative z-10 flex h-6 items-center gap-1.5 rounded-[7px] text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
               iconOnly ? 'w-7 justify-center' : 'px-2.5'
             } ${selected ? 'text-foreground' : 'text-muted hover:text-foreground'}`}
           >
-            {Icon && <Icon className={`size-4 transition-colors duration-150 ${selected ? 'text-accent' : ''}`} />}
+            {Icon && <Icon className={`size-4 transition-colors duration-150 ${selected ? 'text-accent-text' : ''}`} />}
             {!iconOnly && option.label}
             {iconOnly && <Tooltip>{option.label}</Tooltip>}
           </button>
@@ -170,7 +172,7 @@ function Tooltip({ children }: { children: string }) {
   return (
     <span
       role="tooltip"
-      className="pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 translate-y-0.5 rounded-md border border-border-strong bg-panel px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 shadow-[0_4px_16px_rgb(0_0_0/0.25)] transition-[opacity,translate] delay-0 duration-100 group-hover/tab:translate-y-0 group-hover/tab:opacity-100 group-hover/tab:delay-300 group-focus-visible/tab:translate-y-0 group-focus-visible/tab:opacity-100"
+      className="rounded-control glass pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 translate-y-0.5 px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 transition-[opacity,translate] delay-0 duration-[120ms] glass-strong group-hover/tab:translate-y-0 group-hover/tab:opacity-100 group-hover/tab:delay-300 group-focus-visible/tab:translate-y-0 group-focus-visible/tab:opacity-100"
     >
       {children}
     </span>

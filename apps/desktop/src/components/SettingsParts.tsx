@@ -42,7 +42,13 @@ export function Section({
 
 /** Rows in one bordered box, with hairlines between them. `narrow` keeps a form readable on a wide page. */
 export function Card({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
-  return <div className={`rounded-lg border border-border px-4 ${narrow ? 'max-w-3xl' : ''}`}>{children}</div>;
+  return (
+    <div
+      className={`rounded-plate bg-panel px-4 shadow-[inset_0_0_0_1px_var(--color-border)] ${narrow ? 'max-w-3xl' : ''}`}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** A setting's row: what it is on the left, its control on the right. */
@@ -66,11 +72,11 @@ export function Toggle({ label, on, onChange }: { label: string; on: boolean; on
       aria-label={label}
       aria-checked={on}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150 ${on ? 'bg-accent' : 'bg-border-strong'}`}
+      className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors duration-[160ms] ${on ? 'bg-accent' : 'bg-border-strong'}`}
     >
       <span
-        className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-          on ? 'translate-x-4' : ''
+        className={`absolute top-0.5 left-0.5 size-3.5 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.25)] transition-transform duration-[160ms] ease-spring ${
+          on ? 'translate-x-3' : ''
         }`}
       />
     </button>

@@ -653,9 +653,7 @@ export function SettingsModal({
             {results
               ? results.map(({ group, hits }) => (
                   <div key={group} className="flex flex-col gap-0.5">
-                    <span className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
-                      {group}
-                    </span>
+                    <span className="px-2.5 pb-1 text-[11px] font-medium text-faint">{group}</span>
                     {hits.map(({ item, settings }) => (
                       <div key={item.id} className="flex flex-col gap-0.5">
                         {pageButton(item)}
@@ -675,9 +673,7 @@ export function SettingsModal({
                 ))
               : nav.map((group) => (
                   <div key={group.group} className="flex flex-col gap-0.5">
-                    <span className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
-                      {group.group}
-                    </span>
+                    <span className="px-2.5 pb-1 text-[11px] font-medium text-faint">{group.group}</span>
                     {group.group === 'Project' && chosen && (
                       <ProjectPicker projects={projects} chosen={chosen} onPick={setChosenId} />
                     )}

@@ -77,7 +77,7 @@ export function Segment({
           role="dialog"
           aria-label={label}
           style={{ width }}
-          className={`absolute z-30 flex ${below ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} max-h-[min(640px,80vh)] animate-pop flex-col overflow-hidden rounded-lg border border-border-strong bg-panel text-[13px] text-foreground shadow-[0_8px_28px_rgb(0_0_0/0.22)] ${origin}`}
+          className={`glass absolute z-30 flex glass-strong ${below ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} rounded-plate max-h-[min(640px,80vh)] animate-lift flex-col overflow-hidden text-[13px] text-foreground ${origin}`}
         >
           {children(() => setOpen(false))}
         </div>

@@ -57,6 +57,9 @@
   --ava-selected: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.09));
   --ava-sel-drop: light-dark(rgb(16 18 24 / 0.09), transparent);
   --ava-sel-rim: light-dark(transparent, rgb(255 255 255 / 0.08));
+  /* A raised control (a secondary button): white on light, a faint lift on dark. */
+  --ava-raised: light-dark(var(--ava-panel), rgb(255 255 255 / 0.06));
+  --ava-raised-hover: light-dark(var(--ava-plate-2), rgb(255 255 255 / 0.09));
   /* A field sunk into glass (the sidebar's search, the quota row). */
   --ava-well: light-dark(rgb(16 18 24 / 0.045), rgb(0 0 0 / 0.18));
 
@@ -122,6 +125,8 @@
   --color-glass-strong: var(--ava-glass-strong);
   --color-glass-ring: var(--ava-glass-ring);
   --color-selected: var(--ava-selected);
+  --color-raised: var(--ava-raised);
+  --color-raised-hover: var(--ava-raised-hover);
   --color-well: var(--ava-well);
   --color-project: var(--ava-project);
   --color-agent-cursor: var(--ava-agent-cursor);
