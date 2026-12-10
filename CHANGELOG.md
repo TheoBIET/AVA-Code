@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.30 (2026-12-10)
+
+- **Integrations are connections**: a service is connected with its API key, for all projects or for one. A project inherits those for all projects (badge "Inherited") and can use keys of its own ("Overrides global", "Revert to global"). Keys stay masked; Show and Copy ask for Touch ID or your password.
+- **MCP servers from your integrations**: a project's MCP view lists the servers of the services it is connected to, to add to its `.mcp.json` in a click (Codex gets them too). When `.mcp.json` already runs a service that is not connected in AVA, the MCP view shows a dot and offers to connect it.
+- **Hermes**: Home › Configuration › Integrations gives Hermes a service connected for all projects: its MCP server, its key in Hermes's terminal for the service's CLI, or both.
+- **Railway**: the project list shows the projects of every workspace, not only your personal ones.
+
 ## 0.4.0-exp.28 (2026-12-10)
 
 - **A new look across the app**: one floating layer of glass over a calm canvas, lit by the project you are in. Geist type, an iris accent, plates for content, short motion. Settings › Appearance adds Accent, Project light, Translucency (Glass, Subtle, Solid; solid when macOS reduces transparency) and Density.
