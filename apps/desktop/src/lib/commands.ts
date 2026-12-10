@@ -140,7 +140,7 @@ export const COMMANDS: Command[] = [
   { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
   { id: 'toggleSessions', label: 'Show or hide sessions', group: 'Files', keys: ['ctrl+b'] },
   { id: 'toggleExplorer', label: 'Show or hide the file explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
-  { id: 'toggleProjects', label: 'Show or hide the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
+  { id: 'toggleProjects', label: 'Fold or unfold the sidebar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal tab', group: 'Editor', keys: ['ctrl+shift+`'] },
   { id: 'togglePanel', label: 'Show or hide the terminal panel', group: 'Editor', keys: ['ctrl+`'] },
   { id: 'newPanelTerminal', label: 'New terminal in the panel', group: 'Editor', keys: [] },

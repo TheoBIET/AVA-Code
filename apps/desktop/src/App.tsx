@@ -60,6 +60,17 @@ function lastPage(): { projectId: string | null; home: boolean; profile: boolean
   }
 }
 
+const SIDEBAR_KEY = 'ava.sidebar';
+const CODE_SIDEBAR_KEY = 'ava.sidebar.code';
+
+/** Whether the sidebar starts folded into its rail: as last left (`hidden` was the rail's old name), else `fallback`. */
+function foldedAtLaunch(key: string, fallback: boolean): boolean {
+  const saved = localStorage.getItem(key);
+  if (saved === 'rail' || saved === 'hidden') return true;
+  if (saved === 'full' || saved === 'shown') return false;
+  return fallback;
+}
+
 /** Home's light: iris, AVA's own. */
 const HOME_LIGHT = '#6e73f0';
 
@@ -216,13 +227,15 @@ export function App() {
       repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
     });
   }, [shownProject]);
-  // The projects' bar, hidden to keep to one project.
-  const [sidebar, setSidebar] = useState(() => localStorage.getItem('ava.sidebar') !== 'hidden');
+  // The sidebar, full or folded into its 60 px rail (⌥⌘B), remembered. The code session keeps its own choice, the rail
+  // by default, so explorer, editor and terminal get the window.
+  const [rail, setRail] = useState(() => foldedAtLaunch(SIDEBAR_KEY, false));
+  const [codeRail, setCodeRail] = useState(() => foldedAtLaunch(CODE_SIDEBAR_KEY, true));
+  const inCode = shownProject !== null && projectTab === 'code';
   function toggleSidebar() {
-    setSidebar((shown) => {
-      localStorage.setItem('ava.sidebar', shown ? 'hidden' : 'shown');
-      return !shown;
-    });
+    const [key, folded, set] = inCode ? [CODE_SIDEBAR_KEY, codeRail, setCodeRail] : [SIDEBAR_KEY, rail, setRail];
+    localStorage.setItem(key, folded ? 'full' : 'rail');
+    set(!folded);
   }
   useCommand(['toggleProjects'], toggleSidebar);
   useCommand(['palette', 'quickOpen', 'commands', 'goToSymbol', 'goToWorkspaceSymbol'], (id) => {
@@ -303,7 +316,7 @@ export function App() {
 
   return (
     <div className="project-light relative flex h-full" style={{ ...light }}>
-      {projects && sidebar && (
+      {projects && (
         <Sidebar
           loadingIcons={actions.loadingIcons}
           projectMenu={projectMenu}
@@ -330,20 +343,15 @@ export function App() {
           agents={agents}
           onNewSession={() => (selected ? openProject(selected.id, 'sessions') : setCreating(true))}
           onSearch={() => setPalette('all')}
-          onHide={toggleSidebar}
-          folded={shownProject !== null && projectTab === 'code'}
+          onToggle={toggleSidebar}
+          folded={inCode ? codeRail : rail}
         />
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TitleBar
-          agents={agents}
-          onOpenAgents={() => setSettings('agents')}
-          sidebar={Boolean(projects && sidebar)}
-          onShowSidebar={toggleSidebar}
-        />
+        <TitleBar sidebar={Boolean(projects)} />
         {/* No panel: the views sit on the window's ground, their content on plates. */}
-        <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${sidebar ? 'mr-2' : 'mx-2'}`}>
+        <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${projects ? 'mr-2' : 'mx-2'}`}>
           {profile && projects && (
             <ErrorBoundary label="The profile">
               <ProfileView

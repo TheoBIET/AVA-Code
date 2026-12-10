@@ -1,11 +1,25 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { CalendarClock, ChevronRight, GitPullRequest, Plus } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Brain,
+  CalendarClock,
+  ChevronRight,
+  Gauge,
+  GitPullRequest,
+  LayoutGrid,
+  type LucideIcon,
+  MessagesSquare,
+  Plus,
+  ScrollText,
+  SlidersHorizontal,
+  Users,
+  Workflow,
+} from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { END_EVENTS, WAIT_EVENTS, type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { AGENT_NAMES, type AgentEvent, type AgentProcess, type Project, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
-import { commandShortcut } from '@/lib/commands';
+import { commandShortcut, useCommand } from '@/lib/commands';
 import { baseName } from '@/lib/format';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { dayBefore, hoursLabel } from '@/lib/stats';
@@ -26,6 +40,8 @@ import { HomeActivity, HomeStatStrip } from './HomeStats';
 import { PLATE, PLATE_ROWS, ROW, SectionHead } from './Plates';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
+import { SidebarNav } from './Sidebar';
+import { SidebarSlot } from './SidebarSlot';
 import { SkeletonList } from './Skeleton';
 import { useInterval } from './statusbar/Segment';
 import { WorkforceView } from './team/WorkforceView';
@@ -49,16 +65,16 @@ type HomeProps = {
 };
 
 type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
-type HomeTabOption = { id: HomeTab; label: string; disabled?: boolean };
+type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
 const HOME_TABS: HomeTabOption[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'team', label: 'Team' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'dashboard', label: 'Dashboard' },
-  { id: 'automations', label: 'Automations' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'memory', label: 'Memory' },
-  { id: 'configuration', label: 'Configuration' },
+  { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'team', label: 'Team', icon: Users },
+  { id: 'chat', label: 'Chat', icon: MessagesSquare },
+  { id: 'dashboard', label: 'Dashboard', icon: Gauge },
+  { id: 'automations', label: 'Automations', icon: Workflow },
+  { id: 'logs', label: 'Logs', icon: ScrollText },
+  { id: 'memory', label: 'Memory', icon: Brain },
+  { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
 ];
 /** Tabs saved before Hermes's tabs were split. */
 const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
@@ -87,10 +103,34 @@ export function HomeView(props: HomeProps) {
   const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
   const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
   const newProject = commandShortcut('newProject');
+  // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's.
+  useCommand(['nextView', 'previousView'], (id) => {
+    const open = options.filter((o) => !o.disabled);
+    const at = open.findIndex((o) => o.id === shown);
+    const next = open[(at + (id === 'nextView' ? 1 : -1) + open.length) % open.length];
+    if (next) choose(next.id);
+  });
   return (
     <>
+      {/* Home's views are listed in the sidebar, as a project's are. */}
+      <SidebarSlot place="views">
+        <SidebarNav
+          entries={options.map((o) => ({
+            id: o.id,
+            label: o.label,
+            icon: o.icon,
+            current: o.id === shown,
+            disabled: o.disabled,
+            onClick: () => choose(o.id),
+          }))}
+        />
+      </SidebarSlot>
       <TitleBarSlot>
-        <HomeCrumbs value={shown} options={options} onChange={choose} />
+        <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 pl-1 font-medium text-muted">
+          <span className="shrink-0 font-semibold text-foreground">Home</span>
+          <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+          <span className="truncate">{options.find((o) => o.id === shown)?.label}</span>
+        </nav>
         <Button
           className="ml-auto"
           title={newProject ? `New project (${newProject})` : 'New project'}
@@ -109,67 +149,6 @@ export function HomeView(props: HomeProps) {
       {shown === 'memory' && <VaultView project={props.currentProject} />}
       {shown === 'configuration' && <HermesConfiguration />}
     </>
-  );
-}
-
-/**
- * Where you are, quietly: Home, then its views as words, the one open in ink on a faint tint. Arrow keys move between
- * them, as in any tab row.
- */
-function HomeCrumbs({
-  value,
-  options,
-  onChange,
-}: {
-  value: HomeTab;
-  options: HomeTabOption[];
-  onChange: (tab: HomeTab) => void;
-}) {
-  const list = useRef<HTMLDivElement>(null);
-  function onKeyDown(event: KeyboardEvent) {
-    const open = options.filter((o) => !o.disabled);
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    const at = open.findIndex((o) => o.id === value);
-    const next = open[(at + step + open.length) % open.length];
-    if (!next) return;
-    onChange(next.id);
-    list.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus();
-  }
-  return (
-    <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 pl-1">
-      <span className="shrink-0 font-semibold">Home</span>
-      <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
-      <div
-        ref={list}
-        role="tablist"
-        aria-label="Home views"
-        onKeyDown={onKeyDown}
-        className="flex min-w-0 [scrollbar-width:none] items-center gap-px overflow-x-auto"
-      >
-        {options.map((option) => {
-          const selected = option.id === value;
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="tab"
-              data-tab={option.id}
-              aria-selected={selected}
-              tabIndex={selected ? 0 : -1}
-              disabled={option.disabled}
-              onClick={() => onChange(option.id)}
-              className={`h-6 shrink-0 press rounded-[7px] px-2 font-medium whitespace-nowrap transition-colors duration-[120ms] disabled:opacity-40 ${
-                selected ? 'bg-hover text-foreground' : 'text-muted hover:text-foreground'
-              }`}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
-    </nav>
   );
 }
 

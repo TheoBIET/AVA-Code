@@ -79,7 +79,8 @@ The eyes give the state, a badge repeats it in its colour:
 - **done**: eyes closed in a smile, a mint badge;
 - **idle**: eyes shut, no badge.
 
-30 px in the sidebar, 26 in the rail, 16 to 20 inline. The badge's ring takes the colour of what it sits on.
+30 px in the sidebar's grid, 22 in its list, 26 in the rail, 16 to 20 inline. The badge's ring takes the colour of
+what it sits on.
 
 ## Type
 
@@ -107,17 +108,28 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 ## The shell
 
 - **Sidebar**: a 248 px glass pane floating 8 px from the window's edges. From the top: the traffic lights' row with
-  Hide (⌘⌥B); Home and the projects as a row of 30 px squircles (drag to reorder, onto another to make a folder, the
-  current one ringed in its own colour); **New session**, the one primary action; Search or jump to (⌘K); the
-  project's five views (Overview, Tasks, Code, Releases, Memory) and More (the others, in a menu); the project's
-  sessions as a grid of creatures; the agents' limits and today's time in one row; you and Settings.
-- **The code session** folds it into a 60 px rail of squircles and icons under the traffic lights, so explorer, editor
-  and terminal get the window. The explorer stands on the left there, each editor group and the terminal panel on a
-  plate with pill tabs, and the file's line, indentation and language join the status bar. An agent's proposed edit
-  is answered under each change, in the file's own tab (a bar: accept ⌘↵, reject ⌘⌫), or as a whole from its diff
-  tab.
-- **Title bar**: 52 px, quiet: where you are (project › view) and the view's actions (`TitleBarSlot`). It drags the
-  window. With the sidebar hidden it makes room for the traffic lights and carries the limits.
+  **Home**, a labelled pill with the app icon picked in Appearance cut round (never one more squircle among the
+  projects), and Fold (⌥⌘B); the projects as a row of 26 px logos on 36 px tiles (drag to reorder, onto another to make
+  a folder). The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
+  it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
+  action; Search or jump to (⌘K); the views, a project's five (Overview, Tasks, Code, Releases, Memory) and More (the
+  others, in a menu), or Home's own (Overview, Team, Hermes's Chat, Dashboard, Automations, Logs, then Memory and
+  Configuration); the arrow keys move between them. Then the project's sessions, a grid of creatures or a list (a 36 px
+  row: creature, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
+  remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a ring per
+  provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as
+  an iris ring; you and Settings.
+- **The rail**: folding the sidebar (⌥⌘B, remembered) leaves a 60 px rail under the traffic lights: Home as a circle,
+  the projects' squircles, the + (New session) and ⌘K, the views as icons with tooltips, the sessions as creatures,
+  the limits as small rings stacked, then Unfold, Settings and you. The code session takes the rail by default (its
+  own choice, remembered too), so explorer, editor and terminal get the window. Each editor group and the terminal
+  panel sit on a plate with pill tabs, and the file's line, indentation and language join the status bar. An agent's
+  proposed edit is answered under each change, in the file's own tab (a bar: accept ⌘↵, reject ⌘⌫), or as a whole
+  from its diff tab.
+- **The explorer** stands on one side on every tab, the right unless Settings › Editor › Explorer side
+  (`explorer.side`) says left.
+- **Title bar**: 52 px, quiet: where you are (project › view, Home › view) and the view's actions (`TitleBarSlot`).
+  It drags the window.
 - **Status bar**: one 28 px line in faint text under the canvas: branch and problems left, the Mac's state right.
 - **Canvas**: no panel; views sit on the ground and put their content on plates.
 

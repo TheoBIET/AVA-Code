@@ -1,9 +1,8 @@
 import {
-  Bot,
   Ellipsis,
   Folder,
-  House,
   PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
   Settings,
@@ -11,7 +10,14 @@ import {
   UserRound,
   Users,
 } from 'lucide-react';
-import { type DragEvent, type ReactNode, useState } from 'react';
+import {
+  type CSSProperties,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import type { Project, RailEntry } from '@/lib/api';
@@ -19,13 +25,13 @@ import { commandShortcut } from '@/lib/commands';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
 
-import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
+import { projectColor } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import { MAIN_TABS, PROJECT_TABS, type ProjectTab, TAB_COMMANDS } from './projectTabs';
-import { sidebarSlotRef } from './SidebarSlot';
-import { QuotaRow } from './UsageRings';
+import { setSidebarFolded, sidebarSlotRef, sidebarViewsRef, useSidebarFolded } from './SidebarSlot';
+import { QuotaRings } from './UsageRings';
 
 type Props = {
   /** Projects whose logo is loading. */
@@ -58,30 +64,35 @@ type Props = {
   agents: Agents;
   onNewSession: () => void;
   onSearch: () => void;
-  onHide: () => void;
-  /** The code session's rail: 60 px of squircles and icons, so the code gets the window. */
+  /** Folds the sidebar into its rail, or unfolds it (⌥⌘B). */
+  onToggle: () => void;
+  /** The rail: 60 px of icons, squircles and rings, so the work gets the window. */
   folded: boolean;
 };
 
-type Tip = { label: string; x: number; y: number; side: 'below' | 'right' };
+type Tip = { label: string; x: number; y: number; side: 'below' | 'right'; edge?: boolean };
 
 /**
- * The sidebar, a floating pane of glass: the projects as a row of squircles, New session (the one primary action),
- * search, the project's views (five, the rest in More), its sessions as creatures, the agents' limits and you. In the
- * code session it folds into a rail of squircles and icons.
+ * Tooltips for the sidebar's icons, drawn on the page itself (the glass is a containing block for anything fixed
+ * inside it): below in the full sidebar, to the right in the rail.
  */
-export function Sidebar(props: Props) {
-  const { folded, project, home, profileOpen, settingsOpen } = props;
+function useTips(side: Tip['side']) {
   const [tip, setTip] = useState<Tip | null>(null);
-  const { openMenuAt } = useOverlay();
-  const side = folded ? 'right' : 'below';
+  // Folding or unfolding moves every icon: a tooltip left from before would point at nothing.
+  const [lastSide, setLastSide] = useState(side);
+  if (side !== lastSide) {
+    setLastSide(side);
+    setTip(null);
+  }
   const tipProps = (label: string) => {
     const show = (el: HTMLElement) => {
       const box = el.getBoundingClientRect();
+      // Below an icon near the window's edge, the tip starts at the icon instead of centring on it, so it stays in.
+      const edge = side === 'below' && box.left < 72;
       setTip(
         side === 'right'
           ? { label, x: box.right + 10, y: box.top + box.height / 2, side }
-          : { label, x: box.left + box.width / 2, y: box.bottom + 8, side },
+          : { label, x: edge ? box.left : box.left + box.width / 2, y: box.bottom + 8, side, edge },
       );
     };
     return {
@@ -91,15 +102,41 @@ export function Sidebar(props: Props) {
       onBlur: () => setTip(null),
     };
   };
+  const centred = tip?.edge ? '' : '-translate-x-1/2';
+  const node =
+    tip &&
+    createPortal(
+      <div
+        role="tooltip"
+        style={{ left: tip.x, top: tip.y }}
+        className={`glass pointer-events-none fixed z-50 animate-fade rounded-control px-2.5 py-1.5 font-medium whitespace-nowrap glass-strong ${
+          tip.side === 'right' ? '-translate-y-1/2' : centred
+        }`}
+      >
+        {tip.label}
+      </div>,
+      document.body,
+    );
+  return { tipProps, setTip, node };
+}
+
+/**
+ * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New session (the one primary
+ * action), search, the views (a project's five and More, or Home's own), the project's sessions, the agents' limits as
+ * rings and you. Folded (⌥⌘B, and by default in the code session) it is a 60 px rail of the same things as icons.
+ */
+export function Sidebar(props: Props) {
+  const { folded, project, home, profileOpen, settingsOpen } = props;
+  const { tipProps, setTip, node: tipNode } = useTips(folded ? 'right' : 'below');
+  const { openMenuAt } = useOverlay();
+  useLayoutEffect(() => setSidebarFolded(folded), [folded]);
 
   const onPage = !home && !profileOpen && !settingsOpen;
+  const homeCurrent = home && !settingsOpen && !profileOpen;
   const tasksOpen = project
     ? project.tasks.filter((t) => !t.archived && t.parentId === null && OPEN.has(t.status))
     : [];
   const more = PROJECT_TABS.filter((t) => !MAIN_TABS.includes(t.id));
-  // The MCP view has a dot while the project's `.mcp.json` runs a service that is not connected in AVA.
-  const [integrationServers] = useIntegrationServers(project);
-  const mcpWaits = unconnected(integrationServers).length > 0;
   const inMore = more.find((t) => t.id === props.tab);
 
   function openMore(el: HTMLElement) {
@@ -113,7 +150,6 @@ export function Sidebar(props: Props) {
         const command = TAB_COMMANDS[t.id];
         return {
           label: t.label,
-          hint: t.id === 'mcp' && mcpWaits ? 'A service to connect' : undefined,
           icon: t.icon,
           shortcut: command ? commandShortcut(command) : undefined,
           checked: onPage && props.tab === t.id ? true : undefined,
@@ -123,7 +159,7 @@ export function Sidebar(props: Props) {
     );
   }
 
-  // The views: a project's five and More, or Home's own.
+  // A project's views: its five and More. Home lists its own through the views place (`SidebarSlot`).
   const nav: NavEntry[] = project
     ? [
         ...MAIN_TABS.flatMap((id) => {
@@ -144,23 +180,13 @@ export function Sidebar(props: Props) {
         }),
         // A view from More, while it shows, gets a row of its own.
         ...(inMore?.icon && onPage
-          ? [
-              {
-                id: inMore.id,
-                label: inMore.label,
-                icon: inMore.icon,
-                current: true,
-                dot: inMore.id === 'mcp' && mcpWaits,
-                onClick: () => {},
-              },
-            ]
+          ? [{ id: inMore.id, label: inMore.label, icon: inMore.icon, current: true, onClick: () => {} }]
           : []),
         {
           id: 'more',
           label: 'More',
           icon: Ellipsis,
           current: false,
-          dot: mcpWaits && !(onPage && props.tab === 'mcp'),
           detail: more
             .slice(0, 3)
             .map((t) => t.label)
@@ -169,167 +195,256 @@ export function Sidebar(props: Props) {
           onClick: (el: HTMLElement) => openMore(el),
         },
       ]
-    : [
-        {
-          id: 'home',
-          label: 'Home',
-          icon: House,
-          current: home && !profileOpen && !settingsOpen,
-          shortcut: commandShortcut('home'),
-          onClick: props.onHome,
-        },
-        {
-          id: 'profile',
-          label: 'Your profile',
-          icon: UserRound,
-          current: profileOpen && !settingsOpen,
-          shortcut: commandShortcut('profile'),
-          onClick: props.onOpenProfile,
-        },
-        { id: 'agents', label: 'Agents', icon: Bot, current: false, onClick: props.onOpenAgents },
-      ];
+    : [];
 
   const avatar = props.account?.avatarUrl ? (
     <img src={props.account.avatarUrl} alt="" className="size-full object-cover" draggable={false} />
   ) : (
     <UserRound className="size-4" />
   );
+  const toggleLabel = `${folded ? 'Unfold' : 'Fold'} the sidebar (${commandShortcut('toggleProjects') ?? ''})`;
+  const newSession = project ? 'New session' : 'New project';
+  const hr = <hr aria-hidden className="my-2 h-px w-7 shrink-0 border-0 bg-border-strong" />;
+  const views = project ? (
+    <SidebarNav entries={nav} folded={folded} />
+  ) : (
+    // Home's views come in here.
+    <div ref={sidebarViewsRef} className={folded ? 'contents' : 'flex shrink-0 flex-col'} />
+  );
 
-  return (
-    <aside
-      aria-label="Sidebar"
-      className={`glass relative z-20 my-2 mr-2 ml-2 flex shrink-0 flex-col rounded-glass ${
-        folded ? 'mt-11 w-[60px] items-center px-1.5 pt-2 pb-2' : 'w-[248px] px-2 pb-2'
-      }`}
-    >
-      {!folded && (
-        <div data-tauri-drag-region className="flex h-11 shrink-0 items-center justify-end px-1.5">
-          <SideButton
-            label={`Hide the sidebar (${commandShortcut('toggleProjects') ?? ''})`}
-            onClick={props.onHide}
-            tip={tipProps}
-          >
-            <PanelLeftClose className="size-4" />
-          </SideButton>
+  if (folded) {
+    return (
+      <aside
+        aria-label="Sidebar"
+        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[60px] shrink-0 flex-col items-center rounded-glass pt-2 pb-2"
+      >
+        {/* Everything between Home and the foot scrolls, so a short window keeps the rings and you. */}
+        <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center overflow-y-auto px-1.5">
+          <HomeButton current={homeCurrent} folded onClick={props.onHome} tip={tipProps} />
+          {hr}
+          <Projects {...props} tip={tipProps} onTip={setTip} />
+          {hr}
+          <div className="flex shrink-0 flex-col items-center gap-1">
+            <button
+              type="button"
+              aria-label={newSession}
+              onClick={props.onNewSession}
+              className="grid size-[30px] press place-items-center rounded-[9px] bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:bg-accent-hover"
+              {...tipProps(newSession)}
+            >
+              <Plus className="size-4" />
+            </button>
+            <SideButton
+              label={`Search or jump to (${commandShortcut('palette') ?? ''})`}
+              onClick={props.onSearch}
+              tip={tipProps}
+            >
+              <Search className="size-4" />
+            </SideButton>
+          </div>
+          <div className="mt-1 flex shrink-0 flex-col items-center gap-1">{views}</div>
+          {hr}
+          {/* The project on screen puts its sessions here (SidebarSlot). */}
+          <div ref={sidebarSlotRef} className="w-full" />
         </div>
-      )}
 
-      <Projects {...props} tip={tipProps} onTip={setTip} />
-
-      {folded ? (
-        <hr aria-hidden className="my-2 h-px w-7 shrink-0 border-0 bg-border-strong" />
-      ) : (
-        <>
-          <button
-            type="button"
-            onClick={props.onNewSession}
-            className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
-          >
-            <Sparkles className="size-3.5" />
-            New session
-          </button>
-          <button
-            type="button"
-            onClick={props.onSearch}
-            className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-2 rounded-control bg-well px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
-          >
-            <Search className="size-3.5" />
-            <span className="flex-1 text-left">Search or jump to…</span>
-            <kbd className="font-sans text-[11px] tracking-wide">{commandShortcut('palette')}</kbd>
-          </button>
-        </>
-      )}
-
-      <nav aria-label="Views" className={`flex shrink-0 flex-col ${folded ? 'items-center gap-1' : 'gap-px'}`}>
-        {nav.map((entry) => (
-          <NavRow key={entry.id} entry={entry} folded={folded} tip={tipProps} />
-        ))}
-      </nav>
-      {folded && <hr aria-hidden className="my-2 h-px w-7 shrink-0 border-0 bg-border-strong" />}
-
-      {/* The project on screen puts its sessions here (SidebarSlot). */}
-      <div ref={sidebarSlotRef} className={`min-h-0 overflow-y-auto ${folded ? 'w-full' : '-mx-0.5 px-0.5'}`} />
-
-      <div className="min-h-2 flex-1" />
-
-      {folded ? (
-        <div className="flex shrink-0 flex-col items-center gap-2">
+        <div className="flex shrink-0 flex-col items-center gap-1.5 pt-2">
+          <QuotaRings agents={props.agents} projects={props.projects} onOpenAgents={props.onOpenAgents} folded />
+          <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
+            <PanelLeftOpen className="size-4" />
+          </SideButton>
           <SideButton label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
             <Settings className="size-4" />
           </SideButton>
           <button
             type="button"
             aria-label="Your profile"
+            aria-current={profileOpen ? 'page' : undefined}
             onClick={props.onOpenProfile}
             className="grid size-[30px] press place-items-center overflow-hidden bg-active squircle text-muted"
-            {...tipProps('Your profile')}
+            {...tipProps(`Your profile (${commandShortcut('profile') ?? ''})`)}
           >
             {avatar}
           </button>
         </div>
-      ) : (
-        <>
-          <QuotaRow agents={props.agents} projects={props.projects} onOpenAgents={props.onOpenAgents} />
-          <div className="flex shrink-0 items-center gap-2.5 pt-1 pr-1 pl-1.5">
-            <button
-              type="button"
-              onClick={props.onOpenProfile}
-              aria-current={profileOpen ? 'page' : undefined}
-              className="flex min-w-0 flex-1 press items-center gap-2.5 rounded-control text-left"
-            >
-              <span className="grid size-[30px] shrink-0 place-items-center overflow-hidden bg-active squircle text-muted">
-                {avatar}
-              </span>
-              <span className="flex min-w-0 flex-col">
-                <b className="truncate font-medium">
-                  {props.account ? (props.account.name ?? props.account.login) : 'You'}
-                </b>
-                <small className="truncate text-[11px] text-faint">
-                  {props.account ? `@${props.account.login}` : 'Connect GitHub in Settings'}
-                </small>
-              </span>
-            </button>
-            <SideButton label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
-              <Settings className="size-4" />
-            </SideButton>
-          </div>
-        </>
-      )}
+        {tipNode}
+      </aside>
+    );
+  }
 
-      {/* On the page itself: the glass is a containing block for anything fixed inside it. */}
-      {tip &&
-        createPortal(
-          <div
-            role="tooltip"
-            style={{ left: tip.x, top: tip.y }}
-            className={`glass pointer-events-none fixed z-50 animate-fade rounded-control px-2.5 py-1.5 font-medium whitespace-nowrap glass-strong ${
-              tip.side === 'right' ? '-translate-y-1/2' : '-translate-x-1/2'
-            }`}
-          >
-            {tip.label}
-          </div>,
-          document.body,
-        )}
+  return (
+    <aside
+      aria-label="Sidebar"
+      className="glass relative z-20 my-2 mr-2 ml-2 flex w-[248px] shrink-0 flex-col rounded-glass px-2 pb-2"
+    >
+      {/* The traffic lights' row: Home on its own, a labelled pill, apart from the projects' squircles. */}
+      <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 pr-1.5 pl-[66px]">
+        <HomeButton current={homeCurrent} folded={false} onClick={props.onHome} tip={tipProps} />
+        <div data-tauri-drag-region className="h-full flex-1" />
+        <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
+          <PanelLeftClose className="size-4" />
+        </SideButton>
+      </div>
+
+      <Projects {...props} tip={tipProps} onTip={setTip} />
+
+      <button
+        type="button"
+        onClick={props.onNewSession}
+        className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
+      >
+        <Sparkles className="size-3.5" />
+        {newSession}
+      </button>
+      <button
+        type="button"
+        onClick={props.onSearch}
+        className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-2 rounded-control bg-well px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
+      >
+        <Search className="size-3.5" />
+        <span className="flex-1 text-left">Search or jump to…</span>
+        <kbd className="font-sans text-[11px] tracking-wide">{commandShortcut('palette')}</kbd>
+      </button>
+
+      {views}
+
+      {/* The project on screen puts its sessions here (SidebarSlot). */}
+      <div ref={sidebarSlotRef} className="-mx-0.5 min-h-0 overflow-y-auto px-0.5" />
+
+      <div className="min-h-2 flex-1" />
+
+      <QuotaRings agents={props.agents} projects={props.projects} onOpenAgents={props.onOpenAgents} />
+      <div className="flex shrink-0 items-center gap-2.5 pt-1 pr-1 pl-1.5">
+        <button
+          type="button"
+          onClick={props.onOpenProfile}
+          aria-current={profileOpen ? 'page' : undefined}
+          className="flex min-w-0 flex-1 press items-center gap-2.5 rounded-control text-left"
+        >
+          <span className="grid size-[30px] shrink-0 place-items-center overflow-hidden bg-active squircle text-muted">
+            {avatar}
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <b className="truncate font-medium">
+              {props.account ? (props.account.name ?? props.account.login) : 'You'}
+            </b>
+            <small className="truncate text-[11px] text-faint">
+              {props.account ? `@${props.account.login}` : 'Connect GitHub in Settings'}
+            </small>
+          </span>
+        </button>
+        <SideButton label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
+          <Settings className="size-4" />
+        </SideButton>
+      </div>
+      {tipNode}
     </aside>
   );
 }
 
+/**
+ * Home: not one more squircle among the projects but a place of its own, the app icon picked in Appearance cut round.
+ * In the full sidebar a labelled pill in the traffic lights' row; in the rail a circle above the projects, a hairline
+ * between, ringed in the window's light while Home shows.
+ */
+function HomeButton({
+  current,
+  folded,
+  onClick,
+  tip,
+}: {
+  current: boolean;
+  folded: boolean;
+  onClick: () => void;
+  tip: (label: string) => object;
+}) {
+  const label = `Home (${commandShortcut('home') ?? ''})`;
+  if (folded) {
+    return (
+      <button
+        type="button"
+        aria-label="Home"
+        aria-current={current ? 'page' : undefined}
+        onClick={onClick}
+        style={current ? selectedTile(HOME_LIGHT) : undefined}
+        className={`${TILE} rounded-full ${current ? '' : 'hover:bg-hover'}`}
+        {...tip(label)}
+      >
+        <Logo round className={`pointer-events-none size-[26px] ${LIFT}`} />
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-current={current ? 'page' : undefined}
+      onClick={onClick}
+      style={current ? selectedTile(HOME_LIGHT) : undefined}
+      className={`group flex h-7 shrink-0 press items-center gap-2 rounded-full pr-3 pl-1 font-medium transition-[background-color,box-shadow] duration-150 ${
+        current ? 'text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+      }`}
+      {...tip(label)}
+    >
+      <Logo round className={`pointer-events-none size-5 ${LIFT}`} />
+      Home
+    </button>
+  );
+}
+
+/** Home's colour: the window's light there, iris. */
+const HOME_LIGHT = 'var(--ava-project)';
+
 /** Statuses a task is open in: counted beside Tasks. */
 const OPEN = new Set(['todo', 'inProgress', 'inTesting', 'inReview', 'waitingForMerge']);
 
-type NavEntry = {
+export type NavEntry = {
   id: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   current: boolean;
+  /** Not open yet (Hermes's views while it starts). */
+  disabled?: boolean;
   count?: string;
   /** Quiet words on the right (More lists what it holds). */
   detail?: string;
-  /** Something there waits for the user: a dot on its icon. */
-  dot?: boolean;
   shortcut?: string;
   onClick: (el: HTMLElement) => void;
 };
+
+/**
+ * A list of views: 30 px rows on glass, their shortcut on hover; folded into the rail, icons with a tooltip. The
+ * arrow keys move between them, Home and End to the ends.
+ */
+export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[]; folded?: boolean }) {
+  const railFolded = useSidebarFolded();
+  const folded = foldedProp ?? railFolded;
+  const { tipProps, node } = useTips('right');
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const at = buttons.findIndex((b) => b === document.activeElement);
+    const next = {
+      ArrowDown: at + 1,
+      ArrowUp: at - 1,
+      Home: 0,
+      End: buttons.length - 1,
+    }[event.key];
+    if (next === undefined || at === -1) return;
+    event.preventDefault();
+    buttons[(next + buttons.length) % buttons.length]?.focus();
+  }
+  return (
+    <nav
+      aria-label="Views"
+      onKeyDown={onKeyDown}
+      className={`flex shrink-0 flex-col ${folded ? 'items-center gap-1' : 'gap-px'}`}
+    >
+      {entries.map((entry) => (
+        <NavRow key={entry.id} entry={entry} folded={folded} tip={tipProps} />
+      ))}
+      {node}
+    </nav>
+  );
+}
 
 /** A view: a 30 px row on glass, its shortcut on hover; folded, an icon with a tooltip. */
 function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip: (label: string) => object }) {
@@ -339,13 +454,11 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
       <SideButton
         label={entry.shortcut ? `${entry.label} (${entry.shortcut})` : entry.label}
         current={entry.current}
+        disabled={entry.disabled}
         onClick={entry.onClick}
         tip={tip}
       >
-        <span className="relative">
-          <Icon className="size-4" />
-          {entry.dot && <NavDot />}
-        </span>
+        <Icon className="size-4" />
       </SideButton>
     );
   }
@@ -353,15 +466,13 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
     <button
       type="button"
       aria-current={entry.current ? 'page' : undefined}
+      disabled={entry.disabled}
       onClick={(e) => entry.onClick(e.currentTarget)}
-      className={`group flex h-[30px] press items-center gap-2.5 rounded-control px-2 text-left ${
+      className={`group flex h-[30px] press items-center gap-2.5 rounded-control px-2 text-left disabled:pointer-events-none disabled:opacity-40 ${
         entry.current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
-      <span className="relative shrink-0">
-        <Icon className="size-4" />
-        {entry.dot && <NavDot />}
-      </span>
+      <Icon className="size-4 shrink-0" />
       <span className="flex-1 truncate">{entry.label}</span>
       {entry.detail && <span className="truncate text-[11px] text-faint">{entry.detail}</span>}
       {entry.count && <span className="num text-[11px] text-faint group-hover:hidden">{entry.count}</span>}
@@ -374,11 +485,6 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
   );
 }
 
-/** The dot of a view where something waits. */
-function NavDot() {
-  return <span aria-hidden className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-accent" />;
-}
-
 /** A selected row or segment on glass: a lifted chip. */
 const SELECTED =
   'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]';
@@ -386,12 +492,14 @@ const SELECTED =
 function SideButton({
   label,
   current = false,
+  disabled = false,
   onClick,
   tip,
   children,
 }: {
   label: string;
   current?: boolean;
+  disabled?: boolean;
   onClick: (el: HTMLElement) => void;
   tip: (label: string) => object;
   children: ReactNode;
@@ -401,8 +509,9 @@ function SideButton({
       type="button"
       aria-label={label}
       aria-current={current ? 'page' : undefined}
+      disabled={disabled}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`grid size-7 shrink-0 press place-items-center rounded-control ${
+      className={`grid size-7 shrink-0 press place-items-center rounded-control disabled:opacity-40 ${
         current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
       {...tip(label)}
@@ -415,9 +524,9 @@ function SideButton({
 const RAIL_DRAG = 'application/x-ava-rail';
 
 /**
- * Home and the projects as squircles, a row atop the sidebar (a column in the rail): drag one to move it, onto another
- * to make a folder; a folder folds into a squircle of its first four logos. The current one wears a ring in its own
- * colour.
+ * The projects as squircles, a row atop the sidebar (a column in the rail): drag one to move it, onto another to make
+ * a folder; a folder folds into a squircle of its first four logos. The current one wears a ring in its own colour.
+ * The row ends with New project; the rail's one + is New session (New project on Home).
  */
 function Projects({
   loadingIcons,
@@ -428,7 +537,6 @@ function Projects({
   selectedId,
   onSelect,
   home,
-  onHome,
   onCreate,
   settingsOpen,
   profileOpen,
@@ -441,7 +549,6 @@ function Projects({
   const [dragging, setDragging] = useState<string | null>(null);
   const [drop, setDrop] = useState<RailDrop | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
-  const size = folded ? 'size-[26px]' : 'size-[28px]';
 
   const dragProps = (id: string, folder: boolean) => ({
     draggable: true,
@@ -479,6 +586,7 @@ function Projects({
     if (!project) return null;
     const selected = !settingsOpen && !profileOpen && !home && project.id === selectedId;
     const hint = drop?.id === id ? drop.where : null;
+    const color = projectColor(project);
     return (
       <Slot key={project.id} drop={hint} folded={folded}>
         <button
@@ -492,20 +600,21 @@ function Projects({
           }}
           onKeyDown={(e) => menuKey(e, () => projectMenu(project)) && onTip(null)}
           {...dragProps(project.id, false)}
-          className={`relative grid press place-items-center rounded-[9px] ${folded ? 'size-[30px]' : 'size-[30px]'} ${
-            dragging === project.id ? 'opacity-40' : ''
-          } ${selected ? CURRENT : ''} ${hint === 'onto' ? 'ring-2 ring-accent' : ''}`}
+          style={selected ? selectedTile(color) : undefined}
+          className={`${TILE} ${selected ? '' : 'hover:bg-hover'} ${dragging === project.id ? 'opacity-40' : ''} ${
+            hint === 'onto' ? 'ring-2 ring-accent' : ''
+          }`}
           {...tip(project.shared ? `${project.name} · shared` : project.name)}
         >
           <ProjectLogo
             project={project}
             loading={loadingIcons.has(project.id)}
-            className={`pointer-events-none ${size} bg-active text-xs`}
+            className={`pointer-events-none size-[26px] bg-active text-xs ${LIFT}`}
           />
           {project.shared && (
             <span
               aria-hidden
-              className="pointer-events-none absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-glass-ring"
+              className="pointer-events-none absolute right-0 bottom-0 grid size-3.5 place-items-center rounded-full bg-glass-ring"
             >
               <Users className="size-2.5 text-muted" />
             </span>
@@ -515,29 +624,16 @@ function Projects({
     );
   };
 
-  const homeCurrent = home && !settingsOpen && !profileOpen;
   return (
     <div
       role="navigation"
       aria-label="Projects"
-      className={`flex shrink-0 gap-1.5 ${folded ? 'flex-col items-center' : 'flex-wrap px-1 pt-1 pb-2.5'}`}
+      className={`flex shrink-0 gap-1 ${folded ? 'flex-col items-center' : 'flex-wrap px-0.5 pt-0.5 pb-2'}`}
       onDragEnd={() => {
         setDragging(null);
         setDrop(null);
       }}
     >
-      <Slot folded={folded}>
-        <button
-          type="button"
-          aria-label="Home"
-          aria-current={homeCurrent ? 'page' : undefined}
-          onClick={onHome}
-          className={`relative grid size-[30px] press place-items-center rounded-[9px] ${homeCurrent ? CURRENT : ''}`}
-          {...tip(`Home (${commandShortcut('home') ?? ''})`)}
-        >
-          <Logo className={`pointer-events-none ${size}`} />
-        </button>
-      </Slot>
       {entries.map((entry) =>
         entry.kind === 'project' ? (
           projectItem(entry.id)
@@ -548,9 +644,11 @@ function Projects({
             folded={folded}
             projects={entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? [])}
             loadingIcons={loadingIcons}
-            selected={
-              !settingsOpen && !profileOpen && !home && selectedId !== null && entry.projects.includes(selectedId)
-            }
+            selected={(() => {
+              const inside =
+                !settingsOpen && !profileOpen && !home ? projects.find((p) => p.id === selectedId) : undefined;
+              return inside && entry.projects.includes(inside.id) ? projectColor(inside) : null;
+            })()}
             drop={drop?.id === entry.id ? drop.where : null}
             dragProps={dragProps(entry.id, true)}
             tip={tip}
@@ -584,17 +682,19 @@ function Projects({
           </FolderItem>
         ),
       )}
-      <Slot folded={folded}>
-        <button
-          type="button"
-          aria-label="New project"
-          onClick={onCreate}
-          className="grid size-[30px] press place-items-center rounded-[9px] bg-hover text-muted hover:bg-active hover:text-foreground"
-          {...tip(`New project (${commandShortcut('newProject') ?? ''})`)}
-        >
-          <Plus className="size-3.5" />
-        </button>
-      </Slot>
+      {!folded && (
+        <Slot folded={folded}>
+          <button
+            type="button"
+            aria-label="New project"
+            onClick={onCreate}
+            className={`${TILE} text-faint hover:bg-hover hover:text-foreground`}
+            {...tip(`New project (${commandShortcut('newProject') ?? ''})`)}
+          >
+            <Plus className="size-3.5" />
+          </button>
+        </Slot>
+      )}
 
       {renaming &&
         createPortal(
@@ -628,9 +728,22 @@ function Projects({
   );
 }
 
-/** The ring the current project (or Home) wears, in the window's light: its own colour. */
-const CURRENT =
-  "after:pointer-events-none after:absolute after:-inset-[3px] after:rounded-[11px] after:shadow-[0_0_0_1.5px_var(--ava-project)] after:content-['']";
+/** A project's (or a folder's) place in the row: a 36 px tile around its 26 px logo. */
+const TILE =
+  'group relative grid size-9 shrink-0 press place-items-center rounded-[12px] transition-[background-color,box-shadow] duration-150';
+/** The logo lifts a little on hover. */
+const LIFT = 'transition-transform duration-150 group-hover:scale-[1.06] motion-reduce:transition-none';
+
+/**
+ * The selected tile, filled with the item's own colour: a soft gradient of it from the top left and a hairline of it,
+ * so the current project reads at once, the same in light and dark, in the row and in the rail.
+ */
+function selectedTile(color: string): CSSProperties {
+  return {
+    background: `linear-gradient(135deg, color-mix(in oklab, ${color} 46%, transparent), color-mix(in oklab, ${color} 16%, transparent))`,
+    boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${color} 55%, transparent), 0 1px 2px color-mix(in oklab, ${color} 30%, transparent)`,
+  };
+}
 
 /** A squircle's place, with the line where a dragged one would land. */
 function Slot({
@@ -678,7 +791,8 @@ function FolderItem({
   folded: boolean;
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
-  selected: boolean;
+  /** The colour of the selected project inside, when the folder is folded over it. */
+  selected: string | null;
   drop: RailDrop['where'] | null;
   dragProps: object;
   tip: (label: string) => object;
@@ -699,27 +813,26 @@ function FolderItem({
           onContextMenu={onContextMenu}
           {...dragProps}
           {...tip(label)}
-          className={`relative grid size-[30px] press grid-cols-2 place-content-center gap-0.5 rounded-[9px] bg-accent-soft p-1 hover:bg-accent/25 ${
-            selected ? CURRENT : ''
-          } ${ring}`}
+          style={selected ? selectedTile(selected) : undefined}
+          className={`${TILE} ${selected ? '' : 'bg-hover hover:bg-active'} ${ring}`}
         >
-          {projects.slice(0, 4).map((p) => (
-            <ProjectLogo
-              key={p.id}
-              project={p}
-              loading={loadingIcons.has(p.id)}
-              className="pointer-events-none size-[10px] rounded-[3px] bg-active text-[5px]"
-            />
-          ))}
+          <span className={`pointer-events-none grid grid-cols-2 gap-0.5 ${LIFT}`}>
+            {projects.slice(0, 4).map((p) => (
+              <ProjectLogo
+                key={p.id}
+                project={p}
+                loading={loadingIcons.has(p.id)}
+                className="size-3 rounded-[3.5px] bg-active text-[6px]"
+              />
+            ))}
+          </span>
         </button>
       </Slot>
     );
   }
   return (
     <Slot folded={folded} drop={drop}>
-      <div
-        className={`flex gap-1.5 rounded-[11px] bg-accent-soft p-[3px] ${folded ? 'flex-col items-center' : 'flex-wrap'}`}
-      >
+      <div className={`flex gap-1 rounded-[14px] bg-hover p-0.5 ${folded ? 'flex-col items-center' : 'flex-wrap'}`}>
         <button
           type="button"
           aria-label={`Folder: ${label}`}
@@ -728,9 +841,9 @@ function FolderItem({
           onContextMenu={onContextMenu}
           {...dragProps}
           {...tip(label)}
-          className={`grid size-[30px] press place-items-center rounded-[9px] text-accent-text hover:bg-accent/15 ${ring}`}
+          className={`${TILE} text-muted hover:bg-hover hover:text-foreground ${ring}`}
         >
-          <Folder className="size-4" fill="currentColor" fillOpacity={0.25} />
+          <Folder className={`size-4 ${LIFT}`} fill="currentColor" fillOpacity={0.25} />
         </button>
         {children}
       </div>

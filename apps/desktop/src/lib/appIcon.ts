@@ -1,3 +1,5 @@
+import { useEffect, useSyncExternalStore } from 'react';
+
 import { api } from './api';
 
 /**
@@ -18,7 +20,7 @@ export const APP_ICONS = [
 /** One of the icons above, or `bg:<id>`: a ground generated with Codex, AVA's mark in white over it. */
 export type AppIconId = (typeof APP_ICONS)[number]['id'] | `bg:${string}`;
 
-type AppIcon = { id: string; ground: readonly string[]; mark: string; bar: string; image?: string };
+export type AppIcon = { id: string; ground: readonly string[]; mark: string; bar: string; image?: string };
 
 export const BACKGROUND_PREFIX = 'bg:';
 
@@ -33,11 +35,41 @@ export function backgroundIcon(id: string, url: string): AppIcon {
   };
 }
 
-/** The generated grounds, as last listed: what `applyAppIcon` draws a `bg:` icon from. */
+/** The generated grounds, as last listed: what `applyAppIcon` and the Home button draw a `bg:` icon from. */
 let backgrounds = new Map<string, string>();
+const listeners = new Set<() => void>();
+/** Whether the grounds were asked for once, so the Home button can show a `bg:` icon at launch. */
+let listed = false;
 
 export function rememberBackgrounds(list: { id: string; url: string }[]) {
+  listed = true;
   backgrounds = new Map(list.map((b) => [`${BACKGROUND_PREFIX}${b.id}`, b.url]));
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The icon an id names: one of `APP_ICONS` (some carry an image ground) or a generated ground; the default else. */
+export function resolveAppIcon(id: string): AppIcon {
+  const image = backgrounds.get(id);
+  if (image) return backgroundIcon(id.slice(BACKGROUND_PREFIX.length), image);
+  return APP_ICONS.find((i) => i.id === id) ?? APP_ICONS[0];
+}
+
+/** The icon an id names, drawn again once the generated grounds are known (read once, at first use). */
+export function useResolvedAppIcon(id: string): AppIcon {
+  useSyncExternalStore(subscribe, () => backgrounds);
+  useEffect(() => {
+    if (listed || !id.startsWith(BACKGROUND_PREFIX)) return;
+    listed = true;
+    void api.iconBackgrounds().then(rememberBackgrounds, () => {});
+  }, [id]);
+  return resolveAppIcon(id);
 }
 
 /**
@@ -117,12 +149,9 @@ export async function applyAppIcon(id: string) {
       // The default icon, below.
     }
   }
-  const image = backgrounds.get(id);
-  const icon: AppIcon | undefined = image
-    ? backgroundIcon(id.slice(BACKGROUND_PREFIX.length), image)
-    : APP_ICONS.find((i) => i.id === id);
+  const icon = resolveAppIcon(id);
   try {
-    await api.setAppIcon(!icon || icon.id === 'default' ? null : await png(icon));
+    await api.setAppIcon(icon.id === 'default' ? null : await png(icon));
   } catch (e) {
     console.warn('app icon', e);
   }

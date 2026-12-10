@@ -11,7 +11,7 @@ import { ProviderIcon } from '../ProviderIcon';
 import { Button } from '../ui';
 import { PanelHeader, Segment } from './Segment';
 
-/** The providers the user took out of the title bar (`settings.json`); the panel still lists them. */
+/** The providers the user took out of the sidebar's rings (`settings.json`); the panel still lists them. */
 const HIDDEN_PROVIDERS_KEY = 'usage.hiddenProviders';
 
 export function useHiddenProviders(): string[] {
@@ -19,15 +19,15 @@ export function useHiddenProviders(): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
-/** A small switch: whether the provider has its ring in the title bar. */
+/** A small switch: whether the provider has its ring in the sidebar. */
 function TitleBarSwitch({ name, on, onChange }: { name: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label={`Show ${name} in the title bar`}
-      title={on ? 'Shown in the title bar' : 'Hidden from the title bar'}
+      aria-label={`Show ${name} in the sidebar`}
+      title={on ? 'Shown in the sidebar' : 'Hidden from the sidebar'}
       onClick={() => onChange(!on)}
       className={`relative h-3.5 w-6 shrink-0 rounded-full transition-colors duration-150 ${on ? 'bg-accent' : 'bg-border-strong'}`}
     >
