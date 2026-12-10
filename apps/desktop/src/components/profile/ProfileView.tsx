@@ -31,6 +31,7 @@ import { formatCount } from '@/lib/format';
 import {
   BLOCKS,
   blocksOf,
+  filledProfile,
   findBlock,
   githubSocials,
   newBlock,
@@ -118,7 +119,10 @@ function accentStyle(accent: string | null, seed: string): CSSProperties | undef
  */
 export function ProfileView({ github, projects, onOpenProject, onOpenSettings }: Props) {
   const account = github.account;
-  const [profile, setProfile] = useState<Profile | null>(() => peek('profile'));
+  const [profile, setProfile] = useState<Profile | null>(() => {
+    const cached = peek<Profile>('profile');
+    return cached && filledProfile(cached);
+  });
   // The profile as last changed, for changes that land after an await (a link's icon).
   const latest = useRef<Profile | null>(profile);
   // Edit mode keeps the page as it was before each change, for Undo (⌘Z).
@@ -139,7 +143,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
 
   useEffect(() => {
     api.profile().then(
-      (p) => {
+      (answer) => {
+        const p = filledProfile(answer);
         latest.current = keep('profile', p);
         setProfile(p);
       },
@@ -179,7 +184,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
       },
       (e) => {
         setError(errorMessage(e));
-        void api.profile().then((p) => {
+        void api.profile().then((answer) => {
+          const p = filledProfile(answer);
           latest.current = keep('profile', p);
           setProfile(p);
         });

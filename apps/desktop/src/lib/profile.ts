@@ -576,6 +576,17 @@ export function blocksOf(profile: Profile): ProfileBlock[] {
   return profile.blocks ?? defaultBlocks();
 }
 
+/** A block from an older save or the page's cache, given the fields added since (an older one has no `items`). */
+function filled(block: ProfileBlock): ProfileBlock {
+  const old = block as Omit<ProfileBlock, 'links' | 'image' | 'items'> & Partial<ProfileBlock>;
+  return { ...old, links: old.links ?? [], image: old.image ?? null, items: (old.items ?? []).map(filled) };
+}
+
+/** A profile from an older save or the page's cache, with every field the page reads. */
+export function filledProfile(profile: Profile): Profile {
+  return { ...profile, blocks: profile.blocks ? profile.blocks.map(filled) : profile.blocks };
+}
+
 /** The current and the longest run of days with a contribution; today without one yet does not break the run. */
 export function streaks(days: { date: string; count: number }[]): { current: number; longest: number } {
   let longest = 0;
