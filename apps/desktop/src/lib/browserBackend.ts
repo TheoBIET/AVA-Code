@@ -1268,7 +1268,9 @@ const sampleBackend: Backend = {
   petSprite: async (slug) => {
     const row = [...INSTALLED_PETS, ...CATALOG_PETS].find((r) => r.slug === slug);
     if (!row) throw new Error('That pet is not installed.');
-    return spriteUrl(row);
+    const res = await fetch(spriteUrl(row));
+    if (!res.ok) throw new Error(`petdex.dev answered ${res.status}.`);
+    return res.arrayBuffer();
   },
   petReveal: async () => {},
   petdexCatalog: async (query, offset) => {
@@ -1411,6 +1413,8 @@ const sampleBackend: Backend = {
     projects = projects.filter((p) => p.id !== projectId);
     window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'removed', projectId } }));
   },
+  // In a browser there is no desktop: the companion stays in the page.
+  companionWindow: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
   projectReleases: async (projectId) => {
     await delay();

@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useRef, useState } from 'react';
 import { type Group, type MeshBasicMaterial, SRGBColorSpace, type Texture, TextureLoader, Vector3 } from 'three';
 
-import { ANIMS, FRAME_H, FRAME_W, type PetAnim, usePetFor, usePetSprite } from '@/lib/pets';
+import { ANIMS, FRAME_H, FRAME_W, type PetAnim, petFrame, usePetFor, usePetSheet } from '@/lib/pets';
 import { animFor, sleeps } from '@/lib/room';
 import { PRESENCE_DOT, describeEvent, PRESENCE_LABEL } from '@/lib/workforce';
 
@@ -30,15 +30,6 @@ function baseTexture(url: string): Promise<Texture> {
   return found;
 }
 
-function sizeOf(texture: Texture): { width: number; height: number } {
-  const image: unknown = texture.image;
-  if (typeof image === 'object' && image !== null && 'width' in image && 'height' in image) {
-    const { width, height } = image;
-    if (typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0) return { width, height };
-  }
-  return { width: FRAME_W * 8, height: FRAME_H * 9 };
-}
-
 /** A pet in the room: a billboard of its sheet that walks the corridors to the place its agent works in. */
 export const PetActor = memo(function PetActor({
   projectId,
@@ -63,7 +54,8 @@ export const PetActor = memo(function PetActor({
   onSelect: (key: string) => void;
 }) {
   const slug = usePetFor(projectId, agent.petKey);
-  const url = usePetSprite(slug);
+  // The sheet comes from the same loader as the overlay's: a blob URL WebGL may read, and its frame size.
+  const { sheet } = usePetSheet(slug);
   const [texture, setTexture] = useState<Texture | null>(null);
   const [hover, setHover] = useState(false);
   const group = useRef<Group>(null);
@@ -79,16 +71,15 @@ export const PetActor = memo(function PetActor({
   view.current = { room: agent.room, presence: agent.presence };
 
   useEffect(() => {
-    if (!url) return undefined;
+    if (!sheet) return undefined;
     let live = true;
     let clone: Texture | null = null;
-    void baseTexture(url).then(
+    void baseTexture(sheet.url).then(
       (base) => {
         if (!live) return;
         clone = base.clone();
         clone.needsUpdate = true;
-        const { width, height } = sizeOf(base);
-        clone.repeat.set(FRAME_W / width, FRAME_H / height);
+        clone.repeat.set(sheet.frameW / sheet.width, sheet.frameH / sheet.height);
         setTexture(clone);
       },
       () => {},
@@ -97,7 +88,7 @@ export const PetActor = memo(function PetActor({
       live = false;
       clone?.dispose();
     };
-  }, [url]);
+  }, [sheet]);
 
   // A new place: set off after its turn, along the doors; with reduced motion it fades out and back in instead.
   const [sx, sz] = slot;
@@ -174,11 +165,11 @@ export const PetActor = memo(function PetActor({
       const tone = dark ? 0.82 : 1;
       mat.color.setScalar(sleeps(room) && !moving ? tone * 0.75 : tone);
     }
-    if (texture) {
-      const { row, frames, ms } = ANIMS[animRef.current];
-      const frame = reduced ? 0 : Math.floor(((clock.elapsedTime * 1000) / ms) * frames) % frames;
-      const { width, height } = sizeOf(texture);
-      texture.offset.set((frame * FRAME_W) / width, 1 - ((row + 1) * FRAME_H) / height);
+    if (texture && sheet) {
+      const { frames, ms } = ANIMS[animRef.current];
+      const index = reduced ? 0 : Math.floor(((clock.elapsedTime * 1000) / ms) * frames) % frames;
+      const { x, y, h } = petFrame(sheet, animRef.current, index);
+      texture.offset.set(x / sheet.width, 1 - (y + h) / sheet.height);
     }
   });
 

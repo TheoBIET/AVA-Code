@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
 import { OverlayProvider } from './components/Overlay';
+import { CompanionWindow } from './components/pets/CompanionWindow';
 import { applyAppearance, watchSettings } from './lib/appearance';
 
 import './styles.css';
@@ -14,10 +15,21 @@ watchSettings();
 const root = document.getElementById('root');
 if (!root) throw new Error('missing #root element');
 
+// The desktop pet's transparent window loads the same page: it draws only the pet, on nothing.
+const companion = new URLSearchParams(window.location.search).get('window') === 'companion';
+if (companion) {
+  document.documentElement.style.background = 'transparent';
+  document.body.style.background = 'transparent';
+}
+
 createRoot(root).render(
   <StrictMode>
-    <OverlayProvider>
-      <App />
-    </OverlayProvider>
+    {companion ? (
+      <CompanionWindow />
+    ) : (
+      <OverlayProvider>
+        <App />
+      </OverlayProvider>
+    )}
   </StrictMode>,
 );

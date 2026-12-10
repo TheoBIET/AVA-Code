@@ -1,4 +1,6 @@
-import { ANIMS, type PetAnim, usePetSprite } from '@/lib/pets';
+import { PawPrint } from 'lucide-react';
+
+import { ANIMS, FRAME_H, FRAME_W, type PetAnim, usePetSheet } from '@/lib/pets';
 
 const NAMES: Record<PetAnim, string> = {
   idle: 'idle',
@@ -14,7 +16,7 @@ const NAMES: Record<PetAnim, string> = {
 
 /**
  * A pet drawn from its Codex spritesheet: one frame, animated along the row of `anim` with CSS steps. Reduced motion
- * keeps the first frame. While the sheet loads, or when it cannot (offline), a squircle with the pet's initial.
+ * keeps the first frame. While the sheet loads, a quiet skeleton; if it cannot be read, a paw that says why.
  */
 export function PetSprite({
   slug,
@@ -33,21 +35,32 @@ export function PetSprite({
   paused?: boolean;
   className?: string;
 }) {
-  const url = usePetSprite(slug);
-  const width = Math.round((size * 192) / 208);
-  if (!url) {
+  const { sheet, error } = usePetSheet(slug);
+  const width = Math.round((size * FRAME_W) / FRAME_H);
+  if (!sheet) {
+    const box = { width, height: size };
+    if (!error) {
+      return (
+        <span aria-hidden className={`block shrink-0 p-[12%] ${className}`} style={box}>
+          <span className="block size-full animate-pulse rounded-[30%] bg-hover" />
+        </span>
+      );
+    }
     return (
       <span
-        aria-hidden
-        className={`grid shrink-0 place-items-center bg-active squircle text-muted ${className}`}
-        style={{ width: size * 0.8, height: size * 0.8, fontSize: size * 0.34 }}
+        role="img"
+        aria-label={`${name ?? slug ?? 'Pet'}: ${error}`}
+        title={`${name ?? slug ?? 'This pet'} cannot be drawn: ${error}`}
+        className={`grid shrink-0 place-items-center text-faint ${className}`}
+        style={box}
       >
-        {(name ?? slug ?? '?').slice(0, 1).toUpperCase()}
+        <PawPrint style={{ width: Math.max(10, size * 0.42), height: Math.max(10, size * 0.42) }} />
       </span>
     );
   }
   const { row, frames, ms } = ANIMS[anim];
-  // The keyframes read the frame's size from these.
+  // The sheet scaled so one of its frames is `size` high; the keyframes read the frame's size on screen from these.
+  const scale = size / sheet.frameH;
   const frame: Record<string, string> = { '--w': `${width}px`, '--h': `${size}px` };
   return (
     <span
@@ -58,11 +71,10 @@ export function PetSprite({
         ...frame,
         width,
         height: size,
-        backgroundImage: `url("${url}")`,
-        backgroundSize: `${width * 8}px auto`,
+        backgroundImage: `url("${sheet.url}")`,
+        backgroundSize: `${sheet.width * scale}px ${sheet.height * scale}px`,
         backgroundRepeat: 'no-repeat',
         backgroundPosition: `0 ${-row * size}px`,
-        imageRendering: 'auto',
         animation: paused ? 'none' : `pet-${NAMES[anim]} ${ms}ms steps(${frames}) infinite`,
       }}
     />

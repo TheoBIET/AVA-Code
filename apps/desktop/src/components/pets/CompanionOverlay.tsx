@@ -1,10 +1,19 @@
+import { emitTo, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useRef, useState } from 'react';
 
-import type { Presence, Project } from '@/lib/api';
+import { api, type Presence, type Project } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
 import { useCompanionTime } from '@/lib/companionTime';
+import { native } from '@/lib/native';
 import {
+  COMPANION_ACTION,
   COMPANION_ENABLED_KEY,
+  COMPANION_READY,
+  COMPANION_VIEW,
+  COMPANION_WINDOW,
+  type CompanionAction,
+  type CompanionView,
   companionMood,
   petName,
   type PetAnim,
@@ -21,8 +30,10 @@ import { useOverlay } from '../Overlay';
 import { PetSprite } from './PetSprite';
 
 /**
- * The companion, floating bottom right above the status bar: it mirrors what the agents do (running while one works,
- * waiting when one needs you), jumps when hovered, waves when clicked. Its time with you is counted while it shows.
+ * The companion: it mirrors what the agents do (running while one works, waiting when one needs you), jumps when
+ * hovered, waves when clicked. In the app it lives on the desktop, bottom right of the screen, in a window of its own
+ * (`CompanionWindow`) this sends what to show; in a browser it floats bottom right of the page. Its time with you is
+ * counted while it shows.
  */
 export function CompanionOverlay({ projects, onOpenSettings }: { projects: Project[]; onOpenSettings: () => void }) {
   const companion = useCompanion();
@@ -39,15 +50,18 @@ export function CompanionOverlay({ projects, onOpenSettings }: { projects: Proje
   const visible = enabled && slug !== null;
   useCompanionTime(slug, visible);
   useEffect(() => () => window.clearTimeout(wave.current), []);
-  if (!visible || !slug) return null;
 
-  const name = petName(pets, slug);
+  const name = slug ? petName(pets, slug) : '';
   const mood = companionMood(members, sessions);
+  const today = slug ? (companion?.time[localDay()]?.[slug] ?? 0) : 0;
+  const doing = whatAgentsDo(projects, bots ?? [], members);
+  const detail = `${today >= 60 ? `${hoursLabel(today)} together today` : 'just got here today'}${doing ? ` · ${doing}` : ''}`;
+  useDesktopPet(visible && slug ? { slug, name, anim: mood, size, detail } : null, onOpenSettings);
+  if (native || !visible || !slug) return null;
+
   let anim: PetAnim = mood;
   if (hover) anim = 'jumping';
   if (waving) anim = 'waving';
-  const today = companion?.time[localDay()]?.[slug] ?? 0;
-  const doing = whatAgentsDo(projects, bots ?? [], members);
 
   return (
     <div
@@ -63,8 +77,7 @@ export function CompanionOverlay({ projects, onOpenSettings }: { projects: Proje
           <span className="font-medium">{name}</span>
           <span className="text-muted">
             {' · '}
-            {today >= 60 ? `${hoursLabel(today)} together today` : 'just got here today'}
-            {doing && ` · ${doing}`}
+            {detail}
           </span>
         </div>
       )}
@@ -92,6 +105,54 @@ export function CompanionOverlay({ projects, onOpenSettings }: { projects: Proje
       </button>
     </div>
   );
+}
+
+/**
+ * Shows the pet on the desktop while `view` is set and keeps its window up to date; opens the settings or hides it
+ * when the pet asks. Nothing in a browser.
+ */
+function useDesktopPet(view: CompanionView | null, onOpenSettings: () => void) {
+  const latest = useRef(view);
+  latest.current = view;
+  const open = useRef(onOpenSettings);
+  open.current = onOpenSettings;
+  const shown = view !== null;
+  const size = view?.size ?? 0;
+
+  useEffect(() => {
+    if (!native) return;
+    void api.companionWindow(shown, size).catch(() => {});
+  }, [shown, size]);
+
+  const key = view ? JSON.stringify(view) : null;
+  useEffect(() => {
+    if (native && latest.current) void emitTo(COMPANION_WINDOW, COMPANION_VIEW, latest.current);
+  }, [key]);
+
+  useEffect(() => {
+    if (!native) return undefined;
+    const stops = [
+      listen(COMPANION_READY, () => {
+        if (latest.current) void emitTo(COMPANION_WINDOW, COMPANION_VIEW, latest.current);
+      }),
+      listen<CompanionAction>(COMPANION_ACTION, (e) => {
+        if (e.payload === 'hide') {
+          void setSetting(COMPANION_ENABLED_KEY, false);
+          return;
+        }
+        const main = getCurrentWindow();
+        void main
+          .unminimize()
+          .then(() => main.show())
+          .then(() => main.setFocus())
+          .catch(() => {});
+        open.current();
+      }),
+    ];
+    return () => {
+      for (const stop of stops) void stop.then((f) => f());
+    };
+  }, []);
 }
 
 /** "Developer is testing": the most pressing thing an agent of any project is doing, or nothing. */

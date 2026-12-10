@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::store::Store;
 
@@ -40,6 +39,9 @@ pub struct Companion {
     /// Set once the favourites were filled from the Codex pets.
     #[serde(default)]
     pub seeded: bool,
+    /// Where the desktop pet was left: its window's bottom right corner, in logical screen points.
+    #[serde(default)]
+    pub anchor: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,19 +129,7 @@ pub fn pets_installed() -> Vec<Pet> {
     installed_in(&pets_dir())
 }
 
-fn mime_of(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        _ => "image/webp",
-    }
-}
-
-fn sprite_in(root: &Path, slug: &str) -> Result<String> {
+fn sprite_in(root: &Path, slug: &str) -> Result<Vec<u8>> {
     if !valid_slug(slug) {
         return Err("Not a pet name.".into());
     }
@@ -166,17 +156,13 @@ fn sprite_in(root: &Path, slug: &str) -> Result<String> {
     if bytes.len() > MAX_SPRITE {
         return Err("The spritesheet is too big.".into());
     }
-    Ok(format!(
-        "data:{};base64,{}",
-        mime_of(&file),
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+    Ok(bytes)
 }
 
-/// A pet's spritesheet as a `data:` URL.
+/// A pet's spritesheet, as raw bytes: the page makes a blob of them. (A `data:` URL needed a `fetch` the CSP refuses.)
 #[tauri::command]
-pub fn pet_sprite(slug: String) -> Result<String> {
-    sprite_in(&pets_dir(), &slug)
+pub fn pet_sprite(slug: String) -> Result<tauri::ipc::Response> {
+    sprite_in(&pets_dir(), &slug).map(tauri::ipc::Response::new)
 }
 
 /// Shows a pet's folder in Finder.
@@ -526,6 +512,181 @@ pub fn track_companion_time(
     Ok(())
 }
 
+// The desktop pet -----------------------------------------------------------------------------------------------
+
+/// The companion's own window: transparent, borderless and above everything, on every Space. The pet sits in its
+/// bottom right corner; the rest is room for its speech bubble and lets clicks through.
+pub const WINDOW: &str = "companion";
+/// The window's width and the room above the pet, in points. `CompanionWindow.tsx` lays the pet out the same way.
+const WINDOW_W: f64 = 280.0;
+const ABOVE: f64 = 84.0;
+const PAD: f64 = 8.0;
+/// The space kept between the pet and the screen's corner the first time.
+const MARGIN: f64 = 16.0;
+
+/// The pet's height in points, read by the cursor watch.
+static PET_SIZE: Mutex<f64> = Mutex::new(96.0);
+/// The anchor as it is now, before it is saved: a size change right after a drag must not jump back.
+static ANCHOR: Mutex<Option<[f64; 2]>> = Mutex::new(None);
+static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn window_size(size: f64) -> (f64, f64) {
+    (WINDOW_W, size + ABOVE + PAD)
+}
+
+/// The pet's box in the window, in points: x, y, width, height.
+fn pet_box(size: f64) -> (f64, f64, f64, f64) {
+    let (w, h) = window_size(size);
+    let width = (size * 192.0 / 208.0).round();
+    (w - PAD - width, h - PAD - size, width, size)
+}
+
+/// Bottom right of the screen the main window is on, inside the Dock and the menu bar.
+fn default_anchor(app: &tauri::AppHandle) -> Option<[f64; 2]> {
+    let main = app.get_webview_window("main");
+    let monitor = main
+        .as_ref()
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    Some([
+        (f64::from(area.position.x) + f64::from(area.size.width)) / scale - MARGIN,
+        (f64::from(area.position.y) + f64::from(area.size.height)) / scale - MARGIN,
+    ])
+}
+
+/// Whether a saved anchor is still on a screen (one may have been unplugged since).
+fn on_a_screen(app: &tauri::AppHandle, [x, y]: [f64; 2]) -> bool {
+    app.available_monitors().unwrap_or_default().iter().any(|m| {
+        let scale = m.scale_factor();
+        let (left, top) = (f64::from(m.position().x) / scale, f64::from(m.position().y) / scale);
+        let (width, height) = (f64::from(m.size().width) / scale, f64::from(m.size().height) / scale);
+        x > left + 40.0 && x <= left + width && y > top + 40.0 && y <= top + height
+    })
+}
+
+/// Shows the pet on the desktop at `size` points high, where it was left (bottom right of the screen the first
+/// time), or hides it.
+#[tauri::command]
+pub fn companion_window(app: tauri::AppHandle, store: State<'_, Store>, show: bool, size: f64) -> Result<()> {
+    let existing = app.get_webview_window(WINDOW);
+    if !show {
+        if let Some(window) = existing {
+            window.hide().map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    let size = if size.is_finite() {
+        size.clamp(64.0, 160.0)
+    } else {
+        96.0
+    };
+    *PET_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = size;
+    let (w, h) = window_size(size);
+    let saved = *ANCHOR.lock().unwrap_or_else(|e| e.into_inner());
+    let anchor = saved
+        .or_else(|| store.read(|d| d.companion.anchor))
+        .filter(|a| on_a_screen(&app, *a))
+        .or_else(|| default_anchor(&app))
+        .unwrap_or([w + MARGIN, h + MARGIN]);
+    let window = match existing {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(&app, WINDOW, WebviewUrl::App("index.html?window=companion".into()))
+            .title("Companion")
+            .inner_size(w, h)
+            .position(anchor[0] - w, anchor[1] - h)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .visible_on_all_workspaces(true)
+            .skip_taskbar(true)
+            // Never the key window: showing the pet must not take the keyboard from what the user types in.
+            .focusable(false)
+            .focused(false)
+            .accept_first_mouse(true)
+            .visible(false)
+            .build()
+            .map_err(|e| e.to_string())?,
+    };
+    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window
+        .set_position(LogicalPosition::new(anchor[0] - w, anchor[1] - h))
+        .map_err(|e| e.to_string())?;
+    if !window.is_visible().unwrap_or(false) {
+        // Clicks go through until the cursor is on the pet.
+        let _ = window.set_ignore_cursor_events(true);
+        window.show().map_err(|e| e.to_string())?;
+    }
+    watch_cursor(app);
+    Ok(())
+}
+
+/// Lets clicks through the window except on the pet, and tells the pet when the cursor is on it: a window that
+/// ignores the mouse gets no events, so the cursor is read from the system a few times a second.
+fn watch_cursor(app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut over: Option<bool> = None;
+        while let Some(window) = app.get_webview_window(WINDOW) {
+            if !window.is_visible().unwrap_or(false) {
+                over = None;
+                std::thread::sleep(Duration::from_millis(400));
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            let (Ok(cursor), Ok(at), Ok(scale)) =
+                (app.cursor_position(), window.outer_position(), window.scale_factor())
+            else {
+                continue;
+            };
+            let (x, y, width, height) = pet_box(*PET_SIZE.lock().unwrap_or_else(|e| e.into_inner()));
+            let (cx, cy) = (
+                (cursor.x - f64::from(at.x)) / scale,
+                (cursor.y - f64::from(at.y)) / scale,
+            );
+            let now = cx >= x && cx < x + width && cy >= y && cy < y + height;
+            if over != Some(now) {
+                over = Some(now);
+                let _ = window.set_ignore_cursor_events(!now);
+                let _ = window.emit_to(WINDOW, "companion-hover", now);
+            }
+        }
+        WATCHING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The pet was dragged: its place is kept at once and saved once it stops moving.
+pub fn companion_moved(window: &tauri::Window, at: tauri::PhysicalPosition<i32>) {
+    use std::sync::atomic::Ordering;
+    let (Ok(scale), Ok(size)) = (window.scale_factor(), window.outer_size()) else {
+        return;
+    };
+    let anchor = [
+        (f64::from(at.x) + f64::from(size.width)) / scale,
+        (f64::from(at.y) + f64::from(size.height)) / scale,
+    ];
+    *ANCHOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(anchor);
+    let generation = MOVES.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = window.app_handle().clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        if MOVES.load(Ordering::SeqCst) == generation {
+            let store = app.state::<Store>();
+            let _ = store.write(|d| {
+                d.companion.anchor = Some(anchor);
+                Ok(())
+            });
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,6 +748,14 @@ mod tests {
     }
 
     #[test]
+    fn the_pet_sits_in_the_window_bottom_right() {
+        let (w, h) = window_size(96.0);
+        let (x, y, width, height) = pet_box(96.0);
+        assert_eq!((width, height), (89.0, 96.0));
+        assert_eq!((x + width + PAD, y + height + PAD), (w, h));
+    }
+
+    #[test]
     fn slugs_are_checked() {
         assert!(valid_slug("cache-capy"));
         assert!(!valid_slug(""));
@@ -611,7 +780,7 @@ mod tests {
         let found = installed_in(&root);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].display_name, "Boba");
-        assert!(sprite_in(&root, "boba").unwrap().starts_with("data:image/webp;base64,"));
+        assert_eq!(sprite_in(&root, "boba").unwrap(), b"RIFF");
         std::fs::write(pet.join("pet.json"), r#"{"spritesheetPath":"../../secret"}"#).unwrap();
         assert!(sprite_in(&root, "boba").is_err());
         std::fs::remove_dir_all(root).unwrap();

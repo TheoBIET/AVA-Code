@@ -171,11 +171,26 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED
                         | tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
+                // The desktop pet keeps its own place, by its corner, in ava.json.
+                .with_denylist(&[pets::WINDOW])
                 .build(),
         )
         // Saved as soon as the window moves or resizes: `tauri dev` kills the app on each rebuild, and a killed app
         // never gets to save on close.
         .on_window_event(|window, event| {
+            if window.label() == pets::WINDOW {
+                if let tauri::WindowEvent::Moved(at) = event {
+                    pets::companion_moved(window, *at);
+                }
+                return;
+            }
+            // The pet does not outlive the app's window.
+            if window.label() == "main"
+                && matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(pet) = window.app_handle().get_webview_window(pets::WINDOW)
+            {
+                let _ = pet.destroy();
+            }
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 save_window_soon(window.app_handle().clone());
             }
@@ -257,6 +272,7 @@ pub fn run() {
             pets::set_favourite,
             pets::pet_for,
             pets::track_companion_time,
+            pets::companion_window,
             app_icon::set_app_icon,
             app_icon::icon_backgrounds,
             app_icon::delete_icon_background,

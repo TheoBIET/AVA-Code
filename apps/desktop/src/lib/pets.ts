@@ -117,38 +117,78 @@ export function usePetFor(projectId: string, key: string): string | null {
 
 // Spritesheets --------------------------------------------------------------------------------------------------
 
-const sheets = new Map<string, Promise<string | null>>();
+/**
+ * A pet's spritesheet, ready to draw: a blob URL any image, CSS background or WebGL texture can use, and the size of
+ * one frame in the sheet's own pixels (8 frames a row; Codex draws them 192 by 208, some sheets are scaled).
+ */
+export type PetSheet = { url: string; width: number; height: number; frameW: number; frameH: number };
 
-/** A pet's spritesheet as a URL an image can use: read once, kept as a blob. `null` while it loads or when it fails. */
-export function usePetSprite(slug: string | null): string | null {
-  const [state, setState] = useState<{ slug: string; url: string | null } | null>(null);
+const sheets = new Map<string, Promise<PetSheet>>();
+
+/**
+ * A pet's sheet: read once from the backend and shared by every view (overlay, status bar, room). Rejects with the
+ * reason it cannot be drawn; a failure is not remembered, the next view asks again.
+ */
+export function loadPetSheet(slug: string): Promise<PetSheet> {
+  let found = sheets.get(slug);
+  if (!found) {
+    found = readSheet(slug);
+    sheets.set(slug, found);
+    found.catch(() => sheets.delete(slug));
+  }
+  return found;
+}
+
+async function readSheet(slug: string): Promise<PetSheet> {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await api.petSprite(slug);
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+  const head = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength));
+  const type = head[0] === 0x89 && head[1] === 0x50 ? 'image/png' : 'image/webp';
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error('The spritesheet is not an image AVA can read.');
+  }
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  const frameW = width / SHEET_COLUMNS;
+  const frameH = (frameW * FRAME_H) / FRAME_W;
+  if (height < frameH) {
+    URL.revokeObjectURL(url);
+    throw new Error(`The spritesheet is ${width} by ${height}: not 8 frames a row.`);
+  }
+  return { url, width, height, frameW, frameH };
+}
+
+/** A pet's sheet for a view: `sheet` once it is read, `error` (the reason) when it cannot be; both null meanwhile. */
+export function usePetSheet(slug: string | null): { sheet: PetSheet | null; error: string | null } {
+  const [state, setState] = useState<{ slug: string; sheet: PetSheet | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!slug) return undefined;
     let live = true;
-    let found = sheets.get(slug);
-    if (!found) {
-      found = sprite(slug);
-      sheets.set(slug, found);
-      // A failure is not remembered: the next view asks again.
-      void found.then((url) => url === null && sheets.delete(slug));
-    }
-    void found.then((url) => live && setState({ slug, url }));
+    loadPetSheet(slug).then(
+      (sheet) => live && setState({ slug, sheet, error: null }),
+      (error: unknown) => live && setState({ slug, sheet: null, error: String(error).replace(/^Error: /, '') }),
+    );
     return () => {
       live = false;
     };
   }, [slug]);
-  return slug && state?.slug === slug ? state.url : null;
+  return slug && state?.slug === slug ? state : { sheet: null, error: null };
 }
 
-async function sprite(slug: string): Promise<string | null> {
-  try {
-    const url = await api.petSprite(slug);
-    // A blob for every source: the room's WebGL textures need an image the page may read (a remote one fails on CORS
-    // when an <img> or a CSS background loaded it first).
-    return URL.createObjectURL(await (await fetch(url, { cache: 'reload' })).blob());
-  } catch {
-    return null;
-  }
+/** Where frame `index` of `anim` is in the sheet, in its own pixels. */
+export function petFrame(sheet: PetSheet, anim: PetAnim, index = 0): { x: number; y: number; w: number; h: number } {
+  const { row, frames } = ANIMS[anim];
+  return { x: (index % frames) * sheet.frameW, y: row * sheet.frameH, w: sheet.frameW, h: sheet.frameH };
 }
 
 /** A pet's name for the tooltips. */
@@ -189,6 +229,23 @@ export function useInstalledPets(): { pets: Pet[] | null; reload: () => void } {
   }, []);
   return { pets, reload: reloadInstalledPets };
 }
+
+// The desktop pet ------------------------------------------------------------------------------------------------
+
+/**
+ * The desktop pet is a window of its own (`CompanionWindow`) that only draws: the app's window works out what it shows
+ * and sends it there, and the pet sends back what the user asks of it.
+ */
+export type CompanionView = { slug: string; name: string; anim: PetAnim; size: number; detail: string };
+export type CompanionAction = 'open' | 'hide';
+export const COMPANION_VIEW = 'companion-view';
+export const COMPANION_READY = 'companion-ready';
+export const COMPANION_ACTION = 'companion-action';
+/** From the backend: the cursor is on the pet, or left it. */
+export const COMPANION_HOVER = 'companion-hover';
+/** Its window's label, and the room around the pet in it, in points: the backend lays it out the same (`pets.rs`). */
+export const COMPANION_WINDOW = 'companion';
+export const COMPANION_PAD = 8;
 
 /** Asks Settings › Companion to open, from anywhere. */
 export const OPEN_COMPANION = 'ava-open-companion';
