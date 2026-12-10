@@ -88,7 +88,8 @@ export function ChatPane({
   const [queue, setQueue] = useState<string[]>([]);
   const [generation, setGeneration] = useState(0);
   const [stopped, setStopped] = useState(false);
-  const [panel, setPanel] = useState(() => localStorage.getItem('ava.chat.panel') === 'open');
+  // The side panel shows unless it was closed.
+  const [panel, setPanel] = useState(() => localStorage.getItem('ava.chat.panel') !== 'closed');
   const [focus, setFocus] = useState<Focus>(null);
   // Once opened, the panel stays mounted while hidden: its terminal keeps its shell.
   const [panelOpened, setPanelOpened] = useState(panel);
