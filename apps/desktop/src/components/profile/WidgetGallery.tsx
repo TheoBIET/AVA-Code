@@ -2,7 +2,18 @@ import { Check, Plus } from 'lucide-react';
 import { useState } from 'react';
 
 import type { ProfileBlock, ProfileBlockKind } from '@/lib/api';
-import { BLOCKS, BLOCK_KINDS, GROUPS, isBare, mapLink, newBlock, sizesOf } from '@/lib/profile';
+import {
+  BLOCKS,
+  type BlockGroup,
+  type Surface,
+  groupsFor,
+  isBare,
+  isCardless,
+  kindsFor,
+  mapLink,
+  newBlock,
+  sizesOf,
+} from '@/lib/profile';
 
 import { type TabOption, Tabs } from '../Tabs';
 import { Button } from '../ui';
@@ -28,6 +39,8 @@ const SAMPLES: Partial<Record<ProfileBlockKind, Partial<ProfileBlock>>> = {
 };
 
 type Props = {
+  /** The grid it adds to: Home's own widgets show only there. */
+  surface?: Surface;
   columns: number;
   blocks: ProfileBlock[];
   cards: string;
@@ -39,13 +52,13 @@ type Props = {
 };
 
 /** The widget gallery, as iOS's: every widget drawn live, at the sizes it comes in. */
-export function WidgetGallery({ columns, blocks, cards, preview, onAdd, onShow, onClose }: Props) {
-  const [group, setGroup] = useState<'all' | (typeof GROUPS)[number]>('all');
-  const tabs: TabOption<'all' | (typeof GROUPS)[number]>[] = [
+export function WidgetGallery({ surface = 'profile', columns, blocks, cards, preview, onAdd, onShow, onClose }: Props) {
+  const [group, setGroup] = useState<'all' | BlockGroup>('all');
+  const tabs: TabOption<'all' | BlockGroup>[] = [
     { id: 'all', label: 'All' },
-    ...GROUPS.map((g) => ({ id: g, label: g })),
+    ...groupsFor(surface).map((g) => ({ id: g, label: g })),
   ];
-  const kinds = BLOCK_KINDS.filter((k) => group === 'all' || BLOCKS[k].group === group);
+  const kinds = kindsFor(surface).filter((k) => group === 'all' || BLOCKS[k].group === group);
   return (
     <Sheet
       title="Add a widget"
@@ -60,6 +73,7 @@ export function WidgetGallery({ columns, blocks, cards, preview, onAdd, onShow, 
         {kinds.map((kind) => (
           <GalleryCard
             key={kind}
+            where={surface === 'home' ? 'On Home' : 'On the page'}
             kind={kind}
             columns={columns}
             cards={cards}
@@ -75,6 +89,7 @@ export function WidgetGallery({ columns, blocks, cards, preview, onAdd, onShow, 
 }
 
 function GalleryCard({
+  where,
   kind,
   columns,
   cards,
@@ -83,6 +98,8 @@ function GalleryCard({
   onAdd,
   onShow,
 }: {
+  /** What an added single widget says: it is already there. */
+  where: string;
   kind: ProfileBlockKind;
   columns: number;
   cards: string;
@@ -100,6 +117,8 @@ function GalleryCard({
   const bare = isBare(kind);
   const realW = size.w * COL + (size.w - 1) * GAP;
   const realH = kind === 'heading' ? 68 : size.h * 148 + (size.h - 1) * GAP;
+  let card = cards === 'filled' ? 'bg-hover/70' : 'border border-border bg-panel';
+  if (isCardless(kind)) card = '';
   const scale = Math.min(1, 272 / realW, 188 / realH);
   const present = there !== undefined && !there.hidden;
   return (
@@ -108,9 +127,7 @@ function GalleryCard({
         <div style={{ width: realW * scale, height: realH * scale }}>
           <div
             aria-hidden="true"
-            className={`pointer-events-none origin-top-left select-none ${
-              cards === 'filled' ? 'bg-hover/70' : 'border border-border bg-panel'
-            } ${kind === 'heading' ? '' : RADIUS}`}
+            className={`pointer-events-none origin-top-left select-none ${card} ${kind === 'heading' ? '' : RADIUS}`}
             style={{ width: realW, height: realH, transform: `scale(${scale})` }}
           >
             <div
@@ -160,7 +177,7 @@ function GalleryCard({
         >
           {present ? (
             <>
-              <Check /> On the page
+              <Check /> {where}
             </>
           ) : (
             <>

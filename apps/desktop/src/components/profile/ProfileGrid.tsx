@@ -9,7 +9,7 @@ import {
 } from 'react';
 
 import type { Profile, ProfileBlock } from '@/lib/api';
-import { BLOCKS, MAX_STACK, isBare, sizesOf } from '@/lib/profile';
+import { BLOCKS, MAX_STACK, isBare, isCardless, sizesOf } from '@/lib/profile';
 
 import { IconButton } from '../ui';
 import { SizeGlyph } from './ProfileKit';
@@ -30,7 +30,10 @@ export const CARD: Record<Profile['cards'], string> = {
 export const RADIUS = 'rounded-2xl';
 
 type Props = {
-  profile: Profile;
+  /** The columns wanted; fewer when the grid is narrow. */
+  columns: number;
+  cards: Profile['cards'];
+  className?: string;
   blocks: ProfileBlock[];
   editing: boolean;
   selected: string | null;
@@ -79,8 +82,8 @@ type Drag = { id: string; width: number; height: number; x: number; y: number };
  * the grid packs the blocks), and the corner of the selected one resizes it to the sizes its widget supports.
  */
 export function ProfileGrid(props: Props) {
-  const { profile, blocks, editing, selected, onSelect, onReorder, onUpdate, onRemove, onSettings, render } = props;
-  const { ref, columns, height } = useColumns(profile.columns);
+  const { cards, blocks, editing, selected, onSelect, onReorder, onUpdate, onRemove, onSettings, render } = props;
+  const { ref, columns, height } = useColumns(props.columns);
   // While a block is dragged, the order shown follows the pointer; it is saved on drop.
   const [order, setOrder] = useState<ProfileBlock[] | null>(null);
   const orderRef = useRef<ProfileBlock[] | null>(null);
@@ -381,7 +384,7 @@ export function ProfileGrid(props: Props) {
   return (
     <div
       ref={ref}
-      className={`relative grid min-w-0 grid-flow-row-dense ${profile.layout === 'split' ? 'mt-6' : ''}`}
+      className={`relative grid min-w-0 grid-flow-row-dense ${props.className ?? ''}`}
       style={{
         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
         gridAutoRows: `${UNIT}px`,
@@ -441,8 +444,8 @@ export function ProfileGrid(props: Props) {
             }}
             className={`group/block relative min-w-0 ${RADIUS} transition-[box-shadow,opacity,background-color,border-color,scale] duration-150 ease-[var(--ease-out-soft)] ${
               editing ? '' : 'animate-enter'
-            } ${block.kind === 'heading' ? '' : CARD[profile.cards]} ${
-              !editing && block.kind !== 'heading' && profile.cards === 'outline' ? 'hover:border-border-strong' : ''
+            } ${isCardless(block.kind) ? '' : CARD[cards]} ${
+              !editing && !isCardless(block.kind) && cards === 'outline' ? 'hover:border-border-strong' : ''
             } ${jiggle(editing && !isSelected && !isDragged && !drag, index)} ${editing ? 'cursor-grab touch-none' : ''} ${ring} ${
               isTarget ? 'scale-[1.03]' : ''
             } ${isDragged ? 'z-0 border-dashed !border-accent/50 !bg-accent/5 ring-0' : ''} ${

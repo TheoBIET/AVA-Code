@@ -9,10 +9,8 @@ import {
   MapPin,
   Palette,
   Pencil,
-  Plus,
   RefreshCw,
   Settings,
-  Undo2,
   Users,
 } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -31,6 +29,7 @@ import { formatCount } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import {
   BLOCKS,
+  EMPTY_PROFILE,
   blocksOf,
   filledProfile,
   findBlock,
@@ -52,6 +51,7 @@ import { COLORS, PatternArt } from '../ProjectBanner';
 import { Skeleton } from '../Skeleton';
 import { TitleBarSlot } from '../TitleBar';
 import { Button, IconButton } from '../ui';
+import { EditBar, useLayoutEditor } from './LayoutEditor';
 import { BlockBody, BrandMark, Markdown } from './ProfileBlocks';
 import { ProfileGrid } from './ProfileGrid';
 import { ProfileInspector } from './ProfileInspector';
@@ -68,18 +68,7 @@ type Props = {
 const STALE_MS = 10 * 60_000;
 let fetchedAt = 0;
 
-const EMPTY: Profile = {
-  name: null,
-  headline: null,
-  bio: null,
-  location: null,
-  cover: null,
-  accent: null,
-  layout: 'split',
-  columns: 4,
-  cards: 'outline',
-  blocks: null,
-};
+const EMPTY = EMPTY_PROFILE;
 
 declare module 'react' {
   interface CSSProperties {
@@ -120,42 +109,39 @@ function accentStyle(accent: string | null, seed: string): CSSProperties | undef
  */
 export function ProfileView({ github, projects, onOpenProject, onOpenSettings }: Props) {
   const account = github.account;
-  const [profile, setProfile] = useState<Profile | null>(() => {
-    const cached = peek<Profile>('profile');
-    return cached && filledProfile(cached);
-  });
-  // The profile as last changed, for changes that land after an await (a link's icon).
-  const latest = useRef<Profile | null>(profile);
-  // Edit mode keeps the page as it was before each change, for Undo (⌘Z).
-  const history = useRef<Profile[]>([]);
-  const [canUndo, setCanUndo] = useState(false);
   const [gh, setGh] = useState<GitHubProfile | null>(() => peek('profile.github'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const editingRef = useRef(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  // The sheet over the page: the gallery, the page's settings or one block's.
-  const [sheet, setSheet] = useState<'gallery' | 'page' | { block: string } | null>(null);
-  // The widget just removed, offered back for a few seconds.
-  const [removed, setRemoved] = useState<{ label: string; key: number } | null>(null);
   const [copied, setCopied] = useState(false);
   const { confirm, openMenu } = useOverlay();
 
+  // The page is already shown as changed; a failure puts back what is saved, and Retry saves this one again.
+  const editor = useLayoutEditor<Profile>(
+    (next, load) =>
+      void optimistic({
+        call: () => api.saveProfile(next),
+        commit: (done) => keep('profile', done),
+        rollback: () => void api.profile().then((answer) => load(keep('profile', filledProfile(answer)))),
+        error: 'Couldn’t save your page',
+        id: 'profile',
+      }),
+    (() => {
+      const cached = peek<Profile>('profile');
+      return cached && filledProfile(cached);
+    })(),
+  );
+  const { doc: profile, latest, load, change, undo, editing, startEditing, finish, selected, setSelected } = editor;
+  const { sheet, setSheet } = editor;
+
   useEffect(() => {
     api.profile().then(
-      (answer) => {
-        const p = filledProfile(answer);
-        latest.current = keep('profile', p);
-        setProfile(p);
-      },
+      (answer) => load(keep('profile', filledProfile(answer))),
       (e) => {
         setError(errorMessage(e));
-        latest.current ??= EMPTY;
-        setProfile(latest.current);
+        load(latest.current ?? EMPTY);
       },
     );
-  }, []);
+  }, [latest, load]);
 
   const loadGitHub = useCallback((force: boolean) => {
     if (!force && Date.now() - fetchedAt < STALE_MS) return;
@@ -176,120 +162,6 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   useEffect(() => {
     if (account) loadGitHub(gh === null);
   }, [account, gh, loadGitHub]);
-
-  // The page is already shown as changed; a failure puts back what is saved, and Retry saves this one again.
-  const persist = useCallback((next: Profile) => {
-    void optimistic({
-      call: () => api.saveProfile(next),
-      commit: (done) => keep('profile', done),
-      rollback: () =>
-        void api.profile().then((answer) => {
-          const p = filledProfile(answer);
-          latest.current = keep('profile', p);
-          setProfile(p);
-        }),
-      error: 'Couldn’t save your page',
-      id: 'profile',
-    });
-  }, []);
-
-  // While arranging, saves wait for a pause, so a drag or a resize is one write; leaving the page saves at once.
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flush = useCallback(() => {
-    if (!pending.current) return;
-    clearTimeout(pending.current);
-    pending.current = null;
-    if (latest.current) persist(latest.current);
-  }, [persist]);
-  const schedule = useCallback(() => {
-    if (pending.current) clearTimeout(pending.current);
-    pending.current = setTimeout(() => {
-      pending.current = null;
-      if (latest.current) persist(latest.current);
-    }, 600);
-  }, [persist]);
-  useEffect(() => flush, [flush]);
-
-  // Every change shows at once and is saved; in edit mode the page before it is kept for Undo.
-  const change = useCallback(
-    (update: (profile: Profile) => Profile) => {
-      const before = latest.current ?? EMPTY;
-      const next = update(before);
-      if (next === before) return;
-      latest.current = next;
-      setProfile(next);
-      if (editingRef.current) {
-        history.current = [...history.current.slice(-49), before];
-        setCanUndo(true);
-        schedule();
-      } else persist(next);
-    },
-    [persist, schedule],
-  );
-
-  const undo = useCallback(() => {
-    const before = history.current.pop();
-    setCanUndo(history.current.length > 0);
-    setRemoved(null);
-    if (!before) return;
-    latest.current = before;
-    setProfile(before);
-    schedule();
-  }, [schedule]);
-
-  const startEditing = useCallback(() => {
-    if (editingRef.current) return;
-    history.current = [];
-    setCanUndo(false);
-    editingRef.current = true;
-    setEditing(true);
-  }, []);
-  const finish = useCallback(() => {
-    if (!editingRef.current) return;
-    editingRef.current = false;
-    setEditing(false);
-    setSelected(null);
-    setSheet(null);
-    setRemoved(null);
-    history.current = [];
-    setCanUndo(false);
-    flush();
-  }, [flush]);
-
-  // Delete or Backspace removes the selected block, as in a design tool.
-  const removeSelected = useRef<(() => void) | null>(null);
-
-  // ⌘E turns edit mode on and off; ⌘Z undoes the last change of edit mode, outside text fields.
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && e.target.closest('input, [contenteditable="true"]');
-      if ((e.key === 'Backspace' || e.key === 'Delete') && !typing && editingRef.current && removeSelected.current) {
-        e.preventDefault();
-        removeSelected.current();
-        return;
-      }
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (k === 'e' && !e.shiftKey) {
-        e.preventDefault();
-        if (editingRef.current) finish();
-        else startEditing();
-      } else if (k === 'z' && !e.shiftKey && editingRef.current) {
-        if (typing) return;
-        e.preventDefault();
-        undo();
-      }
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [finish, startEditing, undo]);
-
-  // The removal notice goes after a while; Undo stays in the toolbar.
-  useEffect(() => {
-    if (!removed) return;
-    const timer = setTimeout(() => setRemoved(null), 5000);
-    return () => clearTimeout(timer);
-  }, [removed]);
 
   // The identity column fills the height below the cover and sticks while the blocks scroll: its height follows the
   // scroll, set straight on the element so a scroll never re-renders the page.
@@ -338,11 +210,11 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   function removeBlock(block: ProfileBlock) {
     if (selected === block.id) setSelected(null);
     change((p) => ({ ...p, blocks: withoutBlock(blocksOf(p), block.id) }));
-    setRemoved({ label: block.title ?? BLOCKS[block.kind].label, key: Date.now() });
+    editor.setRemoved({ label: block.title ?? BLOCKS[block.kind].label, key: Date.now() });
   }
 
   const selectedBlock = selected && !sheet ? findBlock(blocks, selected) : null;
-  removeSelected.current = selectedBlock ? () => removeBlock(selectedBlock) : null;
+  editor.removeSelected.current = selectedBlock ? () => removeBlock(selectedBlock) : null;
 
   function stack(draggedId: string, targetId: string, order: ProfileBlock[]) {
     change((p) => {
@@ -466,7 +338,9 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               }}
             />
             <ProfileGrid
-              profile={profile}
+              columns={profile.columns}
+              cards={profile.cards}
+              className={profile.layout === 'split' ? 'mt-6' : ''}
               blocks={blocks}
               editing={editing}
               selected={selected}
@@ -516,47 +390,24 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
         </div>
 
         {editing && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2">
-            {removed && (
-              <div
-                key={removed.key}
-                role="status"
-                className="pointer-events-auto flex animate-sheet items-center gap-3 rounded-xl border border-border-strong bg-panel py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-[0_8px_28px_rgb(0_0_0/0.18)]"
-              >
-                <span>
-                  Removed <b className="font-medium">{removed.label}</b>
-                </span>
-                <Button variant="ghost" onClick={undo}>
-                  <Undo2 /> Undo
-                </Button>
-              </div>
-            )}
-            <div
-              role="toolbar"
-              aria-label="Edit the page"
-              className="pointer-events-auto flex animate-sheet items-center gap-1 rounded-2xl border border-border-strong bg-panel p-1.5 shadow-[0_12px_40px_rgb(0_0_0/0.22)]"
+          <EditBar
+            label="Edit the page"
+            removed={editor.removed}
+            canUndo={editor.canUndo}
+            onUndo={undo}
+            onAdd={() => setSheet('gallery')}
+            onDone={finish}
+          >
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSelected(null);
+                setSheet('page');
+              }}
             >
-              <Button onClick={() => setSheet('gallery')}>
-                <Plus /> Add widget
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  setSelected(null);
-                  setSheet('page');
-                }}
-              >
-                <Palette /> Page
-              </Button>
-              <span className="mx-1 h-4 w-px bg-border" />
-              <IconButton label="Undo (⌘Z)" onClick={undo} disabled={!canUndo}>
-                <Undo2 className="size-4" />
-              </IconButton>
-              <Button variant="primary" onClick={finish} title="Done arranging (⌘E)">
-                <Check /> Done
-              </Button>
-            </div>
-          </div>
+              <Palette /> Page
+            </Button>
+          </EditBar>
         )}
       </div>
 

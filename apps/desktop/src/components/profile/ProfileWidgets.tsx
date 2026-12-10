@@ -32,12 +32,12 @@ import { ProjectLogo } from '../ProjectLogo';
 import type { BlockProps } from './ProfileBlocks';
 import { Markdown, Title, useOpen } from './ProfileKit';
 
-function reducedMotion() {
+export function reducedMotion() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /** True one frame after mount, so a ring or a bar can grow from nothing. */
-function useMounted() {
+export function useMounted() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const id = requestAnimationFrame(() => setReady(true));
@@ -47,7 +47,7 @@ function useMounted() {
 }
 
 /** A progress ring drawn with a stroke; `r` and `width` are in a 100 by 100 box. */
-function Arc({ r, width, pct, color }: { r: number; width: number; pct: number; color: string }) {
+export function Arc({ r, width, pct, color }: { r: number; width: number; pct: number; color: string }) {
   const ready = useMounted();
   const length = 2 * Math.PI * r;
   return (
@@ -73,7 +73,7 @@ function usePage(projects: Project[]) {
 
 // Level: experience, streak and badges.
 
-const BADGE_ICONS: Record<string, LucideIcon> = {
+export const BADGE_ICONS: Record<string, LucideIcon> = {
   'first-hour': Clock,
   marathon: Timer,
   'week-streak': Flame,
@@ -142,13 +142,28 @@ function StreakLine({ current, counts }: { current: number; counts: boolean }) {
   );
 }
 
-/** The Home overview's level, streak and badges, as a card: grows from a ring to a ring with its badges. */
+/** The badge closest to being earned: the next reward. */
+function NextReward({ badge }: { badge: Achievement | undefined }) {
+  if (!badge) return null;
+  const Icon = BADGE_ICONS[badge.id] ?? Award;
+  return (
+    <span title={badge.goal} className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
+      <Icon className="size-3.5 shrink-0 text-accent-text" />
+      <span className="shrink-0 text-faint">Next</span>
+      <span className="truncate font-medium text-foreground">{badge.name}</span>
+      <span className="ml-auto shrink-0 tabular-nums">{badge.detail}</span>
+    </span>
+  );
+}
+
+/** Level, experience, the next badge to earn and the streak, as a card: grows from a ring to a ring with its badges. */
 export function Level({ block, projects }: BlockProps) {
   const { level, streak, badges } = usePage(projects);
   const pct = level.into / level.span;
   const togo = (level.span - level.into).toLocaleString('en-US');
   const { w, h } = block;
   const earned = badges.filter((b) => b.progress >= 1).length;
+  const next = badges.find((b) => b.progress < 1);
 
   if (w === 1 && h === 1)
     return (
@@ -162,11 +177,13 @@ export function Level({ block, projects }: BlockProps) {
     );
 
   const summary = (
-    <div className="flex min-w-0 flex-1 flex-col justify-center gap-2.5">
+    <div className="flex min-w-0 flex-1 flex-col justify-center gap-2">
       <div className="flex min-w-0 flex-col">
         <Title aside={`${earned}/${badges.length} badges`}>{block.title ?? 'Level'}</Title>
-        <span className="mt-1 truncate text-[17px] font-semibold tracking-[-0.01em]">{level.title}</span>
-        <span className="text-xs text-muted tabular-nums">{level.xp.toLocaleString('en-US')} XP</span>
+        <span className="mt-1 flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate text-[17px] font-semibold tracking-[-0.01em]">{level.title}</span>
+          <span className="shrink-0 text-xs text-muted tabular-nums">{level.xp.toLocaleString('en-US')} XP</span>
+        </span>
       </div>
       <div className="flex flex-col gap-1.5">
         <div
@@ -183,6 +200,7 @@ export function Level({ block, projects }: BlockProps) {
           </span>
           <StreakLine current={streak.current} counts={streak.todayCounts} />
         </div>
+        <NextReward badge={next} />
       </div>
     </div>
   );
@@ -190,7 +208,7 @@ export function Level({ block, projects }: BlockProps) {
   if (h === 1)
     return (
       <div className="flex h-full items-center gap-4">
-        <LevelRing pct={pct} level={level.level} size={92} />
+        <LevelRing pct={pct} level={level.level} size={w >= 2 ? 84 : 76} />
         {summary}
         {w >= 4 && (
           <div className="ml-2 grid shrink-0 grid-cols-5 gap-3 border-l border-border pl-5">
