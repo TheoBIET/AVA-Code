@@ -102,6 +102,29 @@ export function estimateOf(tasks: Task[], task: Task): { own: number | null; tot
   return { own: task.estimateMinutes ?? null, total };
 }
 
+/**
+ * A task's assignees with its sub-tasks', counted as its estimate is: at every depth, done ones included, archived
+ * ones not. `own` are the task's, `fromSubTasks` the sub-tasks' people it does not have, `all` both, its own first.
+ */
+export function assigneesOf(tasks: Task[], task: Task): { own: string[]; fromSubTasks: string[]; all: string[] } {
+  const own = task.assignees ?? [];
+  const found = new Set(own);
+  const fromSubTasks: string[] = [];
+  const walk = (id: string) => {
+    for (const sub of tasks) {
+      if (sub.parentId !== id || sub.archived) continue;
+      for (const person of sub.assignees ?? []) {
+        if (found.has(person)) continue;
+        found.add(person);
+        fromSubTasks.push(person);
+      }
+      walk(sub.id);
+    }
+  };
+  walk(task.id);
+  return { own, fromSubTasks, all: [...own, ...fromSubTasks] };
+}
+
 /** The tasks' estimates with their sub-tasks', in minutes; null when none has one. */
 export function estimateTotal(tasks: Task[], all: Task[]): number | null {
   const totals = tasks.map((t) => estimateOf(all, t).total).filter((n): n is number => n !== null);
@@ -152,6 +175,8 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
   if (text && !`${task.title}\n${task.description}`.toLowerCase().includes(text) && !keyMatches(project, task, text))
     return false;
   const any = <T>(list: T[] | undefined, test: (value: T) => boolean) => !list?.length || list.some(test);
+  // A parent counts for its sub-tasks' people, as its estimate counts their hours.
+  const people = () => assigneesOf(project.tasks, task).all;
   return (
     any(filter.statuses, (s) => task.status === s) &&
     any(filter.types, (k) => typeOf(task) === k) &&
@@ -161,7 +186,7 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
     any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
     any(filter.dues, (d) => dueIs(task, d)) &&
     any(filter.tags, (t) => (t === 'none' ? !task.tags?.length : Boolean(task.tags?.includes(t)))) &&
-    any(filter.members, (m) => (m === 'none' ? !task.assignees?.length : Boolean(task.assignees?.includes(m))))
+    any(filter.members, (m) => (m === 'none' ? people().length === 0 : people().includes(m)))
   );
 }
 

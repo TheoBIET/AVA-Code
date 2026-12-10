@@ -122,7 +122,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
         role="dialog"
         aria-modal="true"
         aria-label={task.title}
-        className="rounded-sheet glass relative flex size-full max-h-[880px] max-w-[1120px] animate-sheet flex-col overflow-hidden p-2"
+        className="glass relative flex size-full max-h-[880px] max-w-[1120px] animate-sheet flex-col overflow-hidden rounded-sheet p-2"
       >
         {/* A glass sheet: where the task sits and its actions on the glass, the task itself on an opaque plate. */}
         <header className="flex h-10 shrink-0 items-center gap-1 pr-0.5 pl-3">
@@ -134,7 +134,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 <button
                   type="button"
                   onClick={() => onOpen(parent.id)}
-                  className="rounded-chip truncate px-1 hover:bg-hover hover:text-foreground"
+                  className="truncate rounded-chip px-1 hover:bg-hover hover:text-foreground"
                 >
                   {parent.title}
                 </button>
@@ -171,7 +171,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
         </header>
 
         <div className="flex min-h-0 flex-1 gap-2">
-          <main className="rounded-plate flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto bg-panel px-12 py-9 shadow-[inset_0_0_0_1px_var(--color-border)]">
+          <main className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto rounded-plate bg-panel px-12 py-9 shadow-[inset_0_0_0_1px_var(--color-border)]">
             <TitleField task={task} readOnly={readOnly} onSave={(title) => save({ title })} />
             <ClaimBar project={project} taskId={task.id} />
 
@@ -194,7 +194,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   )}
                 </h3>
                 {subs.length > 0 && (
-                  <ul className="rounded-control bg-plate-2 divide-y divide-border">
+                  <ul className="divide-y divide-border rounded-control bg-plate-2">
                     {subs.map((sub) => {
                       const nested = progress(project.tasks, sub.id);
                       return (
@@ -437,6 +437,9 @@ function PropertySelect({
 function AssigneesField({ project, task, actions }: { project: Project; task: Task; actions: ProjectActions }) {
   const { openMenu } = useOverlay();
   const assigned = useTaskAssignees(project, task);
+  // The sub-tasks' people count for the task, as their hours do; they are changed on the sub-tasks.
+  const own = assigned.filter((a) => !a.fromSubTasks);
+  const fromSubTasks = assigned.filter((a) => a.fromSubTasks);
   const everyone = useEveryone(project);
   const committers = useRepoPeople(project);
   const [naming, setNaming] = useState(false);
@@ -467,9 +470,9 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
   return (
     <div className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
       <span className="text-xs text-faint">Assignees</span>
-      {assigned.length > 0 && (
+      {own.length > 0 && (
         <ul className="flex flex-col">
-          {assigned.map((a) => (
+          {own.map((a) => (
             <li key={a.id} className="group/assignee flex h-7 items-center gap-2 rounded px-1.5 hover:bg-hover">
               <AssigneeAvatar assignee={a} size={18} />
               <span className="min-w-0 flex-1 truncate text-[13px]">{a.name}</span>
@@ -481,6 +484,19 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
               >
                 <X className="size-3" />
               </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {fromSubTasks.length > 0 && <span className="px-1.5 pt-1 text-[11px] text-faint">From sub-tasks</span>}
+      {fromSubTasks.length > 0 && (
+        <ul aria-label="From sub-tasks" className="flex flex-col">
+          {fromSubTasks.map((a) => (
+            <li key={a.id} className="flex h-7 items-center gap-2 px-1.5 text-muted" title="Assigned to a sub-task">
+              <span className="flex opacity-60">
+                <AssigneeAvatar assignee={a} size={18} />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px]">{a.name}</span>
             </li>
           ))}
         </ul>
@@ -725,7 +741,7 @@ function ClaimBar({ project, taskId }: { project: Project; taskId: string }) {
     setBusy(false);
   }
   return (
-    <div className="rounded-control bg-plate-2 -mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+    <div className="-mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control bg-plate-2 px-3 py-2">
       <ClaimChip claim={claim} />
       <span className="text-xs text-faint">since {formatAgo(claim.at / 1000)}</span>
       {writer && (

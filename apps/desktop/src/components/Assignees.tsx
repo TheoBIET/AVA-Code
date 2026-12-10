@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 
 import { type Bot, type GitHubAccount, type GitHubPerson, type Project, type Task, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { assigneesOf } from '@/lib/tasks';
 import { botOf } from '@/lib/workforce';
 
 import type { MenuItem } from './Overlay';
@@ -86,10 +87,20 @@ export function assigneeOf(project: Project, bots: Bot[], account: GitHubAccount
   return { id, name: bot?.name ?? 'A bot', kind: 'bot', avatarUrl: null, bot };
 }
 
-/** The task's assignees, in order, those no longer in the project left out. */
-export function useTaskAssignees(project: Project, task: Task): Assignee[] {
+/**
+ * The task's assignees, its own first then its sub-tasks' (`assigneesOf`), those no longer in the project left out.
+ * `fromSubTasks` marks the ones only a sub-task has.
+ */
+export function useTaskAssignees(project: Project, task: Task): (Assignee & { fromSubTasks?: true })[] {
   const of = useAssigneeOf(project);
-  return (task.assignees ?? []).flatMap((id) => of(id) ?? []);
+  const { own, fromSubTasks } = assigneesOf(project.tasks, task);
+  return [
+    ...own.flatMap((id) => of(id) ?? []),
+    ...fromSubTasks.flatMap((id) => {
+      const who = of(id);
+      return who ? [{ ...who, fromSubTasks: true as const }] : [];
+    }),
+  ];
 }
 
 /** Everyone a task of the project can be given to: the user and the people first, then the bots. */

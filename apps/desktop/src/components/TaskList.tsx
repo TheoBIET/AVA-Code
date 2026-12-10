@@ -27,6 +27,7 @@ import {
   PRIORITIES,
   STATUSES,
   TASK_TYPES,
+  assigneesOf,
   checklist,
   dueLabel,
   estimateOf,
@@ -270,7 +271,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
   const rowOf = (task: Task): Row => ({
     project,
     task,
-    people: (task.assignees ?? []).flatMap((id) => nameOf(id) ?? []),
+    people: assigneesOf(project.tasks, task).all.flatMap((id) => nameOf(id) ?? []),
   });
   const order = (list: Task[]) => sortTasks(list, sort, rowOf);
   const columnsMenu = (e: MouseEvent) => {
@@ -316,7 +317,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
                 aria-expanded={!closed}
                 aria-label={closed ? `Show ${group.label}` : `Hide ${group.label}`}
                 onClick={() => toggle(group.id)}
-                className="rounded-control flex h-7 press items-center gap-2 pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
+                className="flex h-7 press items-center gap-2 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
               >
                 <ChevronRight
                   className={`size-3.5 text-faint transition-transform duration-150 ${closed ? '' : 'rotate-90'}`}
@@ -341,7 +342,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
               <div
                 role="table"
                 aria-label={group.label}
-                className="rounded-plate flex w-fit min-w-full flex-col overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
+                className="flex w-fit min-w-full flex-col overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
               >
                 {group.tasks.length > 0 && (
                   <div
@@ -357,7 +358,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
                       aria-label="Choose the columns"
                       title="Choose the columns"
                       onClick={columnsMenu}
-                      className="rounded-control absolute right-1 grid size-6 place-items-center text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
+                      className="absolute right-1 grid size-6 place-items-center rounded-control text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
                     >
                       <Settings2 className="size-3.5" />
                     </button>
@@ -419,7 +420,7 @@ export function BulkBar({
   const button =
     'flex h-7 press items-center gap-1.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-hover hover:text-foreground';
   return (
-    <div className="rounded-glass glass sticky bottom-2 z-10 mx-auto mt-4 flex animate-lift items-center gap-1 p-1 pl-3 glass-strong">
+    <div className="glass sticky bottom-2 z-10 mx-auto mt-4 flex animate-lift items-center gap-1 rounded-glass p-1 pl-3 glass-strong">
       <span className="pr-2 text-[13px] tabular-nums">{tasks.length} selected</span>
       <button
         type="button"
@@ -549,7 +550,7 @@ export function BulkBar({
         type="button"
         aria-label="Clear the selection"
         onClick={onDone}
-        className="rounded-control grid size-7 press place-items-center text-muted hover:bg-hover hover:text-foreground"
+        className="grid size-7 press place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
       >
         <X className="size-3.5" />
       </button>
@@ -855,8 +856,9 @@ export function groupsOf(
     })).filter((g) => g.tasks.length > 0);
   }
   if (by === 'member') {
-    // A task goes in the lane of its first assignee; dropping it in a lane puts that one first.
-    const lead = (t: Task) => (t.assignees ?? []).find((id) => nameOf(id));
+    // A task goes in the lane of its first assignee, a sub-task's when it has none of its own; dropping it in a lane
+    // puts that one first.
+    const lead = (t: Task) => assigneesOf(project.tasks, t).all.find((id) => nameOf(id));
     const ids = [
       'you',
       ...(project.team?.people ?? []).map((p) => p.id),
