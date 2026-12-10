@@ -89,9 +89,12 @@ pub struct Project {
     /// The project's website.
     #[serde(default)]
     pub website: Option<String>,
-    /// The website's favicon, as a `data:` URL: the project's logo.
+    /// The website's favicon, as a `data:` URL: the project's logo unless one is picked.
     #[serde(default)]
     pub icon: Option<String>,
+    /// The logo picked for it (an emoji, a symbol in a colour, a picture); `None` shows the favicon.
+    #[serde(default)]
+    pub logo: Option<ServiceIcon>,
     /// The project's folder on this Mac, where its agents run and its skills are installed.
     #[serde(default)]
     pub path: Option<String>,
@@ -170,11 +173,13 @@ pub struct Service {
     pub icon: Option<ServiceIcon>,
 }
 
-/// A service's icon, picked like in Notion: a technology's logo, an emoji, or a plain symbol.
+/// An icon picked like in Notion, for a service or a project: a technology's logo, an emoji, a plain symbol, or an
+/// uploaded picture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceIcon {
-    /// `tech` (a Simple Icons slug), `emoji`, or `symbol` (a Lucide icon name).
+    /// `tech` (a Simple Icons slug), `emoji`, `symbol` (a Lucide icon name), or `image` (a `data:image/…` URL, a
+    /// small square the UI made from the picked file).
     pub kind: String,
     pub value: String,
     /// `#rrggbb`; `None` keeps the logo's own colour, or the text colour for a symbol.
@@ -255,6 +260,7 @@ mod tests {
                     tasks: vec![],
                     website: None,
                     icon: None,
+                    logo: None,
                     path: None,
                     banner: None,
                     sessions: vec![],

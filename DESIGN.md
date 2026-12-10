@@ -177,6 +177,10 @@ Multi-line text is edited in place with `MarkdownEditor`, no box around it: 14/2
   opaque plate. GitHub data keeps GitHub's conventions (language colours) in AVA's type.
 - A project's cover is a pattern in one of ten colours mixed into the plate colour, or an image. Its colour is also
   the project's light.
+- **Icon picker** (`components/IconPicker.tsx`), the one picker for project logos and service icons, as Notion's: a
+  glass popover with tabs (Logos for services, Emoji, Icons, Upload), a search, Shuffle, a colour for icons and logos,
+  the categories along the bottom, and Remove (back to the favicon, the stack's logo). An uploaded picture is cropped
+  square and made 128 px. A project's picked logo wins over its website's favicon.
 
 ## Home and the profile: one widget system
 

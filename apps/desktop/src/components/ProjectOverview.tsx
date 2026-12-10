@@ -4,6 +4,7 @@ import { type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, use
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { type Project, type Task, api } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { useLogoRequest } from '@/lib/logoRequest';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
@@ -14,6 +15,7 @@ import { AssigneeAvatar, AssigneesProvider, AvatarStack, useEveryone } from './A
 import { CoverPicker } from './CoverPicker';
 import { FolderField } from './FolderField';
 import { GitHubMark } from './GitHubMark';
+import { IconPicker } from './IconPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MonorepoSplit } from './MonorepoSplit';
 import { Meter, PLATE, PLATE_ROWS, ROW, SectionHead } from './Plates';
@@ -136,6 +138,7 @@ export function ProjectOverview({
             actions={actions}
             repo={repo}
             editing={editing}
+            shown={shown}
             onEditingDone={onEditingDone}
             onBrowse={onBrowse}
             coverPicker={!cover}
@@ -281,6 +284,7 @@ function Header({
   actions,
   repo,
   editing,
+  shown,
   onEditingDone,
   onBrowse,
   coverPicker,
@@ -290,6 +294,7 @@ function Header({
   actions: ProjectActions;
   repo: ReturnType<typeof useRepoOverview>;
   editing: boolean;
+  shown: boolean;
   onEditingDone: () => void;
   onBrowse: (url: string, title: string) => void;
   /** Offer the cover from the header: it is not drawn above. */
@@ -301,11 +306,7 @@ function Header({
   const description = repo.overview?.description || project.description.split('\n').find((l) => l.trim()) || null;
   return (
     <header className="flex items-start gap-[18px]">
-      <ProjectLogo
-        project={project}
-        loading={actions.loadingIcons.has(project.id)}
-        className="size-14 bg-active text-2xl"
-      />
+      <LogoButton project={project} actions={actions} shown={shown} cover={false} />
       <div className="flex min-w-0 flex-1 flex-col">
         {editing ? (
           <ProjectNameEditor project={project} actions={actions} onDone={onEditingDone} />
@@ -352,6 +353,68 @@ function Header({
         <AvatarStack people={everyone} max={5} size={22} />
       </div>
     </header>
+  );
+}
+
+/**
+ * The project's logo as a button that opens the icon picker: an emoji, an icon in a colour, or a picture, over the
+ * website's favicon. On the cover's edge it stands on a thin plate frame with a soft shadow, like an app icon.
+ */
+function LogoButton({
+  project,
+  actions,
+  shown,
+  cover,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  shown: boolean;
+  cover: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const [asked, take] = useLogoRequest(project.id);
+  // "Change icon" from the project's menu: open here, once the overview shows.
+  useEffect(() => {
+    if (!asked || !shown) return;
+    take();
+    button.current?.scrollIntoView({ block: 'nearest' });
+    setOpen(true);
+  }, [asked, shown, take]);
+  const logo = (
+    <ProjectLogo
+      project={project}
+      loading={actions.loadingIcons.has(project.id)}
+      className={cover ? 'size-[66px] bg-active text-[28px]' : 'size-14 bg-active text-2xl'}
+    />
+  );
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        title="Change icon"
+        aria-label={`Change ${project.name}’s icon`}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`group/logo logo-in relative shrink-0 rounded-[30%] outline-offset-4 transition-transform duration-300 ease-spring hover:scale-[1.04] active:scale-[0.97] ${
+          cover ? '-mt-[52px] drop-shadow-[0_6px_14px_rgb(0_0_0/0.22)]' : ''
+        }`}
+      >
+        {cover ? <span className="block bg-panel squircle p-[3px]">{logo}</span> : logo}
+      </button>
+      {open && button.current && (
+        <IconPicker
+          anchor={button.current}
+          current={project.logo ?? null}
+          tabs={['emoji', 'symbol', 'upload']}
+          label={`${project.name}’s icon`}
+          removeLabel={project.icon ? 'Back to the website’s icon' : 'Back to the first letter'}
+          onPick={(logo) => void actions.setProjectLogo(project.id, logo)}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 

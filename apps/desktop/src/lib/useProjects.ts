@@ -307,6 +307,13 @@ export function useProjects() {
         (p) => ({ ...p, banner }),
         () => api.setProjectBanner(projectId, banner),
       ),
+    setProjectLogo: (projectId: string, logo: ServiceIcon | null) =>
+      mutate(
+        projectId,
+        'Couldn’t change the logo',
+        (p) => ({ ...p, logo }),
+        () => api.setProjectLogo(projectId, logo),
+      ),
     /** The worktree the explorer, the Code tab and the terminals work in; null is the project's folder. */
     setWorkspace: (projectId: string, path: string | null) =>
       mutate(

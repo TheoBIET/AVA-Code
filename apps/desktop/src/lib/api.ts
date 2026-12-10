@@ -177,8 +177,12 @@ export type Service = {
   icon: ServiceIcon | null;
 };
 
-/** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
-export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
+/**
+ * An icon picked in the icon picker, for a service or a project: a technology's logo (a Simple Icons slug), an emoji, a
+ * Lucide symbol, or an uploaded picture (a `data:image/…` URL); `color` is `#rrggbb`.
+ */
+export type PickedIcon = { kind: 'tech' | 'emoji' | 'symbol' | 'image'; value: string; color: string | null };
+export type ServiceIcon = PickedIcon;
 
 export type LocalServer = { name: string; provider: string; baseUrl: string; models: string[] };
 
@@ -543,8 +547,10 @@ export type Project = {
   integrations?: ProjectIntegration[];
   /** Services of its `.mcp.json` it was told to connect in AVA, and said no. */
   dismissedIntegrations?: string[];
-  /** The website's favicon as a `data:` URL: the project's logo. */
+  /** The website's favicon as a `data:` URL: the project's logo unless one is picked. */
   icon: string | null;
+  /** The logo picked for it (an emoji, a symbol in a colour, a picture); absent or null shows the favicon. */
+  logo?: PickedIcon | null;
   /** The project's folder on this Mac, where its skills are installed. */
   path: string | null;
   /** The cover above its overview; null draws the default pattern. */
@@ -1366,6 +1372,8 @@ export type Backend = {
   /** Links the project to its folder's repository and adds its services, when not done yet. */
   syncProjectRepo: (projectId: string) => Promise<Project>;
   setProjectBanner: (projectId: string, banner: Banner | null) => Promise<Project>;
+  /** `null` goes back to the website's favicon, or the first letter. */
+  setProjectLogo: (projectId: string, logo: PickedIcon | null) => Promise<Project>;
   searchCovers: (query: string) => Promise<Cover[]>;
   repoOverview: (path: string) => Promise<RepoOverview>;
   listDir: (projectId: string, path: string) => Promise<FileEntry[]>;
@@ -1835,6 +1843,7 @@ const tauriBackend: Backend = {
   openProjectFolder: () => invoke('open_project_folder'),
   syncProjectRepo: (projectId) => invoke('sync_project_repo', { projectId }),
   setProjectBanner: (projectId, banner) => invoke('set_project_banner', { projectId, banner }),
+  setProjectLogo: (projectId, logo) => invoke('set_project_logo', { projectId, logo }),
   searchCovers: (query) => invoke('search_covers', { query }),
   repoOverview: (path) => invoke('repo_overview', { path }),
   listDir: (projectId, path) => invoke('list_dir', { projectId, path }),

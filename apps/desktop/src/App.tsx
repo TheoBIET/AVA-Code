@@ -27,6 +27,7 @@ import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
+import { requestLogoPicker } from './lib/logoRequest';
 import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
@@ -154,6 +155,13 @@ export function App() {
     return [
       { label: 'Open', onSelect: () => openProject(project.id, 'overview') },
       { label: 'Open tasks', onSelect: () => openProject(project.id, 'tasks') },
+      {
+        label: 'Change icon',
+        onSelect: () => {
+          openProject(project.id, 'overview');
+          requestLogoPicker(project.id);
+        },
+      },
       {
         label: 'Project settings',
         onSelect: () => {

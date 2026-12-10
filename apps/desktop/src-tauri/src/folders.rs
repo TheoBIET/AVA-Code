@@ -365,6 +365,7 @@ mod tests {
             tasks: vec![],
             website: website.map(Into::into),
             icon: None,
+            logo: None,
             path: None,
             banner: None,
             sessions: vec![],

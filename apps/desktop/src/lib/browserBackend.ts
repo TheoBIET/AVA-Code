@@ -885,6 +885,7 @@ const sampleBackend: Backend = {
   },
   pickProjectPath: async (projectId) => save({ ...find(projectId), path: '/Users/jules/dev/halden-store' }),
   setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
+  setProjectLogo: async (projectId, logo) => save({ ...find(projectId), logo }),
   searchCovers: async (query) => {
     await delay();
     return Array.from({ length: query.trim() ? 12 : 0 }, (_, i) => ({

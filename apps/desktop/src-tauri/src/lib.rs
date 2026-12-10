@@ -298,6 +298,7 @@ pub fn run() {
             projects::add_services,
             projects::update_service,
             projects::set_service_icon,
+            projects::set_project_logo,
             projects::remove_service,
             tasks::create_task,
             tasks::update_task,

@@ -54,6 +54,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             tasks: vec![],
             website: None,
             icon: None,
+            logo: None,
             path,
             banner: None,
             sessions: vec![],
@@ -226,6 +227,34 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
     })
 }
 
+/// Uploaded pictures are made 128 px square by the UI; this leaves room for a detailed PNG, not a photo.
+const ICON_IMAGE_MAX: usize = 400_000;
+
+/// Refuses an icon the UI could not draw: an unknown kind, a colour that is not `#rrggbb`, a picture that is not a
+/// small `data:image/…` URL.
+pub(crate) fn check_icon(icon: &crate::store::ServiceIcon) -> Result<()> {
+    let color_ok = icon
+        .color
+        .as_deref()
+        .is_none_or(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()));
+    let value_ok = match icon.kind.as_str() {
+        "tech" | "emoji" | "symbol" => !icon.value.is_empty() && icon.value.len() <= 64,
+        "image" => {
+            icon.value.starts_with("data:image/")
+                && icon.value.contains(";base64,")
+                && icon.value.len() <= ICON_IMAGE_MAX
+        }
+        _ => false,
+    };
+    if value_ok && color_ok {
+        Ok(())
+    } else if icon.kind == "image" && icon.value.len() > ICON_IMAGE_MAX {
+        Err("This picture is too large for an icon.".into())
+    } else {
+        Err("This icon is not valid.".into())
+    }
+}
+
 /// Sets the service's icon; `None` goes back to the one of its stack.
 #[tauri::command]
 pub fn set_service_icon(
@@ -235,14 +264,7 @@ pub fn set_service_icon(
     icon: Option<crate::store::ServiceIcon>,
 ) -> Result<Project> {
     if let Some(icon) = &icon {
-        let known = matches!(icon.kind.as_str(), "tech" | "emoji" | "symbol");
-        let color_ok = icon
-            .color
-            .as_deref()
-            .is_none_or(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()));
-        if !known || icon.value.is_empty() || icon.value.len() > 64 || !color_ok {
-            return Err("This icon is not valid.".into());
-        }
+        check_icon(icon)?;
     }
     store.write(|d| {
         let project = find(d, &project_id)?;
@@ -252,6 +274,23 @@ pub fn set_service_icon(
             .find(|s| s.id == service_id)
             .ok_or_else(not_found)?;
         service.icon = icon;
+        Ok(project.clone())
+    })
+}
+
+/// Sets the project's logo; `None` goes back to its website's favicon, or its first letter.
+#[tauri::command]
+pub fn set_project_logo(
+    store: State<'_, Store>,
+    project_id: String,
+    logo: Option<crate::store::ServiceIcon>,
+) -> Result<Project> {
+    if let Some(logo) = &logo {
+        check_icon(logo)?;
+    }
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.logo = logo;
         Ok(project.clone())
     })
 }
@@ -516,6 +555,30 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_icons() {
+        let icon = |kind: &str, value: &str, color: Option<&str>| crate::store::ServiceIcon {
+            kind: kind.into(),
+            value: value.into(),
+            color: color.map(Into::into),
+        };
+        assert!(check_icon(&icon("emoji", "🚀", None)).is_ok());
+        assert!(check_icon(&icon("symbol", "Rocket", Some("#4cb782"))).is_ok());
+        assert!(check_icon(&icon("image", "data:image/png;base64,iVBORw0KGgo=", None)).is_ok());
+        assert!(check_icon(&icon("symbol", "Rocket", Some("green"))).is_err());
+        assert!(check_icon(&icon("image", "https://example.com/logo.png", None)).is_err());
+        assert!(
+            check_icon(&icon(
+                "image",
+                &format!("data:image/png;base64,{}", "A".repeat(ICON_IMAGE_MAX)),
+                None
+            ))
+            .is_err()
+        );
+        assert!(check_icon(&icon("gif", "x", None)).is_err());
+        assert!(check_icon(&icon("emoji", "", None)).is_err());
+    }
 
     #[test]
     fn the_history_keeps_the_last_changes() {
