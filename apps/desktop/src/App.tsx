@@ -27,9 +27,9 @@ import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
-import { requestLogoPicker } from './lib/logoRequest';
 import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
+import { requestProject } from './lib/projectRequest';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
@@ -156,10 +156,18 @@ export function App() {
       { label: 'Open', onSelect: () => openProject(project.id, 'overview') },
       { label: 'Open tasks', onSelect: () => openProject(project.id, 'tasks') },
       {
+        // Inline in the overview, in a small dialog from any other view.
+        label: 'Rename…',
+        onSelect: () => {
+          openProject(project.id);
+          requestProject(project.id, 'rename');
+        },
+      },
+      {
         label: 'Change icon',
         onSelect: () => {
           openProject(project.id, 'overview');
-          requestLogoPicker(project.id);
+          requestProject(project.id, 'logo');
         },
       },
       {

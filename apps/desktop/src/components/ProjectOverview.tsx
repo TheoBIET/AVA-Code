@@ -1,11 +1,11 @@
 import { ChevronRight, Code2, GitPullRequest, ImageIcon, Plus, Rocket, SquareTerminal } from 'lucide-react';
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { type Project, type Task, api } from '@/lib/api';
 import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
-import { useLogoRequest } from '@/lib/logoRequest';
 import { optimistic } from '@/lib/optimistic';
+import { useProjectRequest } from '@/lib/projectRequest';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
@@ -24,6 +24,7 @@ import { Meter, PLATE, PLATE_ROWS, ROW, SectionHead } from './Plates';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './projectTabs';
+import { ProjectNameEditor } from './RenameProject';
 import {
   Activity,
   Commits,
@@ -47,7 +48,7 @@ import { useTaskAgents } from './TaskCardParts';
 import { TaskModal } from './TaskModal';
 import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
-import { Button, IconButton, Input } from './ui';
+import { Button, IconButton } from './ui';
 import { WebsiteField } from './WebsiteField';
 
 /** settings.json, the user's or the project's: `false` hides the cover drawn above the overview (shown by default). */
@@ -66,8 +67,9 @@ type Props = {
   titleBar: boolean;
   /** The overview is the tab open; hidden, it stays mounted. */
   shown: boolean;
-  /** Renaming, from the project's menu. */
+  /** Renaming inline, from the project's menu or a click on its name. */
   editing: boolean;
+  onEdit: () => void;
   onEditingDone: () => void;
   onTab: (tab: ProjectTab) => void;
   /** Opens a page in AVA's built-in browser. */
@@ -86,6 +88,7 @@ export function ProjectOverview({
   titleBar,
   shown,
   editing,
+  onEdit,
   onEditingDone,
   onTab,
   onBrowse,
@@ -175,6 +178,7 @@ export function ProjectOverview({
               repo={repo}
               editing={editing}
               shown={shown}
+              onEdit={onEdit}
               onEditingDone={onEditingDone}
               onBrowse={onBrowse}
               cover={cover}
@@ -345,6 +349,7 @@ function Header({
   repo,
   editing,
   shown,
+  onEdit,
   onEditingDone,
   onBrowse,
   cover,
@@ -355,6 +360,7 @@ function Header({
   repo: ReturnType<typeof useRepoOverview>;
   editing: boolean;
   shown: boolean;
+  onEdit: () => void;
   onEditingDone: () => void;
   onBrowse: (url: string, title: string) => void;
   /** The cover is drawn above: the logo sits on its edge, and the cover carries its own "Change cover". */
@@ -371,7 +377,17 @@ function Header({
         {editing ? (
           <ProjectNameEditor project={project} actions={actions} onDone={onEditingDone} />
         ) : (
-          <h1 className="text-title font-semibold text-balance">{project.name}</h1>
+          <h1 className="text-title font-semibold text-balance">
+            {/* The name is its own rename button: click it to edit it in place. */}
+            <button
+              type="button"
+              title="Rename"
+              onClick={onEdit}
+              className="-mx-1.5 cursor-text rounded-control px-1.5 text-left transition-colors duration-[120ms] hover:bg-hover"
+            >
+              {project.name}
+            </button>
+          </h1>
         )}
         {description && <p className="mt-1 text-read text-pretty text-muted">{description.replace(/^#+\s*/, '')}</p>}
         <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
@@ -433,7 +449,7 @@ function LogoButton({
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  const [asked, take] = useLogoRequest(project.id);
+  const [asked, take] = useProjectRequest(project.id, 'logo');
   // "Change icon" from the project's menu: open here, once the overview shows.
   useEffect(() => {
     if (!asked || !shown) return;
@@ -699,43 +715,6 @@ function TeamPlate({ project, onOpen }: { project: Project; onOpen: () => void }
         </button>
       )}
     </section>
-  );
-}
-
-function ProjectNameEditor({
-  project,
-  actions,
-  onDone,
-}: {
-  project: Project;
-  actions: ProjectActions;
-  onDone: () => void;
-}) {
-  const [name, setName] = useState(project.name);
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    // Optimistic: the new name shows at once, and the old one comes back if saving fails.
-    void actions.updateProject(project.id, name, project.description);
-    onDone();
-  }
-
-  return (
-    <form onSubmit={submit} onKeyDown={(e) => e.key === 'Escape' && onDone()} className="flex gap-2">
-      <Input
-        autoFocus
-        aria-label="Project name"
-        className="h-8 flex-1 text-title font-semibold"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <Button variant="ghost" className="h-8" onClick={onDone}>
-        Cancel
-      </Button>
-      <Button type="submit" variant="primary" className="h-8" disabled={name.trim() === ''}>
-        Save
-      </Button>
-    </form>
   );
 }
 

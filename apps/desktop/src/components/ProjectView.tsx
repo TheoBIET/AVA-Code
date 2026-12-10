@@ -19,6 +19,7 @@ import { browserHomePage } from '@/lib/browserNav';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
 import { reportActivity } from '@/lib/presence';
+import { useProjectRequest } from '@/lib/projectRequest';
 import {
   cutOff,
   DEFAULT_RESUME_PROMPT,
@@ -50,6 +51,7 @@ import { ProjectOverview } from './ProjectOverview';
 import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
+import { RenameDialog } from './RenameProject';
 import { useSessionTools } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
 import { SidebarSlot } from './SidebarSlot';
@@ -543,6 +545,16 @@ export function ProjectView({
     void syncProjectRepo(project.id);
   }, [project.id, project.path, syncProjectRepo]);
   const [editing, setEditing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // In place on the overview; anywhere else, a small dialog, so the rename is always seen.
+  const rename = () => (tab === 'overview' ? setEditing(true) : setRenaming(true));
+  const [renameAsked, takeRename] = useProjectRequest(project.id, 'rename');
+  useEffect(() => {
+    if (!renameAsked || !active) return;
+    takeRename();
+    if (tab === 'overview') setEditing(true);
+    else setRenaming(true);
+  }, [renameAsked, active, tab, takeRename]);
 
   // A repository is read once, when first seen: its manifest and, for a monorepo, its packages.
   const attempted = useRef(new Set<string>());
@@ -600,7 +612,7 @@ export function ProjectView({
                 onClick={(e) => {
                   const box = e.currentTarget.getBoundingClientRect();
                   openMenuAt(box.right - 220, box.bottom + 6, [
-                    { label: 'Rename project', icon: Pencil, onSelect: () => setEditing(true) },
+                    { label: 'Rename…', icon: Pencil, onSelect: rename },
                     ...(project.path ? [{ label: 'New session…', icon: Plus, onSelect: sessionTools.newSession }] : []),
                     {
                       label: rail ? 'Hide sessions' : 'Show sessions',
@@ -699,6 +711,7 @@ export function ProjectView({
               titleBar={active && tab === 'overview'}
               shown={tab === 'overview'}
               editing={editing}
+              onEdit={() => setEditing(true)}
               onEditingDone={() => setEditing(false)}
               onTab={onTab}
               onBrowse={(url, title) => {
@@ -743,6 +756,7 @@ export function ProjectView({
           )}
         </div>
         {sessionTools.dialogs}
+        {renaming && <RenameDialog project={project} actions={actions} onClose={() => setRenaming(false)} />}
       </ProjectSettings>
     </ActiveProject>
   );
