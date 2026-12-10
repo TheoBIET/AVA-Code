@@ -1,18 +1,50 @@
-import { Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { LayoutGrid, List, Plus } from 'lucide-react';
+import { type ReactNode, createContext, useContext, useState } from 'react';
 
 import { type MenuItem, useOverlay } from './Overlay';
+import { useSidebarFolded } from './SidebarSlot';
 import { IconButton } from './ui';
 
+/** A tile of the grid, a row of the list, or a mark alone in the folded sidebar's rail. */
+export type SessionLook = 'grid' | 'list' | 'rail';
+type Layout = Exclude<SessionLook, 'rail'>;
+
+/** The mark's size in each look. */
+const MARK_SIZE: Record<SessionLook, number> = { grid: 30, list: 22, rail: 26 };
+const LISTBOX: Record<SessionLook, string> = {
+  grid: 'grid grid-cols-3 gap-0.5 px-0.5',
+  list: 'flex flex-col gap-px px-0.5',
+  rail: 'flex flex-col items-center gap-1',
+};
+
+const Look = createContext<SessionLook>('grid');
+/** How the `SessionGrid` around draws its items. */
+export const useSessionLook = () => useContext(Look);
+
+/** The layout as last chosen; until one is, a list once there are more than a grid shows well. */
+function useLayout(key: string, count: number): [Layout, (layout: Layout) => void] {
+  const [saved, setSaved] = useState(() => localStorage.getItem(key));
+  let layout: Layout = count > 5 ? 'list' : 'grid';
+  if (saved === 'grid' || saved === 'list') layout = saved;
+  return [
+    layout,
+    (next) => {
+      localStorage.setItem(key, next);
+      setSaved(next);
+    },
+  ];
+}
+
 /**
- * Sessions as the sidebar shows them: a titled grid of tiles, each a mark (a creature, a folder, Hermes) over its
- * name, then a New tile. Folded into the code session's rail (`compact`), the marks alone, their names in the tooltip.
- * The project's sessions and Hermes's conversations both use it.
+ * Sessions as the sidebar shows them: a titled grid of tiles (a mark over its name, then a New tile) or a list of rows
+ * (mark, name, a detail, a state in a word), chosen in the header and remembered. Folded into the sidebar's rail, the
+ * marks alone, their names in the tooltip. The project's sessions and Hermes's conversations both use it.
  */
 export function SessionGrid({
   title,
   label,
-  compact = false,
+  layoutKey,
+  count,
   loading = false,
   onNew,
   newLabel,
@@ -22,8 +54,11 @@ export function SessionGrid({
   title: string;
   /** The list's accessible name. */
   label: string;
-  compact?: boolean;
-  /** Two skeleton tiles while the list is read. */
+  /** Where the chosen layout is remembered. */
+  layoutKey: string;
+  /** How many items there are, for the layout until one is chosen. */
+  count: number;
+  /** Two skeletons while the list is read. */
   loading?: boolean;
   onNew: () => void;
   /** The header's + button's label. */
@@ -32,30 +67,55 @@ export function SessionGrid({
   /** Under the grid: a note, a button. */
   after?: ReactNode;
 }) {
+  const compact = useSidebarFolded();
+  const [layout, setLayout] = useLayout(layoutKey, count);
+  const look: SessionLook = compact ? 'rail' : layout;
   return (
     <section aria-label={title} className={compact ? 'flex flex-col items-center' : 'flex flex-col'}>
       {!compact && (
-        <header className="flex items-center justify-between px-2 pt-3.5 pb-1.5 text-[11px] font-medium text-faint">
-          <span>{title}</span>
+        <header className="flex items-center gap-1 pt-3.5 pr-0.5 pb-1.5 pl-2 text-[11px] font-medium text-faint">
+          <span className="flex-1">{title}</span>
+          <div role="group" aria-label={`Show the ${title.toLowerCase()} as`} className="flex items-center">
+            {(
+              [
+                ['grid', LayoutGrid, 'A grid'],
+                ['list', List, 'A list'],
+              ] as const
+            ).map(([id, Icon, name]) => (
+              <IconButton
+                key={id}
+                label={name}
+                size="sm"
+                aria-pressed={layout === id}
+                onClick={() => setLayout(id)}
+                className={layout === id ? 'text-foreground' : 'text-faint'}
+              >
+                <Icon className="size-3.5!" />
+              </IconButton>
+            ))}
+          </div>
           <IconButton label={newLabel} size="sm" onClick={onNew}>
             <Plus className="size-3.5!" />
           </IconButton>
         </header>
       )}
-      <div
-        role="listbox"
-        aria-label={label}
-        className={compact ? 'flex flex-col items-center gap-1' : 'grid grid-cols-3 gap-0.5 px-0.5'}
-      >
-        {children}
+      <div role="listbox" aria-label={label} className={LISTBOX[look]}>
+        <Look value={look}>{children}</Look>
         {loading &&
-          [0, 1].map((i) => (
-            <div key={i} className="flex flex-col items-center gap-1.5 py-2" aria-hidden>
-              <div className="skeleton size-[30px] rounded-[10px]" />
-              {!compact && <div className="skeleton h-2 w-12 rounded" />}
-            </div>
-          ))}
-        {!compact && (
+          [0, 1].map((i) =>
+            look === 'list' ? (
+              <div key={i} className="flex h-9 items-center gap-2.5 px-1.5" aria-hidden>
+                <div className="skeleton size-[22px] rounded-[7px]" />
+                <div className="skeleton h-2 w-24 rounded" />
+              </div>
+            ) : (
+              <div key={i} className="flex flex-col items-center gap-1.5 py-2" aria-hidden>
+                <div className="skeleton size-[30px] rounded-[10px]" />
+                {!compact && <div className="skeleton h-2 w-12 rounded" />}
+              </div>
+            ),
+          )}
+        {look === 'grid' && (
           <button
             type="button"
             onClick={onNew}
@@ -73,46 +133,74 @@ export function SessionGrid({
   );
 }
 
-/** One tile of a `SessionGrid`: its mark over its name; selected, a lifted chip. */
+/**
+ * One item of a `SessionGrid`: in the grid its mark over its name; in the list a row with a detail under the name
+ * and its state in a word; selected, a lifted chip.
+ */
 export function SessionTile({
-  compact = false,
   selected,
   onSelect,
   mark,
   name,
+  detail = null,
+  said = null,
   title,
   menu,
 }: {
-  compact?: boolean;
   selected: boolean;
   onSelect: () => void;
-  mark: ReactNode;
+  /** Its mark (a creature, a folder, Hermes), drawn at the look's size. */
+  mark: (size: number) => ReactNode;
   name: string;
-  /** The tooltip: what the tile is, in a line. */
+  /** The list row's second line: a branch, a date. */
+  detail?: ReactNode;
+  /** The list row's state in a word, and the colour it says it in. */
+  said?: { word: string; tone: string } | null;
+  /** The tooltip: what the item is, in a line. */
   title: string;
   /** Its menu: on a right click, the context-menu key or Shift+F10. */
   menu: () => MenuItem[];
 }) {
   const { openMenu, menuKey } = useOverlay();
+  const look = useSessionLook();
+  const chip = selected
+    ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
+    : 'text-muted hover:bg-hover hover:text-foreground';
+  const shared = {
+    type: 'button' as const,
+    role: 'option',
+    'aria-selected': selected,
+    'aria-label': name,
+    onClick: onSelect,
+    onContextMenu: (e: React.MouseEvent) => openMenu(e, menu()),
+    onKeyDown: (e: React.KeyboardEvent) => menuKey(e, menu),
+  };
+  if (look === 'list') {
+    return (
+      <button
+        {...shared}
+        title={title}
+        className={`flex h-9 press items-center gap-2.5 rounded-control px-1.5 text-left ${chip}`}
+      >
+        {mark(MARK_SIZE.list)}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate leading-4">{name}</span>
+          {detail && <span className="truncate text-[11px] leading-[14px] text-faint">{detail}</span>}
+        </span>
+        {said && <span className={`shrink-0 text-[11px] font-medium ${said.tone}`}>{said.word}</span>}
+      </button>
+    );
+  }
+  const compact = look === 'rail';
   return (
     <button
-      type="button"
-      role="option"
-      aria-selected={selected}
-      aria-label={name}
+      {...shared}
       title={compact ? title : undefined}
-      onClick={onSelect}
-      onContextMenu={(e) => openMenu(e, menu())}
-      onKeyDown={(e) => menuKey(e, menu)}
       className={`flex press flex-col items-center rounded-[10px] text-[11px] leading-[15px] ${
         compact ? 'p-1' : 'gap-1 px-0.5 pt-2 pb-1.5'
-      } ${
-        selected
-          ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
-          : 'text-muted hover:bg-hover hover:text-foreground'
-      }`}
+      } ${chip}`}
     >
-      {mark}
+      {mark(MARK_SIZE[look])}
       {!compact && (
         <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
           {name}

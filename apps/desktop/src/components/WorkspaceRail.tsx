@@ -1,5 +1,5 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { FolderGit2 } from 'lucide-react';
+import { FolderGit2, FolderInput } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
@@ -16,9 +16,10 @@ import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
 import { Input } from './ui';
 
 /**
- * The project's sessions in the sidebar, as creatures: the project's folder, then each session (a worktree). The one
- * chosen is where the explorer, the Code tab, search, problems and new terminals work. Folded into the code
- * session's rail (`compact`), they are the creatures alone, their names in the tooltip.
+ * The project's sessions in the sidebar: the project's folder, then each session (a worktree). The one chosen is where
+ * the explorer, the Code tab, search, problems and new terminals work. A grid of creatures or a list of rows (avatar,
+ * name, branch, state), chosen in the header and remembered; folded into the rail, the creatures alone, their names in
+ * the tooltip.
  */
 type Status = 'working' | 'waiting' | 'news' | 'stopped';
 
@@ -37,17 +38,21 @@ const STATUS_STATES: Record<Status, CreatureState> = {
   stopped: 'idle',
 };
 
+/** The state a list row says in words, in its colour. */
+const STATUS_WORDS: Record<Exclude<Status, 'stopped'>, { word: string; tone: string }> = {
+  working: { word: 'Working', tone: 'text-accent-text' },
+  waiting: { word: 'Done', tone: 'text-success' },
+  news: { word: 'Needs you', tone: 'text-warning' },
+};
+
 export function WorkspaceRail({
   project,
   onChoose,
   onNewSession,
   onImport,
   agents = new Map(),
-  compact = false,
 }: {
   project: Project;
-  /** The code session's rail: creatures only. */
-  compact?: boolean;
   /** The folders an agent's terminal or chat is open in, and that agent. */
   agents?: ReadonlyMap<string, AgentKind | null>;
   onChoose: (path: string | null) => void;
@@ -172,19 +177,25 @@ export function WorkspaceRail({
     <SessionGrid
       title="Sessions"
       label="Where to work"
-      compact={compact}
+      layoutKey="ava.sessions.layout"
+      count={sessions.length + 1}
       loading={!data}
       onNew={onNewSession}
       newLabel="New session"
       after={
         <>
+          {/* Worktrees AVA did not open: a quiet line, not a call to action. */}
           {outside > 0 && onImport && (
             <button
               type="button"
               onClick={onImport}
-              className="mx-2 mt-2 rounded-control px-2 py-1.5 text-left text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-100 hover:text-foreground"
+              className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
             >
-              {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
+              <FolderInput className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {outside === 1 ? 'A worktree' : `${outside} worktrees`} outside AVA
+              </span>
+              <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Bring in</span>
             </button>
           )}
           {data && sessions.length === 0 && (
@@ -197,12 +208,12 @@ export function WorkspaceRail({
       }
     >
       <Item
-        compact={compact}
         selected={current === null}
         onSelect={() => onChoose(null)}
         kind={agents.get(project.path ?? '') ?? null}
         folder
         name={folderName}
+        branch={data?.branch ?? null}
         title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
         status={status(project.path)}
         menu={folderMenu}
@@ -220,11 +231,12 @@ export function WorkspaceRail({
         return (
           <Item
             key={session.path}
-            compact={compact}
             selected={current === session.path}
             onSelect={() => onChoose(session.path)}
             kind={session.agent ?? agents.get(session.path) ?? null}
             name={session.name}
+            branch={session.branch ?? 'detached'}
+            branchState={state}
             title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
             status={status(session.path)}
             menu={() => [
@@ -240,17 +252,17 @@ export function WorkspaceRail({
 }
 
 function Item({
-  compact,
   selected,
   onSelect,
   kind,
   folder = false,
   name,
+  branch,
+  branchState,
   title,
   status,
   menu,
 }: {
-  compact: boolean;
   status: Status;
   /** Its menu: on a right click, the context-menu key or Shift+F10. */
   menu: () => MenuItem[];
@@ -261,31 +273,43 @@ function Item({
   /** The project's own folder: a folder unless an agent works there. */
   folder?: boolean;
   name: string;
+  branch: string | null;
+  /** What git says of the branch: merged, stale. */
+  branchState?: ReturnType<typeof sessionState>;
   title: string;
 }) {
   const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
-  const mark =
+  const mark = (size: number) =>
     folder && status === 'stopped' ? (
-      <span className="grid size-[30px] shrink-0 place-items-center rounded-[10px] bg-hover text-muted">
-        <FolderGit2 className="size-4" />
+      <span
+        className="grid shrink-0 place-items-center rounded-[30%] bg-hover text-muted"
+        style={{ width: size, height: size }}
+      >
+        <FolderGit2 className={size < 26 ? 'size-3.5' : 'size-4'} />
       </span>
     ) : (
       <Creature
         kind={kind}
         state={STATUS_STATES[status]}
-        size={compact ? 26 : 30}
+        size={size}
         pulse={status === 'news'}
         ring={ring}
         title={`${title} · ${STATUS_LABELS[status]}`}
       />
     );
+  // The list row says the agent's state first; with no agent, what git says of the branch.
+  let said: { word: string; tone: string } | null = null;
+  if (status !== 'stopped') said = STATUS_WORDS[status];
+  else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
+  else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
   return (
     <SessionTile
-      compact={compact}
       selected={selected}
       onSelect={onSelect}
       mark={mark}
       name={name}
+      detail={<span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>}
+      said={said}
       title={title}
       menu={menu}
     />

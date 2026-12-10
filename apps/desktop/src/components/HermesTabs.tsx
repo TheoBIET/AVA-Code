@@ -376,6 +376,8 @@ function HermesConversation({ install, container }: { install: string; container
         <SessionGrid
           title="Conversations"
           label="Hermes's conversations"
+          layoutKey="ava.hermes.layout"
+          count={sessions?.length ?? 0}
           loading={sessions === null}
           onNew={newConversation}
           newLabel="New conversation"
@@ -389,14 +391,16 @@ function HermesConversation({ install, container }: { install: string; container
                 adopted.current = null;
                 setSession(s.id);
               }}
-              mark={
+              mark={(size) => (
                 <HermesMark
                   state={s.id === session && running ? 'working' : 'idle'}
-                  size={30}
+                  size={size}
                   ring={s.id === session ? 'var(--ava-selected)' : 'var(--ava-glass-ring)'}
                 />
-              }
+              )}
               name={s.title || 'Untitled'}
+              detail={[s.source, formatAgo(s.lastActivity)].filter(Boolean).join(' · ')}
+              said={s.id === session && running ? { word: 'Working', tone: 'text-accent-text' } : null}
               title={[s.title || 'Untitled', s.source, formatAgo(s.lastActivity), `${s.messages} messages`].join(' · ')}
               menu={() => [
                 { label: 'Open', onSelect: () => !running && setSession(s.id) },
