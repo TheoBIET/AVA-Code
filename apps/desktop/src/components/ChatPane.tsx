@@ -1,20 +1,28 @@
-import { ArrowDown, Loader2, PanelRight, SquareTerminal } from 'lucide-react';
+import { ArrowDown, GitBranch, MessageSquare, PanelRight, SquareTerminal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type AgentKind, type ChatEvent } from '@/lib/api';
-import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
+import { AGENT_NAMES, type AgentKind, type ChatEvent, type Project } from '@/lib/api';
+import { type ChatRow, type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
 import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
+import { keyOf } from '@/lib/tasks';
 
 import { ChatComposer } from './chat/ChatComposer';
-import { type Focus, grouped, Row, Tools } from './chat/ChatRows';
+import { type Focus, formatElapsed, grouped, Row, type ToolRow, Tools, toolKind } from './chat/ChatRows';
 import { ChatSidePanel } from './chat/ChatSidePanel';
+import { Creature, type CreatureState } from './Creature';
 import { plainText } from './MarkdownEditor';
-import { ProviderIcon } from './ProviderIcon';
+import { useSessionsWithAgent } from './room/useRoomAgents';
+import { type TabOption, Tabs } from './Tabs';
 import { IconButton } from './ui';
+
+const VIEWS: TabOption<'chat' | 'terminal'>[] = [
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+];
 
 /** The agents of the chats, by chat: to end one before its conversation goes on elsewhere. */
 const processes = new Map<string, number>();
@@ -39,6 +47,7 @@ const draftKey = (chatId: string) => `ava.chat.draft.${chatId}`;
  */
 export function ChatPane({
   projectId,
+  project = null,
   chatId,
   agent,
   workspace,
@@ -53,6 +62,8 @@ export function ChatPane({
   onSwitch,
 }: {
   projectId: string;
+  /** For the session's task, shown in the bar and the side panel. */
+  project?: Project | null;
   chatId: string;
   agent: AgentKind;
   /** The folder the agent works in: its activity shows on the session. */
@@ -286,88 +297,136 @@ export function ChatPane({
 
   const groups = useMemo(() => grouped(chat.rows), [chat.rows]);
   const last = chat.rows.at(-1);
-  const working =
-    running &&
-    !chat.rows.some((r) => r.kind === 'permission' && r.answer === null) &&
-    !(last?.kind === 'assistant' && last.streaming);
+  const asking = chat.rows.some((r) => r.kind === 'permission' && r.answer === null);
+  const working = running && !asking && !(last?.kind === 'assistant' && last.streaming);
+  let state: CreatureState = 'idle';
+  if (asking) state = 'waiting';
+  else if (running) state = 'working';
+  else if (!stopped && chat.rows.some((r) => r.kind === 'assistant')) state = 'done';
+
+  // The session the chat runs in: its name, branch and task, in the bar.
+  const sessions = useSessionsWithAgent(projectId);
+  const session = sessions.find((s) => s.path === workspace) ?? null;
+  const task = (session?.taskId && project?.tasks.find((t) => t.id === session.taskId)) || null;
+
+  // Once the thread runs under the bar, the bar turns to glass; the composer floats over the thread's end.
+  const [scrolled, setScrolled] = useState(false);
+  const composer = useRef<HTMLDivElement>(null);
+  const [composerHeight, setComposerHeight] = useState(120);
+  useEffect(() => {
+    const el = composer.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setComposerHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <div className="flex min-h-0 flex-1 bg-window">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3 text-[12px] text-muted">
-          <ProviderIcon kind={agent} className="size-3.5 shrink-0" />
-          <span className="shrink-0 font-medium whitespace-nowrap text-foreground">{AGENT_NAMES[agent]}</span>
-          {chat.model && <span className="truncate font-mono">{chat.model}</span>}
+    <div className="flex min-h-0 flex-1">
+      <div className="@container/chat relative min-h-0 min-w-0 flex-1">
+        <div
+          ref={scroller}
+          className="absolute inset-0 isolate overflow-y-auto"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            pinned.current = bottom;
+            if (bottom !== atBottom) setAtBottom(bottom);
+            const under = el.scrollTop > 4;
+            if (under !== scrolled) setScrolled(under);
+          }}
+        >
+          <div
+            ref={content}
+            style={{ paddingBottom: composerHeight + 40 }}
+            className="mx-auto flex w-[min(680px,100%-48px)] flex-col gap-[22px] pt-[68px] text-[14px] leading-[22px]"
+          >
+            {chat.rows.length === 0 && !running && (
+              <p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>
+            )}
+            {groups.map((group) =>
+              group.kind === 'tools' ? (
+                <Tools key={group.key} tools={group.tools} focus={focus} />
+              ) : (
+                <Row
+                  key={group.key}
+                  row={group.row}
+                  projectId={projectId}
+                  onOpenFile={onOpenFile}
+                  onAnswer={answer}
+                  onRestart={() => setGeneration((g) => g + 1)}
+                  onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
+                  agent={agent}
+                />
+              ),
+            )}
+            {queue.map((text, i) => (
+              <p
+                key={`${i}-${text}`}
+                className="ml-auto max-w-[78%] truncate rounded-[16px_16px_6px_16px] px-3.5 py-[9px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]"
+              >
+                <span className="text-faint">Queued · </span>
+                {text}
+              </p>
+            ))}
+            {working && <Working agent={agent} rows={chat.rows} />}
+          </div>
+        </div>
+        {/* The bar: the agent as its creature, where it works, Chat or Terminal, and the side panel. */}
+        <header
+          className={`absolute inset-x-2 top-2 z-10 flex h-11 items-center gap-2 rounded-[14px] pr-1.5 pl-2.5 transition-[background-color,box-shadow] duration-200 ${
+            scrolled ? 'glass' : ''
+          }`}
+        >
+          <Creature kind={agent} state={state} size={22} ring="var(--color-glass-ring)" />
+          <span className="shrink-0 font-semibold whitespace-nowrap">{session?.name ?? AGENT_NAMES[agent]}</span>
+          {session?.branch && (
+            <span
+              title={`Branch ${session.branch}`}
+              className="rounded-chip hidden h-[22px] min-w-0 items-center gap-1.5 px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex"
+            >
+              <GitBranch className="size-3.5 shrink-0" />
+              <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
+              {session.ahead > 0 && <span className="num shrink-0 text-faint">↑{session.ahead}</span>}
+            </span>
+          )}
+          {task && project && (
+            <span
+              className="rounded-chip bg-accent-soft text-accent-text shrink-0 px-1.5 text-xs leading-[22px]"
+              title={task.title}
+            >
+              {keyOf(project, task)}
+            </span>
+          )}
+          {chat.model && !session && <span className="truncate font-mono text-xs text-faint">{chat.model}</span>}
           <span className="flex-1" />
-          <IconButton label="Open as terminal" size="sm" onClick={onSwitch}>
-            <SquareTerminal />
-          </IconButton>
+          <Tabs
+            label="Show the agent as"
+            value="chat"
+            options={VIEWS}
+            onChange={(view) => view === 'terminal' && onSwitch()}
+          />
           <IconButton
-            label={panel ? 'Hide tools, processes and terminal' : 'Show tools, processes and terminal'}
-            size="sm"
+            label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}
             aria-pressed={panel}
-            className={panel ? 'text-foreground' : ''}
+            className={panel ? 'bg-active text-foreground' : ''}
             onClick={togglePanel}
           >
             <PanelRight />
           </IconButton>
         </header>
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          <div
-            ref={scroller}
-            className="min-h-0 flex-1 overflow-y-auto"
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-              pinned.current = bottom;
-              if (bottom !== atBottom) setAtBottom(bottom);
-            }}
+        {!atBottom && (
+          <IconButton
+            label="Scroll to the latest message"
+            variant="secondary"
+            onClick={scrollToBottom}
+            style={{ bottom: composerHeight + 28 }}
+            className="absolute left-1/2 z-10 -translate-x-1/2 rounded-full"
           >
-            <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 text-[13px]">
-              {chat.rows.length === 0 && !running && (
-                <p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>
-              )}
-              {groups.map((group) =>
-                group.kind === 'tools' ? (
-                  <Tools key={group.key} tools={group.tools} focus={focus} />
-                ) : (
-                  <Row
-                    key={group.key}
-                    row={group.row}
-                    projectId={projectId}
-                    onOpenFile={onOpenFile}
-                    onAnswer={answer}
-                    onRestart={() => setGeneration((g) => g + 1)}
-                    onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
-                    agent={agent}
-                  />
-                ),
-              )}
-              {queue.map((text, i) => (
-                <p key={`${i}-${text}`} className="truncate rounded-lg px-3 py-1 text-muted">
-                  Queued · {text}
-                </p>
-              ))}
-              {working && (
-                <p className="flex items-center gap-2 text-muted">
-                  <Loader2 className="size-3.5 animate-spin" />
-                  Working
-                </p>
-              )}
-            </div>
-          </div>
-          {!atBottom && (
-            <IconButton
-              label="Scroll to the latest message"
-              variant="secondary"
-              onClick={scrollToBottom}
-              className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2 bg-panel"
-            >
-              <ArrowDown />
-            </IconButton>
-          )}
-        </div>
-        <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-1 pb-4">
+            <ArrowDown />
+          </IconButton>
+        )}
+        <div ref={composer} className="absolute bottom-3.5 left-1/2 z-10 w-[min(712px,100%-32px)] -translate-x-1/2">
           <ChatComposer
             projectId={projectId}
             agentName={AGENT_NAMES[agent]}
@@ -379,6 +438,8 @@ export function ChatPane({
             running={running}
             stopped={stopped}
             cost={chat.cost}
+            model={chat.model}
+            mode={mode}
           />
         </div>
       </div>
@@ -390,12 +451,46 @@ export function ChatPane({
           running={running}
           projectId={projectId}
           workspace={workspace}
+          task={task}
+          project={project}
+          cost={chat.cost}
           visible={visible && panel}
           onJump={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
           onOpenFile={onOpenFile}
-          onClose={togglePanel}
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The agent at work, under the thread: its creature, what it does now (the call that runs, else "Working") and for
+ * how long this turn has run. Still: only the creature's badge says it lives.
+ */
+function Working({ agent, rows }: { agent: AgentKind; rows: ChatRow[] }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const latest = [...rows].reverse();
+  const tool = latest.find((r): r is ToolRow => r.kind === 'tool' && r.status === 'running');
+  const asked = latest.find((r) => r.kind === 'user');
+  const since = asked && 'at' in asked ? asked.at : undefined;
+  return (
+    <p className="flex items-center gap-2.5 text-[13px]">
+      <Creature kind={agent} state="working" size={20} ring="var(--color-window)" />
+      <span className="min-w-0 truncate text-muted">
+        {tool ? (
+          <>
+            {toolKind(tool.name).verb === tool.name ? tool.name : toolKind(tool.name).verb}{' '}
+            <span className="font-mono text-[12px]">{tool.summary}</span>
+          </>
+        ) : (
+          'Working'
+        )}
+      </span>
+      {since !== undefined && <span className="num shrink-0 text-faint">· {formatElapsed(now - since)}</span>}
+    </p>
   );
 }

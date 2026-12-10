@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/react';
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, AtSign, ShieldCheck, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, type SlashCommand } from '@/lib/api';
@@ -79,6 +79,8 @@ export function ChatComposer({
   running,
   stopped,
   cost,
+  model,
+  mode,
 }: {
   projectId: string;
   agentName: string;
@@ -91,6 +93,9 @@ export function ChatComposer({
   running: boolean;
   stopped: boolean;
   cost: number | null;
+  model: string | null;
+  /** Claude Code's permission mode, or Codex's approval setting. */
+  mode: string | null;
 }) {
   const editor = useRef<Editor | null>(null);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
@@ -174,16 +179,16 @@ export function ChatComposer({
   }
 
   return (
-    <div className="relative rounded-lg border border-border-strong bg-panel focus-within:border-accent">
+    <div className="glass relative rounded-[18px] pt-3 pr-2.5 pb-2 pl-3.5 transition-shadow duration-200 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-accent)_22%,transparent),0_18px_40px_-14px_var(--ava-glass-depth)]">
       {open && (
         <div
           ref={list}
           role="listbox"
           aria-label={trigger.kind === 'command' ? 'Commands' : 'Files'}
-          className="absolute inset-x-0 bottom-full z-20 mb-1 max-h-72 overflow-y-auto rounded-lg border border-border-strong bg-panel py-1"
+          className="rounded-plate absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 animate-lift overflow-y-auto bg-panel p-[5px] shadow-[inset_0_0_0_1px_var(--color-border-strong),0_18px_40px_-14px_var(--ava-glass-depth)]"
         >
           {items.length === 0 && (
-            <p className="px-3 py-1.5 text-muted">
+            <p className="px-2.5 py-1.5 text-muted">
               {emptyText(trigger.kind, trigger.kind === 'command' ? commands === null : files === null, agentName)}
             </p>
           )}
@@ -198,7 +203,7 @@ export function ChatComposer({
               onMouseDown={(e) => e.preventDefault()}
               onMouseMove={() => i !== current && setActive(i)}
               onClick={() => pick(item)}
-              className={`flex h-8 w-full cursor-default items-center gap-2 px-3 text-left ${i === current ? 'bg-active' : ''}`}
+              className={`rounded-control flex h-8 w-full cursor-default items-center gap-2 px-2.5 text-left ${i === current ? 'bg-active' : ''}`}
             >
               {item.kind === 'command' ? (
                 <>
@@ -226,34 +231,71 @@ export function ChatComposer({
           ))}
         </div>
       )}
-      <div className="max-h-48 overflow-y-auto px-3 pt-2 text-[13px]">
+      <div className="max-h-48 min-h-10 overflow-y-auto px-0.5 text-[14px] leading-[22px]">
         <MarkdownEditor
           value={draft}
           onChange={onDraft}
           onSubmit={onSubmit}
           submitOnEnter
           label={`Message ${agentName}`}
-          placeholder={stopped ? 'The agent stopped.' : `Message ${agentName}, / for commands, @ for files`}
+          placeholder={stopped ? 'The agent stopped.' : `Reply to ${agentName}, / for commands, @ for a file`}
           onKeyDown={onKeyDown}
           onCaret={onCaret}
           editorRef={editor}
         />
       </div>
-      <div className="flex h-9 items-center gap-2 px-2">
-        <span className="flex-1 truncate px-1 text-[11px] text-muted">
-          {cost !== null && `Last turn $${cost.toFixed(2)} · `}Enter sends, Shift+Enter adds a line
+      <div className="flex h-8 items-center gap-1">
+        <IconButton
+          label="Mention a file (@)"
+          onClick={() =>
+            editor.current
+              ?.chain()
+              .focus()
+              .insertContent(draft.trim() ? ' @' : '@')
+              .run()
+          }
+        >
+          <AtSign />
+        </IconButton>
+        {mode && (
+          <span
+            title="Permission mode, from Settings › Agents"
+            className="rounded-chip ml-1 inline-flex h-[22px] items-center gap-1.5 px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
+          >
+            <ShieldCheck className="size-3.5" />
+            {modeLabel(mode)}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate px-1.5 text-right text-xs text-faint">
+          {[agentName, model].filter(Boolean).join(' · ')}
+          {cost !== null && ` · last turn $${cost.toFixed(2)}`}
         </span>
         {running ? (
-          <Button variant="secondary" onClick={onStop} aria-label="Stop">
+          <Button variant="secondary" onClick={onStop} aria-label="Stop" className="rounded-full">
             <Square className="fill-current" />
             Stop
           </Button>
         ) : (
-          <IconButton label="Send" variant="primary" disabled={!draft.trim() || stopped} onClick={onSubmit}>
+          <IconButton
+            label="Send (Enter; Shift+Enter adds a line)"
+            variant="primary"
+            disabled={!draft.trim() || stopped}
+            onClick={onSubmit}
+            className="ml-1 size-[30px]! rounded-full"
+          >
             <ArrowUp />
           </IconButton>
         )}
       </div>
     </div>
   );
+}
+
+/** `acceptEdits` reads "Accept edits", `on-request` "On request". */
+function modeLabel(mode: string): string {
+  const words = mode
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[-_]/g, ' ')
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

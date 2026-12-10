@@ -229,7 +229,8 @@ textarea {
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
   --ease-in-quick: cubic-bezier(0.5, 0, 0.75, 0);
-  --animate-enter: ava-enter 200ms var(--ease-out-soft) both;
+  /* Backwards only: a fill that outlives the entrance keeps the view composited, and glass inside it stops blurring. */
+  --animate-enter: ava-enter 200ms var(--ease-out-soft) backwards;
   --animate-pop: ava-lift 260ms var(--ease-out-soft) both;
   --animate-lift: ava-lift 260ms var(--ease-out-soft) both;
   --animate-fade: ava-fade 160ms ease-out both;
@@ -767,10 +768,10 @@ textarea {
   }
 }
 
-/* Markdown in a chat reply: tighter than a README, made for answers (headings, tables, code blocks with a header). */
+/* Markdown in a chat reply: the reading size, tighter than a README, made for answers (headings, tables, code blocks). */
 .chat-markdown .readme {
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 22px;
 
   & > :last-child {
     margin-bottom: 0;

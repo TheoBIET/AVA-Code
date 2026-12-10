@@ -1,39 +1,55 @@
-import { ChevronRight, X } from 'lucide-react';
+import { Check, CircleDashed, Loader2 } from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import { api, type ChatProcess } from '@/lib/api';
+import { api, type ChatProcess, type Project } from '@/lib/api';
 import type { ChatRow } from '@/lib/chatRows';
-import { formatBytes } from '@/lib/format';
+import { baseName, formatBytes } from '@/lib/format';
 import { native } from '@/lib/native';
+import { keyOf } from '@/lib/tasks';
 
+import { FileIcon } from '../FileExplorer';
+import { type TabOption, Tabs } from '../Tabs';
 import { TerminalPane } from '../TerminalPane';
-import { IconButton } from '../ui';
-import { formatElapsed, StatusIcon, type ToolRow } from './ChatRows';
+import { formatElapsed, type ToolRow, toolKind } from './ChatRows';
 
-const MIN_WIDTH = 240;
+const MIN_WIDTH = 260;
 const MAX_WIDTH = 640;
-const WIDTH = 320;
+const WIDTH = 312;
 
-type Section = 'tools' | 'processes' | 'terminal';
+type Tab = 'activity' | 'changes' | 'terminal';
 
-function savedSections(): Record<Section, boolean> {
-  const sections = { tools: true, processes: true, terminal: false };
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem('ava.chat.sections') ?? '{}');
-    if (typeof saved !== 'object' || saved === null) return sections;
-    for (const key of ['tools', 'processes', 'terminal'] as const) {
-      const value: unknown = Reflect.get(saved, key);
-      if (typeof value === 'boolean') sections[key] = value;
-    }
-  } catch {
-    // A broken value: the defaults.
-  }
-  return sections;
+const savedTab = (): Tab => {
+  const saved = localStorage.getItem('ava.chat.tab');
+  return saved === 'changes' || saved === 'terminal' ? saved : 'activity';
+};
+
+/** A task's checklist, from its Markdown: `- [x] done` and `- [ ] to do`. */
+function checklistItems(description: string): { done: boolean; text: string }[] {
+  return description.split('\n').flatMap((line) => {
+    const item = /^\s*[-*+] \[( |x|X)\] (.+)$/.exec(line);
+    return item ? [{ done: item[1] !== ' ', text: item[2] ?? '' }] : [];
+  });
+}
+
+/** `code` in an item, in the mono face. */
+function withCode(text: string): ReactNode[] {
+  return text.split(/(`[^`]+`)/).map((part, i) =>
+    part.startsWith('`') && part.endsWith('`') && part.length > 1 ? (
+      // oxlint-disable-next-line react/no-array-index-key -- the parts of one line, never reordered.
+      <code key={i} className="font-mono text-[11.5px]">
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    ),
+  );
 }
 
 /**
- * Beside a chat: every tool call of the conversation (newest first, a click shows it in the chat), the processes the
- * agent runs, live, and a terminal in the chat's folder. Toggled from the chat's header; dragged to resize.
+ * Beside a chat, on a plate: Activity (the session's task and its checklist, every tool call of the conversation,
+ * newest first, a click shows it in the chat, the processes the agent runs, live, and what the conversation used),
+ * Changes (the files the agent edited) and a Terminal in the chat's folder. Toggled from the chat's bar; dragged to
+ * resize.
  */
 export function ChatSidePanel({
   shown,
@@ -42,10 +58,12 @@ export function ChatSidePanel({
   running,
   projectId,
   workspace,
+  task,
+  project,
+  cost,
   visible,
   onJump,
   onOpenFile,
-  onClose,
 }: {
   /** Hidden, it stays mounted: its terminal keeps running. */
   shown: boolean;
@@ -55,19 +73,34 @@ export function ChatSidePanel({
   running: boolean;
   projectId: string;
   workspace: string | null;
+  /** The task of the session the chat runs in, when it has one. */
+  task: Project['tasks'][number] | null;
+  project: Project | null;
+  /** The last turn's cost, when the agent says. */
+  cost: number | null;
   visible: boolean;
   onJump: (tool: string) => void;
   onOpenFile: (path: string) => void;
-  onClose: () => void;
 }) {
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.chat.panelWidth')) || WIDTH);
-  const [open, setOpen] = useState(savedSections);
+  const [tab, setTabState] = useState<Tab>(savedTab);
+  // The terminal keeps its shell once opened, whichever tab shows.
+  const [terminal, setTerminal] = useState(tab === 'terminal');
+  if (tab === 'terminal' && !terminal) setTerminal(true);
   const tools = useMemo(() => rows.filter((r): r is ToolRow => r.kind === 'tool').reverse(), [rows]);
+  // The files the agent wrote, newest first, each once.
+  const changes = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const tool of tools) {
+      if (toolKind(tool.name).id !== 'edit' || !tool.summary || tool.status === 'failed') continue;
+      seen.set(tool.summary, (seen.get(tool.summary) ?? 0) + 1);
+    }
+    return [...seen.entries()].map(([path, edits]) => ({ path, edits }));
+  }, [tools]);
 
-  function toggle(section: Section) {
-    const next = { ...open, [section]: !open[section] };
-    setOpen(next);
-    localStorage.setItem('ava.chat.sections', JSON.stringify(next));
+  function setTab(next: Tab) {
+    setTabState(next);
+    localStorage.setItem('ava.chat.tab', next);
   }
 
   function resize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -88,11 +121,19 @@ export function ChatSidePanel({
     target.addEventListener('pointerup', onUp);
   }
 
+  const tabs: TabOption<Tab>[] = [
+    { id: 'activity', label: 'Activity' },
+    { id: 'changes', label: changes.length ? `Changes ${changes.length}` : 'Changes' },
+    { id: 'terminal', label: 'Terminal' },
+  ];
+  const started = rows.find((r) => 'at' in r && r.at !== undefined);
+  const startedAt = started && 'at' in started ? started.at : undefined;
+
   return (
     <aside
       aria-label="Chat details"
       style={{ width }}
-      className={`relative min-h-0 max-w-[45%] shrink-0 flex-col border-l border-border bg-window ${shown ? 'flex' : 'hidden'}`}
+      className={`rounded-plate relative my-2 mr-2 min-h-0 max-w-[45%] shrink-0 flex-col bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${shown ? 'flex' : 'hidden'}`}
     >
       <div
         role="separator"
@@ -103,86 +144,135 @@ export function ChatSidePanel({
           setWidth(WIDTH);
           localStorage.removeItem('ava.chat.panelWidth');
         }}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
+        className="absolute inset-y-3 -left-1.5 z-10 w-2 cursor-col-resize rounded-full hover:bg-accent/30"
       />
-      <Part
-        title="Tools"
-        count={tools.length || null}
-        open={open.tools}
-        onToggle={() => toggle('tools')}
-        action={
-          <IconButton label="Hide the panel" size="sm" onClick={onClose}>
-            <X className="size-3.5" />
-          </IconButton>
-        }
-      >
-        <ToolList tools={tools} onJump={onJump} />
-      </Part>
-      <Part title="Processes" open={open.processes} onToggle={() => toggle('processes')}>
-        <Processes process={process} running={running} live={visible && open.processes} />
-      </Part>
-      <Part title="Terminal" open={open.terminal} onToggle={() => toggle('terminal')} last keep>
-        <div className="flex min-h-0 flex-1 flex-col bg-panel">
+      <div className="shrink-0 px-2 pt-2 pb-1">
+        <Tabs
+          label="Chat details"
+          value={tab}
+          options={tabs}
+          onChange={setTab}
+          className="[&>button]:flex-1 [&>button]:justify-center"
+        />
+      </div>
+      {tab === 'activity' && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {task && project && (
+            <Section
+              title="Task"
+              aside={
+                <span className="rounded-chip bg-accent-soft text-accent-text px-1.5 text-[11.5px] leading-5">
+                  {keyOf(project, task)}
+                </span>
+              }
+            >
+              <p className="mb-2 font-medium">{task.title}</p>
+              {checklistItems(task.description).length > 0 && (
+                <ul className="flex flex-col gap-1.5 text-[12.5px] text-muted">
+                  {checklistItems(task.description).map((item, i) => (
+                    // oxlint-disable-next-line react/no-array-index-key -- the checklist's lines, in their order.
+                    <li key={i} className={`flex items-start gap-2 ${item.done ? 'text-foreground' : ''}`}>
+                      {item.done ? (
+                        <Check className="mt-[3px] size-3 shrink-0 text-success" aria-label="Done" />
+                      ) : (
+                        <CircleDashed className="mt-[3px] size-3 shrink-0 text-faint" aria-label="To do" />
+                      )}
+                      <span className="min-w-0">{withCode(item.text)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Section>
+          )}
+          <Section title="Tool calls" count={tools.length}>
+            <ToolList tools={tools} onJump={onJump} />
+          </Section>
+          <Section title="Processes">
+            <Processes process={process} running={running} live={visible} />
+          </Section>
+          <div className="mt-auto grid shrink-0 grid-cols-3 gap-2 px-3.5 py-3 shadow-[0_-1px_0_var(--color-border)]">
+            <Figure label="Tool calls" value={String(tools.length)} />
+            <Figure label="Last turn" value={cost === null ? '—' : `$${cost.toFixed(2)}`} />
+            <Figure label="Time" value={startedAt === undefined ? '—' : formatElapsed(Date.now() - startedAt)} />
+          </div>
+        </div>
+      )}
+      {tab === 'changes' && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+          {changes.length === 0 ? (
+            <p className="px-1.5 py-2 text-[12.5px] text-muted">No file changed in this chat yet.</p>
+          ) : (
+            <ul className="flex flex-col">
+              {changes.map((change) => (
+                <li key={change.path}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(change.path)}
+                    title={`Open ${change.path}`}
+                    className="flex h-8 w-full cursor-default items-center gap-2 rounded-[7px] px-1.5 text-left text-[12.5px] hover:bg-hover"
+                  >
+                    <FileIcon name={baseName(change.path)} className="size-4 shrink-0" />
+                    <span className="shrink-0">{baseName(change.path)}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint" dir="rtl">
+                      {change.path.split('/').slice(0, -1).join('/')}
+                    </span>
+                    {change.edits > 1 && <span className="num shrink-0 text-[11.5px] text-faint">×{change.edits}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {terminal && (
+        <div
+          className={`rounded-b-plate min-h-0 flex-1 flex-col overflow-hidden ${tab === 'terminal' ? 'flex' : 'hidden'}`}
+        >
           <TerminalPane
             projectId={projectId}
             command={null}
             agent={null}
             dir={workspace}
-            visible={visible && open.terminal}
+            visible={visible && tab === 'terminal'}
             onTitle={() => {}}
             onOpenFile={(path) => onOpenFile(path)}
           />
         </div>
-      </Part>
+      )}
     </aside>
   );
 }
 
-/** A section of the panel: a header that folds it, and its body sharing the height with the other open ones. */
-function Part({
+/** A part of the Activity tab, under a hairline: its title and count, then its body. */
+function Section({
   title,
   count = null,
-  open,
-  onToggle,
-  action,
-  last = false,
-  keep = false,
+  aside = null,
   children,
 }: {
   title: string;
   count?: number | null;
-  open: boolean;
-  onToggle: () => void;
-  action?: ReactNode;
-  last?: boolean;
-  /** Stays mounted once opened (a terminal keeps its shell while folded). */
-  keep?: boolean;
+  aside?: ReactNode;
   children: ReactNode;
 }) {
-  const [opened, setOpened] = useState(open);
-  if (open && !opened) setOpened(true);
-  const mounted = open || (keep && opened);
   return (
-    <section
-      className={`flex min-h-0 flex-col ${open ? 'flex-1 basis-0' : ''} ${last && !open ? '' : 'border-b border-border'}`}
-    >
-      <div className="flex h-8 shrink-0 items-center gap-1 pr-1.5 pl-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={onToggle}
-          className="flex h-6 min-w-0 flex-1 cursor-default items-center gap-1.5 rounded px-1 text-[12px] font-medium text-foreground hover:bg-hover"
-        >
-          <ChevronRight className={`size-3.5 shrink-0 text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
-          {title}
-          {count !== null && <span className="font-normal text-muted tabular-nums">{count}</span>}
-        </button>
-        {action}
-      </div>
-      {mounted && (
-        <div className={`min-h-0 flex-1 flex-col overflow-y-auto ${open ? 'flex' : 'hidden'}`}>{children}</div>
-      )}
+    <section className="shrink-0 px-3.5 py-3 [&+&]:shadow-[0_-1px_0_var(--color-border)]">
+      <h3 className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
+        {title}
+        {count !== null && <span className="num font-normal text-faint">{count}</span>}
+        {aside}
+      </h3>
+      {children}
     </section>
+  );
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col">
+      <span className="text-[11.5px] text-faint">{label}</span>
+      <span className="num truncate font-semibold">{value}</span>
+    </div>
   );
 }
 
@@ -195,25 +285,37 @@ function ToolList({ tools, onJump }: { tools: ToolRow[]; onJump: (id: string) =>
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [runningCount]);
-  if (tools.length === 0) return <p className="px-3 py-2 text-[12px] text-muted">No tool called yet.</p>;
+  if (tools.length === 0) return <p className="text-[12.5px] text-muted">No tool called yet.</p>;
   return (
-    <ul className="px-1 pb-1">
+    <ul className="-mx-2 flex flex-col">
       {tools.map((tool) => {
         const end = tool.ended ?? (tool.status === 'running' ? now : undefined);
+        const kind = toolKind(tool.name);
+        const Icon = kind.icon;
+        const live = tool.status === 'running';
         return (
           <li key={tool.id}>
             <button
               type="button"
               onClick={() => onJump(tool.id)}
               title={tool.summary || tool.name}
-              className="flex h-7 w-full cursor-default items-center gap-2 rounded-md px-2 text-left text-[12px] hover:bg-hover"
+              className={`grid h-7 w-full cursor-default grid-cols-[14px_44px_1fr_auto] items-center gap-2 rounded-[7px] px-2 text-left text-xs ${
+                live ? 'bg-accent-soft text-foreground' : 'text-muted hover:bg-hover'
+              }`}
             >
-              <StatusIcon status={tool.status} />
-              <span className="shrink-0 font-medium text-foreground">{tool.name}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">{tool.summary}</span>
-              {tool.at !== undefined && end !== undefined && (
-                <span className="shrink-0 text-[11px] text-muted tabular-nums">{formatElapsed(end - tool.at)}</span>
+              {live ? (
+                <Loader2 className="text-accent-text size-3.5 animate-spin" aria-label="Running" />
+              ) : (
+                <Icon
+                  className={`size-3.5 ${tool.status === 'failed' ? 'text-danger' : ''}`}
+                  aria-label={tool.status === 'failed' ? 'Failed' : undefined}
+                />
               )}
+              <span className="truncate">{kind.verb}</span>
+              <span className="truncate font-mono text-[11.5px] text-foreground">{tool.summary || tool.name}</span>
+              <span className="num text-[11px] text-faint">
+                {tool.at !== undefined && end !== undefined ? formatElapsed(end - tool.at) : ''}
+              </span>
             </button>
           </li>
         );
@@ -248,44 +350,28 @@ function Processes({ process, running, live }: { process: number | null; running
     };
   }, [live, id]);
 
-  if (id === null || failed) return <p className="px-3 py-2 text-[12px] text-muted">The agent is not running.</p>;
-  if (list === null) return <p className="px-3 py-2 text-[12px] text-muted">Reading the processes…</p>;
+  if (id === null || failed) return <p className="text-[12.5px] text-muted">The agent is not running.</p>;
+  if (list === null) return <p className="text-[12.5px] text-muted">Reading the processes…</p>;
+  if (list.length === 0)
+    return <p className="text-[12.5px] text-muted">{running ? 'Nothing running.' : 'The agent is idle.'}</p>;
   return (
-    <table className="w-full table-fixed text-[12px]">
-      <thead className="sticky top-0 bg-window text-left text-[11px] text-muted">
-        <tr>
-          <th className="w-14 py-1 pl-3 font-normal">PID</th>
-          <th className="py-1 font-normal">Command</th>
-          <th className="w-12 py-1 text-right font-normal">CPU</th>
-          <th className="w-16 py-1 pr-3 text-right font-normal">Memory</th>
-        </tr>
-      </thead>
-      <tbody>
-        {list.map((p) => (
-          <tr
-            key={p.pid}
-            className="hover:bg-hover"
-            title={`${p.command}\nRunning for ${formatElapsed(p.elapsed * 1000)}`}
-          >
-            <td className="py-1 pl-3 font-mono text-[11px] text-muted tabular-nums">{p.pid}</td>
-            <td className="truncate py-1 font-mono text-[11px]" style={{ paddingLeft: p.depth * 10 }}>
-              {commandName(p.command)}
-            </td>
-            <td className={`py-1 text-right tabular-nums ${p.cpu >= 50 ? 'text-warning' : 'text-muted'}`}>
-              {p.cpu < 10 ? p.cpu.toFixed(1) : Math.round(p.cpu)}%
-            </td>
-            <td className="py-1 pr-3 text-right text-muted tabular-nums">{formatBytes(p.memory)}</td>
-          </tr>
-        ))}
-        {list.length === 0 && (
-          <tr>
-            <td colSpan={4} className="px-3 py-2 text-muted">
-              {running ? 'Nothing running.' : 'The agent is idle.'}
-            </td>
-          </tr>
-        )}
-      </tbody>
-    </table>
+    <ul className="-mx-2 flex flex-col text-xs">
+      {list.map((p) => (
+        <li
+          key={p.pid}
+          title={`${p.command}\nPID ${p.pid}, running for ${formatElapsed(p.elapsed * 1000)}`}
+          className="flex h-7 items-center gap-2 rounded-[7px] px-2 hover:bg-hover"
+          style={{ paddingLeft: 8 + p.depth * 10 }}
+        >
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{commandName(p.command)}</span>
+          <span className={`num shrink-0 ${p.cpu >= 50 ? 'text-warning' : 'text-faint'}`}>
+            {p.cpu < 10 ? p.cpu.toFixed(1) : Math.round(p.cpu)}%
+          </span>
+          <span className="num w-14 shrink-0 text-right text-faint">{formatBytes(p.memory)}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

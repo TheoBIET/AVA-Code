@@ -1,8 +1,25 @@
-import { Check, ChevronRight, Copy, Loader2, X } from 'lucide-react';
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  FileText,
+  Globe,
+  ListTodo,
+  Loader2,
+  type LucideIcon,
+  Search,
+  SquareKanban,
+  SquarePen,
+  SquareTerminal,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import type { ChatRow } from '@/lib/chatRows';
+import { baseName } from '@/lib/format';
 
 import { MarkdownPreview } from '../MarkdownPreview';
 import { type MenuItem, useOverlay } from '../Overlay';
@@ -50,7 +67,68 @@ function clock(at: number) {
   return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-/** One tool call on a line; its input and output show on a click. Several in a row fold into "N tool calls". */
+/** What a tool does, for its icon and the sentence a run of calls folds into. */
+type ToolKind = { id: string; icon: LucideIcon; verb: string; one: string; many: string };
+
+const KINDS: { test: RegExp; kind: ToolKind }[] = [
+  { test: /^(read|view|cat)$/i, kind: { id: 'read', icon: FileText, verb: 'Read', one: 'read', many: 'files' } },
+  {
+    test: /edit|write|patch|notebook/i,
+    kind: { id: 'edit', icon: SquarePen, verb: 'Edit', one: 'edited', many: 'files' },
+  },
+  {
+    test: /^(bash|shell|exec|exec_command|local_shell|run)$/i,
+    kind: { id: 'run', icon: SquareTerminal, verb: 'Ran', one: 'ran', many: 'commands' },
+  },
+  {
+    test: /^(grep|glob|ls|search|find|file_search)$/i,
+    kind: { id: 'search', icon: Search, verb: 'Search', one: 'searched', many: 'searches' },
+  },
+  { test: /^web/i, kind: { id: 'web', icon: Globe, verb: 'Web', one: 'looked up', many: 'pages' } },
+  { test: /todo|plan/i, kind: { id: 'plan', icon: ListTodo, verb: 'Plan', one: 'updated', many: 'plans' } },
+  { test: /board|task_/i, kind: { id: 'board', icon: SquareKanban, verb: 'Board', one: 'updated', many: 'tasks' } },
+  { test: /^(task|agent)$/i, kind: { id: 'agent', icon: Users, verb: 'Agent', one: 'started', many: 'agents' } },
+];
+
+export function toolKind(name: string): ToolKind {
+  return (
+    KINDS.find((k) => k.test.test(name))?.kind ?? { id: name, icon: Wrench, verb: name, one: 'called', many: 'tools' }
+  );
+}
+
+/** A file's name, or a command or a search as it was given. */
+const objectOf = (tool: ToolRow, kind: ToolKind) =>
+  kind.id === 'read' || kind.id === 'edit' ? baseName(tool.summary) || tool.summary : tool.summary;
+
+/**
+ * A run of calls as one sentence: "Read invoice.ts, searched Math.round", or "Read 3 files, ran 2 commands" once
+ * there are several of a kind.
+ */
+export function toolSentence(tools: ToolRow[]): string {
+  const byKind = new Map<string, { kind: ToolKind; tools: ToolRow[] }>();
+  for (const tool of tools) {
+    const kind = toolKind(tool.name);
+    const entry = byKind.get(kind.id) ?? { kind, tools: [] };
+    entry.tools.push(tool);
+    byKind.set(kind.id, entry);
+  }
+  const parts = [...byKind.values()].map(({ kind, tools: list }) => {
+    const first = list[0];
+    if (list.length === 1 && first) {
+      const object = objectOf(first, kind);
+      return kind.id === first.name || !object ? `${kind.one} ${first.name}` : `${kind.one} ${object}`;
+    }
+    return `${kind.one} ${list.length} ${kind.many}`;
+  });
+  const shown = parts.length > 3 ? [...parts.slice(0, 3), `${parts.length - 3} more`] : parts;
+  const text = shown.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Tool calls in a row fold into one quiet line that says what they did; open, each call shows on a line of its own,
+ * and its input and output on a click.
+ */
 export function Tools({ tools, focus }: { tools: ToolRow[]; focus: Focus }) {
   const [open, setOpen] = useState(false);
   const holds = focus !== null && tools.some((t) => t.id === focus.id);
@@ -60,25 +138,25 @@ export function Tools({ tools, focus }: { tools: ToolRow[]; focus: Focus }) {
     setOpened(focus);
     setOpen(true);
   }
-  if (tools.length === 1 && tools[0]) return <Tool tool={tools[0]} focus={focus} />;
-  let status: ToolRow['status'] = 'done';
-  if (tools.some((t) => t.status === 'failed')) status = 'failed';
-  if (tools.some((t) => t.status === 'running')) status = 'running';
+  const failed = tools.some((t) => t.status === 'failed');
+  const running = tools.some((t) => t.status === 'running');
   return (
-    <div>
+    <div className="flex flex-col items-start">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-7 w-full cursor-default items-center gap-2 rounded-md px-2 text-left text-muted hover:bg-hover"
+        className="inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-[7px] py-[3px] pr-2 pl-1 text-left text-[12.5px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
       >
-        <ChevronRight className={`size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-        <StatusIcon status={status} />
-        <span className="font-medium text-foreground">{tools.length} tool calls</span>
-        <span className="min-w-0 flex-1 truncate text-[12px]">{[...new Set(tools.map((t) => t.name))].join(', ')}</span>
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-faint transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
+        />
+        <span className="truncate">{toolSentence(tools)}</span>
+        {running && <Loader2 className="size-3.5 shrink-0 animate-spin" />}
+        {failed && !running && <X className="size-3.5 shrink-0 text-danger" aria-label="A call failed" />}
       </button>
       {open && (
-        <div className="ml-4 border-l border-border pl-1">
+        <div className="mt-1 ml-[11px] flex w-[calc(100%-11px)] flex-col border-l border-border pl-2">
           {tools.map((t) => (
             <Tool key={t.id} tool={t} focus={focus} />
           ))}
@@ -107,18 +185,18 @@ function Tool({ tool, focus }: { tool: ToolRow; focus: Focus }) {
   }, [picked]);
   const details = Boolean(tool.input || tool.output);
   return (
-    <div ref={host} className={`rounded-md transition-colors duration-100 ${flash ? 'bg-active' : ''}`}>
+    <div ref={host} className={`rounded-control transition-colors duration-100 ${flash ? 'bg-active' : ''}`}>
       <button
         type="button"
         aria-expanded={details ? open : undefined}
         disabled={!details}
         onClick={() => setOpen(!open)}
         title={tool.at ? clock(tool.at) : undefined}
-        className="flex h-7 w-full cursor-default items-center gap-2 rounded-md px-2 text-left hover:bg-hover disabled:hover:bg-transparent"
+        className="rounded-control flex h-7 w-full cursor-default items-center gap-2 px-2 text-left text-[12.5px] hover:bg-hover disabled:hover:bg-transparent"
       >
         <StatusIcon status={tool.status} />
         <span className="shrink-0 font-medium text-foreground">{tool.name}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{tool.summary}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted">{tool.summary}</span>
         {tool.at !== undefined && tool.ended !== undefined && (
           <span className="shrink-0 text-[11px] text-muted tabular-nums">{formatElapsed(tool.ended - tool.at)}</span>
         )}
@@ -135,8 +213,8 @@ function Tool({ tool, focus }: { tool: ToolRow; focus: Focus }) {
 
 function Block({ label, text }: { label: string; text: string }) {
   return (
-    <div className="overflow-hidden rounded-md border border-border">
-      <div className="flex h-6 items-center justify-between border-b border-border bg-window pr-0.5 pl-2 text-[11px] text-muted">
+    <div className="rounded-control overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+      <div className="flex h-6 items-center justify-between border-b border-border pr-0.5 pl-2 text-[11px] text-muted">
         {label}
         <CopyButton text={text} />
       </div>
@@ -178,9 +256,11 @@ function Thinking({ text }: { text: string }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-muted hover:bg-hover"
+        className="inline-flex cursor-default items-center gap-1.5 rounded-[7px] py-[3px] pr-2 pl-1 text-[12.5px] text-muted hover:bg-hover hover:text-foreground"
       >
-        <ChevronRight className={`size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-faint transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
+        />
         <span>Thought</span>
       </button>
       {open && (
@@ -196,7 +276,7 @@ function Thinking({ text }: { text: string }) {
 function Actions({ text, at }: { text: string; at?: number }) {
   return (
     <div
-      className={`pointer-events-none absolute -top-3 right-1 z-10 flex h-6 items-center gap-1 rounded-md border border-border bg-panel px-1 opacity-0 transition-opacity duration-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100`}
+      className={`rounded-control pointer-events-none absolute -top-3 right-1 z-10 flex h-6 items-center gap-1 bg-panel px-1 opacity-0 shadow-[inset_0_0_0_1px_var(--color-border),0_2px_6px_-2px_var(--ava-glass-depth)] transition-opacity duration-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100`}
     >
       {at !== undefined && (
         <time
@@ -261,9 +341,16 @@ export function Row({
   switch (row.kind) {
     case 'user':
       return (
-        <div className="group relative" onContextMenu={(e) => openMenu(e, messageMenu(row.text, onQuote))}>
-          <p className="rounded-lg bg-hover px-3 py-2 break-words whitespace-pre-wrap">{row.text}</p>
-          <Actions text={row.text} at={row.at} />
+        <div className="flex justify-end">
+          <div
+            className="group relative max-w-[78%]"
+            onContextMenu={(e) => openMenu(e, messageMenu(row.text, onQuote))}
+          >
+            <p className="rounded-[16px_16px_6px_16px] bg-panel px-3.5 py-[9px] break-words whitespace-pre-wrap shadow-[inset_0_0_0_1px_var(--color-border)]">
+              {row.text}
+            </p>
+            <Actions text={row.text} at={row.at} />
+          </div>
         </div>
       );
     case 'assistant':
@@ -280,12 +367,13 @@ export function Row({
       return <Thinking text={row.text} />;
     case 'permission':
       return row.answer === null ? (
-        <div className="rounded-lg border border-border-strong bg-panel p-3">
+        <div className="rounded-plate bg-panel p-3.5 shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-8px_var(--ava-glass-depth)]">
           <p className="text-muted">
-            <span className="font-medium text-foreground">{row.tool}</span> asks to run
+            <span className="font-medium text-foreground">{AGENT_NAMES[agent]}</span> asks to run{' '}
+            <span className="font-medium text-foreground">{row.tool}</span>
           </p>
           {row.summary && (
-            <pre className="mt-2 max-h-32 overflow-auto rounded-md bg-hover px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
+            <pre className="rounded-control bg-plate-2 mt-2 max-h-32 overflow-auto px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
               {row.summary}
             </pre>
           )}
@@ -302,7 +390,7 @@ export function Row({
           </div>
         </div>
       ) : (
-        <p className="flex items-center gap-2 px-2 text-muted">
+        <p className="flex items-center gap-2 pl-1 text-[12.5px] text-muted">
           {row.answer ? <Check className="size-3.5 text-success" /> : <X className="size-3.5 text-danger" />}
           <span>{row.answer ? 'Allowed' : 'Denied'}</span>
           <span className="shrink-0 font-medium text-foreground">{row.tool}</span>
@@ -310,12 +398,12 @@ export function Row({
         </p>
       );
     case 'notice':
-      return <p className="px-2 text-[12px] text-muted">{row.text}</p>;
+      return <p className="pl-1 text-[12.5px] text-muted">{row.text}</p>;
     case 'error':
-      return <p className="rounded-md bg-danger/10 px-3 py-2 text-danger">{row.text}</p>;
+      return <p className="rounded-control bg-danger/10 px-3 py-2 text-danger">{row.text}</p>;
     case 'exit':
       return (
-        <div className="flex flex-col gap-2 px-2 text-muted">
+        <div className="flex flex-col gap-2 pl-1 text-muted">
           <div className="flex items-center gap-3">
             <span>{AGENT_NAMES[agent]} stopped.</span>
             <Button variant="secondary" onClick={onRestart}>

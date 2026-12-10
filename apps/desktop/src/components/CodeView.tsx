@@ -992,6 +992,7 @@ export function CodeView({
               <ChatPane
                 key={`${tab.path}:${tab.kind}`}
                 projectId={project.id}
+                project={project}
                 chatId={tab.path.slice('chat:'.length)}
                 agent={tab.agent as AgentKind}
                 workspace={tab.workspace ?? project.path ?? null}
