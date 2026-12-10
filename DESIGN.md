@@ -88,6 +88,16 @@ the Sessions view, task cards (pill and foot line), the chat's bar, the team, th
 alone, without its tile; under 22 a bot loses its provider badge for the dot. The badge's ring takes the colour of
 what it sits on.
 
+## Activity badges
+
+`components/ActivityBadge.tsx`, from `lib/activity.ts`: one badge on the bottom-right corner of a session's mark (the
+sidebar's grid and list, the rail) and of a project's logo (the projects row, the rail, a folded folder), like
+Discord's count, ringed in the colour of what it sits on. It shows the most important state only: a coral **?** when an
+agent asks (a permission prompt, a question), an amber **bell** when one needs you otherwise (news unseen, blocked), an
+iris **spinner with a count** of the agents working (a project's always; a session's only past one, its mark already
+says one works), nothing when idle. It reads what AVA already follows: the terminals' and chats' states and the agents'
+events. Its words go in the tooltip; under reduced motion the spinner stands still.
+
 ## Brand marks
 
 Brands are shown by their own logos, never a stand-in pictogram: the agents' marks (`ProviderIcon`), GitHub's

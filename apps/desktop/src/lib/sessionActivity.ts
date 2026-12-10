@@ -1,11 +1,18 @@
 import { useSyncExternalStore } from 'react';
 
+import type { AgentKind } from './api';
+
 /**
  * What the agents' terminals are doing, per workspace (a session's folder, or the project's own): writing output
  * (working), or done with news the user has not looked at. A chime marks news in a session not on screen
  * (settings: sessions.sound).
  */
-export type SessionState = { working: boolean; news: boolean };
+export type SessionState = {
+  working: boolean;
+  news: boolean;
+  /** The agent of a chat that asks something (a permission), until it is answered. */
+  asking?: AgentKind | null;
+};
 
 export const SOUND_KEY = 'sessions.sound';
 
@@ -26,9 +33,11 @@ function changed() {
   for (const listener of listeners) listener();
 }
 
-function set(workspace: string, state: SessionState) {
+/** Changes some of a workspace's state, keeping the rest. */
+function set(workspace: string, next: Partial<SessionState>) {
   const before = states.get(workspace);
-  if (before?.working === state.working && before.news === state.news) return;
+  const state: SessionState = { working: false, news: false, ...before, ...next };
+  if (before?.working === state.working && before.news === state.news && before.asking === state.asking) return;
   states.set(workspace, state);
   changed();
 }
@@ -52,6 +61,12 @@ export function agentOutput(workspace: string, onScreen: () => boolean) {
   }, QUIET);
   bursts.set(workspace, { start, timer });
   if (Date.now() - start >= WORK) set(workspace, { working: true, news: states.get(workspace)?.news ?? false });
+}
+
+/** A chat's agent asks something of the user (a permission), or no longer does: `kind` null. */
+export function agentAsking(workspace: string, kind: AgentKind | null) {
+  if (!kind && !states.get(workspace)?.asking) return;
+  set(workspace, { asking: kind });
 }
 
 /** Calls `listener` each time an agent finishes a turn it worked on; returns the way to stop. */

@@ -20,11 +20,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { type Activity, useActivity } from '@/lib/activity';
 import type { Project, RailEntry } from '@/lib/api';
 import { commandShortcut } from '@/lib/commands';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
 
+import { ActivityBadge } from './ActivityBadge';
 import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
@@ -591,6 +593,7 @@ function Projects({
   onTip,
 }: Props & { tip: (label: string) => object; onTip: (tip: Tip | null) => void }) {
   const { openMenu, menuKey } = useOverlay();
+  const activity = useActivity();
   const entries = normalizeRail(rail, projects);
   const [dragging, setDragging] = useState<string | null>(null);
   const [drop, setDrop] = useState<RailDrop | null>(null);
@@ -633,6 +636,7 @@ function Projects({
     const selected = !settingsOpen && !profileOpen && !home && project.id === selectedId;
     const hint = drop?.id === id ? drop.where : null;
     const color = projectColor(project);
+    const doing = activity.project(project);
     const name = project.shared ? `${project.name} · shared` : project.name;
     return (
       <Slot key={project.id} drop={hint} folded={folded}>
@@ -651,7 +655,7 @@ function Projects({
           className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} ${selected ? '' : 'hover:bg-hover'} ${
             dragging === project.id ? 'opacity-40' : ''
           } ${hint === 'onto' ? 'ring-2 ring-accent' : ''}`}
-          {...tip(name)}
+          {...tip(doing ? `${name} · ${doing.label}` : name)}
         >
           {folded && <RailPill selected={selected} />}
           <ProjectLogo
@@ -667,6 +671,7 @@ function Projects({
               <Users className="size-2.5 text-muted" />
             </span>
           )}
+          <ActivityBadge activity={doing} size={folded ? 18 : 15} />
         </button>
       </Slot>
     );
@@ -691,6 +696,7 @@ function Projects({
             folder={entry}
             folded={folded}
             projects={entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? [])}
+            activity={activity.projects(entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? []))}
             loadingIcons={loadingIcons}
             selected={(() => {
               const inside =
@@ -845,6 +851,7 @@ function FolderItem({
   folder,
   folded,
   projects,
+  activity,
   loadingIcons,
   selected,
   drop,
@@ -857,6 +864,8 @@ function FolderItem({
   folder: Extract<RailEntry, { kind: 'folder' }>;
   folded: boolean;
   projects: Project[];
+  /** What the agents of its projects ask or do, on its corner while it is folded. */
+  activity: Activity | null;
   loadingIcons: ReadonlySet<string>;
   /** The colour of the selected project inside, when the folder is folded over it. */
   selected: string | null;
@@ -879,7 +888,7 @@ function FolderItem({
           onClick={onToggle}
           onContextMenu={onContextMenu}
           {...dragProps}
-          {...tip(label)}
+          {...tip(activity ? `${label} · ${activity.label}` : label)}
           style={selected ? selectedTile(selected) : undefined}
           className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} ${selected ? '' : 'bg-hover hover:bg-active'} ${ring}`}
         >
@@ -895,6 +904,7 @@ function FolderItem({
               />
             ))}
           </span>
+          <ActivityBadge activity={activity} size={folded ? 18 : 15} />
         </button>
       </Slot>
     );

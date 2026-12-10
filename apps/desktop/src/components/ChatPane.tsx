@@ -11,7 +11,7 @@ import { baseName } from '@/lib/format';
 import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
-import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
+import { agentAsking, agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
 import { useMemberBot } from '@/lib/workforce';
 
@@ -334,6 +334,13 @@ export function ChatPane({
   const bot = useMemberBot(project)(session?.memberId);
 
   const state = chatState(chat.rows, running, stopped);
+  // A permission waiting for its answer shows on the session's badge, wherever the user is.
+  const asking = state === 'waiting';
+  useEffect(() => {
+    if (!workspace || !asking) return;
+    agentAsking(workspace, agent);
+    return () => agentAsking(workspace, null);
+  }, [workspace, asking, agent]);
   const who: ChatWho = {
     name: bot?.name ?? AGENT_NAMES[agent],
     mark: (shown, size, ring) => <AgentMark kind={agent} bot={bot} state={shown} size={size} ring={ring} />,

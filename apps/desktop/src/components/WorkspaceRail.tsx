@@ -2,6 +2,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
+import { type Activity, useActivity } from '@/lib/activity';
 import { type AgentKind, type Bot, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
@@ -10,6 +11,7 @@ import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
 import { useMemberBot } from '@/lib/workforce';
 
+import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
 import { type MenuItem } from './Overlay';
 import { SessionGrid, SessionTile } from './SessionGrid';
@@ -100,6 +102,7 @@ export function WorkspaceRail({
 
   const current = project.workspace;
   const states = useSessionStates();
+  const activity = useActivity();
   const botOf = useMemberBot(project);
   // The session whose name is being edited, by its path.
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -249,6 +252,10 @@ export function WorkspaceRail({
         branch={data?.branch ?? null}
         title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
         status={status(project.path)}
+        activity={activity.folder(
+          project.path,
+          sessions.map((s) => s.path),
+        )}
         menu={folderMenu}
       />
       {sessions.map((session) => {
@@ -273,6 +280,7 @@ export function WorkspaceRail({
             branchState={state}
             title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
             status={status(session.path)}
+            activity={activity.folder(session.path)}
             menu={() => [
               { label: 'Open', onSelect: () => onChoose(session.path) },
               'separator' as const,
@@ -296,9 +304,12 @@ function Item({
   branchState,
   title,
   status,
+  activity,
   menu,
 }: {
   status: Status;
+  /** What its agents ask or need, on a corner of its mark. */
+  activity: Activity | null;
   /** Its menu: on a right click, the context-menu key or Shift+F10. */
   menu: () => MenuItem[];
   selected: boolean;
@@ -316,28 +327,44 @@ function Item({
   title: string;
 }) {
   const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
-  const mark = (size: number) =>
-    folder && status === 'stopped' ? (
-      <span
-        className="grid shrink-0 place-items-center rounded-[30%] bg-hover text-muted"
-        style={{ width: size, height: size }}
-      >
-        <FolderGit2 className={size < 26 ? 'size-3.5' : 'size-4'} />
-      </span>
-    ) : (
-      <AgentMark
-        kind={kind}
-        bot={bot}
-        state={STATUS_STATES[status]}
-        size={size}
-        pulse={status === 'news'}
+  // A question or a call for attention takes the mark's corner: its badge says it, not the state's dot.
+  const call = activity?.kind === 'asking' || activity?.kind === 'attention' ? activity.label : null;
+  const called = call !== null;
+  const shown = call ?? STATUS_LABELS[status];
+  const mark = (size: number) => (
+    <span className="relative inline-grid shrink-0">
+      {folder && status === 'stopped' ? (
+        <span
+          className="grid shrink-0 place-items-center rounded-[30%] bg-hover text-muted"
+          style={{ width: size, height: size }}
+        >
+          <FolderGit2 className={size < 26 ? 'size-3.5' : 'size-4'} />
+        </span>
+      ) : (
+        <AgentMark
+          kind={kind}
+          bot={bot}
+          state={called ? 'idle' : STATUS_STATES[status]}
+          size={size}
+          pulse={!called && status === 'news'}
+          ring={ring}
+          title={`${title} · ${shown}`}
+        />
+      )}
+      <ActivityBadge
+        activity={activity}
+        showCount={false}
+        size={size < 26 ? 14 : 16}
         ring={ring}
-        title={`${title} · ${STATUS_LABELS[status]}`}
+        className="absolute -right-1.5 -bottom-1.5"
       />
-    );
+    </span>
+  );
   // The list row says the agent's state first; with no agent, what git says of the branch.
   let said: { word: string; tone: string } | null = null;
-  if (status !== 'stopped') said = STATUS_WORDS[status];
+  if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
+  else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
+  else if (status !== 'stopped') said = STATUS_WORDS[status];
   else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
   else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
   return (
@@ -348,7 +375,7 @@ function Item({
       name={name}
       detail={<span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>}
       said={said}
-      title={title}
+      title={call ? `${title} · ${call}` : title}
       menu={menu}
     />
   );
