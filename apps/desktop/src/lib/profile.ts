@@ -1,6 +1,12 @@
 import {
   Activity,
   AtSign,
+  CalendarCheck,
+  Layers,
+  Map as MapIcon,
+  MessageSquareText,
+  Music,
+  SquarePlay,
   BarChart3,
   FolderGit2,
   Heading,
@@ -27,6 +33,7 @@ import {
   siBehance,
   siBluesky,
   siBuymeacoffee,
+  siCaldotcom,
   siCalendly,
   siDevdotto,
   siDiscord,
@@ -65,7 +72,7 @@ import {
 
 import type { GitHubProfile, Profile, ProfileBlock, ProfileBlockKind } from './api';
 
-export type BlockGroup = 'Widgets' | 'GitHub' | 'Links' | 'Content' | 'AVA';
+export type BlockGroup = 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
 
 export type BlockSpec = {
   label: string;
@@ -148,6 +155,90 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     w: 2,
     h: 1,
     sizes: [
+      [2, 1],
+      [2, 2],
+      [4, 1],
+      [4, 2],
+    ],
+  },
+  stack: {
+    label: 'Stack',
+    description: 'Widgets stacked on one tile: they turn on their own, or with a swipe.',
+    icon: Layers,
+    group: 'Widgets',
+    w: 2,
+    h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [1, 2],
+      [2, 2],
+      [4, 1],
+      [4, 2],
+    ],
+  },
+  music: {
+    label: 'Music',
+    description: 'A Spotify track, album, playlist or artist, with its cover.',
+    icon: Music,
+    group: 'Social',
+    w: 2,
+    h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  },
+  video: {
+    label: 'Video',
+    description: 'A YouTube video, its thumbnail on the tile.',
+    icon: SquarePlay,
+    group: 'Social',
+    w: 2,
+    h: 2,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+      [4, 2],
+    ],
+  },
+  post: {
+    label: 'Post',
+    description: 'A post on X or Bluesky, its words on the tile.',
+    icon: MessageSquareText,
+    group: 'Social',
+    w: 2,
+    h: 1,
+    sizes: [
+      [2, 1],
+      [1, 2],
+      [2, 2],
+    ],
+  },
+  booking: {
+    label: 'Book a call',
+    description: 'Your Calendly or Cal.com page, with the days ahead.',
+    icon: CalendarCheck,
+    group: 'Social',
+    w: 2,
+    h: 1,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  },
+  map: {
+    label: 'Map',
+    description: 'Where you are, on a map, with your local time.',
+    icon: MapIcon,
+    group: 'Content',
+    w: 2,
+    h: 1,
+    sizes: [
+      [1, 1],
       [2, 1],
       [2, 2],
       [4, 1],
@@ -261,7 +352,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'Link',
     description: 'A tile for one link, with the site’s icon.',
     icon: Link,
-    group: 'Links',
+    group: 'Social',
     w: 1,
     h: 1,
     sizes: [
@@ -275,7 +366,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'Link list',
     description: 'Buttons stacked one above the other, as Linktree.',
     icon: List,
-    group: 'Links',
+    group: 'Social',
     w: 2,
     h: 2,
     sizes: [
@@ -289,7 +380,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'Social accounts',
     description: 'Your accounts from GitHub, plus any you add.',
     icon: AtSign,
-    group: 'Links',
+    group: 'Social',
     w: 1,
     h: 1,
     sizes: [
@@ -302,7 +393,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'QR code',
     description: 'A code to scan for your GitHub page, or any link.',
     icon: QrCode,
-    group: 'Links',
+    group: 'Social',
     w: 1,
     h: 1,
     sizes: [
@@ -393,15 +484,23 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
 };
 
-export const GROUPS: BlockGroup[] = ['Widgets', 'GitHub', 'Links', 'Content', 'AVA'];
+export const GROUPS: BlockGroup[] = ['Widgets', 'Social', 'GitHub', 'Content', 'AVA'];
 
-/** The kinds in the gallery's order. */
+/** The kinds in the gallery's order. A stack is not there: it is made by dropping a widget onto another. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
   'carousel',
   'level',
   'ring',
   'now',
   'quote',
+  'link',
+  'socials',
+  'music',
+  'video',
+  'post',
+  'booking',
+  'links',
+  'qr',
   'stats',
   'contributions',
   'pinned',
@@ -409,13 +508,10 @@ export const BLOCK_KINDS: ProfileBlockKind[] = [
   'languages',
   'orgs',
   'repo',
-  'link',
-  'links',
-  'socials',
-  'qr',
   'note',
   'heading',
   'image',
+  'map',
   'location',
   'projects',
   'time',
@@ -453,6 +549,8 @@ export function newBlock(kind: ProfileBlockKind, extra: Partial<ProfileBlock> = 
     text: null,
     icon: null,
     links: [],
+    image: null,
+    items: [],
     ...(kind === 'quote' ? { text: 'Make it work, make it right, make it fast.', title: 'Kent Beck' } : {}),
     ...extra,
   };
@@ -526,6 +624,7 @@ const BRANDS: [RegExp, SimpleIcon][] = [
   [/(^|\.)facebook\.com$/, siFacebook],
   [/(^|\.)npmjs\.com$/, siNpm],
   [/(^|\.)calendly\.com$/, siCalendly],
+  [/(^|\.)cal\.com$/, siCaldotcom],
   [/(^|\.)linktr\.ee$/, siLinktree],
   [/(^|\.)kaggle\.com$/, siKaggle],
   [/(^|\.)huggingface\.co$/, siHuggingface],
@@ -582,4 +681,151 @@ export function githubSocials(gh: GitHubProfile): { label: string; url: string }
     links.push({ label: `@${gh.twitter}`, url: `https://x.com/${gh.twitter}` });
   if (gh.website) links.push({ label: shortUrl(gh.website), url: toUrl(gh.website) });
   return links;
+}
+
+/** What a brand's card offers to do, as on Bento: follow an account, listen, book. */
+const CALLS: [RegExp, string][] = [
+  [/(^|\.)(youtube\.com|youtu\.be|substack\.com)$/, 'Subscribe'],
+  [/(^|\.)spotify\.com$/, 'Listen'],
+  [/(^|\.)(calendly\.com|cal\.com)$/, 'Book'],
+  [/(^|\.)(patreon\.com|ko-fi\.com|buymeacoffee\.com)$/, 'Support'],
+  [/(^|\.)(medium\.com|dev\.to|hashnode\.(com|dev))$/, 'Read'],
+  [/(^|\.)linkedin\.com$/, 'Connect'],
+  [
+    /(^|\.)(github\.com|x\.com|twitter\.com|bsky\.app|instagram\.com|threads\.(net|com)|tiktok\.com|twitch\.tv|dribbble\.com|behance\.net)$/,
+    'Follow',
+  ],
+];
+
+export function callOf(url: string): string | null {
+  try {
+    const { hostname, pathname } = new URL(url);
+    const host = hostname.replace(/^www\./, '');
+    if (host === 'github.com' && pathname.startsWith('/sponsors/')) return 'Sponsor';
+    // A repository or a post is not an account to follow.
+    if (/^(github\.com|x\.com|twitter\.com)$/.test(host) && pathname.split('/').filter(Boolean).length > 1) return null;
+    return CALLS.find(([re]) => re.test(host))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Kinds drawn edge to edge, without the card's padding: pictures and maps. */
+const BARE = new Set<ProfileBlockKind>(['heading', 'image', 'map', 'video', 'music', 'stack']);
+export const isBare = (kind: ProfileBlockKind) => BARE.has(kind);
+
+/** Whether a widget can go in a stack: not a section title, and stacks do not nest. */
+export const stackable = (kind: ProfileBlockKind) => kind !== 'heading' && kind !== 'stack';
+export const MAX_STACK = 8;
+
+/** A block of the page by its id, a stacked widget included. */
+export function findBlock(blocks: ProfileBlock[], id: string): ProfileBlock | null {
+  for (const b of blocks) {
+    if (b.id === id) return b;
+    const inner = b.items.find((i) => i.id === id);
+    if (inner) return inner;
+  }
+  return null;
+}
+
+/** Changes one block, on the page or in a stack. */
+export function patchBlock(blocks: ProfileBlock[], id: string, patch: Partial<ProfileBlock>): ProfileBlock[] {
+  return blocks.map((b) => {
+    if (b.id === id) return { ...b, ...patch };
+    if (b.items.some((i) => i.id === id))
+      return { ...b, items: b.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) };
+    return b;
+  });
+}
+
+/** A stack left with one widget turns back into that widget, at the stack's size; an empty one goes. */
+function tidy(blocks: ProfileBlock[]): ProfileBlock[] {
+  return blocks.flatMap((b) => {
+    if (b.kind !== 'stack') return [b];
+    const [only, ...more] = b.items;
+    if (!only) return [];
+    return more.length === 0 ? [{ ...only, w: b.w, h: b.h }] : [b];
+  });
+}
+
+/** Takes a block off the page, or out of its stack. */
+export function withoutBlock(blocks: ProfileBlock[], id: string): ProfileBlock[] {
+  return tidy(
+    blocks
+      .filter((b) => b.id !== id)
+      .map((b) => (b.items.some((i) => i.id === id) ? { ...b, items: b.items.filter((i) => i.id !== id) } : b)),
+  );
+}
+
+/**
+ * Drops one block onto another, as on an iPhone: onto a stack it joins it, onto a widget the two become a stack of
+ * the target's size, in the target's place. `null` when they cannot stack.
+ */
+export function stackOnto(blocks: ProfileBlock[], draggedId: string, targetId: string): ProfileBlock[] | null {
+  const dragged = blocks.find((b) => b.id === draggedId);
+  const target = blocks.find((b) => b.id === targetId);
+  if (!dragged || !target || dragged === target) return null;
+  if (dragged.kind === 'heading' || target.kind === 'heading') return null;
+  const incoming = dragged.kind === 'stack' ? dragged.items : [dragged];
+  const base = target.kind === 'stack' ? target.items : [target];
+  if (base.length + incoming.length > MAX_STACK) return null;
+  const stack: ProfileBlock =
+    target.kind === 'stack'
+      ? { ...target, items: [...base, ...incoming] }
+      : newBlock('stack', { w: target.w, h: target.h, items: [...base, ...incoming] });
+  return blocks.filter((b) => b.id !== draggedId).map((b) => (b.id === targetId ? stack : b));
+}
+
+/** Takes a widget out of its stack, onto the page right after it. */
+export function unstack(blocks: ProfileBlock[], itemId: string): ProfileBlock[] {
+  const at = blocks.findIndex((b) => b.items.some((i) => i.id === itemId));
+  const stack = blocks[at];
+  const item = stack?.items.find((i) => i.id === itemId);
+  if (!stack || !item) return blocks;
+  const next = [...blocks];
+  next[at] = { ...stack, items: stack.items.filter((i) => i.id !== itemId) };
+  next.splice(at + 1, 0, item);
+  return tidy(next);
+}
+
+/** `https://open.spotify.com/intl-fr/playlist/…` gives `Playlist`. */
+export function spotifyKind(url: string | null): string | null {
+  if (!url) return null;
+  const match = /open\.spotify\.com\/(?:intl-[a-z-]+\/)?(track|album|playlist|artist|episode|show)\//.exec(url);
+  const kind = match?.[1];
+  if (!kind) return null;
+  return kind === 'show' ? 'Podcast' : kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
+/** A YouTube video's id, from any of its addresses. */
+export function youtubeId(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^(www|m)\./, '');
+    if (host === 'youtu.be') return u.pathname.slice(1) || null;
+    if (host !== 'youtube.com') return null;
+    return u.searchParams.get('v') ?? /^\/(?:shorts|embed|live)\/([\w-]+)/.exec(u.pathname)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A map widget keeps its place as an OpenStreetMap link, which opens the map when clicked. */
+export function mapLink(lat: number, lon: number): string {
+  const [a, b] = [lat.toFixed(5), lon.toFixed(5)];
+  return `https://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=12/${a}/${b}`;
+}
+
+export function coordsOf(url: string | null): { lat: number; lon: number } | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const lat = Number(u.searchParams.get('mlat'));
+    const lon = Number(u.searchParams.get('mlon'));
+    if (!u.searchParams.has('mlat') || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return { lat, lon };
+  } catch {
+    return null;
+  }
 }

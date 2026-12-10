@@ -682,7 +682,13 @@ export type ProfileBlockKind =
   | 'level'
   | 'now'
   | 'ring'
-  | 'quote';
+  | 'quote'
+  | 'map'
+  | 'music'
+  | 'video'
+  | 'post'
+  | 'booking'
+  | 'stack';
 
 export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
 
@@ -702,7 +708,23 @@ export type ProfileBlock = {
   /** The linked site's icon, a `data:` URL. */
   icon: string | null;
   links: ProfileLink[];
+  /** A picture of the linked page, a track's cover or a video's thumbnail (`https://`). */
+  image: string | null;
+  /** A stack's widgets, the first shown first. */
+  items: ProfileBlock[];
 };
+
+/** What a link shows on its card, from the site's oEmbed answer or its Open Graph tags. */
+export type LinkPreview = {
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  author: string | null;
+  site: string | null;
+};
+
+/** A place found on OpenStreetMap. */
+export type Place = { lat: number; lon: number; label: string };
 
 /** The user's page: their words in place of GitHub's, its look, and its blocks (`null` until first arranged). */
 export type Profile = {
@@ -1593,6 +1615,8 @@ export type Backend = {
   saveProfile: (profile: Profile) => Promise<Profile>;
   /** Any site's icon as a `data:` URL, for a link on the user's page. */
   linkIcon: (url: string) => Promise<string | null>;
+  linkPreview: (url: string) => Promise<LinkPreview>;
+  geocode: (place: string) => Promise<Place | null>;
 };
 
 const tauriBackend: Backend = {
@@ -1871,6 +1895,8 @@ const tauriBackend: Backend = {
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),
   linkIcon: (url) => invoke('link_icon', { url }),
+  linkPreview: (url) => invoke('link_preview', { url }),
+  geocode: (place) => invoke('geocode', { place }),
 };
 
 /** The Rust backend in the app; an in-memory stand-in in a plain browser (`pnpm dev:web`), for UI work only. */

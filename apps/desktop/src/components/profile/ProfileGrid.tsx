@@ -1,8 +1,8 @@
-import { EyeOff, Minus, SlidersHorizontal } from 'lucide-react';
+import { Eye, EyeOff, Layers, Minus, SlidersHorizontal } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { Profile, ProfileBlock } from '@/lib/api';
-import { BLOCKS, sizesOf } from '@/lib/profile';
+import { BLOCKS, MAX_STACK, isBare, sizesOf } from '@/lib/profile';
 
 import { IconButton } from '../ui';
 import { SizeGlyph } from './ProfileKit';
@@ -13,11 +13,14 @@ const GAP = 12;
 const STEP = 2 * UNIT + 2 * GAP;
 const LONG_PRESS = 520;
 
-const CARD: Record<Profile['cards'], string> = {
+export const CARD: Record<Profile['cards'], string> = {
   outline: 'border border-border bg-panel',
   filled: 'border border-transparent bg-hover/70',
   plain: 'border border-transparent',
 };
+
+/** A tile's corner: the same on the page, in the gallery and in a stack. */
+export const RADIUS = 'rounded-2xl';
 
 type Props = {
   profile: Profile;
@@ -28,6 +31,8 @@ type Props = {
   onReorder: (blocks: ProfileBlock[]) => void;
   onUpdate: (id: string, patch: Partial<ProfileBlock>) => void;
   onRemove: (block: ProfileBlock) => void;
+  /** A block dropped onto another: they become a stack (or it joins one), in the order the drag left. */
+  onStack: (draggedId: string, targetId: string, order: ProfileBlock[]) => void;
   onSettings: (block: ProfileBlock) => void;
   /** A long press on a block, outside edit mode. */
   onLongPress: () => void;
@@ -77,8 +82,26 @@ export function ProfileGrid(props: Props) {
   const positions = useRef(new Map<string, { x: number; y: number }>());
   const stop = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
-  const live = useRef({ blocks, columns, onReorder, onUpdate, onSelect, onLongPress: props.onLongPress });
-  live.current = { blocks, columns, onReorder, onUpdate, onSelect, onLongPress: props.onLongPress };
+  // The block a dragged one would stack onto, if dropped now.
+  const [merge, setMerge] = useState<string | null>(null);
+  const live = useRef({
+    blocks,
+    columns,
+    onReorder,
+    onUpdate,
+    onSelect,
+    onStack: props.onStack,
+    onLongPress: props.onLongPress,
+  });
+  live.current = {
+    blocks,
+    columns,
+    onReorder,
+    onUpdate,
+    onSelect,
+    onStack: props.onStack,
+    onLongPress: props.onLongPress,
+  };
 
   const list = (order ?? blocks).filter((b) => editing || !b.hidden);
 
@@ -181,40 +204,79 @@ export function ProfileGrid(props: Props) {
     const grid = ref.current;
     if (!grid) return;
 
-    /** Moves the dragged block to where the pointer is: over another block, or past the last one. */
-    const hover = () => {
-      const current = orderRef.current;
-      if (!current) return;
+    let mergeId: string | null = null;
+    const setMergeBoth = (id: string | null) => {
+      if (mergeId === id) return;
+      mergeId = id;
+      setMerge(id);
+    };
+    let swapTimer: ReturnType<typeof setTimeout> | undefined;
+    let swapFor: string | null = null;
+
+    /** The block under the pointer, and whether the pointer is in its middle (stack) or near its edges (swap). */
+    const under = () => {
+      const current = orderRef.current ?? [];
       const box = grid.getBoundingClientRect();
       const px = last.x - box.left;
       const py = last.y - box.top;
-      const over = current.find((b) => {
-        if (b.id === block.id) return false;
+      for (const b of current) {
+        if (b.id === block.id) continue;
         const t = els.current.get(b.id);
-        return (
-          !!t &&
-          px >= t.offsetLeft &&
-          px < t.offsetLeft + t.offsetWidth &&
-          py >= t.offsetTop &&
-          py < t.offsetTop + t.offsetHeight
-        );
-      });
-      let to = -1;
-      if (over) to = current.findIndex((b) => b.id === over.id);
-      else {
-        const lastEl = els.current.get(current.filter((b) => b.id !== block.id).at(-1)?.id ?? '');
-        if (lastEl && py > lastEl.offsetTop + lastEl.offsetHeight) to = current.length - 1;
+        if (!t) continue;
+        const rx = (px - t.offsetLeft) / t.offsetWidth;
+        const ry = (py - t.offsetTop) / t.offsetHeight;
+        if (rx < 0 || rx >= 1 || ry < 0 || ry >= 1) continue;
+        const room = b.kind === 'stack' ? b.items.length : 1;
+        const coming = block.kind === 'stack' ? block.items.length : 1;
+        const canStack = block.kind !== 'heading' && b.kind !== 'heading' && room + coming <= MAX_STACK;
+        const middle = rx > 0.24 && rx < 0.76 && ry > 0.24 && ry < 0.76;
+        return { target: b, middle: middle && canStack, px, py };
       }
+      return { target: null, middle: false, px, py };
+    };
+
+    const moveTo = (targetId: string | null, toEnd: boolean) => {
+      const current = orderRef.current;
+      if (!current) return;
       const from = current.findIndex((b) => b.id === block.id);
+      const to = toEnd ? current.length - 1 : current.findIndex((b) => b.id === targetId);
       if (to < 0 || from === to) return;
       const next = [...current];
       const [moved] = next.splice(from, 1);
       if (moved) next.splice(to, 0, moved);
       setOrderBoth(next);
-      anchor = { x: last.x, y: last.y };
     };
-    // After a swap the pointer must travel a little before the next one, or two sizes would flicker.
-    let anchor = { x: -999, y: -999 };
+
+    /**
+     * Where the pointer is decides: in the middle of a widget, dropping stacks the two (as on an iPhone); near its
+     * edges, after a short rest, the widgets swap; past the last one, the block goes to the end.
+     */
+    const hover = () => {
+      const { target, middle, py } = under();
+      if (target && middle) {
+        clearTimeout(swapTimer);
+        swapFor = null;
+        setMergeBoth(target.id);
+        return;
+      }
+      setMergeBoth(null);
+      if (target) {
+        if (swapFor === target.id) return;
+        clearTimeout(swapTimer);
+        swapFor = target.id;
+        swapTimer = setTimeout(() => {
+          swapFor = null;
+          const now = under();
+          if (now.target?.id === target.id && !now.middle) moveTo(target.id, false);
+        }, 140);
+        return;
+      }
+      clearTimeout(swapTimer);
+      swapFor = null;
+      const current = orderRef.current ?? [];
+      const lastEl = els.current.get(current.filter((b) => b.id !== block.id).at(-1)?.id ?? '');
+      if (lastEl && py > lastEl.offsetTop + lastEl.offsetHeight) moveTo(null, true);
+    };
 
     const scrollLoop = () => {
       if (scroller) {
@@ -245,13 +307,16 @@ export function ProfileGrid(props: Props) {
       move: (ev) => {
         last = { x: ev.clientX, y: ev.clientY };
         placeGhost(ev.clientX, ev.clientY);
-        if (Math.hypot(ev.clientX - anchor.x, ev.clientY - anchor.y) > 8) hover();
+        hover();
       },
       end: (ev, moved) => {
         cancelAnimationFrame(raf);
+        clearTimeout(swapTimer);
         const final = orderRef.current;
-        if (moved && ev && final && final.some((b, i) => b.id !== live.current.blocks[i]?.id))
+        if (moved && ev && final && mergeId) live.current.onStack(block.id, mergeId, final);
+        else if (moved && ev && final && final.some((b, i) => b.id !== live.current.blocks[i]?.id))
           live.current.onReorder(final);
+        setMergeBoth(null);
         setOrderBoth(null);
         setDrag(null);
       },
@@ -300,7 +365,9 @@ export function ProfileGrid(props: Props) {
     });
   }
 
-  const rows = Math.max(1, Math.ceil((height + GAP) / STEP));
+  // One spare row of cells below the blocks: room to drop one at the end.
+  const rows = Math.max(1, Math.ceil((height + GAP) / STEP) + (editing ? 1 : 0));
+  const draggedBlock = drag ? blocks.find((b) => b.id === drag.id) : undefined;
 
   return (
     <div
@@ -313,10 +380,10 @@ export function ProfileGrid(props: Props) {
       }}
     >
       {editing && (
-        // The cells of the grid: where a block can land.
+        // The cells of the grid, as slots on a home screen: where a block can land.
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 grid animate-fade overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 top-0 grid animate-fade"
           style={{
             gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
             gridAutoRows: `${STEP - GAP}px`,
@@ -324,10 +391,7 @@ export function ProfileGrid(props: Props) {
           }}
         >
           {Array.from({ length: columns * rows }, (_, i) => (
-            // Each cell draws its right and bottom edge in the middle of the gap: a dotted lattice behind the blocks.
-            <span key={i} className="relative">
-              <span className="absolute top-0 -right-1.5 bottom-[-6px] left-0 border-r border-b border-dotted border-border-strong" />
-            </span>
+            <span key={i} className={`${RADIUS} border border-dashed border-border bg-hover/30`} />
           ))}
         </div>
       )}
@@ -337,10 +401,12 @@ export function ProfileGrid(props: Props) {
         const rowSpan = block.kind === 'heading' ? 1 : block.h * 2;
         const isSelected = editing && selected === block.id;
         const isDragged = drag?.id === block.id;
+        const isTarget = merge === block.id;
         const spec = BLOCKS[block.kind];
-        const bare = block.kind === 'heading' || block.kind === 'image';
+        const label = block.title ?? spec.label;
         let ring = '';
-        if (isSelected) ring = 'ring-2 ring-accent';
+        if (isTarget) ring = 'ring-2 ring-accent ring-offset-2 ring-offset-panel';
+        else if (isSelected) ring = 'ring-2 ring-accent';
         else if (editing) ring = 'hover:ring-1 hover:ring-border-strong';
         return (
           <div
@@ -363,39 +429,54 @@ export function ProfileGrid(props: Props) {
               gridRow: `span ${rowSpan}`,
               animationDelay: editing ? `${-((index * 83) % 260)}ms` : undefined,
             }}
-            className={`group/block relative min-w-0 rounded-xl transition-[box-shadow,opacity,background-color,border-color] duration-150 ${
+            className={`group/block relative min-w-0 ${RADIUS} transition-[box-shadow,opacity,background-color,border-color,scale] duration-150 ease-[var(--ease-out-soft)] ${
               editing ? '' : 'animate-enter'
-            } ${block.kind === 'heading' ? '' : CARD[profile.cards]} ${jiggle(
-              editing && !isSelected && !isDragged,
-              index,
-            )} ${editing ? 'cursor-grab touch-none' : ''} ${ring} ${
-              isDragged ? 'z-0 border-dashed !border-accent/50 !bg-accent/5 ring-0' : ''
-            } ${block.hidden && !isDragged ? 'opacity-45' : ''}`}
+            } ${block.kind === 'heading' ? '' : CARD[profile.cards]} ${
+              !editing && block.kind !== 'heading' && profile.cards === 'outline' ? 'hover:border-border-strong' : ''
+            } ${jiggle(editing && !isSelected && !isDragged && !drag, index)} ${editing ? 'cursor-grab touch-none' : ''} ${ring} ${
+              isTarget ? 'scale-[1.03]' : ''
+            } ${isDragged ? 'z-0 border-dashed !border-accent/50 !bg-accent/5 ring-0' : ''} ${
+              block.hidden && !isDragged ? 'opacity-45' : ''
+            }`}
           >
             <div
-              className={`h-full overflow-hidden rounded-xl ${bare ? '' : 'p-4'} ${block.kind === 'heading' ? 'px-1' : ''} ${
+              className={`h-full overflow-hidden ${RADIUS} ${isBare(block.kind) ? '' : 'p-4'} ${block.kind === 'heading' ? 'px-1' : ''} ${
                 editing ? 'pointer-events-none select-none' : ''
               } ${isDragged ? 'invisible' : ''}`}
             >
               {render(block, isSelected)}
             </div>
-            {editing && !isDragged && (
+            {isTarget && draggedBlock && (
+              <span className="pointer-events-none absolute inset-x-0 -top-3.5 z-[60] flex justify-center">
+                <span className="flex animate-pop items-center gap-1.5 rounded-full bg-foreground px-2.5 py-1 text-xs font-medium text-panel">
+                  <Layers className="size-3.5" />
+                  {block.kind === 'stack' ? 'Add to the stack' : 'Make a stack'}
+                </span>
+              </span>
+            )}
+            {editing && !isDragged && !drag && (
               <>
                 <button
                   type="button"
                   data-no-drag
-                  aria-label={`Remove ${block.title ?? spec.label}`}
-                  title="Remove"
+                  aria-label={`Remove ${label}`}
+                  title={`Remove ${label}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRemove(block);
                   }}
-                  className="absolute -top-2 -left-2 z-10 grid size-[22px] animate-pop place-items-center rounded-full border border-border-strong bg-foreground text-panel transition-transform duration-100 hover:scale-110 active:scale-95"
+                  className="absolute -top-2.5 -left-2.5 z-10 grid size-6 animate-pop place-items-center rounded-full border border-border-strong bg-panel text-foreground shadow-[0_2px_6px_rgb(0_0_0/0.18)] transition-[scale,background-color,color] duration-100 hover:scale-110 hover:bg-danger hover:text-white active:scale-95"
                 >
-                  <Minus className="size-3" strokeWidth={3} />
+                  <Minus className="size-3.5" strokeWidth={2.75} />
                 </button>
+                {block.kind === 'stack' && (
+                  <span className="pointer-events-none absolute top-2 right-2 z-10 flex items-center gap-1 rounded-full bg-panel/90 px-1.5 py-0.5 text-[11px] font-medium text-muted tabular-nums">
+                    <Layers className="size-3" />
+                    {block.items.length}
+                  </span>
+                )}
                 {block.hidden && (
-                  <span className="absolute bottom-1.5 left-1.5 rounded bg-panel px-1.5 py-0.5 text-[11px] text-muted">
+                  <span className="absolute bottom-2 left-2 z-10 rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-muted">
                     Hidden
                   </span>
                 )}
@@ -422,10 +503,18 @@ export function ProfileGrid(props: Props) {
                         label={block.hidden ? 'Show' : 'Hide'}
                         onClick={() => onUpdate(block.id, { hidden: !block.hidden })}
                       >
-                        <EyeOff className="size-3.5" />
+                        {block.hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
                       </IconButton>
-                      <IconButton size="sm" label="Settings" onClick={() => onSettings(block)}>
-                        <SlidersHorizontal className="size-3.5" />
+                      <IconButton
+                        size="sm"
+                        label={block.kind === 'stack' ? 'Edit the stack' : 'Settings'}
+                        onClick={() => onSettings(block)}
+                      >
+                        {block.kind === 'stack' ? (
+                          <Layers className="size-3.5" />
+                        ) : (
+                          <SlidersHorizontal className="size-3.5" />
+                        )}
                       </IconButton>
                     </div>
                     {block.kind !== 'heading' && sizes.length > 1 && (
@@ -438,7 +527,7 @@ export function ProfileGrid(props: Props) {
                         tabIndex={0}
                         onPointerDown={(e) => startResize(e, block)}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute -right-1.5 -bottom-1.5 z-10 grid size-5 cursor-nwse-resize touch-none place-items-center rounded-full border-2 border-accent bg-panel"
+                        className="absolute -right-2 -bottom-2 z-10 grid size-5 cursor-nwse-resize touch-none place-items-center rounded-full border-2 border-accent bg-panel transition-transform duration-100 hover:scale-110"
                       >
                         <span className="size-1.5 rounded-full bg-accent" />
                       </span>
@@ -455,22 +544,19 @@ export function ProfileGrid(props: Props) {
           </div>
         );
       })}
-      {drag && (
+      {drag && draggedBlock && (
         <div
           ref={(g) => {
             ghost.current = g;
             if (g) g.style.transform = `translate(${drag.x}px, ${drag.y}px) scale(1.03)`;
           }}
           aria-hidden="true"
-          className={`pointer-events-none fixed top-0 left-0 z-50 overflow-hidden rounded-xl bg-panel shadow-[0_18px_48px_rgb(0_0_0/0.28)] ring-1 ring-accent/60 ${
-            BLOCKS_BARE.has(blocks.find((b) => b.id === drag.id)?.kind ?? 'note') ? '' : 'p-4'
-          }`}
+          className={`pointer-events-none fixed top-0 left-0 z-50 overflow-hidden ${RADIUS} bg-panel shadow-[0_18px_48px_rgb(0_0_0/0.28)] ring-1 ring-accent/60 transition-opacity duration-100 ${
+            isBare(draggedBlock.kind) ? '' : 'p-4'
+          } ${merge ? 'opacity-80' : ''}`}
           style={{ width: drag.width, height: drag.height }}
         >
-          {(() => {
-            const dragged = blocks.find((b) => b.id === drag.id);
-            return dragged ? render(dragged, false) : null;
-          })()}
+          {render(draggedBlock, false)}
         </div>
       )}
     </div>
@@ -482,8 +568,6 @@ function jiggle(on: boolean, index: number): string {
   if (!on) return '';
   return index % 2 ? 'jiggle-a' : 'jiggle-b';
 }
-
-const BLOCKS_BARE = new Set(['heading', 'image']);
 
 /** A size drawn as its shape: a square, a wide or tall bar, a large square, a full line. */
 function SizeButton({ w, h, active, onClick }: { w: number; h: number; active: boolean; onClick: () => void }) {

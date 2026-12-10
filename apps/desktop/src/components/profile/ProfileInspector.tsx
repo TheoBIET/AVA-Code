@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, LogOut, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { type GitHubProfile, type Profile, type ProfileBlock, type ProfileLink, api } from '@/lib/api';
-import { BLOCKS, brandOf, newId, toUrl } from '@/lib/profile';
+import { BLOCKS, blocksOf, brandOf, findBlock, mapLink, newId, patchBlock, toUrl } from '@/lib/profile';
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { COLORS, inkFor } from '../ProjectBanner';
@@ -20,6 +20,10 @@ type Props = {
   onChange: (change: (profile: Profile) => Profile) => void;
   onUpdate: (id: string, patch: Partial<ProfileBlock>) => void;
   onRemove: (block: ProfileBlock) => void;
+  /** Opens another block's settings: a stacked widget's, from its stack. */
+  onOpen: (id: string) => void;
+  /** Takes a widget out of its stack, onto the page. */
+  onUnstack: (id: string) => void;
   onReset: () => void;
   onClose: () => void;
 };
@@ -249,9 +253,64 @@ function BlockSettings({
   onChange,
   onUpdate,
   onRemove,
+  onOpen,
+  onUnstack,
 }: Props & { block: ProfileBlock }) {
   const spec = BLOCKS[block.kind];
   const update = (patch: Partial<ProfileBlock>) => onUpdate(block.id, patch);
+  const stack = blocks.find((b) => b.items.some((i) => i.id === block.id)) ?? null;
+  const [status, setStatus] = useState<string | null>(null);
+
+  /**
+   * Reads what the link shows (title, words, picture) and fills what the user has not written: a music card's track
+   * and cover, a video's title and thumbnail, a post's author and words.
+   */
+  const preview = (url: string) => {
+    setStatus('Reading the link…');
+    api.linkPreview(url).then(
+      (p) => {
+        setStatus(null);
+        onChange((profile) => {
+          const list = blocksOf(profile);
+          const now = findBlock(list, block.id);
+          if (!now || now.url !== url) return profile;
+          const patch: Partial<ProfileBlock> = { image: p.image };
+          if (block.kind === 'post') {
+            patch.title = now.title ?? p.author;
+            patch.text = p.description;
+          } else if (block.kind === 'music' || block.kind === 'video') {
+            patch.title = p.title ?? now.title;
+            patch.text = (block.kind === 'video' ? p.author : p.description) ?? p.author ?? now.text;
+          } else {
+            patch.title = now.title ?? p.title;
+            patch.text = p.description;
+          }
+          return { ...profile, blocks: patchBlock(list, block.id, patch) };
+        });
+      },
+      () => setStatus('The link could not be read; the card shows its address.'),
+    );
+  };
+
+  const findPlace = (place: string | null) => {
+    update({ text: place });
+    if (!place) {
+      update({ url: null });
+      return;
+    }
+    setStatus('Finding the place…');
+    api.geocode(place).then(
+      (found) => {
+        if (!found) {
+          setStatus(`No place called “${place}” on OpenStreetMap.`);
+          return;
+        }
+        setStatus(`Shown at ${found.label}.`);
+        update({ url: mapLink(found.lat, found.lon) });
+      },
+      () => setStatus('OpenStreetMap could not be reached.'),
+    );
+  };
 
   /** A link's own icon, fetched from its site unless a brand logo stands for it. */
   const iconFor = async (url: string): Promise<string | null> =>
@@ -260,9 +319,10 @@ function BlockSettings({
   return (
     <>
       <Section title="Content">
-        {block.kind === 'heading' ? (
+        {block.kind === 'heading' && (
           <Field label="Title" value={block.text} placeholder="Section" onCommit={(text) => update({ text })} />
-        ) : (
+        )}
+        {block.kind !== 'heading' && block.kind !== 'map' && block.kind !== 'stack' && (
           <Field
             label={{ image: 'Caption', quote: 'Author' }[block.kind as string] ?? 'Title'}
             value={block.title}
@@ -279,10 +339,69 @@ function BlockSettings({
             mono
             onCommit={(value) => {
               const url = value ? toUrl(value) : null;
-              update({ url, icon: null });
+              update({ url, icon: null, image: null, text: null });
               if (url) void iconFor(url).then((icon) => icon && update({ icon }));
+              if (url?.startsWith('http')) preview(url);
             }}
           />
+        )}
+        {(block.kind === 'music' || block.kind === 'video' || block.kind === 'post') && (
+          <Field
+            label={{ music: 'Spotify link', video: 'YouTube link', post: 'Address of the post' }[block.kind]}
+            value={block.url}
+            placeholder={
+              {
+                music: 'https://open.spotify.com/track/…',
+                video: 'https://youtube.com/watch?v=…',
+                post: 'https://x.com/… or https://bsky.app/…',
+              }[block.kind]
+            }
+            mono
+            onCommit={(value) => {
+              const url = value ? toUrl(value) : null;
+              update({ url, image: null, text: null, title: block.kind === 'post' ? block.title : null });
+              if (url) preview(url);
+            }}
+          />
+        )}
+        {block.kind === 'booking' && (
+          <>
+            <Field
+              label="Booking page"
+              value={block.url}
+              placeholder="https://calendly.com/… or https://cal.com/…"
+              mono
+              onCommit={(value) => update({ url: value ? toUrl(value) : null })}
+            />
+            <Field
+              label="Details"
+              value={block.text}
+              placeholder="30 min · video call"
+              onCommit={(text) => update({ text })}
+            />
+          </>
+        )}
+        {block.kind === 'map' && (
+          <Field
+            label="Place"
+            value={block.text}
+            placeholder={profile.location ?? gh?.location ?? 'Lyon, France'}
+            onCommit={findPlace}
+          />
+        )}
+        {block.kind === 'stack' && (
+          <StackEditor
+            stack={block}
+            onReorder={(items) => update({ items })}
+            onOpen={onOpen}
+            onUnstack={onUnstack}
+            onRemove={onRemove}
+          />
+        )}
+        {status && (
+          <p role="status" className="text-xs text-muted">
+            {status}
+          </p>
         )}
         {block.kind === 'qr' && (
           <Field
@@ -352,33 +471,49 @@ function BlockSettings({
               void iconFor(link.url).then(
                 (icon) =>
                   icon &&
-                  onChange((p) => ({
-                    ...p,
-                    blocks: (p.blocks ?? blocks).map((b) =>
-                      b.id === block.id
-                        ? { ...b, links: b.links.map((l) => (l.id === link.id ? { ...l, icon } : l)) }
-                        : b,
-                    ),
-                  })),
+                  onChange((p) => {
+                    const list = blocksOf(p);
+                    const now = findBlock(list, block.id);
+                    if (!now) return p;
+                    const links = now.links.map((l) => (l.id === link.id ? { ...l, icon } : l));
+                    return { ...p, blocks: patchBlock(list, block.id, { links }) };
+                  }),
               );
             }}
           />
         )}
       </Section>
 
-      <Section title="Block">
-        <div className="flex gap-1.5">
-          <Button onClick={() => update({ hidden: !block.hidden })}>
-            {block.hidden ? (
-              <>
-                <Eye /> Show
-              </>
-            ) : (
-              <>
-                <EyeOff /> Hide
-              </>
-            )}
-          </Button>
+      <Section title={stack ? 'In a stack' : 'Block'}>
+        <div className="flex flex-wrap gap-1.5">
+          {stack && (
+            <>
+              <Button onClick={() => onOpen(stack.id)}>
+                <ArrowUp /> Back to the stack
+              </Button>
+              <Button
+                onClick={() => {
+                  onUnstack(block.id);
+                  onClose();
+                }}
+              >
+                <LogOut /> Take out
+              </Button>
+            </>
+          )}
+          {!stack && (
+            <Button onClick={() => update({ hidden: !block.hidden })}>
+              {block.hidden ? (
+                <>
+                  <Eye /> Show
+                </>
+              ) : (
+                <>
+                  <EyeOff /> Hide
+                </>
+              )}
+            </Button>
+          )}
           <Button
             variant="danger"
             onClick={() => {
@@ -549,6 +684,75 @@ function LinksEditor({
           </Button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** A stack's widgets, in the order they turn: open one's settings, move it, take it out or remove it. */
+function StackEditor({
+  stack,
+  onReorder,
+  onOpen,
+  onUnstack,
+  onRemove,
+}: {
+  stack: ProfileBlock;
+  onReorder: (items: ProfileBlock[]) => void;
+  onOpen: (id: string) => void;
+  onUnstack: (id: string) => void;
+  onRemove: (block: ProfileBlock) => void;
+}) {
+  const move = (i: number, step: number) => {
+    const next = [...stack.items];
+    const [moved] = next.splice(i, 1);
+    if (moved) next.splice(i + step, 0, moved);
+    onReorder(next);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-xs text-muted">Widgets, in the order they turn</span>
+      <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+        {stack.items.map((item, i) => {
+          const spec = BLOCKS[item.kind];
+          const Icon = spec.icon;
+          return (
+            <li key={item.id} className="flex items-center gap-2 py-1.5 pr-1 pl-2">
+              <span className="grid size-7 shrink-0 place-items-center rounded-md border border-border text-muted">
+                <Icon className="size-3.5" />
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpen(item.id)}
+                className="flex min-w-0 flex-1 flex-col text-left hover:underline"
+              >
+                <span className="truncate text-[13px]">{item.title ?? spec.label}</span>
+                {item.title && <span className="truncate text-[11px] text-muted">{spec.label}</span>}
+              </button>
+              <IconButton size="sm" label="Settings" onClick={() => onOpen(item.id)}>
+                <SlidersHorizontal className="size-3.5" />
+              </IconButton>
+              <IconButton size="sm" label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+                <ArrowUp className="size-3.5" />
+              </IconButton>
+              <IconButton
+                size="sm"
+                label="Move down"
+                disabled={i === stack.items.length - 1}
+                onClick={() => move(i, 1)}
+              >
+                <ArrowDown className="size-3.5" />
+              </IconButton>
+              <IconButton size="sm" label="Take out of the stack" onClick={() => onUnstack(item.id)}>
+                <LogOut className="size-3.5" />
+              </IconButton>
+              <IconButton size="sm" variant="danger" label="Remove" onClick={() => onRemove(item)}>
+                <X className="size-3.5" />
+              </IconButton>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-[11px] text-faint">Drop another widget onto the stack to add it; one left, the stack goes.</p>
     </div>
   );
 }

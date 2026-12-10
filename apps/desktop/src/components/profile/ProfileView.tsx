@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Undo2,
   Users,
 } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -27,7 +28,19 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
-import { blocksOf, newBlock, shortUrl, toUrl } from '@/lib/profile';
+import {
+  BLOCKS,
+  blocksOf,
+  findBlock,
+  githubSocials,
+  newBlock,
+  patchBlock,
+  shortUrl,
+  stackOnto,
+  toUrl,
+  unstack,
+  withoutBlock,
+} from '@/lib/profile';
 import type { GitHub } from '@/lib/useGitHub';
 
 import { CoverPicker } from '../CoverPicker';
@@ -37,7 +50,7 @@ import { COLORS, PatternArt } from '../ProjectBanner';
 import { Skeleton } from '../Skeleton';
 import { TitleBarSlot } from '../TitleBar';
 import { Button, IconButton } from '../ui';
-import { BlockBody, Markdown } from './ProfileBlocks';
+import { BlockBody, BrandMark, Markdown } from './ProfileBlocks';
 import { ProfileGrid } from './ProfileGrid';
 import { ProfileInspector } from './ProfileInspector';
 import { WidgetGallery } from './WidgetGallery';
@@ -108,8 +121,9 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   const [profile, setProfile] = useState<Profile | null>(() => peek('profile'));
   // The profile as last changed, for changes that land after an await (a link's icon).
   const latest = useRef<Profile | null>(profile);
-  // What was saved when edit mode began, which "Cancel" goes back to.
-  const saved = useRef<Profile | null>(null);
+  // Edit mode keeps the page as it was before each change, for Undo (⌘Z).
+  const history = useRef<Profile[]>([]);
+  const [canUndo, setCanUndo] = useState(false);
   const [gh, setGh] = useState<GitHubProfile | null>(() => peek('profile.github'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +132,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   const [selected, setSelected] = useState<string | null>(null);
   // The sheet over the page: the gallery, the page's settings or one block's.
   const [sheet, setSheet] = useState<'gallery' | 'page' | { block: string } | null>(null);
+  // The widget just removed, offered back for a few seconds.
+  const [removed, setRemoved] = useState<{ label: string; key: number } | null>(null);
   const [copied, setCopied] = useState(false);
   const { confirm } = useOverlay();
 
@@ -171,52 +187,135 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     );
   }, []);
 
-  // Changes show at once. Outside edit mode they are saved at once; in it they are a draft that "Done" saves and
-  // "Cancel" drops.
+  // While arranging, saves wait for a pause, so a drag or a resize is one write; leaving the page saves at once.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(() => {
+    if (!pending.current) return;
+    clearTimeout(pending.current);
+    pending.current = null;
+    if (latest.current) persist(latest.current);
+  }, [persist]);
+  const schedule = useCallback(() => {
+    if (pending.current) clearTimeout(pending.current);
+    pending.current = setTimeout(() => {
+      pending.current = null;
+      if (latest.current) persist(latest.current);
+    }, 600);
+  }, [persist]);
+  useEffect(() => flush, [flush]);
+
+  // Every change shows at once and is saved; in edit mode the page before it is kept for Undo.
   const change = useCallback(
     (update: (profile: Profile) => Profile) => {
-      const next = update(latest.current ?? EMPTY);
+      const before = latest.current ?? EMPTY;
+      const next = update(before);
+      if (next === before) return;
       latest.current = next;
       setProfile(next);
-      if (!editingRef.current) persist(next);
+      if (editingRef.current) {
+        history.current = [...history.current.slice(-49), before];
+        setCanUndo(true);
+        schedule();
+      } else persist(next);
     },
-    [persist],
+    [persist, schedule],
   );
+
+  const undo = useCallback(() => {
+    const before = history.current.pop();
+    setCanUndo(history.current.length > 0);
+    setRemoved(null);
+    if (!before) return;
+    latest.current = before;
+    setProfile(before);
+    schedule();
+  }, [schedule]);
 
   const startEditing = useCallback(() => {
     if (editingRef.current) return;
-    saved.current = latest.current;
+    history.current = [];
+    setCanUndo(false);
     editingRef.current = true;
     setEditing(true);
   }, []);
-  const finish = useCallback(
-    (keepChanges: boolean) => {
-      if (!editingRef.current) return;
-      editingRef.current = false;
-      setEditing(false);
-      setSelected(null);
-      setSheet(null);
-      if (keepChanges) {
-        if (latest.current) persist(latest.current);
-      } else if (saved.current) {
-        latest.current = saved.current;
-        setProfile(saved.current);
-      }
-    },
-    [persist],
-  );
+  const finish = useCallback(() => {
+    if (!editingRef.current) return;
+    editingRef.current = false;
+    setEditing(false);
+    setSelected(null);
+    setSheet(null);
+    setRemoved(null);
+    history.current = [];
+    setCanUndo(false);
+    flush();
+  }, [flush]);
 
-  // ⌘E turns edit mode on and off.
+  // Delete or Backspace removes the selected block, as in a design tool.
+  const removeSelected = useRef<(() => void) | null>(null);
+
+  // ⌘E turns edit mode on and off; ⌘Z undoes the last change of edit mode, outside text fields.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'e') return;
-      e.preventDefault();
-      if (editingRef.current) finish(true);
-      else startEditing();
+      const typing = e.target instanceof HTMLElement && e.target.closest('input, [contenteditable="true"]');
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !typing && editingRef.current && removeSelected.current) {
+        e.preventDefault();
+        removeSelected.current();
+        return;
+      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'e' && !e.shiftKey) {
+        e.preventDefault();
+        if (editingRef.current) finish();
+        else startEditing();
+      } else if (k === 'z' && !e.shiftKey && editingRef.current) {
+        if (typing) return;
+        e.preventDefault();
+        undo();
+      }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [finish, startEditing]);
+  }, [finish, startEditing, undo]);
+
+  // The removal notice goes after a while; Undo stays in the toolbar.
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(null), 5000);
+    return () => clearTimeout(timer);
+  }, [removed]);
+
+  // The identity column fills the height below the cover and sticks while the blocks scroll: its height follows the
+  // scroll, set straight on the element so a scroll never re-renders the page.
+  const scroller = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const aside = useRef<HTMLElement>(null);
+  const split = profile?.layout !== 'centered';
+  const ready = profile !== null;
+  useEffect(() => {
+    const el = scroller.current;
+    const side = aside.current;
+    const wrap = body.current;
+    if (!el || !side || !wrap) return;
+    if (!split) {
+      side.style.height = '';
+      return;
+    }
+    const fit = () => {
+      // The column starts 56px above the grid (the avatar overlaps the cover) and sticks 24px from the top.
+      const top = Math.max(24, wrap.offsetTop - 56 - el.scrollTop);
+      side.style.height = `${Math.max(320, el.clientHeight - top - 24)}px`;
+    };
+    fit();
+    el.addEventListener('scroll', fit, { passive: true });
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    observer.observe(wrap);
+    return () => {
+      el.removeEventListener('scroll', fit);
+      observer.disconnect();
+    };
+  }, [split, ready, error, account]);
 
   if (!profile) return <ProfileSkeleton />;
 
@@ -226,13 +325,25 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   const linked = Boolean(account);
   const setBlocks = (next: ProfileBlock[]) => change((p) => ({ ...p, blocks: next }));
   const updateBlock = (id: string, patch: Partial<ProfileBlock>) =>
-    change((p) => ({ ...p, blocks: blocksOf(p).map((b) => (b.id === id ? { ...b, ...patch } : b)) }));
+    change((p) => ({ ...p, blocks: patchBlock(blocksOf(p), id, patch) }));
   const connect = () => (github.cli === 'ready' ? void github.connect() : onOpenSettings());
 
-  // A removal is part of the draft: "Cancel" brings the block back.
+  // A removal can be undone: the notice offers it, and so do the toolbar and ⌘Z.
   function removeBlock(block: ProfileBlock) {
     if (selected === block.id) setSelected(null);
-    change((p) => ({ ...p, blocks: blocksOf(p).filter((b) => b.id !== block.id) }));
+    change((p) => ({ ...p, blocks: withoutBlock(blocksOf(p), block.id) }));
+    setRemoved({ label: block.title ?? BLOCKS[block.kind].label, key: Date.now() });
+  }
+
+  const selectedBlock = selected && !sheet ? findBlock(blocks, selected) : null;
+  removeSelected.current = selectedBlock ? () => removeBlock(selectedBlock) : null;
+
+  function stack(draggedId: string, targetId: string, order: ProfileBlock[]) {
+    change((p) => {
+      const next = stackOnto(order, draggedId, targetId);
+      return next ? { ...p, blocks: next } : p;
+    });
+    setSelected(null);
   }
 
   function addBlock(kind: ProfileBlockKind, w: number, h: number) {
@@ -248,7 +359,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   }
 
   const githubUrl = shown?.url ?? (account ? `https://github.com/${account.login}` : null);
-  const settingsBlock = typeof sheet === 'object' && sheet ? (blocks.find((b) => b.id === sheet.block) ?? null) : null;
+  const settingsBlock = typeof sheet === 'object' && sheet ? findBlock(blocks, sheet.block) : null;
 
   return (
     <div className="flex min-h-0 flex-1" style={accentStyle(profile.accent, login)}>
@@ -291,6 +402,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
 
       <div className="relative min-w-0 flex-1">
         <div
+          ref={scroller}
           data-scroll
           className="absolute inset-0 overflow-y-auto"
           onClick={(e) => {
@@ -329,11 +441,13 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
           )}
 
           <div
-            className={`mx-auto max-w-[1200px] px-8 ${editing ? 'pb-40' : 'pb-16'} ${
-              profile.layout === 'split' ? 'grid grid-cols-[260px_minmax(0,1fr)] gap-10' : 'flex flex-col gap-8'
+            ref={body}
+            className={`mx-auto max-w-[1240px] px-8 ${editing ? 'pb-40' : 'pb-16'} ${
+              profile.layout === 'split' ? 'grid grid-cols-[280px_minmax(0,1fr)] gap-12' : 'flex flex-col gap-8'
             }`}
           >
             <Header
+              asideRef={aside}
               profile={profile}
               gh={shown}
               avatar={account?.avatarUrl ?? null}
@@ -354,6 +468,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               onReorder={setBlocks}
               onUpdate={updateBlock}
               onRemove={removeBlock}
+              onStack={stack}
               onSettings={(b) => setSheet({ block: b.id })}
               onLongPress={startEditing}
               render={(block, isSelected) => (
@@ -375,7 +490,21 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
         </div>
 
         {editing && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2">
+            {removed && (
+              <div
+                key={removed.key}
+                role="status"
+                className="pointer-events-auto flex animate-sheet items-center gap-3 rounded-xl border border-border-strong bg-panel py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-[0_8px_28px_rgb(0_0_0/0.18)]"
+              >
+                <span>
+                  Removed <b className="font-medium">{removed.label}</b>
+                </span>
+                <Button variant="ghost" onClick={undo}>
+                  <Undo2 /> Undo
+                </Button>
+              </div>
+            )}
             <div
               role="toolbar"
               aria-label="Edit the page"
@@ -394,10 +523,10 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
                 <Palette /> Page
               </Button>
               <span className="mx-1 h-4 w-px bg-border" />
-              <Button variant="ghost" onClick={() => finish(false)}>
-                Cancel
-              </Button>
-              <Button variant="primary" onClick={() => finish(true)} title="Save the page (⌘E)">
+              <IconButton label="Undo (⌘Z)" onClick={undo} disabled={!canUndo}>
+                <Undo2 className="size-4" />
+              </IconButton>
+              <Button variant="primary" onClick={finish} title="Done arranging (⌘E)">
                 <Check /> Done
               </Button>
             </div>
@@ -436,6 +565,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
           onChange={change}
           onUpdate={updateBlock}
           onRemove={removeBlock}
+          onOpen={(id) => setSheet({ block: id })}
+          onUnstack={(id) => change((p) => ({ ...p, blocks: unstack(blocksOf(p), id) }))}
           onClose={() => setSheet(null)}
           onReset={async () => {
             const ok = await confirm({
@@ -514,7 +645,12 @@ function Cover({
   );
 }
 
+/**
+ * The identity column: who the user is at the top, where to find them at the bottom. Beside the grid it fills the
+ * height and stays while the blocks scroll; centred, it sits above them.
+ */
 function Header({
+  asideRef,
   profile,
   gh,
   avatar,
@@ -523,6 +659,7 @@ function Header({
   editing,
   onEdit,
 }: {
+  asideRef: React.RefObject<HTMLElement | null>;
   profile: Profile;
   gh: GitHubProfile | null;
   avatar: string | null;
@@ -537,53 +674,99 @@ function Header({
   const website = gh?.website ?? null;
   const status = gh?.status ?? null;
   const align = centered ? 'items-center text-center' : 'items-start';
+  // The accounts GitHub knows, then the ones added to a socials widget.
+  const socials = (() => {
+    const all = [
+      ...(gh ? githubSocials(gh) : []).map((l) => ({ ...l, icon: null as string | null })),
+      ...blocksOf(profile)
+        .flatMap((b) => [b, ...b.items])
+        .filter((b) => b.kind === 'socials')
+        .flatMap((b) => b.links.map((l) => ({ label: l.label || shortUrl(l.url), url: l.url, icon: l.icon }))),
+    ];
+    const seen = new Set<string>();
+    return all.filter((l) => !seen.has(l.url) && seen.add(l.url)).slice(0, 12);
+  })();
   return (
     <header
-      className={`flex flex-col gap-3 ${align} ${centered ? 'mx-auto max-w-xl' : 'sticky top-0 self-start pt-0'} ${
-        editing ? 'cursor-pointer rounded-xl' : ''
-      }`}
+      ref={asideRef}
+      className={`group/aside relative flex flex-col ${align} ${
+        centered ? 'mx-auto max-w-xl gap-4' : 'sticky top-6 -mt-14 self-start'
+      } ${editing ? 'cursor-pointer' : ''}`}
       onClick={editing ? onEdit : undefined}
     >
-      <div className="-mt-14 bg-panel squircle p-1">
-        {avatar ? (
-          <img src={avatar} alt="" className="size-28 squircle object-cover" draggable={false} />
-        ) : (
-          <span className="grid size-28 place-items-center bg-active squircle text-3xl font-semibold uppercase">
-            {name[0]}
-          </span>
-        )}
-      </div>
-      <div className={`flex flex-col gap-0.5 ${align}`}>
-        <h1 className="text-2xl font-semibold tracking-[-0.02em]">{name}</h1>
-        {login && <span className="text-muted">@{login}</span>}
-        {profile.headline && <p className="mt-1 text-[15px]">{profile.headline}</p>}
-      </div>
-      {(status?.message || status?.emoji || status?.emojiUrl || gh?.hireable) && (
-        <div className={`flex flex-wrap gap-1.5 ${centered ? 'justify-center' : ''}`}>
-          {(status?.message || status?.emoji || status?.emojiUrl) && (
-            <span className="flex max-w-full items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
-              {status.emojiUrl ? (
-                <img src={status.emojiUrl} alt="" className="size-4" />
-              ) : (
-                status.emoji && <span>{status.emoji}</span>
-              )}
-              {status.message && <span className="truncate">{status.message}</span>}
-            </span>
-          )}
-          {gh?.hireable && (
-            <span className="flex items-center gap-1.5 rounded-full bg-accent/12 px-2.5 py-1 text-xs font-medium text-accent">
-              <span className="size-1.5 rounded-full bg-accent" />
-              Open to work
+      {editing && (
+        <span className="pointer-events-none absolute -inset-3 top-10 rounded-2xl border border-dashed border-border-strong opacity-0 transition-opacity duration-100 group-hover/aside:opacity-100" />
+      )}
+      <div className={`flex min-h-0 w-full flex-col gap-4 ${align} ${centered ? '' : 'overflow-y-auto pb-4'}`}>
+        <div className={`relative bg-panel squircle p-1 ${centered ? '-mt-14' : ''}`}>
+          {avatar ? (
+            <img src={avatar} alt="" className="size-[120px] squircle object-cover" draggable={false} />
+          ) : (
+            <span className="grid size-[120px] place-items-center bg-active squircle text-4xl font-semibold uppercase">
+              {name[0]}
             </span>
           )}
         </div>
-      )}
-      {bio ? (
-        <Markdown text={bio} className="profile-bio text-[14px]" />
-      ) : (
-        editing && <p className="text-muted">Click here, then write a bio in the panel.</p>
-      )}
-      <ul className={`flex flex-col gap-1.5 text-[13px] text-muted ${centered ? 'items-center' : ''}`}>
+        <div className={`flex flex-col gap-1 ${align}`}>
+          <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.025em] text-balance">{name}</h1>
+          {login && <span className="text-[14px] text-muted">@{login}</span>}
+          {profile.headline && <p className="mt-1 text-[15px] leading-snug text-pretty">{profile.headline}</p>}
+        </div>
+        {(status?.message || status?.emoji || status?.emojiUrl || gh?.hireable) && (
+          <div className={`flex flex-wrap gap-1.5 ${centered ? 'justify-center' : ''}`}>
+            {(status?.message || status?.emoji || status?.emojiUrl) && (
+              <span className="flex max-w-full items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
+                {status.emojiUrl ? (
+                  <img src={status.emojiUrl} alt="" className="size-4" />
+                ) : (
+                  status.emoji && <span>{status.emoji}</span>
+                )}
+                {status.message && <span className="truncate">{status.message}</span>}
+              </span>
+            )}
+            {gh?.hireable && (
+              <span className="flex items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-xs font-medium text-success">
+                <span className="relative flex size-1.5">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-50" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+                </span>
+                Open to work
+              </span>
+            )}
+          </div>
+        )}
+        {bio ? (
+          <Markdown text={bio} className="profile-bio max-w-[65ch] text-[14px] text-muted" />
+        ) : (
+          editing && <p className="text-muted">Click here, then write a bio.</p>
+        )}
+        {socials.length > 0 && (
+          <ul className={`flex flex-wrap gap-1.5 ${centered ? 'justify-center' : ''}`} aria-label="Elsewhere">
+            {socials.map((l) => (
+              <li key={l.url}>
+                <button
+                  type="button"
+                  title={l.label}
+                  aria-label={l.label}
+                  onClick={(e) => {
+                    if (editing) return;
+                    e.stopPropagation();
+                    void openUrl(l.url);
+                  }}
+                  className="block rounded-[10px] transition-transform duration-150 ease-[var(--ease-out-soft)] hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <BrandMark url={l.url} icon={l.icon} className="size-9" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <ul
+        className={`flex w-full shrink-0 flex-col gap-2 text-[13px] text-muted ${
+          centered ? 'items-center' : 'mt-auto border-t border-border pt-4'
+        }`}
+      >
         {gh?.company && <Meta icon={<Building2 />}>{gh.company}</Meta>}
         {location && <Meta icon={<MapPin />}>{location}</Meta>}
         {website && (

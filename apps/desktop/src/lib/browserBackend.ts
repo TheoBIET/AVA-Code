@@ -24,6 +24,7 @@ import {
   type GitHubProfile,
   type GitHubRepo,
   type GitHubRepoCard,
+  type LinkPreview,
   type Profile,
   MAX_TASK_DEPTH,
   type IconBackground,
@@ -2124,6 +2125,15 @@ const sampleBackend: Backend = {
     await delay();
     return sampleIcon;
   },
+  linkPreview: async (url) => {
+    await delay();
+    return samplePreview(url);
+  },
+  geocode: async (place) => {
+    await delay();
+    const found = Object.entries(PLACES).find(([k]) => place.toLowerCase().includes(k))?.[1];
+    return found ? { ...found } : { lat: 48.8566, lon: 2.3522, label: `${place.trim()}, France` };
+  },
 };
 
 /** The demo's saves: what `?fail` makes fail. */
@@ -2147,6 +2157,47 @@ export const browserBackend: Backend = new URLSearchParams(location.search).has(
     })
   : sampleBackend;
 
+const PLACES: Record<string, { lat: number; lon: number; label: string }> = {
+  paris: { lat: 48.8566, lon: 2.3522, label: 'Paris, France' },
+  lyon: { lat: 45.764, lon: 4.8357, label: 'Lyon, France' },
+  lisbon: { lat: 38.7223, lon: -9.1393, label: 'Lisbon, Portugal' },
+  berlin: { lat: 52.52, lon: 13.405, label: 'Berlin, Germany' },
+};
+
+/** What the demo's links show: a playlist, a video, a post, or a page with its picture. */
+function samplePreview(url: string): LinkPreview {
+  const seed = url
+    .replace(/^https?:\/\//, '')
+    .replace(/[^a-z0-9]+/gi, '-')
+    .slice(0, 40);
+  const image = `https://picsum.photos/seed/${seed}/640/480`;
+  if (url.includes('spotify.com'))
+    return {
+      title: 'Deep Work, Halden Edition',
+      description: 'Playlist · Jules Moreau · 64 songs',
+      image,
+      author: null,
+      site: 'Spotify',
+    };
+  if (url.includes('youtube.com') || url.includes('youtu.be'))
+    return { title: 'How Halden ships a release a day', description: null, image, author: 'Halden', site: 'YouTube' };
+  if (url.includes('x.com') || url.includes('bsky.app'))
+    return {
+      title: null,
+      description: 'The new checkout is live: one page, three fields, and the payment form our users asked for.',
+      image: null,
+      author: 'Jules Moreau',
+      site: url.includes('bsky.app') ? 'Bluesky Social' : 'X',
+    };
+  return {
+    title: 'Halden: the store, the blog and the team',
+    description: 'Notes from the team that builds the Halden store.',
+    image,
+    author: null,
+    site: 'Halden',
+  };
+}
+
 /** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {
   name: null,
@@ -2159,10 +2210,72 @@ let profile: Profile = {
   columns: 4,
   cards: 'outline',
   blocks: [
+    newBlock('music', {
+      id: 'music',
+      w: 2,
+      h: 1,
+      url: 'https://open.spotify.com/playlist/4hLdN0deepw0rk',
+      title: 'Deep Work, Halden Edition',
+      text: 'Playlist · Jules Moreau · 64 songs',
+      image: 'https://picsum.photos/seed/halden-deep-work/400/400',
+    }),
+    newBlock('map', {
+      id: 'map',
+      w: 2,
+      h: 2,
+      text: 'Paris, France',
+      url: 'https://www.openstreetmap.org/?mlat=48.86460&mlon=2.37640#map=12/48.86460/2.37640',
+    }),
+    newBlock('link', {
+      id: 'x',
+      w: 1,
+      h: 1,
+      url: 'https://x.com/julesships',
+      title: '@julesships',
+    }),
+    newBlock('socials', { id: 'socials', w: 1, h: 1 }),
+    newBlock('stack', {
+      id: 'stack',
+      w: 2,
+      h: 1,
+      items: [newBlock('now', { id: 'now', w: 2, h: 1 }), newBlock('level', { id: 'level', w: 2, h: 1 })],
+    }),
+    newBlock('contributions', { id: 'contributions', w: 4, h: 1 }),
+    newBlock('link', {
+      id: 'blog',
+      w: 2,
+      h: 2,
+      url: 'https://halden.dev/blog',
+      title: 'Halden engineering blog',
+      text: 'How a team of six and their agents ship the store every day.',
+      image: 'https://picsum.photos/seed/halden-blog/800/500',
+    }),
+    newBlock('video', {
+      id: 'video',
+      w: 2,
+      h: 2,
+      url: 'https://www.youtube.com/watch?v=h4ldenSh1p',
+      title: 'How Halden ships a release a day',
+      image: 'https://picsum.photos/seed/halden-talk/800/450',
+    }),
+    newBlock('post', {
+      id: 'post',
+      w: 2,
+      h: 1,
+      url: 'https://bsky.app/profile/jules.halden.dev/post/3kq2halden',
+      title: 'Jules Moreau',
+      text: 'The new checkout is live: one page, three fields, and the payment form our users asked for.',
+    }),
+    newBlock('booking', {
+      id: 'booking',
+      w: 2,
+      h: 1,
+      url: 'https://cal.com/jules-halden/intro',
+      title: 'Book a call with Jules',
+      text: '30 min · video call',
+    }),
     newBlock('stats', { id: 'stats', w: 2, h: 1 }),
-    newBlock('level', { id: 'level', w: 2, h: 1 }),
     newBlock('carousel', { id: 'carousel', w: 2, h: 2 }),
-    newBlock('now', { id: 'now', w: 2, h: 1 }),
     newBlock('quote', {
       id: 'quote',
       w: 2,
@@ -2170,9 +2283,8 @@ let profile: Profile = {
       text: 'Ship the smallest thing that teaches you something.',
       title: 'Jules, on every kickoff',
     }),
-    newBlock('contributions', { id: 'contributions', w: 4, h: 1 }),
     newBlock('ring', { id: 'ring', w: 1, h: 1 }),
-    newBlock('socials', { id: 'socials', w: 1, h: 1 }),
+    newBlock('location', { id: 'location', w: 1, h: 1 }),
     newBlock('links', {
       id: 'links',
       w: 2,

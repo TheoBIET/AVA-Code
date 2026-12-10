@@ -496,6 +496,8 @@ pub fn run() {
             scm::scm_checkout,
             quit_app,
             profile::github_profile,
+            profile::link_preview,
+            profile::geocode,
             website::link_icon,
         ])
         .build(tauri::generate_context!())

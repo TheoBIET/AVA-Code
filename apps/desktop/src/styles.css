@@ -629,6 +629,21 @@ textarea {
   font-size: 13px;
 }
 
+/* The music widget's now-playing bars, dancing while the pointer is on the card. */
+@keyframes ava-eq {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .group\/music:hover .profile-eq {
+    animation: ava-eq 0.42s ease-in-out infinite alternate;
+  }
+}
+
 /* Pets: a Codex spritesheet has 8 columns of frames and a row per animation (11 rows in v2 sheets); each animation
    steps along its row. --w and --h are the frame's size on screen (components/pets/PetSprite.tsx). */
 @keyframes pet-idle {

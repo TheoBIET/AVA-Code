@@ -2,16 +2,30 @@ import { Check, Plus } from 'lucide-react';
 import { useState } from 'react';
 
 import type { ProfileBlock, ProfileBlockKind } from '@/lib/api';
-import { BLOCKS, BLOCK_KINDS, GROUPS, newBlock, sizesOf } from '@/lib/profile';
+import { BLOCKS, BLOCK_KINDS, GROUPS, isBare, mapLink, newBlock, sizesOf } from '@/lib/profile';
 
 import { type TabOption, Tabs } from '../Tabs';
 import { Button } from '../ui';
 import { type BlockProps, BlockBody } from './ProfileBlocks';
+import { RADIUS } from './ProfileGrid';
 import { SizeGlyph } from './ProfileKit';
 import { Sheet } from './Sheet';
 
 const COL = 172;
 const GAP = 12;
+
+/** What a widget that needs an address shows in the gallery, so its preview looks like the real thing. */
+const SAMPLES: Partial<Record<ProfileBlockKind, Partial<ProfileBlock>>> = {
+  link: { url: 'https://github.com/halden', title: 'Halden on GitHub', text: 'The store, its API and its tools.' },
+  music: { url: 'https://open.spotify.com/playlist/sample', title: 'Your playlist', text: 'Playlist · on Spotify' },
+  post: {
+    url: 'https://bsky.app/profile/you.bsky.social/post/1',
+    title: 'You',
+    text: 'What you said, word for word, as your followers read it.',
+  },
+  booking: { url: 'https://cal.com/you/intro', title: 'Book a call', text: '30 min · video call' },
+  map: { url: mapLink(48.8566, 2.3522), text: 'Paris, France' },
+};
 
 type Props = {
   columns: number;
@@ -33,7 +47,12 @@ export function WidgetGallery({ columns, blocks, cards, preview, onAdd, onShow, 
   ];
   const kinds = BLOCK_KINDS.filter((k) => group === 'all' || BLOCKS[k].group === group);
   return (
-    <Sheet title="Add a widget" subtitle="Pick a size, then add it to the page." wide onClose={onClose}>
+    <Sheet
+      title="Add a widget"
+      subtitle="Pick a size, then add it. Drop a widget onto another to stack them."
+      wide
+      onClose={onClose}
+    >
       <div className="sticky top-0 z-10 border-b border-border bg-panel px-4 py-2.5">
         <Tabs label="Kind of widget" value={group} options={tabs} onChange={setGroup} />
       </div>
@@ -76,9 +95,9 @@ function GalleryCard({
   const sizes = sizesOf(kind, columns);
   const first = sizes.find((s) => s.w === Math.min(spec.w, columns) && s.h === spec.h) ?? sizes[0];
   const [size, setSize] = useState(first ?? { w: 1, h: 1 });
-  const block = newBlock(kind, { w: size.w, h: size.h });
+  const block = newBlock(kind, { w: size.w, h: size.h, ...SAMPLES[kind] });
   const Icon = spec.icon;
-  const bare = kind === 'heading' || kind === 'image';
+  const bare = isBare(kind);
   const realW = size.w * COL + (size.w - 1) * GAP;
   const realH = kind === 'heading' ? 68 : size.h * 148 + (size.h - 1) * GAP;
   const scale = Math.min(1, 272 / realW, 188 / realH);
@@ -91,11 +110,11 @@ function GalleryCard({
             aria-hidden="true"
             className={`pointer-events-none origin-top-left select-none ${
               cards === 'filled' ? 'bg-hover/70' : 'border border-border bg-panel'
-            } ${kind === 'heading' ? '' : 'rounded-xl'}`}
+            } ${kind === 'heading' ? '' : RADIUS}`}
             style={{ width: realW, height: realH, transform: `scale(${scale})` }}
           >
             <div
-              className={`h-full overflow-hidden rounded-xl ${bare ? '' : 'p-4'} ${kind === 'heading' ? 'px-1' : ''}`}
+              className={`h-full overflow-hidden ${RADIUS} ${bare ? '' : 'p-4'} ${kind === 'heading' ? 'px-1' : ''}`}
             >
               <BlockBody {...preview} block={block} editing selected={false} onUpdate={() => {}} />
             </div>
