@@ -66,6 +66,9 @@ dividers, 44 px rows, actions revealed on hover or focus.
 - Right-click opens AVA's own context menu (`components/Overlay.tsx`), never the system's, except in text fields.
   Every object that has actions gets one: projects in the rail, services, tasks, skills, ports. Destructive items
   are last, in red, with an ellipsis, and always go through the confirmation dialog (`confirm` from `useOverlay`).
+- Changes are optimistic: they show at once and are saved behind. A failure puts things back and says so in a toast
+  (`notify` in `lib/notify.ts`, `optimistic` in `lib/optimistic.ts`): bottom right above the status bar, the panel
+  colour, an icon of its kind, a title saying what failed, the reason in one muted line, and Retry.
 - Settings are one large modal (inset 4vw/4vh): sections on the left, one section at a time on the right, rows with
   the label and detail on the left and the control on the right.
 - GitHub data (README, activity, languages) keeps GitHub's own conventions: language colours as on GitHub, the

@@ -46,9 +46,10 @@ export function DockerPanel({
   onDashboard: () => void;
 }) {
   const opener = { onTerminal, onBrowser };
-  const { data, load } = useDockerOverview(projectId);
-  const actions = useDockerActions(load, opener);
-  const { busy, error, act, containerMenu, composeMenu, openMenu } = actions;
+  const overview = useDockerOverview(projectId);
+  const { data, load } = overview;
+  const actions = useDockerActions(overview, opener);
+  const { busy, act, containerMenu, composeMenu, openMenu } = actions;
   const stats = useDockerStats();
   const [scope, setScope] = useState<'project' | 'all'>(() =>
     localStorage.getItem('ava.docker.scope') === 'all' ? 'all' : 'project',
@@ -154,8 +155,6 @@ export function DockerPanel({
           </IconButton>
         </div>
       </div>
-
-      {error && <p className="mx-3 mb-1 rounded bg-danger/10 px-2 py-1 text-xs text-danger">{error}</p>}
 
       {mine && (
         <>

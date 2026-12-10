@@ -24,6 +24,8 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { baseName, shortPath } from '@/lib/format';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
 import { sessionState } from '@/lib/sessionState';
 import { timeAgo } from '@/lib/time';
 import type { ProjectActions } from '@/lib/useProjects';
@@ -71,13 +73,21 @@ export function SessionsView({ project, actions }: Props) {
     return () => window.removeEventListener('focus', onFocus);
   }, [load, project.id]);
 
-  async function run(task: () => Promise<unknown>) {
-    try {
-      await task();
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+  /**
+   * Runs an action, then reads the sessions again. `gone` leaves the list at once (optimistic); a failure brings them
+   * back and says why in a toast, with Retry.
+   */
+  async function run(error: string, task: () => Promise<unknown>, gone: string[] = []) {
+    const before = data;
+    await optimistic({
+      apply: () => {
+        if (gone.length) setData((d) => d && { ...d, sessions: d.sessions.filter((s) => !gone.includes(s.path)) });
+      },
+      call: task,
+      rollback: () => setData(before),
+      error,
+    });
+    await load();
   }
 
   async function remove(session: Session, deleteBranch: boolean) {
@@ -90,7 +100,11 @@ export function SessionsView({ project, actions }: Props) {
       confirmLabel: deleteBranch ? 'Remove session and branch' : 'Remove session',
       danger: true,
     });
-    if (ok) await run(() => api.removeSession(project.id, session.path, deleteBranch));
+    if (ok) {
+      await run('Couldn’t remove the session', () => api.removeSession(project.id, session.path, deleteBranch), [
+        session.path,
+      ]);
+    }
   }
 
   /** Merged sessions go, but one with uncommitted changes stays: that work is not in git yet. */
@@ -98,7 +112,7 @@ export function SessionsView({ project, actions }: Props) {
     const [clean, dirty] = [merged.filter((s) => s.changes === 0), merged.filter((s) => s.changes > 0)];
     const skipped = dirty.length > 0 ? ` ${plural(dirty.length, 'session')} with uncommitted changes will stay.` : '';
     if (clean.length === 0) {
-      setError(`Nothing removed:${skipped.toLowerCase()}`);
+      notify.info('Nothing removed', skipped.trim());
       return;
     }
     const ok = await confirm({
@@ -108,9 +122,13 @@ export function SessionsView({ project, actions }: Props) {
       danger: true,
     });
     if (!ok) return;
-    await run(async () => {
-      for (const s of clean) await api.removeSession(project.id, s.path, true);
-    });
+    await run(
+      'Couldn’t remove the merged sessions',
+      async () => {
+        for (const s of clean) await api.removeSession(project.id, s.path, true);
+      },
+      clean.map((s) => s.path),
+    );
   }
 
   function menu(event: MouseEvent, session: Session) {
@@ -119,18 +137,18 @@ export function SessionsView({ project, actions }: Props) {
       ...installed.map((kind) => ({
         label: `Open ${agentName(kind)}`,
         disabled: session.missing,
-        onSelect: () => void run(() => api.sessionAgent(project.id, session.path, kind)),
+        onSelect: () => void run('Couldn’t start the agent', () => api.sessionAgent(project.id, session.path, kind)),
       })),
       'separator',
       {
         label: 'Open in editor',
         disabled: session.missing,
-        onSelect: () => void run(() => api.openSession(project.id, session.path, 'editor')),
+        onSelect: () => void run('Couldn’t open the editor', () => api.openSession(project.id, session.path, 'editor')),
       },
       {
         label: 'Open in Terminal',
         disabled: session.missing,
-        onSelect: () => void run(() => api.openSession(project.id, session.path, 'terminal')),
+        onSelect: () => void run('Couldn’t open Terminal', () => api.openSession(project.id, session.path, 'terminal')),
       },
       { label: 'Show in Finder', disabled: session.missing, onSelect: () => void revealItemInDir(session.path) },
       'separator',
@@ -200,7 +218,10 @@ export function SessionsView({ project, actions }: Props) {
           </Empty>
         )}
         {outside.length > 0 && (
-          <ImportSessions sessions={outside} onImport={(paths) => run(() => api.importSessions(project.id, paths))} />
+          <ImportSessions
+            sessions={outside}
+            onImport={(paths) => run('Couldn’t import the sessions', () => api.importSessions(project.id, paths))}
+          />
         )}
 
         {canCreate && own.length === 0 && (
@@ -240,8 +261,12 @@ export function SessionsView({ project, actions }: Props) {
                 running={running.filter(
                   (a) => a.cwd !== null && (a.cwd === session.path || a.cwd.startsWith(`${session.path}/`)),
                 )}
-                onAgent={(kind) => void run(() => api.sessionAgent(project.id, session.path, kind))}
-                onOpen={(app) => void run(() => api.openSession(project.id, session.path, app))}
+                onAgent={(kind) =>
+                  void run('Couldn’t start the agent', () => api.sessionAgent(project.id, session.path, kind))
+                }
+                onOpen={(app) =>
+                  void run('Couldn’t open the session', () => api.openSession(project.id, session.path, app))
+                }
                 onRemove={() => void remove(session, false)}
                 onMenu={(e) => menu(e, session)}
               />
@@ -261,7 +286,7 @@ export function SessionsView({ project, actions }: Props) {
               await load();
               return true;
             } catch (e) {
-              setError(errorMessage(e));
+              notify.error('Couldn’t create the session', e);
               return false;
             }
           }}

@@ -700,7 +700,7 @@ const sampleScm: Scm = {
   conflicts: [],
 };
 
-export const browserBackend: Backend = {
+const sampleBackend: Backend = {
   listProjects: async () => structuredClone(projects),
   projectRail: async () => railOf(rail),
   setProjectRail: async (next) => {
@@ -2095,6 +2095,27 @@ export const browserBackend: Backend = {
     return sampleIcon;
   },
 };
+
+/** The demo's saves: what `?fail` makes fail. */
+const WRITES =
+  /^(set|update|delete|create|add|remove|move|save|rename|trash|paste|duplicate|import|scm(Stage|Unstage|Discard|Commit|Checkout))/;
+
+/**
+ * With `?fail` in the address, every save fails after a short wait, as on a full disk: to see the optimistic changes
+ * go back and the error toasts (`pnpm dev:web`, then http://localhost:1430/?fail).
+ */
+export const browserBackend: Backend = new URLSearchParams(location.search).has('fail')
+  ? new Proxy(sampleBackend, {
+      get(target, name, receiver) {
+        const value: unknown = Reflect.get(target, name, receiver);
+        if (typeof name !== 'string' || typeof value !== 'function' || !WRITES.test(name)) return value;
+        return async () => {
+          await delay(700);
+          throw new Error('No space left on device (os error 28)');
+        };
+      },
+    })
+  : sampleBackend;
 
 /** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {

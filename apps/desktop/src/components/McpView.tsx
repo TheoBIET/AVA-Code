@@ -25,6 +25,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { BoardsMcpCard } from './BoardsMcpCard';
@@ -68,13 +69,18 @@ export function McpView({ project, actions }: Props) {
     return () => window.removeEventListener('focus', onFocus);
   }, [load, project.path, cacheKey]);
 
-  async function run(task: () => Promise<void>) {
-    try {
-      await task();
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+  /** Changes `.mcp.json`, then reads it again; a failure says why in a toast, with Retry. */
+  async function run(error: string, task: () => Promise<void>, guess?: (servers: McpServer[]) => McpServer[]) {
+    const before = mcp;
+    await optimistic({
+      apply: () => {
+        if (guess) setMcp((m) => m && { ...m, servers: guess(m.servers) });
+      },
+      call: task,
+      rollback: () => setMcp(before),
+      error,
+    });
+    await load();
   }
 
   async function remove(server: McpServer) {
@@ -84,7 +90,14 @@ export function McpView({ project, actions }: Props) {
       confirmLabel: 'Remove server',
       danger: true,
     });
-    if (ok) await run(() => backend.removeMcp(project.id, server.name));
+    // Optimistic: the server leaves the list at once.
+    if (ok) {
+      await run(
+        'Couldn’t remove the server',
+        () => backend.removeMcp(project.id, server.name),
+        (servers) => servers.filter((s) => s.name !== server.name),
+      );
+    }
   }
 
   const installed = new Set(mcp?.servers.map((s) => s.name) ?? []);
@@ -192,7 +205,7 @@ export function McpView({ project, actions }: Props) {
         <BrowsePanel
           installed={installed}
           canAdd={canEdit}
-          onAdd={(key, config) => run(() => backend.addMcp(project.id, key, config))}
+          onAdd={(key, config) => run('Couldn’t add the server', () => backend.addMcp(project.id, key, config))}
           onPickFolder={() => void actions.pickProjectPath(project.id)}
           onClose={() => setBrowsing(false)}
         />

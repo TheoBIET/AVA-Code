@@ -57,6 +57,8 @@ import { excluder, outermost, sorted } from '@/lib/fileTree';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
 import { serveFile } from '@/lib/native';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
 import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -92,6 +94,27 @@ type Editing = { kind: 'rename'; path: string } | { kind: 'new'; dir: string; fo
 let clipboard: { projectId: string; paths: string[]; cut: boolean } | null = null;
 
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
+
+type Listings = Map<string, Listing>;
+
+/** The listings without these paths (and what is inside them): what a move or the Trash will leave. */
+function without(listings: Listings, paths: string[]): Listings {
+  const gone = (path: string) => paths.some((p) => path === p || path.startsWith(`${p}/`));
+  return new Map([...listings].map(([dir, l]) => [dir, Array.isArray(l) ? l.filter((e) => !gone(e.path)) : l]));
+}
+
+/** The listings with this entry in its folder, if that folder is listed. */
+function withEntry(listings: Listings, entry: FileEntry): Listings {
+  const dir = parentOf(entry.path);
+  const listing = listings.get(dir);
+  if (!Array.isArray(listing) || listing.some((e) => e.path === entry.path)) return listings;
+  return new Map(listings).set(dir, [...listing, entry]);
+}
+
+const entryAt = (listings: Listings, path: string): FileEntry | undefined => {
+  const listing = listings.get(parentOf(path));
+  return Array.isArray(listing) ? listing.find((e) => e.path === path) : undefined;
+};
 
 /** The folder an action on an entry works in: the folder itself, a file's own folder, or the root. */
 function folderOf(target: FileEntry | null): string {
@@ -163,7 +186,6 @@ export function FileExplorer({
   const importsOnMove = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
   const [dropDir, setDropDir] = useState<string | null>(null);
   const openTimer = useRef(-1);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
@@ -313,34 +335,45 @@ export function FileExplorer({
     else onOpenFile(entry.path, { pin: true });
   }
 
+  /** Opens something outside AVA (an editor, Terminal); a failure says why in a toast. */
   async function run(task: () => Promise<void>) {
-    try {
-      await task();
-    } catch (e) {
-      setListings((m) => new Map(m).set('', { error: errorMessage(e) }));
-    }
+    await optimistic({ call: task, error: 'Couldn’t open it' });
   }
 
-  /** Runs a change to the files, then lists again what it touched. */
+  /**
+   * Runs a change to the files, then lists again what it touched. `guess` shows it in the tree at once; a failure says
+   * why in a toast, with Retry, and the folders, listed again, put the tree back.
+   */
   async function change(
+    error: string,
     task: () => Promise<unknown>,
-    pick?: (result: unknown) => string | undefined,
-    record?: (result: unknown) => Undo | null,
+    {
+      pick,
+      record,
+      guess,
+    }: {
+      pick?: (result: unknown) => string | undefined;
+      record?: (result: unknown) => Undo | null;
+      guess?: (listings: Listings) => Listings;
+    } = {},
   ) {
-    try {
-      const result = await task();
-      refresh();
-      const done = record?.(result);
-      if (done) undo.current = [...undo.current.slice(-49), done];
-      if (done?.kind === 'move')
-        void followImports(done.moves, false).then((followed) => {
-          done.imports = followed;
-        });
-      const path = pick?.(result);
-      if (path) select(path);
-    } catch (e) {
-      setActionError(errorMessage(e));
-    }
+    let result: unknown;
+    const saved = await optimistic({
+      apply: () => guess && setListings(guess),
+      call: async () => (result = await task()),
+      rollback: refresh,
+      error,
+    });
+    if (!saved) return;
+    refresh();
+    const done = record?.(result);
+    if (done) undo.current = [...undo.current.slice(-49), done];
+    if (done?.kind === 'move')
+      void followImports(done.moves, false).then((followed) => {
+        done.imports = followed;
+      });
+    const path = pick?.(result);
+    if (path) select(path);
   }
 
   /**
@@ -367,7 +400,7 @@ export function FileExplorer({
       if (changed.length) refresh();
       return true;
     } catch (e) {
-      setActionError(errorMessage(e));
+      notify.error('Couldn’t update the imports', e);
       return false;
     }
   }
@@ -395,10 +428,9 @@ export function FileExplorer({
     const moving = copy ? paths : paths.filter((p) => parentOf(p) !== dir && dir !== p && !dir.startsWith(`${p}/`));
     if (!moving.length) return;
     if (dir) toggle(dir, true);
-    void change(
-      () => api.pasteEntries(project.id, moving, dir, !copy),
-      (r) => (Array.isArray(r) && typeof r[0] === 'string' ? r[0] : undefined),
-      (r) => {
+    void change(copy ? 'Couldn’t paste' : 'Couldn’t move', () => api.pasteEntries(project.id, moving, dir, !copy), {
+      pick: (r) => (Array.isArray(r) && typeof r[0] === 'string' ? r[0] : undefined),
+      record: (r) => {
         if (!Array.isArray(r)) return null;
         const to = r.filter((x): x is string => typeof x === 'string');
         if (copy) return { kind: 'create', paths: to };
@@ -407,7 +439,19 @@ export function FileExplorer({
           moves: moving.flatMap((from, i): [string, string][] => (to[i] && to[i] !== from ? [[from, to[i]]] : [])),
         };
       },
-    );
+      // A move shows at once: the rows leave their folder for the new one. A copy waits for its new names.
+      guess: copy
+        ? undefined
+        : (listings) =>
+            moving.reduce(
+              (next, from) => {
+                const entry = entryAt(listings, from);
+                const path = dir ? `${dir}/${baseName(from)}` : baseName(from);
+                return entry ? withEntry(next, { ...entry, path }) : next;
+              },
+              without(listings, moving),
+            ),
+    });
   }
 
   async function remove(paths: string[]) {
@@ -418,7 +462,11 @@ export function FileExplorer({
       confirmLabel: 'Move to Trash',
       danger: true,
     });
-    if (ok) void change(() => api.trashEntries(project.id, paths));
+    if (ok) {
+      void change('Couldn’t move to the Trash', () => api.trashEntries(project.id, paths), {
+        guess: (listings) => without(listings, paths),
+      });
+    }
   }
 
   /** ⌘Z: moves and renames go back; new files and copies go to the Trash (after asking). */
@@ -440,11 +488,14 @@ export function FileExplorer({
     undo.current = undo.current.slice(0, -1);
     if (last.kind === 'move') {
       const back = last.moves.map(([from, to]): [string, string] => [to, from]).reverse();
-      void change(
-        () => api.moveEntries(project.id, back),
-        () => last.moves[0]?.[0],
-      ).then(() => (last.imports ? followImports(back, true) : false));
-    } else void change(() => api.trashEntries(project.id, last.paths));
+      void change('Couldn’t undo the move', () => api.moveEntries(project.id, back), {
+        pick: () => last.moves[0]?.[0],
+      }).then(() => (last.imports ? followImports(back, true) : false));
+    } else {
+      void change('Couldn’t undo', () => api.trashEntries(project.id, last.paths), {
+        guess: (listings) => without(listings, last.paths),
+      });
+    }
   }
 
   /** Files and folders dropped from Finder, copied into the folder (a folder with everything inside it). */
@@ -454,7 +505,7 @@ export function FileExplorer({
     try {
       for (const entry of entries) made.push(...(await importEntry(entry, dir)));
     } catch (e) {
-      setActionError(errorMessage(e));
+      notify.error('Couldn’t copy the dropped files', e);
     }
     refresh();
     if (made.length) {
@@ -585,11 +636,10 @@ export function FileExplorer({
         'Duplicate',
         CopyPlus,
         () =>
-          void change(
-            () => api.duplicateEntry(project.id, entry.path),
-            (r) => (typeof r === 'string' ? r : undefined),
-            (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
-          ),
+          void change('Couldn’t duplicate', () => api.duplicateEntry(project.id, entry.path), {
+            pick: (r) => (typeof r === 'string' ? r : undefined),
+            record: (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+          }),
         'mod+d',
       ),
       'separator',
@@ -641,7 +691,7 @@ export function FileExplorer({
     try {
       onBrowser(await serveFile(project.id, path), baseName(path));
     } catch (e) {
-      setActionError(errorMessage(e));
+      notify.error('Couldn’t open it in the browser', e);
     }
   }
 
@@ -653,20 +703,31 @@ export function FileExplorer({
     if (!current || !name) return;
     if (current.kind === 'rename') {
       if (name === baseName(current.path)) return;
-      void change(
-        () => api.renameEntry(project.id, current.path, name),
-        (r) => (typeof r === 'string' ? r : undefined),
-        (r) => (typeof r === 'string' && r !== current.path ? { kind: 'move', moves: [[current.path, r]] } : null),
-      );
-    } else {
-      void change(
-        () => api.createEntry(project.id, current.dir, name, current.folder),
-        (r) => {
-          if (typeof r !== 'string') return undefined;
-          if (!current.folder) onOpenFile(r, { pin: true });
-          return r;
+      const dir = parentOf(current.path);
+      const path = dir ? `${dir}/${name}` : name;
+      void change(`Couldn’t rename ${baseName(current.path)}`, () => api.renameEntry(project.id, current.path, name), {
+        pick: (r) => (typeof r === 'string' ? r : undefined),
+        record: (r) =>
+          typeof r === 'string' && r !== current.path ? { kind: 'move', moves: [[current.path, r]] } : null,
+        guess: (listings) => {
+          const entry = entryAt(listings, current.path);
+          return entry ? withEntry(without(listings, [current.path]), { ...entry, name, path }) : listings;
         },
-        (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+      });
+    } else {
+      const path = current.dir ? `${current.dir}/${name}` : name;
+      void change(
+        current.folder ? 'Couldn’t create the folder' : 'Couldn’t create the file',
+        () => api.createEntry(project.id, current.dir, name, current.folder),
+        {
+          pick: (r) => {
+            if (typeof r !== 'string') return undefined;
+            if (!current.folder) onOpenFile(r, { pin: true });
+            return r;
+          },
+          record: (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+          guess: (listings) => withEntry(listings, { name, path, dir: current.folder, symlink: false }),
+        },
       );
     }
   }
@@ -700,11 +761,10 @@ export function FileExplorer({
     else if (row && mod && event.key.toLowerCase() === 'x') copyTo(targetsOf(row.entry.path), true);
     else if (mod && event.key.toLowerCase() === 'v') paste(row?.entry ?? null);
     else if (row && mod && event.key.toLowerCase() === 'd')
-      void change(
-        () => api.duplicateEntry(project.id, row.entry.path),
-        (r) => (typeof r === 'string' ? r : undefined),
-        (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
-      );
+      void change('Couldn’t duplicate', () => api.duplicateEntry(project.id, row.entry.path), {
+        pick: (r) => (typeof r === 'string' ? r : undefined),
+        record: (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+      });
     else if (row && mod && event.altKey && event.code === 'KeyC')
       void navigator.clipboard.writeText(event.shiftKey ? row.entry.path : `${root}/${row.entry.path}`);
     else if (row && mod && event.altKey && event.code === 'KeyR') void revealItemInDir(`${root}/${row.entry.path}`);
@@ -884,18 +944,6 @@ export function FileExplorer({
       )}
       {rootListing && !Array.isArray(rootListing) && rootListing !== 'loading' && (
         <p className="px-3 py-2 text-xs text-danger">{rootListing.error}</p>
-      )}
-
-      {actionError && (
-        <div
-          role="alert"
-          className="mx-2 mb-1.5 flex items-start gap-2 rounded-md bg-danger/10 px-2 py-1.5 text-xs text-danger"
-        >
-          <span className="flex-1">{actionError}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)}>
-            <X className="size-3.5" />
-          </button>
-        </div>
       )}
 
       {view === 'files' && root && (

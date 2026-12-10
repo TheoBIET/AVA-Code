@@ -13,6 +13,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatAgo, formatCost } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 
 import { MarkdownEditor } from './MarkdownEditor';
 import { Skeleton, SkeletonList } from './Skeleton';
@@ -53,23 +54,18 @@ export function useHermesInstall() {
 export function HermesConfiguration() {
   const { installs, install, choose, reload: loadInstalls, error: installsError } = useHermesInstall();
   const [overview, setOverview] = useState<HermesOverview | null>(null);
-  const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? installsError;
+  // Reading Hermes failed; failed actions go to a toast.
+  const [loadError, setError] = useState<string | null>(null);
+  const error = loadError ?? installsError;
 
   const [versions, setVersions] = useState<string[]>([HERMES_DEFAULT_VERSION]);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     void api.hermesVersions().then(setVersions, () => {});
   }, []);
-  async function act(label: string, run: () => Promise<void>) {
+  async function act(label: string, failed: string, run: () => Promise<void>) {
     setBusy(label);
-    setError(null);
-    try {
-      await run();
-      loadInstalls();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({ call: run, commit: loadInstalls, error: failed });
     setBusy(null);
   }
   const installId = install?.id;
@@ -87,10 +83,14 @@ export function HermesConfiguration() {
       install={install}
       busy={busy !== null}
       onSetUp={() =>
-        void act(`Setting ${install.name} up for AVA: it restarts, this takes a minute…`, async () => {
-          await api.hermesSetUp(install.id);
-          setOverview(keep(`hermes.overview:${install.id}`, await api.hermesOverview(install.id)));
-        })
+        void act(
+          `Setting ${install.name} up for AVA: it restarts, this takes a minute…`,
+          'Couldn’t set Hermes up',
+          async () => {
+            await api.hermesSetUp(install.id);
+            setOverview(keep(`hermes.overview:${install.id}`, await api.hermesOverview(install.id)));
+          },
+        )
       }
     />
   );
@@ -142,8 +142,10 @@ export function HermesConfiguration() {
               disabled={busy !== null}
               action="Install"
               onPick={(v) =>
-                void act(`Installing Hermes ${v}: pulling the image can take a few minutes…`, () =>
-                  api.hermesInstall(v),
+                void act(
+                  `Installing Hermes ${v}: pulling the image can take a few minutes…`,
+                  'Couldn’t install Hermes',
+                  () => api.hermesInstall(v),
                 )
               }
             />
@@ -157,8 +159,10 @@ export function HermesConfiguration() {
             disabled={busy !== null}
             action="Switch"
             onPick={(v) =>
-              void act(`Moving ${install.name} to ${v}: its data and settings stay…`, () =>
-                api.hermesSetVersion(install.id, v),
+              void act(
+                `Moving ${install.name} to ${v}: its data and settings stay…`,
+                'Couldn’t switch the version',
+                () => api.hermesSetVersion(install.id, v),
               )
             }
           />
@@ -176,10 +180,12 @@ export function HermesConfiguration() {
                     placeholder="Who Hermes is, how it speaks, what it cares about…"
                     value={overview.soul ?? ''}
                     onSave={(text) =>
-                      void api.hermesWriteSoul(install.id, text).then(
-                        () => setOverview(keep(`hermes.overview:${install.id}`, { ...overview, soul: text })),
-                        (e: unknown) => setError(errorMessage(e)),
-                      )
+                      void optimistic({
+                        apply: () => setOverview(keep(`hermes.overview:${install.id}`, { ...overview, soul: text })),
+                        call: () => api.hermesWriteSoul(install.id, text),
+                        rollback: () => setOverview(keep(`hermes.overview:${install.id}`, overview)),
+                        error: 'Couldn’t save the persona',
+                      })
                     }
                   />
                 )}
@@ -260,7 +266,6 @@ function SetUpCard({ install, busy, onSetUp }: { install: HermesInstall; busy: b
 function BoardsCard({ install }: { install: string }) {
   const [on, setOn] = useState<boolean | null>(() => peek(`hermes.boards:${install}`));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void api.hermesBoards(install).then(
       (has) => setOn(keep(`hermes.boards:${install}`, has)),
@@ -268,15 +273,17 @@ function BoardsCard({ install }: { install: string }) {
     );
   }, [install]);
 
+  /** Optimistic: the card says connected (or not) at once, while Hermes restarts. */
   async function set(next: boolean) {
+    const before = on;
     setBusy(true);
-    setError(null);
-    try {
-      await api.hermesConnectBoards(install, next);
-      setOn(keep(`hermes.boards:${install}`, next));
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({
+      apply: () => setOn(next),
+      call: () => api.hermesConnectBoards(install, next),
+      commit: () => keep(`hermes.boards:${install}`, next),
+      rollback: () => setOn(before),
+      error: next ? 'Couldn’t connect the boards' : 'Couldn’t disconnect the boards',
+    });
     setBusy(false);
   }
 
@@ -311,7 +318,6 @@ function BoardsCard({ install }: { install: string }) {
           </button>
         </div>
       )}
-      {error && <p className="text-xs text-danger">{error}</p>}
     </Card>
   );
 }
@@ -332,7 +338,6 @@ function ProviderCard({ install }: { install: string }) {
   const [form, setForm] = useState({ provider: '', model: '', baseUrl: '' });
   const [key, setKey] = useState({ provider: '', value: '' });
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     void api.hermesModel(install).then(
       (m) => {
@@ -352,15 +357,9 @@ function ProviderCard({ install }: { install: string }) {
   const picked = options.find((o) => o.id === choice);
   const known = [...new Set([...(providers ?? []).map((p) => p.id), ...PROVIDERS])];
 
-  async function run(label: string, task: () => Promise<void>) {
+  async function run(label: string, failed: string, task: () => Promise<void>) {
     setBusy(label);
-    setError(null);
-    try {
-      await task();
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({ call: task, commit: load, error: failed });
     setBusy(null);
   }
   const field = 'h-8 rounded-md border border-border bg-panel px-2 font-mono text-xs';
@@ -388,7 +387,9 @@ function ProviderCard({ install }: { install: string }) {
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void run('Restarting Hermes…', () => api.hermesUseModel(install, form.provider, form.baseUrl, form.model));
+          void run('Restarting Hermes…', 'Couldn’t switch the model', () =>
+            api.hermesUseModel(install, form.provider, form.baseUrl, form.model),
+          );
         }}
       >
         <select
@@ -427,7 +428,7 @@ function ProviderCard({ install }: { install: string }) {
         className="flex flex-col gap-2 border-t border-border pt-3"
         onSubmit={(e) => {
           e.preventDefault();
-          void run('Giving Hermes the key…', async () => {
+          void run('Giving Hermes the key…', 'Couldn’t add the key', async () => {
             await api.hermesAddKey(install, key.provider, key.value);
             setKey({ provider: '', value: '' });
           });
@@ -483,7 +484,7 @@ function ProviderCard({ install }: { install: string }) {
             disabled={!picked || busy !== null}
             onClick={() =>
               picked &&
-              void run('Restarting Hermes…', () =>
+              void run('Restarting Hermes…', 'Couldn’t switch the model', () =>
                 api.hermesUseModel(install, picked.server.provider, picked.server.baseUrl, picked.model),
               )
             }
@@ -494,7 +495,6 @@ function ProviderCard({ install }: { install: string }) {
         </div>
       )}
       {busy && <p className="animate-pulse text-xs text-muted">{busy}</p>}
-      {error && <p className="text-xs text-danger">{error}</p>}
     </Card>
   );
 }
@@ -702,16 +702,13 @@ function ConnectorForm({
   const [token, setToken] = useState('');
   const [allowed, setAllowed] = useState(connector.allowed);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   async function save(remove: boolean) {
     setBusy(true);
-    setError(null);
-    try {
-      await api.hermesSetConnector(install, connector.id, token.trim() || null, allowed, remove);
-      onDone();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({
+      call: () => api.hermesSetConnector(install, connector.id, token.trim() || null, allowed, remove),
+      commit: onDone,
+      error: remove ? `Couldn’t remove ${info.name}` : `Couldn’t save ${info.name}`,
+    });
     setBusy(false);
   }
   return (
@@ -753,7 +750,6 @@ function ConnectorForm({
           {busy ? 'Restarting Hermes…' : 'Save (restarts Hermes)'}
         </Button>
       </div>
-      {error && <p className="text-xs text-danger">{error}</p>}
     </form>
   );
 }

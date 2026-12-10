@@ -1,6 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
@@ -18,6 +17,7 @@ import { JoinSharedDialog } from './components/SharedBanner';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
+import { Toaster } from './components/Toaster';
 import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
@@ -392,26 +392,7 @@ export function App() {
 
       <StatusBar projects={projects ?? []} sidebar={sidebar} onToggleSidebar={toggleSidebar} />
 
-      {(actions.error ?? agents.error) && (
-        <div
-          role="alert"
-          className="fixed right-4 bottom-12 flex max-w-sm items-start gap-3 rounded-lg border border-border-strong bg-panel px-3 py-2.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
-        >
-          <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger" />
-          <span className="flex-1">{actions.error ?? agents.error}</span>
-          <button
-            type="button"
-            aria-label="Dismiss"
-            onClick={() => {
-              actions.dismissError();
-              agents.dismissError();
-            }}
-            className="mt-0.5 text-muted hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
+      <Toaster />
     </div>
   );
 }

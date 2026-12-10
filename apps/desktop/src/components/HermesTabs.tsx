@@ -6,6 +6,8 @@ import { type HermesCronJob, type HermesInstall, type HermesSession, api, errorM
 import { keep, peek } from '@/lib/cache';
 import { formatAgo } from '@/lib/format';
 import { dockerAction, onBrowserEvent } from '@/lib/native';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
 
 import { BrowserPane } from './BrowserPane';
 import { useHermesInstall } from './HermesView';
@@ -64,7 +66,6 @@ export function useHermesState() {
 export function HermesStarting({ state, onStarted }: { state: HermesState | null; onStarted: () => void }) {
   const { container } = useDockerHermes();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const down = state === 'down';
   return (
     <div className="grid flex-1 animate-fade place-items-center p-10">
@@ -103,17 +104,11 @@ export function HermesStarting({ state, onStarted }: { state: HermesState | null
             onClick={() => {
               if (!container) return;
               setBusy(true);
-              setError(null);
-              dockerAction('container', container, 'start').then(
-                () => {
-                  setBusy(false);
-                  onStarted();
-                },
-                (e: unknown) => {
-                  setBusy(false);
-                  setError(errorMessage(e));
-                },
-              );
+              void optimistic({
+                call: () => dockerAction('container', container, 'start'),
+                commit: onStarted,
+                error: 'Couldn’t start Hermes',
+              }).then(() => setBusy(false));
             }}
             className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
@@ -124,7 +119,6 @@ export function HermesStarting({ state, onStarted }: { state: HermesState | null
             <div className="h-full w-1/3 animate-[ava-slide_1.1s_ease-in-out_infinite] rounded-full bg-accent motion-reduce:animate-none" />
           </div>
         )}
-        {error && <p className="text-[13px] text-danger">{error}</p>}
       </div>
     </div>
   );
@@ -259,7 +253,6 @@ const DASHBOARD = 'browser-hermes-webapp';
 export function HermesDashboard() {
   const { installs, install, container, reload } = useDockerHermes();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const tries = useRef(0);
   const id = install?.id;
   useEffect(() => {
@@ -273,7 +266,9 @@ export function HermesDashboard() {
       // Twice at most: a wrong password stays on the page rather than loop.
       if (tries.current >= 2) return;
       tries.current += 1;
-      api.hermesDashboardSignIn(id, DASHBOARD).catch((e: unknown) => setError(errorMessage(e)));
+      api
+        .hermesDashboardSignIn(id, DASHBOARD)
+        .catch((e: unknown) => notify.error('Couldn’t sign in to the dashboard', e, { id: 'hermes-sign-in' }));
     });
     return () => void stop.then((f) => f());
   }, [id]);
@@ -289,11 +284,6 @@ export function HermesDashboard() {
           onDescribe={() => {}}
           onNewTab={(next) => void openUrl(next)}
         />
-        {error && (
-          <p className="absolute right-3 bottom-3 rounded-md bg-panel px-3 py-2 text-[13px] text-danger shadow">
-            {error}
-          </p>
-        )}
       </div>
     );
   }
@@ -310,23 +300,16 @@ export function HermesDashboard() {
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            setError(null);
-            api.hermesSetUp(install.id).then(
-              () => {
-                setBusy(false);
-                reload();
-              },
-              (e: unknown) => {
-                setBusy(false);
-                setError(errorMessage(e));
-              },
-            );
+            void optimistic({
+              call: () => api.hermesSetUp(install.id),
+              commit: reload,
+              error: 'Couldn’t set Hermes up',
+            }).then(() => setBusy(false));
           }}
           className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
         >
           <Wrench className="size-3.5" /> {busy ? 'Setting Hermes up, it restarts…' : 'Set up for AVA'}
         </button>
-        {error && <p className="text-danger">{error}</p>}
       </div>
     </div>
   );
@@ -392,15 +375,25 @@ export function HermesAutomations() {
   useEffect(load, [load]);
   if (!container) return <Missing installs={installs} install={install} what="its automations" />;
 
+  /** Pausing, resuming and removing show at once; a failure puts the job back and says why in a toast. */
   async function act(job: HermesCronJob, action: 'pause' | 'resume' | 'run' | 'remove') {
     if (action === 'remove' && !window.confirm(`Remove “${job.name || job.id}”?`)) return;
-    setError(null);
-    try {
-      await api.hermesCronAction(id, job.id, action);
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    const before = jobs;
+    const change = (list: HermesCronJob[]) => {
+      if (action === 'remove') return list.filter((j) => j.id !== job.id);
+      if (action === 'run') return list;
+      const paused = action === 'pause';
+      return list.map((j) =>
+        j.id === job.id ? { ...j, enabled: !paused, state: paused ? 'paused' : 'scheduled' } : j,
+      );
+    };
+    await optimistic({
+      apply: () => setJobs((list) => list && change(list)),
+      call: () => api.hermesCronAction(id, job.id, action),
+      commit: load,
+      rollback: () => setJobs(before),
+      error: `Couldn’t ${action} “${job.name || job.id}”`,
+    });
   }
 
   return (
@@ -500,16 +493,13 @@ function NewAutomation({ install, onDone }: { install: string; onDone: () => voi
   const [prompt, setPrompt] = useState('');
   const [deliver, setDeliver] = useState('local');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   async function create() {
     setBusy(true);
-    setError(null);
-    try {
-      await api.hermesCronCreate(install, name, schedule, prompt, deliver);
-      onDone();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({
+      call: () => api.hermesCronCreate(install, name, schedule, prompt, deliver),
+      commit: onDone,
+      error: 'Couldn’t add the automation',
+    });
     setBusy(false);
   }
   return (
@@ -558,7 +548,6 @@ function NewAutomation({ install, onDone }: { install: string; onDone: () => voi
         >
           {busy ? 'Scheduling…' : 'Schedule'}
         </button>
-        {error && <p className="text-[13px] text-danger">{error}</p>}
       </div>
     </section>
   );

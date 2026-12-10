@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AvaSkill, type AvaSkillState, api, errorMessage } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { optimistic } from '@/lib/optimistic';
 
 type Agent = 'claude' | 'codex';
 const AGENTS: Agent[] = ['claude', 'codex'];
@@ -36,17 +37,15 @@ export function AvaSkillsCard() {
     void load();
   }, [load]);
 
+  /** Installs or updates; a failure says why in a toast, with Retry. */
   async function run(agent: Agent, task: () => Promise<void>) {
     setBusy(agent);
-    setError(null);
-    try {
-      await task();
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
+    await optimistic({
+      call: task,
+      commit: () => void load(),
+      error: `Couldn’t install the skills for ${AGENT_NAMES[agent]}`,
+    });
+    setBusy(null);
   }
 
   return (

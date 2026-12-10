@@ -1,7 +1,7 @@
 import { ChevronDown, GitCommitHorizontal, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 
-import { api, errorMessage } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import {
   COMMIT_AGENT_KEY,
@@ -14,6 +14,7 @@ import {
   GITMOJIS,
   quickModel,
 } from '@/lib/gitmoji';
+import { notify } from '@/lib/notify';
 
 import { MarkdownEditor, plainText } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
@@ -44,7 +45,8 @@ export function CommitBox({
   const { openMenu, choose } = useOverlay();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState<'generate' | 'commit' | null>(null);
-  const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
+  // What the last commit was: its hash. Failures go to a toast.
+  const [note, setNote] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
   const model = useSettingValue(COMMIT_MODEL_KEY);
@@ -58,7 +60,7 @@ export function CommitBox({
       const skill = await api.commitSkill(source);
       setMessage(await api.generateCommitMessage(projectId, agent, quickModel(agent, model), prompt, skill));
     } catch (e) {
-      setNote({ error: true, text: errorMessage(e) });
+      notify.error('Couldn’t write the message', e, { retry: generate });
     }
     setBusy(null);
   }
@@ -77,15 +79,18 @@ export function CommitBox({
       if (choice !== 'all') return;
       all = true;
     }
+    // Optimistic: the box empties at once, and gets the message back if git refuses it.
+    const typed = message;
     setBusy('commit');
     setNote(null);
+    setMessage('');
     try {
-      const hash = await api.scmCommit(projectId, plainText(message), how.amend ?? false, all);
-      setMessage('');
-      setNote({ error: false, text: `${how.amend ? 'Amended' : 'Committed'} ${hash}.` });
+      const hash = await api.scmCommit(projectId, plainText(typed), how.amend ?? false, all);
+      setNote(`${how.amend ? 'Amended' : 'Committed'} ${hash}.`);
       onCommitted(how.push ?? false);
     } catch (e) {
-      setNote({ error: true, text: errorMessage(e) });
+      setMessage(typed);
+      notify.error(how.amend ? 'Couldn’t amend the commit' : 'Couldn’t commit', e);
     }
     setBusy(null);
   }
@@ -184,7 +189,7 @@ export function CommitBox({
           <ChevronDown className="size-3.5" />
         </button>
       </div>
-      {note && <p className={`text-xs ${note.error ? 'text-danger' : 'text-muted'}`}>{note.text}</p>}
+      {note && <p className="text-xs text-muted">{note}</p>}
     </div>
   );
 }
