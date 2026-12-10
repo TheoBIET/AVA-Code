@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.31 (2026-12-10)
+
+- **Sidebar**: Home is a button of its own showing your app icon (generated ones too) and lists its views (Overview, Team, Chat, Dashboard…); the selected project is filled with its own colour; the limits are coloured rings with each provider's logo; folding leaves an icon rail; sessions show as a list or a grid; Settings › Editor › Explorer side puts the file explorer left or right on every tab.
+- **Fewer tabs**: Team holds the Room, Skills and MCP share one tab, the Sessions tab is gone (New session, Bring in worktrees and Remove merged live in the sidebar, its menus and ⌘K).
+- **Chat**: the side panel is open by default; an Orca-like composer (attach files and images, permission mode, model and effort, context ring, dictation, send/stop; machine, folder and branch underneath). Hermes' chat uses the same thread, composer and panel, its conversations listed in the sidebar.
+- **Bots**: every bot has a face (old ones too); the avatar picker keeps each choice; a bigger two-column dialog with Advanced open; "Generate with Codex" draws an avatar. The Room explains itself and shows who each creature is and what it does.
+- **Board and sessions**: empty columns start folded; sub-tasks' assignees roll up to the parent; a renamed session keeps its name; the pet can be dragged anywhere in the window.
+
 ## 0.4.0-exp.30 (2026-12-10)
 
 - **Integrations are connections**: a service is connected with its API key, for all projects or for one. A project inherits those for all projects (badge "Inherited") and can use keys of its own ("Overrides global", "Revert to global"). Keys stay masked; Show and Copy ask for Touch ID or your password.
