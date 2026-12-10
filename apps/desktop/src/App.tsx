@@ -372,6 +372,7 @@ export function App() {
             <HomeView
               projects={projects}
               currentProject={selected?.name}
+              user={github.account?.name ?? github.account?.login ?? null}
               loadingIcons={actions.loadingIcons}
               onOpen={openProject}
               onCreate={() => setCreating(true)}

@@ -262,10 +262,30 @@ export function sampleEvents(): AgentEvent[] {
       projectId: 'sample-atlas',
       cwd: '/Users/jules/ava/sessions/atlas/ledger',
     }),
-    event(45_000, '', 'running', 'cargo check', {
+    event(14 * minute, '', 'running', 'cargo check', {
       memberId: null,
       runtime: 'codex',
       cwd: '/Users/jules/ava/sessions/halden-store/partial-refunds',
+    }),
+    // The sessions' own agents, as the home lists them: one asks before it migrates, the others work.
+    event(12 * minute, '', 'waiting', 'Codex asks to run pnpm db:migrate', {
+      memberId: null,
+      runtime: 'codex',
+      cwd: '/Users/jules/ava/sessions/halden-store/partial-refunds',
+    }),
+    event(50_000, '', 'editing', 'apps/web/src/checkout/ApplePayButton.tsx', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/stripe-elements',
+    }),
+    event(70_000, '', 'testing', 'xcodebuild test -scheme Tidewater', {
+      memberId: null,
+      projectId: 'sample-tidewater',
+      cwd: '/Users/jules/ava/sessions/tidewater/offline-bookings',
+    }),
+    event(25_000, '', 'reading', 'packages/search/synonyms.json', {
+      memberId: null,
+      projectId: 'sample-atlas',
+      cwd: '/Users/jules/ava/sessions/atlas/search-v2',
     }),
   ];
 }

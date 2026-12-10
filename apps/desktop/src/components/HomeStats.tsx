@@ -18,7 +18,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Bar, BarChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 import { type Project, type UsageReport, api } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
@@ -44,6 +44,8 @@ import {
 import { localDay } from '@/lib/timeTracking';
 
 import { CompanionPanel } from './pets/CompanionPanel';
+import { Meter, PLATE, SectionHead } from './Plates';
+import { projectColor } from './ProjectBanner';
 import { Tabs } from './Tabs';
 import { UsageChart } from './UsageChart';
 
@@ -51,31 +53,148 @@ import { UsageChart } from './UsageChart';
 const GOAL_KEY = 'stats.dailyGoal';
 const GOALS = [60, 120, 180, 240, 300, 360, 480];
 
-/** Projects in a chart: the accent then the validated series, in this order; the rest fold into "Other". */
-const SERIES = [
-  { fill: 'var(--color-accent)', swatch: 'bg-accent' },
-  { fill: 'var(--color-series-2)', swatch: 'bg-series-2' },
-  { fill: 'var(--color-series-3)', swatch: 'bg-series-3' },
-  { fill: 'var(--color-series-4)', swatch: 'bg-series-4' },
-  { fill: 'var(--color-series-5)', swatch: 'bg-series-5' },
-] as const;
-const OTHER = { fill: 'var(--color-faint)', swatch: 'bg-faint' };
+/** Projects in the activity chart: each in its own colour, the one that lights the window; the rest fold into "Other". */
+const MOST_SERIES = 5;
+const OTHER_FILL = 'var(--color-faint)';
 
 const shortDay = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
 const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const longDay = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 const month = new Intl.DateTimeFormat('en-US', { month: 'short' });
 const asDate = (day: string) => new Date(`${day}T12:00:00`);
-const axis = { fontSize: 11, fill: 'var(--color-muted)' };
+const axis = { fontSize: 10.5, fill: 'var(--color-faint)' };
+
+/** The daily goal, in seconds, as settings.json has it (4 h by default). */
+function useGoal(): number {
+  const value = useSettingValue(GOAL_KEY);
+  return (typeof value === 'number' && value > 0 ? value : 240) * 60;
+}
+
+/** Every number comes from AVA's own records: time counts while AVA is in front and you are not idle. */
+function useTimeStats(projects: Project[]) {
+  return useMemo(() => {
+    const totals = dailyTotals(projects);
+    const done = projects.flatMap((p) => doneDates(p.tasks));
+    const allSeconds = [...totals.values()].reduce((a, b) => a + b, 0);
+    return {
+      totals,
+      streak: streaks(totals),
+      done,
+      level: levelOf(Math.floor(allSeconds / 60) + done.length * XP_PER_TASK),
+      wow: weekOverWeek(totals),
+    };
+  }, [projects]);
+}
 
 /**
- * The Home overview's game: today against a daily goal, the streak, a level that grows with the hours and the tasks
- * shipped, then where the time went (projects, languages, hours of the day, the year), the agents and the badges.
- * Every number comes from AVA's own records: time counts while AVA is in front and you are not idle.
+ * The Home's game in one strip: today against a daily goal (picked right there), the streak, this week against the
+ * last, and a level that grows with the hours and the tasks shipped.
  */
-export function HomeStats({ projects, onOpen }: { projects: Project[]; onOpen: (id: string) => void }) {
-  const goalValue = useSettingValue(GOAL_KEY);
-  const goal = (typeof goalValue === 'number' && goalValue > 0 ? goalValue : 240) * 60;
+export function HomeStatStrip({ projects }: { projects: Project[] }) {
+  const goal = useGoal();
+  const stats = useTimeStats(projects);
+  const today = stats.totals.get(localDay()) ?? 0;
+  const { current, best, todayCounts } = stats.streak;
+  const { week, previous } = stats.wow;
+  const change = previous > 0 ? Math.round(((week - previous) / previous) * 100) : null;
+  const { level } = stats;
+
+  let streakNote = `Best ${best} ${best === 1 ? 'day' : 'days'}`;
+  if (current === 0) streakNote = `${hoursLabel(STREAK_MINIMUM)} today starts one`;
+  else if (current >= best)
+    streakNote = todayCounts ? 'Your best so far' : `Your best · ${hoursLabel(STREAK_MINIMUM)} keeps it`;
+  else if (!todayCounts) streakNote = `${streakNote} · ${hoursLabel(STREAK_MINIMUM)} today keeps it`;
+
+  return (
+    <div className={`${PLATE} grid grid-cols-2 overflow-hidden @2xl:grid-cols-4`}>
+      <Stat label="Today" value={hoursLabel(today)}>
+        <span className="flex items-center gap-1 text-faint">
+          {today >= goal ? (
+            <>
+              <Check className="size-3.5 text-success" /> Goal reached ·
+            </>
+          ) : (
+            'of a'
+          )}
+          <select
+            aria-label="Daily goal"
+            value={goal / 60}
+            onChange={(e) => void setSetting(GOAL_KEY, Number(e.target.value))}
+            className="rounded-chip -mx-0.5 appearance-none bg-transparent px-0.5 text-muted underline decoration-dotted underline-offset-2 outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            {GOALS.map((g) => (
+              <option key={g} value={g}>
+                {hoursLabel(g * 60)}
+              </option>
+            ))}
+          </select>
+          goal
+        </span>
+        <div className="mt-2">
+          <Meter share={today / goal} label="Today against the daily goal" />
+        </div>
+      </Stat>
+      <Stat label="Streak" value={`${current} ${current === 1 ? 'day' : 'days'}`}>
+        <span className="text-faint">{streakNote}</span>
+      </Stat>
+      <Stat label="This week" value={hoursLabel(week)}>
+        {change === null ? (
+          <span className="text-faint">Nothing the week before</span>
+        ) : (
+          <span className={`flex items-center gap-1 ${change >= 0 ? 'text-success' : 'text-muted'}`}>
+            {change >= 0 ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
+            <span className="num">
+              {Math.abs(change)}% {change >= 0 ? 'on' : 'under'} last week
+            </span>
+          </span>
+        )}
+      </Stat>
+      <Stat
+        label={`Level ${level.level} · ${level.title}`}
+        value={`${level.xp.toLocaleString('en-US')} XP`}
+        title={`A minute of work is 1 XP, a task moved to Done ${XP_PER_TASK}. ${stats.done.length} ${stats.done.length === 1 ? 'task' : 'tasks'} shipped.`}
+      >
+        <span className="num text-faint">
+          {(level.span - level.into).toLocaleString('en-US')} XP to level {level.level + 1}
+        </span>
+        <div className="mt-2">
+          <Meter share={level.into / level.span} accent label="Progress to the next level" />
+        </div>
+      </Stat>
+    </div>
+  );
+}
+
+/** One figure of the strip; a hairline to its left and above parts it from its neighbours wherever it wraps. */
+function Stat({
+  label,
+  value,
+  title,
+  children,
+}: {
+  label: string;
+  value: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      title={title}
+      className="flex min-w-0 flex-col gap-0.5 px-[18px] pt-3.5 pb-4 text-xs shadow-[-1px_0_0_var(--color-border),0_-1px_0_var(--color-border)]"
+    >
+      <h3 className="truncate text-muted">{label}</h3>
+      <span className="num text-[20px] leading-7 font-semibold tracking-[-0.01em]">{value}</span>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Where the time went, below what needs you: a bar a day by project, then, quieter, the companion, the languages,
+ * the hours of the day, the year, the agents' usage, the tasks shipped and the badges.
+ */
+export function HomeActivity({ projects, onOpen }: { projects: Project[]; onOpen: (id: string) => void }) {
+  const goal = useGoal();
   const [range, setRange] = useState<7 | 30>(7);
   const [usage, setUsage] = useState<UsageReport | null>(() => peek('home.usage'));
   useEffect(() => {
@@ -84,111 +203,94 @@ export function HomeStats({ projects, onOpen }: { projects: Project[]; onOpen: (
       () => {},
     );
   }, []);
-
-  const stats = useMemo(() => {
-    const totals = dailyTotals(projects);
-    const streak = streaks(totals);
-    const done = projects.flatMap((p) => doneDates(p.tasks));
-    const allSeconds = [...totals.values()].reduce((a, b) => a + b, 0);
+  const stats = useTimeStats(projects);
+  const badges = useMemo(() => {
     const week = Array.from({ length: 7 }, (_, i) => dayBefore(6 - i));
-    const level = levelOf(Math.floor(allSeconds / 60) + done.length * XP_PER_TASK);
-    const badges = achievements({
-      totals,
-      best: streak.best,
-      tasksDone: done.length,
+    return achievements({
+      totals: stats.totals,
+      best: stats.streak.best,
+      tasksDone: stats.done.length,
       languages: detailTotals(projects, week, 'languages').size,
-      hours: detailTotals(projects, [...totals.keys()], 'hours'),
+      hours: detailTotals(projects, [...stats.totals.keys()], 'hours'),
       projectsInADay: mostProjectsInADay(projects),
       agentSessions: usage?.sessions ?? 0,
     });
-    return { totals, streak, done, level, badges, wow: weekOverWeek(totals) };
-  }, [projects, usage]);
-
-  const today = stats.totals.get(localDay()) ?? 0;
+  }, [projects, stats, usage]);
+  const bars = useMemo(() => projectBars(projects, range), [projects, range]);
   const empty = stats.totals.size === 0;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GoalTile today={today} goal={goal} />
-        <StreakTile current={stats.streak.current} best={stats.streak.best} todayCounts={stats.streak.todayCounts} />
-        <WeekTile totals={stats.totals} week={stats.wow.week} previous={stats.wow.previous} />
-        <LevelTile level={stats.level} tasks={stats.done.length} />
-      </div>
+    <div className="flex flex-col gap-7">
+      <section>
+        <SectionHead
+          title="Coding activity"
+          count={
+            empty
+              ? undefined
+              : `${hoursLabel(bars.total)} ${range === 7 ? 'this week' : 'in 30 days'} · ${hoursLabel(bars.total / range)} a day`
+          }
+        >
+          {!empty && (
+            <Tabs
+              label="Range"
+              value={String(range)}
+              onChange={(v) => setRange(v === '30' ? 30 : 7)}
+              options={[
+                { id: '7', label: '7 days' },
+                { id: '30', label: '30 days' },
+              ]}
+            />
+          )}
+        </SectionHead>
+        <div className={`${PLATE} px-[18px] pt-3.5 pb-3`}>
+          {empty ? (
+            <p className="py-3 text-center text-muted">
+              Your stats start with your first minutes in a project: AVA counts the time it is in front and you are
+              active, as WakaTime does.
+            </p>
+          ) : (
+            <ProjectBars bars={bars} projects={projects} range={range} goal={goal} onOpen={onOpen} />
+          )}
+        </div>
+      </section>
 
       <CompanionPanel />
 
-      {empty ? (
-        <p className="rounded-xl border border-dashed border-border px-5 py-6 text-center text-muted">
-          Your stats start with your first minutes in a project: AVA counts the time it is in front and you are active,
-          as WakaTime does.
-        </p>
-      ) : (
+      {!empty && (
         <>
-          <Panel
-            title="Coding activity"
-            aside={
-              <Tabs
-                label="Range"
-                value={String(range)}
-                onChange={(v) => setRange(v === '30' ? 30 : 7)}
-                options={[
-                  { id: '7', label: '7 days' },
-                  { id: '30', label: '30 days' },
-                ]}
-              />
-            }
-          >
-            <ProjectBars projects={projects} range={range} goal={goal} onOpen={onOpen} />
-          </Panel>
-
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Panel title="Languages" aside={<span className="text-xs text-muted">last {range} days · editor</span>}>
+          <div className="grid gap-5 @3xl:grid-cols-2">
+            <Panel title="Languages" aside={`last ${range} days · editor`}>
               <LanguageBars projects={projects} range={range} />
             </Panel>
-            <Panel title="Time of day" aside={<span className="text-xs text-muted">last {range} days</span>}>
+            <Panel title="Time of day" aside={`last ${range} days`}>
               <HourBars projects={projects} range={range} />
             </Panel>
           </div>
-
           <Panel title="Last 12 months" aside={<HeatLegend />}>
             <YearHeatmap totals={stats.totals} />
           </Panel>
         </>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-5 @3xl:grid-cols-2">
         <Panel
           title="Agents"
-          aside={
-            usage && (
-              <span className="text-xs text-muted tabular-nums">
-                {formatCost(usage.totals.cost)} · {usage.sessions} sessions · 30 days
-              </span>
-            )
-          }
+          aside={usage && `${formatCost(usage.totals.cost)} · ${usage.sessions} sessions · 30 days`}
         >
           {usage ? (
             <UsageChart days={usage.days.slice(-14)} />
           ) : (
-            <div className="h-60 animate-pulse rounded-lg bg-hover/60" />
+            <div className="rounded-control h-60 animate-pulse bg-hover/60" />
           )}
         </Panel>
-        <Panel title="Tasks shipped" aside={<span className="text-xs text-muted">moved to Done</span>}>
+        <Panel title="Tasks shipped" aside="moved to Done">
           <ShippedBars dates={stats.done} />
         </Panel>
       </div>
 
-      <Panel
-        title="Achievements"
-        aside={
-          <span className="text-xs text-muted tabular-nums">
-            {stats.badges.filter((b) => b.progress === 1).length} / {stats.badges.length} earned
-          </span>
-        }
-      >
+      <Panel title="Achievements" aside={`${badges.filter((b) => b.progress === 1).length} / ${badges.length} earned`}>
         <ul className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-4">
-          {stats.badges.map((badge) => (
+          {badges.map((badge) => (
             <Badge key={badge.id} badge={badge} />
           ))}
         </ul>
@@ -197,213 +299,28 @@ export function HomeStats({ projects, onOpen }: { projects: Project[]; onOpen: (
   );
 }
 
+/** A quieter widget: its head on the ground, its content on a plate. */
 function Panel({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-panel p-5">
-      <header className="flex min-h-7 items-center justify-between gap-3">
-        <h2 className="text-[13px] font-medium">{title}</h2>
-        {aside}
-      </header>
-      {children}
+    <section className="min-w-0">
+      <SectionHead title={title}>{aside && <span className="num text-xs text-faint">{aside}</span>}</SectionHead>
+      <div className={`${PLATE} p-4`}>{children}</div>
     </section>
-  );
-}
-
-function Tile({ label, children, footer }: { label: string; children: ReactNode; footer?: ReactNode }) {
-  return (
-    <section className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-border bg-panel p-4">
-      <h2 className="text-xs font-medium text-muted">{label}</h2>
-      {children}
-      {footer && <div className="text-xs text-muted">{footer}</div>}
-    </section>
-  );
-}
-
-/** Today's time as a ring filling toward the daily goal; the goal is picked under it. */
-function GoalTile({ today, goal }: { today: number; goal: number }) {
-  const share = Math.min(1, today / goal);
-  const reached = today >= goal;
-  const radius = 26;
-  const circumference = 2 * Math.PI * radius;
-  return (
-    <Tile
-      label="Today"
-      footer={
-        <label className="flex items-center gap-1">
-          Goal
-          <select
-            aria-label="Daily goal"
-            value={goal / 60}
-            onChange={(e) => void setSetting(GOAL_KEY, Number(e.target.value))}
-            className="cursor-pointer rounded bg-transparent font-medium text-foreground outline-none hover:bg-hover"
-          >
-            {GOALS.map((g) => (
-              <option key={g} value={g}>
-                {hoursLabel(g * 60)}
-              </option>
-            ))}
-          </select>
-          a day
-        </label>
-      }
-    >
-      <div className="flex items-center gap-3.5">
-        <svg
-          viewBox="0 0 64 64"
-          className="size-16 shrink-0 -rotate-90"
-          role="img"
-          aria-label={`${Math.round(share * 100)}% of the daily goal`}
-        >
-          <circle cx="32" cy="32" r={radius} fill="none" stroke="var(--color-hover)" strokeWidth="6" />
-          <circle
-            cx="32"
-            cy="32"
-            r={radius}
-            fill="none"
-            stroke="var(--color-accent)"
-            strokeWidth="6"
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={circumference * (1 - share)}
-            className="transition-[stroke-dashoffset] duration-700 ease-out"
-          />
-        </svg>
-        <div className="flex min-w-0 flex-col">
-          <span className="text-xl font-semibold tracking-[-0.02em] tabular-nums">{hoursLabel(today)}</span>
-          <span className="flex items-center gap-1 text-xs text-muted">
-            {reached ? (
-              <>
-                <Check className="size-3.5 text-accent" /> Goal reached
-              </>
-            ) : (
-              `${Math.round(share * 100)}% of the goal`
-            )}
-          </span>
-        </div>
-      </div>
-    </Tile>
-  );
-}
-
-function StreakTile({ current, best, todayCounts }: { current: number; best: number; todayCounts: boolean }) {
-  let hint = `${hoursLabel(STREAK_MINIMUM)} today keeps it going`;
-  if (current === 0) hint = `${hoursLabel(STREAK_MINIMUM)} today starts one`;
-  else if (todayCounts) hint = 'Today counts already';
-  return (
-    <Tile label="Streak" footer={`Best ${best} ${best === 1 ? 'day' : 'days'} · ${hint}`}>
-      <div className="flex items-center gap-3">
-        <span
-          className={`grid size-12 shrink-0 place-items-center rounded-xl ${current > 0 ? 'bg-warning/12 text-warning' : 'bg-hover text-faint'}`}
-        >
-          <Flame className="size-6" strokeWidth={2.2} />
-        </span>
-        <span className="flex items-baseline gap-1.5">
-          <span className="text-3xl font-semibold tracking-[-0.03em] tabular-nums">{current}</span>
-          <span className="text-muted">{current === 1 ? 'day' : 'days'}</span>
-        </span>
-      </div>
-    </Tile>
-  );
-}
-
-/** The last seven days, a bar each, with the total against the week before. */
-function WeekTile({ totals, week, previous }: { totals: Map<string, number>; week: number; previous: number }) {
-  const days = Array.from({ length: 7 }, (_, i) => dayBefore(6 - i));
-  const most = Math.max(1, ...days.map((d) => totals.get(d) ?? 0));
-  const change = previous > 0 ? Math.round(((week - previous) / previous) * 100) : null;
-  return (
-    <Tile
-      label="This week"
-      footer={
-        change === null ? (
-          'Nothing the week before'
-        ) : (
-          <span className="flex items-center gap-1">
-            {change >= 0 ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
-            <span className="font-medium text-foreground tabular-nums">{Math.abs(change)}%</span> vs the week before
-          </span>
-        )
-      }
-    >
-      <div className="flex items-end justify-between gap-3">
-        <span className="text-xl font-semibold tracking-[-0.02em] tabular-nums">{hoursLabel(week)}</span>
-        <div className="flex h-10 items-end gap-[3px]" role="img" aria-label="Time per day this week">
-          {days.map((d) => {
-            const seconds = totals.get(d) ?? 0;
-            return (
-              <span
-                key={d}
-                title={`${longDay.format(asDate(d))}: ${hoursLabel(seconds)}`}
-                className={`w-2 rounded-t-[3px] ${seconds > 0 ? 'bg-accent' : 'bg-hover'} ${d === localDay() ? '' : 'opacity-80'}`}
-                style={{ height: `${Math.max(10, (seconds / most) * 100)}%` }}
-              />
-            );
-          })}
-        </div>
-      </div>
-    </Tile>
-  );
-}
-
-function LevelTile({ level, tasks }: { level: ReturnType<typeof levelOf>; tasks: number }) {
-  return (
-    <Tile
-      label="Level"
-      footer={
-        <span title={`A minute of work is 1 XP, a task moved to Done ${XP_PER_TASK}`}>
-          {(level.span - level.into).toLocaleString('en-US')} XP to level {level.level + 1}
-        </span>
-      }
-    >
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-3">
-          <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-accent/15 text-lg font-semibold text-accent tabular-nums">
-            {level.level}
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate font-medium">{level.title}</span>
-            <span className="text-xs text-muted tabular-nums">
-              {level.xp.toLocaleString('en-US')} XP · {tasks} {tasks === 1 ? 'task' : 'tasks'} shipped
-            </span>
-          </span>
-        </div>
-        <div
-          className="h-1.5 overflow-hidden rounded-full bg-hover"
-          role="progressbar"
-          aria-label="Progress to the next level"
-          aria-valuenow={Math.round((level.into / level.span) * 100)}
-        >
-          <div
-            className="h-full rounded-full bg-accent transition-[width] duration-700 ease-out"
-            style={{ width: `${(level.into / level.span) * 100}%` }}
-          />
-        </div>
-      </div>
-    </Tile>
   );
 }
 
 type DayRow = { day: string; total: number } & Record<string, number | string>;
+type Bars = ReturnType<typeof projectBars>;
 
-/** Time per day, stacked by project (the five with the most time, then Other), with the daily goal as a line. */
-function ProjectBars({
-  projects,
-  range,
-  goal,
-  onOpen,
-}: {
-  projects: Project[];
-  range: number;
-  goal: number;
-  onOpen: (id: string) => void;
-}) {
+/** Time per day, stacked by project (the five with the most time, then Other). */
+function projectBars(projects: Project[], range: number) {
   const days = daysByProject(projects, range);
   const sums = new Map<string, number>();
   for (const d of days) for (const [id, s] of Object.entries(d.byProject)) sums.set(id, (sums.get(id) ?? 0) + s);
-  // Colours follow the project, not its rank in this range: the order of the project list picks them.
   const ranked = projects.filter((p) => (sums.get(p.id) ?? 0) > 0);
-  const top = [...ranked].sort((a, b) => (sums.get(b.id) ?? 0) - (sums.get(a.id) ?? 0)).slice(0, SERIES.length);
-  const shown = projects.filter((p) => top.includes(p)).map((p, i) => ({ project: p, series: SERIES[i] ?? OTHER }));
+  const top = [...ranked].sort((a, b) => (sums.get(b.id) ?? 0) - (sums.get(a.id) ?? 0)).slice(0, MOST_SERIES);
+  // In the project list's order, each in its own colour: the colour that lights the window when it is open.
+  const shown = projects.filter((p) => top.includes(p)).map((p) => ({ project: p, fill: projectColor(p) }));
   const hasOther = ranked.length > shown.length;
   const data: DayRow[] = days.map((d) => {
     const row: DayRow = { day: d.day, total: 0 };
@@ -416,60 +333,78 @@ function ProjectBars({
     if (hasOther) row.other = other / 3600;
     return row;
   });
+  const keys = [
+    ...shown.map((s) => ({ key: s.project.id, fill: s.fill })),
+    ...(hasOther ? [{ key: 'other', fill: OTHER_FILL }] : []),
+  ];
   const total = data.reduce((sum, d) => sum + d.total, 0);
   const best = data.reduce((a, b) => (b.total > a.total ? b : a), data[0] ?? { day: '', total: 0 });
-  const keys = [
-    ...shown.map((s) => ({ key: s.project.id, fill: s.series.fill })),
-    ...(hasOther ? [{ key: 'other', fill: OTHER.fill }] : []),
-  ];
+  return { shown, hasOther, data, keys, sums, total, best };
+}
+
+/** The legend (each project's time, a link to it), then the bars, with the daily goal as a dashed line. */
+function ProjectBars({
+  bars,
+  projects,
+  range,
+  goal,
+  onOpen,
+}: {
+  bars: Bars;
+  projects: Project[];
+  range: number;
+  goal: number;
+  onOpen: (id: string) => void;
+}) {
+  const { shown, hasOther, data, keys, sums, best } = bars;
   const name = (key: string) => projects.find((p) => p.id === key)?.name ?? 'Other';
 
   return (
-    <figure className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-        <span className="text-2xl font-semibold tracking-[-0.02em] tabular-nums">{hoursLabel(total)}</span>
-        <span className="text-xs text-muted">
-          {hoursLabel(total / range)} a day on average
-          {best.total > 0 && ` · best ${longDay.format(asDate(best.day))}, ${hoursLabel(best.total)}`}
-        </span>
-      </div>
-      <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
-        {shown.map(({ project, series }) => (
+    <figure className="flex flex-col gap-2.5">
+      <figcaption className="flex flex-wrap items-center gap-x-[18px] gap-y-1.5 text-xs text-muted">
+        {shown.map(({ project, fill }) => (
           <button
             key={project.id}
             type="button"
+            title={`Open ${project.name}`}
             onClick={() => onOpen(project.id)}
-            className="flex items-center gap-1.5 hover:text-foreground"
+            className="rounded-chip flex items-center gap-1.5 transition-colors duration-[120ms] hover:text-foreground"
           >
-            <span className={`size-2 rounded-[2px] ${series.swatch}`} />
+            <span className="size-2 rounded-[2px]" style={{ background: fill }} />
             {project.name}
-            <span className="tabular-nums">{hoursLabel(sums.get(project.id) ?? 0)}</span>
+            <span className="num font-medium text-foreground">{hoursLabel(sums.get(project.id) ?? 0)}</span>
           </button>
         ))}
         {hasOther && (
           <span className="flex items-center gap-1.5">
-            <span className={`size-2 rounded-[2px] ${OTHER.swatch}`} />
+            <span className="size-2 rounded-[2px]" style={{ background: OTHER_FILL }} />
             Other
           </span>
         )}
-        <span className="ml-auto flex items-center gap-1.5">
-          <span className="w-3 border-t border-dashed border-foreground/50" />
-          daily goal
+        <span
+          className="ml-auto flex items-center gap-1.5 text-faint"
+          title={
+            best.total > 0 ? `Best day: ${longDay.format(asDate(best.day))}, ${hoursLabel(best.total)}` : undefined
+          }
+        >
+          <span className="w-3 border-t border-dashed border-faint" />
+          {hoursLabel(goal)} daily goal
         </span>
       </figcaption>
       <div className="h-52" role="img" aria-label="Time per day by project; the table below lists it">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={data}
-            margin={{ top: 8, right: 4, bottom: 0, left: 0 }}
-            barCategoryGap={range > 7 ? 3 : '28%'}
+            margin={{ top: 8, right: 0, bottom: 0, left: 0 }}
+            barCategoryGap={range > 7 ? 3 : '34%'}
           >
+            <CartesianGrid vertical={false} stroke="var(--color-border)" />
             <XAxis
               dataKey="day"
               tickFormatter={(d: string) => (range > 7 ? monthDay.format(asDate(d)) : shortDay.format(asDate(d)))}
               tick={axis}
               tickLine={false}
-              axisLine={{ stroke: 'var(--color-border-strong)' }}
+              axisLine={false}
               minTickGap={24}
               tickMargin={8}
             />
@@ -478,7 +413,7 @@ function ProjectBars({
               tick={axis}
               tickLine={false}
               axisLine={false}
-              width={36}
+              width={30}
               tickCount={4}
               allowDecimals={false}
             />
@@ -506,16 +441,16 @@ function ProjectBars({
                 );
               }}
             />
-            <ReferenceLine y={goal / 3600} stroke="var(--color-foreground)" strokeOpacity={0.4} strokeDasharray="4 4" />
-            {keys.map((k, i) => (
+            <ReferenceLine y={goal / 3600} stroke="var(--color-border-strong)" strokeDasharray="3 4" />
+            {keys.map((k) => (
               <Bar
                 key={k.key}
                 dataKey={k.key}
                 stackId="time"
                 fill={k.fill}
                 stroke="var(--color-panel)"
-                strokeWidth={1}
-                radius={i === keys.length - 1 ? [4, 4, 0, 0] : 0}
+                strokeWidth={1.5}
+                radius={3}
                 animationDuration={600}
                 animationEasing="ease-out"
               />
@@ -540,7 +475,7 @@ function ProjectBars({
 
 function ChartTip({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-44 flex-col gap-1.5 rounded-lg border border-border-strong bg-panel px-3 py-2.5 text-xs shadow-[0_8px_24px_rgb(0_0_0/0.22)]">
+    <div className="rounded-control glass relative flex min-w-44 flex-col gap-1.5 px-3 py-2.5 text-xs glass-strong">
       <span className="font-medium">{title}</span>
       {children}
     </div>
@@ -583,10 +518,10 @@ function LanguageBars({ projects, range }: { projects: Project[]; range: number 
       {rows.map(([name, seconds], i) => (
         <li key={name} className="grid grid-cols-[7rem_1fr_3rem_3.5rem] items-center gap-3 text-[13px]">
           <span className="truncate">{name}</span>
-          <span className="h-2 overflow-hidden rounded-full bg-hover">
+          <span className="h-1 overflow-hidden rounded-full bg-hover">
             <span
-              className={`block h-full rounded-full ${i >= top.length ? 'bg-faint' : 'bg-accent'}`}
-              style={{ width: `${Math.max(2, (seconds / all) * 100)}%`, opacity: i >= top.length ? 1 : 1 - i * 0.11 }}
+              className={`block h-full rounded-full ${i >= top.length ? 'bg-faint/60' : 'bg-foreground/45'}`}
+              style={{ width: `${Math.max(2, (seconds / all) * 100)}%` }}
             />
           </span>
           <span className="text-right text-xs text-muted tabular-nums">{Math.round((seconds / all) * 100)}%</span>
@@ -623,7 +558,7 @@ function HourBars({ projects, range }: { projects: Project[]; range: number }) {
               ticks={[0, 6, 12, 18, 23]}
               tick={axis}
               tickLine={false}
-              axisLine={{ stroke: 'var(--color-border-strong)' }}
+              axisLine={{ stroke: 'var(--color-border)' }}
               tickMargin={8}
             />
             <YAxis hide />
@@ -636,12 +571,18 @@ function HourBars({ projects, range }: { projects: Project[]; range: number }) {
                 if (!props.active || !row) return null;
                 return (
                   <ChartTip title={`${label(row.hour)} – ${label((row.hour + 1) % 24)}`}>
-                    <TipRow color="var(--color-accent)" label="Time" value={hoursLabel(row.hours * 3600)} />
+                    <TipRow color="var(--color-muted)" label="Time" value={hoursLabel(row.hours * 3600)} />
                   </ChartTip>
                 );
               }}
             />
-            <Bar dataKey="hours" fill="var(--color-accent)" radius={[3, 3, 0, 0]} animationDuration={600} />
+            <Bar
+              dataKey="hours"
+              fill="var(--color-muted)"
+              fillOpacity={0.7}
+              radius={[3, 3, 0, 0]}
+              animationDuration={600}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -649,7 +590,7 @@ function HourBars({ projects, range }: { projects: Project[]; range: number }) {
   );
 }
 
-const HEAT = ['bg-hover', 'bg-accent/25', 'bg-accent/45', 'bg-accent/70', 'bg-accent'];
+const HEAT = ['bg-hover', 'bg-foreground/15', 'bg-foreground/30', 'bg-foreground/50', 'bg-foreground/75'];
 
 function heatStep(seconds: number): number {
   if (seconds <= 0) return 0;
@@ -737,7 +678,7 @@ function YearHeatmap({ totals }: { totals: Map<string, number> }) {
       </div>
       {hovered && (
         <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-border-strong bg-panel px-2.5 py-1.5 text-xs whitespace-nowrap shadow-[0_8px_24px_rgb(0_0_0/0.22)]"
+          className="rounded-control glass pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full px-2.5 py-1.5 text-xs whitespace-nowrap glass-strong"
           style={{ left: hovered.x + hovered.size / 2, top: hovered.y - 6 }}
         >
           <span className="font-medium">{hoursLabel(totals.get(hovered.day) ?? 0)}</span>
@@ -774,7 +715,7 @@ function ShippedBars({ dates }: { dates: number[] }) {
               tickFormatter={(d: string) => monthDay.format(asDate(d))}
               tick={axis}
               tickLine={false}
-              axisLine={{ stroke: 'var(--color-border-strong)' }}
+              axisLine={{ stroke: 'var(--color-border)' }}
               minTickGap={24}
               tickMargin={8}
             />
@@ -788,12 +729,18 @@ function ShippedBars({ dates }: { dates: number[] }) {
                 if (!props.active || !row) return null;
                 return (
                   <ChartTip title={longDay.format(asDate(row.day))}>
-                    <TipRow color="var(--color-accent)" label="Tasks done" value={String(row.tasks)} />
+                    <TipRow color="var(--color-muted)" label="Tasks done" value={String(row.tasks)} />
                   </ChartTip>
                 );
               }}
             />
-            <Bar dataKey="tasks" fill="var(--color-accent)" radius={[4, 4, 0, 0]} animationDuration={600} />
+            <Bar
+              dataKey="tasks"
+              fill="var(--color-muted)"
+              fillOpacity={0.7}
+              radius={[4, 4, 0, 0]}
+              animationDuration={600}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -820,12 +767,9 @@ function Badge({ badge }: { badge: Achievement }) {
   const Icon = BADGE_ICONS[badge.id] ?? Calendar;
   const earned = badge.progress === 1;
   return (
-    <li
-      className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 ${earned ? 'border-accent/40 bg-accent/[0.06]' : 'border-border'}`}
-      title={badge.goal}
-    >
+    <li className="rounded-control bg-plate-2 flex items-center gap-3 px-3 py-2.5" title={badge.goal}>
       <span
-        className={`grid size-9 shrink-0 place-items-center rounded-lg ${earned ? 'bg-accent text-on-accent' : 'bg-hover text-faint'}`}
+        className={`grid size-9 shrink-0 place-items-center squircle ${earned ? 'text-accent-text bg-accent/15' : 'bg-hover text-faint'}`}
       >
         <Icon className="size-[18px]" />
       </span>
