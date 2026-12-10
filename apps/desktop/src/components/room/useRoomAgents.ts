@@ -1,7 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useMemo, useState } from 'react';
 
-import { type AgentEvent, type AgentKind, api, type Presence, type Project, type Session } from '@/lib/api';
+import { type AgentEvent, type AgentKind, api, type Bot, type Presence, type Project, type Session } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { native } from '@/lib/native';
 import { type Room, roomFor } from '@/lib/room';
@@ -12,9 +12,14 @@ import { botOf, useBots, useMemberStates } from '@/lib/workforce';
 export type RoomAgent = {
   key: string;
   name: string;
+  /** A member's bot: its face and role in the room's card. */
+  bot: Bot | null;
+  /** Its role, or the session's branch. */
+  role: string;
   /** For the pet: `member:<id>` or `session:<path>`, as the lists use. */
   petKey: string;
   memberId: string | null;
+  /** The session it works in: a member's newest live one, if it has one. */
   sessionPath: string | null;
   runtime: AgentKind | null;
   presence: Presence;
@@ -90,12 +95,17 @@ export function useRoomAgents(project: Project): { agents: RoomAgent[]; events: 
       const presence = state?.state ?? 'offline';
       const runtime = member.runtime ?? bot?.runtimes[0] ?? null;
       const kind = runtime === 'codex' ? null : (state?.last?.kind ?? null);
+      const own = sessions
+        .filter((s) => s.memberId === member.id && s.state !== 'merged' && !s.missing)
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
       out.push({
         key: `member:${member.id}`,
         name: bot?.name ?? 'Missing bot',
+        bot,
+        role: bot?.role ?? '',
         petKey: `member:${member.id}`,
         memberId: member.id,
-        sessionPath: null,
+        sessionPath: own?.path ?? null,
         runtime,
         presence,
         last: state?.last ?? null,
@@ -111,6 +121,8 @@ export function useRoomAgents(project: Project): { agents: RoomAgent[]; events: 
       out.push({
         key: `session:${session.path}`,
         name: session.name,
+        bot: null,
+        role: session.branch ?? '',
         petKey: `session:${session.path}`,
         memberId: null,
         sessionPath: session.path,

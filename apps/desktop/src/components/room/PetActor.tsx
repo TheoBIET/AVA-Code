@@ -233,15 +233,28 @@ export const PetActor = memo(function PetActor({
               z
             </span>
           )}
-          <span className="flex items-center gap-1.5 rounded-md border border-border bg-panel px-1.5 py-0.5 text-[11px] shadow-sm">
-            <span className={`size-1.5 rounded-full ${PRESENCE_DOT[agent.presence]}`} />
-            <span className="font-medium">{agent.name}</span>
+          {/* The tag answers like the pet: hovering says who it is and what it does, a click opens its card. */}
+          <button
+            type="button"
+            onClick={() => onSelect(agent.key)}
+            onPointerEnter={() => setHover(true)}
+            onPointerLeave={() => setHover(false)}
+            className="pointer-events-auto flex flex-col items-start gap-0.5 rounded-control bg-panel px-1.5 py-0.5 text-left text-[11px] shadow-[0_0_0_1px_var(--color-border),0_2px_6px_rgb(0_0_0/0.12)]"
+          >
+            <span className="flex items-center gap-1.5">
+              <span className={`size-1.5 rounded-full ${PRESENCE_DOT[agent.presence]}`} />
+              <span className="font-medium">{agent.name}</span>
+              {hover && agent.role && <span className="text-muted">{agent.role}</span>}
+            </span>
             {hover && (
-              <span className="text-muted">
-                {agent.last ? describeEvent(agent.last) : PRESENCE_LABEL[agent.presence].toLowerCase()}
-              </span>
+              <>
+                <span className="text-muted">
+                  {agent.last ? describeEvent(agent.last) : PRESENCE_LABEL[agent.presence]}
+                </span>
+                <span className="text-faint">Click for its card</span>
+              </>
             )}
-          </span>
+          </button>
         </div>
       </Html>
     </group>

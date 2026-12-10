@@ -525,7 +525,7 @@ export function ProjectView({
               <button
                 type="button"
                 onClick={() => onTab('overview')}
-                className="rounded-control flex min-w-0 press items-center gap-2 px-1 py-0.5 text-foreground hover:bg-hover"
+                className="flex min-w-0 press items-center gap-2 rounded-control px-1 py-0.5 text-foreground hover:bg-hover"
               >
                 <ProjectLogo project={project} className="size-4 bg-active text-[9px]" />
                 <span className="truncate font-semibold">{project.name}</span>
@@ -609,8 +609,14 @@ export function ProjectView({
                 <RoomView
                   project={project}
                   visible={active}
+                  actions={actions}
                   onOpenTeam={() => onTab('team')}
-                  onOpenSession={() => onTab('sessions')}
+                  onOpenTasks={() => onTab('tasks')}
+                  onOpenSession={(path) => {
+                    void chooseWorkspace(path);
+                    onTab('code');
+                  }}
+                  onStart={startMember}
                 />
               </Suspense>
             )}
