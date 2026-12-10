@@ -67,7 +67,7 @@ type Props = {
   onSearch: () => void;
   /** Folds the sidebar into its rail, or unfolds it (⌥⌘B). */
   onToggle: () => void;
-  /** The rail: 60 px of icons, squircles and rings, so the work gets the window. */
+  /** The rail: 64 px of icons, squircles and rings, so the work gets the window. */
   folded: boolean;
 };
 
@@ -124,7 +124,8 @@ function useTips(side: Tip['side']) {
 /**
  * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New session (the one primary
  * action), search, the views (a project's five and More, or Home's own), the project's sessions, the agents' limits as
- * rings and you. Folded (⌥⌘B, and by default in the code session) it is a 60 px rail of the same things as icons.
+ * rings and you. Folded (⌥⌘B, and by default in the code session) it is a 64 px rail of the same things as icons:
+ * the projects' logos at Discord's scale, the views at VS Code's.
  */
 export function Sidebar(props: Props) {
   const { folded, project, home, profileOpen, settingsOpen } = props;
@@ -231,10 +232,10 @@ export function Sidebar(props: Props) {
     return (
       <aside
         aria-label="Sidebar"
-        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[60px] shrink-0 flex-col items-center rounded-glass pt-2 pb-2"
+        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[64px] shrink-0 flex-col items-center rounded-glass pt-2 pb-2"
       >
         {/* Everything between Home and the foot scrolls, so a short window keeps the rings and you. */}
-        <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center overflow-y-auto px-1.5">
+        <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center gap-0.5 overflow-y-auto px-1.5">
           <HomeButton current={homeCurrent} folded onClick={props.onHome} tip={tipProps} />
           {hr}
           <Projects {...props} tip={tipProps} onTip={setTip} />
@@ -244,17 +245,18 @@ export function Sidebar(props: Props) {
               type="button"
               aria-label={newSession}
               onClick={props.onNewSession}
-              className="grid size-[30px] press place-items-center rounded-[9px] bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:bg-accent-hover"
+              className="grid size-10 press place-items-center rounded-[12px] bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:bg-accent-hover"
               {...tipProps(newSession)}
             >
-              <Plus className="size-4" />
+              <Plus className="size-5" />
             </button>
             <SideButton
+              rail
               label={`Search or jump to (${commandShortcut('palette') ?? ''})`}
               onClick={props.onSearch}
               tip={tipProps}
             >
-              <Search className="size-4" />
+              <Search className="size-5" />
             </SideButton>
           </div>
           <div className="mt-1 flex shrink-0 flex-col items-center gap-1">{views}</div>
@@ -265,18 +267,18 @@ export function Sidebar(props: Props) {
 
         <div className="flex shrink-0 flex-col items-center gap-1.5 pt-2">
           <QuotaRings agents={props.agents} projects={props.projects} onOpenAgents={props.onOpenAgents} folded />
-          <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
-            <PanelLeftOpen className="size-4" />
+          <SideButton rail label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
+            <PanelLeftOpen className="size-5" />
           </SideButton>
-          <SideButton label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
-            <Settings className="size-4" />
+          <SideButton rail label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
+            <Settings className="size-5" />
           </SideButton>
           <button
             type="button"
             aria-label="Your profile"
             aria-current={profileOpen ? 'page' : undefined}
             onClick={props.onOpenProfile}
-            className="grid size-[30px] press place-items-center overflow-hidden bg-active squircle text-muted"
+            className="grid size-9 press place-items-center overflow-hidden bg-active squircle text-muted"
             {...tipProps(`Your profile (${commandShortcut('profile') ?? ''})`)}
           >
             {avatar}
@@ -382,10 +384,11 @@ function HomeButton({
         aria-current={current ? 'page' : undefined}
         onClick={onClick}
         style={current ? selectedTile(HOME_LIGHT) : undefined}
-        className={`${TILE} rounded-full ${current ? '' : 'hover:bg-hover'}`}
+        className={`${TILE} size-12 rounded-full ${current ? '' : 'hover:bg-hover'}`}
         {...tip(label)}
       >
-        <Logo round className={`pointer-events-none size-[26px] ${LIFT}`} />
+        <RailPill selected={current} />
+        <Logo round className={`pointer-events-none size-11 ${LIFT}`} />
       </button>
     );
   }
@@ -453,7 +456,7 @@ export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[
     <nav
       aria-label="Views"
       onKeyDown={onKeyDown}
-      className={`flex shrink-0 flex-col ${folded ? 'items-center gap-1' : 'gap-px'}`}
+      className={`flex shrink-0 flex-col ${folded ? 'items-center' : 'gap-px'}`}
     >
       {entries.map((entry) => (
         <NavRow key={entry.id} entry={entry} folded={folded} tip={tipProps} />
@@ -463,28 +466,40 @@ export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[
   );
 }
 
-/** A view: a 30 px row on glass, its shortcut on hover; folded, an icon with a tooltip. */
 /** The dot of a view where something waits. */
 function NavDot() {
   return <span aria-hidden className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-accent" />;
 }
 
+/**
+ * A view: a 30 px row on glass, its shortcut on hover. Folded, an icon at VS Code's activity bar scale (22 px in a
+ * 44 px target), muted until it is the one open, which takes the ink and an iris bar on the rail's edge; its name and
+ * shortcut in the tooltip.
+ */
 function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip: (label: string) => object }) {
   const Icon = entry.icon;
   if (folded) {
+    const label = entry.shortcut ? `${entry.label} (${entry.shortcut})` : entry.label;
     return (
-      <SideButton
-        label={entry.shortcut ? `${entry.label} (${entry.shortcut})` : entry.label}
-        current={entry.current}
+      <button
+        type="button"
+        aria-label={label}
+        aria-current={entry.current ? 'page' : undefined}
         disabled={entry.disabled}
-        onClick={entry.onClick}
-        tip={tip}
+        onClick={(e) => entry.onClick(e.currentTarget)}
+        className={`relative grid size-11 shrink-0 press place-items-center rounded-[12px] transition-colors duration-[120ms] disabled:opacity-40 ${
+          entry.current ? 'text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+        }`}
+        {...tip(label)}
       >
+        {entry.current && (
+          <span aria-hidden className="absolute top-2.5 bottom-2.5 -left-2.5 w-0.5 rounded-r-full bg-accent" />
+        )}
         <span className="relative">
-          <Icon className="size-4" />
+          <Icon className="size-[22px]" />
           {entry.dot && <NavDot />}
         </span>
-      </SideButton>
+      </button>
     );
   }
   return (
@@ -517,10 +532,12 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
 const SELECTED =
   'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]';
 
+/** An icon button of the sidebar: 28 px in the full sidebar, 40 px in the rail (`rail`). */
 function SideButton({
   label,
   current = false,
   disabled = false,
+  rail = false,
   onClick,
   tip,
   children,
@@ -528,6 +545,7 @@ function SideButton({
   label: string;
   current?: boolean;
   disabled?: boolean;
+  rail?: boolean;
   onClick: (el: HTMLElement) => void;
   tip: (label: string) => object;
   children: ReactNode;
@@ -539,7 +557,7 @@ function SideButton({
       aria-current={current ? 'page' : undefined}
       disabled={disabled}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`grid size-7 shrink-0 press place-items-center rounded-control disabled:opacity-40 ${
+      className={`grid shrink-0 press place-items-center disabled:opacity-40 ${rail ? 'size-10 rounded-[12px]' : 'size-7 rounded-control'} ${
         current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
       {...tip(label)}
@@ -615,6 +633,7 @@ function Projects({
     const selected = !settingsOpen && !profileOpen && !home && project.id === selectedId;
     const hint = drop?.id === id ? drop.where : null;
     const color = projectColor(project);
+    const name = project.shared ? `${project.name} · shared` : project.name;
     return (
       <Slot key={project.id} drop={hint} folded={folded}>
         <button
@@ -629,20 +648,21 @@ function Projects({
           onKeyDown={(e) => menuKey(e, () => projectMenu(project)) && onTip(null)}
           {...dragProps(project.id, false)}
           style={selected ? selectedTile(color) : undefined}
-          className={`${TILE} ${selected ? '' : 'hover:bg-hover'} ${dragging === project.id ? 'opacity-40' : ''} ${
-            hint === 'onto' ? 'ring-2 ring-accent' : ''
-          }`}
-          {...tip(project.shared ? `${project.name} · shared` : project.name)}
+          className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} ${selected ? '' : 'hover:bg-hover'} ${
+            dragging === project.id ? 'opacity-40' : ''
+          } ${hint === 'onto' ? 'ring-2 ring-accent' : ''}`}
+          {...tip(name)}
         >
+          {folded && <RailPill selected={selected} />}
           <ProjectLogo
             project={project}
             loading={loadingIcons.has(project.id)}
-            className={`pointer-events-none size-[26px] bg-active text-xs ${LIFT}`}
+            className={`pointer-events-none bg-active ${folded ? 'size-11 text-[19px]' : 'size-8 text-[15px]'} ${LIFT}`}
           />
           {project.shared && (
             <span
               aria-hidden
-              className="pointer-events-none absolute right-0 bottom-0 grid size-3.5 place-items-center rounded-full bg-glass-ring"
+              className="pointer-events-none absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-glass-ring"
             >
               <Users className="size-2.5 text-muted" />
             </span>
@@ -716,7 +736,7 @@ function Projects({
             type="button"
             aria-label="New project"
             onClick={onCreate}
-            className={`${TILE} text-faint hover:bg-hover hover:text-foreground`}
+            className={`${TILE} ${ROW_TILE} text-faint hover:bg-hover hover:text-foreground`}
             {...tip(`New project (${commandShortcut('newProject') ?? ''})`)}
           >
             <Plus className="size-3.5" />
@@ -756,9 +776,28 @@ function Projects({
   );
 }
 
-/** A project's (or a folder's) place in the row: a 36 px tile around its 26 px logo. */
+/** A project's (or a folder's) place: a tile around its logo, which fills nearly all of it. */
 const TILE =
-  'group relative grid size-9 shrink-0 press place-items-center rounded-[12px] transition-[background-color,box-shadow] duration-150';
+  'group relative grid shrink-0 press place-items-center transition-[background-color,box-shadow] duration-150';
+/** In the row atop the sidebar: 36 px around a 32 px logo. */
+const ROW_TILE = 'size-9 rounded-[12px]';
+/** In the rail, at Discord's scale: 48 px around a 44 px logo. */
+const RAIL_TILE = 'size-12 rounded-[16px]';
+
+/**
+ * Discord's pill on the rail's edge: tall beside the item open, short on hover, none otherwise. It sits in the 8 px
+ * between the rail's edge and a 48 px tile.
+ */
+function RailPill({ selected }: { selected: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`pointer-events-none absolute top-1/2 -left-2 w-1 -translate-y-1/2 rounded-r-full bg-foreground transition-[height] duration-150 motion-reduce:transition-none ${
+        selected ? 'h-8' : 'h-0 group-hover:h-4'
+      }`}
+    />
+  );
+}
 /** The logo lifts a little on hover. */
 const LIFT = 'transition-transform duration-150 group-hover:scale-[1.06] motion-reduce:transition-none';
 
@@ -842,15 +881,17 @@ function FolderItem({
           {...dragProps}
           {...tip(label)}
           style={selected ? selectedTile(selected) : undefined}
-          className={`${TILE} ${selected ? '' : 'bg-hover hover:bg-active'} ${ring}`}
+          className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} ${selected ? '' : 'bg-hover hover:bg-active'} ${ring}`}
         >
-          <span className={`pointer-events-none grid grid-cols-2 gap-0.5 ${LIFT}`}>
+          {folded && <RailPill selected={selected !== null} />}
+          {/* A mosaic of its first four projects' logos, each filling its quarter. */}
+          <span className={`pointer-events-none grid grid-cols-2 ${folded ? 'gap-[3px]' : 'gap-0.5'} ${LIFT}`}>
             {projects.slice(0, 4).map((p) => (
               <ProjectLogo
                 key={p.id}
                 project={p}
                 loading={loadingIcons.has(p.id)}
-                className="size-3 rounded-[3.5px] bg-active text-[6px]"
+                className={`bg-active ${folded ? 'size-5 rounded-[6.5px] text-[10px]' : 'size-[15px] rounded-[5px] text-[8px]'}`}
               />
             ))}
           </span>
@@ -869,9 +910,9 @@ function FolderItem({
           onContextMenu={onContextMenu}
           {...dragProps}
           {...tip(label)}
-          className={`${TILE} text-muted hover:bg-hover hover:text-foreground ${ring}`}
+          className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} text-muted hover:bg-hover hover:text-foreground ${ring}`}
         >
-          <Folder className={`size-4 ${LIFT}`} fill="currentColor" fillOpacity={0.25} />
+          <Folder className={`${folded ? 'size-5' : 'size-4'} ${LIFT}`} fill="currentColor" fillOpacity={0.25} />
         </button>
         {children}
       </div>

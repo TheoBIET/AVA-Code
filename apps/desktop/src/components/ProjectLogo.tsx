@@ -1,10 +1,12 @@
 import type { PickedIcon, Project } from '@/lib/api';
 
 import { IconView } from './IconPicker';
+import { projectColor } from './ProjectBanner';
 
 /**
- * The project's logo in a squircle: the one picked for it, else its website's favicon, else its first letter; a ring
- * spins over it while the favicon loads.
+ * The project's logo in a squircle, filling it edge to edge as a Discord server's does: the one picked for it, else its
+ * website's favicon, else its first letter in bold on the project's colour; a ring spins over it while the favicon
+ * loads.
  */
 export function ProjectLogo({
   project,
@@ -42,15 +44,17 @@ function Face({ project, logo, loading }: { project: Project; logo: PickedIcon |
   if (logo) return <Picked logo={logo} />;
   if (project.icon) {
     return (
-      <img src={project.icon} alt="" className={`size-full squircle object-contain ${loading ? 'opacity-40' : ''}`} />
+      <img src={project.icon} alt="" className={`size-full squircle object-cover ${loading ? 'opacity-40' : ''}`} />
     );
   }
+  if (loading) return <span aria-hidden="true" className="size-full bg-active squircle" />;
   return (
     <span
       aria-hidden="true"
-      className="grid size-full place-items-center bg-active squircle font-semibold text-muted uppercase"
+      style={{ background: projectColor(project) }}
+      className="grid size-full place-items-center squircle font-bold text-on-accent uppercase"
     >
-      {loading ? '' : project.name.trim().charAt(0) || '·'}
+      {project.name.trim().charAt(0) || '·'}
     </span>
   );
 }

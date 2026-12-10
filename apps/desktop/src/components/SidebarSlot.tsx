@@ -39,7 +39,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Whether the sidebar is folded into its 60 px rail: what goes in it is icons only. */
+/** Whether the sidebar is folded into its 64 px rail: what goes in it is icons only. */
 export function useSidebarFolded(): boolean {
   return useSyncExternalStore(subscribe, () => folded);
 }

@@ -10,7 +10,7 @@ export type SessionLook = 'grid' | 'list' | 'rail';
 type Layout = Exclude<SessionLook, 'rail'>;
 
 /** The mark's size in each look. */
-const MARK_SIZE: Record<SessionLook, number> = { grid: 30, list: 22, rail: 26 };
+const MARK_SIZE: Record<SessionLook, number> = { grid: 30, list: 22, rail: 32 };
 const LISTBOX: Record<SessionLook, string> = {
   grid: 'grid grid-cols-3 gap-0.5 px-0.5',
   list: 'flex flex-col gap-px px-0.5',

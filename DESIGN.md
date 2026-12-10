@@ -84,7 +84,7 @@ the Sessions view, task cards (pill and foot line), the chat's bar, the team, th
   for you**, mint **done**, nothing **idle**. Only waiting pulses, and only where `pulse` asks (the sidebar's
   sessions).
 
-40 px on Home, 30 in the sidebar's grid, 22 in its list, 26 in the rail, 16 to 22 inline. Under 24 px the logo stands
+40 px on Home, 30 in the sidebar's grid, 22 in its list, 32 in the rail, 16 to 22 inline. Under 24 px the logo stands
 alone, without its tile; under 22 a bot loses its provider badge for the dot. The badge's ring takes the colour of
 what it sits on.
 
@@ -130,7 +130,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 
 - **Sidebar**: a 248 px glass pane floating 8 px from the window's edges. From the top: the traffic lights' row with
   **Home**, a labelled pill with the app icon picked in Appearance cut round (never one more squircle among the
-  projects), and Fold (⌥⌘B); the projects as a row of 26 px logos on 36 px tiles (drag to reorder, onto another to make
+  projects), and Fold (⌥⌘B); the projects as a row of 32 px logos on 36 px tiles (drag to reorder, onto another to make
   a folder). The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
   it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
   action; Search or jump to (⌘K); the views, a project's five (Overview, Tasks, Code, Releases, Memory) and More (the
@@ -140,9 +140,13 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a ring per
   provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as
   an iris ring; you and Settings.
-- **The rail**: folding the sidebar (⌥⌘B, remembered) leaves a 60 px rail under the traffic lights: Home as a circle,
-  the projects' squircles, the + (New session) and ⌘K, the views as icons with tooltips, the sessions as agent marks,
-  the limits as small rings stacked, then Unfold, Settings and you. The code session takes the rail by default (its
+- **The rail**: folding the sidebar (⌥⌘B, remembered) leaves a 64 px rail under the traffic lights, at Discord's and
+  VS Code's scale: Home as a circle, the projects' logos as 44 px squircles on 48 px tiles (the logo fills its tile
+  edge to edge; a letter is bold on the project's colour; a folder is a 2×2 mosaic of its logos), the current one
+  filled with its colour and marked by a white pill on the rail's edge (a short one on hover); the + (New session) and
+  ⌘K; the views as 22 px icons in 44 px targets, muted until open, the open one in ink with an iris bar on the edge,
+  name and shortcut in the tooltip; the sessions as 32 px agent marks; the limits as small rings stacked, then Unfold,
+  Settings and you. The code session takes the rail by default (its
   own choice, remembered too), so explorer, editor and terminal get the window. Each editor group and the terminal
   panel sit on a plate with pill tabs, and the file's line, indentation and language join the status bar. An agent's
   proposed edit is answered under each change, in the file's own tab (a bar: accept ⌘↵, reject ⌘⌫), or as a whole
