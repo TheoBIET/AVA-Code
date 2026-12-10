@@ -420,7 +420,7 @@ function Group({
           type="button"
           aria-expanded={!folded}
           onClick={onFold}
-          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase"
+          className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-muted"
         >
           <ChevronRight
             className={`size-3.5 shrink-0 transition-transform duration-100 ${folded ? '' : 'rotate-90'}`}

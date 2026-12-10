@@ -168,11 +168,7 @@ export function FontPicker({
               const header = i === 0 || options[i - 1]?.section !== option.section;
               return (
                 <div key={`${option.section}-${option.name}`}>
-                  {header && (
-                    <div className="px-2 pt-2 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
-                      {option.section}
-                    </div>
-                  )}
+                  {header && <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-faint">{option.section}</div>}
                   <div
                     id={`${listId}-${i}`}
                     data-index={i}

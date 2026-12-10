@@ -45,7 +45,7 @@ export function ShortcutSettings() {
           if (commands.length === 0) return null;
           return (
             <div key={group} className="mb-6 break-inside-avoid">
-              <h4 className="px-1 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase">{group}</h4>
+              <h4 className="px-1 pb-1.5 text-[11px] font-medium text-faint">{group}</h4>
               <ul className="rounded-lg border border-border">
                 {commands.map((c) => (
                   <li

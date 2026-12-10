@@ -363,7 +363,7 @@ export function VaultView({ project }: { project?: string }) {
               )}
               {backlinks.length > 0 && (
                 <section aria-label="Backlinks" className="mt-6 border-t border-border pt-3">
-                  <h2 className="mb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
+                  <h2 className="mb-1 text-[11px] font-medium text-faint">
                     Linked from <span className="font-normal tabular-nums">{backlinks.length}</span>
                   </h2>
                   <ul>

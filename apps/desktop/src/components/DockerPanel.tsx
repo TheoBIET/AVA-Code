@@ -440,7 +440,7 @@ function Header({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-semibold tracking-wide text-muted uppercase hover:text-foreground"
+        className="flex min-w-0 flex-1 items-center gap-1 text-xs font-medium text-muted hover:text-foreground"
       >
         <ChevronRight className={`size-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
         <Icon className="size-3.5 shrink-0" />

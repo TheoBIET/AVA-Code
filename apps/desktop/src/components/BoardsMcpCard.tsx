@@ -59,7 +59,7 @@ export function BoardsMcpCard() {
             <SquareKanban className="size-6" strokeWidth={1.75} />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-[11px] font-medium tracking-[0.06em] text-accent uppercase">Built into AVA</p>
+            <p className="text-accent-text text-xs font-medium">Built into AVA</p>
             <h3 className="text-[17px] font-semibold tracking-[-0.015em]">Task boards</h3>
             <p className="max-w-[62ch] text-muted">
               Agents list the projects, read a board, create tasks and move them as they work. The board follows live.

@@ -342,7 +342,7 @@ export function CommandPalette({
             return (
               <div key={item.key}>
                 {header && (
-                  <div className="px-3 pt-3 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase first:pt-1">
+                  <div className="px-3 pt-3 pb-1.5 text-[11px] font-medium text-faint first:pt-1">
                     {GROUP_TITLES[item.group]}
                   </div>
                 )}
