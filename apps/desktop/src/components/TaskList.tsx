@@ -58,6 +58,7 @@ import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
+import { AgentsPill, useCardDisplay } from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 
 type Props = {
@@ -562,6 +563,7 @@ function Rows({
   const ticked = selected.has(task.id);
   const readOnly = useReadOnly();
   const claim = useClaim(task.id);
+  const agents = useCardDisplay().agentsOf(task.id);
   const [open, setOpen] = useState(false);
   const { openMenu } = useOverlay();
   const subs = order(subTasks(project.tasks, task.id));
@@ -676,8 +678,25 @@ function Rows({
       </span>
     ),
     subTasks: (
-      <span key="subTasks" role="cell" className="text-muted tabular-nums">
-        {total > 0 ? `${done}/${total}` : <span className="text-faint">—</span>}
+      <span key="subTasks" role="cell" className="flex items-center gap-2 text-xs text-muted tabular-nums">
+        {total > 0 ? (
+          <>
+            <span
+              role="progressbar"
+              aria-label="Sub-tasks done"
+              aria-valuemin={0}
+              aria-valuemax={total}
+              aria-valuenow={done}
+              title={`${done} of ${total} sub-tasks done`}
+              className="h-0.5 w-6 shrink-0 overflow-hidden rounded-full bg-border"
+            >
+              <span className="block h-full bg-accent" style={{ width: `${(done / total) * 100}%` }} />
+            </span>
+            {done}/{total}
+          </>
+        ) : (
+          <span className="text-faint">—</span>
+        )}
       </span>
     ),
     due: (
@@ -736,6 +755,7 @@ function Rows({
           >
             <StatusIcon status={task.status} className={`size-3.5 ${statusColor(task.status)}`} />
           </button>
+          <AgentsPill agents={agents} compact />
           <TaskTypeIcon type={typeOf(task)} />
           {task.number ? (
             <span className="shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>

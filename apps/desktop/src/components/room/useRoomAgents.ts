@@ -23,11 +23,11 @@ export type RoomAgent = {
 };
 
 /** A session's agent counts as working for this long after its last event. */
-const RECENT = 15 * 60_000;
-const NOT_WORKING = ['idle', 'ended', 'completed', 'result'];
+export const RECENT = 15 * 60_000;
+export const NOT_WORKING = ['idle', 'ended', 'completed', 'result'];
 
 /** The project's recent events, newest first: followed live in the app, read again every 4 s in the browser. */
-function useProjectEvents(projectId: string): AgentEvent[] {
+export function useProjectEvents(projectId: string): AgentEvent[] {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   useEffect(() => {
     let live = true;
@@ -48,7 +48,7 @@ function useProjectEvents(projectId: string): AgentEvent[] {
   return events;
 }
 
-function useSessionsWithAgent(projectId: string): Session[] {
+export function useSessionsWithAgent(projectId: string): Session[] {
   const [sessions, setSessions] = useState<Session[]>(
     () => peek<{ sessions: Session[] }>(`sessions:${projectId}`)?.sessions ?? [],
   );

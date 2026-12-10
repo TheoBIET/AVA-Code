@@ -634,7 +634,16 @@ export function ProjectView({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <SharedBanner project={project} onJoin={onJoinShared} />
-            {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
+            {tab === 'tasks' && (
+              <TaskBoard
+                project={project}
+                actions={actions}
+                onOpenSession={(path) => {
+                  void chooseWorkspace(path);
+                  onTab('code');
+                }}
+              />
+            )}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'railway' && <RailwayView project={project} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}

@@ -386,7 +386,26 @@ export type TaskView = {
   layout: 'board' | 'list';
   filter: TaskFilter;
   groupBy: TaskGroupBy | null;
+  /** What the board's cards show; the defaults when left out. */
+  cardFields?: CardField[] | null;
 };
+
+/** A field a board card can show or hide. */
+export type CardField =
+  | 'key'
+  | 'type'
+  | 'priority'
+  | 'assignees'
+  | 'estimate'
+  | 'due'
+  | 'tags'
+  | 'subTasks'
+  | 'services'
+  | 'version'
+  | 'links'
+  | 'comments'
+  | 'checklist'
+  | 'agents';
 
 export type TaskGroupBy = 'status' | 'type' | 'priority' | 'version' | 'service' | 'tag' | 'member';
 

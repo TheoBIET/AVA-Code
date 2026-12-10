@@ -18,6 +18,7 @@ import {
   List,
   ListChecks,
   ListFilter,
+  MessageSquare,
   Plus,
   Rows3,
   Search,
@@ -34,11 +35,13 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 
 import {
+  type CardField,
   type Project,
   type SharedClaim,
   type Task,
@@ -49,6 +52,7 @@ import {
   api,
 } from '@/lib/api';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
+import type { TaskAgent } from '@/lib/taskAgents';
 import {
   ESTIMATES,
   PRIORITIES,
@@ -89,6 +93,17 @@ import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
 import { TagChip, tagsOf } from './TaskActivity';
+import {
+  AgentsPill,
+  CardDisplayContext,
+  CardFieldsButton,
+  DEFAULT_CARD_FIELDS,
+  Spinner,
+  SubTaskBar,
+  cardFieldsOf,
+  useCardDisplay,
+  useTaskAgents,
+} from './TaskCardParts';
 import { openBlockers } from './TaskLinks';
 import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
@@ -101,7 +116,7 @@ type Props = { project: Project; actions: ProjectActions };
 type Drop = { status: TaskStatus; beforeId: string | null; lane: string };
 
 /** What a view shows: saved views keep it, the default one starts empty. */
-type Draft = { layout: TaskView['layout']; filter: TaskFilter; groupBy: TaskGroupBy };
+type Draft = { layout: TaskView['layout']; filter: TaskFilter; groupBy: TaskGroupBy; cardFields: CardField[] };
 
 const LAYOUTS: TabOption<TaskView['layout']>[] = [
   { id: 'board', label: 'Board', icon: Columns3 },
@@ -118,27 +133,43 @@ const GROUPS: { id: TaskGroupBy; label: string }[] = [
   { id: 'member', label: 'Assignee' },
 ];
 
-const draftOf = (view: TaskView | null, layout: TaskView['layout']): Draft =>
+const draftOf = (
+  view: TaskView | null,
+  layout: TaskView['layout'],
+  cardFields: CardField[] = DEFAULT_CARD_FIELDS,
+): Draft =>
   view
-    ? { layout: view.layout, filter: view.filter, groupBy: view.groupBy ?? 'status' }
-    : { layout, filter: {}, groupBy: 'status' };
+    ? {
+        layout: view.layout,
+        filter: view.filter,
+        groupBy: view.groupBy ?? 'status',
+        cardFields: cardFieldsOf(view.cardFields),
+      }
+    : { layout, filter: {}, groupBy: 'status', cardFields };
 
 /**
  * The project's tasks: a kanban or a list, filtered, in views saved with the project. The open task shows in a modal.
  */
-export function TaskBoard({ project, actions }: Props) {
+export function TaskBoard({
+  project,
+  actions,
+  onOpenSession,
+}: Props & {
+  /** Opens a session's folder (null: the project's) where its agent runs. */
+  onOpenSession?: (path: string | null) => void;
+}) {
   const shared = useShared(project);
   const readOnly = readOnlyOf(project, shared);
   return (
     <SharedContext value={{ state: shared, readOnly }}>
       <AssigneesProvider project={project}>
-        <Board project={project} actions={actions} />
+        <Board project={project} actions={actions} onOpenSession={onOpenSession} />
       </AssigneesProvider>
     </SharedContext>
   );
 }
 
-function Board({ project, actions }: Props) {
+function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (path: string | null) => void }) {
   // Loads the bots once for the cards' assignees (they read them from the cache).
   useBots();
   const readOnly = useReadOnly();
@@ -148,22 +179,45 @@ function Board({ project, actions }: Props) {
   const views = project.views ?? [];
   const viewKey = `ava.taskView.${project.id}`;
   const layoutKey = `ava.taskLayout.${project.id}`;
+  const cardsKey = `ava.taskCards.${project.id}`;
   const defaultLayout = (): TaskView['layout'] => (localStorage.getItem(layoutKey) === 'list' ? 'list' : 'board');
+  // The default view's card fields stay on this Mac, as its layout does.
+  const defaultCards = (): CardField[] => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(cardsKey) ?? 'null');
+      return cardFieldsOf(Array.isArray(saved) ? saved.filter((f) => typeof f === 'string') : null);
+    } catch {
+      return DEFAULT_CARD_FIELDS;
+    }
+  };
   const [viewId, setViewId] = useState<string | null>(() => localStorage.getItem(viewKey));
   const saved = views.find((v) => v.id === viewId) ?? null;
-  const [draft, setDraft] = useState<Draft>(() => draftOf(saved, defaultLayout()));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(saved, defaultLayout(), defaultCards()));
   const changed = saved !== null && JSON.stringify(draftOf(saved, 'board')) !== JSON.stringify(draft);
 
   function select(view: TaskView | null) {
     setViewId(view?.id ?? null);
     if (view) localStorage.setItem(viewKey, view.id);
     else localStorage.removeItem(viewKey);
-    setDraft(draftOf(view, defaultLayout()));
+    setDraft(draftOf(view, defaultLayout(), defaultCards()));
   }
   function change(next: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...next }));
     if (!saved && next.layout) localStorage.setItem(layoutKey, next.layout);
+    if (!saved && next.cardFields) localStorage.setItem(cardsKey, JSON.stringify(next.cardFields));
   }
+
+  // What the cards show, and the agents on each task, for the cards and the list's rows.
+  const agentsOf = useTaskAgents(project);
+  const fields = draft.cardFields;
+  const display = useMemo(
+    () => ({
+      fields: new Set(fields),
+      agentsOf,
+      onOpenAgent: (agent: TaskAgent) => onOpenSession?.(agent.path),
+    }),
+    [fields, agentsOf, onOpenSession],
+  );
 
   const open = project.tasks.find((t) => t.id === openId) ?? null;
   const boardTasks = project.tasks.filter((t) => t.parentId === null && matches(project, t, draft.filter));
@@ -403,7 +457,7 @@ function Board({ project, actions }: Props) {
   );
 
   return (
-    <>
+    <CardDisplayContext value={display}>
       <div className="flex min-h-0 flex-1 animate-enter flex-col">
         <Toolbar
           project={project}
@@ -496,7 +550,7 @@ function Board({ project, actions }: Props) {
           />
         )}
       </div>
-    </>
+    </CardDisplayContext>
   );
 }
 
@@ -812,6 +866,9 @@ function Toolbar({
           >
             <Rows3 className="size-3.5" /> Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}
           </button>
+          {draft.layout === 'board' && (
+            <CardFieldsButton fields={draft.cardFields} onChange={(cardFields) => onChange({ cardFields })} />
+          )}
           {draft.layout === 'board' && (
             <IconButton label="Keyboard shortcuts" onClick={helpMenu}>
               <Keyboard className="size-4" />
@@ -1168,12 +1225,39 @@ function Card({
   else if (focused) edge = 'border-border-strong';
   const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
   const claim = useClaim(task.id);
+  const { fields, agentsOf } = useCardDisplay();
+  const show = (field: CardField) => fields.has(field);
+  const agents = show('agents') ? agentsOf(task.id) : [];
+  // Worked on now, whatever the column: an agent of this Mac, or one holding the task on a shared board.
+  const running = show('agents') && (agents.some((a) => a.status === 'working') || Boolean(claim?.agent));
+  const comments = task.comments?.length ?? 0;
+  const tags = show('tags') ? (task.tags ?? []) : [];
+  const head = (show('key') && task.number) || show('type') || (show('priority') && task.priority) || running;
+  const meta =
+    (show('due') && due) ||
+    (show('estimate') && estimate) ||
+    (show('version') && task.version) ||
+    (show('services') && service) ||
+    (show('checklist') && list.total > 0) ||
+    (show('links') && (task.pullRequest || task.issue)) ||
+    (show('comments') && comments > 0) ||
+    tags.length > 0 ||
+    agents.length > 0 ||
+    (show('assignees') && people.length > 0);
 
   return (
-    <button
-      type="button"
+    // A div, not a button: the agents' pill inside it is a button of its own.
+    <div
+      role="button"
+      tabIndex={0}
       draggable={!readOnly}
       onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.click();
+      }}
       onContextMenu={onContextMenu}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move';
@@ -1182,20 +1266,23 @@ function Card({
       }}
       onDragEnd={onDragEnd}
       aria-pressed={selected || picked}
-      className={`flex w-full flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors duration-100 hover:border-border-strong ${picked ? 'bg-accent/8' : 'bg-panel'} ${edge} ${focused ? 'ring-1 ring-border-strong' : ''} ${dragging ? 'opacity-40' : ''}`}
+      className={`relative flex w-full cursor-default flex-col gap-1.5 overflow-hidden rounded-lg border px-3 pt-2 pb-2.5 text-left transition-colors duration-100 outline-none hover:border-border-strong focus-visible:border-accent ${picked ? 'bg-accent/8' : 'bg-panel'} ${edge} ${focused ? 'ring-1 ring-border-strong' : ''} ${dragging ? 'opacity-40' : ''}`}
     >
-      <span className="flex items-start gap-2">
-        <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
-          <TaskTypeIcon type={typeOf(task)} />
-          {task.priority && <PriorityIcon priority={task.priority} className="text-muted" />}
+      {head && (
+        <span className="flex h-4 items-center gap-1.5 text-muted">
+          {show('type') && <TaskTypeIcon type={typeOf(task)} />}
+          {show('key') && task.number ? (
+            <span className="font-mono text-[11px] tabular-nums">{keyOf(project, task)}</span>
+          ) : null}
+          {running && (
+            <span role="img" aria-label="Being worked on" title="An agent is working on it" className="text-accent">
+              <Spinner className="size-3" />
+            </span>
+          )}
+          {show('priority') && task.priority && <PriorityIcon priority={task.priority} className="ml-auto" />}
         </span>
-        <span className={`line-clamp-3 min-w-0 flex-1 ${task.status === 'done' ? 'text-muted' : ''}`}>
-          {task.title}
-        </span>
-        {task.number ? (
-          <span className="mt-0.5 shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>
-        ) : null}
-      </span>
+      )}
+      <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
       {waiting.length > 0 && (
         <span
           className="flex min-w-0 items-center gap-1.5 text-xs text-warning"
@@ -1207,26 +1294,28 @@ function Card({
         </span>
       )}
       {claim && <ClaimChip claim={claim} />}
-      {task.tags && task.tags.length > 0 && (
-        <span className="flex flex-wrap gap-1">
-          {task.tags.slice(0, 4).map((tag) => (
-            <TagChip key={tag} tag={tag} />
-          ))}
-          {task.tags.length > 4 && <span className="text-[11px] text-muted">+{task.tags.length - 4}</span>}
-        </span>
-      )}
-      {(service ||
-        total > 0 ||
-        task.pullRequest ||
-        task.issue ||
-        task.version ||
-        estimate ||
-        list.total > 0 ||
-        due ||
-        people.length > 0) && (
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
-          {service && (
-            <span className="flex min-w-0 items-center gap-1.5">
+      {meta && (
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted">
+          {show('due') && due && (
+            <span className={`flex shrink-0 items-center gap-1 ${due.late ? 'text-danger' : ''}`}>
+              <CalendarDays className="size-3.5" />
+              {due.text}
+            </span>
+          )}
+          {show('estimate') && estimate ? (
+            <span
+              className="flex shrink-0 items-center gap-1 tabular-nums"
+              title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}
+            >
+              <Timer className="size-3.5" />
+              {formatDuration(estimate)}
+            </span>
+          ) : null}
+          {show('version') && task.version && (
+            <span className="shrink-0 rounded border border-border px-1.5 text-[11px] leading-4">{task.version}</span>
+          )}
+          {show('services') && service && (
+            <span className="flex min-w-0 items-center gap-1">
               {service.repo?.provider === 'github' ? (
                 <GitHubMark className="size-3.5 shrink-0" />
               ) : (
@@ -1240,25 +1329,7 @@ function Card({
               )}
             </span>
           )}
-          {due && (
-            <span className={`flex shrink-0 items-center gap-1 ${due.late ? 'text-danger' : ''}`}>
-              <CalendarDays className="size-3.5" />
-              {due.text}
-            </span>
-          )}
-          {task.version && (
-            <span className="shrink-0 rounded border border-border px-1.5 text-[11px] leading-4">{task.version}</span>
-          )}
-          {estimate ? (
-            <span
-              className="flex shrink-0 items-center gap-1 tabular-nums"
-              title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}
-            >
-              <Timer className="size-3.5" />
-              {formatDuration(estimate)}
-            </span>
-          ) : null}
-          {list.total > 0 && (
+          {show('checklist') && list.total > 0 && (
             <span
               className={`flex shrink-0 items-center gap-1 tabular-nums ${list.done === list.total ? 'text-foreground' : ''}`}
               title="Checklist items done"
@@ -1267,26 +1338,32 @@ function Card({
               {list.done}/{list.total}
             </span>
           )}
-          {(task.pullRequest || task.issue) && (
+          {show('links') && (task.pullRequest || task.issue) && (
             <span className="flex shrink-0 items-center gap-1.5">
               {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
               {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
             </span>
           )}
-          {total > 0 && (
-            <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
-              <StatusIcon status={done === total ? 'done' : 'inProgress'} className="size-3.5" />
-              {done}/{total}
+          {show('comments') && comments > 0 && (
+            <span className="flex shrink-0 items-center gap-1 tabular-nums" title="Comments">
+              <MessageSquare className="size-3.5" />
+              {comments}
             </span>
           )}
-          {people.length > 0 && (
-            <span className={`flex items-center ${total > 0 ? '' : 'ml-auto'}`}>
-              <AvatarStack people={people} size={18} />
+          {tags.slice(0, 3).map((tag) => (
+            <TagChip key={tag} tag={tag} />
+          ))}
+          {tags.length > 3 && <span className="text-[11px] tabular-nums">+{tags.length - 3}</span>}
+          {(agents.length > 0 || (show('assignees') && people.length > 0)) && (
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              <AgentsPill agents={agents} />
+              {show('assignees') && <AvatarStack people={people} size={18} />}
             </span>
           )}
         </span>
       )}
-    </button>
+      {show('subTasks') && <SubTaskBar done={done} total={total} />}
+    </div>
   );
 }
 

@@ -1382,6 +1382,9 @@ pub struct TaskView {
     /// What the list groups by: `status`, `priority`, `version`, `service`.
     #[serde(default)]
     pub group_by: Option<String>,
+    /// What the board's cards show (`key`, `priority`, `agents`…); the defaults when none.
+    #[serde(default)]
+    pub card_fields: Option<Vec<String>>,
 }
 
 /// Adds or replaces a saved view of the board.
