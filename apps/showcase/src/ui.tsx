@@ -4,45 +4,48 @@ import React from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { AbsoluteFill, Easing, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 
-/** AVA's tokens (packages/theme/theme.css), dark. */
+/** AVA's tokens (packages/theme/theme.css, DESIGN.md), dark: graphite ground, plates, iris. */
 export const C = {
-  window: '#0c0c0d',
-  panel: '#121214',
-  border: '#232327',
-  borderStrong: '#2f2f34',
-  fg: '#ededf0',
-  muted: '#8d8d97',
-  faint: '#6f6f79',
-  accent: '#5e6ad2',
+  ground: '#0f1013',
+  plate: '#17181c',
+  line: 'rgb(255 255 255 / 0.07)',
+  lineStrong: 'rgb(255 255 255 / 0.12)',
+  fg: '#ececef',
+  muted: '#a2a3ac',
+  faint: '#84858e',
+  accent: '#5a5fe4',
+  /** The window's light on Home: the project light of DESIGN.md. */
+  iris: '#6e73f0',
 };
 
-export const FONT = 'Inter, ui-sans-serif, system-ui, sans-serif';
+export const FONT = 'Geist, ui-sans-serif, system-ui, sans-serif';
 
 export function Fonts() {
   return (
-    <style>{`@font-face { font-family: 'Inter'; src: url('${staticFile('inter.woff2')}') format('woff2'); font-weight: 100 900; }`}</style>
+    <style>{`@font-face { font-family: 'Geist'; src: url('${staticFile('geist.woff2')}') format('woff2'); font-weight: 100 900; }`}</style>
   );
 }
 
-/** The stage: near black, a soft glow of the accent behind the window, a faint grid. */
-export function Backdrop({ children, hue = C.accent }: { children?: ReactNode; hue?: string }) {
+/** Glass for what floats over the picture (captions): a tint, frost and a rim lit from the top left. */
+export const glass: CSSProperties = {
+  background: 'linear-gradient(180deg, rgb(255 255 255 / 0.05), transparent 60%), rgb(30 31 37 / 0.72)',
+  backdropFilter: 'blur(28px) saturate(170%)',
+  boxShadow: `inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 0 0 1px ${C.line}, 0 18px 40px -14px rgb(0 0 0 / 0.6)`,
+};
+
+/** The stage: AVA's graphite ground, washed from the top left by the project's light, as the app's window is. */
+export function Backdrop({ children, hue = C.iris }: { children?: ReactNode; hue?: string }) {
   const frame = useCurrentFrame();
-  const drift = Math.sin(frame / 90) * 4;
+  const drift = Math.sin(frame / 120) * 3;
   return (
-    <AbsoluteFill style={{ background: C.window, fontFamily: FONT, color: C.fg }}>
+    <AbsoluteFill style={{ background: C.ground, fontFamily: FONT, color: C.fg }}>
       <Fonts />
       <AbsoluteFill
         style={{
-          background: `radial-gradient(60% 55% at ${50 + drift}% 58%, ${hue}38 0%, ${hue}10 45%, transparent 75%)`,
-        }}
-      />
-      <AbsoluteFill
-        style={{
-          backgroundImage: `linear-gradient(${C.border}55 1px, transparent 1px), linear-gradient(90deg, ${C.border}55 1px, transparent 1px)`,
-          backgroundSize: '48px 48px',
-          maskImage: 'radial-gradient(70% 60% at 50% 50%, black, transparent)',
-          WebkitMaskImage: 'radial-gradient(70% 60% at 50% 50%, black, transparent)',
-          opacity: 0.5,
+          background: [
+            `radial-gradient(60% 70% at ${-4 + drift}% -8%, color-mix(in oklab, ${hue} 40%, transparent), transparent 70%)`,
+            `radial-gradient(46% 40% at ${38 + drift}% -18%, color-mix(in oklab, ${hue} 18%, transparent), transparent 72%)`,
+          ].join(', '),
         }}
       />
       {children}
@@ -93,9 +96,8 @@ export function Window({
         aspectRatio: '16 / 10',
         borderRadius: 18,
         overflow: 'hidden',
-        border: `1px solid ${C.borderStrong}`,
-        boxShadow: `0 0 0 1px #00000080, 0 40px 120px -20px #000000e0, 0 0 80px -10px ${C.accent}30`,
-        background: C.panel,
+        boxShadow: `0 0 0 1px ${C.lineStrong}, 0 2px 2px rgb(0 0 0 / 0.3), 0 40px 110px -30px rgb(0 0 0 / 0.85)`,
+        background: C.plate,
         position: 'relative',
         ...style,
       }}
@@ -138,8 +140,7 @@ export function Caption({ kicker, title, outAt }: { kicker: string; title: strin
           gap: 10,
           padding: '7px 16px',
           borderRadius: 999,
-          border: `1px solid ${C.borderStrong}`,
-          background: `${C.panel}cc`,
+          ...glass,
           color: C.muted,
           fontSize: 22,
           fontWeight: 500,
@@ -154,7 +155,7 @@ export function Caption({ kicker, title, outAt }: { kicker: string; title: strin
           transform: `translateY(${b.y}px)`,
           fontSize: 54,
           fontWeight: 600,
-          letterSpacing: '-0.03em',
+          letterSpacing: '-0.032em',
           textAlign: 'center',
         }}
       >
