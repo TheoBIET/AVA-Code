@@ -14,8 +14,8 @@ const TOUR = [
     title: 'Every agent, across every project',
     frames: 120,
     body: <Shot name="home" />,
-    from: { scale: 1.02, x: 50, y: 30 },
-    to: { scale: 1.18, x: 50, y: 20 },
+    from: { scale: 1.02, x: 30, y: 20 },
+    to: { scale: 1.16, x: 30, y: 15 },
   },
   {
     kicker: 'Board',
@@ -38,8 +38,9 @@ const TOUR = [
     title: 'A worktree per task, an agent in each',
     frames: 300,
     body: <OffthreadVideo src={staticFile('clips/terminal.mp4')} startFrom={20} muted />,
-    from: { scale: 1, x: 50, y: 50 },
-    to: { scale: 1.3, x: 60, y: 40 },
+    // The terminal fills the left of the window: close in from there, so no line loses its start.
+    from: { scale: 1, x: 20, y: 30 },
+    to: { scale: 1.22, x: 20, y: 30 },
   },
   {
     kicker: 'Chat',
@@ -129,7 +130,7 @@ export function Clip({ src, frames, startFrom = 0 }: { src: string; frames: numb
   return (
     <Backdrop>
       <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <Window width={1480} frames={frames} from={{ scale: 1, x: 50, y: 40 }} to={{ scale: 1.22, x: 55, y: 35 }}>
+        <Window width={1480} frames={frames} from={{ scale: 1, x: 20, y: 30 }} to={{ scale: 1.2, x: 20, y: 30 }}>
           <OffthreadVideo src={staticFile(src)} startFrom={startFrom} muted />
         </Window>
       </AbsoluteFill>
@@ -160,7 +161,8 @@ export function Card() {
           <div style={{ fontSize: 52, fontWeight: 600, letterSpacing: '-0.035em' }}>AVA Code</div>
           <div style={{ fontSize: 30, color: C.muted, marginLeft: 8 }}>Run your projects with coding agents.</div>
         </div>
-        <Window width={1000} frames={1}>
+        {/* Overflows the card's foot rather than shrinking into it: the app shows from its top. */}
+        <Window width={1000} frames={1} style={{ flexShrink: 0 }}>
           <Shot name="home" />
         </Window>
       </AbsoluteFill>
@@ -250,7 +252,7 @@ export function ScreenTour() {
 export function ScreenClip({ src, frames, startFrom = 0 }: { src: string; frames: number; startFrom?: number }) {
   return (
     <AbsoluteFill style={{ background: C.plate }}>
-      <Bare frames={frames + 8} from={{ scale: 1, x: 50, y: 40 }} to={{ scale: 1.25, x: 55, y: 35 }}>
+      <Bare frames={frames + 8} from={{ scale: 1, x: 20, y: 30 }} to={{ scale: 1.2, x: 20, y: 30 }}>
         <OffthreadVideo src={staticFile(src)} startFrom={startFrom} muted />
       </Bare>
     </AbsoluteFill>
