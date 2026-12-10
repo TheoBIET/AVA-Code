@@ -103,7 +103,7 @@ export function TerminalPanel({
   return (
     <section
       aria-label="Terminal panel"
-      className={`relative shrink-0 flex-col border-t border-border bg-panel ${shown ? 'flex' : 'hidden'}`}
+      className={`rounded-plate relative mt-2 shrink-0 flex-col overflow-hidden bg-panel ${shown ? 'flex' : 'hidden'}`}
       style={{ height: state.height }}
     >
       <div
@@ -111,9 +111,18 @@ export function TerminalPanel({
         aria-orientation="horizontal"
         aria-label="Resize the panel"
         onPointerDown={resize}
-        className="absolute inset-x-0 -top-[3px] z-10 h-1.5 cursor-row-resize hover:bg-accent/40"
+        className="absolute inset-x-0 top-0 z-10 h-1.5 cursor-row-resize hover:bg-accent/40"
       />
-      <div className="flex h-8 shrink-0 items-center gap-0.5 px-2" role="tablist" aria-label="Terminals">
+      {/* The plate's hairline, over the terminal's own ground. */}
+      <span
+        aria-hidden="true"
+        className="rounded-plate pointer-events-none absolute inset-0 z-[5] shadow-[inset_0_0_0_1px_var(--color-border)]"
+      />
+      <div
+        className="flex h-[38px] shrink-0 items-center gap-0.5 px-1.5 shadow-[inset_0_-1px_0_var(--color-border)]"
+        role="tablist"
+        aria-label="Terminals"
+      >
         {state.terminals.map((t) => {
           const selected = t.id === state.active;
           const label = t.name ?? t.title;
@@ -150,7 +159,7 @@ export function TerminalPanel({
               onDoubleClick={() => setRenaming(t.id)}
               onAuxClick={(e) => e.button === 1 && close(t.id)}
               onContextMenu={(e) => openMenu(e, items())}
-              className={`group flex h-6 max-w-52 items-center gap-1.5 rounded-md pr-1 pl-2 text-xs ${
+              className={`group flex h-7 max-w-52 items-center gap-1.5 rounded-[7px] pr-1 pl-2.5 text-[12.5px] transition-colors duration-[120ms] ${
                 selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
               }`}
             >
@@ -181,7 +190,7 @@ export function TerminalPanel({
                   e.stopPropagation();
                   close(t.id);
                 }}
-                className={`grid size-4 place-items-center rounded text-faint hover:bg-hover hover:text-foreground ${
+                className={`rounded-chip grid size-5 place-items-center text-faint hover:bg-hover hover:text-foreground ${
                   selected ? '' : 'opacity-0 group-hover:opacity-100'
                 }`}
               >
@@ -195,7 +204,7 @@ export function TerminalPanel({
           aria-label="New terminal in the panel"
           title="New terminal"
           onClick={() => onState(newPanelTerminal)}
-          className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
@@ -205,7 +214,7 @@ export function TerminalPanel({
           aria-label="Hide the panel"
           title={`Hide the panel (${commandShortcut('togglePanel') ?? ''})`}
           onClick={() => onState((s) => ({ ...s, open: false }))}
-          className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
         >
           <X className="size-3.5" />
         </button>

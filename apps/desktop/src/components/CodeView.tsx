@@ -1,8 +1,8 @@
+import { getOriginalDoc } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
   Code2,
   Columns2,
   Container,
@@ -85,9 +85,11 @@ import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
 import { type MenuItem, useOverlay } from './Overlay';
+import { proposalReview } from './ProposalReview';
 import { ProviderIcon } from './ProviderIcon';
 import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
+import { StatusBarSlot } from './statusbar/StatusBar';
 import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
@@ -806,10 +808,11 @@ export function CodeView({
   const dropHint = (at: number) => (dropping?.at === at ? <DropHint zone={dropping.zone} /> : null);
 
   return (
-    <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex animate-enter' : 'hidden'}`}>
+    <div className={`min-h-0 flex-1 flex-col pr-2 pb-0.5 ${visible ? 'flex animate-enter' : 'hidden'}`}>
+      {/* Each group sits on its own plate, 8 px of ground between them (DESIGN.md › Materials). */}
       <div
         ref={box}
-        className="relative grid min-h-0 flex-1"
+        className="relative grid min-h-0 flex-1 gap-x-2"
         style={{ gridTemplateColumns: grid.columns, gridTemplateRows: grid.rows }}
       >
         {/* The lines between groups: drag one to share the room differently, double-click to even it out. */}
@@ -824,16 +827,34 @@ export function CodeView({
         ))}
         {groups.map((group, at) => {
           const cell = grid.cell(at);
-          const edges = `${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`;
+          const plate = { gridColumn: cell.column, gridRow: `${cell.top} / span 2` };
+          // A group under another starts a gap lower: the rows' own gap would also part its tabs from its body.
+          const lower = cell.top > 1 ? 'mt-2' : '';
           const shown = tabs.find((t) => t.path === group.active);
           const file = group.active !== null && isFilePath(group.active) ? group.active : null;
           const focused = at === focus;
           return [
+            <div
+              key={`plate-${group.id}`}
+              aria-hidden="true"
+              style={plate}
+              className={`rounded-plate bg-panel ${lower}`}
+            />,
+            <div
+              key={`rim-${group.id}`}
+              aria-hidden="true"
+              style={plate}
+              className={`rounded-plate pointer-events-none z-[5] ${lower} ${
+                focused && many
+                  ? 'shadow-[inset_0_0_0_1px_var(--color-border-strong)]'
+                  : 'shadow-[inset_0_0_0_1px_var(--color-border)]'
+              }`}
+            />,
             (group.paths.length > 0 || many) && (
               <GroupStrip
                 key={`strip-${group.id}`}
                 style={{ gridColumn: cell.column, gridRow: cell.top }}
-                className={edges}
+                className={lower}
                 group={group}
                 at={at}
                 focused={focused && many}
@@ -857,7 +878,7 @@ export function CodeView({
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
               {...dropProps(at)}
-              className={`relative min-h-0 min-w-0 flex-col ${edges} ${
+              className={`rounded-b-plate relative min-h-0 min-w-0 flex-col overflow-hidden ${
                 shown?.kind === 'terminal' ||
                 shown?.kind === 'chat' ||
                 shown?.kind === 'browser' ||
@@ -906,6 +927,11 @@ export function CodeView({
               )}
               {file !== null && (
                 <FileBody
+                  proposal={tabs.find((t) => t.kind === 'diff' && t.file === file)}
+                  onAnswerProposal={(tab, contents) => {
+                    ideDiff(tab.path.slice(5), contents);
+                    editor.close(tab.path);
+                  }}
                   onIndent={(label) => setIndents((m) => (m.get(file) === label ? m : new Map(m).set(file, label)))}
                   onOpenChanges={openChangesOf}
                   onLsp={(session) =>
@@ -1016,7 +1042,7 @@ export function CodeView({
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
               {...(at >= 0 ? dropProps(at) : {})}
-              className={`relative min-h-0 min-w-0 flex-col ${shown ? 'flex' : 'hidden'} ${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`}
+              className={`rounded-b-plate relative min-h-0 min-w-0 flex-col overflow-hidden ${shown ? 'flex' : 'hidden'}`}
             >
               {at >= 0 && dropHint(at)}
               {pane}
@@ -1025,53 +1051,60 @@ export function CodeView({
         })}
       </div>
 
-      {active && buffer?.text !== null && buffer && (
-        <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border px-3 text-[11px] text-muted tabular-nums">
-          <span>{dirty(buffer) ? 'Unsaved changes' : 'Saved'}</span>
-          {editor.error && <span className="text-danger">{editor.error}</span>}
-          {formatError && (
-            <button
-              type="button"
-              className="truncate text-danger"
-              title={formatError}
-              onClick={() => setFormatError(null)}
-            >
-              {formatError}
-            </button>
-          )}
-          {many && <span className="text-faint">Group {focus + 1}</span>}
-          <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
-          {indents.get(active) && (
-            <span title="Indentation: .editorconfig, else the file's, else settings.json">{indents.get(active)}</span>
-          )}
-          <ServerStatus
-            session={servers.get(active)}
-            onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
-          />
-          {buffer.encoding && (
-            <StatusSelect
-              label="Encoding, applied at the next save"
-              value={buffer.encoding}
-              options={ENCODINGS.map((e) => ({ value: e.id, label: e.label }))}
-              onChange={(encoding) => {
-                const picked = ENCODINGS.find((e) => e.id === encoding);
-                if (picked) editor.reformat(active, { encoding: picked.id });
-              }}
-            />
-          )}
-          {buffer.eol && (
-            <StatusSelect
-              label="Line endings, applied at the next save"
-              value={buffer.eol}
-              options={[
-                { value: 'lf', label: 'LF' },
-                { value: 'crlf', label: 'CRLF' },
-              ]}
-              onChange={(eol) => editor.reformat(active, { eol: eol === 'crlf' ? 'crlf' : 'lf' })}
-            />
-          )}
-          <span>{languageName(active)}</span>
-        </footer>
+      {/* The file's state joins the window's quiet status line, as in the editors people know. */}
+      {visible && active && buffer?.text !== null && buffer && (
+        <StatusBarSlot>
+          <span className="flex min-w-0 items-center gap-3 px-1.5 whitespace-nowrap tabular-nums">
+            {/* Saved is the quiet default; only unsaved changes say so. */}
+            {dirty(buffer) && <span>Unsaved changes</span>}
+            {editor.error && <span className="text-danger">{editor.error}</span>}
+            {formatError && (
+              <button
+                type="button"
+                className="truncate text-danger"
+                title={formatError}
+                onClick={() => setFormatError(null)}
+              >
+                {formatError}
+              </button>
+            )}
+            {many && <span>Group {focus + 1}</span>}
+            {cursor && <span>{`Ln ${cursor.line}, Col ${cursor.column}`}</span>}
+            {indents.get(active) && (
+              <span title="Indentation: .editorconfig, else the file's, else settings.json">{indents.get(active)}</span>
+            )}
+            {/* The finer details wait for a wide window: the line stays one line. */}
+            <span className="hidden items-center gap-3 min-[1280px]:flex">
+              <ServerStatus
+                session={servers.get(active)}
+                onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
+              />
+              {buffer.encoding && (
+                <StatusSelect
+                  label="Encoding, applied at the next save"
+                  value={buffer.encoding}
+                  options={ENCODINGS.map((e) => ({ value: e.id, label: e.label }))}
+                  onChange={(encoding) => {
+                    const picked = ENCODINGS.find((e) => e.id === encoding);
+                    if (picked) editor.reformat(active, { encoding: picked.id });
+                  }}
+                />
+              )}
+              {buffer.eol && (
+                <StatusSelect
+                  label="Line endings, applied at the next save"
+                  value={buffer.eol}
+                  options={[
+                    { value: 'lf', label: 'LF' },
+                    { value: 'crlf', label: 'CRLF' },
+                  ]}
+                  onChange={(eol) => editor.reformat(active, { eol: eol === 'crlf' ? 'crlf' : 'lf' })}
+                />
+              )}
+            </span>
+            <span>{languageName(active)}</span>
+          </span>
+        </StatusBarSlot>
       )}
       <TerminalPanel
         projectId={project.id}
@@ -1174,6 +1207,10 @@ function useSizes(projectId: string, shape: string) {
   return [sizes, set] as const;
 }
 
+/** A group's tab strip, and the ground between two groups' plates, in pixels. */
+const STRIP = 38;
+const GAP = 8;
+
 /** A line between two groups, dragged to resize them. */
 function SplitHandle({
   split,
@@ -1187,10 +1224,16 @@ function SplitHandle({
   onSizes: (sizes: number[]) => void;
 }) {
   const vertical = split.axis === 'columns';
-  // Rows have a tab strip (36px) above each: the line sits after the first strip and its share of the rest.
+  // The line sits in the gap between two plates. Rows have a tab strip above each (the lower one a gap lower): the
+  // line sits after the first strip and its share of the rest.
   const style: CSSProperties = vertical
-    ? { left: `calc(${split.at * 100}% - 3px)`, top: 0, bottom: 0, width: 6 }
-    : { top: `calc(36px + (100% - 72px) * ${split.at} - 3px)`, left: 0, right: 0, height: 6 };
+    ? { left: `calc((100% - ${GAP}px) * ${split.at} + ${GAP / 2 - 3}px)`, top: 0, bottom: 0, width: 6 }
+    : {
+        top: `calc(${STRIP}px + (100% - ${2 * STRIP + GAP}px) * ${split.at} + ${GAP / 2 - 3}px)`,
+        left: 0,
+        right: 0,
+        height: 6,
+      };
   function drag(event: PointerEvent<HTMLDivElement>) {
     const rect = box.current?.getBoundingClientRect();
     if (!rect) return;
@@ -1201,7 +1244,9 @@ function SplitHandle({
     const before = base.slice(0, split.index).reduce((a, b) => a + b, 0);
     const pair = (base[split.index] ?? 1) + (base[split.index + 1] ?? 1);
     const move = (e: globalThis.PointerEvent) => {
-      const at = vertical ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top - 36) / (rect.height - 72);
+      const at = vertical
+        ? (e.clientX - rect.left - GAP / 2) / (rect.width - GAP)
+        : (e.clientY - rect.top - STRIP - GAP / 2) / (rect.height - 2 * STRIP - GAP);
       const first = Math.min(pair * 0.85, Math.max(pair * 0.15, at * total - before));
       const next = [...base];
       next[split.index] = first;
@@ -1293,13 +1338,13 @@ function GroupStrip({
     <div
       style={style}
       {...drop}
-      className={`flex h-9 min-w-0 items-stretch border-b border-border bg-window ${className} ${dropping ? 'bg-accent/10' : ''}`}
+      className={`rounded-t-plate flex h-[38px] min-w-0 items-center shadow-[inset_0_-1px_0_var(--color-border)] ${className} ${dropping ? 'bg-accent/10' : ''}`}
     >
       <div
         ref={strip}
         role="tablist"
         aria-label={`Open files, group ${at + 1}`}
-        className="flex min-w-0 flex-1 [scrollbar-width:none] items-stretch overflow-x-auto"
+        className="flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto px-1.5"
       >
         {group.paths.map((path) => {
           const tab = tabs.find((t) => t.path === path);
@@ -1324,15 +1369,12 @@ function GroupStrip({
               onAuxClick={(e) => e.button === 1 && onClose(path)}
               onContextMenu={(e) => openMenu(e, menu(path))}
               onKeyDown={(e) => menuKey(e, () => menu(path))}
-              className={`group relative flex max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border pr-1.5 pl-3 text-[13px] ${
-                selected ? 'bg-panel text-foreground' : 'text-muted hover:bg-hover/60 hover:text-foreground'
+              className={`group relative flex h-7 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] pr-1 pl-2.5 text-[12.5px] transition-colors duration-[120ms] ${
+                selected
+                  ? `text-foreground ${focused || !onCloseGroup ? 'bg-active' : 'bg-hover'}`
+                  : 'text-muted hover:bg-hover hover:text-foreground'
               }`}
             >
-              {selected && (
-                <span
-                  className={`absolute inset-x-0 top-0 h-px ${focused || !onCloseGroup ? 'bg-accent' : 'bg-border-strong'}`}
-                />
-              )}
               <TabIcon tab={tab} />
               <span
                 className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
@@ -1348,7 +1390,7 @@ function GroupStrip({
                     e.stopPropagation();
                     onUnpin(path);
                   }}
-                  className="grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground"
+                  className="rounded-chip grid size-5 shrink-0 place-items-center text-muted hover:bg-active hover:text-foreground"
                 >
                   <Pin className="size-3.5" />
                 </button>
@@ -1360,11 +1402,11 @@ function GroupStrip({
                     e.stopPropagation();
                     onClose(path);
                   }}
-                  className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
+                  className={`rounded-chip grid size-5 shrink-0 place-items-center text-muted hover:bg-active hover:text-foreground ${
                     changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   }`}
                 >
-                  {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
+                  {changed ? <span className="size-1.5 rounded-full bg-foreground/60 group-hover:hidden" /> : null}
                   <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
                 </button>
               )}
@@ -1372,13 +1414,13 @@ function GroupStrip({
           );
         })}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 px-1">
+      <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
         <button
           type="button"
           aria-label="New terminal or browser tab"
           title="New terminal or browser tab"
           onClick={onAdd}
-          className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
         >
           <Plus className="size-4" />
         </button>
@@ -1387,7 +1429,7 @@ function GroupStrip({
           aria-label="Split the editor"
           title="Split the editor"
           onClick={onSplit}
-          className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
         >
           <Columns2 className="size-4" />
         </button>
@@ -1397,7 +1439,7 @@ function GroupStrip({
             aria-label={`Close group ${at + 1}`}
             title="Close this group"
             onClick={onCloseGroup}
-            className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+            className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
           >
             <X className="size-4" />
           </button>
@@ -1426,7 +1468,12 @@ function FileBody({
   onLsp,
   onOpenChanges,
   onIndent,
+  proposal,
+  onAnswerProposal,
 }: {
+  /** An agent's proposed edit of this file, waiting for an answer: reviewed here as in its diff tab. */
+  proposal: EditorTab | undefined;
+  onAnswerProposal: (tab: EditorTab, contents: string | null) => void;
   projectId: string;
   /** The file's indentation, as the status bar writes it: "Spaces: 2", "Tab size: 4". */
   onIndent: (label: string) => void;
@@ -1491,16 +1538,25 @@ function FileBody({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
   const parts = path.split('/');
+  // The proposal under review, answered as a whole from the path's row.
+  const proposalView = useRef<EditorView | null>(null);
+  const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
+  const answerAll = (how: 'accept' | 'reject') => {
+    const view = proposalView.current;
+    if (!proposal || !view || !buffer || buffer.text === null) return;
+    const text = how === 'accept' ? view.state.doc.toString() : getOriginalDoc(view.state).toString();
+    onAnswerProposal(proposal, text === buffer.text ? null : text);
+  };
   return (
     <>
       <nav
         aria-label="Path"
-        className="flex h-7 shrink-0 items-center gap-1 overflow-hidden px-3 text-xs whitespace-nowrap text-muted"
+        className="flex h-8 shrink-0 items-center gap-1.5 overflow-hidden px-4 font-mono text-[11.5px] whitespace-nowrap text-faint"
       >
         {parts.map((part, i) => (
-          <span key={`${i}-${part}`} className="flex items-center gap-1">
-            {i > 0 && <ChevronRight className="size-3 text-faint" />}
-            <span className={i === parts.length - 1 ? 'text-foreground' : ''}>{part}</span>
+          <span key={`${i}-${part}`} className="flex items-center gap-1.5">
+            {i > 0 && <span aria-hidden="true">›</span>}
+            <span className={i === parts.length - 1 ? 'font-medium text-muted' : ''}>{part}</span>
           </span>
         ))}
         {isMarkdown(path) && (
@@ -1512,6 +1568,16 @@ function FileBody({
             compact
             className="ml-auto scale-90"
           />
+        )}
+        {reviewing && (
+          <span className="ml-auto flex items-center gap-1 font-sans">
+            <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => answerAll('reject')}>
+              Reject all
+            </Button>
+            <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => answerAll('accept')}>
+              Accept all
+            </Button>
+          </span>
         )}
       </nav>
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
@@ -1531,7 +1597,17 @@ function FileBody({
       {buffer && buffer.text !== null && (
         <div className="flex min-h-0 flex-1">
           {/* Kept while the preview shows, so its history and cursor stay. */}
-          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' ? 'hidden' : 'flex'}`}>
+          {reviewing && (
+            <ProposalBody
+              key={`${proposal.path}:${proposal.proposed?.length ?? 0}`}
+              path={path}
+              original={buffer.text}
+              proposed={proposal.proposed ?? ''}
+              onReady={(view) => (proposalView.current = view)}
+              onAnswer={(contents) => onAnswerProposal(proposal, contents)}
+            />
+          )}
+          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' || reviewing ? 'hidden' : 'flex'}`}>
             <CodeEditor
               key={path}
               path={path}
@@ -1550,7 +1626,7 @@ function FileBody({
               git={git}
             />
           </div>
-          {mode !== 'code' && (
+          {mode !== 'code' && !reviewing && (
             <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}>
               <MarkdownPreview projectId={projectId} text={buffer.text} path={path} onOpenFile={onOpenFile} />
             </div>
@@ -1558,6 +1634,48 @@ function FileBody({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * An agent's proposal for a file, in the file's own tab: the proposal over the file as it is, a bar under each change to
+ * accept or reject it. The diff tab shows the same proposal; whichever answers first closes both.
+ */
+function ProposalBody({
+  path,
+  original,
+  proposed,
+  onReady,
+  onAnswer,
+}: {
+  path: string;
+  original: string;
+  proposed: string;
+  onReady: (view: EditorView | null) => void;
+  onAnswer: (contents: string | null) => void;
+}) {
+  const options = useEditorOptions();
+  const answer = useRef(onAnswer);
+  answer.current = onAnswer;
+  // Made once, with the file as it was when the proposal came.
+  const [extensions] = useState(() => [
+    proposalReview({ agent: 'Claude Code', original, onSettled: (contents) => answer.current(contents) }),
+  ]);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <CodeEditor
+        path={path}
+        text={proposed}
+        original={original}
+        controls="none"
+        reveal={null}
+        onChange={() => {}}
+        onCursor={() => {}}
+        onReady={onReady}
+        options={options}
+        extensions={extensions}
+      />
+    </div>
   );
 }
 
@@ -1629,6 +1747,7 @@ function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'simulator') return 'Simulator';
   if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
+  if (tab.kind === 'diff') return tab.title || baseName(tab.file ?? tab.path);
   return baseName(tab.path);
 }
 
@@ -2048,7 +2167,7 @@ function ServerStatus({
       type="button"
       title={`No ${session.name} on this Mac: runs “${session.install}” in a terminal; reopen the file after`}
       onClick={() => onInstall(session.name, session.install)}
-      className="text-accent hover:underline"
+      className="text-accent-text hover:underline"
     >
       Install {session.name}
     </button>
@@ -2073,7 +2192,7 @@ function StatusSelect({
       title={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="cursor-pointer appearance-none rounded bg-transparent px-1 hover:bg-hover hover:text-foreground"
+      className="rounded-chip [field-sizing:content] cursor-pointer appearance-none bg-transparent px-1 hover:bg-hover hover:text-foreground"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>

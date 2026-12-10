@@ -440,8 +440,28 @@ export function ideWorkspace(folders: string[], editors: unknown[]): void {
 /** Claude Code proposes changes to a file: AVA shows the diff until the user answers. */
 export type IdeDiff = { tab: string; path: string; contents: string };
 
+function isIdeDiff(value: unknown): value is IdeDiff {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'tab' in value &&
+    typeof value.tab === 'string' &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'contents' in value &&
+    typeof value.contents === 'string'
+  );
+}
+
 export function onIdeDiff(open: (diff: IdeDiff) => void, close: (tab: string) => void): () => void {
-  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  if (!('__TAURI_INTERNALS__' in window)) {
+    // The in-browser demo has no Claude Code: a proposal comes as an `ava:demo-diff` event, to see the review.
+    const demo = (event: Event) => {
+      if (event instanceof CustomEvent && isIdeDiff(event.detail)) open(event.detail);
+    };
+    window.addEventListener('ava:demo-diff', demo);
+    return () => window.removeEventListener('ava:demo-diff', demo);
+  }
   const stops: UnlistenFn[] = [];
   let gone = false;
   const keep = (stop: UnlistenFn) => (gone ? stop() : stops.push(stop));

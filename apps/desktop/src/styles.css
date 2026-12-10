@@ -394,6 +394,27 @@ textarea {
 }
 
 /*
+ * Density (Settings › Appearance): comfortable or compact, `data-density` on <html>. Rows take their height from these
+ * tokens (`h-row` for list rows, `h-row-tree` for the explorer's, `min-h-row-setting` for settings), so one switch
+ * tightens the whole app.
+ */
+:root {
+  --ava-row: 44px;
+  --ava-row-tree: 26px;
+  --ava-row-setting: 56px;
+}
+:root[data-density='compact'] {
+  --ava-row: 36px;
+  --ava-row-tree: 22px;
+  --ava-row-setting: 46px;
+}
+@theme inline {
+  --spacing-row: var(--ava-row);
+  --spacing-row-tree: var(--ava-row-tree);
+  --spacing-row-setting: var(--ava-row-setting);
+}
+
+/*
  * Skeletons: the shape of what loads, with a faint light passing over it. Lists that arrive rise in one after the
  * other, 30ms apart, the first eight only.
  */

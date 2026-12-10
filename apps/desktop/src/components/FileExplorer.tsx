@@ -147,7 +147,10 @@ export function FileExplorer({
   onOpenChanges,
   activeFile = null,
   openFiles = [],
+  side = 'right',
 }: {
+  /** Which side of the window it stands on: left in the code session, as in the editors people know. */
+  side?: 'left' | 'right';
   /** The files open in the editor (search: open editors only, and files kept from replace while unsaved). */
   openFiles?: { path: string; dirty: boolean }[];
   project: Project;
@@ -802,7 +805,8 @@ export function FileExplorer({
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     const onMove = (e: PointerEvent) => {
-      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + startX - e.clientX));
+      const moved = side === 'left' ? e.clientX - startX : startX - e.clientX;
+      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + moved));
       setWidth(next);
       localStorage.setItem('ava.explorer.width', String(next));
     };
@@ -820,7 +824,9 @@ export function FileExplorer({
     <aside
       aria-label="Files"
       style={{ width }}
-      className="relative flex shrink-0 animate-slide-in flex-col border-l border-border"
+      className={`rounded-plate relative mr-2 mb-0.5 flex shrink-0 animate-slide-in flex-col bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${
+        side === 'right' ? 'ml-1' : ''
+      }`}
     >
       <div
         role="separator"
@@ -831,7 +837,7 @@ export function FileExplorer({
           setWidth(264);
           localStorage.removeItem('ava.explorer.width');
         }}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
+        className={`absolute inset-y-0 z-10 w-2 cursor-col-resize hover:bg-accent/30 ${side === 'left' ? '-right-[7px]' : '-left-[7px]'}`}
       />
 
       {root && (
@@ -852,13 +858,13 @@ export function FileExplorer({
         </div>
       )}
 
-      <div className={`h-9 shrink-0 items-center gap-1 pr-1.5 pl-3 ${view === 'docker' ? 'hidden' : 'flex'}`}>
-        <span className="max-w-[60%] shrink-0 truncate text-xs font-medium" title={root ?? undefined}>
+      <div className={`h-8 shrink-0 items-center gap-2 pr-1.5 pl-3.5 ${view === 'docker' ? 'hidden' : 'flex'}`}>
+        <span className="max-w-[60%] shrink-0 truncate text-xs font-semibold" title={root ?? undefined}>
           {root ? baseName(root) : 'Files'}
         </span>
         {status?.branch && (
-          <span className="flex min-w-0 items-center gap-1 text-xs text-muted" title={status.branch}>
-            <GitBranch className="size-3.5 shrink-0" />
+          <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-faint" title={status.branch}>
+            <GitBranch aria-hidden className="size-3 shrink-0" />
             <span className="truncate">{status.branch}</span>
           </span>
         )}
@@ -933,7 +939,7 @@ export function FileExplorer({
                 else tree.current?.focus();
               }
             }}
-            className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+            className="rounded-control h-7 w-full border border-border-strong bg-panel px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent focus:ring-3 focus:ring-accent/20"
           />
           <button
             type="button"
@@ -972,7 +978,7 @@ export function FileExplorer({
             }
           }}
           onDrop={(e) => drop(e, '')}
-          className={`min-h-0 flex-1 overflow-auto pb-2 outline-none ${dropDir === '' ? 'bg-accent/5 ring-1 ring-accent/40 ring-inset' : ''}`}
+          className={`min-h-0 flex-1 overflow-auto px-1.5 pb-2 outline-none ${dropDir === '' ? 'bg-accent/5 ring-1 ring-accent/40 ring-inset' : ''}`}
         >
           {editing?.kind === 'new' && editing.dir === '' && (
             <NameInput depth={0} folder={editing.folder} initial="" onDone={commitName} />
@@ -1033,8 +1039,8 @@ export function FileExplorer({
                   onDragOver={(e) => dragOver(e, entry.dir ? entry.path : parentOf(entry.path))}
                   onDrop={(e) => drop(e, entry.dir ? entry.path : parentOf(entry.path))}
                   style={{ paddingLeft: depth * 12 + 6 }}
-                  className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${
-                    picked.has(entry.path) || selected === entry.path ? 'bg-active' : 'hover:bg-hover/70'
+                  className={`flex h-row-tree cursor-pointer items-center gap-1.5 rounded-[7px] pr-2 text-[13px] ${
+                    picked.has(entry.path) || selected === entry.path ? 'bg-accent-soft' : 'hover:bg-hover'
                   } ${dropDir !== null && dropDir !== '' && (entry.path === dropDir || entry.path.startsWith(`${dropDir}/`)) ? 'bg-accent/10' : ''}`}
                 >
                   {entry.dir ? (
@@ -1165,7 +1171,7 @@ function NameInput({
   onDone: (name: string) => void;
 }) {
   return (
-    <div style={{ paddingLeft: depth * 12 + 6 }} className="flex h-6 items-center gap-1.5 pr-2 text-[13px]">
+    <div style={{ paddingLeft: depth * 12 + 6 }} className="flex h-row-tree items-center gap-1.5 pr-2 text-[13px]">
       <span className="size-3.5 shrink-0" />
       {folder ? <Folder className="size-4 shrink-0 text-muted" /> : <File className="size-4 shrink-0 text-muted" />}
       <NameField initial={initial} onDone={onDone} />

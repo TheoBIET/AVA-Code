@@ -540,7 +540,7 @@ export function ProjectView({
                 className={explorer ? 'text-foreground' : ''}
                 onClick={() => setExplorer(!explorer)}
               >
-                {explorer ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />}
+                <ExplorerIcon side={tab === 'code' ? 'left' : 'right'} open={explorer} />
               </IconButton>
               <IconButton
                 label="Project actions"
@@ -642,11 +642,13 @@ export function ProjectView({
               }}
             />
           </div>
-          {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. */}
+          {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. In the
+              code session the files stand on the left, as in the editors people know. */}
           {explorer && tab !== 'room' && (
-            <div className={tab === 'memory' ? 'hidden' : 'contents'}>
+            <div className={explorerPlace(tab)}>
               <FileExplorer
                 key={project.workspace ?? 'project'}
+                side={tab === 'code' ? 'left' : 'right'}
                 project={project}
                 actions={actions}
                 request={explorerRequest}
@@ -678,6 +680,18 @@ export function ProjectView({
       </ProjectSettings>
     </ActiveProject>
   );
+}
+
+/** The explorer's toggle: the panel on its side, open or closed. */
+function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean }) {
+  if (side === 'left') return open ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />;
+  return open ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />;
+}
+
+/** Where the explorer stands: hidden behind the Memory tab's notes, first in the code session, else on the right. */
+function explorerPlace(tab: ProjectTab): string {
+  if (tab === 'memory') return 'hidden';
+  return tab === 'code' ? 'order-first flex shrink-0' : 'contents';
 }
 
 /** Whether the file explorer shows, remembered across projects and launches. */
