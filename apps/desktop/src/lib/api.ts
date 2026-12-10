@@ -273,11 +273,11 @@ export type HermesCronJob = {
   lastError: string | null;
 };
 
-/** An integration a project has connected (lib/integrations.ts's catalog). */
+/** A connected integration (lib/integrations.ts's catalog), for every project or for one. */
 export type ProjectIntegration = {
   id: string;
   keys: string[];
-  /** Its MCP server is in the folder's `.mcp.json`. */
+  /** Its MCP server was written: in the folder's `.mcp.json`, or Claude Code's own servers for every project. */
   server: boolean;
   /** The Hermes install it was given to. */
   hermes: string | null;
@@ -1654,15 +1654,20 @@ export type Backend = {
   railwayUsage: (railwayProjectId: string, environmentId: string | null) => Promise<RailwayUsage>;
   /** Links a Railway project (null unlinks it). */
   setRailwayProject: (projectId: string, railwayProjectId: string | null) => Promise<void>;
-  /** Connects an integration, or updates it: an empty key keeps the one in the keychain. */
+  /** The integrations connected for every project. */
+  integrationsGlobal: () => Promise<ProjectIntegration[]>;
+  /**
+   * Connects an integration for a project, or for every project when `projectId` is null; or updates it: an empty key
+   * keeps the one in the keychain. Gives back that scope's integrations.
+   */
   integrationConnect: (
-    projectId: string,
+    projectId: string | null,
     id: string,
     keys: Record<string, string>,
     server: unknown,
     hermes: string | null,
-  ) => Promise<Project>;
-  integrationDisconnect: (projectId: string, id: string) => Promise<Project>;
+  ) => Promise<ProjectIntegration[]>;
+  integrationDisconnect: (projectId: string | null, id: string) => Promise<ProjectIntegration[]>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
@@ -1944,6 +1949,7 @@ const tauriBackend: Backend = {
   railwayUsage: (railwayProjectId, environmentId) =>
     invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
   setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
+  integrationsGlobal: () => invoke('integrations_global'),
   integrationConnect: (projectId, id, keys, server, hermes) =>
     invoke('integration_connect', { projectId, id, keys, server, hermes }),
   integrationDisconnect: (projectId, id) => invoke('integration_disconnect', { projectId, id }),

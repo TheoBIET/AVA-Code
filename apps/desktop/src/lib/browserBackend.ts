@@ -29,6 +29,7 @@ import {
   MAX_TASK_DEPTH,
   type IconBackground,
   type Project,
+  type ProjectIntegration,
   type Repo,
   type ServiceRelease,
   type Session,
@@ -332,6 +333,9 @@ projects = projects.map((p) => ({
     })),
   },
 }));
+
+/** The integrations connected for every project: Linear, as a believable start. */
+let globalIntegrations: ProjectIntegration[] = [{ id: 'linear', keys: ['LINEAR_API_KEY'], server: true, hermes: null }];
 
 let account: GitHubAccount | null = {
   login: 'jules-moreau',
@@ -2214,23 +2218,35 @@ const sampleBackend: Backend = {
     const next = save({ ...find(projectId), railwayProjectId });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
+  integrationsGlobal: async () => {
+    await delay();
+    return globalIntegrations;
+  },
   integrationConnect: async (projectId, id, keys, server, hermes) => {
     await delay(700);
-    const project = find(projectId);
     const integration = { id, keys: Object.keys(keys), server: Boolean(server), hermes };
+    if (projectId === null) {
+      globalIntegrations = [...globalIntegrations.filter((i) => i.id !== id), integration];
+      return globalIntegrations;
+    }
+    const project = find(projectId);
     const next = save({
       ...project,
       integrations: [...(project.integrations ?? []).filter((i) => i.id !== id), integration],
     });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
-    return next;
+    return next.integrations ?? [];
   },
   integrationDisconnect: async (projectId, id) => {
     await delay();
+    if (projectId === null) {
+      globalIntegrations = globalIntegrations.filter((i) => i.id !== id);
+      return globalIntegrations;
+    }
     const project = find(projectId);
     const next = save({ ...project, integrations: (project.integrations ?? []).filter((i) => i.id !== id) });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
-    return next;
+    return next.integrations ?? [];
   },
   connectGitHub: async () => {
     await delay();

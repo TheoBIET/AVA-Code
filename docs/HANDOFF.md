@@ -67,13 +67,17 @@
   webviews' labels must start with `browser-`), Automations (its cron jobs), Logs, Memory and Configuration. Without a
   Hermes in Docker its tabs are hidden; while it starts (`hermes_state`: the Webapp answers 503 `gateway_not_ready`)
   they are greyed out and show it starting.
-- Settings → project → Integrations (`IntegrationsSettings.tsx`, catalog in `lib/integrations.ts`, `integrations.rs`):
-  a service is connected once per project. Its keys go to the login keychain (service `AVA Code integrations`, account
-  `<project id>:<VARIABLE>`), `ava.json` keeps only their names; the project's terminals get them as variables; its MCP
-  server goes to `.mcp.json` with `${VARIABLE}` placeholders; Hermes gets the keys in its `.env` named for the project
-  (`RAILWAY_API_TOKEN__AVA_CODE`, also in `terminal.env_passthrough`) and the server as `<id>-<project>` reading
-  `${env:…}`. Railway's key also feeds the Railway tab (the CLI's login stays the fallback). Logos from Simple Icons,
-  else the site's icon.
+- Integrations (`IntegrationsSettings.tsx`, catalog in `lib/integrations.ts`, `integrations.rs`): a service is
+  connected once, for every project (Settings → Account → Integrations, `Data.integrations`) or for one (Settings →
+  project → Integrations, `Project.integrations`), whose own keys win. Keys go to the login keychain (service
+  `AVA Code integrations`, account `*:<VARIABLE>` for every project, `<project id>:<VARIABLE>` for one), `ava.json`
+  keeps only their names; the terminals get them as variables (global first, the project's over them). The MCP server
+  goes, with `${VARIABLE}` placeholders, to the folder's `.mcp.json` for a project, to Claude Code's user-scope
+  servers (`claude mcp add-json --scope user`) for every project. Hermes gets the keys in its `.env` (as is for every
+  project, named for the project otherwise: `RAILWAY_API_TOKEN__AVA_CODE`; also in `terminal.env_passthrough`) and
+  the server (`<id>`, or `<id>-<project>`) reading `${env:…}`. Railway's key also feeds the Railway tab (the project's,
+  else the global one, else the CLI's login). Logos from Simple Icons, else the site's icon.
+- Settings has a project picker: any project's settings, integrations and history, not only the open one's.
 - Home → Configuration: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
   conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
   its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same

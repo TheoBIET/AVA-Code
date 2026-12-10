@@ -5,6 +5,7 @@ import {
   Bot,
   ChartColumn,
   Check,
+  ChevronsUpDown,
   Code2,
   Copy,
   Download,
@@ -86,6 +87,7 @@ import { Logo } from './Logo';
 import { useOverlay } from './Overlay';
 import { CompanionSettings } from './pets/CompanionSettings';
 import { ProjectHistory } from './ProjectHistory';
+import { ProjectLogo } from './ProjectLogo';
 import { RailwayLink } from './RailwayView';
 import { Card, FieldSelect, Row, Section, Toggle, ToggleRow, save } from './SettingsParts';
 import { ShortcutSettings } from './ShortcutSettings';
@@ -100,6 +102,7 @@ import { UsageStats } from './UsageStats';
 export type SettingsSection =
   | 'project'
   | 'projectIntegrations'
+  | 'allIntegrations'
   | 'history'
   | 'general'
   | 'appearance'
@@ -369,6 +372,15 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: 'Integrations',
     items: [
       {
+        id: 'allIntegrations',
+        label: 'Services',
+        icon: Plug,
+        keywords:
+          'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
+        wide: true,
+        settings: [],
+      },
+      {
         id: 'accounts',
         label: 'GitHub',
         icon: GitHubIcon,
@@ -494,6 +506,9 @@ export function SettingsModal({
   const [section, setSection] = useState<SettingsSection>(initial);
   const [target, setTarget] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  // The project whose pages show: the open one at first, any other picked from the list.
+  const [chosenId, setChosenId] = useState(project?.id ?? projects[0]?.id ?? null);
+  const chosen = projects.find((p) => p.id === chosenId) ?? null;
   const { account } = github;
   useReveal(section, target);
 
@@ -503,16 +518,16 @@ export function SettingsModal({
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
 
-  const nav = project
+  const nav = chosen
     ? [
         {
-          group: 'This project',
+          group: 'Project',
           items: [
             {
               id: 'project' as const,
-              label: project.name,
+              label: 'Settings',
               icon: FolderCog,
-              keywords: 'this project override own',
+              keywords: `${chosen.name} this project override own`,
               settings: [
                 'Default agent|session agent',
                 'Claude Code account',
@@ -527,7 +542,7 @@ export function SettingsModal({
               id: 'projectIntegrations' as const,
               label: 'Integrations',
               icon: Plug,
-              keywords: 'connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
+              keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes`,
               wide: true,
               settings: [],
             },
@@ -535,7 +550,7 @@ export function SettingsModal({
               id: 'history' as const,
               label: 'History',
               icon: History,
-              keywords: 'audit log activity who changed what when',
+              keywords: `${chosen.name} audit log activity who changed what when`,
               settings: [],
             },
           ],
@@ -545,6 +560,8 @@ export function SettingsModal({
     : NAV;
   const results = query.trim() ? search(nav, query) : null;
   const current = nav.flatMap((g) => g.items).find((i) => i.id === section);
+  const inProject = section === 'project' || section === 'projectIntegrations' || section === 'history';
+  const title = inProject && chosen ? `${chosen.name} › ${current?.label ?? ''}` : (current?.label ?? '');
   const open = (id: SettingsSection, setting: string | null = null) => {
     setSection(id);
     setTarget(setting);
@@ -648,6 +665,9 @@ export function SettingsModal({
                     <span className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
                       {group.group}
                     </span>
+                    {group.group === 'Project' && chosen && (
+                      <ProjectPicker projects={projects} chosen={chosen} onPick={setChosenId} />
+                    )}
                     {group.items.map(pageButton)}
                   </div>
                 ))}
@@ -656,18 +676,19 @@ export function SettingsModal({
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-12 shrink-0 items-center border-b border-border pr-3 pl-8">
-            <h2 className="text-[15px] font-semibold">{current?.label ?? ''}</h2>
+            <h2 className="text-[15px] font-semibold">{title}</h2>
             <IconButton label="Close settings" className="ml-auto" onClick={onClose}>
               <X className="size-4" />
             </IconButton>
           </header>
-          <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
+          <div key={`${section}:${inProject ? chosenId : ''}`} className="min-h-0 flex-1 animate-enter overflow-y-auto">
             <div className={`mx-auto flex flex-col gap-10 px-8 py-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
-              {section === 'project' && project && (
-                <ProjectSettingsPage project={project} agents={agents} onLeft={onClose} />
+              {section === 'project' && chosen && (
+                <ProjectSettingsPage project={chosen} agents={agents} onLeft={onClose} />
               )}
-              {section === 'projectIntegrations' && project && <IntegrationsSettings project={project} />}
-              {section === 'history' && project && <ProjectHistory project={project} />}
+              {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
+              {section === 'history' && chosen && <ProjectHistory project={chosen} />}
+              {section === 'allIntegrations' && <IntegrationsSettings project={null} />}
               {section === 'general' && <GeneralSettings />}
               {section === 'appearance' && <AppearanceSettings />}
               {section === 'companion' && <CompanionSettings projects={projects} />}
@@ -1269,6 +1290,81 @@ function BranchPicker() {
         ))}
       </datalist>
     </Row>
+  );
+}
+
+/** The project whose settings show, picked from all of them. */
+function ProjectPicker({
+  projects,
+  chosen,
+  onPick,
+}: {
+  projects: Project[];
+  chosen: Project;
+  onPick: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', close, true);
+    return () => document.removeEventListener('keydown', close, true);
+  }, [open]);
+  return (
+    <div className="relative mb-1">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-9 w-full items-center gap-2.5 rounded-md border border-border bg-panel px-2 text-left transition-colors duration-100 hover:border-border-strong"
+      >
+        <ProjectLogo project={chosen} className="size-5 text-[11px]" />
+        <span className="min-w-0 flex-1 truncate font-medium">{chosen.name}</span>
+        <ChevronsUpDown className="size-3.5 shrink-0 text-faint" />
+      </button>
+      {open && (
+        <>
+          <button
+            type="button"
+            aria-label="Close the project list"
+            tabIndex={-1}
+            className="fixed inset-0 z-10 cursor-default"
+            onClick={() => setOpen(false)}
+          />
+          <div
+            role="listbox"
+            aria-label="Projects"
+            className="absolute inset-x-0 top-10 z-20 flex max-h-72 animate-pop flex-col gap-0.5 overflow-y-auto rounded-lg border border-border-strong bg-panel p-1 shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+          >
+            {projects.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="option"
+                aria-selected={p.id === chosen.id}
+                onClick={() => {
+                  onPick(p.id);
+                  setOpen(false);
+                }}
+                className={`flex h-8 items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-100 ${
+                  p.id === chosen.id ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+                }`}
+              >
+                <ProjectLogo project={p} className="size-5 text-[11px]" />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                {p.id === chosen.id && <Check className="size-3.5 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

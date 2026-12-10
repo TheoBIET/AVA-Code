@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ArrowLeft, Check, ExternalLink, KeyRound, Search } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Check, ExternalLink, Globe, KeyRound, Search } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 
 import { type Project, type ProjectIntegration, api, errorMessage } from '@/lib/api';
@@ -61,22 +61,47 @@ function Logo({
 }
 
 /** Where a connected integration goes, in a few words. */
-function reach(connected: ProjectIntegration): string {
-  return [connected.keys.length > 0 && 'Terminals', connected.server && '.mcp.json', connected.hermes && 'Hermes']
+function reach(connected: ProjectIntegration, inProject: boolean): string {
+  return [
+    connected.keys.length > 0 && 'Terminals',
+    connected.server && (inProject ? '.mcp.json' : 'Claude Code'),
+    connected.hermes && 'Hermes',
+  ]
     .filter(Boolean)
     .join(' · ');
 }
 
+/** The integrations connected for every project, read once and kept as the page changes them. */
+function useGlobalIntegrations() {
+  const [list, setList] = useState<ProjectIntegration[]>([]);
+  useEffect(() => {
+    let live = true;
+    void api
+      .integrationsGlobal()
+      .then((l) => live && setList(l))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return [list, setList] as const;
+}
+
 /**
- * The project's integrations, connected once for AVA, its agents and Hermes: a catalog by category, with their logos;
- * a service opens on its own page, to paste its keys and choose who gets them.
+ * Integrations, connected once for AVA, the agents and Hermes: for every project (`project` null), or for one, whose own
+ * keys win over those. A catalog by category, with their logos; a service opens on its own page, to paste its keys and
+ * choose who gets them.
  */
-export function IntegrationsSettings({ project }: { project: Project }) {
+export function IntegrationsSettings({ project }: { project: Project | null }) {
   const logos = useLogos();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<IntegrationCategory | 'all'>('all');
   const [open, setOpen] = useState<string | null>(null);
-  const connected = useMemo(() => new Map((project.integrations ?? []).map((i) => [i.id, i])), [project.integrations]);
+  const [globals, setGlobals] = useGlobalIntegrations();
+  const own = project ? (project.integrations ?? []) : globals;
+  const connected = new Map(own.map((i) => [i.id, i]));
+  // A project also has those connected for every project, unless it has its own.
+  const inherited = new Map(project ? globals.filter((g) => !connected.has(g.id)).map((i) => [i.id, i]) : []);
 
   const current = CATALOG.find((i) => i.id === open);
   if (current) {
@@ -86,7 +111,12 @@ export function IntegrationsSettings({ project }: { project: Project }) {
         item={current}
         project={project}
         connected={connected.get(current.id) ?? null}
+        global={project ? (globals.find((g) => g.id === current.id) ?? null) : null}
         logos={logos}
+        onSaved={(list) => {
+          if (!project) setGlobals(list);
+          setOpen(null);
+        }}
         onBack={() => setOpen(null)}
       />
     );
@@ -98,14 +128,25 @@ export function IntegrationsSettings({ project }: { project: Project }) {
       (category === 'all' || i.category === category) &&
       (!q || `${i.name} ${i.description} ${i.domain}`.toLowerCase().includes(q)),
   );
-  const mine = CATALOG.filter((i) => connected.has(i.id));
+  const mine = CATALOG.filter((i) => connected.has(i.id) || inherited.has(i.id));
 
   return (
     <div className="flex flex-col gap-7">
       <div className="flex flex-col gap-3">
         <p className="max-w-[68ch] text-muted">
-          Connect a service once for {project.name}: its agents get its keys and its MCP server, Hermes the same, and
-          AVA uses it where it can. Keys stay in your Mac’s keychain.
+          {project ? (
+            <>
+              Services connected for {project.name} alone: its agents get their keys and MCP servers, Hermes the same,
+              and AVA uses them where it can. Those connected for all projects apply here too, unless you give one a key
+              of its own. Keys stay in your Mac’s keychain.
+            </>
+          ) : (
+            <>
+              Connect a service once for all your projects: every agent gets its keys and its MCP server, Hermes the
+              same, and AVA uses it where it can. A project can still use a key of its own. Keys stay in your Mac’s
+              keychain.
+            </>
+          )}
         </p>
         <label className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
@@ -142,6 +183,7 @@ export function IntegrationsSettings({ project }: { project: Project }) {
           <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
             {mine.map((item) => {
               const it = connected.get(item.id);
+              const from = inherited.get(item.id);
               return (
                 <button
                   key={item.id}
@@ -152,12 +194,22 @@ export function IntegrationsSettings({ project }: { project: Project }) {
                   <Logo item={item} logos={logos} />
                   <span className="flex min-w-0 flex-col">
                     <span className="font-medium">{item.name}</span>
-                    <span className="truncate text-[12.5px] text-muted">{it && reach(it)}</span>
+                    <span className="truncate text-[12.5px] text-muted">
+                      {it && reach(it, project !== null)}
+                      {from && reach(from, false)}
+                    </span>
                   </span>
-                  <span className="ml-auto flex items-center gap-1.5 text-[12.5px] text-success">
-                    <span className="size-1.5 rounded-full bg-success" />
-                    Connected
-                  </span>
+                  {it ? (
+                    <span className="ml-auto flex items-center gap-1.5 text-[12.5px] text-success">
+                      <span className="size-1.5 rounded-full bg-success" />
+                      Connected
+                    </span>
+                  ) : (
+                    <span className="ml-auto flex items-center gap-1.5 text-[12.5px] text-muted">
+                      <Globe className="size-3.5" />
+                      All projects
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -186,6 +238,12 @@ export function IntegrationsSettings({ project }: { project: Project }) {
                       {connected.has(item.id) && (
                         <Check className="ml-auto size-4 shrink-0 text-success" aria-label="Connected" />
                       )}
+                      {inherited.has(item.id) && (
+                        <Globe
+                          className="ml-auto size-3.5 shrink-0 text-muted"
+                          aria-label="Connected for all projects"
+                        />
+                      )}
                     </span>
                     <span className="line-clamp-2 text-[12.5px] leading-snug text-muted">{item.description}</span>
                   </span>
@@ -205,13 +263,20 @@ function Detail({
   item,
   project,
   connected,
+  global,
   logos,
+  onSaved,
   onBack,
 }: {
   item: CatalogIntegration;
-  project: Project;
+  /** Null: connected for every project. */
+  project: Project | null;
   connected: ProjectIntegration | null;
+  /** In a project: the same integration connected for every project. */
+  global: ProjectIntegration | null;
   logos: Map<string, SimpleIcon> | null;
+  /** The scope's integrations once saved. */
+  onSaved: (list: ProjectIntegration[]) => void;
   onBack: () => void;
 }) {
   const { install } = useHermesInstall();
@@ -221,20 +286,26 @@ function Detail({
   const [busy, setBusy] = useState<'save' | 'remove' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm } = useOverlay();
+  // Connected for every project, and this project has nothing of its own.
+  const inherited = connected ? null : global;
 
   const missing = item.keys.some((k) => !connected && !values[k.name]?.trim());
   const server: McpEntry | null = item.server ?? null;
   const giveHermes = hermes && hermesInstall !== null;
-  const saveLabel = connected ? 'Save' : 'Connect';
+  let saveLabel = 'Connect';
+  if (connected) saveLabel = 'Save';
+  else if (inherited) saveLabel = 'Use for this project';
+  const projectId = project?.id ?? null;
+  const forWhom = project ? project.name : 'every project';
 
   async function save() {
     setBusy('save');
     setError(null);
     try {
       const keys = Object.fromEntries(item.keys.map((k) => [k.name, values[k.name]?.trim() ?? '']));
-      await api.integrationConnect(project.id, item.id, keys, server, giveHermes ? hermesInstall : null);
+      const list = await api.integrationConnect(projectId, item.id, keys, server, giveHermes ? hermesInstall : null);
       setValues({});
-      onBack();
+      onSaved(list);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -245,15 +316,14 @@ function Detail({
   async function remove() {
     const ok = await confirm({
       title: `Disconnect ${item.name}?`,
-      body: `Its keys leave the keychain, its server leaves .mcp.json${connected?.hermes ? ' and Hermes' : ''}.`,
+      body: `Its keys leave the keychain, its server leaves ${project ? '.mcp.json' : 'Claude Code'}${connected?.hermes ? ' and Hermes' : ''}.${global ? ' The project goes back to the one for all projects.' : ''}`,
       confirmLabel: 'Disconnect',
       danger: true,
     });
     if (!ok) return;
     setBusy('remove');
     try {
-      await api.integrationDisconnect(project.id, item.id);
-      onBack();
+      onSaved(await api.integrationDisconnect(projectId, item.id));
     } catch (e) {
       setError(errorMessage(e));
       setBusy(null);
@@ -263,26 +333,45 @@ function Detail({
   const keyNames = item.keys.map((k) => k.name);
   const does: { id: string; line: ReactNode }[] = [];
   if (keyNames.length > 0) {
-    does.push({ id: 'env', line: <>The project’s terminals get {names(keyNames)}, for its agents and their CLIs.</> });
+    does.push({
+      id: 'env',
+      line: (
+        <>
+          {project ? 'The project’s terminals get ' : 'Every project’s terminals get '}
+          {names(keyNames)}, for the agents and their CLIs.
+        </>
+      ),
+    });
   }
   if (server) {
-    does.push({
-      id: 'mcp',
-      line: project.path ? (
+    const placeholders = keyNames.length > 0 && ', with a placeholder in place of each key';
+    let mcp: ReactNode = (
+      <>
+        Claude Code gets a <code className="font-mono text-[12px]">{item.id}</code> server for every project
+        {placeholders}.
+      </>
+    );
+    if (project && !project.path) mcp = <>Its MCP server goes to .mcp.json once the project has a folder.</>;
+    if (project?.path) {
+      mcp = (
         <>
           <code className="font-mono text-[12px]">.mcp.json</code> gets a{' '}
           <code className="font-mono text-[12px]">{item.id}</code> server
-          {keyNames.length > 0 && ', with a placeholder in place of each key, so the file can be committed'}.
+          {placeholders && `${placeholders}, so the file can be committed`}.
         </>
-      ) : (
-        <>Its MCP server goes to .mcp.json once the project has a folder.</>
-      ),
-    });
+      );
+    }
+    does.push({ id: 'mcp', line: mcp });
   }
   if (giveHermes) {
     does.push({
       id: 'hermes',
-      line: <>Hermes gets the same {keyNames.length > 0 ? 'keys and server' : 'server'}, for this project.</>,
+      line: (
+        <>
+          Hermes gets the same {keyNames.length > 0 ? 'keys and server' : 'server'}, for{' '}
+          {project ? 'this project' : 'every project'}.
+        </>
+      ),
     });
   }
   if (item.note) does.push({ id: 'note', line: item.note });
@@ -321,6 +410,16 @@ function Detail({
           </button>
         </div>
       </header>
+
+      {inherited && (
+        <p className="flex items-start gap-2.5 rounded-lg border border-border bg-window/60 px-3.5 py-3 text-[13px] text-muted">
+          <Globe className="mt-0.5 size-4 shrink-0" />
+          <span>
+            Connected for all projects{inherited.keys.length > 0 && ', and its key applies here'}. Paste a key below
+            only if {project?.name} needs its own.
+          </span>
+        </p>
+      )}
 
       {item.keys.length > 0 && (
         <section className="flex flex-col gap-3">
@@ -362,9 +461,7 @@ function Detail({
           <img src="/hermes.png" alt="" className="size-7 rounded-md" />
           <span className="flex min-w-0 flex-col">
             <span className="font-medium">Give it to Hermes</span>
-            <span className="text-[12.5px] text-muted">
-              Hermes uses it for {project.name}, without connecting it again.
-            </span>
+            <span className="text-[12.5px] text-muted">Hermes uses it for {forWhom}, without connecting it again.</span>
           </span>
           <span className="ml-auto">
             <Toggle label="Give it to Hermes" on={hermes} onChange={setHermes} />

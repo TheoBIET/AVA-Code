@@ -333,6 +333,7 @@ pub fn run() {
             mcp::project_mcp,
             mcp::search_mcp,
             mcp::add_mcp,
+            integrations::integrations_global,
             integrations::integration_connect,
             integrations::integration_disconnect,
             code::read_file,
