@@ -1,9 +1,8 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Boxes, GitBranch, Package, Pencil, RotateCw, Trash2 } from 'lucide-react';
+import { Boxes, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Repo, Service, ServiceIcon } from '@/lib/api';
-import { techIcon, logoColor } from '@/lib/techIcons';
 
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
@@ -46,6 +45,10 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   const { repo, manifest } = service;
   // GitHub through its API; GitLab from the project's folder, or its API for a public repository.
   const canRead = Boolean(repo);
+  // What it is made with, as its manifest says, or what it does.
+  let what: string[] = manifest?.stack ?? [];
+  if (what.length === 0 && manifest?.description) what = [manifest.description];
+  const packages = service.workspace?.packages.length ?? 0;
 
   async function remove() {
     const ok = await confirm({
@@ -75,63 +78,52 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
           { label: 'Remove…', danger: true, onSelect: () => void remove() },
         ])
       }
-      className="group flex items-center gap-3 py-2.5 pr-3 pl-2.5 transition-colors duration-100 hover:bg-hover/60"
+      className="group flex min-h-11 items-center gap-3 py-2 pr-3 pl-2.5 transition-colors duration-[120ms] hover:bg-hover"
     >
       <ServiceIconButton service={service} onChange={onIcon} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="truncate font-medium">{service.name}</span>
           {manifest?.version && (
-            <span className="shrink-0 font-mono text-[11px] text-faint tabular-nums">v{manifest.version}</span>
-          )}
-          {service.parentId && (
-            <span
-              title="Found in the repository's monorepo"
-              className="flex shrink-0 items-center gap-1 self-center rounded-full border border-border px-1.5 text-[10px] leading-4 text-faint"
-            >
-              <Boxes className="size-2.5" />
-              monorepo
-            </span>
+            <span className="num shrink-0 font-mono text-[11.5px] text-faint">v{manifest.version}</span>
           )}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-          {manifest?.description && (
-            <span className="min-w-0 truncate" title={manifest.description}>
-              {manifest.description}
+          {inspecting ? (
+            <span aria-busy="true" aria-label="Reading repository" className="flex items-center gap-1">
+              <Skeleton className="rounded-chip h-3 w-24" />
             </span>
+          ) : (
+            what.length > 0 && (
+              <span className="min-w-0 truncate" title={manifest?.description ?? undefined}>
+                {what.join(' · ')}
+              </span>
+            )
           )}
-          {manifest?.description && <span className="shrink-0 text-faint">·</span>}
+          {what.length > 0 && !inspecting && <span className="shrink-0 text-faint">·</span>}
           <Location service={service} />
         </span>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {inspecting ? (
-          <span aria-busy="true" aria-label="Reading repository" className="flex items-center gap-1">
-            <Skeleton className="h-5 w-14 rounded-md" />
-            <Skeleton className="h-5 w-10 rounded-md" />
+        {service.parentId && (
+          <span
+            title="Found in the repository's monorepo"
+            className="rounded-chip flex h-[22px] items-center gap-1 bg-hover px-[7px] text-xs text-muted"
+          >
+            <Boxes className="size-3" />
+            Package
           </span>
-        ) : (
-          manifest?.stack.map((label) => {
-            const logo = techIcon(label);
-            return (
-              <span
-                key={label}
-                className="flex h-6 items-center gap-1.5 rounded-md bg-hover/70 px-2 text-[11px] text-muted"
-              >
-                {logo ? (
-                  <svg viewBox="0 0 24 24" className="size-3" fill={logoColor(logo.hex)} aria-hidden>
-                    <path d={logo.path} />
-                  </svg>
-                ) : (
-                  <Package className="size-3 text-faint" aria-hidden />
-                )}
-                {label}
-              </span>
-            );
-          })
         )}
-        <div className="ml-1 flex opacity-0 transition-opacity duration-100 group-focus-within:opacity-100 group-hover:opacity-100">
+        {packages > 0 && (
+          <span
+            title={service.workspace?.tool ?? undefined}
+            className="rounded-chip flex h-[22px] items-center px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
+          >
+            {packages} {packages === 1 ? 'package' : 'packages'}
+          </span>
+        )}
+        <div className="flex opacity-0 transition-opacity duration-[120ms] group-focus-within:opacity-100 group-hover:opacity-100">
           {canRead && (
             <IconButton label="Read the repository again" disabled={inspecting} onClick={onInspect}>
               <RotateCw className="size-3.5" />
@@ -159,7 +151,7 @@ function Location({ service }: { service: Service }) {
       type="button"
       title={`Open ${url}`}
       onClick={() => void openUrl(url)}
-      className="flex min-w-0 shrink-0 items-center gap-1 font-mono text-[11px] text-faint hover:text-foreground hover:underline hover:underline-offset-2"
+      className="flex min-w-0 shrink items-center gap-1 font-mono text-[11.5px] text-muted hover:text-foreground hover:underline hover:underline-offset-2"
     >
       {repo.provider === 'github' ? (
         <GitHubMark className="size-3 shrink-0" />

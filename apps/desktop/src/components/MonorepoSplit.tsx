@@ -38,7 +38,7 @@ export function MonorepoSplit({
 
   if (!open) {
     return (
-      <div className="flex items-center gap-2.5 bg-window/50 py-2 pr-3 pl-9 text-muted">
+      <div className="bg-plate-2 flex items-center gap-2.5 py-2 pr-3 pl-9 text-muted">
         <Boxes className="size-3.5 shrink-0" />
         <span className="flex-1">
           {subServices.length === 0 ? 'Monorepo' : 'More packages'} · {tool} ·{' '}
@@ -64,7 +64,7 @@ export function MonorepoSplit({
   }
 
   return (
-    <div className="flex flex-col bg-window/50 py-2 pr-3 pl-9">
+    <div className="bg-plate-2 flex flex-col py-2 pr-3 pl-9">
       <p className="py-1 text-muted">
         Each package you keep becomes a sub-service of {service.name}, with its folder and what its manifest says.
       </p>

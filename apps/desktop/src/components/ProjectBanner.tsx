@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ImageIcon } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 import type { Banner, Project } from '@/lib/api';
 
@@ -29,12 +29,23 @@ const DEFAULT: Banner = { kind: 'pattern', pattern: 'rings', color: 'auto' };
  * The cover above a project's overview: a pattern in a colour (by default rings in a hue drawn from the project id,
  * so each project keeps its own), or an image. With `onChange`, hovering shows "Change cover".
  */
-export function ProjectBanner({ project, onChange }: { project: Project; onChange?: (banner: Banner | null) => void }) {
+export function ProjectBanner({
+  project,
+  onChange,
+  pickerFooter,
+  className = '',
+}: {
+  project: Project;
+  className?: string;
+  onChange?: (banner: Banner | null) => void;
+  /** Under the cover picker's choices. */
+  pickerFooter?: ReactNode;
+}) {
   const [picking, setPicking] = useState(false);
   const banner = project.banner ?? DEFAULT;
 
   return (
-    <div className="group relative h-36 shrink-0">
+    <div className={`group relative h-36 shrink-0 ${className}`}>
       {banner.kind === 'image' ? (
         <img src={banner.url} alt="" className="block size-full object-cover" draggable={false} />
       ) : (
@@ -56,7 +67,7 @@ export function ProjectBanner({ project, onChange }: { project: Project; onChang
             type="button"
             aria-expanded={picking}
             onClick={() => setPicking((p) => !p)}
-            className={`flex h-7 items-center gap-1.5 rounded-md bg-panel/85 px-2.5 text-[13px] text-muted shadow-sm backdrop-blur transition-opacity duration-150 hover:text-foreground ${picking ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}
+            className={`rounded-control glass relative flex h-7 items-center gap-1.5 px-2.5 text-[13px] text-muted transition-opacity duration-150 hover:text-foreground ${picking ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}
           >
             <ImageIcon className="size-3.5" /> Change cover
           </button>
@@ -66,6 +77,7 @@ export function ProjectBanner({ project, onChange }: { project: Project; onChang
               current={banner}
               onPick={(next) => onChange(next)}
               onClose={() => setPicking(false)}
+              footer={pickerFooter}
             />
           )}
         </div>

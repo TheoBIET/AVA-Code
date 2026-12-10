@@ -19,6 +19,7 @@ import { formatCount } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 
 import { GitHubMark } from './GitHubMark';
+import { PLATE } from './Plates';
 
 /** Overviews are kept for the session and read again after ten minutes, or on demand. */
 const cache = new Map<string, { at: number; value: RepoOverview }>();
@@ -93,9 +94,12 @@ export function RepoStats({
   repo,
   state,
   onBrowse,
+  website = null,
 }: {
   repo: RepoOverview;
   state: RepoState;
+  /** The project's own website, shown already: the repository's homepage is not repeated when it is the same. */
+  website?: string | null;
   /** Opens a page in AVA's built-in browser. */
   onBrowse?: (url: string, title: string) => void;
 }) {
@@ -104,45 +108,45 @@ export function RepoStats({
     { icon: GitPullRequest, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
   ];
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 text-muted">
+    <div className="contents">
       <Chip href={repo.url} title={`Open ${repo.path} on GitHub`}>
-        <GitHubMark className="size-4" />
-        <span className="font-mono text-xs text-foreground">{repo.path}</span>
+        <GitHubMark className="size-3.5" />
+        <span className="font-mono text-[11.5px]">{repo.path}</span>
         {repo.private && <Lock className="size-3.5" aria-label="Private" />}
         {repo.archived && <Archive className="size-3.5" aria-label="Archived" />}
       </Chip>
       {items.map(({ icon: Icon, label, title, href }) => (
         <Chip key={title} href={href} title={title}>
-          <Icon className="size-4" />
-          <span className="tabular-nums">{label}</span>
+          <Icon className="size-3.5" />
+          <span className="num">{label}</span>
         </Chip>
       ))}
       {repo.pages && (
         <Chip href={repo.pages} title="Open its GitHub Pages site in AVA" onClick={site(repo.pages, 'GitHub Pages')}>
-          <Globe className="size-4" />
+          <Globe className="size-3.5" />
           GitHub Pages
         </Chip>
       )}
-      {repo.homepage && repo.homepage !== repo.pages && (
+      {repo.homepage && repo.homepage !== repo.pages && siteKey(repo.homepage) !== siteKey(website) && (
         <Chip href={repo.homepage} title={`Open ${repo.homepage} in AVA`} onClick={site(repo.homepage, 'Website')}>
-          <Globe className="size-4" />
+          <Globe className="size-3.5" />
           <span className="max-w-48 truncate">{repo.homepage.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
         </Chip>
       )}
       {repo.license && (
         <Chip href={`${repo.url}/blob/${repo.defaultBranch}/LICENSE`} title="License">
-          <Scale className="size-4" />
+          <Scale className="size-3.5" />
           {repo.license}
         </Chip>
       )}
-      <span className="ml-1 flex items-center gap-1.5 text-xs text-faint">
+      <span className="flex items-center gap-1 text-faint">
         {repo.pushedAt && <>Pushed {timeAgo(repo.pushedAt)}</>}
         <button
           type="button"
           title={state.syncedAt ? `Synced with GitHub ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
           aria-label="Sync with GitHub"
           onClick={state.reload}
-          className="grid size-5 place-items-center rounded text-faint hover:bg-hover hover:text-foreground"
+          className="rounded-chip grid size-5 place-items-center text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
         >
           <RotateCw className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
         </button>
@@ -150,6 +154,13 @@ export function RepoStats({
     </div>
   );
 }
+
+/** `https://www.acme.dev/` and `acme.dev` are one site. */
+const siteKey = (url: string | null) =>
+  url
+    ?.replace(/^https?:\/\/(www\.)?/, '')
+    .replace(/\/$/, '')
+    .toLowerCase() ?? null;
 
 function Chip({
   href,
@@ -167,7 +178,7 @@ function Chip({
       type="button"
       title={title}
       onClick={onClick ?? (() => void openUrl(href))}
-      className="flex h-7 items-center gap-1.5 rounded-md px-2 transition-colors duration-100 hover:bg-hover hover:text-foreground"
+      className="rounded-chip -mx-1 flex h-6 items-center gap-1.5 px-1 transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
     >
       {children}
     </button>
@@ -183,7 +194,7 @@ export function Topics({ topics }: { topics: string[] }) {
           key={t}
           type="button"
           onClick={() => void openUrl(`https://github.com/topics/${t}`)}
-          className="rounded-full bg-accent/12 px-2.5 py-0.5 text-xs text-accent transition-colors duration-100 hover:bg-accent/20"
+          className="rounded-chip flex h-[22px] items-center bg-hover px-[7px] text-xs text-muted transition-colors duration-[120ms] hover:bg-active hover:text-foreground"
         >
           {t}
         </button>
@@ -276,8 +287,8 @@ export function Card({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border bg-panel/60 p-4">
-      <h3 className="flex items-baseline gap-2 text-xs font-medium text-muted">
+    <section className={`${PLATE} flex flex-col gap-3 px-4 py-3.5`}>
+      <h3 className="flex items-baseline gap-2 text-xs text-muted">
         {title}
         {aside && <span className="ml-auto font-normal text-faint">{aside}</span>}
       </h3>
@@ -302,13 +313,13 @@ export function RepoNumbers({ repo }: { repo: RepoOverview }) {
           type="button"
           title={`${value} ${label.toLowerCase()} on GitHub`}
           onClick={() => void openUrl(href)}
-          className="flex flex-col items-start gap-1 rounded-xl border border-border bg-panel/60 px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover/50"
+          className={`${PLATE} flex flex-col items-start gap-1 px-3.5 py-3 text-left transition-colors duration-[120ms] hover:bg-hover`}
         >
           <span className="flex items-center gap-1.5 text-[11px] text-muted">
             <Icon className="size-3.5 text-faint" />
             {label}
           </span>
-          <span className="text-xl font-semibold tracking-[-0.01em] tabular-nums">{formatCount(value)}</span>
+          <span className="num text-[17px] leading-6 font-semibold">{formatCount(value)}</span>
         </button>
       ))}
     </div>
@@ -342,7 +353,7 @@ export function Activity({ repo }: { repo: RepoOverview }) {
           {weeks.map((w, i) => (
             <span key={w.week} onMouseEnter={() => setHover(i)} className="flex h-full flex-1 items-end">
               <span
-                className={`w-full rounded-t-[2px] transition-[height,opacity] duration-300 ${w.total ? 'bg-accent' : 'bg-border'} ${hover !== null && hover !== i ? 'opacity-45' : ''}`}
+                className={`w-full rounded-t-[2px] transition-[height,opacity] duration-300 ${w.total ? 'bg-foreground/45' : 'bg-border'} ${hover !== null && hover !== i ? 'opacity-45' : ''}`}
                 style={{ height: w.total ? `${Math.max(8, (w.total / max) * 100)}%` : 2 }}
               />
             </span>
@@ -369,7 +380,7 @@ const weekLabel = (seconds: number) =>
   new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 /** GitHub's own colours for the common languages, so a repository looks as it does there. */
-const LANGUAGE_COLORS: Record<string, string> = {
+export const LANGUAGE_COLORS: Record<string, string> = {
   TypeScript: '#3178c6',
   JavaScript: '#f1e05a',
   Rust: '#dea584',
@@ -438,7 +449,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
               key={t}
               type="button"
               onClick={() => void openUrl(`${repo.url}/releases/tag/${encodeURIComponent(t)}`)}
-              className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted hover:border-border-strong hover:text-foreground"
+              className="rounded-chip flex items-center gap-1 bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-active hover:text-foreground"
             >
               <Tag className="size-3.5" />
               {t}
@@ -460,13 +471,13 @@ export function Releases({ repo }: { repo: RepoOverview }) {
       <button
         type="button"
         onClick={() => void openUrl(latest.url)}
-        className="flex items-center gap-2.5 rounded-lg border border-border px-3 py-2 text-left transition-colors duration-100 hover:border-border-strong"
+        className="rounded-control bg-plate-2 flex items-center gap-2.5 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-hover"
       >
         <Tag className="size-4 shrink-0 text-success" />
         <span className="flex min-w-0 flex-col">
           <span className="flex items-center gap-2">
             <span className="font-mono text-[13px] font-medium">{latest.tag}</span>
-            <span className="rounded-full border border-success/40 px-1.5 text-[10px] text-success">Latest</span>
+            <span className="rounded-chip bg-success/12 px-1.5 text-[10px] font-medium text-success">Latest</span>
           </span>
           <span className="truncate text-xs text-muted">
             {[latest.name, latest.publishedAt && timeAgo(latest.publishedAt)].filter(Boolean).join(' · ')}
