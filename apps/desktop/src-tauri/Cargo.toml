@@ -16,6 +16,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
+# Timeouts on the shared boards' event streams (tokio is Tauri's runtime already).
+tokio = { version = "1", features = ["time"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 # unstable: child webviews, for the browser tabs.
 tauri = { version = "2.12.7", features = ["unstable", "devtools"] }

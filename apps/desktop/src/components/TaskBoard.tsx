@@ -39,6 +39,7 @@ import {
 import {
   type Bot,
   type Project,
+  type SharedClaim,
   type Task,
   type TaskFilter,
   type TaskGroupBy,
@@ -47,6 +48,7 @@ import {
   api,
 } from '@/lib/api';
 import { peek } from '@/lib/cache';
+import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import {
   ESTIMATES,
   PRIORITIES,
@@ -70,6 +72,7 @@ import { botOf, memberName, useBots } from '@/lib/workforce';
 
 import { AssigneesProvider, AvatarStack, useTaskAssignees } from './Assignees';
 import { GitHubMark } from './GitHubMark';
+import { LoginAvatar } from './LoginAvatar';
 import { type MenuItem, useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
@@ -114,6 +117,8 @@ const draftOf = (view: TaskView | null, layout: TaskView['layout']): Draft =>
 export function TaskBoard({ project, actions }: Props) {
   // Loads the bots once for the cards' members (they read them from the cache).
   useBots();
+  const shared = useShared(project);
+  const readOnly = readOnlyOf(project, shared);
   const [openId, setOpenId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
@@ -306,7 +311,7 @@ export function TaskBoard({ project, actions }: Props) {
   function onDrop(event: DragEvent) {
     event.preventDefault();
     const task = project.tasks.find((t) => t.id === dragId);
-    if (task && drop && drop.beforeId !== task.id) {
+    if (task && drop && drop.beforeId !== task.id && !readOnly) {
       const set = laneList.find((l) => l.id === drop.lane)?.set;
       void (async () => {
         await actions.moveTask(project.id, task.id, drop.status, drop.beforeId);
@@ -346,95 +351,103 @@ export function TaskBoard({ project, actions }: Props) {
   );
 
   return (
-    <AssigneesProvider project={project}>
-      <div className="flex min-h-0 flex-1 animate-enter flex-col">
-        <Toolbar
-          project={project}
-          actions={actions}
-          views={views}
-          current={saved}
-          draft={draft}
-          changed={changed}
-          onSelect={select}
-          onChange={change}
-        />
-        {draft.layout === 'list' ? (
-          <TaskList project={project} actions={actions} tasks={boardTasks} groupBy={draft.groupBy} onOpen={setOpenId} />
-        ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <div
-              ref={region}
-              tabIndex={-1}
-              onKeyDown={onKeyDown}
-              className={`flex min-h-0 min-w-0 flex-1 outline-none ${laned ? 'flex-col gap-4 overflow-auto' : 'gap-3 overflow-x-auto'} p-3`}
-            >
-              {laned
-                ? laneList.map((lane) => (
-                    <section
-                      key={lane.id}
-                      aria-label={lane.label || 'Tasks'}
-                      className="flex w-max min-w-full flex-col gap-2"
-                    >
-                      <h2 className="sticky left-0 flex w-fit items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
-                          onClick={() =>
-                            setClosedLanes((set) => {
-                              const next = new Set(set);
-                              if (next.has(lane.id)) next.delete(lane.id);
-                              else next.add(lane.id);
-                              return next;
-                            })
-                          }
-                          className="flex h-7 items-center gap-1.5 rounded-md pr-2 pl-1 text-[13px] font-medium hover:bg-hover"
-                        >
-                          {closedLanes.has(lane.id) ? (
-                            <ChevronRight className="size-4 text-muted" />
-                          ) : (
-                            <ChevronDown className="size-4 text-muted" />
-                          )}
-                          {lane.icon}
-                          {lane.label}
-                          <span className="font-normal text-muted tabular-nums">{lane.tasks.length}</span>
-                        </button>
-                      </h2>
-                      {!closedLanes.has(lane.id) && (
-                        <div className="flex gap-3">{STATUSES.map((s) => columnOf(lane, s))}</div>
-                      )}
-                    </section>
-                  ))
-                : STATUSES.map((s) => columnOf(single, s))}
-            </div>
-            {pickedTasks.length > 0 && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-                <div className="pointer-events-auto">
-                  <BulkBar
-                    project={project}
-                    actions={actions}
-                    tasks={pickedTasks}
-                    onDone={() => setPicked(new Set())}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        {open && (
-          <TaskModal
-            key={open.id}
+    <SharedContext value={{ state: shared, readOnly }}>
+      <AssigneesProvider project={project}>
+        <div className="flex min-h-0 flex-1 animate-enter flex-col">
+          <Toolbar
             project={project}
-            task={open}
             actions={actions}
-            onOpen={setOpenId}
-            onClose={() => {
-              setOpenId(null);
-              region.current?.focus({ preventScroll: true });
-            }}
+            views={views}
+            current={saved}
+            draft={draft}
+            changed={changed}
+            onSelect={select}
+            onChange={change}
           />
-        )}
-      </div>
-    </AssigneesProvider>
+          {draft.layout === 'list' ? (
+            <TaskList
+              project={project}
+              actions={actions}
+              tasks={boardTasks}
+              groupBy={draft.groupBy}
+              onOpen={setOpenId}
+            />
+          ) : (
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={region}
+                tabIndex={-1}
+                onKeyDown={onKeyDown}
+                className={`flex min-h-0 min-w-0 flex-1 outline-none ${laned ? 'flex-col gap-4 overflow-auto' : 'gap-3 overflow-x-auto'} p-3`}
+              >
+                {laned
+                  ? laneList.map((lane) => (
+                      <section
+                        key={lane.id}
+                        aria-label={lane.label || 'Tasks'}
+                        className="flex w-max min-w-full flex-col gap-2"
+                      >
+                        <h2 className="sticky left-0 flex w-fit items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
+                            onClick={() =>
+                              setClosedLanes((set) => {
+                                const next = new Set(set);
+                                if (next.has(lane.id)) next.delete(lane.id);
+                                else next.add(lane.id);
+                                return next;
+                              })
+                            }
+                            className="flex h-7 items-center gap-1.5 rounded-md pr-2 pl-1 text-[13px] font-medium hover:bg-hover"
+                          >
+                            {closedLanes.has(lane.id) ? (
+                              <ChevronRight className="size-4 text-muted" />
+                            ) : (
+                              <ChevronDown className="size-4 text-muted" />
+                            )}
+                            {lane.icon}
+                            {lane.label}
+                            <span className="font-normal text-muted tabular-nums">{lane.tasks.length}</span>
+                          </button>
+                        </h2>
+                        {!closedLanes.has(lane.id) && (
+                          <div className="flex gap-3">{STATUSES.map((s) => columnOf(lane, s))}</div>
+                        )}
+                      </section>
+                    ))
+                  : STATUSES.map((s) => columnOf(single, s))}
+              </div>
+              {pickedTasks.length > 0 && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                  <div className="pointer-events-auto">
+                    <BulkBar
+                      project={project}
+                      actions={actions}
+                      tasks={pickedTasks}
+                      onDone={() => setPicked(new Set())}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {open && (
+            <TaskModal
+              key={open.id}
+              project={project}
+              task={open}
+              actions={actions}
+              onOpen={setOpenId}
+              onClose={() => {
+                setOpenId(null);
+                region.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+        </div>
+      </AssigneesProvider>
+    </SharedContext>
   );
 }
 
@@ -890,6 +903,7 @@ function Column({
   const list = useRef<HTMLUListElement>(null);
   const [adding, setAdding] = useState(false);
   const { openMenu, confirm } = useOverlay();
+  const readOnly = useReadOnly();
 
   async function deleteTask(task: Task) {
     const subs = subTasks(project.tasks, task.id).length;
@@ -917,6 +931,23 @@ function Column({
     const beforeId = below?.dataset.taskId ?? null;
     if (drop?.beforeId !== beforeId) handlers.onDragOver({ status, beforeId, lane });
   }
+
+  const statusItems = (task: Task): MenuItem[] => [
+    ...STATUSES.map((option) => ({
+      label: option.label,
+      checked: task.status === option.id,
+      onSelect: () => void actions.updateTask(project.id, task.id, { ...taskFields(task), status: option.id }),
+    })),
+    'separator',
+  ];
+  const endItems = (task: Task): MenuItem[] => [
+    'separator',
+    {
+      label: task.archived ? 'Restore' : 'Archive',
+      onSelect: () => void actions.updateTask(project.id, task.id, { ...taskFields(task), archived: !task.archived }),
+    },
+    { label: 'Delete task…', danger: true, onSelect: () => void deleteTask(task) },
+  ];
 
   const indicator = <li aria-hidden="true" className="h-0.5 rounded-full bg-accent" />;
 
@@ -990,26 +1021,16 @@ function Column({
                 focused={task.id === cursor}
                 dragging={task.id === dragId}
                 onOpen={(event) => onCardClick(task, event)}
+                readOnly={readOnly}
                 onContextMenu={(e) =>
                   openMenu(e, [
                     { label: 'Open', onSelect: () => handlers.onOpen(task.id) },
                     'separator',
-                    ...STATUSES.map((option) => ({
-                      label: option.label,
-                      checked: task.status === option.id,
-                      onSelect: () =>
-                        void actions.updateTask(project.id, task.id, { ...taskFields(task), status: option.id }),
-                    })),
+                    ...(readOnly ? [] : statusItems(task)),
                     'separator',
                     { label: 'Copy key', onSelect: () => void navigator.clipboard.writeText(keyOf(project, task)) },
                     { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(task.title) },
-                    'separator',
-                    {
-                      label: task.archived ? 'Restore' : 'Archive',
-                      onSelect: () =>
-                        void actions.updateTask(project.id, task.id, { ...taskFields(task), archived: !task.archived }),
-                    },
-                    { label: 'Delete task…', danger: true, onSelect: () => void deleteTask(task) },
+                    ...(readOnly ? [] : endItems(task)),
                   ])
                 }
                 onDragStart={() => handlers.onDragStart(task.id)}
@@ -1019,20 +1040,21 @@ function Column({
           ))}
           {drop && drop.beforeId === null && indicator}
         </ul>
-        {adding ? (
-          <NewTaskInput
-            onSubmit={(title) => actions.createTask(project.id, { title, status })}
-            onDone={() => setAdding(false)}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
-          >
-            <Plus className="size-4" /> Add task
-          </button>
-        )}
+        {!readOnly &&
+          (adding ? (
+            <NewTaskInput
+              onSubmit={(title) => actions.createTask(project.id, { title, status })}
+              onDone={() => setAdding(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              className="flex h-8 items-center gap-1.5 rounded-md px-2 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
+            >
+              <Plus className="size-4" /> Add task
+            </button>
+          ))}
       </div>
     </section>
   );
@@ -1051,6 +1073,8 @@ type CardProps = {
   onDragStart: () => void;
   onDragEnd: () => void;
   onContextMenu: (event: MouseEvent) => void;
+  /** A shared board that takes no change: the card does not drag. */
+  readOnly: boolean;
 };
 
 function Card({
@@ -1060,6 +1084,7 @@ function Card({
   picked,
   focused,
   dragging,
+  readOnly,
   onOpen,
   onDragStart,
   onDragEnd,
@@ -1077,11 +1102,12 @@ function Card({
   const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
   const member = project.team?.members.find((m) => m.id === task.assignee);
   const bot = member ? botOf(project, peek<Bot[]>('workforce.bots') ?? [], member) : null;
+  const claim = useClaim(task.id);
 
   return (
     <button
       type="button"
-      draggable
+      draggable={!readOnly}
       onClick={onOpen}
       onContextMenu={onContextMenu}
       onDragStart={(event) => {
@@ -1112,6 +1138,7 @@ function Card({
           {waiting.length > 1 && <span className="shrink-0">+{waiting.length - 1}</span>}
         </span>
       )}
+      {claim && <ClaimChip claim={claim} />}
       {task.tags && task.tags.length > 0 && (
         <span className="flex flex-wrap gap-1">
           {task.tags.slice(0, 4).map((tag) => (
@@ -1233,5 +1260,16 @@ export function NewTaskInput({
         onBlur={() => title.trim() === '' && onDone()}
       />
     </form>
+  );
+}
+
+/** Who works on a task of a shared board: "Claude · marc on feat/login"; `short` leaves the branch out. */
+export function ClaimChip({ claim, short = false }: { claim: SharedClaim; short?: boolean }) {
+  const label = claimLabel(claim);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted" title={`Claimed by ${label}`}>
+      <LoginAvatar login={claim.login} className="size-3.5 text-[8px]" />
+      <span className="truncate">{short ? claimLabel({ ...claim, session: '' }) : label}</span>
+    </span>
   );
 }

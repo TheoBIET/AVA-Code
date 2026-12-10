@@ -20,6 +20,7 @@ import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'r
 
 import type { Bot, NewTask, Person, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { peek } from '@/lib/cache';
+import { useClaim, useReadOnly } from '@/lib/shared';
 import {
   ESTIMATES,
   PRIORITIES,
@@ -44,7 +45,7 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
-import { NewTaskInput } from './TaskBoard';
+import { ClaimChip, NewTaskInput } from './TaskBoard';
 import { BotAvatar } from './team/BotAvatar';
 
 type Props = {
@@ -213,6 +214,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
       return next;
     });
   const picked = project.tasks.filter((t) => selected.has(t.id));
+  const readOnly = useReadOnly();
   const { openMenu } = useOverlay();
   const people = usePullRequestPeople();
   const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
@@ -286,7 +288,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
               {points(group.tasks) !== null && (
                 <span className="text-[13px] text-muted tabular-nums">· {points(group.tasks)} pts</span>
               )}
-              {
+              {!readOnly && (
                 <button
                   type="button"
                   onClick={() => setAdding(group.id)}
@@ -294,7 +296,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                 >
                   <Plus className="size-3.5" /> Add task
                 </button>
-              }
+              )}
             </header>
             {!closed && (
               <div role="table" aria-label={group.label} className="flex flex-col">
@@ -332,7 +334,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                     onSelect={select}
                   />
                 ))}
-                {adding === group.id && (
+                {adding === group.id && !readOnly && (
                   <div className="py-1.5 pl-8">
                     <NewTaskInput
                       onSubmit={(title) => actions.createTask(project.id, { title, ...group.add })}
@@ -346,7 +348,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
         );
       })}
       {groups.length === 0 && <p className="py-16 text-center text-muted">No task matches these filters.</p>}
-      {picked.length > 0 && (
+      {picked.length > 0 && !readOnly && (
         <BulkBar project={project} actions={actions} tasks={picked} onDone={() => setSelected(new Set())} />
       )}
     </div>
@@ -492,6 +494,8 @@ function Rows({
   onSelect: (id: string) => void;
 }) {
   const ticked = selected.has(task.id);
+  const readOnly = useReadOnly();
+  const claim = useClaim(task.id);
   const [open, setOpen] = useState(false);
   const { openMenu } = useOverlay();
   const subs = order(subTasks(project.tasks, task.id));
@@ -504,6 +508,7 @@ function Rows({
   const save = (changes: Partial<Task>) =>
     void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
   const statusMenu = (e: MouseEvent) => {
+    if (readOnly) return; // The row opens the task instead.
     e.stopPropagation();
     openMenu(
       e,
@@ -511,6 +516,7 @@ function Rows({
     );
   };
   const priorityMenu = (e: MouseEvent) => {
+    if (readOnly) return; // The row opens the task instead.
     e.stopPropagation();
     openMenu(e, [
       { label: 'No priority', checked: task.priority === null, onSelect: () => save({ priority: null }) },
@@ -624,11 +630,12 @@ function Rows({
         <span role="cell" className="flex min-w-0 items-center gap-2">
           <input
             type="checkbox"
+            disabled={readOnly}
             aria-label={`Select ${task.title}`}
             checked={ticked}
             onClick={(e) => e.stopPropagation()}
             onChange={() => onSelect(task.id)}
-            className={`size-3.5 shrink-0 accent-accent ${ticked || selected.size > 0 ? '' : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'}`}
+            className={`size-3.5 shrink-0 accent-accent ${ticked || selected.size > 0 ? '' : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'} ${readOnly ? 'invisible' : ''}`}
           />
           {subs.length > 0 ? (
             <button
@@ -657,6 +664,11 @@ function Rows({
             <span className="shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>
           ) : null}
           <span className={`truncate ${task.status === 'done' ? 'text-muted line-through' : ''}`}>{task.title}</span>
+          {claim && (
+            <span className="ml-auto flex max-w-[45%] min-w-0 shrink-0 pl-2">
+              <ClaimChip claim={claim} short />
+            </span>
+          )}
         </span>
         {columns.map((id) => cells[id])}
       </div>

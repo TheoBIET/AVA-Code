@@ -13,7 +13,7 @@ import {
   type TaskStatus,
   type RailEntry,
 } from './api';
-import { onProjectChanged } from './native';
+import { onProjectChanged, onSharedEvent } from './native';
 
 /** The project list, loaded once, and every change to it. Each action resolves to whether it succeeded. */
 export function useProjects() {
@@ -71,12 +71,26 @@ export function useProjects() {
     }
   }
 
+  /** A project as the backend now has it; a new one (a shared project just joined) is added. */
   function replace(project: Project) {
-    setProjects((list) => list?.map((p) => (p.id === project.id ? project : p)) ?? [project]);
+    setProjects((list) => {
+      if (!list) return [project];
+      return list.some((p) => p.id === project.id)
+        ? list.map((p) => (p.id === project.id ? project : p))
+        : [...list, project];
+    });
   }
 
-  // An agent changed a board through the boards' MCP server.
+  // An agent changed a board through the boards' MCP server, or a shared board changed on its server.
   useEffect(() => onProjectChanged(replace), []);
+  // Removed from a shared project: it goes from the list (its folder stays on disk).
+  useEffect(
+    () =>
+      onSharedEvent((event) => {
+        if (event.kind === 'removed') setProjects((list) => list?.filter((p) => p.id !== event.projectId) ?? list);
+      }),
+    [],
+  );
 
   return {
     projects,
@@ -124,6 +138,16 @@ export function useProjects() {
     },
     updateProject: (id: string, name: string, description: string) =>
       run(async () => replace(await api.updateProject(id, name, description))),
+    /** A project as the backend now has it (a shared project just joined is added). */
+    replaceProject: replace,
+    /** Leaves a shared project: it goes from AVA, its folder stays on disk. */
+    leaveShared: (id: string) =>
+      run(async () => {
+        await api.leaveShared(id);
+        setProjects((list) => list?.filter((p) => p.id !== id) ?? null);
+      }),
+    /** Shares a local project: its board moves to the sync server. */
+    shareProject: (id: string) => run(async () => replace(await api.shareProject(id))),
     deleteProject: (id: string) =>
       run(async () => {
         await api.deleteProject(id);

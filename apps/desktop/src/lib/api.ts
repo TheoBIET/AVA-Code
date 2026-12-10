@@ -486,6 +486,8 @@ export type Project = {
   history?: TaskActivity[];
   /** Its team: its private bots, and the members (global or private bots) working on it. */
   team?: Team;
+  /** Set for a shared project: its board lives on this sync server, with the team's. */
+  shared?: SharedLink | null;
 };
 
 /** An identity independent of the agent that runs it: a Developer, a Reviewer… */
@@ -529,6 +531,57 @@ export type Member = {
   /** A disabled member keeps its memory, and AVA refuses its writes. */
   enabled: boolean;
   createdAt: number;
+};
+
+/** Where a shared project lives: its sync server and the id it gave the project. */
+export type SharedLink = { server: string; id: string };
+
+export type SharedRole = 'owner' | 'member' | 'viewer';
+
+/** An agent's (or a person's) hold on a shared board's task. */
+export type SharedClaim = {
+  taskId: string;
+  login: string;
+  /** `claude`, `codex`… or empty for a person. */
+  agent: string;
+  /** The branch it works on. */
+  session: string;
+  at: number;
+  heartbeat: number;
+};
+
+/** A shared project as the sync server last said it is; volatile, kept in memory by the backend. */
+export type SharedState = {
+  online: boolean;
+  /** Why it is offline, or "Connecting…". */
+  error: string | null;
+  login: string | null;
+  role: SharedRole | null;
+  autoAccept: boolean;
+  members: { login: string; role: SharedRole }[];
+  /** Owners only. */
+  requests: { login: string; canPush: boolean; at: number }[];
+  claims: SharedClaim[];
+  /** The link to send teammates. */
+  link: string;
+};
+
+export type PendingJoin = { server: string; id: string; at: number };
+
+export type JoinResult = {
+  access: 'joined' | 'requested';
+  project: Project | null;
+  /** A local project on the same repository, whose open tasks may be copied to the shared board. */
+  localCopy: { projectId: string; name: string; openTasks: number } | null;
+};
+
+/** A shared project of a local project's repository, with the user's access to it. */
+export type SharedMatch = {
+  id: string;
+  name: string;
+  repo: string | null;
+  access: SharedRole | 'requested' | 'none';
+  link: string;
 };
 
 export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
@@ -1194,6 +1247,21 @@ export type Backend = {
   /** Whether the agent has the boards among its MCP servers; `outdated`: added before it said its project. */
   boardMcpStatus: (agent: AgentKind) => Promise<'missing' | 'added' | 'outdated'>;
   /** Which boards agents may write to. */
+  sharedState: (projectId: string) => Promise<SharedState | null>;
+  sharingServer: () => Promise<string>;
+  /** Puts the project on a sync server: `server`, or the user's when left out. */
+  shareProject: (projectId: string, server?: string) => Promise<Project>;
+  joinShared: (link: string) => Promise<JoinResult>;
+  copyOpenTasks: (from: string, to: string) => Promise<Project>;
+  pendingJoins: () => Promise<PendingJoin[]>;
+  cancelJoin: (server: string, id: string) => Promise<void>;
+  sharedForRepo: (projectId: string) => Promise<SharedMatch[]>;
+  /** Approves a request or changes a role (owners); `null` removes the member. */
+  setSharedMember: (projectId: string, login: string, role: SharedRole | null) => Promise<void>;
+  declineSharedRequest: (projectId: string, login: string) => Promise<void>;
+  setSharedAutoAccept: (projectId: string, on: boolean) => Promise<void>;
+  forceRelease: (projectId: string, taskId: string) => Promise<void>;
+  leaveShared: (projectId: string) => Promise<void>;
   boardAccess: () => Promise<BoardAccess>;
   setBoardAccess: (access: BoardAccess) => Promise<BoardAccess>;
   /** AVA's own skills (`/draft`, the board, the memory), and whether Claude Code and Codex have them. */
@@ -1544,6 +1612,19 @@ const tauriBackend: Backend = {
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
+  sharedState: (projectId) => invoke('shared_state', { projectId }),
+  sharingServer: () => invoke('sharing_server'),
+  shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
+  joinShared: (link) => invoke('join_shared', { link }),
+  copyOpenTasks: (from, to) => invoke('copy_open_tasks', { from, to }),
+  pendingJoins: () => invoke('pending_joins'),
+  cancelJoin: (server, id) => invoke('cancel_join', { server, id }),
+  sharedForRepo: (projectId) => invoke('shared_for_repo', { projectId }),
+  setSharedMember: (projectId, login, role) => invoke('set_shared_member', { projectId, login, role }),
+  declineSharedRequest: (projectId, login) => invoke('decline_shared_request', { projectId, login }),
+  setSharedAutoAccept: (projectId, on) => invoke('set_shared_auto_accept', { projectId, on }),
+  forceRelease: (projectId, taskId) => invoke('force_release', { projectId, taskId }),
+  leaveShared: (projectId) => invoke('leave_shared', { projectId }),
   boardAccess: () => invoke('board_access'),
   setBoardAccess: (access) => invoke('set_board_access', { access }),
   avaSkills: () => invoke('ava_skills'),

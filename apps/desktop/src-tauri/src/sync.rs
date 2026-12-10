@@ -12,7 +12,6 @@
 //! agent.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -62,6 +61,8 @@ pub const DEFAULT_SYNC_SERVER: &str = "http://127.0.0.1:9140";
 const HEARTBEAT: Duration = Duration::from_secs(5 * 60);
 /// How often a pending request to join is checked.
 const JOIN_POLL: Duration = Duration::from_secs(30);
+/// How long a project the server does not know waits before it is asked for again.
+const GONE_RETRY: Duration = Duration::from_secs(5 * 60);
 
 /// Where a shared project lives: its server and the id the server gave it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,6 +113,10 @@ struct Live {
     listening: bool,
     /// Got its first snapshot since AVA started.
     synced: bool,
+    /// After a failed push, when to try again; the board stays online meanwhile.
+    push_retry: Option<(Instant, Duration)>,
+    /// The server no longer knows the project: listen again only after this.
+    gone_until: Option<Instant>,
 }
 
 enum Msg {
@@ -141,6 +146,13 @@ fn live() -> std::sync::MutexGuard<'static, HashMap<String, Live>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+const SIGN_IN: &str = "Sign in to GitHub (gh auth login) to share projects.";
+
+/// Forgets the cached token: the server refused it.
+fn forget_token() {
+    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// The `gh` token, asked again every five minutes; in memory only.
 fn token() -> Result<String> {
     if let Some(token) = TOKEN_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
@@ -159,7 +171,7 @@ fn token() -> Result<String> {
     {
         return Ok(token.clone());
     }
-    let token = crate::github::gh_token()?;
+    let token = crate::github::gh_token().map_err(|_| SIGN_IN.to_owned())?;
     *cached = Some((token.clone(), Instant::now()));
     Ok(token)
 }
@@ -172,6 +184,7 @@ struct HttpError {
 impl HttpError {
     fn message(&self) -> String {
         match self.body["error"].as_str() {
+            _ if self.status == 401 => SIGN_IN.to_owned(),
             Some(error) => error.to_owned(),
             None if self.status == 0 => "The sync server is out of reach.".to_owned(),
             None => format!("The sync server answered {}.", self.status),
@@ -210,6 +223,9 @@ fn http(
         body: Value::Null,
     })?;
     let status = response.status().as_u16();
+    if status == 401 {
+        forget_token();
+    }
     let body: Value = response.json().unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         Ok(body)
@@ -270,7 +286,12 @@ fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
                 let mut map = live();
                 let entry = map.entry(id.clone()).or_default();
                 entry.state.link = link.url();
-                !std::mem::replace(&mut entry.listening, true)
+                if entry.mirror.is_empty() && !entry.synced {
+                    // The server's tasks as last seen, so edits made before AVA quit are still sent.
+                    (entry.mirror, entry.order) = load_mirror(&app.store().dir(), id);
+                }
+                let gone = entry.gone_until.is_some_and(|until| Instant::now() < until);
+                !gone && !std::mem::replace(&mut entry.listening, true)
             };
             if start_listening {
                 let (app, tx, id, link) = (app.clone(), tx.clone(), id.clone(), link.clone());
@@ -281,7 +302,7 @@ fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
         live().retain(|id, _| shared.iter().any(|(s, _)| s == id));
         if last_heartbeat.elapsed() >= HEARTBEAT {
             last_heartbeat = Instant::now();
-            heartbeat(&shared);
+            heartbeat(&app, &shared);
         }
         if last_join_poll.elapsed() >= JOIN_POLL {
             last_join_poll = Instant::now();
@@ -292,7 +313,7 @@ fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
 
 /// Listens to one shared project's events, fetching the whole project each time it (re)connects.
 fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
-    let mut wait = Duration::from_secs(2);
+    let mut wait = Duration::from_secs(1);
     loop {
         let still_shared = app.store().read(|d| {
             d.projects
@@ -303,18 +324,8 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
             break;
         }
         // Subscribe first, then fetch the project: nothing said in between is missed.
-        let stream = token().ok().and_then(|token| {
-            client(None)
-                .get(format!(
-                    "{}/projects/{}/events",
-                    link.server.trim_end_matches('/'),
-                    link.id
-                ))
-                .bearer_auth(token)
-                .send()
-                .ok()
-                .filter(|r| r.status().is_success())
-        });
+        let url = format!("{}/projects/{}/events", link.server.trim_end_matches('/'), link.id);
+        let stream = token().ok().and_then(|token| subscribe(&url, &token));
         match http(
             reqwest::Method::GET,
             &link.server,
@@ -323,7 +334,7 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
         ) {
             Ok(snapshot) => {
                 let _ = tx.send(Msg::Snapshot(id.clone(), snapshot));
-                wait = Duration::from_secs(2);
+                wait = Duration::from_secs(1);
             }
             Err(e) if e.status == 403 => {
                 let _ = tx.send(Msg::Removed(id.clone()));
@@ -341,21 +352,77 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
             }
         }
         if let Some(stream) = stream {
-            for line in BufReader::new(stream).lines() {
-                let Ok(line) = line else { break };
-                if let Some(data) = line.strip_prefix("data:")
-                    && let Ok(event) = serde_json::from_str::<Value>(data.trim())
-                {
-                    let _ = tx.send(Msg::Event(id.clone(), event));
-                }
-            }
+            read_events(stream, |event| {
+                let _ = tx.send(Msg::Event(id.clone(), event));
+            });
         }
         let _ = tx.send(Msg::Offline(id.clone(), "Reconnecting to the sync server…".into()));
-        std::thread::sleep(wait);
+        std::thread::sleep(Duration::from_secs(1));
     }
     if let Some(entry) = live().get_mut(&id) {
         entry.listening = false;
     }
+}
+
+/// Opens a project's event stream. Async reqwest, for a timeout on each read: the server says something at least every
+/// 20 seconds, so a minute of silence is a dead connection.
+fn subscribe(url: &str, token: &str) -> Option<reqwest::Response> {
+    let client = reqwest::Client::builder()
+        .user_agent("AVA-Code")
+        .connect_timeout(Duration::from_secs(5))
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let request = client.get(url).bearer_auth(token);
+    tauri::async_runtime::block_on(async move { request.send().await.ok() }).filter(|r| r.status().is_success())
+}
+
+const SILENCE: Duration = Duration::from_secs(60);
+
+/// Reads server-sent events until the stream ends, fails or stays silent too long.
+fn read_events(mut stream: reqwest::Response, mut on_event: impl FnMut(Value)) {
+    let mut buffer = String::new();
+    loop {
+        let chunk = tauri::async_runtime::block_on(async { tokio::time::timeout(SILENCE, stream.chunk()).await });
+        let Ok(Ok(Some(bytes))) = chunk else { return };
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(end) = buffer.find('\n') {
+            let line: String = buffer.drain(..=end).collect();
+            if let Some(data) = line.trim_end().strip_prefix("data:")
+                && let Ok(event) = serde_json::from_str::<Value>(data.trim())
+            {
+                on_event(event);
+            }
+        }
+    }
+}
+
+/// Where a project's mirror is kept between launches.
+fn mirror_path(dir: &std::path::Path, project_id: &str) -> std::path::PathBuf {
+    dir.join("sync-mirror").join(format!("{project_id}.json"))
+}
+
+fn load_mirror(dir: &std::path::Path, project_id: &str) -> (HashMap<String, Value>, Vec<String>) {
+    let saved: Value = std::fs::read(mirror_path(dir, project_id))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let mirror = serde_json::from_value(saved["tasks"].clone()).unwrap_or_default();
+    let order = serde_json::from_value(saved["order"].clone()).unwrap_or_default();
+    (mirror, order)
+}
+
+/// Writes the project's mirror to disk.
+fn save_mirror(app: &impl Host, project_id: &str) {
+    let saved = live()
+        .get(project_id)
+        .map(|l| json!({ "tasks": l.mirror, "order": l.order }));
+    let Some(saved) = saved else { return };
+    let path = mirror_path(&app.store().dir(), project_id);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, saved.to_string());
 }
 
 fn changed(app: &impl Host, project_id: &str) {
@@ -376,6 +443,7 @@ fn handle(app: &impl Host, msg: Msg) {
         }
         Msg::Removed(id) => {
             live().remove(&id);
+            let _ = std::fs::remove_file(mirror_path(&app.store().dir(), &id));
             let removed = app.store().write(|d| {
                 d.projects.retain(|p| p.id != id);
                 Ok(())
@@ -390,6 +458,8 @@ fn handle(app: &impl Host, msg: Msg) {
             entry.state.online = false;
             entry.state.role = None;
             entry.state.error = Some(error);
+            // Asked again every few minutes, in case the server comes back with it.
+            entry.gone_until = Some(Instant::now() + GONE_RETRY);
             drop(map);
             changed(app, &id);
         }
@@ -416,12 +486,20 @@ fn three_way(base: &Value, ours: &Value, theirs: &Value) -> Value {
     Value::Object(out)
 }
 
-/// Replaces the project's tasks, emitting the change.
+/// The task fields each member keeps for themselves: services are each one's own, never sent.
+const OWN_FIELDS: [&str; 2] = ["serviceId", "serviceIds"];
+
+/// Replaces the project's tasks, emitting the change. Services this copy does not have (another member's) are dropped.
 fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)) {
     let store = app.store();
     let project = store.write(|d| {
         let project = d.projects.iter_mut().find(|p| p.id == project_id).ok_or("gone")?;
         f(&mut project.tasks);
+        let known: Vec<String> = project.services.iter().map(|s| s.id.clone()).collect();
+        for task in &mut project.tasks {
+            task.service_ids.retain(|id| known.contains(id));
+            task.service_id = task.service_ids.first().cloned();
+        }
         Ok(project.clone())
     });
     if let Ok(project) = project {
@@ -465,8 +543,10 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
             .collect();
         entry.order = order.clone();
         entry.synced = true;
+        entry.gone_until = None;
         old
     };
+    save_mirror(app, id);
     write_tasks(app, id, |tasks| {
         let local: HashMap<String, Value> = tasks
             .iter()
@@ -512,6 +592,7 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             let base = live()
                 .get_mut(id)
                 .and_then(|entry| entry.mirror.insert(task_id.clone(), theirs.clone()));
+            save_mirror(app, id);
             write_tasks(app, id, |tasks| match tasks.iter_mut().find(|t| t.id == task_id) {
                 Some(task) => {
                     let ours = serde_json::to_value(&*task).unwrap_or_default();
@@ -534,6 +615,7 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             if let Some(entry) = live().get_mut(id) {
                 entry.mirror.remove(&task_id);
             }
+            save_mirror(app, id);
             write_tasks(app, id, |tasks| tasks.retain(|t| t.id != task_id));
         }
         Some("order") => {
@@ -541,6 +623,7 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             if let Some(entry) = live().get_mut(id) {
                 entry.order = order.clone();
             }
+            save_mirror(app, id);
             write_tasks(app, id, |tasks| sort_by_order(tasks, &order));
         }
         Some("claims") => {
@@ -563,7 +646,9 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
                 ) {
                     Ok(snapshot) => apply_snapshot(app, id, &snapshot),
                     Err(e) if e.status == 403 => handle(app, Msg::Removed(id.to_owned())),
-                    Err(e) => handle(app, Msg::Gone(id.to_owned(), e.message())),
+                    Err(e) if e.status == 404 => handle(app, Msg::Gone(id.to_owned(), e.message())),
+                    // Unreachable: the event stream notices and reconnects.
+                    Err(_) => {}
                 }
             }
         }
@@ -599,11 +684,13 @@ fn diff(base: Option<&Value>, ours: &Value) -> Map<String, Value> {
         return Map::new();
     };
     let Some(base) = base.and_then(Value::as_object) else {
-        return ours.clone();
+        let mut all = ours.clone();
+        all.retain(|k, _| !OWN_FIELDS.contains(&k.as_str()));
+        return all;
     };
     let mut fields: Map<String, Value> = ours
         .iter()
-        .filter(|(k, v)| base.get(*k) != Some(*v))
+        .filter(|(k, v)| base.get(*k) != Some(*v) && !OWN_FIELDS.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     if fields.contains_key("comments") {
@@ -633,6 +720,9 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         let Some(entry) = map.get(id) else { return };
         let s = &entry.state;
         if !entry.synced || !s.online || s.role.as_deref().is_none_or(|r| r == "viewer") {
+            return;
+        }
+        if entry.push_retry.is_some_and(|(at, _)| Instant::now() < at) {
             return;
         }
         (
@@ -672,6 +762,7 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
                 if let Some(entry) = live().get_mut(id) {
                     entry.mirror.insert(task_id.to_owned(), theirs.clone());
                 }
+                save_mirror(app, id);
                 write_tasks(app, id, |tasks| {
                     if let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) {
                         let now = serde_json::to_value(&*task).unwrap_or_default();
@@ -694,6 +785,7 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
                 if let Some(entry) = live().get_mut(id) {
                     entry.mirror.remove(task_id);
                 }
+                save_mirror(app, id);
             }
             Err(e) => return failed(app, id, &e),
         }
@@ -709,32 +801,50 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
                 if let Some(entry) = live().get_mut(id) {
                     entry.order = ids;
                 }
+                save_mirror(app, id);
             }
-            Err(e) => failed(app, id, &e),
+            Err(e) => return failed(app, id, &e),
         }
+    }
+    // Everything went: a later failure starts its backoff afresh.
+    let cleared = live().get_mut(id).is_some_and(|l| l.push_retry.take().is_some());
+    if cleared {
+        if let Some(entry) = live().get_mut(id) {
+            entry.state.error = None;
+        }
+        changed(app, id);
     }
 }
 
 /// A push the server refused: a 403 or 404 may mean the role changed or the user was removed, so the project is
-/// fetched again; anything else, offline.
+/// fetched again. Anything else (a timeout, a 5xx) is tried again later, waiting longer each time; the board stays
+/// online, since its event stream says when the server is really gone.
 fn failed(app: &impl Host, id: &str, e: &HttpError) {
     if e.status == 403 || e.status == 404 {
         apply_event(app, id, &json!({ "kind": "access" }));
-    } else {
-        handle(app, Msg::Offline(id.to_owned(), e.message()));
+        return;
     }
+    if let Some(entry) = live().get_mut(id) {
+        let wait = entry.push_retry.map_or(Duration::from_secs(1), |(_, wait)| {
+            (wait * 2).min(Duration::from_secs(30))
+        });
+        entry.push_retry = Some((Instant::now() + wait, wait));
+        entry.state.error = Some(format!("Changes wait to be sent: {}", e.message()));
+    }
+    changed(app, id);
 }
 
-/// Renews the claims of the sessions whose agents still run: their branches.
-fn heartbeat(shared: &[(String, SharedLink)]) {
+/// Renews the claims of the sessions whose agents still run in each project: their branches.
+fn heartbeat(app: &impl Host, shared: &[(String, SharedLink)]) {
     if shared.is_empty() {
         return;
     }
-    let sessions = running_branches();
-    if sessions.is_empty() {
-        return;
-    }
-    for (_, link) in shared {
+    let agents = running_agents();
+    for (id, link) in shared {
+        let sessions = project_branches(app, id, &agents);
+        if sessions.is_empty() {
+            continue;
+        }
         let path = format!("/projects/{}/heartbeat", link.id);
         let _ = http(
             reqwest::Method::POST,
@@ -755,11 +865,39 @@ pub(crate) fn branch_of(folder: &str) -> Option<String> {
     (out.status.success() && !branch.is_empty() && branch != "HEAD").then_some(branch)
 }
 
-/// The branches the running agents are on.
-fn running_branches() -> Vec<String> {
-    let mut branches: Vec<String> = crate::status::agent_folders()
+/// The repository a folder belongs to, the same for all its worktrees: its git common dir.
+fn repository_of(folder: &str) -> Option<std::path::PathBuf> {
+    let out = std::process::Command::new("git")
+        .args(["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()?;
+    let dir = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !dir.is_empty()).then(|| std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.into()))
+}
+
+/// The running agents: their repository and branch.
+fn running_agents() -> Vec<(std::path::PathBuf, String)> {
+    crate::status::agent_folders()
         .iter()
-        .filter_map(|cwd| branch_of(cwd))
+        .filter_map(|cwd| Some((repository_of(cwd)?, branch_of(cwd)?)))
+        .collect()
+}
+
+/// The branches running agents are on in a project's repository (its folder or any of its worktrees).
+fn project_branches(app: &impl Host, project_id: &str, agents: &[(std::path::PathBuf, String)]) -> Vec<String> {
+    let folder = app.store().read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.path.clone())
+    });
+    let Some(repository) = folder.as_deref().and_then(repository_of) else {
+        return Vec::new();
+    };
+    let mut branches: Vec<String> = agents
+        .iter()
+        .filter(|(repo, _)| *repo == repository)
+        .map(|(_, branch)| branch.clone())
         .collect();
     branches.sort();
     branches.dedup();
@@ -777,11 +915,11 @@ pub(crate) fn agent_exited(app: &impl Host, project_id: &str, branch: &str) {
     }) else {
         return;
     };
-    let (project_id, branch) = (project_id.to_owned(), branch.to_owned());
+    let (app, project_id, branch) = (app.clone(), project_id.to_owned(), branch.to_owned());
     std::thread::spawn(move || {
         // Let the process go first.
         std::thread::sleep(Duration::from_secs(1));
-        if running_branches().contains(&branch) {
+        if project_branches(&app, &project_id, &running_agents()).contains(&branch) {
             return;
         }
         release_branch(&link, &project_id, &branch);
@@ -862,26 +1000,32 @@ fn local_copy(data: &Data, repo: &str) -> Option<(String, String)> {
     })
 }
 
-/// Makes the joined project's folder: a worktree of the local copy next to it, `<folder>-shared`.
+/// Makes the joined project's folder: a worktree of the local copy next to it, `<folder>-shared`, on a branch of the
+/// same name (claims need a branch).
 fn worktree_of(folder: &str) -> Option<String> {
     let base = std::path::Path::new(folder);
     let name = base.file_name()?.to_string_lossy().into_owned();
-    let target = (1..20)
-        .map(|i| {
-            let suffix = if i == 1 {
-                "-shared".to_owned()
-            } else {
-                format!("-shared-{i}")
-            };
-            base.with_file_name(format!("{name}{suffix}"))
-        })
-        .find(|p| !p.exists())?;
-    let ok = std::process::Command::new("git")
-        .args(["-C", folder, "worktree", "add", "--detach"])
-        .arg(&target)
-        .status()
-        .is_ok_and(|s| s.success());
-    ok.then(|| target.to_string_lossy().into_owned())
+    (1..20).find_map(|i| {
+        let suffix = if i == 1 {
+            "-shared".to_owned()
+        } else {
+            format!("-shared-{i}")
+        };
+        let branch = format!("{name}{suffix}");
+        let target = base.with_file_name(&branch);
+        if target.exists() {
+            return None;
+        }
+        // Fails when the branch exists already: the next name is tried.
+        let made = std::process::Command::new("git")
+            .args(["-C", folder, "worktree", "add", "-b", &branch])
+            .arg(&target)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        made.then(|| target.to_string_lossy().into_owned())
+    })
 }
 
 /// Adds the shared project once its owners let us in; its tasks come with the first snapshot.
@@ -968,20 +1112,27 @@ pub fn sharing_server(app: AppHandle) -> String {
 
 /// Shares a local project: its board moves to the sync server, with the user as its owner.
 #[tauri::command]
-pub async fn share_project(app: AppHandle, project_id: String) -> Result<Project> {
-    tauri::async_runtime::spawn_blocking(move || share(&app, project_id))
+pub async fn share_project(app: AppHandle, project_id: String, server: Option<String>) -> Result<Project> {
+    tauri::async_runtime::spawn_blocking(move || share(&app, project_id, server))
         .await
         .map_err(|e| e.to_string())?
 }
 
-pub(crate) fn share(app: &impl Host, project_id: String) -> Result<Project> {
+/// Shares a project on `server`, or on the one in the settings.
+pub(crate) fn share(app: &impl Host, project_id: String, server: Option<String>) -> Result<Project> {
     let store = app.store();
     let project = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned());
     let project = project.ok_or("This project is gone.")?;
     if project.shared.is_some() {
         return Ok(project);
     }
-    let server = app.server();
+    let server = server
+        .map(|s| s.trim().trim_end_matches('/').to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| app.server());
+    if !server.starts_with("http://") && !server.starts_with("https://") {
+        return Err("The sync server's address starts with https://.".into());
+    }
     let login = http(reqwest::Method::GET, &server, "/projects?repo=-", None).map_err(|e| e.message())?["login"]
         .as_str()
         .unwrap_or_default()
@@ -991,6 +1142,7 @@ pub(crate) fn share(app: &impl Host, project_id: String) -> Result<Project> {
         .iter()
         .filter_map(|t| {
             let mut fields = serde_json::to_value(t).ok()?.as_object()?.clone();
+            fields.retain(|k, _| !OWN_FIELDS.contains(&k.as_str()));
             real_authors(&mut fields, &login);
             Some(Value::Object(fields))
         })
@@ -1106,7 +1258,18 @@ fn is_open(task: &Task) -> bool {
 
 /// Copies a local project's open tasks to a shared board, with new ids (sub-tasks keep their parent).
 #[tauri::command]
-pub fn copy_open_tasks(app: AppHandle, from: String, to: String) -> Result<Project> {
+pub async fn copy_open_tasks(app: AppHandle, from: String, to: String) -> Result<Project> {
+    tauri::async_runtime::spawn_blocking(move || copy_tasks(&app, &from, &to))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Copies a local project's open tasks to a shared board, once it is online (just joined, it may still be connecting).
+fn copy_tasks(app: &impl Host, from: &str, to: &str) -> Result<Project> {
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until && !live().get(to).is_some_and(|l| l.synced && l.state.online) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let store = app.store();
     let project = store.write(|d| {
         let source: Vec<Task> = d
@@ -1123,7 +1286,7 @@ pub fn copy_open_tasks(app: AppHandle, from: String, to: String) -> Result<Proje
             .iter()
             .map(|t| (t.id.clone(), uuid::Uuid::new_v4().to_string()))
             .collect();
-        let target = crate::projects::find(d, &to)?;
+        let target = crate::projects::find(d, to)?;
         check_writable(target)?;
         for mut task in source {
             task.id = ids[&task.id].clone();
@@ -1296,6 +1459,7 @@ pub async fn leave_shared(app: AppHandle, project_id: String) -> Result<()> {
             Ok(())
         })?;
         live().remove(&project_id);
+        app.emit_json("shared-removed", json!(project_id));
         Ok(())
     })
     .await
@@ -1525,7 +1689,7 @@ mod shared_tests {
 
     /// Shares the project and lets bob in as a member.
     fn share_with_bob(host: &TestHost, id: &str) -> SharedLink {
-        let link = share(host, id.to_owned()).unwrap().shared.unwrap();
+        let link = share(host, id.to_owned(), None).unwrap().shared.unwrap();
         bob(
             &link.server,
             reqwest::Method::POST,
@@ -1699,7 +1863,7 @@ mod shared_tests {
         let server = server();
         let host = host(&server);
         let id = project_with_task(&host);
-        let link = share(&host, id.clone()).unwrap().shared.unwrap();
+        let link = share(&host, id.clone(), None).unwrap().shared.unwrap();
         let rx = follow(&host, &id);
         assert!(pump(&host, &rx, || synced(&id)));
         let project = host.store().read(|d| d.projects[0].clone());
@@ -1708,6 +1872,78 @@ mod shared_tests {
         assert!(pump(&host, &rx, || live()[&id].state.claims.len() == 1));
         assert_eq!(release_branch(&link, &id, "feat/cart"), 1);
         assert!(pump(&host, &rx, || live()[&id].state.claims.is_empty()));
+    }
+
+    #[test]
+    fn a_failed_push_keeps_the_board_online_and_waits() {
+        let host = host("http://127.0.0.1:1");
+        let id = project_with_task(&host);
+        {
+            let mut map = live();
+            let entry = map.entry(id.clone()).or_default();
+            entry.state.online = true;
+            entry.synced = true;
+        }
+        let unreachable = HttpError {
+            status: 0,
+            body: Value::Null,
+        };
+        failed(&host, &id, &unreachable);
+        failed(&host, &id, &unreachable);
+        let map = live();
+        let entry = &map[&id];
+        assert!(entry.state.online, "a failed push is not offline");
+        assert_eq!(
+            entry.push_retry.map(|(_, wait)| wait),
+            Some(Duration::from_secs(2)),
+            "it waits longer each time"
+        );
+        assert!(
+            entry
+                .state
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("Changes wait"))
+        );
+    }
+
+    #[test]
+    fn the_mirror_outlives_a_restart() {
+        let host = host("http://127.0.0.1:1");
+        let id = project_with_task(&host);
+        {
+            let mut map = live();
+            let entry = map.entry(id.clone()).or_default();
+            entry.mirror.insert("t1".into(), json!({ "id": "t1", "title": "Cart" }));
+            entry.order = vec!["t1".into()];
+        }
+        save_mirror(&host, &id);
+        let (mirror, order) = load_mirror(&host.store().dir(), &id);
+        assert_eq!(mirror["t1"]["title"], "Cart");
+        assert_eq!(order, ["t1"]);
+    }
+
+    #[test]
+    fn other_members_services_stay_theirs() {
+        let host = host("http://127.0.0.1:1");
+        let id = project_with_task(&host);
+        write_tasks(&host, &id, |tasks| {
+            tasks[0].service_ids = vec!["bobs-service".into()];
+            tasks[0].service_id = Some("bobs-service".into());
+        });
+        let task = task(&host, &id).unwrap();
+        assert!(
+            task.service_ids.is_empty() && task.service_id.is_none(),
+            "an unknown service is dropped"
+        );
+        let ours = json!({ "id": "t", "title": "A", "serviceIds": ["mine"], "serviceId": "mine" });
+        let base = json!({ "id": "t", "title": "B", "serviceIds": [], "serviceId": null });
+        let fields = diff(Some(&base), &ours);
+        assert!(
+            !fields.contains_key("serviceIds") && !fields.contains_key("serviceId"),
+            "services are never sent"
+        );
+        assert_eq!(fields["title"], "A");
     }
 
     #[test]

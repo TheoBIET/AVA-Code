@@ -6,6 +6,7 @@ import {
   Search,
   SquareCheck,
   SquareSlash,
+  Users,
   X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -73,6 +74,7 @@ export function CommandPalette({
   onOpenProject,
   onOpenTask,
   onOpenFile,
+  onJoinShared,
   onClose,
 }: {
   mode: PaletteMode;
@@ -81,6 +83,8 @@ export function CommandPalette({
   onOpenProject: (id: string) => void;
   onOpenTask: (projectId: string) => void;
   onOpenFile: (path: string, line?: number) => void;
+  /** A shared project's link pasted in the field: the join dialog, with that link. */
+  onJoinShared: (link: string) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -245,8 +249,20 @@ export function CommandPalette({
     const order: Item['group'][] = q
       ? bestFirst(groups)
       : ['projects', 'tasks', 'files', 'commands', 'symbols', 'workspace'];
-    return order.flatMap((g) => groups.get(g) ?? []);
-  }, [items, query, filter]);
+    const found = order.flatMap((g) => groups.get(g) ?? []);
+    // A shared project's link: joining it comes first.
+    const link = raw.split(/\s+/).find(isJoinLink);
+    if (!link || (filter !== 'all' && filter !== 'commands')) return found;
+    const join: Item = {
+      key: 'join',
+      group: 'commands',
+      label: 'Join shared project',
+      hint: link,
+      icon: <TileIcon icon={Users} />,
+      run: () => onJoinShared(link),
+    };
+    return [{ item: join, match: { score: Infinity, ranges: [], label: true } }, ...found];
+  }, [items, query, filter, onJoinShared]);
 
   useEffect(() => setActive(0), [query, filter]);
 
@@ -343,7 +359,7 @@ export function CommandPalette({
                   <span className="min-w-0 flex-1 truncate">{highlight(item.label, m.label ? m.ranges : [])}</span>
                   {item.hint && (
                     <span
-                      className={`max-w-[40%] shrink-0 truncate text-xs ${item.group === 'commands' ? 'font-sans tracking-wider' : ''} text-muted`}
+                      className={`max-w-[40%] shrink-0 truncate text-xs ${item.group === 'commands' && item.key !== 'join' ? 'font-sans tracking-wider' : ''} text-muted`}
                     >
                       {item.group === 'commands' ? item.hint : highlight(item.hint, m.label ? [] : m.ranges)}
                     </span>
@@ -389,6 +405,11 @@ const PLACEHOLDERS: Record<PaletteMode, string> = {
   symbols: 'Go to a symbol in the file',
   workspace: 'Go to a symbol in the workspace',
 };
+
+/** A shared project's link, as a teammate sends it: `https://sync.example.com/join/{id}`. */
+function isJoinLink(text: string): boolean {
+  return /^https?:\/\/\S+\/join\/[^/\s]+\/?$/.test(text);
+}
 
 function TileIcon({ icon: Icon, accent = false }: { icon: LucideIcon; accent?: boolean }) {
   return <Icon className={`size-4 ${accent ? 'text-accent' : 'text-muted'}`} />;

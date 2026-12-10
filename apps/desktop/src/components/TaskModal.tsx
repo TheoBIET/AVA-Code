@@ -19,8 +19,18 @@ import {
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { MAX_TASK_DEPTH, type Project, type ProjectSessions, type Task, type TaskFields, api } from '@/lib/api';
+import {
+  MAX_TASK_DEPTH,
+  type Project,
+  type ProjectSessions,
+  type Task,
+  type TaskFields,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { formatAgo } from '@/lib/format';
+import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import {
   ESTIMATES,
   PRIORITIES,
@@ -44,7 +54,7 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
-import { NewTaskInput } from './TaskBoard';
+import { ClaimChip, NewTaskInput } from './TaskBoard';
 import { TaskLinks } from './TaskLinks';
 import { BotAvatar } from './team/BotAvatar';
 import { Button, IconButton } from './ui';
@@ -64,6 +74,8 @@ type Props = {
 export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { openMenu } = useOverlay();
+  // A shared board offline, or the user a viewer: everything shows, nothing changes.
+  const readOnly = useReadOnly();
   const people = useTaskAssignees(project.tasks, task);
   const { bots } = useBots();
   const assigned = project.team?.members.find((m) => m.id === task.assignee);
@@ -127,20 +139,24 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             {task.number ? <span className="shrink-0 font-mono text-[11px]">{keyOf(project, task)}</span> : null}
             <span className="truncate text-foreground">{task.title}</span>
           </nav>
-          <IconButton
-            label={task.archived ? 'Restore task' : 'Archive task'}
-            onClick={() => void save({ archived: !task.archived })}
-          >
-            {task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
-          </IconButton>
-          {confirmDelete ? (
-            <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={() => void remove()}>
-              {total > 0 ? 'Delete with sub-tasks?' : 'Delete task?'}
-            </Button>
-          ) : (
-            <IconButton label="Delete task" onClick={() => setConfirmDelete(true)}>
-              <Trash2 className="size-4" />
-            </IconButton>
+          {!readOnly && (
+            <>
+              <IconButton
+                label={task.archived ? 'Restore task' : 'Archive task'}
+                onClick={() => void save({ archived: !task.archived })}
+              >
+                {task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+              </IconButton>
+              {confirmDelete ? (
+                <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={() => void remove()}>
+                  {total > 0 ? 'Delete with sub-tasks?' : 'Delete task?'}
+                </Button>
+              ) : (
+                <IconButton label="Delete task" onClick={() => setConfirmDelete(true)}>
+                  <Trash2 className="size-4" />
+                </IconButton>
+              )}
+            </>
           )}
           <IconButton label="Close" onClick={onClose}>
             <X className="size-4" />
@@ -149,16 +165,18 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
 
         <div className="flex min-h-0 flex-1">
           <main className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-12 py-9">
-            <TitleField task={task} onSave={(title) => void save({ title })} />
+            <TitleField task={task} readOnly={readOnly} onSave={(title) => save({ title })} />
+            <ClaimBar project={project} taskId={task.id} />
 
             <MarkdownEditor
               label="Task description"
               placeholder="Add a description…"
               value={task.description}
-              onSave={(description) => void save({ description })}
+              readOnly={readOnly}
+              onSave={(description) => save({ description })}
             />
 
-            {(canNest || subs.length > 0) && (
+            {((canNest && !readOnly) || subs.length > 0) && (
               <section className="flex flex-col gap-2">
                 <h3 className="flex items-center gap-2 text-[13px]">
                   <span className="font-medium">Sub-tasks</span>
@@ -178,6 +196,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                             type="checkbox"
                             aria-label={`Done: ${sub.title}`}
                             checked={sub.status === 'done'}
+                            disabled={readOnly}
                             onChange={(e) => void save({ status: e.target.checked ? 'done' : 'todo' }, sub)}
                             className="size-3.5 accent-accent"
                           />
@@ -201,6 +220,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   </ul>
                 )}
                 {canNest &&
+                  !readOnly &&
                   (addingSub ? (
                     <NewTaskInput
                       placeholder="Sub-task title"
@@ -227,128 +247,135 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             className="flex w-72 shrink-0 flex-col gap-1 overflow-y-auto border-l border-border bg-window/60 p-4"
           >
             <h3 className="px-2 pb-1 text-xs font-medium text-muted">Properties</h3>
-            <Property label="Status">
-              <StatusIcon status={task.status} className={statusColor(task.status)} />
-              <PropertySelect
-                label="Status"
-                value={task.status}
-                onChange={(value) => {
-                  const status = STATUSES.find((s) => s.id === value)?.id;
-                  if (status) void save({ status });
-                }}
-              >
-                {STATUSES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </PropertySelect>
-            </Property>
-            {(project.team?.members.length ?? 0) > 0 && (
-              <Property label="Member">
-                {assigned ? (
-                  <BotAvatar bot={assigneeBot} size={16} />
-                ) : (
-                  <Bot className="size-3.5 shrink-0 text-muted" />
-                )}
+            {/* Off on a board that takes no change: every select, field and button inside. */}
+            <fieldset disabled={readOnly} className="contents">
+              <Property label="Status">
+                <StatusIcon status={task.status} className={statusColor(task.status)} />
                 <PropertySelect
-                  label="Member"
-                  value={task.assignee ?? ''}
-                  empty={!task.assignee}
-                  onChange={(value) => void save({ assignee: value || null })}
+                  label="Status"
+                  value={task.status}
+                  onChange={(value) => {
+                    const status = STATUSES.find((s) => s.id === value)?.id;
+                    if (status) void save({ status });
+                  }}
                 >
-                  <option value="">No one</option>
-                  {project.team?.members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {memberName(project, bots ?? [], m.id)}
+                  {STATUSES.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
                     </option>
                   ))}
                 </PropertySelect>
               </Property>
-            )}
-            <Property label="Priority">
-              <PriorityIcon priority={task.priority} className="text-muted" />
-              <PropertySelect
-                label="Priority"
-                value={task.priority ?? ''}
-                empty={!task.priority}
-                onChange={(value) => void save({ priority: PRIORITIES.find((p) => p.id === value)?.id ?? null })}
-              >
-                <option value="">No priority</option>
-                {PRIORITIES.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </PropertySelect>
-            </Property>
-            <Property label="Estimate">
-              <Gauge className="size-3.5 shrink-0 text-muted" />
-              <PropertySelect
-                label="Estimate"
-                value={String(task.estimate ?? '')}
-                empty={!task.estimate}
-                onChange={(value) => void save({ estimate: value ? Number(value) : null })}
-              >
-                <option value="">No estimate</option>
-                {ESTIMATES.map((n) => (
-                  <option key={n} value={n}>
-                    {n} {n === 1 ? 'point' : 'points'}
-                  </option>
-                ))}
-              </PropertySelect>
-            </Property>
-            <Property label="Version">
-              <Tag className="size-3.5 shrink-0 text-muted" />
-              <VersionField value={task.version} versions={versions} onSave={(version) => void save({ version })} />
-            </Property>
-            <Property label="Tags">
-              <TagsField tags={task.tags ?? []} known={tagsOf(project.tasks)} onSave={(tags) => void save({ tags })} />
-            </Property>
-            <Property label="Due date">
-              <CalendarDays className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`} />
-              <input
-                type="date"
-                aria-label="Due date"
-                value={task.due ?? ''}
-                onChange={(e) => void save({ due: e.target.value || null })}
-                className={`h-7 min-w-0 flex-1 rounded bg-transparent px-1.5 text-[13px] outline-none hover:bg-hover focus:bg-hover ${task.due ? 'text-foreground' : 'text-muted'}`}
-              />
-            </Property>
-            <Property label="Services">
-              <Box className="size-3.5 shrink-0 text-muted" />
-              <button
-                type="button"
-                aria-label="Services"
-                onClick={(e) =>
-                  openMenu(e, [
-                    ...shownServices(project.services).map((s) => ({
-                      label: s.name,
-                      checked: task.serviceIds.includes(s.id),
-                      onSelect: () => {
-                        const ids = task.serviceIds.includes(s.id)
-                          ? task.serviceIds.filter((id) => id !== s.id)
-                          : [...task.serviceIds, s.id];
-                        void save({ serviceIds: ids, serviceId: ids[0] ?? null });
-                      },
-                    })),
-                    ...(task.serviceIds.length
-                      ? [
-                          'separator' as const,
-                          { label: 'No service', onSelect: () => void save({ serviceIds: [], serviceId: null }) },
-                        ]
-                      : []),
-                  ])
-                }
-                className={`flex h-7 min-w-0 flex-1 items-center truncate rounded px-1.5 text-left text-[13px] outline-none hover:bg-hover focus-visible:bg-hover ${task.serviceIds.length ? 'text-foreground' : 'text-muted'}`}
-              >
-                <span className="truncate">
-                  {servicesOf(project, task)
-                    .map((s) => s.name)
-                    .join(', ') || 'No service'}
-                </span>
-              </button>
-            </Property>
+              {(project.team?.members.length ?? 0) > 0 && (
+                <Property label="Member">
+                  {assigned ? (
+                    <BotAvatar bot={assigneeBot} size={16} />
+                  ) : (
+                    <Bot className="size-3.5 shrink-0 text-muted" />
+                  )}
+                  <PropertySelect
+                    label="Member"
+                    value={task.assignee ?? ''}
+                    empty={!task.assignee}
+                    onChange={(value) => void save({ assignee: value || null })}
+                  >
+                    <option value="">No one</option>
+                    {project.team?.members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {memberName(project, bots ?? [], m.id)}
+                      </option>
+                    ))}
+                  </PropertySelect>
+                </Property>
+              )}
+              <Property label="Priority">
+                <PriorityIcon priority={task.priority} className="text-muted" />
+                <PropertySelect
+                  label="Priority"
+                  value={task.priority ?? ''}
+                  empty={!task.priority}
+                  onChange={(value) => void save({ priority: PRIORITIES.find((p) => p.id === value)?.id ?? null })}
+                >
+                  <option value="">No priority</option>
+                  {PRIORITIES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </PropertySelect>
+              </Property>
+              <Property label="Estimate">
+                <Gauge className="size-3.5 shrink-0 text-muted" />
+                <PropertySelect
+                  label="Estimate"
+                  value={String(task.estimate ?? '')}
+                  empty={!task.estimate}
+                  onChange={(value) => void save({ estimate: value ? Number(value) : null })}
+                >
+                  <option value="">No estimate</option>
+                  {ESTIMATES.map((n) => (
+                    <option key={n} value={n}>
+                      {n} {n === 1 ? 'point' : 'points'}
+                    </option>
+                  ))}
+                </PropertySelect>
+              </Property>
+              <Property label="Version">
+                <Tag className="size-3.5 shrink-0 text-muted" />
+                <VersionField value={task.version} versions={versions} onSave={(version) => save({ version })} />
+              </Property>
+              <Property label="Tags">
+                <TagsField
+                  tags={task.tags ?? []}
+                  known={tagsOf(project.tasks)}
+                  onSave={(tags) => void save({ tags })}
+                />
+              </Property>
+              <Property label="Due date">
+                <CalendarDays className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`} />
+                <input
+                  type="date"
+                  aria-label="Due date"
+                  value={task.due ?? ''}
+                  onChange={(e) => void save({ due: e.target.value || null })}
+                  className={`h-7 min-w-0 flex-1 rounded bg-transparent px-1.5 text-[13px] outline-none hover:bg-hover focus:bg-hover ${task.due ? 'text-foreground' : 'text-muted'}`}
+                />
+              </Property>
+              <Property label="Services">
+                <Box className="size-3.5 shrink-0 text-muted" />
+                <button
+                  type="button"
+                  aria-label="Services"
+                  onClick={(e) =>
+                    openMenu(e, [
+                      ...shownServices(project.services).map((s) => ({
+                        label: s.name,
+                        checked: task.serviceIds.includes(s.id),
+                        onSelect: () => {
+                          const ids = task.serviceIds.includes(s.id)
+                            ? task.serviceIds.filter((id) => id !== s.id)
+                            : [...task.serviceIds, s.id];
+                          void save({ serviceIds: ids, serviceId: ids[0] ?? null });
+                        },
+                      })),
+                      ...(task.serviceIds.length
+                        ? [
+                            'separator' as const,
+                            { label: 'No service', onSelect: () => void save({ serviceIds: [], serviceId: null }) },
+                          ]
+                        : []),
+                    ])
+                  }
+                  className={`flex h-7 min-w-0 flex-1 items-center truncate rounded px-1.5 text-left text-[13px] outline-none hover:bg-hover focus-visible:bg-hover ${task.serviceIds.length ? 'text-foreground' : 'text-muted'}`}
+                >
+                  <span className="truncate">
+                    {servicesOf(project, task)
+                      .map((s) => s.name)
+                      .join(', ') || 'No service'}
+                  </span>
+                </button>
+              </Property>
+            </fieldset>
             <div className="my-2 border-t border-border" />
             {people.length > 0 && (
               <Property label="Assignees">
@@ -363,12 +390,13 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
               <LinkField
                 label="Pull request"
                 value={task.pullRequest}
-                onSave={(pullRequest) => void save({ pullRequest })}
+                readOnly={readOnly}
+                onSave={(pullRequest) => save({ pullRequest })}
               />
             </Property>
             <Property label="Issue">
               <CircleDot className="size-3.5 shrink-0 text-muted" />
-              <LinkField label="Issue" value={task.issue} onSave={(issue) => void save({ issue })} />
+              <LinkField label="Issue" value={task.issue} readOnly={readOnly} onSave={(issue) => save({ issue })} />
             </Property>
             <div className="my-2 border-t border-border" />
             <Property label="Created">
@@ -426,7 +454,8 @@ function VersionField({
 }: {
   value: string | null;
   versions: string[];
-  onSave: (version: string | null) => void;
+  /** Resolves to false when the save is refused: the field shows the version again. */
+  onSave: (version: string | null) => Promise<boolean>;
 }) {
   return (
     <>
@@ -437,8 +466,12 @@ function VersionField({
         defaultValue={value ?? ''}
         placeholder="No version"
         onBlur={(e) => {
-          const next = e.target.value.trim() || null;
-          if (next !== value) onSave(next);
+          const input = e.currentTarget;
+          const next = input.value.trim() || null;
+          if (next === value) return;
+          void onSave(next).then((saved) => {
+            if (!saved) input.value = value ?? '';
+          });
         }}
         onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         className="h-7 min-w-0 flex-1 truncate rounded bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted hover:bg-hover focus:bg-hover"
@@ -453,19 +486,39 @@ function VersionField({
 }
 
 /** The title, edited in place; saved on Enter or when leaving it. */
-function TitleField({ task, onSave }: { task: Task; onSave: (title: string) => void }) {
+function TitleField({
+  task,
+  readOnly,
+  onSave,
+}: {
+  task: Task;
+  readOnly: boolean;
+  /** Resolves to false when the save is refused: the title shows as it was. */
+  onSave: (title: string) => Promise<boolean>;
+}) {
   const [title, setTitle] = useState(task.title);
+  // A title changed elsewhere (a teammate, an agent) replaces the one shown.
+  const [shown, setShown] = useState(task.title);
+  if (shown !== task.title) {
+    setShown(task.title);
+    setTitle(task.title);
+  }
 
   function commit(event?: FormEvent) {
     event?.preventDefault();
     if (title.trim() === '') setTitle(task.title);
-    else if (title.trim() !== task.title) onSave(title);
+    else if (title.trim() !== task.title) {
+      void onSave(title).then((saved) => {
+        if (!saved) setTitle(task.title);
+      });
+    }
   }
 
   return (
     <form onSubmit={commit}>
       <input
         aria-label="Task title"
+        readOnly={readOnly}
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         onBlur={() => commit()}
@@ -479,11 +532,14 @@ function TitleField({ task, onSave }: { task: Task; onSave: (title: string) => v
 function LinkField({
   label,
   value,
+  readOnly,
   onSave,
 }: {
   label: string;
   value: string | null;
-  onSave: (url: string | null) => void;
+  readOnly: boolean;
+  /** Resolves to false when the save is refused: the field shows the address again. */
+  onSave: (url: string | null) => Promise<boolean>;
 }) {
   return (
     <span className="flex items-center gap-1">
@@ -491,10 +547,15 @@ function LinkField({
         key={value ?? ''}
         aria-label={label}
         defaultValue={value ?? ''}
-        placeholder="https://…"
+        readOnly={readOnly}
+        placeholder={readOnly ? '' : 'https://…'}
         onBlur={(e) => {
-          const next = e.target.value.trim() || null;
-          if (next !== value) onSave(next);
+          const input = e.currentTarget;
+          const next = input.value.trim() || null;
+          if (next === value) return;
+          void onSave(next).then((saved) => {
+            if (!saved) input.value = value ?? '';
+          });
         }}
         className="h-7 min-w-0 flex-1 truncate rounded px-1.5 text-[13px] outline-none placeholder:text-faint hover:bg-hover focus:bg-hover"
       />
@@ -529,5 +590,48 @@ function TaskSessions({ project, taskId }: { project: Project; taskId: string })
         ))}
       </ul>
     </section>
+  );
+}
+
+/** On a shared board: who works on the task, and a way to free it (one's own, or taken over from someone). */
+function ClaimBar({ project, taskId }: { project: Project; taskId: string }) {
+  const shared = useSharedContext();
+  const claim = useClaim(taskId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!claim || !shared) return null;
+  const mine = claim.login === shared.login;
+  // Offline, the server would not hear it.
+  const writer = shared.online && (shared.role === 'owner' || shared.role === 'member');
+
+  async function release() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.forceRelease(project.id, taskId);
+      refreshShared(project.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="-mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border px-3 py-2">
+      <ClaimChip claim={claim} />
+      <span className="text-xs text-faint">since {formatAgo(claim.at / 1000)}</span>
+      {writer && (
+        <Button
+          variant="ghost"
+          className="ml-auto"
+          disabled={busy}
+          title={mine ? undefined : 'Frees the task so you, or your agent, can take it.'}
+          onClick={() => void release()}
+        >
+          {mine ? 'Release' : 'Take over'}
+        </Button>
+      )}
+      {error && <p className="basis-full text-[13px] text-danger">{error}</p>}
+    </div>
   );
 }

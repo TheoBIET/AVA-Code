@@ -81,6 +81,7 @@ import { RepoPicker } from './RepoPicker';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
 import { SessionsView } from './SessionsView';
+import { SharedBanner } from './SharedBanner';
 import { SkillsView } from './SkillsView';
 import { type TabOption, Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
@@ -116,6 +117,8 @@ type ViewProps = Props & {
   onDelete: () => void;
   /** On screen: a project opened before stays mounted, hidden, so its terminals keep running. */
   active: boolean;
+  /** Opens the join dialog on a shared project's link. */
+  onJoinShared: (link: string) => void;
 };
 
 const TABS: TabOption<ProjectTab>[] = [
@@ -139,7 +142,17 @@ const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
 /** The projects that got their default agent session since AVA started. */
 const startedProjects = new Set<string>();
 
-export function ProjectView({ project, actions, github, onOpenSettings, tab, onTab, onDelete, active }: ViewProps) {
+export function ProjectView({
+  project,
+  actions,
+  github,
+  onOpenSettings,
+  tab,
+  onTab,
+  onDelete,
+  active,
+  onJoinShared,
+}: ViewProps) {
   const [adding, setAdding] = useState(false);
   // The Railway tab only exists for a project linked to a Railway project.
   const linked = Boolean(project.railwayProjectId);
@@ -619,6 +632,7 @@ export function ProjectView({ project, actions, github, onOpenSettings, tab, onT
             />
           )}
           <div className="flex min-w-0 flex-1 flex-col">
+            <SharedBanner project={project} onJoin={onJoinShared} />
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'railway' && linked && <RailwayView project={project} />}

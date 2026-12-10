@@ -19,6 +19,7 @@ export type CommandId =
   | 'settings'
   | 'profile'
   | 'newProject'
+  | 'joinShared'
   | 'nextProject'
   | 'previousProject'
   | 'project1'
@@ -125,6 +126,7 @@ export const COMMANDS: Command[] = [
   { id: 'openKeybindings', label: 'Open keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
+  { id: 'joinShared', label: 'Join a shared project…', group: 'Projects', keys: [] },
   { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
   { id: 'previousProject', label: 'Previous project', group: 'Projects', keys: ['mod+alt+up', 'ctrl+alt+up'] },
   ...projectSlots,

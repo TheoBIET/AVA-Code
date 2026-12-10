@@ -76,6 +76,7 @@ type Extra = Partial<
     | 'blockedBy'
     | 'estimate'
     | 'tags'
+    | 'activity'
   >
 > & {
   services?: string[];
@@ -230,6 +231,8 @@ function rawProjects(): Project[] {
   return [
     {
       id: 'sample-checkout',
+      // Shared with the team on Halden's sync server: members, a request and a claim in the browser preview.
+      shared: { server: 'https://sync.halden.dev', id: 'halden-store' },
       name: 'Halden Store',
       description: storeDescription,
       createdAt: Date.now() - 80 * day,
@@ -287,6 +290,11 @@ function rawProjects(): Project[] {
           services: ['s2', 's1'],
           due: inDays(3),
           pullRequest: 'https://github.com/halden/payments-api/pull/91',
+          // Marc's Claude took it from the shared board: its moves show under his name.
+          activity: [
+            { at: Date.now() - 2 * day, actor: 'jules', action: 'created' },
+            { at: Date.now() - 50 * 60_000, actor: 'marc/claude', action: 'status', from: 'todo', to: 'inProgress' },
+          ],
         }),
         task('t4', 'Receipt email in the shopper’s language', 'todo', {
           estimate: 2,

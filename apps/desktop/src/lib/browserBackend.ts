@@ -41,6 +41,8 @@ import {
   type BotInput,
   type TeamMessage,
   type Companion,
+  type PendingJoin,
+  type SharedState,
 } from './api';
 import { newBlock } from './profile';
 import {
@@ -602,6 +604,70 @@ const sampleHermesMcp: HermesMcp[] = [
 ];
 
 let boardAccess: BoardAccess = { links: [], outside: true };
+
+/** Halden Store's team on the sample sync server. */
+let sampleShared: SharedState = {
+  online: true,
+  error: null,
+  login: 'jules',
+  role: 'owner',
+  autoAccept: false,
+  members: [
+    { login: 'jules', role: 'owner' },
+    { login: 'marc', role: 'member' },
+    { login: 'ines', role: 'member' },
+  ],
+  requests: [{ login: 'sofia', canPush: true, at: Date.now() - 40 * 60_000 }],
+  claims: [
+    {
+      taskId: 't1b',
+      login: 'ines',
+      agent: 'codex',
+      session: 'apple-pay',
+      at: Date.now() - 25 * 60_000,
+      heartbeat: Date.now() - 60_000,
+    },
+    {
+      taskId: 't3',
+      login: 'marc',
+      agent: 'claude',
+      session: 'partial-refunds',
+      at: Date.now() - 50 * 60_000,
+      heartbeat: Date.now() - 2 * 60_000,
+    },
+  ],
+  link: 'https://sync.halden.dev/join/halden-store',
+};
+
+/** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
+let samplePending: PendingJoin[] = [];
+const sampleJoined = new Set<string>();
+
+/** A shared project other than Halden Store's: the user alone on it, so the sample team shows only there. */
+function soloShared(project: Project): SharedState {
+  const link = project.shared;
+  return {
+    online: true,
+    error: null,
+    login: 'jules',
+    role: sampleJoined.has(link?.id ?? '') ? 'member' : 'owner',
+    autoAccept: false,
+    members: [{ login: 'jules', role: sampleJoined.has(link?.id ?? '') ? 'member' : 'owner' }],
+    requests: [],
+    claims: [],
+    link: link ? `${link.server}/join/${link.id}` : '',
+  };
+}
+
+/** The user's access to a sample shared project: joined in this session, asked, or none. */
+function sharedAccess(id: string): 'member' | 'requested' | 'none' {
+  if (sampleJoined.has(id)) return 'member';
+  return samplePending.some((j) => j.id === id) ? 'requested' : 'none';
+}
+
+function sharedChanged(projectId: string) {
+  window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'changed', projectId } }));
+}
 let hermesBoards = false;
 let hermesVault: string | null = null;
 const sampleConnectors: HermesConnector[] = [
@@ -1275,6 +1341,95 @@ export const browserBackend: Backend = {
       ...c,
       time: { ...c.time, [day]: { ...c.time[day], [slug]: (c.time[day]?.[slug] ?? 0) + Math.min(seconds, 900) } },
     }));
+  },
+  sharedState: async (projectId) => {
+    const project = find(projectId);
+    if (!project.shared) return null;
+    return projectId === 'sample-checkout' ? structuredClone(sampleShared) : soloShared(project);
+  },
+  sharingServer: async () => 'https://sync.halden.dev',
+  shareProject: async (projectId, server = 'https://sync.halden.dev') => {
+    const next = save({ ...find(projectId), shared: { server: server.replace(/\/+$/, ''), id: projectId } });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  // Tidewater's team board lets the user in at once and offers to copy the local board's open tasks; any other link
+  // waits for an owner.
+  joinShared: async (link) => {
+    await delay();
+    const [server = '', id = ''] = link.trim().split('/join/');
+    if (!/^https?:\/\//.test(server) || !id) throw new Error('This is not a shared project’s link.');
+    const sharedId = id.replace(/\/+$/, '');
+    if (sharedId !== 'tidewater-team') {
+      if (!samplePending.some((j) => j.server === server && j.id === sharedId))
+        samplePending = [...samplePending, { server, id: sharedId, at: Date.now() }];
+      return { access: 'requested', project: null, localCopy: null };
+    }
+    const local = find('sample-tidewater');
+    sampleJoined.add(sharedId);
+    samplePending = samplePending.filter((j) => j.id !== sharedId);
+    const joined: Project = {
+      ...structuredClone(local),
+      id: 'sample-tidewater-team',
+      shared: { server, id: sharedId },
+      createdAt: Date.now(),
+      tasks: [],
+      views: [],
+    };
+    projects = [...projects.filter((p) => p.id !== joined.id), joined];
+    const openTasks = local.tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null).length;
+    return {
+      access: 'joined',
+      project: structuredClone(joined),
+      localCopy: { projectId: local.id, name: local.name, openTasks },
+    };
+  },
+  copyOpenTasks: async (from, to) => {
+    const open = find(from).tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null);
+    const copies = open.map((t) => ({ ...structuredClone(t), id: crypto.randomUUID() }));
+    return save({ ...find(to), tasks: [...find(to).tasks, ...copies] });
+  },
+  pendingJoins: async () => structuredClone(samplePending),
+  cancelJoin: async (server, id) => {
+    samplePending = samplePending.filter((j) => !(j.server === server && j.id === id));
+  },
+  // Tidewater's repository has a shared project the user is not in yet: the discovery banner.
+  sharedForRepo: async (projectId) =>
+    projectId === 'sample-tidewater'
+      ? [
+          {
+            id: 'tidewater-team',
+            name: 'Tidewater',
+            repo: 'halden/tidewater',
+            access: sharedAccess('tidewater-team'),
+            link: 'https://sync.halden.dev/join/tidewater-team',
+          },
+        ]
+      : [],
+  setSharedMember: async (projectId, login, role) => {
+    const members = sampleShared.members.filter((m) => m.login !== login);
+    sampleShared = {
+      ...sampleShared,
+      members: role ? [...members, { login, role }].sort((a, b) => a.login.localeCompare(b.login)) : members,
+      requests: sampleShared.requests.filter((r) => r.login !== login),
+    };
+    sharedChanged(projectId);
+  },
+  declineSharedRequest: async (projectId, login) => {
+    sampleShared = { ...sampleShared, requests: sampleShared.requests.filter((r) => r.login !== login) };
+    sharedChanged(projectId);
+  },
+  setSharedAutoAccept: async (projectId, on) => {
+    sampleShared = { ...sampleShared, autoAccept: on };
+    sharedChanged(projectId);
+  },
+  forceRelease: async (projectId, taskId) => {
+    sampleShared = { ...sampleShared, claims: sampleShared.claims.filter((c) => c.taskId !== taskId) };
+    sharedChanged(projectId);
+  },
+  leaveShared: async (projectId) => {
+    projects = projects.filter((p) => p.id !== projectId);
+    window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'removed', projectId } }));
   },
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
   projectReleases: async (projectId) => {

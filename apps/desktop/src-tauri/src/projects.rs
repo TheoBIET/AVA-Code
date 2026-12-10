@@ -298,6 +298,8 @@ pub fn update_service(
 pub fn remove_service(store: State<'_, Store>, project_id: String, service_id: String) -> Result<Project> {
     store.write(|d| {
         let project = find(d, &project_id)?;
+        // It unlinks tasks: not on a shared board that is read-only.
+        crate::sync::check_writable(project)?;
         // Its sub-services go with it.
         let removed: Vec<String> = project
             .services

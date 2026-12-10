@@ -446,6 +446,36 @@ export function onIdeOpenFile(handler: (path: string) => void): () => void {
   };
 }
 
+export type SharedEvent = { kind: 'changed' | 'removed' | 'joined'; projectId: string };
+
+/**
+ * A shared project's live state changed (`changed`), the user was removed from one (`removed`), or a request to join
+ * was approved (`joined`).
+ */
+export function onSharedEvent(handler: (event: SharedEvent) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) {
+    const listener = (event: Event) => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample backend sends a SharedEvent
+      if (event instanceof CustomEvent) handler(event.detail as SharedEvent);
+    };
+    window.addEventListener('ava-sample-shared', listener);
+    return () => window.removeEventListener('ava-sample-shared', listener);
+  }
+  const stops: UnlistenFn[] = [];
+  let gone = false;
+  const keep = (unlisten: UnlistenFn) => {
+    if (gone) unlisten();
+    else stops.push(unlisten);
+  };
+  void listen<string>('shared-changed', (e) => handler({ kind: 'changed', projectId: e.payload })).then(keep);
+  void listen<string>('shared-removed', (e) => handler({ kind: 'removed', projectId: e.payload })).then(keep);
+  void listen<string>('shared-joined', (e) => handler({ kind: 'joined', projectId: e.payload })).then(keep);
+  return () => {
+    gone = true;
+    for (const stop of stops) stop();
+  };
+}
+
 /** A project changed outside the UI (an agent, through the boards' MCP server). */
 export function onProjectChanged(handler: (project: Project) => void): () => void {
   if (!('__TAURI_INTERNALS__' in window)) {

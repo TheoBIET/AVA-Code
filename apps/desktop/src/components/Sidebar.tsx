@@ -1,4 +1,4 @@
-import { Folder, Plus, Settings, UserRound } from 'lucide-react';
+import { Folder, Plus, Settings, UserRound, Users } from 'lucide-react';
 import { type DragEvent, type ReactNode, useState } from 'react';
 
 import type { Project, RailEntry } from '@/lib/api';
@@ -109,16 +109,24 @@ export function Sidebar({
             openMenu(e, projectMenu(project));
           }}
           {...dragProps(project.id, false)}
-          className={`block rounded-[11px] transition-[transform,opacity,box-shadow] duration-100 active:translate-y-px ${
+          className={`relative block rounded-[11px] transition-[transform,opacity,box-shadow] duration-100 active:translate-y-px ${
             dragging === project.id ? 'opacity-40' : ''
           } ${hint === 'onto' ? 'ring-2 ring-accent ring-offset-2 ring-offset-window' : ''}`}
-          {...tipProps(project.name)}
+          {...tipProps(project.shared ? `${project.name} · shared` : project.name)}
         >
           <ProjectLogo
             project={project}
             loading={loadingIcons.has(project.id)}
             className="pointer-events-none size-9 bg-active text-sm"
           />
+          {project.shared && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-window"
+            >
+              <Users className="size-2.5 text-muted" />
+            </span>
+          )}
         </button>
       </RailItem>
     );

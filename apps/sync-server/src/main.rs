@@ -7,6 +7,7 @@
 //!   one Mac. Never set it on a server others reach.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use ava_sync::db::Db;
 use ava_sync::{AppState, Verifier, router};
@@ -32,6 +33,7 @@ async fn main() {
         _ => Verifier::GitHub(
             reqwest::Client::builder()
                 .user_agent("AVA-Code-sync")
+                .timeout(Duration::from_secs(10))
                 .build()
                 .expect("an HTTP client"),
         ),
@@ -40,10 +42,36 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("could not listen on {addr}: {e}"));
     eprintln!("ava-sync: listening on {addr}, data in {path}");
-    axum::serve(listener, router(AppState::new(db, verifier)))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+    let state = AppState::new(db, verifier);
+    let stopping = state.clone();
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(async move {
+            stop_signal().await;
+            eprintln!("ava-sync: stopping");
+            stopping.shut_down();
         })
         .await
         .expect("the server");
+}
+
+/// Ctrl-C, or SIGTERM: what Docker and Railway send to stop the container.
+async fn stop_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut term) => {
+                term.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = term => {}
+    }
 }

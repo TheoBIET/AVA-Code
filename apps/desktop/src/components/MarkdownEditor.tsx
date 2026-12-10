@@ -12,8 +12,11 @@ import { wikilinkAt } from '@/lib/vaultLinks';
 type Props = {
   /** Markdown. */
   value: string;
-  /** Called with the new Markdown when the editor loses focus, if it changed. */
-  onSave?: (markdown: string) => void;
+  /**
+   * Called with the new Markdown when the editor loses focus, if it changed. Resolving to false (the save was refused)
+   * puts the value back.
+   */
+  onSave?: (markdown: string) => Promise<boolean> | void;
   /** Called with the Markdown as it is typed. */
   onChange?: (markdown: string) => void;
   /** ⌘↵. */
@@ -24,6 +27,8 @@ type Props = {
   placeholder?: string;
   /** Makes `[[wikilinks]]` clickable: called with the note they name. */
   onWikilink?: (target: string) => void;
+  /** Shows the text without letting it change. */
+  readOnly?: boolean;
 };
 
 /**
@@ -39,6 +44,7 @@ export function MarkdownEditor({
   label,
   placeholder = '',
   onWikilink,
+  readOnly = false,
 }: Props) {
   // The editor is created once; its callbacks read the latest props through this ref.
   const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter, onWikilink });
@@ -59,6 +65,7 @@ export function MarkdownEditor({
     ],
     content: value,
     contentType: 'markdown',
+    editable: !readOnly,
     editorProps: {
       attributes: { class: 'markdown', 'aria-label': label, 'aria-multiline': 'true', role: 'textbox' },
       handleKeyDown: (_view, event) => {
@@ -104,9 +111,18 @@ export function MarkdownEditor({
     onUpdate: ({ editor: current }) => latest.current.onChange?.(withoutEmptyTasks(current.getMarkdown()).trim()),
     onBlur: ({ editor: current }) => {
       const markdown = withoutEmptyTasks(current.getMarkdown()).trim();
-      if (markdown !== latest.current.value.trim()) latest.current.onSave?.(markdown);
+      if (markdown === latest.current.value.trim()) return;
+      void Promise.resolve(latest.current.onSave?.(markdown)).then((saved) => {
+        if (saved === false) {
+          current.commands.setContent(latest.current.value, { contentType: 'markdown', emitUpdate: false });
+        }
+      });
     },
   });
+
+  useEffect(() => {
+    if (editor.isEditable === readOnly) editor.setEditable(!readOnly, false);
+  }, [editor, readOnly]);
 
   // A value set from outside (a message written by an agent, a field cleared): shown, unless it is what is typed.
   useEffect(() => {

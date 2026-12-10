@@ -23,9 +23,7 @@ use futures::Stream;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::broadcast;
-use tokio_stream::StreamExt;
-use tokio_stream::wrappers::BroadcastStream;
+use tokio::sync::{broadcast, watch};
 
 use db::{Claim, Db, Role};
 
@@ -44,19 +42,29 @@ pub struct AppState {
     seen: Mutex<HashMap<[u8; 32], (String, Instant)>>,
     channels: Mutex<HashMap<String, broadcast::Sender<String>>>,
     last_stamp: Mutex<u64>,
+    /// Turns true when the server stops: the event streams end, so a graceful shutdown does not wait on them.
+    closing: watch::Sender<bool>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
 
 impl AppState {
     pub fn new(db: Db, verifier: Verifier) -> Arc<Self> {
+        // Stamps go on from the latest stored one, should the clock now be behind it.
+        let last_stamp = db.last_stamp().unwrap_or(0);
         Arc::new(Self {
             db,
             verifier,
             seen: Mutex::new(HashMap::new()),
             channels: Mutex::new(HashMap::new()),
-            last_stamp: Mutex::new(0),
+            last_stamp: Mutex::new(last_stamp),
+            closing: watch::channel(false).0,
         })
+    }
+
+    /// Ends every event stream, now and from now on: call it when the server stops.
+    pub fn shut_down(&self) {
+        self.closing.send_replace(true);
     }
 
     /// Milliseconds since the epoch, never twice the same: every change gets its own stamp.
@@ -78,8 +86,11 @@ impl AppState {
             .clone()
     }
 
+    /// Tells the project's event streams, if any is open.
     fn publish(&self, project: &str, event: Value) {
-        let _ = self.channel(project).send(event.to_string());
+        if let Some(channel) = self.channels.lock().unwrap_or_else(|e| e.into_inner()).get(project) {
+            let _ = channel.send(event.to_string());
+        }
     }
 
     async fn login(&self, headers: &HeaderMap) -> Result<(String, String), ApiError> {
@@ -117,19 +128,21 @@ impl AppState {
 
     /// Whether the account can push to `owner/name`, which owners see on an access request.
     async fn can_push(&self, token: &str, repo: Option<&str>) -> bool {
-        let (Verifier::GitHub(client), Some(repo)) = (&self.verifier, repo) else {
-            return matches!(self.verifier, Verifier::Fixed(_));
-        };
-        let Ok(response) = client
-            .get(format!("https://api.github.com/repos/{repo}"))
-            .bearer_auth(token)
-            .send()
-            .await
-        else {
-            return false;
-        };
-        let body: Value = response.json().await.unwrap_or_default();
-        body["permissions"]["push"].as_bool().unwrap_or(false)
+        match (&self.verifier, repo) {
+            (Verifier::Fixed(_), _) => true,
+            (Verifier::GitHub(client), Some(repo)) => github_repo(client, token, repo)
+                .await
+                .is_some_and(|body| body["permissions"]["push"].as_bool().unwrap_or(false)),
+            _ => false,
+        }
+    }
+
+    /// Whether the account can read `owner/name` on GitHub. Fixed tokens read everything.
+    async fn can_read(&self, token: &str, repo: &str) -> bool {
+        match &self.verifier {
+            Verifier::Fixed(_) => true,
+            Verifier::GitHub(client) => github_repo(client, token, repo).await.is_some(),
+        }
     }
 
     fn role(&self, project: &str, login: &str) -> Result<Role, ApiError> {
@@ -174,6 +187,27 @@ impl AppState {
     }
 }
 
+/// GitHub's answer for a repository the account can read.
+async fn github_repo(client: &reqwest::Client, token: &str, repo: &str) -> Option<Value> {
+    let (owner, name) = repo.split_once('/')?;
+    let part = |p: &str| {
+        !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    if !part(owner) || !part(name) {
+        return None;
+    }
+    let response = client
+        .get(format!("https://api.github.com/repos/{owner}/{name}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json().await.ok()
+}
+
 async fn github_login(client: &reqwest::Client, token: &str) -> Option<String> {
     let response = client
         .get("https://api.github.com/user")
@@ -204,11 +238,21 @@ impl ApiError {
         }
     }
 
+    /// A database failure: logged here, kept from the client.
     fn internal(message: String) -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message,
-            access: None,
+        eprintln!("ava-sync: {message}");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The sync server could not do this. Try again.",
+        )
+    }
+
+    /// `set_member` and `remove_member`'s refusal to leave a project without an owner, else a failure.
+    fn membership(message: String) -> Self {
+        if message == db::LAST_OWNER {
+            Self::new(StatusCode::CONFLICT, db::LAST_OWNER)
+        } else {
+            Self::internal(message)
         }
     }
 }
@@ -318,9 +362,9 @@ struct RepoQuery {
 }
 
 /// The shared projects of a repository, with the caller's access to each: `owner`, `member`, `viewer`, `requested`
-/// or `none`.
+/// or `none`. Those with `none` are listed only to people who can read the repository on GitHub.
 async fn find_projects(State(s): Shared, headers: HeaderMap, Query(q): Query<RepoQuery>) -> ApiResult {
-    let (login, _) = s.login(&headers).await?;
+    let (login, token) = s.login(&headers).await?;
     let mut found = Vec::new();
     for project in s.db.projects_of_repo(&q.repo).map_err(ApiError::internal)? {
         let access = match s.db.role(&project.id, &login).map_err(ApiError::internal)? {
@@ -328,9 +372,16 @@ async fn find_projects(State(s): Shared, headers: HeaderMap, Query(q): Query<Rep
             None if s.db.has_request(&project.id, &login).map_err(ApiError::internal)? => "requested",
             None => "none",
         };
-        found.push(json!({ "id": project.id, "name": project.name, "repo": project.repo, "access": access }));
+        found.push((project, access));
     }
-    Ok(Json(json!({ "login": login, "projects": found })))
+    if found.iter().any(|(_, access)| *access == "none") && !s.can_read(&token, &q.repo).await {
+        found.retain(|(_, access)| *access != "none");
+    }
+    let projects: Vec<Value> = found
+        .into_iter()
+        .map(|(p, access)| json!({ "id": p.id, "name": p.name, "repo": p.repo, "access": access }))
+        .collect();
+    Ok(Json(json!({ "login": login, "projects": projects })))
 }
 
 /// The whole shared project as the caller may see it.
@@ -362,7 +413,8 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
 }
 
 /// The project's changes as they happen: `task`, `deleted`, `order`, `claims` and `access` (members or requests
-/// changed: fetch the snapshot again).
+/// changed: fetch the snapshot again). The stream ends when the caller is no longer a member (after one last
+/// `access`), and when the server stops.
 async fn events(
     State(s): Shared,
     headers: HeaderMap,
@@ -370,12 +422,27 @@ async fn events(
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let (login, _) = s.login(&headers).await?;
     s.role(&id, &login)?;
-    let stream = BroadcastStream::new(s.channel(&id).subscribe()).map(|message| {
-        Ok(match message {
-            Ok(data) => Event::default().data(data),
-            // Missed events: the client fetches the snapshot again.
-            Err(_) => Event::default().data(json!({ "kind": "access" }).to_string()),
-        })
+    let open = (s.channel(&id).subscribe(), s.closing.subscribe());
+    let stream = futures::stream::unfold(Some(open), move |open| {
+        let (s, id, login) = (s.clone(), id.clone(), login.clone());
+        async move {
+            let (mut messages, mut closing) = open?;
+            let data = tokio::select! {
+                message = messages.recv() => match message {
+                    Ok(data) => Some(data),
+                    // Missed events: the client fetches the snapshot again.
+                    Err(broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                },
+                _ = closing.wait_for(|closed| *closed) => return None,
+            };
+            let member = matches!(s.db.role(&id, &login), Ok(Some(_)));
+            let event = match data {
+                Some(data) if member => Event::default().data(data),
+                _ => Event::default().data(json!({ "kind": "access" }).to_string()),
+            };
+            Some((Ok(event), member.then_some((messages, closing))))
+        }
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
 }
@@ -450,20 +517,20 @@ async fn set_member(
     s.owner(&id, &login)?;
     let role = Role::parse(&body.role).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "Unknown role."))?;
     s.db.set_member(&id, &who.to_lowercase(), role)
-        .map_err(|e| ApiError::new(StatusCode::CONFLICT, &e))?;
+        .map_err(ApiError::membership)?;
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Removes a member (an owner's call), or leaves the project (anyone, for themselves).
+/// Removes a member (an owner's call), or leaves the project (any member, for themselves).
 async fn remove_member(State(s): Shared, headers: HeaderMap, Path((id, who)): Path<(String, String)>) -> ApiResult {
     let (login, _) = s.login(&headers).await?;
+    s.role(&id, &login)?;
     let who = who.to_lowercase();
     if who != login {
         s.owner(&id, &login)?;
     }
-    s.db.remove_member(&id, &who)
-        .map_err(|e| ApiError::new(StatusCode::CONFLICT, &e))?;
+    s.db.remove_member(&id, &who).map_err(ApiError::membership)?;
     s.publish(&id, json!({ "kind": "access" }));
     Ok(Json(json!({ "ok": true })))
 }
@@ -473,7 +540,8 @@ struct TaskChange {
     fields: Map<String, Value>,
 }
 
-/// Applies the fields someone changed in a task (or creates it) and tells every member.
+/// Applies the fields someone changed in a task (or creates it) and tells every member. New comments and activity
+/// entries must be the caller's (`login`) or their agents' (`login/claude`): others answer 400.
 async fn update_task(
     State(s): Shared,
     headers: HeaderMap,
@@ -484,14 +552,15 @@ async fn update_task(
     s.writer(&id, &login)?;
     match s
         .db
-        .update_task(&id, &task, &body.fields, s.now())
+        .update_task(&id, &task, &body.fields, &login, s.now())
         .map_err(ApiError::internal)?
     {
-        Some(merged) => {
+        Ok(Some(merged)) => {
             s.publish(&id, json!({ "kind": "task", "task": merged, "by": login }));
             Ok(Json(json!({ "task": merged })))
         }
-        None => Ok(Json(json!({ "deleted": true }))),
+        Ok(None) => Ok(Json(json!({ "deleted": true }))),
+        Err(refused) => Err(ApiError::new(StatusCode::BAD_REQUEST, &refused)),
     }
 }
 
@@ -607,12 +676,53 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    fn app() -> Router {
-        let tokens = HashMap::from([
+    fn fixed() -> Verifier {
+        Verifier::Fixed(HashMap::from([
             ("ta".to_owned(), "Alice".to_owned()),
             ("tb".to_owned(), "bob".to_owned()),
-        ]);
-        router(AppState::new(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens)))
+        ]))
+    }
+
+    fn app() -> Router {
+        router(AppState::new(Db::open(":memory:").unwrap(), fixed()))
+    }
+
+    /// Alice's project, with Bob in it as a member. Returns its id.
+    async fn shared(app: &Router) -> String {
+        let (_, created) = call(
+            app,
+            "POST",
+            "/projects",
+            "ta",
+            json!({ "name": "Store", "repo": "halden/store", "tasks": [{ "id": "t1", "title": "Cart" }] }),
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        let (status, _) = call(
+            app,
+            "PUT",
+            &format!("/projects/{id}/members/bob"),
+            "ta",
+            json!({ "role": "member" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        id
+    }
+
+    /// The whole body of an event stream, once it ends; `None` when it is still open after five seconds.
+    async fn events_until_end(app: &Router, id: &str, token: &str) -> tokio::task::JoinHandle<Option<String>> {
+        let request = Request::builder()
+            .uri(format!("/projects/{id}/events"))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        tokio::spawn(async move {
+            let body = tokio::time::timeout(Duration::from_secs(5), response.into_body().collect()).await;
+            Some(String::from_utf8_lossy(&body.ok()?.ok()?.to_bytes()).into_owned())
+        })
     }
 
     async fn call(app: &Router, method: &str, uri: &str, token: &str, body: Value) -> (StatusCode, Value) {
@@ -746,5 +856,152 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let (status, _) = call(&app, "GET", "/projects/missing", "ta", Value::Null).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_removed_member_stops_hearing_the_project() {
+        let app = app();
+        let id = shared(&app).await;
+        let stream = events_until_end(&app, &id, "tb").await;
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/projects/{id}/members/bob"),
+            "ta",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "title": "Secret" } }),
+        )
+        .await;
+        let body = stream.await.unwrap().expect("the stream ends");
+        assert!(body.contains("access"), "one last access event");
+        assert!(!body.contains("Secret"));
+    }
+
+    #[tokio::test]
+    async fn streams_end_when_the_server_stops() {
+        let state = AppState::new(Db::open(":memory:").unwrap(), fixed());
+        let app = router(state.clone());
+        let id = shared(&app).await;
+        let stream = events_until_end(&app, &id, "ta").await;
+        state.shut_down();
+        assert!(stream.await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn only_members_leave() {
+        let state = AppState::new(Db::open(":memory:").unwrap(), fixed());
+        let app = router(state.clone());
+        let (_, created) = call(&app, "POST", "/projects", "ta", json!({ "name": "Store" })).await;
+        let id = created["id"].as_str().unwrap();
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/projects/{id}/members/bob"),
+            "tb",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&app, "DELETE", "/projects/nope/members/bob", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(state.channels.lock().unwrap().is_empty(), "no channel for nobody");
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/projects/{id}/members/alice"),
+            "ta",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "the last owner stays");
+    }
+
+    #[tokio::test]
+    async fn stamps_go_on_after_the_clock_went_back() {
+        let db = Db::open(":memory:").unwrap();
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let ahead = wall + 24 * 3600 * 1000;
+        let id = db
+            .create_project(
+                "Store",
+                None,
+                "alice",
+                &[json!({ "id": "t1", "title": "A" })],
+                &[],
+                ahead,
+            )
+            .unwrap();
+        let app = router(AppState::new(db, fixed()));
+        let change = json!({ "fields": { "title": "B" } });
+        let (status, changed) = call(&app, "PUT", &format!("/projects/{id}/tasks/t1"), "ta", change).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(changed["task"]["title"], "B", "not dropped behind the stored stamps");
+    }
+
+    #[tokio::test]
+    async fn new_comments_are_by_their_sender() {
+        let app = app();
+        let id = shared(&app).await;
+        let uri = format!("/projects/{id}/tasks/t1");
+        let mine = json!({ "fields": { "comments": [{ "id": "c1", "author": "bob", "createdAt": 1 }],
+            "activity": [{ "at": 1, "actor": "bob/claude", "action": "commented" }] } });
+        let (status, _) = call(&app, "PUT", &uri, "tb", mine).await;
+        assert_eq!(status, StatusCode::OK);
+        let forged = json!({ "fields": { "comments": [
+            { "id": "c1", "author": "bob", "createdAt": 1 },
+            { "id": "c2", "author": "alice", "createdAt": 2 },
+        ] } });
+        let (status, _) = call(&app, "PUT", &uri, "tb", forged).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let theirs = json!({ "fields": { "comments": [
+            { "id": "c1", "author": "bob", "createdAt": 1 },
+            { "id": "c2", "author": "Alice", "createdAt": 2 },
+        ] } });
+        let (status, _) = call(&app, "PUT", &uri, "ta", theirs).await;
+        assert_eq!(status, StatusCode::OK, "Bob's comment is already there");
+    }
+
+    #[tokio::test]
+    async fn strangers_find_only_what_they_may_read() {
+        // GitHub through a closed port: nobody can read any repository.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let client = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).unwrap())
+            .build()
+            .unwrap();
+        let state = AppState::new(Db::open(":memory:").unwrap(), Verifier::GitHub(client));
+        for (token, login) in [("ta", "alice"), ("tb", "bob")] {
+            let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+            state
+                .seen
+                .lock()
+                .unwrap()
+                .insert(hash, (login.to_owned(), Instant::now()));
+        }
+        let app = router(state);
+        let body = json!({ "name": "Store", "repo": "halden/store" });
+        let (_, created) = call(&app, "POST", "/projects", "ta", body).await;
+        let id = created["id"].as_str().unwrap();
+        let (_, found) = call(&app, "GET", "/projects?repo=halden/store", "ta", Value::Null).await;
+        assert_eq!(found["projects"][0]["access"], "owner");
+        let (status, found) = call(&app, "GET", "/projects?repo=halden/store", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found["login"], "bob");
+        assert_eq!(found["projects"], json!([]), "Bob cannot read the repository");
+        call(&app, "POST", &format!("/projects/{id}/requests"), "tb", Value::Null).await;
+        let (_, found) = call(&app, "GET", "/projects?repo=halden/store", "tb", Value::Null).await;
+        assert_eq!(found["projects"][0]["access"], "requested");
     }
 }

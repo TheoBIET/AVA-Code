@@ -5,9 +5,11 @@ import { useState } from 'react';
 
 import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
+import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
 import { PRIORITIES, STATUSES } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { LoginAvatar } from './LoginAvatar';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Button, IconButton } from './ui';
 
@@ -105,23 +107,25 @@ export function tagsOf(tasks: Task[]): string[] {
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
 }
 
-const AGENT_NAMES: Record<string, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  antigravity: 'Antigravity',
-  kilo: 'Kilo',
-};
+/**
+ * Who did it: `you` and `agent` here, `agent/claude` for an agent AVA started; on a shared board the GitHub login,
+ * `theo`, or `theo/claude` for that person's agent.
+ */
+function actorParts(actor: TaskActor): { login: string | null; agent: string | null } {
+  if (actor === 'you') return { login: null, agent: null };
+  if (actor === 'agent') return { login: null, agent: 'agent' };
+  const [first = '', second] = actor.split('/');
+  if (first === 'agent') return { login: null, agent: second ?? 'agent' };
+  return { login: first, agent: second ?? null };
+}
 
-/** Who did it: `you`, `agent`, or `agent/claude` for an agent AVA started, which says which one it is. */
 export const actorName = (actor: TaskActor) => {
-  if (actor === 'you') return 'You';
-  if (actor === 'agent') return 'An agent';
-  if (actor.startsWith('agent/')) {
-    const kind = actor.slice('agent/'.length);
-    return AGENT_NAMES[kind] ?? kind;
-  }
-  return actor;
+  const { login, agent } = actorParts(actor);
+  if (!login && !agent) return 'You';
+  const name = agent && agent !== 'agent' ? agentName(agent) : null;
+  if (!login) return name ?? 'An agent';
+  if (agent) return `${name ?? 'Agent'} · ${login}`;
+  return login;
 };
 
 const statusLabel = (id?: string | null) => STATUSES.find((s) => s.id === id)?.label ?? id ?? '';
@@ -179,6 +183,9 @@ export function TaskActivityFeed({
 }) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const shared = useSharedContext();
+  // A shared board offline, or the user a viewer: the thread reads, takes no comment.
+  const readOnly = useReadOnly();
   const entries: Entry[] = [
     ...(task.comments ?? []).map((comment) => ({ at: comment.createdAt, comment })),
     // A comment shows itself.
@@ -203,6 +210,8 @@ export function TaskActivityFeed({
               <CommentItem
                 key={entry.comment.id}
                 comment={entry.comment}
+                me={shared?.login ?? null}
+                readOnly={readOnly}
                 onDelete={() => void actions.deleteTaskComment(project.id, task.id, entry.comment.id)}
               />
             ) : (
@@ -223,31 +232,53 @@ export function TaskActivityFeed({
           )}
         </ol>
       )}
-      <div className="flex flex-col gap-2 rounded-lg border border-border bg-window/40 px-3 py-2 focus-within:border-border-strong">
-        <MarkdownEditor
-          label="Comment"
-          placeholder="Leave a comment…"
-          value={draft}
-          onChange={setDraft}
-          onSubmit={() => void send()}
-        />
-        <div className="flex items-center justify-end gap-2">
-          <span className="text-xs text-faint">⌘↵</span>
-          <Button variant="primary" disabled={!draft.trim() || sending} onClick={() => void send()}>
-            Comment
-          </Button>
+      {!readOnly && (
+        <div className="flex flex-col gap-2 rounded-lg border border-border bg-window/40 px-3 py-2 focus-within:border-border-strong">
+          <MarkdownEditor
+            label="Comment"
+            placeholder="Leave a comment…"
+            value={draft}
+            onChange={setDraft}
+            onSubmit={() => void send()}
+          />
+          <div className="flex items-center justify-end gap-2">
+            <span className="text-xs text-faint">⌘↵</span>
+            <Button variant="primary" disabled={!draft.trim() || sending} onClick={() => void send()}>
+              Comment
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }
 
 export function ActorMark({ actor }: { actor: TaskActor }) {
-  if (actor === 'you') return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
+  const { login, agent } = actorParts(actor);
+  if (login)
+    return (
+      <span className="relative shrink-0" aria-hidden>
+        <LoginAvatar login={login} className="size-4 text-[9px]" />
+        {agent && (
+          <Bot className="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-panel text-accent ring-1 ring-panel" />
+        )}
+      </span>
+    );
+  if (!agent) return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
   return <Bot className="size-3.5 shrink-0 text-accent" aria-hidden />;
 }
 
-function CommentItem({ comment, onDelete }: { comment: TaskComment; onDelete: () => void }) {
+function CommentItem({
+  comment,
+  me,
+  readOnly,
+  onDelete,
+}: {
+  comment: TaskComment;
+  me: string | null;
+  readOnly: boolean;
+  onDelete: () => void;
+}) {
   const html = DOMPurify.sanitize(marked.parse(comment.body, { async: false }));
   return (
     <li className="group/comment flex flex-col gap-1 rounded-lg border border-border px-3 py-2.5">
@@ -257,7 +288,7 @@ function CommentItem({ comment, onDelete }: { comment: TaskComment; onDelete: ()
         <span className="text-faint" title={new Date(comment.createdAt).toLocaleString()}>
           {formatAgo(comment.createdAt / 1000)}
         </span>
-        {comment.author === 'you' && (
+        {!readOnly && (comment.author === 'you' || (me !== null && comment.author === me)) && (
           <IconButton
             label="Delete the comment"
             onClick={onDelete}

@@ -14,6 +14,7 @@ import { ProfileView } from './components/profile/ProfileView';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
+import { JoinSharedDialog } from './components/SharedBanner';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
@@ -208,6 +209,7 @@ export function App() {
       'openKeybindings',
       'profile',
       'newProject',
+      'joinShared',
       'nextProject',
       'previousProject',
       ...PROJECT_COMMANDS,
@@ -228,6 +230,7 @@ export function App() {
       } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
       else if (id === 'openKeybindings') void api.openKeybindingsFile();
       else if (id === 'newProject') setCreating(true);
+      else if (id === 'joinShared') setJoining('');
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
       else if (id === 'zoomReset') zoom(0);
@@ -246,6 +249,8 @@ export function App() {
   );
 
   const [creating, setCreating] = useState(false);
+  /** The join dialog, with the link it starts from. */
+  const [joining, setJoining] = useState<string | null>(null);
 
   async function createProject(name: string) {
     const project = await actions.createProject(name, '');
@@ -319,6 +324,7 @@ export function App() {
                     onOpenSettings={() => setSettings('accounts')}
                     tab={projectTab}
                     onTab={setProjectTab}
+                    onJoinShared={setJoining}
                   />
                 </div>
               );
@@ -334,6 +340,17 @@ export function App() {
           )}
         </main>
       </div>
+
+      {joining !== null && (
+        <JoinSharedDialog
+          link={joining}
+          onJoined={(project) => {
+            actions.replaceProject(project);
+            openProject(project.id);
+          }}
+          onClose={() => setJoining(null)}
+        />
+      )}
 
       {creating && (
         <NewProjectDialog onCreate={createProject} onOpenFolder={openFolder} onClose={() => setCreating(false)} />
@@ -352,6 +369,7 @@ export function App() {
             // After the project view is on screen.
             requestAnimationFrame(() => requestOpenFile(path, line));
           }}
+          onJoinShared={setJoining}
           onClose={() => setPalette(null)}
         />
       )}

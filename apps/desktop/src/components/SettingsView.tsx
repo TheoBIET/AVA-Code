@@ -4,8 +4,10 @@ import DOMPurify from 'dompurify';
 import {
   Bot,
   ChartColumn,
+  Check,
   Code2,
   Coffee,
+  Copy,
   Download,
   ExternalLink,
   Globe,
@@ -16,6 +18,7 @@ import {
   GitCommitHorizontal,
   Info,
   Link2,
+  LogOut,
   type LucideIcon,
   Palette,
   PawPrint,
@@ -26,6 +29,7 @@ import {
   Smile,
   Sparkles,
   SquareTerminal,
+  Users,
   X,
   History,
 } from 'lucide-react';
@@ -43,6 +47,7 @@ import {
   type MacosPermissionId,
   type MacosPermissionStatus,
   type Project,
+  type SharedRole,
   type SpeechStatus,
   api,
   errorMessage,
@@ -51,6 +56,7 @@ import {
 } from '@/lib/api';
 import { AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
+import { formatAgo } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
@@ -62,6 +68,7 @@ import {
   CODEX_MODES,
   sessionAgent,
 } from '@/lib/sessionAgent';
+import { refreshShared, useShared } from '@/lib/shared';
 import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
@@ -76,8 +83,10 @@ import { BrowserSettings } from './BrowserSettings';
 import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
+import { LoginAvatar } from './LoginAvatar';
 import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
+import { useOverlay } from './Overlay';
 import { CompanionSettings } from './pets/CompanionSettings';
 import { ProjectHistory } from './ProjectHistory';
 import { Skeleton } from './Skeleton';
@@ -321,7 +330,9 @@ export function SettingsModal({
           </header>
           <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
             <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
-              {section === 'project' && project && <ProjectSettingsPage project={project} agents={agents} />}
+              {section === 'project' && project && (
+                <ProjectSettingsPage project={project} agents={agents} onLeft={onClose} />
+              )}
               {section === 'history' && project && <ProjectHistory project={project} />}
               {section === 'accounts' && (
                 <Group
@@ -1184,7 +1195,16 @@ function FieldSelect(props: ComponentProps<typeof Select>) {
  * The open project's own settings, over the user's: an agent, its permissions, the accounts it launches with, the
  * agent that writes commit messages. "Default" follows the user's setting.
  */
-function ProjectSettingsPage({ project, agents }: { project: Project; agents: Agents }) {
+function ProjectSettingsPage({
+  project,
+  agents,
+  onLeft,
+}: {
+  project: Project;
+  agents: Agents;
+  /** The user left the shared project: it is gone from AVA, and its settings with it. */
+  onLeft: () => void;
+}) {
   const own = project.settings ?? {};
   const set = (key: string, value: string) =>
     void api.setProjectSetting(project.id, key, value === '' ? null : value).catch(() => {});
@@ -1304,6 +1324,7 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
         )}
       </Group>
       <RailwaySettings project={project} />
+      <SharingSettings project={project} onLeft={onLeft} />
     </>
   );
 }
@@ -1370,3 +1391,229 @@ function RailwaySettings({ project }: { project: Project }) {
     </Group>
   );
 }
+
+/** Sharing the project's board with a team: the link, members and their roles, requests to join, leaving. */
+function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => void }) {
+  const shared = useShared(project);
+  const { confirm } = useOverlay();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  // The sync server to share on: the user's, unless changed here.
+  const [server, setServer] = useState<string | null>(null);
+  const [defaultServer, setDefaultServer] = useState('');
+  // What each request is approved as.
+  const [approveAs, setApproveAs] = useState<Record<string, SharedRole>>({});
+  const local = !project.shared;
+  useEffect(() => {
+    if (!local) return;
+    let alive = true;
+    void api.sharingServer().then(
+      (url) => alive && setDefaultServer(url),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [local]);
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      refreshShared(project.id);
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  async function leave() {
+    const ok = await confirm({
+      title: `Leave ${project.name}?`,
+      body: 'It goes from AVA, with its shared board; its folder stays on this Mac.',
+      confirmLabel: 'Leave',
+      danger: true,
+    });
+    if (ok && (await act(() => api.leaveShared(project.id)))) onLeft();
+  }
+
+  if (local) {
+    const url = (server ?? defaultServer).trim();
+    return (
+      <Group
+        title="Sharing"
+        detail="Put this board on the team's sync server: everyone who joins sees the same tasks live, and agents claim theirs so two never take the same one."
+      >
+        <div className="rounded-lg border border-border px-4">
+          <Row label="Sync server" detail="Where the board lives. Your team runs it, or uses a shared one.">
+            <Input
+              aria-label="Sync server"
+              placeholder="https://sync.example.com"
+              className="w-64 font-mono text-xs"
+              value={server ?? defaultServer}
+              onChange={(e) => setServer(e.target.value)}
+            />
+          </Row>
+        </div>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="secondary"
+            disabled={busy || !url}
+            onClick={() => void act(() => api.shareProject(project.id, url))}
+          >
+            <Users className="size-4" />
+            {busy ? 'Sharing…' : 'Share this project'}
+          </Button>
+          {error && <p className="text-[13px] text-danger">{error}</p>}
+        </div>
+      </Group>
+    );
+  }
+  const owner = shared?.role === 'owner';
+  return (
+    <Group
+      title="Sharing"
+      detail={
+        shared && !shared.online && shared.error !== 'Connecting…'
+          ? `Offline: ${shared.error ?? 'the sync server does not answer'}. The board is read-only until it reconnects.`
+          : 'The board lives on the team’s sync server. Send the link to a teammate: an owner approves them.'
+      }
+    >
+      <div className="rounded-lg border border-border px-4">
+        <Row label="Link" detail={shared?.link ?? 'Connecting…'}>
+          <Button
+            variant="secondary"
+            disabled={!shared}
+            onClick={() => {
+              if (!shared) return;
+              void navigator.clipboard.writeText(shared.link).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              });
+            }}
+          >
+            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+        </Row>
+        {owner && (
+          <Row label="Let people in at once" detail="Anyone who can push to the repository joins without approval.">
+            <Toggle
+              label="Let people in at once"
+              on={shared.autoAccept}
+              onChange={(on) => void act(() => api.setSharedAutoAccept(project.id, on))}
+            />
+          </Row>
+        )}
+      </div>
+      {owner && shared.requests.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h4 className="text-[13px] font-medium text-muted">Asking to join</h4>
+          <ul className="rounded-lg border border-border px-4">
+            {shared.requests.map((r) => {
+              const role = approveAs[r.login] ?? 'member';
+              return (
+                <li key={r.login} className="flex items-center gap-3 border-b border-border py-3 last:border-b-0">
+                  <LoginAvatar login={r.login} />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="font-medium">{r.login}</span>
+                    <span className="text-[13px] text-muted">
+                      {r.canPush ? 'Can push to the repository' : 'Cannot push to the repository'} ·{' '}
+                      {formatAgo(r.at / 1000)}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void act(() => api.declineSharedRequest(project.id, r.login))}
+                  >
+                    Decline
+                  </Button>
+                  <FieldSelect
+                    aria-label={`Approve ${r.login} as`}
+                    value={role}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setApproveAs((all) => ({ ...all, [r.login]: e.target.value === 'viewer' ? 'viewer' : 'member' }))
+                    }
+                  >
+                    <option value="member">As member</option>
+                    <option value="viewer">As viewer</option>
+                  </FieldSelect>
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => void act(() => api.setSharedMember(project.id, r.login, role))}
+                  >
+                    Approve
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {shared && shared.members.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h4 className="text-[13px] font-medium text-muted">Members</h4>
+          <ul className="rounded-lg border border-border px-4">
+            {shared.members.map((m) => (
+              <li key={m.login} className="flex items-center gap-3 border-b border-border py-2.5 last:border-b-0">
+                <LoginAvatar login={m.login} />
+                <span className="min-w-0 flex-1 font-medium">
+                  {m.login}
+                  {m.login === shared.login && <span className="ml-1.5 font-normal text-muted">(you)</span>}
+                </span>
+                {owner && m.login !== shared.login ? (
+                  <>
+                    <FieldSelect
+                      aria-label={`${m.login}'s role`}
+                      value={m.role}
+                      disabled={busy}
+                      onChange={(e) =>
+                        void act(() =>
+                          api.setSharedMember(
+                            project.id,
+                            m.login,
+                            ROLES.find((role) => role === e.target.value) ?? 'member',
+                          ),
+                        )
+                      }
+                    >
+                      <option value="owner">Owner</option>
+                      <option value="member">Member</option>
+                      <option value="viewer">Viewer</option>
+                    </FieldSelect>
+                    <IconButton
+                      label={`Remove ${m.login}`}
+                      disabled={busy}
+                      onClick={() => void act(() => api.setSharedMember(project.id, m.login, null))}
+                    >
+                      <X className="size-4" />
+                    </IconButton>
+                  </>
+                ) : (
+                  <span className="text-[13px] text-muted">{ROLE_LABELS[m.role]}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="flex items-center gap-3">
+        <Button variant="danger" disabled={busy} onClick={() => void leave()}>
+          <LogOut className="size-4" />
+          Leave the shared project…
+        </Button>
+        {error && <p className="text-[13px] text-danger">{error}</p>}
+      </div>
+    </Group>
+  );
+}
+
+const ROLES: SharedRole[] = ['owner', 'member', 'viewer'];
+const ROLE_LABELS: Record<SharedRole, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };

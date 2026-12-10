@@ -3,12 +3,15 @@
 
 use std::sync::Mutex;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 /// A claim nobody renewed for this long is free again: AVA renews its agents' claims every few minutes.
 pub const CLAIM_TTL_MS: u64 = 15 * 60 * 1000;
+
+/// What `set_member` and `remove_member` answer when the change would leave a project without an owner.
+pub const LAST_OWNER: &str = "A shared project keeps at least one owner.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -234,52 +237,60 @@ impl Db {
         rows.collect::<std::result::Result<_, _>>().map_err(sql)
     }
 
-    /// Adds a member or changes their role, and drops their request. The last owner cannot step down.
+    /// Adds a member or changes their role, and drops their request. The last owner cannot step down: the count and
+    /// the write share one transaction, so two owners stepping down at once leave one.
     pub fn set_member(&self, project: &str, login: &str, role: Role) -> Result<()> {
-        if role != Role::Owner && self.is_last_owner(project, login)? {
-            return Err("A shared project keeps at least one owner.".into());
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        if role != Role::Owner && is_last_owner(&tx, project, login)? {
+            return Err(LAST_OWNER.into());
         }
-        let conn = self.conn();
-        conn.execute(
+        tx.execute(
             "INSERT INTO members (project_id, login, role) VALUES (?1, ?2, ?3)
              ON CONFLICT (project_id, login) DO UPDATE SET role = excluded.role",
             params![project, login, role.as_str()],
         )
         .map_err(sql)?;
-        conn.execute(
+        tx.execute(
             "DELETE FROM requests WHERE project_id = ?1 AND login = ?2",
             [project, login],
         )
         .map_err(sql)?;
-        Ok(())
+        tx.commit().map_err(sql)
     }
 
     pub fn remove_member(&self, project: &str, login: &str) -> Result<()> {
-        if self.is_last_owner(project, login)? {
-            return Err("A shared project keeps at least one owner.".into());
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        if is_last_owner(&tx, project, login)? {
+            return Err(LAST_OWNER.into());
         }
-        self.conn()
-            .execute(
-                "DELETE FROM members WHERE project_id = ?1 AND login = ?2",
-                [project, login],
-            )
-            .map(|_| ())
-            .map_err(sql)
+        tx.execute(
+            "DELETE FROM members WHERE project_id = ?1 AND login = ?2",
+            [project, login],
+        )
+        .map_err(sql)?;
+        tx.commit().map_err(sql)
     }
 
-    fn is_last_owner(&self, project: &str, login: &str) -> Result<bool> {
-        if self.role(project, login)? != Some(Role::Owner) {
-            return Ok(false);
-        }
-        let owners: i64 = self
-            .conn()
+    /// The latest stamp the data holds, so a server whose clock went back still stamps every change after it.
+    pub fn last_stamp(&self) -> Result<u64> {
+        self.conn()
             .query_row(
-                "SELECT count(*) FROM members WHERE project_id = ?1 AND role = 'owner'",
-                [project],
-                |row| row.get(0),
+                "SELECT max(stamp) FROM (
+                   SELECT max(j.value) AS stamp FROM tasks t, json_each(t.stamps) j WHERE j.type = 'integer'
+                   UNION ALL SELECT max(created_at) FROM projects
+                   UNION ALL SELECT max(at) FROM requests
+                   UNION ALL SELECT max(heartbeat) FROM claims)",
+                [],
+                |row| row.get::<_, Option<i64>>(0),
             )
-            .map_err(sql)?;
-        Ok(owners <= 1)
+            .map(|stamp| stamp.unwrap_or(0).max(0) as u64)
+            .map_err(sql)
     }
 
     pub fn add_request(&self, project: &str, login: &str, can_push: bool, now: u64) -> Result<()> {
@@ -344,9 +355,17 @@ impl Db {
             .collect())
     }
 
-    /// Applies the fields one person changed in a task (a new task when the id is new) and returns the task as it is
-    /// now, or `None` when it was deleted in the meantime: a deleted task stays deleted.
-    pub fn update_task(&self, project: &str, id: &str, fields: &Map<String, Value>, now: u64) -> Result<Option<Value>> {
+    /// Applies the fields `login` changed in a task (a new task when the id is new) and returns the task as it is now,
+    /// or `None` when it was deleted in the meantime: a deleted task stays deleted. A new comment or activity entry by
+    /// anyone but `login` or its agents is refused (`Err`), with nothing written.
+    pub fn update_task(
+        &self,
+        project: &str,
+        id: &str,
+        fields: &Map<String, Value>,
+        login: &str,
+        now: u64,
+    ) -> Result<std::result::Result<Option<Value>, String>> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(sql)?;
         let row: Option<(String, String, bool)> = tx
@@ -358,7 +377,7 @@ impl Db {
             .optional()
             .map_err(sql)?;
         let (mut data, mut stamps) = match row {
-            Some((_, _, true)) => return Ok(None),
+            Some((_, _, true)) => return Ok(Ok(None)),
             Some((data, stamps, false)) => (object(&data), object(&stamps)),
             None => {
                 let mut data = Map::new();
@@ -366,6 +385,11 @@ impl Db {
                 (data, Map::new())
             }
         };
+        if let Some(who) = stranger(&data, &stamps, fields, login) {
+            return Ok(Err(format!(
+                "New comments and activity are by {login} or {login}/<agent>, not by {who}."
+            )));
+        }
         merge(&mut data, &mut stamps, fields, now);
         let task = Value::Object(data);
         tx.execute(
@@ -374,7 +398,7 @@ impl Db {
         )
         .map_err(sql)?;
         tx.commit().map_err(sql)?;
-        Ok(Some(task))
+        Ok(Ok(Some(task)))
     }
 
     pub fn delete_task(&self, project: &str, id: &str) -> Result<()> {
@@ -512,6 +536,65 @@ impl Db {
     }
 }
 
+fn is_last_owner(conn: &Connection, project: &str, login: &str) -> Result<bool> {
+    let role: Option<String> = conn
+        .query_row(
+            "SELECT role FROM members WHERE project_id = ?1 AND login = ?2",
+            [project, login],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql)?;
+    if role.as_deref() != Some(Role::Owner.as_str()) {
+        return Ok(false);
+    }
+    let owners: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM members WHERE project_id = ?1 AND role = 'owner'",
+            [project],
+            |row| row.get(0),
+        )
+        .map_err(sql)?;
+    Ok(owners <= 1)
+}
+
+/// The author of the first comment or activity entry new to the task that is neither `login` nor one of its agents
+/// (`login/claude`). Entries the task already has, or comments deleted from it, keep whatever author they have.
+fn stranger(
+    data: &Map<String, Value>,
+    stamps: &Map<String, Value>,
+    fields: &Map<String, Value>,
+    login: &str,
+) -> Option<String> {
+    let mine = |who: Option<&Value>| {
+        who.and_then(Value::as_str)
+            .map(str::to_lowercase)
+            .is_some_and(|who| who == login || who.strip_prefix(login).is_some_and(|rest| rest.starts_with('/')))
+    };
+    let name = |who: Option<&Value>| who.and_then(Value::as_str).unwrap_or("nobody").to_owned();
+    let list = |map: &Map<String, Value>, key: &str| -> Vec<Value> {
+        map.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+    };
+    let deleted: Vec<Value> = [list(stamps, "deletedComments"), list(fields, "deletedComments")].concat();
+    let comments = list(data, "comments");
+    for comment in list(fields, "comments") {
+        // A comment without an id is never merged.
+        let Some(id) = comment.get("id") else { continue };
+        let known = deleted.contains(id) || comments.iter().any(|c| c.get("id") == Some(id));
+        if !known && !mine(comment.get("author")) {
+            return Some(name(comment.get("author")));
+        }
+    }
+    // The activity merges by the whole entry, as text: the same test here.
+    let activity: Vec<String> = list(data, "activity").iter().map(Value::to_string).collect();
+    for entry in list(fields, "activity") {
+        if !activity.contains(&entry.to_string()) && !mine(entry.get("actor")) {
+            return Some(name(entry.get("actor")));
+        }
+    }
+    None
+}
+
 fn object(text: &str) -> Map<String, Value> {
     serde_json::from_str(text).unwrap_or_default()
 }
@@ -600,15 +683,19 @@ mod tests {
                 10,
             )
             .unwrap();
-        db.update_task(&id, "t1", &fields(json!({"title": "B"})), 20).unwrap();
+        db.update_task(&id, "t1", &fields(json!({"title": "B"})), "alice", 20)
+            .unwrap()
+            .unwrap();
         let task = db
-            .update_task(&id, "t1", &fields(json!({"status": "done"})), 21)
+            .update_task(&id, "t1", &fields(json!({"status": "done"})), "alice", 21)
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(task["title"], "B", "a change to another field keeps this one");
         assert_eq!(task["status"], "done");
         let stale = db
-            .update_task(&id, "t1", &fields(json!({"title": "old"})), 15)
+            .update_task(&id, "t1", &fields(json!({"title": "old"})), "alice", 15)
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(stale["title"], "B", "an older write loses");
@@ -651,7 +738,8 @@ mod tests {
             .unwrap();
         db.delete_task(&id, "t1").unwrap();
         assert!(
-            db.update_task(&id, "t1", &fields(json!({"title": "B"})), 2)
+            db.update_task(&id, "t1", &fields(json!({"title": "B"})), "alice", 2)
+                .unwrap()
                 .unwrap()
                 .is_none()
         );
@@ -714,5 +802,64 @@ mod tests {
         db.set_member(&id, "bob", Role::Owner).unwrap();
         db.set_member(&id, "alice", Role::Member).unwrap();
         assert_eq!(db.role(&id, "alice").unwrap(), Some(Role::Member));
+    }
+
+    #[test]
+    fn owners_stepping_down_at_once_leave_one() {
+        let db = db();
+        for _ in 0..50 {
+            let id = db.create_project("P", None, "alice", &[], &[], 1).unwrap();
+            db.set_member(&id, "bob", Role::Owner).unwrap();
+            std::thread::scope(|s| {
+                s.spawn(|| db.set_member(&id, "alice", Role::Viewer));
+                s.spawn(|| db.remove_member(&id, "bob"));
+            });
+            let members = db.members(&id).unwrap();
+            assert_eq!(members.iter().filter(|m| m.role == Role::Owner).count(), 1);
+        }
+    }
+
+    #[test]
+    fn the_last_stamp_is_the_latest_stored() {
+        let db = db();
+        assert_eq!(db.last_stamp().unwrap(), 0);
+        let id = db
+            .create_project("P", None, "alice", &[json!({"id": "t1", "title": "A"})], &[], 10)
+            .unwrap();
+        assert_eq!(db.last_stamp().unwrap(), 10);
+        db.update_task(
+            &id,
+            "t1",
+            &fields(json!({"title": "B", "deletedComments": ["c"]})),
+            "alice",
+            500,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(db.last_stamp().unwrap(), 500);
+    }
+
+    #[test]
+    fn new_entries_are_by_their_sender() {
+        let db = db();
+        let old = json!({"id": "c0", "author": "carol", "createdAt": 1});
+        let id = db
+            .create_project("P", None, "alice", &[json!({"id": "t1", "comments": [old]})], &[], 1)
+            .unwrap();
+        let mine = json!({"comments": [old, {"id": "c1", "author": "Bob", "createdAt": 2}],
+            "activity": [{"at": 2, "actor": "bob/claude", "action": "status"}]});
+        assert!(db.update_task(&id, "t1", &fields(mine), "bob", 2).unwrap().is_ok());
+        let forged = json!({"comments": [{"id": "c2", "author": "alice", "createdAt": 3}]});
+        assert!(db.update_task(&id, "t1", &fields(forged), "bob", 3).unwrap().is_err());
+        let forged = json!({"activity": [{"at": 3, "actor": "bobby/claude", "action": "status"}]});
+        assert!(db.update_task(&id, "t1", &fields(forged), "bob", 3).unwrap().is_err());
+        db.update_task(&id, "t1", &fields(json!({"deletedComments": ["c0"]})), "carol", 4)
+            .unwrap()
+            .unwrap();
+        let stale = json!({"comments": [old, {"id": "c3", "author": "bob", "createdAt": 5}]});
+        assert!(
+            db.update_task(&id, "t1", &fields(stale), "bob", 5).unwrap().is_ok(),
+            "a comment deleted meanwhile is not new"
+        );
     }
 }
