@@ -127,6 +127,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 - The Settings sheet rises in 340 ms (`animate-sheet`) and leaves in 150 ms (`animate-sheet-out`).
 - Segmented controls (`Tabs`): the pill slides with a slight overshoot.
 - The project's light cross-fades in 700 ms. A waiting agent's dot breathes every 2.4 s.
+- The rail's project switcher unfolds like a shutter in 240 ms, its items 28 ms apart, and folds back in 180 ms.
 - On Home and the user's page, figures roll up to their value (900 ms, easing out) and rings and bars fill once when
   they appear (`useRoll`, `useMounted`); never again while you look, and not at all under reduced motion.
 - Arrival, once per view (`components/Motion.tsx`): the cover comes out of a soft blur in 900 ms and the logo rises
@@ -154,10 +155,13 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a 24 px ring per
   provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as
   an iris ring; you and Settings.
-- **The rail**: folding the sidebar (⌥⌘B, remembered) leaves a 56 px rail under the traffic lights: Home as a circle,
-  the projects' logos as 28 px squircles on 40 px tiles (a letter is bold on the project's colour; a folder is a 2×2
-  mosaic of its logos), the current one filled with its colour and marked by a white pill on the rail's edge (a short
-  one on hover); the + (New session) and ⌘K; the views as 20 px icons in 40 px targets, muted until open, the open one
+- **The rail**: folding the sidebar (⌥⌘B, remembered) leaves a 56 px rail under the traffic lights. On top, the current
+  project's logo alone (Home's circle on Home), a 28 px squircle on a 40 px tile filled with its colour and marked by a
+  white pill on the rail's edge; a coral or amber dot on its top left when another project asks or needs you. A click
+  (Enter, Space, ↓) unfolds the others under it like a shutter, the column growing in 240 ms while each item drops in
+  28 ms after the one above (instant under reduced motion): Home, the projects and folders (a folder is a 2×2 mosaic
+  of its logos; drag and folders work as in the row), New project. Picking one switches and folds it back, as do a
+  click elsewhere, Escape, or 4 s untouched (not while the pointer is on it). Then the + (New session) and ⌘K; the views as 20 px icons in 40 px targets, muted until open, the open one
   in ink with an iris bar on the edge, name and shortcut in the tooltip; the sessions as 28 px agent marks; the limits
   as 28 px rings stacked, then Unfold, Settings and you. The code session takes the rail by default (its
   own choice, remembered too), so explorer, editor and terminal get the window. Each editor group and the terminal

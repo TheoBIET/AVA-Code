@@ -555,6 +555,47 @@ textarea {
 }
 
 /*
+ * The rail's project switcher (components/Sidebar.tsx): the other projects unfold under the current one like a
+ * shutter, the column growing from nothing while each item drops in a beat after the one above (`--shutter-i`);
+ * folding back is quicker and all at once. Instant under reduced motion.
+ */
+.shutter {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms var(--ease-in-quick);
+}
+.shutter[data-open] {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 240ms var(--ease-out-soft);
+}
+.shutter > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.shutter-item {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.92);
+  transition:
+    opacity 120ms ease-in,
+    transform 160ms var(--ease-in-quick);
+}
+.shutter[data-open] .shutter-item {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 200ms var(--ease-out-soft) calc(var(--shutter-i, 0) * 28ms),
+    transform 260ms var(--ease-spring) calc(var(--shutter-i, 0) * 28ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shutter,
+  .shutter[data-open],
+  .shutter-item,
+  .shutter[data-open] .shutter-item {
+    transition: none;
+  }
+}
+
+/*
  * Arrival (components/Motion.tsx): a block settles in out of a soft blur when first scrolled into view, its charts draw
  * in with it, and numbers roll like an odometer. Each plays once; at rest nothing moves. Transitions only, no fill:
  * once settled the block is not composited, so glass inside it keeps its blur.

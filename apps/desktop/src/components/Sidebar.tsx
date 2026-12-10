@@ -15,7 +15,10 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
+  useId,
   useLayoutEffect,
+  useRef,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -234,13 +237,11 @@ export function Sidebar(props: Props) {
     return (
       <aside
         aria-label="Sidebar"
-        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[56px] shrink-0 flex-col items-center rounded-glass pt-2 pb-2"
+        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[56px] shrink-0 flex-col items-center rounded-glass pt-1 pb-2"
       >
-        {/* Everything between Home and the foot scrolls, so a short window keeps the rings and you. */}
-        <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center gap-0.5 overflow-y-auto px-1.5">
-          <HomeButton current={homeCurrent} folded onClick={props.onHome} tip={tipProps} />
-          {hr}
-          <Projects {...props} tip={tipProps} onTip={setTip} />
+        {/* Everything between the switcher and the foot scrolls, so a short window keeps the rings and you. */}
+        <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center gap-0.5 overflow-y-auto px-1.5 pt-1">
+          <RailSwitcher {...props} tip={tipProps} onTip={setTip} />
           {hr}
           <div className="flex shrink-0 flex-col items-center gap-1">
             <button
@@ -416,6 +417,192 @@ function HomeButton({
   );
 }
 
+/** How long the rail's switcher stays unfolded, untouched, before it folds back. */
+const SWITCHER_IDLE = 4000;
+
+/**
+ * The rail's top: the current project's logo alone (Home's on Home). A click unfolds the others under it like a
+ * shutter (Home, the projects and folders, New project), where they still drag and fold as in the row; picking one
+ * switches and folds it back, as do a click elsewhere, Escape, or a few seconds untouched. Enter or Space opens, the
+ * arrows move, Enter picks. A dot on its top left says another project needs you, so folding hides nothing.
+ */
+function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (tip: Tip | null) => void }) {
+  const { projects, selectedId, home, settingsOpen, profileOpen, loadingIcons, projectMenu, tip, onTip } = props;
+  const { openMenu, menuKey } = useOverlay();
+  const activity = useActivity();
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLButtonElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  // The idle fold waits while the pointer is over the switcher or a project is being dragged.
+  const hovered = useRef(false);
+  const dragging = useRef(false);
+
+  const current = home ? null : (projects.find((p) => p.id === selectedId) ?? null);
+  const lit = !settingsOpen && !profileOpen;
+  const doing = current ? activity.project(current) : null;
+  const elsewhere = activity.projects(projects.filter((p) => p.id !== current?.id));
+  const call = elsewhere && elsewhere.kind !== 'working' ? elsewhere : null;
+
+  const arm = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      if (!hovered.current && !dragging.current) setOpen(false);
+    }, SWITCHER_IDLE);
+  };
+  // A click anywhere else folds it back.
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (!(event.target instanceof Node && root.current?.contains(event.target))) setOpen(false);
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      window.clearTimeout(timer.current);
+    };
+  }, [open]);
+
+  /** The buttons a keyboard can reach: the current one, and the others while they show. */
+  const reachable = () =>
+    [...(root.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])].filter((b) => !b.closest('[inert]'));
+  /** Picking one switches and folds back; the keyboard stays on the switcher. */
+  const pick = (go: () => void) => {
+    const keyboard = root.current?.contains(document.activeElement) ?? false;
+    go();
+    setOpen(false);
+    if (keyboard) requestAnimationFrame(() => head.current?.focus());
+  };
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (open) arm();
+    if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      head.current?.focus();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (!open) {
+      if (event.key === 'ArrowDown') {
+        setOpen(true);
+        arm();
+        requestAnimationFrame(() => reachable()[1]?.focus());
+      }
+      return;
+    }
+    const buttons = reachable();
+    const at = buttons.findIndex((b) => b === document.activeElement);
+    const next = event.key === 'ArrowDown' ? at + 1 : at - 1;
+    buttons[(next + buttons.length) % buttons.length]?.focus();
+  }
+
+  let name = current?.name ?? 'Home';
+  if (current?.shared) name = `${name} · shared`;
+  const label = [name, doing?.label, call && `elsewhere: ${call.label}`, open ? null : 'switch project']
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <div
+      ref={root}
+      onKeyDown={onKeyDown}
+      onPointerEnter={() => {
+        hovered.current = true;
+      }}
+      onPointerLeave={() => {
+        hovered.current = false;
+        if (open) arm();
+      }}
+      onDragStart={() => {
+        dragging.current = true;
+      }}
+      onDragEnd={() => {
+        dragging.current = false;
+        if (open) arm();
+      }}
+      className="flex shrink-0 flex-col items-center self-stretch"
+    >
+      <button
+        ref={head}
+        type="button"
+        aria-label={current ? current.name : 'Home'}
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-current={lit ? 'page' : undefined}
+        onClick={() => {
+          onTip(null);
+          setOpen(!open);
+          arm();
+        }}
+        onContextMenu={(e) => {
+          if (!current) return;
+          onTip(null);
+          openMenu(e, projectMenu(current));
+        }}
+        onKeyDown={(e) => current && menuKey(e, () => projectMenu(current)) && onTip(null)}
+        style={lit ? selectedTile(current ? projectColor(current) : HOME_LIGHT) : undefined}
+        className={`${TILE} ${current ? RAIL_TILE : 'size-target-md rounded-full'} ${lit ? '' : 'hover:bg-hover'}`}
+        {...tip(label)}
+      >
+        <RailPill selected={lit} />
+        {current ? (
+          <ProjectLogo
+            project={current}
+            loading={loadingIcons.has(current.id)}
+            className={`pointer-events-none size-mark-md bg-active text-[14px] ${LIFT}`}
+          />
+        ) : (
+          <Logo round className={`pointer-events-none size-mark-md ${LIFT}`} />
+        )}
+        {current?.shared && <SharedBadge />}
+        <ActivityBadge activity={doing} size={16} />
+        {call && (
+          <span
+            aria-hidden
+            className={`pointer-events-none absolute -top-0.5 -left-0.5 size-2.5 rounded-full shadow-[0_0_0_2px_var(--color-glass-ring)] ${
+              call.kind === 'asking' ? 'bg-danger' : 'bg-warning'
+            }`}
+          />
+        )}
+      </button>
+      {/* The others, under a shutter; the full rail's width, so their pills and badges are not cut. */}
+      <div id={listId} className="shutter -mx-1.5 self-stretch" data-open={open ? '' : undefined} inert={!open}>
+        <div>
+          <div className="flex flex-col items-center gap-1 px-1.5 pt-1">
+            {current && (
+              <div className="shutter-item">
+                <HomeButton current={false} folded onClick={() => pick(props.onHome)} tip={tip} />
+              </div>
+            )}
+            <Projects
+              {...props}
+              exclude={current?.id ?? null}
+              onSelect={(id) => pick(() => props.onSelect(id))}
+              onCreate={() => pick(props.onCreate)}
+              tip={tip}
+              onTip={onTip}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A shared project's mark, on the top right of its logo. */
+function SharedBadge() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-glass-ring"
+    >
+      <Users className="size-2.5 text-muted" />
+    </span>
+  );
+}
+
 /** Home's colour: the window's light there, iris. */
 const HOME_LIGHT = 'var(--ava-project)';
 
@@ -578,7 +765,8 @@ const RAIL_DRAG = 'application/x-ava-rail';
 /**
  * The projects as squircles, a row atop the sidebar (a column in the rail): drag one to move it, onto another to make
  * a folder; a folder folds into a squircle of its first four logos. The current one wears a ring in its own colour.
- * The row ends with New project; the rail's one + is New session (New project on Home).
+ * Both end with New project. In the rail they are what the switcher unfolds: the current project (`exclude`) is left
+ * out, it sits above, and each item drops in a beat after the one before.
  */
 function Projects({
   loadingIcons,
@@ -595,10 +783,17 @@ function Projects({
   folded,
   tip,
   onTip,
-}: Props & { tip: (label: string) => object; onTip: (tip: Tip | null) => void }) {
+  exclude = null,
+}: Props & {
+  tip: (label: string) => object;
+  onTip: (tip: Tip | null) => void;
+  /** A project left out of the list: the one the rail's switcher shows on top. */
+  exclude?: string | null;
+}) {
   const { openMenu, menuKey } = useOverlay();
   const activity = useActivity();
   const entries = normalizeRail(rail, projects);
+  const shown = entries.filter((e) => e.kind !== 'project' || e.id !== exclude);
   const [dragging, setDragging] = useState<string | null>(null);
   const [drop, setDrop] = useState<RailDrop | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
@@ -634,6 +829,16 @@ function Projects({
     },
   });
 
+  // In the rail each item drops in a beat after the one above as the switcher unfolds.
+  const stagger = (key: string, index: number, node: ReactNode) =>
+    folded ? (
+      <div key={key} className="shutter-item" style={{ '--shutter-i': index }}>
+        {node}
+      </div>
+    ) : (
+      node
+    );
+
   const projectItem = (id: string) => {
     const project = projects.find((p) => p.id === id);
     if (!project) return null;
@@ -667,14 +872,7 @@ function Projects({
             loading={loadingIcons.has(project.id)}
             className={`pointer-events-none bg-active ${folded ? 'size-mark-md text-[14px]' : 'size-mark-sm text-[12px]'} ${LIFT}`}
           />
-          {project.shared && (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-glass-ring"
-            >
-              <Users className="size-2.5 text-muted" />
-            </span>
-          )}
+          {project.shared && <SharedBadge />}
           <ActivityBadge activity={doing} size={folded ? 16 : 14} />
         </button>
       </Slot>
@@ -691,69 +889,80 @@ function Projects({
         setDrop(null);
       }}
     >
-      {entries.map((entry) =>
-        entry.kind === 'project' ? (
-          projectItem(entry.id)
-        ) : (
-          <FolderItem
-            key={entry.id}
-            folder={entry}
-            folded={folded}
-            projects={entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? [])}
-            activity={activity.projects(entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? []))}
-            loadingIcons={loadingIcons}
-            selected={(() => {
-              const inside =
-                !settingsOpen && !profileOpen && !home ? projects.find((p) => p.id === selectedId) : undefined;
-              return inside && entry.projects.includes(inside.id) ? projectColor(inside) : null;
-            })()}
-            drop={drop?.id === entry.id ? drop.where : null}
-            dragProps={dragProps(entry.id, true)}
-            tip={tip}
-            onToggle={() => onRail(entries.map((e) => (e.id === entry.id ? { ...entry, open: !entry.open } : e)))}
-            onContextMenu={(e) => {
-              onTip(null);
-              const box = e.currentTarget.getBoundingClientRect();
-              openMenu(e, [
-                {
-                  label: 'Rename folder…',
-                  onSelect: () => setRenaming({ id: entry.id, name: entry.name, x: box.left, y: box.bottom + 6 }),
-                },
-                {
-                  label: entry.open ? 'Fold' : 'Unfold',
-                  onSelect: () => onRail(entries.map((x) => (x.id === entry.id ? { ...entry, open: !entry.open } : x))),
-                },
-                'separator',
-                {
-                  label: 'Ungroup',
-                  onSelect: () =>
-                    onRail(
-                      entries.flatMap((x) =>
-                        x.id === entry.id ? entry.projects.map((id) => ({ kind: 'project' as const, id })) : [x],
+      {shown.map((entry, index) =>
+        stagger(
+          entry.id,
+          index,
+          entry.kind === 'project' ? (
+            projectItem(entry.id)
+          ) : (
+            <FolderItem
+              key={entry.id}
+              folder={entry}
+              folded={folded}
+              projects={entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? [])}
+              activity={activity.projects(entry.projects.flatMap((id) => projects.find((p) => p.id === id) ?? []))}
+              loadingIcons={loadingIcons}
+              selected={(() => {
+                const inside =
+                  !settingsOpen && !profileOpen && !home ? projects.find((p) => p.id === selectedId) : undefined;
+                return inside && entry.projects.includes(inside.id) ? projectColor(inside) : null;
+              })()}
+              drop={drop?.id === entry.id ? drop.where : null}
+              dragProps={dragProps(entry.id, true)}
+              tip={tip}
+              onToggle={() => onRail(entries.map((e) => (e.id === entry.id ? { ...entry, open: !entry.open } : e)))}
+              onContextMenu={(e) => {
+                onTip(null);
+                const box = e.currentTarget.getBoundingClientRect();
+                openMenu(e, [
+                  {
+                    label: 'Rename folder…',
+                    onSelect: () => setRenaming({ id: entry.id, name: entry.name, x: box.left, y: box.bottom + 6 }),
+                  },
+                  {
+                    label: entry.open ? 'Fold' : 'Unfold',
+                    onSelect: () =>
+                      onRail(entries.map((x) => (x.id === entry.id ? { ...entry, open: !entry.open } : x))),
+                  },
+                  'separator',
+                  {
+                    label: 'Ungroup',
+                    onSelect: () =>
+                      onRail(
+                        entries.flatMap((x) =>
+                          x.id === entry.id ? entry.projects.map((id) => ({ kind: 'project' as const, id })) : [x],
+                        ),
                       ),
-                    ),
-                },
-              ]);
-            }}
-          >
-            {entry.open && entry.projects.map((id) => projectItem(id))}
-          </FolderItem>
+                  },
+                ]);
+              }}
+            >
+              {entry.open && entry.projects.map((id) => projectItem(id))}
+            </FolderItem>
+          ),
         ),
       )}
-      {!folded && (
-        <Slot folded={folded}>
+      {stagger(
+        'new',
+        shown.length,
+        <Slot key="new" folded={folded}>
           <button
             type="button"
             aria-label="New project"
             onClick={onCreate}
-            className={`${TILE} ${ROW_TILE} text-faint hover:bg-hover hover:text-foreground`}
+            className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} text-faint hover:bg-hover hover:text-foreground`}
             {...tip(`New project (${commandShortcut('newProject') ?? ''})`)}
           >
-            <span className="grid size-mark-sm place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
-              <Plus className="size-3.5" />
+            <span
+              className={`grid place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)] ${
+                folded ? 'size-mark-md' : 'size-mark-sm'
+              }`}
+            >
+              <Plus className={folded ? 'size-4' : 'size-3.5'} />
             </span>
           </button>
-        </Slot>
+        </Slot>,
       )}
 
       {renaming &&
