@@ -39,6 +39,9 @@ limit (`wipLimits` in `list_projects`): when a reply says a column is over it, f
 - `assignees` is everyone on a task, people and bots alike, the whole list: `you` for the user, a teammate by name
   (`"Lucas"`, added to the project when new), a team bot by its name, someone's bot as `"Bot (Owner)"`. `list_projects`
   gives each project's `people`; `list_tasks` shows each task's assignees by name. Team bots given a task are told.
+- A task in progress always has someone on it. Moved there (or created there) with no one, it gets you when you run as
+  a team bot, else the user (`you`); whoever is already on it stays. Set `assignees` in the same call to give it to
+  someone else, and never empty the list of a task in progress: someone is put back.
 - Never put people in `tags`: tags are free labels (`design`, `payments`). If a board has tags naming people, move them
   to `assignees` and drop the tags.
 - `type` says what kind of work a task is: `feature` (the default), `bug`, `improvement`, `chore`, or `epic` for a large

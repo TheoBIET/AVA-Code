@@ -68,6 +68,7 @@ import {
 } from './sampleData';
 import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
+import { staffed } from './tasks';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -2070,19 +2071,19 @@ const sampleBackend: Backend = {
       type: type ?? 'feature',
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
     };
-    return save({ ...project, tasks: [...project.tasks, created] });
+    return save({ ...project, tasks: [...project.tasks, staffed(created)] });
   },
   updateTask: async (projectId, taskId, fields) => {
     const project = find(projectId);
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? {
+        ? staffed({
             ...t,
             ...fields,
             serviceId: fields.serviceIds[0] ?? null,
             title: required(fields.title, 'task title'),
             description: fields.description.trim(),
-          }
+          })
         : t,
     );
     return save({ ...project, tasks });
@@ -2114,7 +2115,7 @@ const sampleBackend: Backend = {
     if (!moved) throw new Error('Not found: it may have been deleted.');
     const tasks = project.tasks.filter((t) => t.id !== taskId);
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
-    tasks.splice(at, 0, { ...moved, status });
+    tasks.splice(at, 0, staffed({ ...moved, status }));
     return save({ ...project, tasks });
   },
   saveTaskView: async (projectId, view) => {

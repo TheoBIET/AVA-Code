@@ -1069,6 +1069,7 @@ mod tests {
                 priority: None,
                 version: None,
                 kind: None,
+                starter: None,
             };
             tasks::create(p, task, 1, "you").unwrap();
         }

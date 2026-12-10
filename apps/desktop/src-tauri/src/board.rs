@@ -640,6 +640,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     priority: None,
                     version: None,
                     kind: text("type").map(|k| parse::<TaskType>(&k)).transpose()?,
+                    starter: starter(p, caller),
                 };
                 tasks::create(p, task, crate::projects::now(), &actor)?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
@@ -659,6 +660,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
+                    fields.starter = starter(p, caller);
                     fields.description = description.unwrap_or_default();
                     fields.priority = priority.flatten();
                     fields.version = version;
@@ -699,6 +701,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let id = tasks::task_id(p, &id).ok_or("No task has this id, key or number.")?;
                 let task = p.tasks.iter().find(|t| t.id == id).ok_or("No task has this id.")?;
                 let mut fields = TaskFields::of(task);
+                fields.starter = starter(p, caller);
                 if let Some(status) = text("status") {
                     fields.status = parse(&status)?;
                     if fields.status == Status::Done
@@ -862,11 +865,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 .ok_or("Say which git branch you work on: the session argument.")?;
             let said = crate::sync::claim(&project, &id, &kind, &session)?;
             // The claimer here: the team member the agent runs as, else the user whose agent it is.
-            let claimer = caller
-                .member_id()
-                .filter(|m| project.team.members.iter().any(|x| x.id == *m))
-                .unwrap_or(tasks::YOU);
-            start_claimed(&store, &project.id, &id, claimer, &actor).map(changed)?;
+            let claimer = starter(&project, caller).unwrap_or_else(|| tasks::YOU.to_owned());
+            start_claimed(&store, &project.id, &id, &claimer, &actor).map(changed)?;
             Ok(said)
         }
         _ => crate::workforce::call(name, args, app, caller)
@@ -932,6 +932,15 @@ fn start_claimed(
         }
         Ok(p.clone())
     })
+}
+
+/// Who takes a task the caller puts in progress with no one on it: the team member the agent runs as, when it is one
+/// of the project's; `None` for the user whose agent it is.
+fn starter(project: &Project, caller: &Caller) -> Option<String> {
+    caller
+        .member_id()
+        .filter(|m| project.team.members.iter().any(|x| x.id == *m))
+        .map(str::to_owned)
 }
 
 /// A `tags` argument: strings, or nothing when left out.
@@ -1196,6 +1205,49 @@ mod tests {
             Status::InReview,
             "a task further along stays where it is"
         );
+    }
+
+    #[test]
+    fn an_agent_that_starts_a_task_takes_it() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"P","createdAt":1,"team":{"members":[{"id":"m1","botId":"b","createdAt":1}]}}"#,
+        )
+        .unwrap();
+        let bot = Caller {
+            project: Some("p".into()),
+            member: Some("m1".into()),
+            ..Default::default()
+        };
+        let claude = Caller {
+            agent: Some("claude".into()),
+            ..Default::default()
+        };
+        let stranger = Caller {
+            member: Some("m9".into()),
+            ..Default::default()
+        };
+        assert_eq!(starter(&p, &bot).as_deref(), Some("m1"));
+        assert_eq!(starter(&p, &claude), None);
+        assert_eq!(
+            starter(&p, &stranger),
+            None,
+            "a member of another project is no one here"
+        );
+        for (caller, expected) in [(&bot, "m1"), (&claude, tasks::YOU)] {
+            // As update_task does it.
+            let task = NewTask {
+                title: "Cart".into(),
+                ..Default::default()
+            };
+            tasks::create(&mut p, task, 1, "agent").unwrap();
+            let task = p.tasks.last().unwrap();
+            let id = task.id.clone();
+            let mut fields = TaskFields::of(task);
+            fields.starter = starter(&p, caller);
+            fields.status = parse("inProgress").unwrap();
+            tasks::update(&mut p, &id, fields, "agent").unwrap();
+            assert_eq!(p.tasks.last().unwrap().assignees, [expected]);
+        }
     }
 
     #[test]

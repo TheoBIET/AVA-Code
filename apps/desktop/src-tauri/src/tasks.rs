@@ -213,6 +213,9 @@ pub struct NewTask {
     pub(crate) priority: Option<Priority>,
     #[serde(default)]
     pub(crate) version: Option<String>,
+    /// Who takes it when it starts in progress: `you` when none (see `staff`).
+    #[serde(skip)]
+    pub(crate) starter: Option<String>,
 }
 
 /// The editable fields of a task, all of them: the UI sends the task as it now is.
@@ -253,6 +256,9 @@ pub struct TaskFields {
     /// In minutes: left out, it stays; `null`, none.
     #[serde(default, rename = "estimateMinutes", deserialize_with = "given")]
     pub(crate) estimate: Option<Option<u32>>,
+    /// Who takes it when it goes in progress with no one on it: `you` when none (see `staff`).
+    #[serde(skip)]
+    pub(crate) starter: Option<String>,
 }
 
 /// A field that was given, even as `null`: `Some(None)`, where a missing one stays `None`.
@@ -282,6 +288,7 @@ impl TaskFields {
             blocked_by: Some(task.blocked_by.clone()),
             assignees: Some(task.assignees.clone()),
             estimate: Some(task.estimate),
+            starter: None,
         }
     }
 }
@@ -406,11 +413,14 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
             service_ids.clone_from(&parent.service_ids);
         }
     }
+    let status = task.status.unwrap_or_default();
+    let mut assignees = Vec::new();
+    staff(status, &mut assignees, &starter(project, task.starter));
     project.tasks.push(Task {
         id: Uuid::new_v4().to_string(),
         title,
         description: String::new(),
-        status: task.status.unwrap_or_default(),
+        status,
         kind: task.kind.unwrap_or_default(),
         service_id: service_ids.first().cloned(),
         service_ids,
@@ -424,7 +434,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         archived: false,
         tags: Vec::new(),
         blocked_by: Vec::new(),
-        assignees: Vec::new(),
+        assignees,
         assignee: None,
         github_people: Vec::new(),
         estimate: None,
@@ -492,13 +502,15 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     );
     let blockers_after = titles(&blocked_by);
     let assignees = fields.assignees.map(|list| known_assignees(project, list));
+    let starter = starter(project, fields.starter);
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
     let estimate = fields.estimate.unwrap_or(task.estimate);
     if estimate.is_some_and(|e| e > MAX_ESTIMATE) {
         return Err(format!("An estimate goes up to {} hours.", MAX_ESTIMATE / 60));
     }
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
-    let assignees = assignees.unwrap_or_else(|| task.assignees.clone());
+    let mut assignees = assignees.unwrap_or_else(|| task.assignees.clone());
+    staff(fields.status, &mut assignees, &starter);
     let kind = fields.kind.unwrap_or(task.kind);
     let archiving = task.archived != archived;
     // What changed, for the activity log; the description and services are left out.
@@ -567,6 +579,23 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     Ok(())
 }
 
+/// The rule of the board: a task in progress always has someone on it. One with no one gets `who`; whoever is on it
+/// stays. Whether `who` was added.
+pub(crate) fn staff(status: Status, assignees: &mut Vec<String>, who: &str) -> bool {
+    let empty = status == Status::InProgress && assignees.is_empty();
+    if empty {
+        assignees.push(who.to_owned());
+    }
+    empty
+}
+
+/// Who takes a task that starts with no one on it: the one asked for when someone in the project is, else `you`.
+fn starter(project: &Project, asked: Option<String>) -> String {
+    known_assignees(project, asked.into_iter().collect())
+        .pop()
+        .unwrap_or_else(|| YOU.to_owned())
+}
+
 /// The assignees given that someone in the project is: `you`, a team member or one of its people; each once.
 fn known_assignees(project: &Project, list: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -612,6 +641,9 @@ fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>
         task.version = Some(stable(&version));
     }
     task.status = status;
+    if staff(status, &mut task.assignees, YOU) {
+        log(&mut task, actor, "assignees", None, Some(YOU.to_owned()));
+    }
     let to = match before {
         Some(before) => project
             .tasks
@@ -851,6 +883,13 @@ pub(crate) fn migrate(data: &mut crate::store::Data) {
     }
     for project in &mut data.projects {
         number_tasks(project);
+        // Files from before the rule: a task in progress with no one on it is the user's. A shared board's assignees
+        // are each member's own, and who started those tasks is not known here: they stay as they are.
+        if project.shared.is_none() {
+            for task in &mut project.tasks {
+                staff(task.status, &mut task.assignees, YOU);
+            }
+        }
     }
 }
 
@@ -1012,6 +1051,7 @@ mod tests {
                 (YOU, "created", None),
                 (AGENT, "status", Some("inProgress")),
                 (AGENT, "tags", Some("bug, ui")),
+                (AGENT, "assignees", Some(YOU)),
                 (YOU, "commented", None),
             ]
         );
@@ -1192,6 +1232,86 @@ mod tests {
     }
 
     #[test]
+    fn a_task_in_progress_always_has_someone_on_it() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"P","createdAt":1,"team":{"members":[{"id":"m1","botId":"b","createdAt":1}],
+               "people":[{"id":"lucas","name":"Lucas"}]}}"#,
+        )
+        .unwrap();
+        let start = |p: &mut Project, id: &str, starter: Option<&str>| {
+            let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == id).unwrap());
+            fields.status = Status::InProgress;
+            fields.starter = starter.map(Into::into);
+            update(p, id, fields, YOU).unwrap();
+            p.tasks.iter().find(|t| t.id == id).unwrap().assignees.clone()
+        };
+        // Started with no one on it: the user takes it, and the log says so.
+        let a = add(&mut p, "A", None, None).unwrap();
+        assert_eq!(start(&mut p, &a, None), [YOU]);
+        assert!(
+            p.tasks[0]
+                .activity
+                .iter()
+                .any(|e| e.action == "assignees" && e.to.as_deref() == Some(YOU))
+        );
+        // Whoever is on it stays, alone.
+        let b = add(&mut p, "B", None, None).unwrap();
+        p.tasks[1].assignees = vec!["lucas".into()];
+        assert_eq!(start(&mut p, &b, Some("m1")), ["lucas"]);
+        // The last one taken off a task in progress: someone is put back.
+        let mut fields = TaskFields::of(&p.tasks[1]);
+        fields.assignees = Some(vec![]);
+        update(&mut p, &b, fields, YOU).unwrap();
+        assert_eq!(p.tasks[1].assignees, [YOU]);
+        // A bulk edit: each task gets someone.
+        let bulk: Vec<String> = ["C", "D"].iter().map(|t| add(&mut p, t, None, None).unwrap()).collect();
+        for id in &bulk {
+            assert_eq!(start(&mut p, id, None), [YOU]);
+        }
+        // Other columns need no one.
+        let e = add(&mut p, "E", None, None).unwrap();
+        let mut fields = TaskFields::of(p.tasks.last().unwrap());
+        fields.status = Status::InReview;
+        update(&mut p, &e, fields, YOU).unwrap();
+        assert!(p.tasks.last().unwrap().assignees.is_empty());
+        // Dragged to the column.
+        let f = add(&mut p, "F", None, None).unwrap();
+        move_to(&mut p, &f, Status::InProgress, None, YOU).unwrap();
+        assert_eq!(p.tasks.last().unwrap().assignees, [YOU]);
+        // Created in progress: the member that made it, or the user when the starter is no one of the project.
+        for (starter, expected) in [(Some("m1"), "m1"), (Some("ghost"), YOU), (None, YOU)] {
+            let task = NewTask {
+                title: "G".into(),
+                status: Some(Status::InProgress),
+                starter: starter.map(Into::into),
+                ..Default::default()
+            };
+            create(&mut p, task, 1, AGENT).unwrap();
+            assert_eq!(p.tasks.last().unwrap().assignees, [expected]);
+        }
+    }
+
+    #[test]
+    fn tasks_in_progress_from_before_the_rule_are_the_users() {
+        let mut data: crate::store::Data = serde_json::from_str(
+            r#"{"projects":[
+               {"id":"p","name":"P","createdAt":1,"tasks":[
+                 {"id":"a","title":"A","createdAt":1,"status":"inProgress"},
+                 {"id":"b","title":"B","createdAt":1,"status":"inProgress","assignees":["m1"]},
+                 {"id":"c","title":"C","createdAt":1,"status":"todo"}]},
+               {"id":"s","name":"S","createdAt":1,"shared":{"server":"https://sync.example","id":"x"},"tasks":[
+                 {"id":"d","title":"D","createdAt":1,"status":"inProgress"}]}]}"#,
+        )
+        .unwrap();
+        migrate(&mut data);
+        let assignees = |p: usize, t: usize| data.projects[p].tasks[t].assignees.clone();
+        assert_eq!(assignees(0, 0), [YOU]);
+        assert_eq!(assignees(0, 1), ["m1"]);
+        assert!(assignees(0, 2).is_empty());
+        assert!(assignees(1, 0).is_empty(), "a shared board's are left as they are");
+    }
+
+    #[test]
     fn the_old_single_assignee_becomes_the_first_of_the_list() {
         let mut data: crate::store::Data = serde_json::from_str(
             r#"{"projects":[{"id":"p","name":"P","createdAt":1,"tasks":[
@@ -1261,6 +1381,7 @@ mod tests {
             priority: None,
             version: None,
             kind: None,
+            starter: None,
         };
         create(project, task, 1, YOU)?;
         Ok(project.tasks.last().unwrap().id.clone())

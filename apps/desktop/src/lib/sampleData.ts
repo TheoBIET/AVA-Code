@@ -507,6 +507,7 @@ function rawProjects(): Project[] {
       tasks: [
         task('r-t1', 'Preview environment for every pull request', 'inProgress', {
           ...p('medium'),
+          assignees: ['you'],
           version: '0.9.0',
           services: ['r1'],
         }),

@@ -31,6 +31,14 @@ export const TASK_TYPES: { id: TaskType; label: string }[] = [
 
 export const typeOf = (task: Task): TaskType => task.type ?? 'feature';
 
+/**
+ * The rule of the board, as the backend keeps it (`tasks::staff`): a task in progress always has someone on it. One
+ * with no one gets `you`; whoever is on it stays.
+ */
+export function staffed<T extends Pick<Task, 'status' | 'assignees'>>(task: T): T {
+  return task.status === 'inProgress' && !task.assignees?.length ? { ...task, assignees: ['you'] } : task;
+}
+
 /** Started and not done: the work under way, from in progress to waiting for merge. */
 /** The fields of a task, to change some and send them all back. */
 export function taskFields(task: Task): TaskFields {
