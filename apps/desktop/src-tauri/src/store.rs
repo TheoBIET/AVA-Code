@@ -195,6 +195,8 @@ impl Store {
         crate::tasks::migrate(&mut data);
         // Global bots are on in every project; older files had them join one by one.
         crate::bots::join_globals(&mut data);
+        // Face is a bot's default avatar: older bots without one get theirs, drawn from their id.
+        crate::bots::backfill_avatars(&mut data);
         Ok(Self {
             path,
             data: Mutex::new(data),

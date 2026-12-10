@@ -11,7 +11,7 @@ import { ProviderIcon } from '../ProviderIcon';
 import { Tabs } from '../Tabs';
 import { Button, IconButton, Input } from '../ui';
 import { BotAvatar } from './BotAvatar';
-import { FACE_LABEL, FACE_STYLES, newSeed, parseFace } from './botFaces';
+import { EMOJI_AVATAR, FACE_LABEL, FACE_STYLES, newSeed, parseFace } from './botFaces';
 
 const RUNTIMES: AgentKind[] = ['claude', 'codex', 'cursor', 'antigravity'];
 const EMOJIS = ['🤖', '🛠️', '🎨', '🔍', '🧪', '📐', '🚀', '✍️', '🛡️', '🧭', '🦉', '🐙', '🦊', '🐝', '⚡️', '🌱'];
@@ -39,11 +39,10 @@ export function blankBot(runtimes: AgentKind[] = ['claude', 'codex']): BotInput 
   };
 }
 
-/** How the bot's face is made: a new bot starts on a drawn face, an older one without an avatar has its emoji. */
+/** How the bot's face is made: a drawn face unless it shows its emoji or a picture. */
 function kindOf(bot: BotInput | Bot): AvatarKind {
-  if (parseFace(bot.avatar)) return 'face';
-  if (bot.avatar.startsWith('data:')) return 'image';
-  return bot.id ? 'emoji' : 'face';
+  if (bot.avatar === EMOJI_AVATAR) return 'emoji';
+  return bot.avatar.startsWith('data:') ? 'image' : 'face';
 }
 
 /** Eight faces to choose from: two of each style, the bot's own first when it has one. */
@@ -125,7 +124,7 @@ export function BotEditor({
   function chooseKind(next: AvatarKind) {
     setKind(next);
     if (next === 'face' && !parseFace(draft.avatar)) set({ avatar: faces[0] ?? `bot:${newSeed()}` });
-    if (next === 'emoji') set({ avatar: '', emoji: draft.emoji || '🤖' });
+    if (next === 'emoji') set({ avatar: EMOJI_AVATAR, emoji: draft.emoji || '🤖' });
     if (next === 'image' && !draft.avatar.startsWith('data:')) upload.current?.click();
   }
 
@@ -215,7 +214,7 @@ export function BotEditor({
                   <Input
                     value={draft.emoji}
                     maxLength={4}
-                    onChange={(e) => set({ emoji: e.target.value, avatar: '' })}
+                    onChange={(e) => set({ emoji: e.target.value, avatar: EMOJI_AVATAR })}
                     className="w-12 text-center"
                     aria-label="Emoji"
                   />
@@ -223,7 +222,7 @@ export function BotEditor({
                     <button
                       key={emoji}
                       type="button"
-                      onClick={() => set({ emoji, avatar: '' })}
+                      onClick={() => set({ emoji, avatar: EMOJI_AVATAR })}
                       aria-pressed={draft.emoji === emoji}
                       className={`grid size-7 place-items-center rounded-md text-base transition-colors duration-100 ${
                         draft.emoji === emoji ? 'bg-active' : 'hover:bg-hover'

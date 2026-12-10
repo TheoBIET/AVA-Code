@@ -2,11 +2,11 @@ import type { Bot, Presence } from '@/lib/api';
 import { PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
 import { inkFor } from '../ProjectBanner';
-import { BotFace, parseFace } from './botFaces';
+import { BotFace, defaultFace, EMOJI_AVATAR, parseFace } from './botFaces';
 
 /**
  * A bot's face, on a squircle: its drawn face, its picture, or its emoji on its colour; and its state as a dot when
- * given.
+ * given. A bot without an avatar AVA can show has the face AVA gives it (`defaultFace`).
  */
 export function BotAvatar({
   bot,
@@ -18,7 +18,8 @@ export function BotAvatar({
   presence?: Presence | 'disabled';
 }) {
   const avatar = bot?.avatar ?? '';
-  const face = parseFace(avatar);
+  const image = avatar.startsWith('data:image/');
+  const face = parseFace(avatar) ?? (bot && avatar !== EMOJI_AVATAR && !image ? parseFace(defaultFace(bot.id)) : null);
   const ink = inkFor(bot?.color || 'gray', bot?.id ?? 'bot');
   let picture = (
     <span
@@ -35,7 +36,7 @@ export function BotAvatar({
         <BotFace style={face.style} seed={face.seed} color={bot?.color ?? ''} size={size} />
       </span>
     );
-  } else if (avatar.startsWith('data:image/')) {
+  } else if (image) {
     picture = <img src={avatar} alt="" className="squircle object-cover" style={{ width: size, height: size }} />;
   }
   return (

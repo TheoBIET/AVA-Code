@@ -17,7 +17,7 @@ export const FACE_LABEL: Record<FaceStyle, string> = {
   shapes: 'Shapes',
 };
 
-/** A drawn face's style and seed, or null for an emoji or an image. */
+/** A drawn face's style and seed, or null for the emoji or an image. */
 export function parseFace(avatar: string): { style: FaceStyle; seed: string } | null {
   const at = avatar.indexOf(':');
   if (at < 0) return null;
@@ -29,6 +29,26 @@ export function parseFace(avatar: string): { style: FaceStyle; seed: string } | 
 /** A new seed: a few random letters. */
 export function newSeed(): string {
   return Math.random().toString(36).slice(2, 8);
+}
+
+/** The avatar of a bot shown as its emoji (`bots::EMOJI_AVATAR`). */
+export const EMOJI_AVATAR = 'emoji';
+
+/**
+ * The robot face a bot without an avatar gets, drawn from its id: the same as `bots::default_face`, so the demo and
+ * a bot not yet saved show the face AVA gives it.
+ */
+export function defaultFace(key: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(key)) {
+    hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  }
+  let seed = '';
+  for (let i = 0; i < 6; i++) {
+    seed += (hash % 36).toString(36);
+    hash = Math.floor(hash / 36);
+  }
+  return `bot:${seed}`;
 }
 
 // Eyes and pupils stay light and dark in both themes, as on a sticker.

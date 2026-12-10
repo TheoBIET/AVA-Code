@@ -15,7 +15,8 @@ function bot(id: string, name: string, role: string, emoji: string, color: strin
     name,
     role,
     emoji,
-    avatar: '',
+    // Every bot has a face, as AVA gives one to a bot that has none.
+    avatar: `bot:${id}`,
     color,
     description: '',
     instructions: '',

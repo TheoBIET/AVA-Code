@@ -575,9 +575,9 @@ export type Bot = {
   name: string;
   /** One line: "Fullstack developer". */
   role: string;
-  /** Shown when it has no other avatar. */
+  /** Shown when its avatar is `emoji`. */
   emoji: string;
-  /** Its face: '' for the emoji, `<style>:<seed>` for a drawn face (`team/botFaces.tsx`), or a `data:image/…` URL. */
+  /** Its face: `<style>:<seed>` for a drawn face (`team/botFaces.tsx`), a `data:image/…` URL, or `emoji`. */
   avatar: string;
   /** One of the cover colours. */
   color: string;

@@ -262,9 +262,13 @@ window.setInterval(() => {
 /** A bot from what the UI sends: new when it has no id. */
 function botFrom(input: BotInput, existing: Bot | undefined): Bot {
   const name = required(input.name, 'bot name');
+  const id = existing?.id ?? crypto.randomUUID();
+  // As `bots::save`: a new bot without an avatar gets a face, an edit without one keeps its own.
+  const avatar = input.avatar || existing?.avatar || `bot:${id.slice(0, 6)}`;
   return {
     ...input,
-    id: existing?.id ?? crypto.randomUUID(),
+    id,
+    avatar,
     slug: existing?.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     createdAt: existing?.createdAt ?? Date.now(),
     name,

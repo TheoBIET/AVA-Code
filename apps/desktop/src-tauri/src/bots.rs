@@ -24,6 +24,9 @@ const MESSAGES_KEPT: usize = 500;
 /// The faces the UI draws from a seed (`components/team/botFaces.tsx`).
 pub const AVATAR_STYLES: &[&str] = &["bot", "face", "pixel", "shapes"];
 
+/// The avatar of a bot shown as its emoji: every other bot has a face or a picture.
+pub const EMOJI_AVATAR: &str = "emoji";
+
 /// An uploaded avatar is a small picture (the UI makes it 128 px): this keeps `ava.json` small.
 const AVATAR_MAX: usize = 400_000;
 
@@ -41,8 +44,8 @@ pub struct Bot {
     /// An emoji on a tinted squircle, when it has no other avatar.
     #[serde(default)]
     pub emoji: String,
-    /// Its face: empty for the emoji, `<style>:<seed>` for a face drawn by the UI from a seed (see `AVATAR_STYLES`),
-    /// or an uploaded image as a `data:image/…` URL.
+    /// Its face: `<style>:<seed>` for a face drawn by the UI from a seed (see `AVATAR_STYLES`), an uploaded image as
+    /// a `data:image/…` URL, or `emoji` for its emoji. Empty or unknown, it gets a drawn face (`default_face`).
     #[serde(default)]
     pub avatar: String,
     /// One of the cover colours (`blue`, `teal`…).
@@ -298,11 +301,7 @@ fn clean(input: BotInput) -> Result<BotInput> {
         runtimes.push(AgentKind::Claude);
     }
     let avatar = input.avatar.trim().to_owned();
-    let generated = avatar
-        .split_once(':')
-        .is_some_and(|(style, seed)| AVATAR_STYLES.contains(&style) && !seed.is_empty() && seed.len() <= 64);
-    let image = avatar.starts_with("data:image/") && avatar.contains(";base64,");
-    if !avatar.is_empty() && !generated && !image {
+    if !avatar.is_empty() && !valid_avatar(&avatar) {
         return Err("This avatar is not one AVA can show: pick a face, an emoji or an image.".into());
     }
     if avatar.len() > AVATAR_MAX {
@@ -321,6 +320,48 @@ fn clean(input: BotInput) -> Result<BotInput> {
         runtimes,
         model: input.model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()),
     })
+}
+
+/// A face AVA can draw, a picture, or the emoji.
+fn valid_avatar(avatar: &str) -> bool {
+    let drawn = avatar
+        .split_once(':')
+        .is_some_and(|(style, seed)| AVATAR_STYLES.contains(&style) && !seed.is_empty() && seed.len() <= 64);
+    let image = avatar.starts_with("data:image/") && avatar.contains(";base64,");
+    drawn || image || avatar == EMOJI_AVATAR
+}
+
+/// The robot face a bot gets when it has none: drawn from `key` (its id), so it stays the same on every load.
+pub(crate) fn default_face(key: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in key.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    let mut seed = String::new();
+    for _ in 0..6 {
+        seed.push(char::from_digit(hash % 36, 36).unwrap_or('a'));
+        hash /= 36;
+    }
+    format!("bot:{seed}")
+}
+
+/// Gives every bot without an avatar it can show (older files: an emoji only, or nothing) its drawn face. Run when AVA
+/// loads its data; the faces are written with the next save. The number of bots changed.
+pub(crate) fn backfill_avatars(data: &mut Data) -> usize {
+    let mut changed = 0;
+    let bots = data
+        .workforce
+        .bots
+        .iter_mut()
+        .chain(data.projects.iter_mut().flat_map(|p| p.team.bots.iter_mut()));
+    for bot in bots {
+        if !valid_avatar(bot.avatar.trim()) || bot.avatar.len() > AVATAR_MAX {
+            bot.avatar = default_face(if bot.id.is_empty() { &bot.name } else { &bot.id });
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// Every bot's slug, global and private, so a new one takes a free folder in the vault.
@@ -362,7 +403,9 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         bot.name = input.name;
         bot.role = input.role;
         bot.emoji = input.emoji;
-        bot.avatar = input.avatar;
+        if !input.avatar.is_empty() {
+            bot.avatar = input.avatar;
+        }
         bot.color = input.color;
         bot.description = input.description;
         bot.instructions = input.instructions;
@@ -371,13 +414,19 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         bot.model = input.model;
         return Ok(bot.clone());
     }
+    let id = Uuid::new_v4().to_string();
+    let avatar = if input.avatar.is_empty() {
+        default_face(&id)
+    } else {
+        input.avatar
+    };
     let bot = Bot {
-        id: Uuid::new_v4().to_string(),
         slug: free_slug(&taken, &input.name),
         name: input.name,
         role: input.role,
         emoji: input.emoji,
-        avatar: input.avatar,
+        avatar,
+        id,
         color: input.color,
         description: input.description,
         instructions: input.instructions,
@@ -1259,10 +1308,39 @@ mod tests {
         assert_eq!(save(&mut d, None, input.clone()).unwrap().avatar, "face:ada-1");
         input.avatar = "data:image/png;base64,iVBORw0KGgo=".into();
         assert!(save(&mut d, None, input.clone()).is_ok());
+        input.avatar = EMOJI_AVATAR.into();
+        assert_eq!(save(&mut d, None, input.clone()).unwrap().avatar, "emoji");
         for wrong in ["https://example.com/a.png", "cats:1", "face:"] {
             input.avatar = wrong.into();
             assert!(save(&mut d, None, input.clone()).is_err(), "{wrong}");
         }
+        // A new bot sent without an avatar gets its face.
+        input.avatar = String::new();
+        assert!(save(&mut d, None, input).unwrap().avatar.starts_with("bot:"));
+    }
+
+    #[test]
+    fn bots_without_a_face_get_one_that_stays() {
+        let mut d: Data = serde_json::from_str(
+            r#"{"workforce":{"bots":[
+                {"id":"b1","slug":"dev","name":"Dev","emoji":"🛠️","createdAt":1},
+                {"id":"b2","slug":"qa","name":"QA","avatar":"cats:1","createdAt":1},
+                {"id":"b3","slug":"ada","name":"Ada","avatar":"face:ada","createdAt":1},
+                {"id":"b4","slug":"em","name":"Em","avatar":"emoji","createdAt":1}
+            ]},"projects":[{"id":"a","name":"Matepedia","createdAt":1,
+                "team":{"bots":[{"id":"p1","slug":"pay","name":"Pay","createdAt":1}]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(backfill_avatars(&mut d), 3);
+        let faces: Vec<&str> = d.workforce.bots.iter().map(|b| b.avatar.as_str()).collect();
+        assert_eq!(faces[0], default_face("b1"));
+        assert_eq!(faces[1], default_face("b2"));
+        assert_eq!(&faces[2..], ["face:ada", "emoji"]);
+        assert_eq!(d.projects[0].team.bots[0].avatar, default_face("p1"));
+        assert_ne!(default_face("b1"), default_face("b2"));
+        assert!(valid_avatar(&default_face("b1")));
+        // The second load changes nothing.
+        assert_eq!(backfill_avatars(&mut d), 0);
     }
 
     #[test]
