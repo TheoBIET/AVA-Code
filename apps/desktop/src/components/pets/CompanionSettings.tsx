@@ -124,7 +124,7 @@ function Hero({ pets, chosen }: { pets: Pet[] | null; chosen: string | null }) {
       </div>
       <div className="min-w-72 flex-1">
         <Card>
-          <Row label="Show the companion" detail="Bottom right, above the status bar.">
+          <Row label="Show the companion" detail="On your desktop, bottom right of the screen. Drag it anywhere.">
             <Toggle
               label="Show the companion"
               on={enabled}
