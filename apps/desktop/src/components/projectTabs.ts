@@ -1,14 +1,4 @@
-import {
-  Brain,
-  Building2,
-  FileCode2,
-  LayoutGrid,
-  Plug,
-  Rocket,
-  Sparkles,
-  SquareKanban,
-  Users,
-} from 'lucide-react';
+import { Brain, Building2, FileCode2, LayoutGrid, Plug, Rocket, Sparkles, SquareKanban, Users } from 'lucide-react';
 import { useState } from 'react';
 
 import { RailwayIcon } from '@/lib/brandIcons';

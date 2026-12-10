@@ -30,6 +30,7 @@ import { dockerAction, onBrowserEvent } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 
+import type { AgentState } from './AgentMark';
 import { BrowserPane } from './BrowserPane';
 import { ChatComposer, useAttachments } from './chat/ChatComposer';
 import type { Focus } from './chat/ChatRows';
@@ -37,7 +38,6 @@ import { ChatSidePanel } from './chat/ChatSidePanel';
 import { chatState, ChatThread, type ChatWho } from './chat/ChatThread';
 import { FooterItem, ModelPicker, useMachineName } from './chat/ComposerParts';
 import { PANEL_KEY, panelOpen } from './ChatPane';
-import type { AgentState } from './AgentMark';
 import { useHermesInstall } from './HermesView';
 import { MarkdownEditor, plainText } from './MarkdownEditor';
 import { PLATE } from './Plates';
