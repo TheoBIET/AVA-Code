@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { DictationIndicator } from './components/DictationIndicator';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog } from './components/NewProjectDialog';
@@ -300,12 +301,14 @@ export function App() {
           className={`mr-2 ${sidebar ? '' : 'ml-2'} flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel`}
         >
           {profile && projects && (
-            <ProfileView
-              github={github}
-              projects={projects}
-              onOpenProject={(id) => openProject(id)}
-              onOpenSettings={() => setSettings('accounts')}
-            />
+            <ErrorBoundary label="The profile">
+              <ProfileView
+                github={github}
+                projects={projects}
+                onOpenProject={(id) => openProject(id)}
+                onOpenSettings={() => setSettings('accounts')}
+              />
+            </ErrorBoundary>
           )}
           {/* Every project opened since launch stays mounted, the others hidden: leaving one for another or for Home
               never closes its terminals, nor the agents running in them. */}

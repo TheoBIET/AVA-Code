@@ -14,10 +14,11 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
-import { brandOf, callOf, githubSocials, shortUrl, streaks } from '@/lib/profile';
+import { BLOCKS, brandOf, callOf, githubSocials, shortUrl, streaks } from '@/lib/profile';
 import { isStarted } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 
+import { ErrorBoundary } from '../ErrorBoundary';
 import { ProjectLogo } from '../ProjectLogo';
 import { Skeleton } from '../Skeleton';
 import { useInterval } from '../statusbar/Segment';
@@ -44,7 +45,19 @@ export type BlockProps = {
   onUpdate: (patch: Partial<ProfileBlock>) => void;
 };
 
+/** A kind saved by another version may be unknown here. */
+const labelOf = (kind: string) => (BLOCKS as Partial<Record<string, { label: string }>>)[kind]?.label ?? 'This widget';
+
+/** A block's content; one that fails to render says so in its tile, the page around it stays. */
 export function BlockBody(props: BlockProps) {
+  return (
+    <ErrorBoundary label={labelOf(props.block.kind)} compact>
+      <BlockContent {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function BlockContent(props: BlockProps) {
   switch (props.block.kind) {
     case 'stats':
       return <GitHubOnly {...props}>{(gh) => <Stats gh={gh} block={props.block} />}</GitHubOnly>;
