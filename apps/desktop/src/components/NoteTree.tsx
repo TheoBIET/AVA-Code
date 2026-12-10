@@ -1,11 +1,19 @@
 import { ChevronRight, Lock } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { VaultNote } from '@/lib/api';
 
 import { FileIcon, FolderIcon } from './FileExplorer';
 
-type Folder = { kind: 'folder'; path: string; name: string; count: number; children: Entry[] };
+type Folder = { kind: 'folder'; path: string; name: string; children: Entry[] };
 type Leaf = { kind: 'note'; path: string; name: string; note: VaultNote };
 type Entry = Folder | Leaf;
 
@@ -16,7 +24,7 @@ const byName = (a: Entry, b: Entry) => a.name.localeCompare(b.name, undefined, {
 
 /** Folders first, then notes, each sorted; the top level in the vault's own order, the current project's folder first. */
 function build(notes: VaultNote[], pinned: string | null): Folder {
-  const root: Folder = { kind: 'folder', path: '', name: '', count: 0, children: [] };
+  const root: Folder = { kind: 'folder', path: '', name: '', children: [] };
   for (const note of notes) {
     const parts = note.path.split('/');
     let at = root;
@@ -24,15 +32,15 @@ function build(notes: VaultNote[], pinned: string | null): Folder {
       const path = parts.slice(0, i + 1).join('/');
       let next = at.children.find((c): c is Folder => c.kind === 'folder' && c.name === name);
       if (!next) {
-        next = { kind: 'folder', path, name, count: 0, children: [] };
+        next = { kind: 'folder', path, name, children: [] };
         at.children.push(next);
       }
       at = next;
     });
     at.children.push({ kind: 'note', path: note.path, name: note.title, note });
   }
-  const finish = (folder: Folder): number => {
-    folder.count = folder.children.reduce((n, c) => n + (c.kind === 'folder' ? finish(c) : 1), 0);
+  const finish = (folder: Folder) => {
+    for (const child of folder.children) if (child.kind === 'folder') finish(child);
     folder.children.sort((a, b) => {
       if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
       if (a.kind === 'folder') {
@@ -50,7 +58,6 @@ function build(notes: VaultNote[], pinned: string | null): Folder {
       }
       return byName(a, b);
     });
-    return folder.count;
   };
   finish(root);
   return root;
@@ -70,9 +77,12 @@ function stored(key: string): Set<string> | null {
   }
 }
 
+type Row = { entry: Entry; depth: number };
+
 /**
- * The notes of the vault as folders: collapsible, with their counts, remembered across visits. The pinned folder (the
- * current project's) comes first and starts open. A filter shows only the notes that match, their folders open.
+ * The notes of the vault as folders that fold and unfold, drawn and driven like the Code tab's explorer (arrows move,
+ * ← and → fold and unfold, Enter opens), the open folders remembered across visits. The pinned folder (the current
+ * project's) comes first and starts open. A filter shows only the notes that match, their folders open.
  */
 export function NoteTree({
   notes,
@@ -84,6 +94,7 @@ export function NoteTree({
   storageKey,
   readOnly = () => false,
   label,
+  collapse = 0,
 }: {
   notes: VaultNote[];
   selected: string | null;
@@ -97,6 +108,8 @@ export function NoteTree({
   /** Notes drawn with a lock. */
   readOnly?: (path: string) => boolean;
   label: string;
+  /** Bumped by the panel's “Collapse folders” button: every folder closes. */
+  collapse?: number;
 }) {
   const query = filter.trim().toLowerCase();
   const shown = useMemo(
@@ -121,119 +134,193 @@ export function NoteTree({
             ],
       ),
   );
-  // A note picked elsewhere (a link, the graph) shows its place in the tree.
-  useEffect(() => {
-    if (!selected) return;
-    setOpen((now) => {
+  // The row the keys move from: the open note until another row is clicked or reached with the arrows.
+  const [cursor, setCursor] = useState<string | null>(selected);
+  const [seen, setSeen] = useState({ selected, collapse });
+  if (seen.selected !== selected || seen.collapse !== collapse) {
+    // A note picked elsewhere (a link, the graph, ⌘O) shows its place in the tree; the collapse button closes all.
+    setSeen({ selected, collapse });
+    if (seen.collapse !== collapse) setOpen(new Set());
+    else if (selected) {
+      setCursor(selected);
       const wanted = ancestors(selected);
-      return wanted.every((f) => now.has(f)) ? now : new Set([...now, ...wanted]);
-    });
-  }, [selected]);
+      if (!wanted.every((f) => open.has(f))) setOpen(new Set([...open, ...wanted]));
+    }
+  }
   useEffect(() => {
     localStorage.setItem(storageKey, JSON.stringify([...open]));
   }, [open, storageKey]);
-  const toggle = (path: string) =>
+  const tree = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selected) return;
+    tree.current
+      ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(selected)}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
+
+  const forced = query !== '';
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    const walk = (folder: Folder, depth: number) => {
+      for (const entry of folder.children) {
+        out.push({ entry, depth });
+        if (entry.kind === 'folder' && (forced || open.has(entry.path))) walk(entry, depth + 1);
+      }
+    };
+    walk(root, 0);
+    return out;
+  }, [root, open, forced]);
+
+  const setFolder = (path: string, value?: boolean) =>
     setOpen((now) => {
       const next = new Set(now);
-      if (!next.delete(path)) next.add(path);
+      if (value ?? !next.has(path)) next.add(path);
+      else next.delete(path);
       return next;
     });
+
+  function onKeyDown(event: KeyboardEvent) {
+    const at = rows.findIndex((r) => r.entry.path === cursor);
+    const row = rows[at];
+    const move = (i: number) => {
+      const next = rows[Math.max(0, Math.min(rows.length - 1, i))];
+      if (!next) return;
+      setCursor(next.entry.path);
+      tree.current
+        ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(next.entry.path)}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+    };
+    if (event.key === 'ArrowDown') move(at + 1);
+    else if (event.key === 'ArrowUp') move(at < 0 ? 0 : at - 1);
+    else if (event.key === 'Home') move(0);
+    else if (event.key === 'End') move(rows.length - 1);
+    else if (event.key === 'ArrowRight' && row) {
+      if (row.entry.kind === 'folder' && !forced) {
+        if (open.has(row.entry.path)) move(at + 1);
+        else setFolder(row.entry.path, true);
+      }
+    } else if (event.key === 'ArrowLeft' && row) {
+      if (row.entry.kind === 'folder' && open.has(row.entry.path) && !forced) setFolder(row.entry.path, false);
+      else {
+        // To the folder holding it.
+        const parent = ancestors(row.entry.path).pop();
+        const i = rows.findIndex((r) => r.entry.path === parent);
+        if (i >= 0) move(i);
+      }
+    } else if ((event.key === 'Enter' || event.key === ' ') && row) {
+      if (row.entry.kind === 'folder') setFolder(row.entry.path);
+      else onSelect(row.entry.path);
+    } else return;
+    event.preventDefault();
+  }
 
   if (shown.length === 0)
     return <p className="px-3 py-2 text-xs text-faint">{query ? 'No note matches.' : 'No notes.'}</p>;
   return (
-    <ul role="tree" aria-label={label} className="pb-2">
-      {root.children.map((entry) => (
-        <Row
-          key={entry.path}
-          entry={entry}
-          depth={0}
-          open={open}
-          forced={query !== ''}
-          selected={selected}
-          onToggle={toggle}
-          onSelect={onSelect}
-          readOnly={readOnly}
-        />
-      ))}
-    </ul>
+    <div
+      ref={tree}
+      role="tree"
+      aria-label={label}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      className="group/tree min-h-0 flex-1 overflow-auto pb-2 outline-none"
+    >
+      {rows.map(({ entry, depth }) => {
+        const isFolder = entry.kind === 'folder';
+        const isOpen = isFolder && (forced || open.has(entry.path));
+        const current = entry.path === selected;
+        return (
+          <div
+            key={entry.path}
+            role="treeitem"
+            data-path={entry.path}
+            aria-level={depth + 1}
+            aria-expanded={isFolder ? isOpen : undefined}
+            aria-selected={current}
+            title={entry.path}
+            onClick={() => {
+              setCursor(entry.path);
+              if (isFolder) setFolder(entry.path);
+              else onSelect(entry.path);
+            }}
+            style={{ paddingLeft: depth * 12 + 6 }}
+            className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${
+              current ? 'bg-active' : 'hover:bg-hover/70'
+            } ${cursor === entry.path && !current ? 'group-focus-visible/tree:bg-hover' : ''}`}
+          >
+            {isFolder ? (
+              <ChevronRight
+                className={`size-3.5 shrink-0 text-faint transition-transform duration-100 ${isOpen ? 'rotate-90' : ''}`}
+              />
+            ) : (
+              <span className="size-3.5 shrink-0" />
+            )}
+            <RowIcon entry={entry} open={isOpen} locked={readOnly(entry.path)} />
+            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
-function Row({
-  entry,
-  depth,
-  open,
-  forced,
-  selected,
-  onToggle,
-  onSelect,
-  readOnly,
-}: {
-  entry: Entry;
-  depth: number;
-  open: Set<string>;
-  forced: boolean;
-  selected: string | null;
-  onToggle: (path: string) => void;
-  onSelect: (path: string) => void;
-  readOnly: (path: string) => boolean;
-}) {
-  const pad = { paddingLeft: 10 + depth * 14 };
-  const padNote = { paddingLeft: 10 + depth * 14 + 16 };
-  if (entry.kind === 'note') {
-    return (
-      <li role="treeitem" aria-selected={selected === entry.path}>
-        <button
-          type="button"
-          style={padNote}
-          title={entry.path}
-          onClick={() => onSelect(entry.path)}
-          className={`flex w-full items-center gap-1.5 py-[3px] pr-3 text-left text-[13px] hover:bg-hover/70 ${
-            selected === entry.path ? 'bg-hover font-medium' : ''
-          }`}
-        >
-          {readOnly(entry.path) ? (
-            <Lock className="size-4 shrink-0 p-0.5 text-faint" />
-          ) : (
-            <FileIcon name={`${entry.name}.md`} className="size-4" />
-          )}
-          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-        </button>
-      </li>
-    );
+function RowIcon({ entry, open, locked }: { entry: Entry; open: boolean; locked: boolean }) {
+  if (entry.kind === 'folder') return <FolderIcon name={entry.name} open={open} className="size-4 text-muted" />;
+  if (locked) return <Lock className="size-4 shrink-0 p-0.5 text-faint" />;
+  return <FileIcon name={`${entry.name}.md`} className="size-4" />;
+}
+
+const MIN_WIDTH = 200;
+const MAX_WIDTH = 520;
+const WIDTH_KEY = 'ava.notes.width';
+
+/** The notes' side panel, on the right as the Code tab's explorer is: resizable from its left edge, its width kept. */
+export function NotesPanel({ label, children }: { label: string; children: ReactNode }) {
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 280);
+  function resize(event: ReactPointerEvent<HTMLDivElement>) {
+    const startX = event.clientX;
+    const startWidth = width;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const onMove = (e: PointerEvent) => {
+      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + startX - e.clientX));
+      setWidth(next);
+      localStorage.setItem(WIDTH_KEY, String(next));
+    };
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
   }
-  const isOpen = forced || open.has(entry.path);
   return (
-    <li role="treeitem" aria-expanded={isOpen} aria-selected={false}>
-      <button
-        type="button"
-        style={pad}
-        onClick={() => onToggle(entry.path)}
-        className="flex w-full items-center gap-1 py-[3px] pr-3 text-left text-[13px] hover:bg-hover/70"
-      >
-        <ChevronRight className={`size-3 shrink-0 text-faint transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-        <FolderIcon name={entry.name} open={isOpen} className="size-4" />
-        <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-        <span className="text-xs text-faint tabular-nums">{entry.count}</span>
-      </button>
-      {isOpen && (
-        <ul role="group">
-          {entry.children.map((child) => (
-            <Row
-              key={child.path}
-              entry={child}
-              depth={depth + 1}
-              open={open}
-              forced={forced}
-              selected={selected}
-              onToggle={onToggle}
-              onSelect={onSelect}
-              readOnly={readOnly}
-            />
-          ))}
-        </ul>
-      )}
-    </li>
+    <aside aria-label={label} style={{ width }} className="relative flex shrink-0 flex-col border-l border-border">
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the notes panel"
+        onPointerDown={resize}
+        onDoubleClick={() => {
+          setWidth(280);
+          localStorage.removeItem(WIDTH_KEY);
+        }}
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
+      />
+      {children}
+    </aside>
   );
+}
+
+const SHOWN_KEY = 'ava.notes.shown';
+
+/** Whether the notes panel is shown, remembered as the Code tab remembers its explorer. */
+export function useNotesPanel(): [boolean, () => void] {
+  const [shown, setShown] = useState(() => localStorage.getItem(SHOWN_KEY) !== 'false');
+  const toggle = () =>
+    setShown((now) => {
+      localStorage.setItem(SHOWN_KEY, String(!now));
+      return !now;
+    });
+  return [shown, toggle];
 }

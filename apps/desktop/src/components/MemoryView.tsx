@@ -1,14 +1,14 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, Cloud, CloudUpload, ExternalLink, FolderOpen, RefreshCw, Search } from 'lucide-react';
+import { Brain, Cloud, CloudUpload, ExternalLink, FolderOpen, ListCollapse, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
 
 import { MarkdownEditor } from './MarkdownEditor';
-import { NoteTree } from './NoteTree';
+import { NotesPanel, NoteTree } from './NoteTree';
 import { Skeleton, SkeletonList } from './Skeleton';
-import { Button } from './ui';
+import { Button, IconButton } from './ui';
 
 export const VAULT_KEY = 'memory.vault';
 
@@ -26,6 +26,7 @@ export function MemoryView({ project }: { project: Project }) {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
   const [filter, setFilter] = useState('');
+  const [collapse, setCollapse] = useState(0);
 
   const load = useCallback(() => {
     if (!vault) return;
@@ -81,62 +82,6 @@ export function MemoryView({ project }: { project: Project }) {
 
   return (
     <div className="flex min-h-0 flex-1 animate-enter">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border">
-        <div className="flex items-center gap-2 px-3 py-2.5">
-          <span className="min-w-0 flex-1 truncate text-xs text-muted" title={memory?.folder}>
-            {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
-          </span>
-          {memory && (
-            <button
-              type="button"
-              title="Open in Obsidian"
-              aria-label="Open in Obsidian"
-              onClick={() =>
-                void openUrl(
-                  `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'MEMORY.md'}`)}`,
-                )
-              }
-              className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
-            >
-              <ExternalLink className="size-3.5" />
-            </button>
-          )}
-        </div>
-        {!memory && !error && <SkeletonList dense rows={4} label="Reading the vault" />}
-        <label className="mx-3 mb-1 flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted focus-within:border-accent">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter notes"
-            aria-label="Filter notes"
-            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-faint"
-          />
-        </label>
-        <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Project notes">
-          {memory && (
-            <NoteTree
-              key={project.id}
-              notes={memory.notes}
-              selected={open?.path ?? null}
-              onSelect={show}
-              expandAll
-              filter={filter}
-              storageKey={`ava.memory.open.${project.id}`}
-              label="Project notes"
-            />
-          )}
-        </nav>
-        <VaultSyncBar vault={vault} />
-        <button
-          type="button"
-          onClick={() => void choose()}
-          className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
-          title={vault}
-        >
-          Vault: {vault.split('/').pop()}
-        </button>
-      </aside>
       <div className="min-w-0 flex-1 overflow-y-auto">
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
         {open && (
@@ -152,6 +97,72 @@ export function MemoryView({ project }: { project: Project }) {
           </div>
         )}
       </div>
+      <NotesPanel label="Project notes">
+        <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+          <span className="min-w-0 flex-1 truncate text-xs font-medium" title={memory?.folder}>
+            {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
+          </span>
+          <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
+            <ListCollapse />
+          </IconButton>
+          {memory && (
+            <IconButton
+              label="Open in Obsidian"
+              size="sm"
+              onClick={() =>
+                void openUrl(
+                  `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'MEMORY.md'}`)}`,
+                )
+              }
+            >
+              <ExternalLink />
+            </IconButton>
+          )}
+        </div>
+        <div className="relative mx-2 mb-1.5">
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setFilter('')}
+            placeholder="Filter notes"
+            aria-label="Filter notes"
+            className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+          />
+          {filter && (
+            <button
+              type="button"
+              aria-label="Clear the filter"
+              onClick={() => setFilter('')}
+              className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+        {!memory && !error && <SkeletonList dense rows={4} label="Reading the vault" />}
+        {memory && (
+          <NoteTree
+            key={project.id}
+            notes={memory.notes}
+            selected={open?.path ?? null}
+            onSelect={show}
+            expandAll
+            filter={filter}
+            storageKey={`ava.memory.open.${project.id}`}
+            label="Project notes"
+            collapse={collapse}
+          />
+        )}
+        <VaultSyncBar vault={vault} />
+        <button
+          type="button"
+          onClick={() => void choose()}
+          className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
+          title={vault}
+        >
+          Vault: {vault.split('/').pop()}
+        </button>
+      </NotesPanel>
     </div>
   );
 }
