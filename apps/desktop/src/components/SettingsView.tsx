@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { marked } from 'marked';
-import { type ComponentType, useCallback, useEffect, useState } from 'react';
+import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   AGENT_NAMES,
@@ -54,6 +54,7 @@ import {
   errorMessage,
 } from '@/lib/api';
 import { AUTOFETCH_KEY, useSettingValue, useSettingsFile, useUserSettingValue } from '@/lib/appearance';
+import { shortcutLabel } from '@/lib/commands';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { formatAgo } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
@@ -132,6 +133,8 @@ export type SettingsSection =
 type NavItem = {
   id: SettingsSection;
   label: string;
+  /** One line under the page's title: what it holds. */
+  detail?: ReactNode;
   icon: LucideIcon | ComponentType<{ className?: string }>;
   /** Other words people search the page by. */
   keywords: string;
@@ -152,6 +155,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'general',
         label: 'General',
+        detail: 'Where your settings live, keeping this Mac awake, and the access AVA needs.',
         icon: Settings2,
         keywords: 'settings.json mac system',
         settings: [
@@ -162,14 +166,23 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'appearance',
         label: 'Appearance',
+        detail: (
+          <>
+            How AVA looks. Saved in <span className="font-mono text-xs">settings.json</span>.
+          </>
+        ),
         icon: Palette,
         keywords: 'look',
         wide: true,
         settings: [
-          'Theme|dark light mode colours colors',
+          'Theme|dark light mode colours colors system',
+          'When macOS is light|preferred theme',
+          'When macOS is dark|preferred theme',
+          'Editor themes|github dracula nord catppuccin monokai solarized tokyo',
           'Accent|colour color highlight',
           'Project light|wash glow tint project colour',
-          'Translucency|glass blur transparency solid',
+          'Translucency|glass blur transparency solid subtle',
+          'Density|compact comfortable rows spacing',
           'Interface font|typeface',
           'Text size|font size bigger smaller',
           'Zoom|scale',
@@ -182,6 +195,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'companion',
         label: 'Companion',
+        detail: 'The pet in the corner, and the ones your agents bring.',
         icon: PawPrint,
         keywords: 'pet petdex buddy mascot',
         wide: true,
@@ -195,6 +209,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'shortcuts',
         label: 'Shortcuts',
+        detail: 'Every command and its keys. Saved in keybindings.json.',
         icon: Keyboard,
         keywords: 'keybindings hotkeys keys keyboard',
         wide: true,
@@ -208,6 +223,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'agents',
         label: 'Agents',
+        detail: 'The coding agents on this Mac, the one a session starts with, and how it shows.',
         icon: Bot,
         keywords: 'claude code codex cursor antigravity kilo coding agents',
         settings: [
@@ -221,6 +237,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'sessions',
         label: 'Sessions',
+        detail: 'What agents may do without asking, and what happens after a crash.',
         icon: SquareTerminal,
         keywords: 'worktree',
         settings: [
@@ -235,6 +252,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'usage',
         label: 'Usage and costs',
+        detail: 'What the agents spent, from their own logs, at API prices.',
         icon: ChartColumn,
         keywords: 'tokens spend cost limits quota money',
         wide: true,
@@ -243,6 +261,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'integrations',
         label: 'Boards and skills',
+        detail: 'The task boards and skills your agents use.',
         icon: SquareKanban,
         keywords: 'mcp boards tasks server skills draft memory',
         settings: ['Task boards for agents|mcp server', 'Who writes where|access linked boards', 'Skills for agents'],
@@ -255,6 +274,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'editor',
         label: 'Editor',
+        detail: 'The Code tab: saving, indentation, what the editor shows.',
         icon: Code2,
         keywords: 'code tab',
         settings: [
@@ -286,6 +306,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'ai',
         label: 'AI completion',
+        detail: 'Suggestions as you type and inline edits, and where they come from.',
         icon: Sparkles,
         keywords: 'ai copilot cursor',
         settings: [
@@ -304,6 +325,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'terminal',
         label: 'Terminal',
+        detail: "Font, cursor, shell and keys of AVA's terminals.",
         icon: SquareTerminal,
         keywords: 'console shell',
         settings: [
@@ -325,6 +347,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'git',
         label: 'Git',
+        detail: 'Fetching, and commit messages written by an agent.',
         icon: GitCommitHorizontal,
         keywords: 'commits source control',
         settings: [
@@ -338,6 +361,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'gitmoji',
         label: 'Gitmoji',
+        detail: 'The emoji each kind of commit starts with.',
         icon: Smile,
         keywords: 'emoji commit convention reference',
         wide: true,
@@ -346,6 +370,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'browser',
         label: 'Browser',
+        detail: "The built-in browser's home page, search and links.",
         icon: Globe,
         keywords: 'web',
         settings: ['Home page|new tab', 'Search engine|google duckduckgo', 'Open terminal links in AVA|links'],
@@ -353,6 +378,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'simulator',
         label: 'Simulator',
+        detail: 'iOS and Android simulators beside the code.',
         icon: Smartphone,
         keywords: 'ios iphone ipad android emulator mobile xcode',
         settings: [
@@ -367,6 +393,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'dictation',
         label: 'Dictation',
+        detail: 'Speech to text on this Mac, with whisper.cpp.',
         icon: Mic,
         keywords: 'voice speech to text stt microphone',
         settings: ['Dictation|whisper', 'whisper.cpp|install homebrew', 'Language', 'Speech model|whisper model'],
@@ -379,6 +406,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'allIntegrations',
         label: 'Services',
+        detail: 'Services every project can connect to.',
         icon: Plug,
         keywords:
           'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
@@ -388,6 +416,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'accounts',
         label: 'GitHub',
+        detail: 'The GitHub account AVA uses, through the GitHub CLI.',
         icon: GitHubIcon,
         keywords: 'account gh token login',
         settings: ['GitHub account|gh cli sign in'],
@@ -395,6 +424,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'railway',
         label: 'Railway',
+        detail: 'Railway projects linked to yours, for deploys.',
         icon: TrainFront,
         keywords: 'deploy hosting link',
         settings: ['Link a project|railway project', 'Linked projects'],
@@ -402,6 +432,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'discord',
         label: 'Discord',
+        detail: 'What Discord shows while you work.',
         icon: Gamepad2,
         keywords: 'rich presence status',
         settings: [
@@ -420,6 +451,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'updates',
         label: 'Updates',
+        detail: 'How AVA updates itself, and from which channel.',
         icon: Download,
         keywords: 'upgrade new version',
         settings: [
@@ -431,11 +463,19 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'patchNotes',
         label: 'Patch notes',
+        detail: 'What changed in each version.',
         icon: ScrollText,
         keywords: 'changelog releases what is new versions',
         settings: [],
       },
-      { id: 'about', label: 'About', icon: Info, keywords: 'version', settings: [] },
+      {
+        id: 'about',
+        label: 'About',
+        detail: 'AVA Code, its version and where it comes from.',
+        icon: Info,
+        keywords: 'version',
+        settings: [],
+      },
     ],
   },
 ];
@@ -514,7 +554,6 @@ export function SettingsModal({
   // The project whose pages show: the open one at first, any other picked from the list.
   const [chosenId, setChosenId] = useState(project?.id ?? projects[0]?.id ?? null);
   const chosen = projects.find((p) => p.id === chosenId) ?? null;
-  const { account } = github;
   useReveal(section, target);
   // The sheet leaves in 150 ms before it goes; at once when the Mac asks for less motion.
   const [leaving, setLeaving] = useState(false);
@@ -527,8 +566,17 @@ export function SettingsModal({
     window.setTimeout(onClose, 150);
   }, [onClose]);
 
+  const searchField = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+      // ⌘F finds a setting, as it finds text elsewhere.
+      if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        searchField.current?.focus();
+        searchField.current?.select();
+      }
+    };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [close]);
@@ -536,11 +584,12 @@ export function SettingsModal({
   const nav = chosen
     ? [
         {
-          group: 'Project',
+          group: chosen.id === project?.id ? 'This project' : 'Project',
           items: [
             {
               id: 'project' as const,
-              label: 'Settings',
+              label: chosen.name,
+              detail: 'Defaults for this project: its agent, accounts, permissions and commit messages.',
               icon: FolderCog,
               keywords: `${chosen.name} this project override own`,
               settings: [
@@ -556,6 +605,7 @@ export function SettingsModal({
             {
               id: 'projectIntegrations' as const,
               label: 'Integrations',
+              detail: 'The services this project connects to, and their keys.',
               icon: Plug,
               keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes`,
               wide: true,
@@ -564,6 +614,7 @@ export function SettingsModal({
             {
               id: 'history' as const,
               label: 'History',
+              detail: 'Who changed what in this project, and when.',
               icon: History,
               keywords: `${chosen.name} audit log activity who changed what when`,
               settings: [],
@@ -576,7 +627,8 @@ export function SettingsModal({
   const results = query.trim() ? search(nav, query) : null;
   const current = nav.flatMap((g) => g.items).find((i) => i.id === section);
   const inProject = section === 'project' || section === 'projectIntegrations' || section === 'history';
-  const title = inProject && chosen ? `${chosen.name} › ${current?.label ?? ''}` : (current?.label ?? '');
+  const title =
+    inProject && chosen && section !== 'project' ? `${chosen.name} › ${current?.label ?? ''}` : (current?.label ?? '');
   const open = (id: SettingsSection, setting: string | null = null) => {
     setSection(id);
     setTarget(setting);
@@ -588,13 +640,18 @@ export function SettingsModal({
       type="button"
       aria-current={section === id ? 'page' : undefined}
       onClick={() => open(id)}
-      className={`flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left transition-colors duration-100 ${
-        section === id ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+      className={`flex h-7 w-full items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] ${
+        section === id
+          ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
+          : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
       <Icon className="size-4 shrink-0" />
       <span className="truncate">{label}</span>
     </button>
+  );
+  const groupLabel = (text: string) => (
+    <span className="px-2 pt-3 pb-1 text-[11px] font-medium text-faint">{text}</span>
   );
 
   return (
@@ -607,36 +664,16 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className={`rounded-sheet glass relative mx-auto flex size-full max-w-[1180px] gap-2 p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
+        className={`rounded-sheet glass relative mx-auto flex size-full max-w-[1040px] gap-2 p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
       >
-        <nav aria-label="Settings sections" className="flex w-60 shrink-0 flex-col gap-3 p-1.5">
-          <div className="flex items-center gap-3 px-1.5 py-1.5">
-            {account?.avatarUrl ? (
-              <img src={account.avatarUrl} alt="" className="size-10 squircle" />
-            ) : (
-              <span className="grid size-10 place-items-center bg-active squircle">
-                <GitHubMark className="size-5" />
-              </span>
-            )}
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">
-                {account ? (account.name ?? account.login) : 'Not connected'}
-              </span>
-              <button
-                type="button"
-                onClick={() => open('accounts')}
-                className="truncate text-left text-xs text-muted hover:text-foreground"
-              >
-                {account ? `@${account.login}` : 'Connect GitHub'}
-              </button>
-            </span>
-          </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
-            <Input
+        <nav aria-label="Settings sections" className="flex w-[232px] shrink-0 flex-col gap-1.5 px-0.5 pt-1.5">
+          <div className="rounded-control bg-well relative flex h-[30px] items-center shadow-[inset_0_0_0_1px_var(--color-border)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">
+            <Search aria-hidden className="pointer-events-none absolute left-2 size-4 text-faint" />
+            <input
+              ref={searchField}
               aria-label="Search settings"
               placeholder="Search settings"
-              className="w-full pl-8"
+              className="h-full min-w-0 flex-1 bg-transparent pr-2 pl-8 text-[13px] text-foreground outline-none placeholder:text-faint"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -645,24 +682,27 @@ export function SettingsModal({
                 if (e.key === 'Enter' && first) open(first.item.id, first.settings[0] ?? null);
               }}
             />
+            {!query && (
+              <kbd className="pointer-events-none pr-2 font-sans text-[11px] text-faint">{shortcutLabel('mod+f')}</kbd>
+            )}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+          <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pb-2">
             {results?.length === 0 && (
-              <p className="px-2.5 text-[13px] text-muted">No setting matches "{query.trim()}".</p>
+              <p className="px-2 pt-2 text-[13px] text-muted">No setting matches "{query.trim()}".</p>
             )}
             {results
               ? results.map(({ group, hits }) => (
-                  <div key={group} className="flex flex-col gap-0.5">
-                    <span className="px-2.5 pb-1 text-[11px] font-medium text-faint">{group}</span>
+                  <div key={group} className="flex flex-col gap-px">
+                    {groupLabel(group)}
                     {hits.map(({ item, settings }) => (
-                      <div key={item.id} className="flex flex-col gap-0.5">
+                      <div key={item.id} className="flex flex-col gap-px">
                         {pageButton(item)}
                         {settings.map((setting) => (
                           <button
                             key={setting}
                             type="button"
                             onClick={() => open(item.id, setting)}
-                            className="ml-[26px] truncate rounded-md px-2.5 py-1 text-left text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
+                            className="ml-[26px] truncate rounded-[7px] px-2 py-1 text-left text-[13px] text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
                           >
                             {setting}
                           </button>
@@ -672,26 +712,41 @@ export function SettingsModal({
                   </div>
                 ))
               : nav.map((group) => (
-                  <div key={group.group} className="flex flex-col gap-0.5">
-                    <span className="px-2.5 pb-1 text-[11px] font-medium text-faint">{group.group}</span>
-                    {group.group === 'Project' && chosen && (
-                      <ProjectPicker projects={projects} chosen={chosen} onPick={setChosenId} />
+                  <div key={group.group} className="flex flex-col gap-px">
+                    {groupLabel(group.group)}
+                    {group.items.map((item) =>
+                      item.id === 'project' && chosen ? (
+                        <ProjectNavItem
+                          key={item.id}
+                          projects={projects}
+                          chosen={chosen}
+                          selected={section === 'project'}
+                          onOpen={() => open('project')}
+                          onPick={setChosenId}
+                        />
+                      ) : (
+                        pageButton(item)
+                      ),
                     )}
-                    {group.items.map(pageButton)}
                   </div>
                 ))}
           </div>
         </nav>
 
+        {/* Forms never sit on glass: the page is an opaque plate. */}
         <div className="rounded-glass relative z-[2] flex min-w-0 flex-1 flex-col overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
-          <header className="flex h-14 shrink-0 items-center pr-3 pl-8">
-            <h2 className="text-title font-semibold">{title}</h2>
-            <IconButton label="Close settings" className="ml-auto" onClick={close}>
+          <header className="flex shrink-0 items-start gap-4 pt-[22px] pr-4 pb-5 pl-8">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="text-title font-semibold">{title}</h2>
+              {current?.detail && <p className="text-[13px] text-muted">{current.detail}</p>}
+            </div>
+            <IconButton label="Close settings (Esc)" onClick={close}>
               <X className="size-4" />
             </IconButton>
           </header>
           <div key={`${section}:${inProject ? chosenId : ''}`} className="min-h-0 flex-1 animate-enter overflow-y-auto">
-            <div className={`mx-auto flex flex-col gap-10 px-8 py-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
+            {/* A hair of room at the top, so a selected card's ring is never cut. */}
+            <div className={`flex flex-col gap-8 px-8 pt-1 pb-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
               {section === 'project' && chosen && (
                 <ProjectSettingsPage project={chosen} agents={agents} onLeft={onClose} />
               )}
@@ -1323,14 +1378,21 @@ function BranchPicker() {
   );
 }
 
-/** The project whose settings show, picked from all of them. */
-function ProjectPicker({
+/**
+ * The project's settings page in the list, under its name and logo; the arrows beside it pick another project, whose
+ * pages then show.
+ */
+function ProjectNavItem({
   projects,
   chosen,
+  selected,
+  onOpen,
   onPick,
 }: {
   projects: Project[];
   chosen: Project;
+  selected: boolean;
+  onOpen: () => void;
   onPick: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -1346,18 +1408,35 @@ function ProjectPicker({
     return () => document.removeEventListener('keydown', close, true);
   }, [open]);
   return (
-    <div className="relative mb-1">
+    <div className="group/project relative">
       <button
         type="button"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex h-9 w-full items-center gap-2.5 rounded-md border border-border bg-panel px-2 text-left transition-colors duration-100 hover:border-border-strong"
+        aria-current={selected ? 'page' : undefined}
+        onClick={onOpen}
+        className={`flex h-7 w-full items-center gap-2.5 rounded-[7px] pr-8 pl-2 text-left transition-colors duration-[120ms] ${
+          selected
+            ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
+            : 'text-muted hover:bg-hover hover:text-foreground'
+        }`}
       >
-        <ProjectLogo project={chosen} className="size-5 text-[11px]" />
-        <span className="min-w-0 flex-1 truncate font-medium">{chosen.name}</span>
-        <ChevronsUpDown className="size-3.5 shrink-0 text-faint" />
+        <ProjectLogo project={chosen} className="size-4 text-[9px]" />
+        <span className="min-w-0 flex-1 truncate">{chosen.name}</span>
       </button>
+      {projects.length > 1 && (
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label="Another project"
+          title="Another project"
+          onClick={() => setOpen((o) => !o)}
+          className={`rounded-chip absolute top-1 right-1 grid size-5 place-items-center text-faint transition-opacity duration-[120ms] hover:bg-hover hover:text-foreground focus-visible:opacity-100 ${
+            open || selected ? 'opacity-100' : 'opacity-0 group-hover/project:opacity-100'
+          }`}
+        >
+          <ChevronsUpDown className="size-3.5" />
+        </button>
+      )}
       {open && (
         <>
           <button
@@ -1370,7 +1449,7 @@ function ProjectPicker({
           <div
             role="listbox"
             aria-label="Projects"
-            className="absolute inset-x-0 top-10 z-20 flex max-h-72 animate-pop flex-col gap-0.5 overflow-y-auto rounded-lg border border-border-strong bg-panel p-1 shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+            className="rounded-plate glass absolute inset-x-0 top-8 z-20 flex max-h-72 animate-lift flex-col gap-px overflow-y-auto p-[5px] glass-strong"
           >
             {projects.map((p) => (
               <button
@@ -1382,11 +1461,11 @@ function ProjectPicker({
                   onPick(p.id);
                   setOpen(false);
                 }}
-                className={`flex h-8 items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-100 ${
-                  p.id === chosen.id ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+                className={`relative z-[2] flex h-7 items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] ${
+                  p.id === chosen.id ? 'bg-selected text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
                 }`}
               >
-                <ProjectLogo project={p} className="size-5 text-[11px]" />
+                <ProjectLogo project={p} className="size-4 text-[9px]" />
                 <span className="min-w-0 flex-1 truncate">{p.name}</span>
                 {p.id === chosen.id && <Check className="size-3.5 shrink-0" />}
               </button>

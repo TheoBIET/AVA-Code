@@ -78,11 +78,16 @@ export type Appearance = {
   appIcon: AppIconId;
   /** One of `ACCENTS` in place of the theme's own accent; '' keeps the theme's. */
   accent: string;
-  /** Glass behind what floats; off makes every pane solid, as macOS's Reduce transparency does. */
-  translucency: boolean;
+  /** Glass behind what floats, a denser frost (`subtle`), or every pane solid, as macOS's Reduce transparency does. */
+  translucency: Translucency;
   /** The window takes a soft wash of the current project's colour. */
   projectLight: boolean;
+  /** Row heights and paddings app-wide: compact fits more rows on the board and in the explorer. */
+  density: Density;
 };
+
+export type Translucency = 'glass' | 'subtle' | 'solid';
+export type Density = 'comfortable' | 'compact';
 
 /** Accents to put in place of the theme's: iris is AVA's own. */
 export const ACCENTS = [
@@ -105,8 +110,9 @@ export const DEFAULTS: Appearance = {
   zoom: 1,
   appIcon: 'default',
   accent: '',
-  translucency: true,
+  translucency: 'glass',
   projectLight: true,
+  density: 'comfortable',
 };
 
 /** Each appearance field's key in settings.json. */
@@ -124,6 +130,7 @@ export const KEYS: Record<keyof Appearance, string> = {
   accent: 'theme.accent',
   translucency: 'window.translucency',
   projectLight: 'window.projectLight',
+  density: 'appearance.density',
 };
 
 const FIELDS: (keyof Appearance)[] = [
@@ -140,6 +147,7 @@ const FIELDS: (keyof Appearance)[] = [
   'accent',
   'translucency',
   'projectLight',
+  'density',
 ];
 
 /** VS Code's steps, roughly: 50% to 200%. */
@@ -200,9 +208,17 @@ function parse(values: Record<string, unknown>): Appearance {
     zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
     appIcon: appIconOf(values[KEYS.appIcon]),
     accent: ACCENTS.find((a) => a.id === values[KEYS.accent])?.id ?? DEFAULTS.accent,
-    translucency: bool(KEYS.translucency, DEFAULTS.translucency),
+    translucency: translucencyOf(values[KEYS.translucency]),
     projectLight: bool(KEYS.projectLight, DEFAULTS.projectLight),
+    density: values[KEYS.density] === 'compact' ? 'compact' : 'comfortable',
   };
+}
+
+/** Translucency as settings.json holds it: a word, or the switch it was at first (true: glass, false: solid). */
+function translucencyOf(value: unknown): Translucency {
+  if (value === false || value === 'solid') return 'solid';
+  if (value === 'subtle') return 'subtle';
+  return 'glass';
 }
 
 /** The CSS font stack of a font name: a bundled family, or the Mac's. */
@@ -222,8 +238,9 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
   root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
   applyAccent(ACCENTS.find((a) => a.id === appearance.accent && a.id !== '')?.color ?? null);
   // Glass needs both the setting and macOS not asking for less transparency.
-  root.dataset.translucency = appearance.translucency && !macReducesTransparency ? 'glass' : 'solid';
+  root.dataset.translucency = macReducesTransparency ? 'solid' : appearance.translucency;
   root.dataset.projectLight = appearance.projectLight ? 'on' : 'off';
+  root.dataset.density = appearance.density;
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
   void applyAppIcon(appearance.appIcon);
 }

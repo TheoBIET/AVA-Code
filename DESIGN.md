@@ -54,8 +54,11 @@ theme's base set). Components use the Tailwind names, never raw colours.
   light) and a deeper soft shadow (light). The element must be positioned; the rim is its `::before`. Glass is a
   containing block for anything `fixed` inside it: portal tooltips and popovers to `document.body`.
 - **Solid fallback**: when macOS asks to Reduce transparency (read natively, `reduce_transparency`, and through
-  `prefers-reduced-transparency`) or Settings › Appearance › Translucency is off, `data-translucency="solid"` on
-  `<html>` turns every glass pane into a plate.
+  `prefers-reduced-transparency`) or Settings › Appearance › Translucency is Solid, `data-translucency="solid"` on
+  `<html>` turns every glass pane into a plate. Subtle keeps the frost but denser (`glass-strong`'s tint).
+- **Density**: Settings › Appearance › Density (`appearance.density` in settings.json) puts `data-density`
+  (`comfortable` or `compact`) on `<html>`; rows take their height from its tokens: `h-row` for list rows (44, 36),
+  `h-row-tree` for the explorer (26, 22), `min-h-row-setting` for settings rows (56, 46).
 
 ## Project light
 
@@ -109,7 +112,10 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   project's five views (Overview, Tasks, Code, Releases, Memory) and More (the others, in a menu); the project's
   sessions as a grid of creatures; the agents' limits and today's time in one row; you and Settings.
 - **The code session** folds it into a 60 px rail of squircles and icons under the traffic lights, so explorer, editor
-  and terminal get the window.
+  and terminal get the window. The explorer stands on the left there, each editor group and the terminal panel on a
+  plate with pill tabs, and the file's line, indentation and language join the status bar. An agent's proposed edit
+  is answered under each change, in the file's own tab (a bar: accept ⌘↵, reject ⌘⌫), or as a whole from its diff
+  tab.
 - **Title bar**: 52 px, quiet: where you are (project › view) and the view's actions (`TitleBarSlot`). It drags the
   window. With the sidebar hidden it makes room for the traffic lights and carries the limits.
 - **Status bar**: one 28 px line in faint text under the canvas: branch and problems left, the Mac's state right.

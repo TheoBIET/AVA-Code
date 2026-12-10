@@ -6,9 +6,9 @@ import { setSetting } from '@/lib/appearance';
 import { IconButton, Input, Select } from './ui';
 
 /**
- * The pieces every settings page is made of: a section with its title, a bordered card of rows, a row with its label
- * on the left and its control on the right, radio cards. Titles and labels carry `data-setting`, so the settings
- * search can scroll to them.
+ * The pieces every settings page is made of: a section with its title, a plate of rows, a row with its label on the
+ * left and its control on the right, radio cards. Titles and labels carry `data-setting`, so the settings search can
+ * scroll to them. Rows take their height from the density token (`min-h-row-setting`).
  */
 
 /** Writes a setting to settings.json; null takes it out, back to its default. */
@@ -29,9 +29,9 @@ export function Section({
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-end gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1" data-setting={title}>
-          <h3 className="text-[15px] font-semibold">{title}</h3>
-          {detail && <p className="max-w-[65ch] text-muted">{detail}</p>}
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5" data-setting={title}>
+          <h3 className="text-[14px] font-semibold">{title}</h3>
+          {detail && <p className="max-w-[65ch] text-[13px] text-muted">{detail}</p>}
         </div>
         {action}
       </div>
@@ -40,11 +40,11 @@ export function Section({
   );
 }
 
-/** Rows in one bordered box, with hairlines between them. `narrow` keeps a form readable on a wide page. */
+/** Rows on one plate, with hairlines between them. `narrow` keeps a form readable on a wide page. */
 export function Card({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
   return (
     <div
-      className={`rounded-plate bg-panel px-4 shadow-[inset_0_0_0_1px_var(--color-border)] ${narrow ? 'max-w-3xl' : ''}`}
+      className={`rounded-plate bg-panel px-3.5 shadow-[inset_0_0_0_1px_var(--color-border)] ${narrow ? 'max-w-3xl' : ''}`}
     >
       {children}
     </div>
@@ -54,10 +54,13 @@ export function Card({ children, narrow = false }: { children: ReactNode; narrow
 /** A setting's row: what it is on the left, its control on the right. */
 export function Row({ label, detail, children }: { label: string; detail?: ReactNode; children?: ReactNode }) {
   return (
-    <div data-setting={label} className="flex items-center gap-6 border-b border-border py-3.5 last:border-b-0">
+    <div
+      data-setting={label}
+      className="flex min-h-row-setting items-center gap-6 border-b border-border py-2.5 last:border-b-0"
+    >
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium">{label}</span>
-        {detail && <span className="max-w-[60ch] text-[13px] leading-snug text-muted">{detail}</span>}
+        {detail && <span className="max-w-[62ch] text-xs leading-[17px] text-muted">{detail}</span>}
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>
@@ -119,33 +122,36 @@ export function Stepper({
   onChange: (value: number) => void;
   unit?: string;
 }) {
+  // One control: − value +, in a hairline.
   return (
-    <>
+    <span className="rounded-control inline-flex items-center shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
       <IconButton
         label={`Smaller ${label}`}
         disabled={value <= min}
+        className="[&_svg]:size-3.5!"
         onClick={() => onChange(Math.max(min, value - step))}
       >
         <Minus />
       </IconButton>
-      <span className="w-14 text-center tabular-nums">
+      <span className="min-w-10 px-1 text-center tabular-nums">
         {value}
-        {unit ? ` ${unit}` : ''}
+        {unit ? <span className="text-faint"> {unit}</span> : null}
       </span>
       <IconButton
         label={`Larger ${label}`}
         disabled={value >= max}
+        className="[&_svg]:size-3.5!"
         onClick={() => onChange(Math.min(max, value + step))}
       >
         <Plus />
       </IconButton>
-    </>
+    </span>
   );
 }
 
-/** A select that reads as a field: bordered, on the window colour. */
+/** A select that reads as a field: opaque, a hairline. */
 export function FieldSelect(props: ComponentProps<typeof Select>) {
-  return <Select {...props} className="h-8 max-w-60 border-border! bg-window px-2.5" />;
+  return <Select {...props} className="h-7 max-w-60 border-border-strong! bg-panel px-2 hover:bg-panel" />;
 }
 
 /** A one-line text setting, saved when the field is left or on Enter; empty takes the setting out. */
@@ -261,10 +267,10 @@ export function Choices<T extends string>({
             role="radio"
             aria-checked={checked}
             onClick={() => onChange(option.id)}
-            className="group flex flex-col overflow-hidden rounded-lg border border-border text-left transition-colors duration-100 hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
+            className="group rounded-plate flex flex-col overflow-hidden border border-border bg-panel text-left transition-colors duration-[120ms] hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
           >
             {option.preview && (
-              <span aria-hidden="true" className="block border-b border-border bg-window/60 p-3">
+              <span aria-hidden="true" className="bg-plate-2 block border-b border-border p-3">
                 {option.preview}
               </span>
             )}
@@ -298,7 +304,7 @@ export function Choices<T extends string>({
 /** Keys as the Mac draws them, each in its own cap. */
 export function Keys({ keys }: { keys: string }) {
   return (
-    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-window px-1.5 font-sans text-[11px] text-muted tabular-nums">
+    <kbd className="rounded-chip bg-plate-2 inline-flex h-5 min-w-5 items-center justify-center border border-border px-1.5 font-sans text-[11px] text-muted tabular-nums">
       {keys}
     </kbd>
   );

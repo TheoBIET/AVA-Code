@@ -345,6 +345,10 @@ textarea {
 @utility glass-strong {
   background: var(--ava-glass-strong);
 }
+/* Subtle: the same frost, denser, so less of what lies under it shows through. */
+:root[data-translucency='subtle'] .glass {
+  background: linear-gradient(180deg, var(--ava-sheen), transparent 120px), var(--ava-glass-strong);
+}
 :root[data-translucency='solid'] .glass {
   background: var(--color-panel);
   backdrop-filter: none;
