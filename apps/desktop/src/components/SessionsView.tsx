@@ -30,6 +30,7 @@ import { sessionState } from '@/lib/sessionState';
 import { timeAgo } from '@/lib/time';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { Creature } from './Creature';
 import { type MenuItem, useOverlay } from './Overlay';
 import { PetAvatar } from './pets/PetAvatar';
 import { ProviderIcon } from './ProviderIcon';
@@ -281,13 +282,18 @@ function SessionRow({
   const state = sessionState(session, defaultBranch);
   return (
     <li onContextMenu={onMenu} className="group flex items-center gap-3 px-4 py-3 hover:bg-hover/40">
-      <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-window text-muted">
-        {session.agent ? (
-          <ProviderIcon kind={session.agent} className="size-4" />
-        ) : (
+      {session.agent ? (
+        <Creature
+          kind={session.agent}
+          state={kinds.length > 0 ? 'working' : 'idle'}
+          size={30}
+          title={`${agentName(session.agent)}, ${kinds.length > 0 ? 'working' : 'idle'}`}
+        />
+      ) : (
+        <span className="rounded-control grid size-[30px] shrink-0 place-items-center bg-hover text-muted">
           <state.Icon className={`size-4 ${state.tone}`} />
-        )}
-      </span>
+        </span>
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">
           <PetAvatar

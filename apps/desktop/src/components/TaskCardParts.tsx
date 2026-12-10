@@ -1,4 +1,4 @@
-import { Check, CircleCheck, CirclePause, SlidersHorizontal } from 'lucide-react';
+import { Check, SlidersHorizontal } from 'lucide-react';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -20,8 +20,8 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { useBots, useMemberStates } from '@/lib/workforce';
 
 import { assigneeItems, useEveryone } from './Assignees';
+import { Creature } from './Creature';
 import { type MenuItem, useOverlay } from './Overlay';
-import { ProviderIcon } from './ProviderIcon';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
 
 /** What a board card can show, in the order of the Display panel; `on` is the default. */
@@ -122,25 +122,21 @@ const STATUS_LABELS: Record<TaskAgentStatus, string> = {
   done: 'done',
 };
 
-function StatusMark({ status }: { status: TaskAgentStatus }) {
-  if (status === 'working') return <Spinner className="size-3 text-muted" />;
-  if (status === 'waiting') return <CirclePause className="size-3 shrink-0 text-warning" strokeWidth={2.25} />;
-  return <CircleCheck className="size-3 shrink-0 text-success" strokeWidth={2.25} />;
-}
-
-/** One agent in the pill: its state, then its provider's mark. */
-function AgentMark({ agent }: { agent: TaskAgent }) {
+/** One agent in the pill: its creature, whose eyes and badge give its state. */
+function AgentMark({ agent, size = 16 }: { agent: TaskAgent; size?: number }) {
   return (
-    <span className="flex items-center gap-1">
-      <StatusMark status={agent.status} />
-      {agent.kind && <ProviderIcon kind={agent.kind} className="size-3" />}
-    </span>
+    <Creature
+      kind={agent.kind}
+      state={agent.status}
+      size={size}
+      title={`${agent.name}, ${STATUS_LABELS[agent.status]}`}
+    />
   );
 }
 
 /**
- * The agents on a task, as Orca's cards show them: a compact rounded pill, the first two with their state (an arc
- * while working, a check once done) and their provider's mark, then +N. Clicking it lists them; one opens its session.
+ * The agents on a task: a compact rounded pill of the first two as creatures (their eyes and badge give their
+ * state), then +N. Clicking it lists them; one opens its session.
  */
 export function AgentsPill({
   agents,
@@ -164,9 +160,8 @@ export function AgentsPill({
       label: agent.name,
       hint: [agent.detail, elapsedLabel(agent.since)].filter(Boolean).join(' · '),
       mark: (
-        <span className="flex w-8 shrink-0 items-center gap-1" title={STATUS_LABELS[agent.status]}>
-          <StatusMark status={agent.status} />
-          {agent.kind && <ProviderIcon kind={agent.kind} className="size-3.5" />}
+        <span className="flex w-5 shrink-0 items-center">
+          <AgentMark agent={agent} size={18} />
         </span>
       ),
       onSelect: () => onOpenAgent(agent),
@@ -182,13 +177,11 @@ export function AgentsPill({
       onKeyDown={(e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && e.stopPropagation()}
       onDragStart={(e) => e.preventDefault()}
       draggable={false}
-      className={`flex h-5 shrink-0 items-center rounded-full text-[11px] text-muted transition-colors duration-100 hover:text-foreground ${
-        compact
-          ? 'gap-0.5 px-0.5 hover:bg-active'
-          : 'gap-1.5 border border-border bg-window px-1.5 hover:border-border-strong'
+      className={`flex h-6 shrink-0 items-center rounded-full text-[11px] text-muted transition-colors duration-100 hover:text-foreground ${
+        compact ? 'gap-1 px-0.5 hover:bg-active' : 'gap-1.5 bg-hover px-1 hover:bg-active'
       }`}
     >
-      {compact && agents[0] && <StatusMark status={agents[0].status} />}
+      {compact && agents[0] && <AgentMark agent={agents[0]} />}
       {shown.map((agent) => (
         <AgentMark key={agent.key} agent={agent} />
       ))}

@@ -67,6 +67,13 @@
      the pair is close for protanopia, so a logo or a legend always goes with it. */
   --ava-series-claude: #d97757;
   --ava-series-codex: #10a37f;
+  /* The other agents' creatures, from their brands; a session with no agent is slate. White eyes, dark pupils. */
+  --ava-agent-cursor: #5b5e6b;
+  --ava-agent-antigravity: #3f7de8;
+  --ava-agent-kilo: #c9a20a;
+  --ava-agent-none: #7c7f8c;
+  --ava-creature-eye: #ffffff;
+  --ava-creature-pupil: #1b1410;
   /* Categorical series (projects on the Home charts): the accent, then these, in this order. The order is validated for
      colour-blind readers (adjacent pairs) on both surfaces; past five, the rest fold into "Other". */
   --ava-series-2: #e76624;
@@ -117,6 +124,12 @@
   --color-selected: var(--ava-selected);
   --color-well: var(--ava-well);
   --color-project: var(--ava-project);
+  --color-agent-cursor: var(--ava-agent-cursor);
+  --color-agent-antigravity: var(--ava-agent-antigravity);
+  --color-agent-kilo: var(--ava-agent-kilo);
+  --color-agent-none: var(--ava-agent-none);
+  --color-creature-eye: var(--ava-creature-eye);
+  --color-creature-pupil: var(--ava-creature-pupil);
   --color-series-claude: var(--ava-series-claude);
   --color-series-codex: var(--ava-series-codex);
   --color-series-2: var(--ava-series-2);
