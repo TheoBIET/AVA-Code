@@ -51,9 +51,16 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
   "NSResponder",
   "NSWorkspace",
 ] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
-# Integrations' keys, kept in the login keychain rather than in ava.json.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString", "NSError"] }
+# Integrations' keys, kept in the login keychain rather than in ava.json, shown after Touch ID or the password.
 security-framework = "3"
+block2 = "0.6"
+objc2-local-authentication = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "LAContext",
+  "LAError",
+] }
 
 [dev-dependencies]
 # The shared boards' tests run the real sync server in-process.

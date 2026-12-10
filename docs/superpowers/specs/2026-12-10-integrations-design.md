@@ -83,8 +83,8 @@ user's back.
   - `inherited`: global, and the project has none of its own;
   - `override`: the project has its own and a global one exists;
   - `project`: the project has its own and there is no global one.
-  An override replaces the whole integration (its own keys only). The project's resolved keys feed its terminals and
-  AVA's own screens (the Railway tab today).
+    An override replaces the whole integration (its own keys only). The project's resolved keys feed its terminals and
+    AVA's own screens (the Railway tab today).
 - **The catalog moves to the backend** (`src-tauri/src/integrations/catalog.json`, `include_str!`), served to the UI by
   a command. Each entry: id, name, category, description, icon, domain, keys (name, label, placeholder), key URL, note,
   and optionally its MCP server, either remote (`url`, and the header that carries which key) or local (`command`,
@@ -147,8 +147,8 @@ user's back.
     `${env:KEY}`, and the keys into its `.env`.
   - **Key in its terminal**: writes the keys into its `.env` and lists them in `terminal.env_passthrough`, so the
     service's CLI works there.
-  Turning both off removes the keys from `.env`, the names from `env_passthrough` and the server. Hermes restarts after
-  a change. Reuse `hermes.rs`'s `SHARE` script (ruamel, minimal diff).
+    Turning both off removes the keys from `.env`, the names from `env_passthrough` and the server. Hermes restarts after
+    a change. Reuse `hermes.rs`'s `SHARE` script (ruamel, minimal diff).
 - Key names are plain (`RAILWAY_API_TOKEN`); no project suffix any more.
 - **Which lines are AVA's** (call made by the writer): AVA writes its keys in its own block of Hermes's `.env`, between
   `# >>> AVA Code integrations` and `# <<< AVA Code integrations`, and touches nothing outside it. The switches' state
@@ -176,6 +176,7 @@ user's back.
 ### Migration (users of exp.21 to exp.24)
 
 On the first launch of the new version, once (a flag in `ava.json`):
+
 - Project integrations that had `server: true`: their `.mcp.json` entry stays (it is the same shape as "Add" writes);
   the MCP tab will show it as Added.
 - Global integrations that had a server: remove the Claude Code user-scope entry AVA added (`claude mcp remove --scope

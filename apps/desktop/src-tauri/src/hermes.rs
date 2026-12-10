@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tauri::State;
 
 use crate::user_settings::SettingsPath;
@@ -575,14 +575,20 @@ fn sign_in(install: &str) -> Result<Option<SignIn>> {
 /// Whether the Webapp answers: `ready`, `starting` (its gateway is not ready yet, or nothing listens yet) or `down`
 /// (the container is stopped). The Home's Hermes tabs wait for `ready`.
 #[tauri::command]
-pub async fn hermes_state(install: String, url: Option<String>) -> Result<String> {
+pub async fn hermes_state(app: tauri::AppHandle, install: String, url: Option<String>) -> Result<String> {
     let running = {
         let install = install.clone();
         crate::github::blocking(move || {
             let Some(container) = install.strip_prefix("docker:") else {
                 return Ok(true);
             };
-            Ok(crate::docker::docker(&["inspect", "-f", "{{.State.Running}}", container])?.trim() == "true")
+            let running = crate::docker::docker(&["inspect", "-f", "{{.State.Running}}", container])?.trim() == "true";
+            // What waited for it to run: the integrations' migration and changes made while it was stopped.
+            if running {
+                use tauri::Manager;
+                crate::integrations::hermes::catch_up(&app.state::<crate::store::Store>(), &install);
+            }
+            Ok(running)
         })
         .await?
     };
@@ -1548,7 +1554,7 @@ fn pending(install: &str) -> Vec<PendingSkill> {
         .collect()
 }
 
-fn docker_container(install: &str) -> Result<String> {
+pub(crate) fn docker_container(install: &str) -> Result<String> {
     install
         .strip_prefix("docker:")
         .map(str::to_owned)
@@ -1561,41 +1567,9 @@ fn to_container(url: &str) -> String {
         .replace("://localhost:", "://host.docker.internal:")
 }
 
-/// Writes a project integration into Hermes: its keys into `.env` (and the terminal's passthrough, so Hermes's CLIs
-/// read them), its MCP server into `config.yaml`; `gone` are variables to take out. Read from stdin, never a command
-/// line.
-const SHARE: &str = r#"
-import json, os, sys
-from ruamel.yaml import YAML
-req = json.load(sys.stdin)
-names = set(req["set"]) | set(req["gone"])
-env_path = "/opt/data/.env"
-lines = open(env_path).read().splitlines() if os.path.exists(env_path) else []
-lines = [l for l in lines if l.split("=", 1)[0].strip() not in names]
-lines += ["%s=%s" % (k, v) for k, v in req["set"].items()]
-with open(env_path, "w") as f:
-    f.write("\n".join(lines) + "\n")
-os.chmod(env_path, 0o600)
-yaml = YAML()
-yaml.preserve_quotes = True
-yaml.indent(mapping=2, sequence=4, offset=2)
-path = "/opt/data/config.yaml"
-config = yaml.load(open(path)) or {}
-terminal = config.get("terminal") or {}
-passthrough = [n for n in (terminal.get("env_passthrough") or []) if n not in names]
-terminal["env_passthrough"] = passthrough + list(req["set"])
-config["terminal"] = terminal
-servers = config.get("mcp_servers") or {}
-servers.pop(req["name"], None)
-if req.get("server"):
-    servers[req["name"]] = req["server"]
-config["mcp_servers"] = servers
-with open(path, "w") as f:
-    yaml.dump(config, f)
-"#;
-
-/// An integration's server (`.mcp.json` form) as Hermes's config writes it.
-fn hermes_entry(server: &Value) -> Value {
+/// An integration's server (`.mcp.json` form) as Hermes's config writes it: an address on this Mac as the container
+/// reaches it, each `${KEY}` read from Hermes's `.env`.
+pub(crate) fn hermes_entry(server: &Value) -> Value {
     let mut entry = serde_json::Map::new();
     if let Some(url) = server.get("url").and_then(Value::as_str) {
         entry.insert("url".into(), Value::String(to_container(url)));
@@ -1605,12 +1579,16 @@ fn hermes_entry(server: &Value) -> Value {
             entry.insert(field.into(), value.clone());
         }
     }
-    Value::Object(entry)
+    let text = Value::Object(entry).to_string().replace("${", "${env:");
+    serde_json::from_str(&text).unwrap_or(Value::Null)
 }
 
-fn write_integration(container: &str, request: &Value) -> Result<()> {
-    pipe(
-        &[
+/// Runs a Python script in a Docker install of Hermes, as its user, with `input` on stdin; its stdout.
+pub(crate) fn run_python(container: &str, script: &str, input: &str) -> Result<String> {
+    use std::io::Write;
+    let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
+    let mut child = std::process::Command::new(program)
+        .args([
             "exec",
             "-i",
             "-u",
@@ -1618,36 +1596,25 @@ fn write_integration(container: &str, request: &Value) -> Result<()> {
             container,
             "/opt/hermes/.venv/bin/python",
             "-c",
-            SHARE,
-        ],
-        &request.to_string(),
-    )?;
-    crate::docker::docker(&["restart", container]).map(drop)
-}
-
-/// Gives Hermes a project's integration: `keys` (named for the project) and its server, then restarts it.
-pub(crate) async fn share_integration(
-    install: &str,
-    name: &str,
-    keys: std::collections::BTreeMap<String, String>,
-    gone: Vec<String>,
-    server: Option<Value>,
-) -> Result<()> {
-    let container = docker_container(install)?;
-    let request = json!({
-        "name": name,
-        "set": keys,
-        "gone": gone,
-        "server": server.as_ref().map(hermes_entry),
-    });
-    crate::github::blocking(move || write_integration(&container, &request)).await
-}
-
-/// Takes a project's integration back from Hermes: its variables and its server.
-pub(crate) async fn unshare_integration(install: &str, name: &str, gone: Vec<String>) -> Result<()> {
-    let container = docker_container(install)?;
-    let request = json!({ "name": name, "set": {}, "gone": gone, "server": null });
-    crate::github::blocking(move || write_integration(&container, &request)).await
+            script,
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child
+        .stdin
+        .take()
+        .ok_or("No stdin.")?
+        .write_all(input.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+    }
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
+import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
 import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
@@ -97,6 +98,13 @@ export function App() {
     const open = () => setSettings('companion');
     window.addEventListener(OPEN_COMPANION, open);
     return () => window.removeEventListener(OPEN_COMPANION, open);
+  }, []);
+
+  // A project's MCP tab opens its integrations, to connect a service its `.mcp.json` uses.
+  useEffect(() => {
+    const open = () => setSettings('projectIntegrations');
+    window.addEventListener(OPEN_PROJECT_INTEGRATIONS, open);
+    return () => window.removeEventListener(OPEN_PROJECT_INTEGRATIONS, open);
   }, []);
 
   // Quitting with unsaved files: save them, drop them, or stay.

@@ -29,6 +29,7 @@ import { optimistic } from '@/lib/optimistic';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { BoardsMcpCard } from './BoardsMcpCard';
+import { IntegrationServersBlock } from './IntegrationServers';
 import { McpLogo, logoDomain } from './McpLogo';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
@@ -119,6 +120,7 @@ export function McpView({ project, actions }: Props) {
           ) : (
             <>
               <BoardsMcpCard />
+              <IntegrationServersBlock project={project} onChanged={() => void load()} />
               <header className="flex items-start gap-3 pt-2">
                 <div className="flex min-w-0 flex-col gap-1">
                   <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">

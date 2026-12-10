@@ -1,3 +1,4 @@
+import catalogJson from '../../src-tauri/src/integrations/catalog.json';
 /*
  * In-memory backend for `pnpm dev:web`: lets the UI run in a browser without Tauri, for fast UI iteration and
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
@@ -30,6 +31,9 @@ import {
   type IconBackground,
   type Project,
   type ProjectIntegration,
+  type HermesIntegration,
+  type IntegrationServer,
+  type ResolvedIntegration,
   type Repo,
   type ServiceRelease,
   type Session,
@@ -46,6 +50,7 @@ import {
   type PendingJoin,
   type SharedState,
 } from './api';
+import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { newBlock } from './profile';
 import {
   ICONS,
@@ -334,8 +339,67 @@ projects = projects.map((p) => ({
   },
 }));
 
-/** The integrations connected for every project: Linear, as a believable start. */
-let globalIntegrations: ProjectIntegration[] = [{ id: 'linear', keys: ['LINEAR_API_KEY'], server: true, hermes: null }];
+/** The services AVA can connect: the backend's own catalog. */
+const sampleCatalog: CatalogIntegration[] = catalogJson.map((e) => ({
+  ...e,
+  category: CATEGORIES.find((c) => c.id === e.category)?.id ?? 'web',
+  matches: ('matches' in e && e.matches) || [],
+}));
+
+/** The integrations connected for every project: Linear and Sentry, as a believable start. */
+let globalIntegrations: ProjectIntegration[] = [
+  { id: 'linear', keys: ['LINEAR_API_KEY'] },
+  { id: 'sentry', keys: ['SENTRY_AUTH_TOKEN'] },
+];
+
+/** What a sample Hermes has of the global integrations. */
+let sampleHermes: HermesIntegration[] = [{ id: 'linear', server: true, terminal: false, own: false }];
+
+/** Services of the sample `.mcp.json` the user said not to suggest connecting. */
+const dismissedSamples = new Set<string>();
+
+function resolveSample(projectId: string): ResolvedIntegration[] {
+  const own = find(projectId).integrations ?? [];
+  const globals = globalIntegrations.map((g) => {
+    const mine = own.find((o) => o.id === g.id);
+    return mine ? { ...mine, source: 'override' as const } : { ...g, source: 'inherited' as const };
+  });
+  const only = own.filter((o) => !globalIntegrations.some((g) => g.id === o.id));
+  return [...globals, ...only.map((o) => ({ ...o, source: 'project' as const }))];
+}
+
+/** Whether a sample server runs a catalog service (a URL's host, or a package on its command line). */
+function runs(entry: CatalogIntegration, server: McpServer): boolean {
+  const host = server.url?.split('://')[1]?.split(/[/:]/)[0];
+  const words = [server.command ?? '', ...server.args];
+  return entry.matches.some((m) => host === m || words.some((w) => w === m || w.startsWith(`${m}@`)));
+}
+
+function isOurs(entry: CatalogIntegration, server: McpServer): boolean {
+  const spec = entry.server;
+  if (!spec) return false;
+  if ('url' in spec) return server.url === spec.url;
+  return server.command === spec.command && server.args.join(' ') === spec.args.join(' ');
+}
+
+function sampleServers(projectId: string): IntegrationServer[] {
+  const resolved = resolveSample(projectId);
+  const out: IntegrationServer[] = [];
+  for (const entry of sampleCatalog.filter((e) => e.server)) {
+    const applied = resolved.find((r) => r.id === entry.id);
+    const own = sampleMcp.some((s) => s.name === entry.id && isOurs(entry, s));
+    const other = sampleMcp.find((s) => !(s.name === entry.id && isOurs(entry, s)) && runs(entry, s));
+    const source = applied?.source ?? null;
+    if (applied) {
+      if (own) out.push({ id: entry.id, source, state: { kind: 'added' } });
+      else if (other) out.push({ id: entry.id, source, state: { kind: 'foreign', name: other.name } });
+      else out.push({ id: entry.id, source, state: { kind: 'available' } });
+    } else if ((own || other) && !dismissedSamples.has(entry.id)) {
+      out.push({ id: entry.id, source, state: { kind: 'unconnected', name: other?.name ?? entry.id } });
+    }
+  }
+  return out;
+}
 
 let account: GitHubAccount | null = {
   login: 'jules-moreau',
@@ -2227,9 +2291,9 @@ const sampleBackend: Backend = {
     await delay();
     return globalIntegrations;
   },
-  integrationConnect: async (projectId, id, keys, server, hermes) => {
+  integrationConnect: async (projectId, id, keys) => {
     await delay(700);
-    const integration = { id, keys: Object.keys(keys), server: Boolean(server), hermes };
+    const integration = { id, keys: Object.keys(keys) };
     if (projectId === null) {
       globalIntegrations = [...globalIntegrations.filter((i) => i.id !== id), integration];
       return globalIntegrations;
@@ -2246,12 +2310,70 @@ const sampleBackend: Backend = {
     await delay();
     if (projectId === null) {
       globalIntegrations = globalIntegrations.filter((i) => i.id !== id);
+      sampleHermes = sampleHermes.filter((h) => h.id !== id);
       return globalIntegrations;
     }
     const project = find(projectId);
     const next = save({ ...project, integrations: (project.integrations ?? []).filter((i) => i.id !== id) });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
     return next.integrations ?? [];
+  },
+  integrationsCatalog: async () => sampleCatalog,
+  integrationsResolved: async (projectId) => {
+    await delay();
+    return resolveSample(projectId);
+  },
+  integrationReveal: async (_projectId, id, key) => {
+    // Touch ID's prompt, then a made-up key.
+    await delay(900);
+    return `${id.slice(0, 3)}_${key.length.toString(16)}9f2c7ae41b08d6e35c`;
+  },
+  integrationServers: async (projectId) => {
+    await delay();
+    if (!find(projectId).path) return { servers: [], tracked: false };
+    return { servers: sampleServers(projectId), tracked: true };
+  },
+  integrationServerAdd: async (_projectId, id, replace) => {
+    await delay();
+    const entry = sampleCatalog.find((e) => e.id === id);
+    if (!entry?.server) return;
+    if (replace) sampleMcp.splice(0, sampleMcp.length, ...sampleMcp.filter((s) => s.name !== replace));
+    const spec = entry.server;
+    const remote = 'url' in spec;
+    sampleMcp.push({
+      name: id,
+      transport: remote ? 'http' : 'stdio',
+      command: remote ? null : spec.command,
+      args: remote ? [] : spec.args,
+      url: remote ? spec.url : null,
+      env: remote ? [] : spec.env,
+      headers: remote && spec.header ? [spec.header] : [],
+      findings: [],
+      config: remote
+        ? { type: 'http', url: spec.url, headers: { Authorization: `Bearer \${${entry.keys[0]?.name}}` } }
+        : { command: spec.command, args: spec.args, env: Object.fromEntries(spec.env.map((k) => [k, `\${${k}}`])) },
+    });
+  },
+  integrationServerRemove: async (_projectId, id) => {
+    await delay();
+    const at = sampleMcp.findIndex((s) => s.name === id);
+    if (at >= 0) sampleMcp.splice(at, 1);
+  },
+  integrationDismiss: async (_projectId, id) => {
+    dismissedSamples.add(id);
+  },
+  hermesIntegrations: async () => {
+    await delay();
+    return globalIntegrations.map(
+      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
+    );
+  },
+  hermesIntegrationSet: async (_install, id, server, terminal) => {
+    await delay(800);
+    sampleHermes = [...sampleHermes.filter((h) => h.id !== id), { id, server, terminal, own: false }];
+    return globalIntegrations.map(
+      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
+    );
   },
   connectGitHub: async () => {
     await delay();
@@ -2807,6 +2929,17 @@ const sampleMcp: McpServer[] = [
       },
     ],
     config: { type: 'http', url: 'https://mcp.linear.app/mcp' },
+  },
+  {
+    name: 'stripe',
+    transport: 'http',
+    command: null,
+    args: [],
+    url: 'https://mcp.stripe.com',
+    env: [],
+    headers: ['Authorization'],
+    findings: [],
+    config: { type: 'http', url: 'https://mcp.stripe.com', headers: { Authorization: 'Bearer ${STRIPE_SECRET_KEY}' } },
   },
 ];
 

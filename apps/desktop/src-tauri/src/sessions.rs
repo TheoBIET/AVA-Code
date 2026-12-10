@@ -187,6 +187,8 @@ pub async fn create_session(
             .map_err(|e| format!("Could not create {}: {e}", sessions_root.display()))?;
         let target = path.to_string_lossy().into_owned();
         git(&root, &["worktree", "add", "--no-track", "-b", &branch, &target, &base])?;
+        // An untracked `.mcp.json` (the integrations' servers) is not in the new branch: its agents get it too.
+        crate::integrations::servers::copy_untracked(&root, &path);
         let session = Session {
             id: Uuid::new_v4().to_string(),
             name,

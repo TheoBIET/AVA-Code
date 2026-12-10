@@ -116,15 +116,43 @@ pub async fn railway_status(store: State<'_, Store>) -> Result<CliStatus> {
 #[tauri::command]
 pub async fn railway_projects(store: State<'_, Store>) -> Result<Vec<RailwayProject>> {
     let key = integration_key(&store, None);
-    let data = gql(&key, "{ me { projects { edges { node { id name } } } } }", json!({})).await?;
-    Ok(nodes(&data["me"]["projects"])
-        .filter_map(|p| {
-            Some(RailwayProject {
-                id: text(&p["id"])?,
-                name: text(&p["name"])?,
-            })
-        })
-        .collect())
+    // `me.projects` holds only the personal ones: those of the account's workspaces come workspace by workspace.
+    let data = gql(
+        &key,
+        "{ me { projects { edges { node { id name } } } workspaces { id } } }",
+        json!({}),
+    )
+    .await?;
+    let mut projects = Vec::new();
+    collect(&data["me"]["projects"], &mut projects);
+    let workspaces: Vec<String> = data["me"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| text(&w["id"]))
+        .collect();
+    for workspace in workspaces {
+        let data = gql(
+            &key,
+            "query($id: String!) { projects(workspaceId: $id) { edges { node { id name } } } }",
+            json!({ "id": workspace }),
+        )
+        .await?;
+        collect(&data["projects"], &mut projects);
+    }
+    projects.sort_by_key(|p| p.name.to_lowercase());
+    Ok(projects)
+}
+
+/// Adds a connection's projects to `projects`, once each.
+fn collect(connection: &Value, projects: &mut Vec<RailwayProject>) {
+    for node in nodes(connection) {
+        if let (Some(id), Some(name)) = (text(&node["id"]), text(&node["name"]))
+            && !projects.iter().any(|p| p.id == id)
+        {
+            projects.push(RailwayProject { id, name });
+        }
+    }
 }
 
 #[tauri::command]

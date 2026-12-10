@@ -33,6 +33,12 @@ pub struct Data {
     /// The integrations connected for every project; each project has its own as well.
     #[serde(default)]
     pub integrations: Vec<crate::integrations::Integration>,
+    /// Hermes changes AVA could not make yet (it was stopped): made when AVA sees it running.
+    #[serde(default)]
+    pub hermes_pending: Vec<crate::integrations::hermes::Pending>,
+    /// The Hermes installs already cleared of what older versions wrote for integrations.
+    #[serde(default)]
+    pub hermes_migrated: Vec<String>,
 }
 
 /// The user's settings. No secrets: GitHub tokens come from the GitHub CLI when needed.
@@ -116,6 +122,9 @@ pub struct Project {
     /// Its integrations: which services it has and the names of their keys, which live in the keychain.
     #[serde(default)]
     pub integrations: Vec<crate::integrations::Integration>,
+    /// Services of its `.mcp.json` it was told to connect in AVA, and said no.
+    #[serde(default)]
+    pub dismissed_integrations: Vec<String>,
     /// The prefix of its task keys (`STO` in `STO-12`).
     #[serde(default)]
     pub key: String,
@@ -251,6 +260,7 @@ mod tests {
                     team: Default::default(),
                     railway_project_id: None,
                     integrations: Vec::new(),
+                    dismissed_integrations: Vec::new(),
                     key: String::new(),
                     task_seq: 0,
                 });

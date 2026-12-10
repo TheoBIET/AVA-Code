@@ -240,6 +240,11 @@ function rawProjects(): Project[] {
       createdAt: Date.now() - 80 * day,
       time: timeLog(1),
       timeDetail: timeDetailLog(),
+      // Its own Sentry project's token over the one for all projects, and PostHog for it alone.
+      integrations: [
+        { id: 'sentry', keys: ['SENTRY_AUTH_TOKEN'] },
+        { id: 'posthog', keys: ['POSTHOG_API_KEY'] },
+      ],
       history: [
         { at: Date.now() - 60 * day, actor: 'you', action: 'serviceAdded', to: 'Web app' },
         { at: Date.now() - 60 * day, actor: 'you', action: 'serviceAdded', to: 'Payments API' },

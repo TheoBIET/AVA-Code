@@ -361,7 +361,7 @@ export function RailwayLink({ project, variant }: { project: Project; variant: '
       )}
       {error && <p className="text-[13px] text-danger">{error}</p>}
       <p className="text-center text-xs text-faint">
-        Projects of the account signed in to the Railway CLI.{' '}
+        Your Railway projects, from every workspace.{' '}
         <button
           type="button"
           onClick={() => void openUrl('https://railway.com/new').catch(() => {})}

@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   HERMES_DEFAULT_VERSION,
   type HermesConnector,
+  type HermesIntegration,
   type HermesInstall,
   type HermesOverview,
   type HermesSession,
@@ -13,9 +14,12 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatAgo, formatCost } from '@/lib/format';
+import { useCatalog } from '@/lib/integrations';
 import { optimistic } from '@/lib/optimistic';
 
+import { Logo, useLogos } from './IntegrationsSettings';
 import { MarkdownEditor } from './MarkdownEditor';
+import { Toggle } from './SettingsParts';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, Input } from './ui';
 
@@ -201,6 +205,7 @@ export function HermesConfiguration() {
             <aside className="flex flex-col gap-6">
               {install?.id.startsWith('docker:') && <BoardsCard install={install.id} />}
               {install?.id.startsWith('docker:') && <ConnectorsCard install={install.id} />}
+              {install?.id.startsWith('docker:') && <IntegrationsCard install={install.id} />}
               {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
               <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
                 {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
@@ -670,6 +675,90 @@ function ConnectorsCard({ install }: { install: string }) {
             )}
           </li>
         ))}
+      </ul>
+    </Card>
+  );
+}
+
+/**
+ * The integrations connected for all projects, given to Hermes or not: its MCP server (`${env:KEY}` in its
+ * config.yaml), and its keys in Hermes's terminal for the service's CLI. Each change restarts Hermes.
+ */
+function IntegrationsCard({ install }: { install: string }) {
+  const cacheKey = `hermes.integrations:${install}`;
+  const [list, setList] = useState<HermesIntegration[] | null>(() => peek(cacheKey));
+  const [busy, setBusy] = useState<string | null>(null);
+  const catalog = useCatalog();
+  const logos = useLogos();
+  useEffect(() => {
+    void api.hermesIntegrations(install).then(
+      (l) => setList(keep(cacheKey, l)),
+      () => setList([]),
+    );
+  }, [install, cacheKey]);
+
+  /** Optimistic: the switch moves at once, while Hermes restarts. */
+  async function set(id: string, server: boolean, terminal: boolean) {
+    const before = list;
+    setBusy(id);
+    await optimistic({
+      apply: () => setList((l) => l?.map((i) => (i.id === id ? { ...i, server, terminal } : i)) ?? l),
+      call: () => api.hermesIntegrationSet(install, id, server, terminal),
+      commit: (l) => setList(keep(cacheKey, l)),
+      rollback: () => setList(before),
+      error: 'Couldn’t change what Hermes has',
+    });
+    setBusy(null);
+  }
+
+  return (
+    <Card title="Integrations" detail="all projects">
+      {!list && <SkeletonList dense rows={2} label="Reading Hermes's integrations" />}
+      {list?.length === 0 && (
+        <p className="text-[13px] text-muted">
+          Integrations connected for all projects (Settings › Integrations) can be given to Hermes here.
+        </p>
+      )}
+      <ul className="flex flex-col gap-3">
+        {list?.map((it) => {
+          const item = catalog.find((c) => c.id === it.id);
+          if (!item) return null;
+          return (
+            <li key={it.id} className="flex flex-col gap-2">
+              <div className="flex items-center gap-2.5 text-[13px]">
+                <Logo item={item} logos={logos} />
+                <span className="min-w-0 flex-1 font-medium">{item.name}</span>
+                {busy === it.id && <span className="text-xs text-faint">Restarting…</span>}
+              </div>
+              {it.own ? (
+                <p className="text-xs text-muted">
+                  Hermes has its own {item.keys.map((k) => k.name).join(', ')}: AVA leaves it alone.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1.5 pl-[46px] text-[13px]">
+                  {item.server && (
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="text-muted">MCP server</span>
+                      <Toggle
+                        label={`${item.name}'s MCP server`}
+                        on={it.server}
+                        onChange={(on) => busy === null && void set(it.id, on, it.terminal)}
+                      />
+                    </label>
+                  )}
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-muted">Key in its terminal</span>
+                    <Toggle
+                      label={`${item.name}'s key in Hermes's terminal`}
+                      on={it.terminal}
+                      onChange={(on) => busy === null && void set(it.id, it.server, on)}
+                    />
+                  </label>
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </Card>
   );

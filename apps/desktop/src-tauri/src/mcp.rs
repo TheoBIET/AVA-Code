@@ -230,6 +230,12 @@ pub(crate) fn take(dir: &Path, key: &str) -> Result<()> {
     Ok(())
 }
 
+/// The servers of a folder's `.mcp.json` as written; none without the file. An error when it is not valid JSON.
+pub(crate) fn entries(dir: &Path) -> Result<Map<String, Value>> {
+    let mut root = read_root(&dir.join(FILE))?;
+    Ok(servers_of(&mut root)?.clone())
+}
+
 fn read_root(file: &Path) -> Result<Value> {
     match fs::read_to_string(file) {
         Ok(text) => serde_json::from_str(&text).map_err(|_| format!("{FILE} is not valid JSON: fix it first.")),

@@ -3,6 +3,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { browserBackend } from './browserBackend';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
+import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
@@ -273,14 +274,44 @@ export type HermesCronJob = {
   lastError: string | null;
 };
 
-/** A connected integration (lib/integrations.ts's catalog), for every project or for one. */
+/** A connected integration (the catalog's id), for every project or for one; its keys' values are in the keychain. */
 export type ProjectIntegration = {
   id: string;
   keys: string[];
-  /** Its MCP server was written: in the folder's `.mcp.json`, or Claude Code's own servers for every project. */
+};
+
+/** Where an integration that applies to a project comes from. */
+export type IntegrationSource = 'inherited' | 'override' | 'project';
+
+/** An integration that applies to a project. */
+export type ResolvedIntegration = { id: string; keys: string[]; source: IntegrationSource };
+
+/** An integration's server in a project's `.mcp.json`. */
+export type IntegrationServerState =
+  | { kind: 'available' }
+  | { kind: 'added' }
+  /** Another entry (`name`) already runs the same server. */
+  | { kind: 'foreign'; name: string }
+  /** `.mcp.json` runs this service (`name`) but it is not connected in AVA. */
+  | { kind: 'unconnected'; name: string };
+
+export type IntegrationServer = { id: string; source: IntegrationSource | null; state: IntegrationServerState };
+
+export type IntegrationServers = {
+  servers: IntegrationServer[];
+  /** `.mcp.json` is tracked by git: sessions get a change once it is committed. */
+  tracked: boolean;
+};
+
+/** A global integration as a Docker install of Hermes has it. */
+export type HermesIntegration = {
+  id: string;
+  /** Hermes has its MCP server. */
   server: boolean;
-  /** The Hermes install it was given to. */
-  hermes: string | null;
+  /** Its terminal has the keys, for the service's CLI. */
+  terminal: boolean;
+  /** Hermes has a variable of the same name of its own, which AVA leaves alone. */
+  own: boolean;
 };
 
 /** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
@@ -510,6 +541,8 @@ export type Project = {
   railwayProjectId?: string | null;
   /** Its integrations; their keys are in the keychain, only their names here. */
   integrations?: ProjectIntegration[];
+  /** Services of its `.mcp.json` it was told to connect in AVA, and said no. */
+  dismissedIntegrations?: string[];
   /** The website's favicon as a `data:` URL: the project's logo. */
   icon: string | null;
   /** The project's folder on this Mac, where its skills are installed. */
@@ -1687,10 +1720,30 @@ export type Backend = {
     projectId: string | null,
     id: string,
     keys: Record<string, string>,
-    server: unknown,
-    hermes: string | null,
   ) => Promise<ProjectIntegration[]>;
+  /** Disconnects it; in a project with a global one, goes back to that one. */
   integrationDisconnect: (projectId: string | null, id: string) => Promise<ProjectIntegration[]>;
+  /** The services AVA can connect. */
+  integrationsCatalog: () => Promise<CatalogIntegration[]>;
+  /** The integrations that apply to a project, and where each comes from. */
+  integrationsResolved: (projectId: string) => Promise<ResolvedIntegration[]>;
+  /** A key's value once Touch ID or the password says so; null when cancelled. */
+  integrationReveal: (projectId: string | null, id: string, key: string) => Promise<string | null>;
+  /** The integrations' servers and where each stands in the project's `.mcp.json`. */
+  integrationServers: (projectId: string) => Promise<IntegrationServers>;
+  /** Adds an integration's server to `.mcp.json`; `replace` takes out the entry that ran it before. */
+  integrationServerAdd: (projectId: string, id: string, replace: string | null) => Promise<void>;
+  integrationServerRemove: (projectId: string, id: string) => Promise<void>;
+  /** Stops suggesting to connect a service the project's `.mcp.json` uses. */
+  integrationDismiss: (projectId: string, id: string) => Promise<void>;
+  /** The global integrations, as a Docker install of Hermes has them. */
+  hermesIntegrations: (install: string) => Promise<HermesIntegration[]>;
+  hermesIntegrationSet: (
+    install: string,
+    id: string,
+    server: boolean,
+    terminal: boolean,
+  ) => Promise<HermesIntegration[]>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
@@ -1975,9 +2028,18 @@ const tauriBackend: Backend = {
     invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
   setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
   integrationsGlobal: () => invoke('integrations_global'),
-  integrationConnect: (projectId, id, keys, server, hermes) =>
-    invoke('integration_connect', { projectId, id, keys, server, hermes }),
+  integrationConnect: (projectId, id, keys) => invoke('integration_connect', { projectId, id, keys }),
   integrationDisconnect: (projectId, id) => invoke('integration_disconnect', { projectId, id }),
+  integrationsCatalog: () => invoke('integrations_catalog'),
+  integrationsResolved: (projectId) => invoke('integrations_resolved', { projectId }),
+  integrationReveal: (projectId, id, key) => invoke('integration_reveal', { projectId, id, key }),
+  integrationServers: (projectId) => invoke('integration_servers', { projectId }),
+  integrationServerAdd: (projectId, id, replace) => invoke('integration_server_add', { projectId, id, replace }),
+  integrationServerRemove: (projectId, id) => invoke('integration_server_remove', { projectId, id }),
+  integrationDismiss: (projectId, id) => invoke('integration_dismiss', { projectId, id }),
+  hermesIntegrations: (install) => invoke('hermes_integrations', { install }),
+  hermesIntegrationSet: (install, id, server, terminal) =>
+    invoke('hermes_integration_set', { install, id, server, terminal }),
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),

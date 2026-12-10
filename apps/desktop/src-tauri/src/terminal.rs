@@ -174,9 +174,16 @@ pub(crate) fn agent_command(
     } else {
         Vec::new()
     };
+    // Codex reads no `.mcp.json`: it gets the integrations' servers the project added on its command line.
+    let mut codex = crate::board::codex_args(home.as_deref());
+    if kind == crate::agents::AgentKind::Codex
+        && let Some(project) = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned())
+    {
+        codex.extend(crate::integrations::servers::codex_args(&project));
+    }
     let args = assemble_args(
         kind,
-        crate::board::codex_args(home.as_deref()),
+        codex,
         crate::events::claude_settings(),
         launch_args,
         command,
