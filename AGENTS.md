@@ -56,7 +56,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
 - `docs/HANDOFF.md`: current state and next ideas. Read it first when you pick up the work.
-- `DESIGN.md`: the visual direction (very sober, Linear-like). Read it before touching the UI.
+- `DESIGN.md`: the visual direction (glass over a calm graphite canvas, lit by the project). Read it before touching the UI.
 - `packages/theme/theme.css`: colour tokens, light and dark.
 - `pnpm dev:web`: the UI alone in a browser, on an in-memory sample backend (`lib/browserBackend.ts`), for fast UI
   iteration without rebuilding Rust.
