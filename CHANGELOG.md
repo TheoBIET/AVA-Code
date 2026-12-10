@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.23 (2026-12-10)
+
+- **Profile:** the page no longer blanks the app when it was cached by an older version; a widget that fails now says so in its tile while the rest stays usable.
+
 ## 0.4.0-exp.22 (2026-12-10)
 
 - **Usage:** Cursor's real limits (Cursor Models, Other Models, plan) get a ring in the title bar, and each provider has a switch in the usage panel to show or hide it there.
