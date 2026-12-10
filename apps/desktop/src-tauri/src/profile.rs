@@ -1,6 +1,7 @@
 //! The user's page, opened from the avatar: what GitHub knows about the account (bio, status, contributions, pinned
 //! and active repositories, languages, organisations, social accounts) and a layout of blocks the user arranges, in
 //! the spirit of Bento and Linktree. The layout lives in `ava.json`; GitHub's part is read each time, through `gh`.
+//! Home is a dashboard of the same blocks, in a layout of its own that Hermes may one day write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +15,7 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 /// Blocks the page knows how to draw. An unknown kind is refused, so a typo never lands in the file.
-const KINDS: [&str; 28] = [
+const KINDS: [&str; 42] = [
     "stats",
     "contributions",
     "pinned",
@@ -46,6 +47,34 @@ const KINDS: [&str; 28] = [
     "booking",
     // Widgets stacked on one tile, as iOS's Smart Stacks: `items` holds them.
     "stack",
+    // AVA's own game, on the page and on Home: the streak, the year, the badges, the hours, the tasks shipped, the
+    // languages edited.
+    "streak",
+    "heatmap",
+    "badges",
+    "hours",
+    "shipped",
+    "codeLanguages",
+    // Home only: what is happening now across the projects.
+    "greeting",
+    "today",
+    "activity",
+    "agents",
+    "needs",
+    "inflight",
+    "usage",
+    "companion",
+];
+/// Kinds that only Home draws: they read the running agents, what needs you and the agents' usage.
+const HOME_ONLY: [&str; 8] = [
+    "greeting",
+    "today",
+    "activity",
+    "agents",
+    "needs",
+    "inflight",
+    "usage",
+    "companion",
 ];
 /// Kinds that do not go in a stack: a section title spans the page, and stacks do not nest.
 const UNSTACKABLE: [&str; 2] = ["heading", "stack"];
@@ -54,6 +83,8 @@ const MAX_BLOCKS: usize = 80;
 const MAX_LINKS: usize = 40;
 const MAX_COLUMNS: u8 = 4;
 const MAX_ROWS: u8 = 3;
+/// Home is wider: a dashboard over the whole canvas.
+const MAX_HOME_COLUMNS: u8 = 6;
 
 /// The page's layout and the user's own words. Every field is optional: an empty profile shows GitHub's data in the
 /// default layout.
@@ -180,6 +211,89 @@ pub fn save_profile(store: State<'_, Store>, profile: Profile) -> Result<Profile
     })
 }
 
+/// Home's dashboard: the same blocks as the page, on a wider grid. `origin` says who arranged it, so Hermes can one
+/// day lay out the morning's Home and the user still knows it was not them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeLayout {
+    #[serde(default)]
+    pub origin: Origin,
+    #[serde(default = "home_columns")]
+    pub columns: u8,
+    /// `None` until the user (or Hermes) arranges it: the UI then shows its default dashboard.
+    #[serde(default)]
+    pub blocks: Option<Vec<Block>>,
+}
+
+impl Default for HomeLayout {
+    fn default() -> Self {
+        Self {
+            origin: Origin::default(),
+            columns: home_columns(),
+            blocks: None,
+        }
+    }
+}
+
+fn home_columns() -> u8 {
+    MAX_HOME_COLUMNS
+}
+
+/// Who arranged a layout.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    #[default]
+    User,
+    Hermes,
+}
+
+#[tauri::command]
+pub fn home_layout(store: State<'_, Store>) -> HomeLayout {
+    store.read(|d| d.settings.home.clone())
+}
+
+#[tauri::command]
+pub fn save_home_layout(store: State<'_, Store>, layout: HomeLayout) -> Result<HomeLayout> {
+    let layout = clean_home(layout)?;
+    store.write(|d| {
+        d.settings.home = layout.clone();
+        Ok(layout)
+    })
+}
+
+/// Which blocks a grid takes and how wide they go.
+#[derive(Clone, Copy)]
+struct Grid {
+    home: bool,
+    columns: u8,
+}
+
+fn clean_home(mut layout: HomeLayout) -> Result<HomeLayout> {
+    layout.columns = layout.columns.clamp(2, MAX_HOME_COLUMNS);
+    if let Some(blocks) = &mut layout.blocks {
+        clean_blocks(
+            blocks,
+            Grid {
+                home: true,
+                columns: MAX_HOME_COLUMNS,
+            },
+        )?;
+    }
+    Ok(layout)
+}
+
+fn clean_blocks(blocks: &mut [Block], grid: Grid) -> Result<()> {
+    if blocks.len() > MAX_BLOCKS {
+        return Err(format!("A page holds {MAX_BLOCKS} blocks at most."));
+    }
+    let mut ids = HashSet::new();
+    for block in blocks.iter_mut() {
+        clean_block(block, &mut ids, false, grid)?;
+    }
+    Ok(())
+}
+
 /// Trims the text, drops empty fields, keeps sizes in the grid and refuses addresses that are not web or mail links.
 fn clean(mut profile: Profile) -> Result<Profile> {
     for field in [
@@ -198,20 +312,20 @@ fn clean(mut profile: Profile) -> Result<Profile> {
         return Err("An image address starts with https://.".to_owned());
     }
     if let Some(blocks) = &mut profile.blocks {
-        if blocks.len() > MAX_BLOCKS {
-            return Err(format!("A page holds {MAX_BLOCKS} blocks at most."));
-        }
-        let mut ids = HashSet::new();
-        for block in blocks.iter_mut() {
-            clean_block(block, &mut ids, false)?;
-        }
+        clean_blocks(
+            blocks,
+            Grid {
+                home: false,
+                columns: MAX_COLUMNS,
+            },
+        )?;
     }
     Ok(profile)
 }
 
 /// One block, and a stack's widgets in turn; `ids` are unique over the whole page, stacked widgets included.
-fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool) -> Result<()> {
-    if !KINDS.contains(&block.kind.as_str()) {
+fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool, grid: Grid) -> Result<()> {
+    if !KINDS.contains(&block.kind.as_str()) || (!grid.home && HOME_ONLY.contains(&block.kind.as_str())) {
         return Err(format!("Unknown block “{}”.", block.kind));
     }
     if stacked && UNSTACKABLE.contains(&block.kind.as_str()) {
@@ -220,7 +334,7 @@ fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool) -> R
     if block.id.trim().is_empty() || !ids.insert(block.id.clone()) {
         return Err("Each block needs an id of its own.".to_owned());
     }
-    block.w = block.w.clamp(1, MAX_COLUMNS);
+    block.w = block.w.clamp(1, grid.columns);
     block.h = block.h.clamp(1, MAX_ROWS);
     block.title = trimmed(block.title.take());
     block.url = trimmed(block.url.take());
@@ -253,7 +367,7 @@ fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool) -> R
         return Err(format!("A stack holds {MAX_STACK} widgets at most."));
     }
     for item in &mut block.items {
-        clean_block(item, ids, true)?;
+        clean_block(item, ids, true, grid)?;
     }
     Ok(())
 }
@@ -1185,6 +1299,37 @@ mod tests {
         assert_eq!(profile.columns, 4);
         assert_eq!(profile.layout, Layout::Split);
         assert!(profile.blocks.is_none());
+    }
+
+    #[test]
+    fn cleans_a_home_layout() {
+        let with = |blocks| {
+            clean_home(HomeLayout {
+                columns: 12,
+                blocks: Some(blocks),
+                ..HomeLayout::default()
+            })
+        };
+        let kept = with(vec![block("g", "greeting"), block("n", "note")]).unwrap();
+        assert_eq!(kept.columns, 6);
+        let blocks = kept.blocks.unwrap();
+        // Home is six columns wide; the page stays at four.
+        assert_eq!((blocks[0].w, blocks[0].h), (6, 1));
+        assert!(with(vec![block("x", "nope")]).is_err());
+        // Home's own widgets stay on Home; the game's widgets go on both.
+        let page = |blocks| {
+            clean(Profile {
+                blocks: Some(blocks),
+                ..Profile::default()
+            })
+        };
+        assert!(page(vec![block("a", "agents")]).is_err());
+        assert!(page(vec![block("s", "streak"), block("h", "heatmap")]).is_ok());
+        let old: HomeLayout = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, HomeLayout::default());
+        assert_eq!(old.origin, Origin::User);
+        let by_hermes: HomeLayout = serde_json::from_str(r#"{"origin":"hermes"}"#).unwrap();
+        assert_eq!(by_hermes.origin, Origin::Hermes);
     }
 
     /// Live check of the query with the GitHub CLI's token: `cargo test -- --ignored`.

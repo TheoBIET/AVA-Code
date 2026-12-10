@@ -62,6 +62,9 @@ pub struct Settings {
     /// The user's page: its layout and the words shown in place of GitHub's.
     #[serde(default)]
     pub profile: Profile,
+    /// Home's dashboard: its widgets and who arranged them.
+    #[serde(default)]
+    pub home: crate::profile::HomeLayout,
     /// Which boards agents may write to through the boards MCP server.
     #[serde(default)]
     pub board_access: crate::board::BoardAccess,

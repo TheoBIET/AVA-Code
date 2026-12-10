@@ -23,6 +23,7 @@ import {
   type Backend,
   type GitHubAccount,
   type GitHubProfile,
+  type HomeLayout,
   type GitHubRepo,
   type GitHubRepoCard,
   type LinkPreview,
@@ -2400,6 +2401,11 @@ const sampleBackend: Backend = {
     profile = structuredClone(next);
     return structuredClone(profile);
   },
+  homeLayout: async () => structuredClone(homeLayout),
+  saveHomeLayout: async (next) => {
+    homeLayout = structuredClone(next);
+    return structuredClone(homeLayout);
+  },
   linkIcon: async () => {
     await delay();
     return sampleIcon;
@@ -2476,6 +2482,9 @@ function samplePreview(url: string): LinkPreview {
     site: 'Halden',
   };
 }
+
+/** Home as Jules first sees it: the default dashboard. */
+let homeLayout: HomeLayout = { origin: 'user', columns: 6, blocks: null };
 
 /** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {

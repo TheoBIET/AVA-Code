@@ -754,7 +754,23 @@ export type ProfileBlockKind =
   | 'video'
   | 'post'
   | 'booking'
-  | 'stack';
+  | 'stack'
+  // AVA's game, on the page and on Home.
+  | 'streak'
+  | 'heatmap'
+  | 'badges'
+  | 'hours'
+  | 'shipped'
+  | 'codeLanguages'
+  // Home only.
+  | 'greeting'
+  | 'today'
+  | 'activity'
+  | 'agents'
+  | 'needs'
+  | 'inflight'
+  | 'usage'
+  | 'companion';
 
 export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
 
@@ -817,6 +833,16 @@ export type GitHubRepoCard = {
   languageColor: string | null;
   private: boolean;
   pushedAt: string | null;
+};
+
+/**
+ * Home's dashboard: the page's blocks on a wider grid (`null` until arranged). `origin` says who arranged it: the
+ * user, or Hermes when it lays out the morning's Home.
+ */
+export type HomeLayout = {
+  origin: 'user' | 'hermes';
+  columns: number;
+  blocks: ProfileBlock[] | null;
 };
 
 /** What GitHub knows about the linked account. */
@@ -1788,6 +1814,8 @@ export type Backend = {
   gitHubProfile: () => Promise<GitHubProfile>;
   profile: () => Promise<Profile>;
   saveProfile: (profile: Profile) => Promise<Profile>;
+  homeLayout: () => Promise<HomeLayout>;
+  saveHomeLayout: (layout: HomeLayout) => Promise<HomeLayout>;
   /** Any site's icon as a `data:` URL, for a link on the user's page. */
   linkIcon: (url: string) => Promise<string | null>;
   linkPreview: (url: string) => Promise<LinkPreview>;
@@ -2097,6 +2125,8 @@ const tauriBackend: Backend = {
   gitHubProfile: () => invoke('github_profile'),
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),
+  homeLayout: () => invoke('home_layout'),
+  saveHomeLayout: (layout) => invoke('save_home_layout', { layout }),
   linkIcon: (url) => invoke('link_icon', { url }),
   linkPreview: (url) => invoke('link_preview', { url }),
   geocode: (place) => invoke('geocode', { place }),

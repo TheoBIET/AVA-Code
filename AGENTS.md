@@ -42,7 +42,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
   `memory.rs`: the agents' shared memory, an Obsidian vault Hermes owns (layout from `src-tauri/vault/`, migrated from
   the old `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told),
-  `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, and the GitHub account read in one
+  `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers, the memory vault
   mounted at `/vault` with its nightly consolidation, Telegram and Discord connectors, providers and keys, and AVA's

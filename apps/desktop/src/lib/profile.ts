@@ -27,6 +27,19 @@ import {
   Quote,
   Target,
   Zap,
+  Bot,
+  CalendarDays,
+  ChartColumnStacked,
+  CircleGauge,
+  Clock,
+  Coins,
+  FolderKanban,
+  Inbox,
+  Medal,
+  PawPrint,
+  Rocket,
+  Sun,
+  Trophy,
 } from 'lucide-react';
 import {
   type SimpleIcon,
@@ -70,9 +83,12 @@ import {
   siYoutube,
 } from 'simple-icons';
 
-import type { GitHubProfile, Profile, ProfileBlock, ProfileBlockKind } from './api';
+import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 
-export type BlockGroup = 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
+export type BlockGroup = 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
+
+/** The two grids that draw blocks: the user's page and Home. */
+export type Surface = 'profile' | 'home';
 
 export type BlockSpec = {
   label: string;
@@ -86,6 +102,8 @@ export type BlockSpec = {
   sizes: [number, number][];
   /** Only once on a page: the GitHub summaries. */
   single?: boolean;
+  /** Only on this grid; both when absent. Home's own widgets read the running agents and what needs you. */
+  only?: Surface;
 };
 
 /** Every kind of block, in the order the "Add a block" gallery lists them. */
@@ -106,8 +124,8 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   level: {
     label: 'Level',
-    description: 'Your level in AVA: experience, streak and badges.',
-    icon: Flame,
+    description: 'Your level in AVA: experience, the next badge and the streak.',
+    icon: Trophy,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -482,9 +500,221 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
       [4, 1],
     ],
   },
+  streak: {
+    label: 'Streak',
+    description: 'Days in a row with at least a quarter of an hour of work.',
+    icon: Flame,
+    group: 'AVA',
+    w: 1,
+    h: 1,
+    single: true,
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
+  },
+  heatmap: {
+    label: 'Your year',
+    description: 'Twelve months of work in AVA, a square a day.',
+    icon: CalendarDays,
+    group: 'AVA',
+    w: 4,
+    h: 1,
+    single: true,
+    sizes: [
+      [3, 1],
+      [4, 1],
+      [6, 1],
+      [4, 2],
+    ],
+  },
+  badges: {
+    label: 'Achievements',
+    description: 'The badges earned, and how close the next ones are.',
+    icon: Medal,
+    group: 'AVA',
+    w: 6,
+    h: 1,
+    single: true,
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [3, 1],
+      [4, 1],
+      [6, 1],
+    ],
+  },
+  hours: {
+    label: 'Time of day',
+    description: 'When your hours happen, hour by hour.',
+    icon: Clock,
+    group: 'AVA',
+    w: 2,
+    h: 1,
+    single: true,
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [2, 2],
+    ],
+  },
+  shipped: {
+    label: 'Tasks shipped',
+    description: 'Tasks moved to Done this week, day by day.',
+    icon: Rocket,
+    group: 'AVA',
+    w: 1,
+    h: 1,
+    single: true,
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  },
+  codeLanguages: {
+    label: 'Languages you edit',
+    description: 'The languages of the files you open in the Code tab, this week.',
+    icon: Code2,
+    group: 'AVA',
+    w: 2,
+    h: 1,
+    single: true,
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [2, 2],
+    ],
+  },
+  greeting: {
+    label: 'Greeting',
+    description: 'Your day in a sentence, and the one thing to do next.',
+    icon: Sun,
+    group: 'Home',
+    w: 4,
+    h: 1,
+    single: true,
+    only: 'home',
+    sizes: [
+      [3, 1],
+      [4, 1],
+      [6, 1],
+    ],
+  },
+  today: {
+    label: 'Today',
+    description: 'Today’s time against your daily goal, as a ring that closes.',
+    icon: CircleGauge,
+    group: 'Home',
+    w: 2,
+    h: 2,
+    single: true,
+    only: 'home',
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  },
+  agents: {
+    label: 'Agents at work',
+    description: 'The agents running on this Mac: where, and what they do now.',
+    icon: Bot,
+    group: 'Home',
+    w: 4,
+    h: 1,
+    single: true,
+    only: 'home',
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [4, 1],
+      [6, 1],
+      [2, 2],
+      [4, 2],
+    ],
+  },
+  needs: {
+    label: 'Needs you',
+    description: 'An agent’s question, a review, a task past its date.',
+    icon: Inbox,
+    group: 'Home',
+    w: 3,
+    h: 2,
+    single: true,
+    only: 'home',
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [2, 2],
+      [3, 2],
+      [4, 2],
+    ],
+  },
+  inflight: {
+    label: 'Projects in flight',
+    description: 'Each project’s open work and its last two weeks.',
+    icon: FolderKanban,
+    group: 'Home',
+    w: 3,
+    h: 2,
+    single: true,
+    only: 'home',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [3, 1],
+      [6, 2],
+    ],
+  },
+  activity: {
+    label: 'Coding activity',
+    description: 'Your time a day, stacked by project, over 7 or 30 days.',
+    icon: ChartColumnStacked,
+    group: 'Home',
+    w: 4,
+    h: 2,
+    single: true,
+    only: 'home',
+    sizes: [
+      [3, 2],
+      [4, 2],
+      [6, 2],
+    ],
+  },
+  usage: {
+    label: 'Agents’ usage',
+    description: 'What Claude Code and Codex would have cost on the API.',
+    icon: Coins,
+    group: 'Home',
+    w: 2,
+    h: 2,
+    single: true,
+    only: 'home',
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [3, 2],
+    ],
+  },
+  companion: {
+    label: 'Companion',
+    description: 'Your pet, the agents’ mood, and your time together.',
+    icon: PawPrint,
+    group: 'Home',
+    w: 2,
+    h: 1,
+    single: true,
+    only: 'home',
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
+  },
 };
 
-export const GROUPS: BlockGroup[] = ['Widgets', 'Social', 'GitHub', 'Content', 'AVA'];
+export const GROUPS: BlockGroup[] = ['Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
 
 /** The kinds in the gallery's order. A stack is not there: it is made by dropping a widget onto another. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
@@ -515,7 +745,45 @@ export const BLOCK_KINDS: ProfileBlockKind[] = [
   'location',
   'projects',
   'time',
+  'streak',
+  'heatmap',
+  'badges',
+  'hours',
+  'shipped',
+  'codeLanguages',
+  'greeting',
+  'today',
+  'agents',
+  'needs',
+  'inflight',
+  'activity',
+  'usage',
+  'companion',
 ];
+
+/** The kinds a grid can hold, in the gallery's order: Home's own first on Home. */
+export function kindsFor(surface: Surface): ProfileBlockKind[] {
+  const allowed = BLOCK_KINDS.filter((k) => (BLOCKS[k].only ?? surface) === surface);
+  if (surface === 'profile') return allowed;
+  return [...allowed.filter((k) => BLOCKS[k].only === 'home'), ...allowed.filter((k) => BLOCKS[k].only !== 'home')];
+}
+
+/** The gallery's tabs on a grid: Home's own group only on Home. */
+export const groupsFor = (surface: Surface): BlockGroup[] => GROUPS.filter((g) => surface === 'home' || g !== 'Home');
+
+/** A page nobody has written yet: GitHub's data in the default layout. */
+export const EMPTY_PROFILE: Profile = {
+  name: null,
+  headline: null,
+  bio: null,
+  location: null,
+  cover: null,
+  accent: null,
+  layout: 'split',
+  columns: 4,
+  cards: 'outline',
+  blocks: null,
+};
 
 /** The sizes a block of this kind offers on a page of `columns` columns, narrower ones folded into the widest. */
 export function sizesOf(kind: ProfileBlockKind, columns: number): { w: number; h: number }[] {
@@ -576,6 +844,34 @@ export function blocksOf(profile: Profile): ProfileBlock[] {
   return profile.blocks ?? defaultBlocks();
 }
 
+/**
+ * The morning's dashboard on six columns: the day and its goal first, then the agents and what waits for you, the
+ * projects, where the time went, and the game. Dense packing fills each row.
+ */
+export function defaultHomeBlocks(): ProfileBlock[] {
+  const at = (kind: ProfileBlockKind, w: number, h: number) => newBlock(kind, { id: kind, w, h });
+  return [
+    at('greeting', 4, 1),
+    at('today', 2, 2),
+    at('streak', 1, 1),
+    at('level', 2, 1),
+    at('shipped', 1, 1),
+    at('agents', 6, 1),
+    at('needs', 3, 2),
+    at('inflight', 3, 2),
+    at('activity', 4, 2),
+    at('usage', 2, 2),
+    at('heatmap', 4, 1),
+    at('companion', 2, 1),
+    at('badges', 4, 1),
+    at('hours', 2, 1),
+  ];
+}
+
+export function homeBlocksOf(layout: HomeLayout): ProfileBlock[] {
+  return layout.blocks ?? defaultHomeBlocks();
+}
+
 /** A block from an older save or the page's cache, given the fields added since (an older one has no `items`). */
 function filled(block: ProfileBlock): ProfileBlock {
   const old = block as Omit<ProfileBlock, 'links' | 'image' | 'items'> & Partial<ProfileBlock>;
@@ -585,6 +881,10 @@ function filled(block: ProfileBlock): ProfileBlock {
 /** A profile from an older save or the page's cache, with every field the page reads. */
 export function filledProfile(profile: Profile): Profile {
   return { ...profile, blocks: profile.blocks ? profile.blocks.map(filled) : profile.blocks };
+}
+
+export function filledHome(layout: HomeLayout): HomeLayout {
+  return { ...layout, blocks: layout.blocks ? layout.blocks.map(filled) : layout.blocks };
 }
 
 /** The current and the longest run of days with a contribution; today without one yet does not break the run. */
@@ -721,8 +1021,24 @@ export function callOf(url: string): string | null {
   }
 }
 
+/** Kinds drawn on the ground, without a card: a section title, Home's greeting. */
+const CARDLESS = new Set<ProfileBlockKind>(['heading', 'greeting']);
+export const isCardless = (kind: ProfileBlockKind) => CARDLESS.has(kind);
+
 /** Kinds drawn edge to edge, without the card's padding: pictures and maps. */
-const BARE = new Set<ProfileBlockKind>(['heading', 'image', 'map', 'video', 'music', 'stack']);
+const BARE = new Set<ProfileBlockKind>([
+  'heading',
+  'image',
+  'map',
+  'video',
+  'music',
+  'stack',
+  'greeting',
+  // Lists drawn edge to edge, their rows' hover reaching the card's sides.
+  'agents',
+  'needs',
+  'inflight',
+]);
 export const isBare = (kind: ProfileBlockKind) => BARE.has(kind);
 
 /** Whether a widget can go in a stack: not a section title, and stacks do not nest. */

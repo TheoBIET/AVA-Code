@@ -512,6 +512,8 @@ pub fn run() {
             github::github_repos,
             profile::profile,
             profile::save_profile,
+            profile::home_layout,
+            profile::save_home_layout,
             set_unsaved,
             watch::watch_folder,
             format::format_file,
