@@ -77,7 +77,8 @@ fn webview(app: &AppHandle, label: &str) -> Result<tauri::Webview> {
         .ok_or_else(|| "This browser tab has closed.".into())
 }
 
-/// Opens a browser tab's webview at `x, y` (logical pixels in the window), `width` by `height`.
+/// Opens a browser tab's webview at `x, y` (logical pixels in the window), `width` by `height`; `radius` rounds its
+/// corners, for a page shown on a plate.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn browser_open(
@@ -88,6 +89,7 @@ pub async fn browser_open(
     y: f64,
     width: f64,
     height: f64,
+    radius: Option<f64>,
 ) -> Result<String> {
     if !label.starts_with("browser-") {
         return Err("A browser tab's label starts with browser-.".into());
@@ -132,15 +134,42 @@ pub async fn browser_open(
             NewWindowResponse::Deny
         })
         .devtools(true);
-    window
+    let view = window
         .add_child(
             builder,
             LogicalPosition::new(x, y),
             LogicalSize::new(width.max(1.0), height.max(1.0)),
         )
         .map_err(|e| format!("Could not open the browser: {e}"))?;
+    if let Some(radius) = radius.filter(|r| *r > 0.0) {
+        round_corners(&view, radius);
+    }
     Ok(url.to_string())
 }
+
+/// A native view ignores the page's CSS: its own layer is rounded and clips the page.
+#[cfg(target_os = "macos")]
+fn round_corners<R: tauri::Runtime>(view: &tauri::Webview<R>, radius: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let _ = view.with_webview(move |platform| {
+        // SAFETY: on macOS the platform view is the WKWebView, an NSView; the calls run on the main thread.
+        unsafe {
+            let Some(view) = platform.inner().cast::<AnyObject>().as_ref() else {
+                return;
+            };
+            let _: () = msg_send![view, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if let Some(layer) = layer.as_ref() {
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn round_corners<R: tauri::Runtime>(_view: &tauri::Webview<R>, _radius: f64) {}
 
 /// Moves and resizes a browser tab, and shows or hides it.
 #[tauri::command]

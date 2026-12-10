@@ -23,12 +23,15 @@ export function BrowserPane({
   onDescribe,
   onNewTab,
   bare = false,
+  radius,
 }: {
   label: string;
   url: string;
   visible: boolean;
   /** The page alone, without the address bar: an app shown in a tab of its own. */
   bare?: boolean;
+  /** Rounds the page's corners, in pixels: a page on a plate. */
+  radius?: number;
   onDescribe: (info: { title?: string; url?: string }) => void;
   onNewTab: (url: string) => void;
 }) {
@@ -82,7 +85,9 @@ export function BrowserPane({
       const box = bounds();
       const shown = visible && box !== null && document.querySelector(COVERS) === null;
       if (shown && !opened.current) {
-        opened.current = browserOpen(label, url, box).catch((e: unknown) => setError(String(e)));
+        opened.current = browserOpen(label, url, box, radius === undefined ? undefined : radius * pageScale()).catch(
+          (e: unknown) => setError(String(e)),
+        );
         last = JSON.stringify([box, shown]);
         return;
       }
@@ -176,7 +181,11 @@ export function BrowserPane({
         </IconButton>
       </form>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
-      <div ref={host} className={`relative min-h-0 flex-1 ${bare ? '' : 'bg-white'}`}>
+      <div
+        ref={host}
+        className={`relative min-h-0 flex-1 overflow-hidden ${bare ? '' : 'bg-white'}`}
+        style={radius === undefined ? undefined : { borderRadius: radius }}
+      >
         {!native && <iframe title={label} src={url} className="size-full border-0" />}
       </div>
     </div>

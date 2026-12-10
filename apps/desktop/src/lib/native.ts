@@ -88,9 +88,10 @@ export type BrowserEvent =
 
 export type Bounds = { x: number; y: number; width: number; height: number };
 
-export async function browserOpen(label: string, url: string, bounds: Bounds): Promise<string> {
+/** `radius` rounds the view's corners: a native view ignores the page's CSS. */
+export async function browserOpen(label: string, url: string, bounds: Bounds, radius?: number): Promise<string> {
   if (!native) needsApp();
-  return invoke('browser_open', { label, url, ...bounds });
+  return invoke('browser_open', { label, url, ...bounds, radius: radius ?? null });
 }
 export const browserBounds = (label: string, bounds: Bounds, visible: boolean) =>
   invoke<void>('browser_bounds', { label, ...bounds, visible });

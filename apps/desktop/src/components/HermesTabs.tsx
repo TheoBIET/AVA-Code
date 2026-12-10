@@ -40,6 +40,7 @@ import { PANEL_KEY, panelOpen } from './ChatPane';
 import type { CreatureState } from './Creature';
 import { useHermesInstall } from './HermesView';
 import { MarkdownEditor, plainText } from './MarkdownEditor';
+import { PLATE } from './Plates';
 import { SessionGrid, SessionTile } from './SessionGrid';
 import { SidebarSlot } from './SidebarSlot';
 import { SkeletonList } from './Skeleton';
@@ -569,17 +570,21 @@ export function HermesDashboard() {
   }, [id]);
   if (!container || !install?.running) return <Missing installs={installs} install={install} what="its dashboard" />;
   if (install.webapp) {
+    // On a plate like the rest: the page sits a pixel inside the plate's hairline, its corners rounded to match.
     return (
-      <div className="relative flex min-h-0 flex-1">
-        <BrowserPane
-          label={DASHBOARD}
-          url={install.webapp}
-          visible
-          bare
-          onDescribe={() => {}}
-          onNewTab={(next) => void openUrl(next)}
-        />
-      </div>
+      <Full>
+        <div className={`${PLATE} relative flex min-h-0 flex-1 p-px`}>
+          <BrowserPane
+            label={DASHBOARD}
+            url={install.webapp}
+            visible
+            bare
+            radius={11}
+            onDescribe={() => {}}
+            onNewTab={(next) => void openUrl(next)}
+          />
+        </div>
+      </Full>
     );
   }
   return (
