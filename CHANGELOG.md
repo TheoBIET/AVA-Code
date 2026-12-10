@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.24 (2026-12-10)
+
+### New
+
+- **Integrations for all your projects.** Settings › Integrations › Services: connect Railway, Linear, Notion, Stripe…
+  once for every project. Every terminal gets the keys, Claude Code gets the MCP server in all projects, and Hermes gets
+  them too. A project can still use a key of its own (Settings › your project › Integrations), which wins there.
+- **Any project's settings.** The Project section of Settings has a picker: switch between your projects' settings,
+  integrations and history without leaving Settings.
+
 ## 0.4.0-exp.23 (2026-12-10)
 
 - **Profile:** the page no longer blanks the app when it was cached by an older version; a widget that fails now says so in its tile while the rest stays usable.
