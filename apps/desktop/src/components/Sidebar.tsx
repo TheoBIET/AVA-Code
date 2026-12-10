@@ -69,7 +69,7 @@ type Props = {
   onSearch: () => void;
   /** Folds the sidebar into its rail, or unfolds it (⌥⌘B). */
   onToggle: () => void;
-  /** The rail: 64 px of icons, squircles and rings, so the work gets the window. */
+  /** The rail: 56 px of icons, squircles and rings, so the work gets the window. */
   folded: boolean;
 };
 
@@ -126,8 +126,8 @@ function useTips(side: Tip['side']) {
 /**
  * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New session (the one primary
  * action), search, the views (a project's five and More, or Home's own), the project's sessions, the agents' limits as
- * rings and you. Folded (⌥⌘B, and by default in the code session) it is a 64 px rail of the same things as icons:
- * the projects' logos at Discord's scale, the views at VS Code's.
+ * rings and you. Folded (⌥⌘B, and by default in the code session) it is a 56 px rail of the same things as icons.
+ * Every mark in it is one size (`mark-sm` in the sidebar, `mark-md` in the rail), so the column lines up.
  */
 export function Sidebar(props: Props) {
   const { folded, project, home, profileOpen, settingsOpen } = props;
@@ -234,7 +234,7 @@ export function Sidebar(props: Props) {
     return (
       <aside
         aria-label="Sidebar"
-        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[64px] shrink-0 flex-col items-center rounded-glass pt-2 pb-2"
+        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[56px] shrink-0 flex-col items-center rounded-glass pt-2 pb-2"
       >
         {/* Everything between Home and the foot scrolls, so a short window keeps the rings and you. */}
         <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center gap-0.5 overflow-y-auto px-1.5">
@@ -247,19 +247,24 @@ export function Sidebar(props: Props) {
               type="button"
               aria-label={newSession}
               onClick={props.onNewSession}
-              className="grid size-10 press place-items-center rounded-[12px] bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:bg-accent-hover"
+              className="group grid size-target-md press place-items-center rounded-[12px]"
               {...tipProps(newSession)}
             >
-              <Plus className="size-5" />
+              <span className="grid size-mark-md place-items-center bg-accent squircle text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] group-hover:bg-accent-hover">
+                <Plus className="size-4" />
+              </span>
             </button>
-            <SideButton
-              rail
-              label={`Search or jump to (${commandShortcut('palette') ?? ''})`}
+            <button
+              type="button"
+              aria-label={`Search or jump to (${commandShortcut('palette') ?? ''})`}
               onClick={props.onSearch}
-              tip={tipProps}
+              className="group grid size-target-md press place-items-center rounded-[12px] text-faint hover:text-foreground"
+              {...tipProps(`Search or jump to (${commandShortcut('palette') ?? ''})`)}
             >
-              <Search className="size-5" />
-            </SideButton>
+              <span className="grid size-mark-md place-items-center bg-well squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:bg-hover">
+                <Search className="size-3.5" />
+              </span>
+            </button>
           </div>
           <div className="mt-1 flex shrink-0 flex-col items-center gap-1">{views}</div>
           {hr}
@@ -280,10 +285,10 @@ export function Sidebar(props: Props) {
             aria-label="Your profile"
             aria-current={profileOpen ? 'page' : undefined}
             onClick={props.onOpenProfile}
-            className="grid size-9 press place-items-center overflow-hidden bg-active squircle text-muted"
+            className="grid size-target-md press place-items-center rounded-[12px] text-muted hover:bg-hover"
             {...tipProps(`Your profile (${commandShortcut('profile') ?? ''})`)}
           >
-            {avatar}
+            <span className="grid size-mark-md place-items-center overflow-hidden bg-active squircle">{avatar}</span>
           </button>
         </div>
         {tipNode}
@@ -310,7 +315,7 @@ export function Sidebar(props: Props) {
       <button
         type="button"
         onClick={props.onNewSession}
-        className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
+        className="mx-0.5 mb-2 flex h-target-sm shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
       >
         <Sparkles className="size-3.5" />
         {newSession}
@@ -318,7 +323,7 @@ export function Sidebar(props: Props) {
       <button
         type="button"
         onClick={props.onSearch}
-        className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-2 rounded-control bg-well px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
+        className="mx-0.5 mb-2 flex h-target-sm shrink-0 press items-center gap-2 rounded-control bg-well px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
       >
         <Search className="size-3.5" />
         <span className="flex-1 text-left">Search or jump to…</span>
@@ -340,7 +345,7 @@ export function Sidebar(props: Props) {
           aria-current={profileOpen ? 'page' : undefined}
           className="flex min-w-0 flex-1 press items-center gap-2.5 rounded-control text-left"
         >
-          <span className="grid size-[30px] shrink-0 place-items-center overflow-hidden bg-active squircle text-muted">
+          <span className="grid size-mark-sm shrink-0 place-items-center overflow-hidden bg-active squircle text-muted">
             {avatar}
           </span>
           <span className="flex min-w-0 flex-col">
@@ -386,11 +391,11 @@ function HomeButton({
         aria-current={current ? 'page' : undefined}
         onClick={onClick}
         style={current ? selectedTile(HOME_LIGHT) : undefined}
-        className={`${TILE} size-12 rounded-full ${current ? '' : 'hover:bg-hover'}`}
+        className={`${TILE} size-target-md rounded-full ${current ? '' : 'hover:bg-hover'}`}
         {...tip(label)}
       >
         <RailPill selected={current} />
-        <Logo round className={`pointer-events-none size-11 ${LIFT}`} />
+        <Logo round className={`pointer-events-none size-mark-md ${LIFT}`} />
       </button>
     );
   }
@@ -400,12 +405,12 @@ function HomeButton({
       aria-current={current ? 'page' : undefined}
       onClick={onClick}
       style={current ? selectedTile(HOME_LIGHT) : undefined}
-      className={`group flex h-7 shrink-0 press items-center gap-2 rounded-full pr-3 pl-1 font-medium transition-[background-color,box-shadow] duration-150 ${
+      className={`group flex h-target-sm shrink-0 press items-center gap-2 rounded-full pr-3 pl-[3px] font-medium transition-[background-color,box-shadow] duration-150 ${
         current ? 'text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
       {...tip(label)}
     >
-      <Logo round className={`pointer-events-none size-5 ${LIFT}`} />
+      <Logo round className={`pointer-events-none size-mark-sm ${LIFT}`} />
       Home
     </button>
   );
@@ -474,9 +479,8 @@ function NavDot() {
 }
 
 /**
- * A view: a 30 px row on glass, its shortcut on hover. Folded, an icon at VS Code's activity bar scale (22 px in a
- * 44 px target), muted until it is the one open, which takes the ink and an iris bar on the rail's edge; its name and
- * shortcut in the tooltip.
+ * A view: a 30 px row on glass, its shortcut on hover. Folded, a 20 px icon on the rail's 40 px target, muted until it
+ * is the one open, which takes the ink and an iris bar on the rail's edge; its name and shortcut in the tooltip.
  */
 function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip: (label: string) => object }) {
   const Icon = entry.icon;
@@ -489,16 +493,16 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
         aria-current={entry.current ? 'page' : undefined}
         disabled={entry.disabled}
         onClick={(e) => entry.onClick(e.currentTarget)}
-        className={`relative grid size-11 shrink-0 press place-items-center rounded-[12px] transition-colors duration-[120ms] disabled:opacity-40 ${
+        className={`relative grid size-target-md shrink-0 press place-items-center rounded-[12px] transition-colors duration-[120ms] disabled:opacity-40 ${
           entry.current ? 'text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
         }`}
         {...tip(label)}
       >
         {entry.current && (
-          <span aria-hidden className="absolute top-2.5 bottom-2.5 -left-2.5 w-0.5 rounded-r-full bg-accent" />
+          <span aria-hidden className="absolute top-2.5 bottom-2.5 -left-2 w-0.5 rounded-r-full bg-accent" />
         )}
         <span className="relative">
-          <Icon className="size-[22px]" />
+          <Icon className="size-5" />
           {entry.dot && <NavDot />}
         </span>
       </button>
@@ -534,7 +538,7 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
 const SELECTED =
   'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]';
 
-/** An icon button of the sidebar: 28 px in the full sidebar, 40 px in the rail (`rail`). */
+/** An icon button of the sidebar: 28 px in the full sidebar, the rail's 40 px target in the rail (`rail`). */
 function SideButton({
   label,
   current = false,
@@ -559,7 +563,7 @@ function SideButton({
       aria-current={current ? 'page' : undefined}
       disabled={disabled}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`grid shrink-0 press place-items-center disabled:opacity-40 ${rail ? 'size-10 rounded-[12px]' : 'size-7 rounded-control'} ${
+      className={`grid shrink-0 press place-items-center disabled:opacity-40 ${rail ? 'size-target-md rounded-[12px]' : 'size-7 rounded-control'} ${
         current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
       {...tip(label)}
@@ -661,7 +665,7 @@ function Projects({
           <ProjectLogo
             project={project}
             loading={loadingIcons.has(project.id)}
-            className={`pointer-events-none bg-active ${folded ? 'size-11 text-[19px]' : 'size-8 text-[15px]'} ${LIFT}`}
+            className={`pointer-events-none bg-active ${folded ? 'size-mark-md text-[14px]' : 'size-mark-sm text-[12px]'} ${LIFT}`}
           />
           {project.shared && (
             <span
@@ -671,7 +675,7 @@ function Projects({
               <Users className="size-2.5 text-muted" />
             </span>
           )}
-          <ActivityBadge activity={doing} size={folded ? 18 : 15} />
+          <ActivityBadge activity={doing} size={folded ? 16 : 14} />
         </button>
       </Slot>
     );
@@ -745,7 +749,9 @@ function Projects({
             className={`${TILE} ${ROW_TILE} text-faint hover:bg-hover hover:text-foreground`}
             {...tip(`New project (${commandShortcut('newProject') ?? ''})`)}
           >
-            <Plus className="size-3.5" />
+            <span className="grid size-mark-sm place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+              <Plus className="size-3.5" />
+            </span>
           </button>
         </Slot>
       )}
@@ -785,21 +791,21 @@ function Projects({
 /** A project's (or a folder's) place: a tile around its logo, which fills nearly all of it. */
 const TILE =
   'group relative grid shrink-0 press place-items-center transition-[background-color,box-shadow] duration-150';
-/** In the row atop the sidebar: 36 px around a 32 px logo. */
-const ROW_TILE = 'size-9 rounded-[12px]';
-/** In the rail, at Discord's scale: 48 px around a 44 px logo. */
-const RAIL_TILE = 'size-12 rounded-[16px]';
+/** In the row atop the sidebar: the sidebar's 30 px target around a 24 px logo. */
+const ROW_TILE = 'size-target-sm rounded-[10px]';
+/** In the rail: its 40 px target around a 28 px logo. */
+const RAIL_TILE = 'size-target-md rounded-[12px]';
 
 /**
  * Discord's pill on the rail's edge: tall beside the item open, short on hover, none otherwise. It sits in the 8 px
- * between the rail's edge and a 48 px tile.
+ * between the rail's edge and a 40 px tile.
  */
 function RailPill({ selected }: { selected: boolean }) {
   return (
     <span
       aria-hidden
       className={`pointer-events-none absolute top-1/2 -left-2 w-1 -translate-y-1/2 rounded-r-full bg-foreground transition-[height] duration-150 motion-reduce:transition-none ${
-        selected ? 'h-8' : 'h-0 group-hover:h-4'
+        selected ? 'h-6' : 'h-0 group-hover:h-3'
       }`}
     />
   );
@@ -894,17 +900,17 @@ function FolderItem({
         >
           {folded && <RailPill selected={selected !== null} />}
           {/* A mosaic of its first four projects' logos, each filling its quarter. */}
-          <span className={`pointer-events-none grid grid-cols-2 ${folded ? 'gap-[3px]' : 'gap-0.5'} ${LIFT}`}>
+          <span className={`pointer-events-none grid grid-cols-2 gap-0.5 ${LIFT}`}>
             {projects.slice(0, 4).map((p) => (
               <ProjectLogo
                 key={p.id}
                 project={p}
                 loading={loadingIcons.has(p.id)}
-                className={`bg-active ${folded ? 'size-5 rounded-[6.5px] text-[10px]' : 'size-[15px] rounded-[5px] text-[8px]'}`}
+                className={`bg-active ${folded ? 'size-[13px] rounded-[4.5px] text-[8px]' : 'size-[11px] rounded-[4px] text-[7px]'}`}
               />
             ))}
           </span>
-          <ActivityBadge activity={activity} size={folded ? 18 : 15} />
+          <ActivityBadge activity={activity} size={folded ? 16 : 14} />
         </button>
       </Slot>
     );

@@ -69,7 +69,7 @@ export function AgentMark({
   /** The bot it runs as, if any: its avatar leads, the provider goes to the badge. */
   bot?: MarkBot | null;
   state?: AgentState;
-  /** In pixels: 30 in the sidebar, 40 on Home, 16 to 22 inline. */
+  /** In pixels: 24 in the sidebar, 28 in its rail, 40 on Home, 16 to 22 inline. */
   size?: number;
   pulse?: boolean;
   /** The colour around the badge: what the mark sits on (the panel by default, `--color-glass-ring` on glass). */

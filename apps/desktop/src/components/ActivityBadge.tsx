@@ -16,7 +16,7 @@ export function ActivityBadge({
   className = 'absolute -right-1 -bottom-1',
 }: {
   activity: Activity | null;
-  /** Its height in pixels: 16 on a session's mark, 18 on a rail's logo. */
+  /** Its height in pixels: 14 on the sidebar's marks, 16 on the rail's. */
   size?: number;
   /** The colour around it: what it sits on. */
   ring?: string;

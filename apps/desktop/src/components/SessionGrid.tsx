@@ -2,19 +2,19 @@ import { LayoutGrid, List, Plus } from 'lucide-react';
 import { type ReactNode, createContext, useContext, useState } from 'react';
 
 import { type MenuItem, useOverlay } from './Overlay';
-import { useSidebarFolded } from './SidebarSlot';
+import { MARK, useSidebarFolded } from './SidebarSlot';
 import { IconButton } from './ui';
 
 /** A tile of the grid, a row of the list, or a mark alone in the folded sidebar's rail. */
 export type SessionLook = 'grid' | 'list' | 'rail';
 type Layout = Exclude<SessionLook, 'rail'>;
 
-/** The mark's size in each look. */
-const MARK_SIZE: Record<SessionLook, number> = { grid: 30, list: 22, rail: 32 };
+/** The mark's size in each look: the sidebar's one size, so sessions line up with the projects and the rings. */
+const MARK_SIZE: Record<SessionLook, number> = { grid: MARK.sm, list: MARK.sm, rail: MARK.md };
 const LISTBOX: Record<SessionLook, string> = {
   grid: 'grid grid-cols-3 gap-0.5 px-0.5',
   list: 'flex flex-col gap-px px-0.5',
-  rail: 'flex flex-col items-center gap-1',
+  rail: 'flex flex-col items-center gap-0.5',
 };
 
 const Look = createContext<SessionLook>('grid');
@@ -105,12 +105,12 @@ export function SessionGrid({
           [0, 1].map((i) =>
             look === 'list' ? (
               <div key={i} className="flex h-9 items-center gap-2.5 px-1.5" aria-hidden>
-                <div className="skeleton size-[22px] rounded-[7px]" />
+                <div className="skeleton size-mark-sm rounded-[7px]" />
                 <div className="skeleton h-2 w-24 rounded" />
               </div>
             ) : (
               <div key={i} className="flex flex-col items-center gap-1.5 py-2" aria-hidden>
-                <div className="skeleton size-[30px] rounded-[10px]" />
+                <div className={`skeleton rounded-[8px] ${compact ? 'size-mark-md' : 'size-mark-sm'}`} />
                 {!compact && <div className="skeleton h-2 w-12 rounded" />}
               </div>
             ),
@@ -121,7 +121,7 @@ export function SessionGrid({
             onClick={onNew}
             className="flex press flex-col items-center gap-1 rounded-[10px] px-0.5 pt-2 pb-1.5 text-[11px] leading-[15px] text-faint hover:bg-hover hover:text-foreground"
           >
-            <span className="grid size-[30px] place-items-center rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+            <span className="grid size-mark-sm place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
               <Plus className="size-3.5" />
             </span>
             <span className="min-h-[30px]">New</span>
@@ -197,7 +197,7 @@ export function SessionTile({
       {...shared}
       title={compact ? title : undefined}
       className={`flex press flex-col items-center rounded-[10px] text-[11px] leading-[15px] ${
-        compact ? 'p-1' : 'gap-1 px-0.5 pt-2 pb-1.5'
+        compact ? 'p-1.5' : 'gap-1 px-0.5 pt-2 pb-1.5'
       } ${chip}`}
     >
       {mark(MARK_SIZE[look])}

@@ -413,6 +413,18 @@ textarea {
   --ava-row-tree: 22px;
   --ava-row-setting: 46px;
 }
+/*
+ * The sidebar's one size scale (DESIGN.md › The shell): every mark in it (Home, the projects' logos, the sessions'
+ * agent marks, the usage rings, the + and ⌘K, you) is `mark-sm` on a `target-sm` place in the full sidebar, and
+ * `mark-md` on a `target-md` place in the rail, so each column lines up. `MARK` in `SidebarSlot.tsx` says the same
+ * in numbers, for what draws itself at a size in pixels.
+ */
+@theme {
+  --spacing-mark-sm: 24px;
+  --spacing-target-sm: 30px;
+  --spacing-mark-md: 28px;
+  --spacing-target-md: 40px;
+}
 @theme inline {
   --spacing-row: var(--ava-row);
   --spacing-row-tree: var(--ava-row-tree);

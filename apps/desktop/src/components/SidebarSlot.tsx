@@ -39,7 +39,13 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Whether the sidebar is folded into its 64 px rail: what goes in it is icons only. */
+/**
+ * The sidebar's marks, in pixels: `sm` in the full sidebar, `md` in the rail (the `mark-sm` and `mark-md` tokens of
+ * `styles.css`), so a session's mark, a project's logo, a ring and the avatar line up.
+ */
+export const MARK = { sm: 24, md: 28 } as const;
+
+/** Whether the sidebar is folded into its 56 px rail: what goes in it is icons only. */
 export function useSidebarFolded(): boolean {
   return useSyncExternalStore(subscribe, () => folded);
 }

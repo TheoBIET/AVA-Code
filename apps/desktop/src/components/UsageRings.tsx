@@ -8,6 +8,7 @@ import { localDay } from '@/lib/timeTracking';
 import type { Agents } from '@/lib/useAgents';
 
 import { ProviderIcon } from './ProviderIcon';
+import { MARK } from './SidebarSlot';
 import { QuotaPanel, useHiddenProviders } from './statusbar/QuotaSegment';
 import { Segment } from './statusbar/Segment';
 
@@ -157,12 +158,12 @@ export function QuotaRings({
         width={360}
         plain
         className="shrink-0"
-        buttonClass="press flex flex-col items-center gap-1.5 rounded-control px-1 py-1.5 hover:bg-hover aria-expanded:bg-hover"
+        buttonClass="press flex w-target-md flex-col items-center gap-1.5 rounded-[12px] py-1.5 hover:bg-hover aria-expanded:bg-hover"
         button={
           cells.length > 0 ? (
             cells.map((cell) => (
               <span key={cell.key} title={cell.title} className="grid">
-                <Ring cell={cell} size={26} />
+                <Ring cell={cell} size={MARK.md} />
               </span>
             ))
           ) : (
@@ -185,7 +186,7 @@ export function QuotaRings({
         <span className="grid" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}>
           {cells.map((cell) => (
             <span key={cell.key} title={cell.title} className="flex min-w-0 flex-col items-center gap-1.5">
-              <Ring cell={cell} size={30} />
+              <Ring cell={cell} size={MARK.sm} />
               <b className={`num truncate text-[11px] leading-[14px] font-semibold ${VALUE_TONE[cell.tone]}`}>
                 {cell.value}
               </b>
