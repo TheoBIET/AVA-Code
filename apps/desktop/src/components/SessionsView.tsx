@@ -9,7 +9,7 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from 'lucide-react';
-import { type FormEvent, type MouseEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   AGENT_NAMES,
@@ -52,13 +52,18 @@ export function SessionsView({ project, actions }: Props) {
   const installed = useInstalledAgents();
   const { openMenu, confirm } = useOverlay();
 
+  // Only the last read counts: an earlier one may come back after it, with what was before a change.
+  const asked = useRef(0);
   const load = useCallback(async () => {
     if (!project.path) return;
+    const ask = ++asked.current;
     try {
-      setData(keep(`sessions:${project.id}`, await api.projectSessions(project.id)));
+      const answer = await api.projectSessions(project.id);
+      if (ask !== asked.current) return;
+      setData(keep(`sessions:${project.id}`, answer));
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      if (ask === asked.current) setError(errorMessage(e));
     }
     api.resources().then(
       (r) => setRunning(r.agents),
@@ -70,8 +75,19 @@ export function SessionsView({ project, actions }: Props) {
     setData(peek(`sessions:${project.id}`));
     void load();
     const onFocus = () => void load();
+    // A session renamed in the sidebar: its new name at once, from the cache, then the backend's.
+    const onChanged = (e: Event) => {
+      if (!(e instanceof CustomEvent) || e.detail !== project.id) return;
+      asked.current += 1;
+      setData(peek(`sessions:${project.id}`));
+      void load();
+    };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    window.addEventListener(SESSIONS_CHANGED, onChanged);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener(SESSIONS_CHANGED, onChanged);
+    };
   }, [load, project.id]);
 
   /**
@@ -290,7 +306,7 @@ function SessionRow({
           title={`${agentName(session.agent)}, ${kinds.length > 0 ? 'working' : 'idle'}`}
         />
       ) : (
-        <span className="rounded-control grid size-[30px] shrink-0 place-items-center bg-hover text-muted">
+        <span className="grid size-[30px] shrink-0 place-items-center rounded-control bg-hover text-muted">
           <state.Icon className={`size-4 ${state.tone}`} />
         </span>
       )}
@@ -616,6 +632,9 @@ function NewSessionDialog({
     </div>
   );
 }
+
+/** Sent with a project's id when its sessions change elsewhere (a rename in the sidebar). */
+export const SESSIONS_CHANGED = 'ava-sessions-changed';
 
 /** Runs a change to the sessions, `gone` leaving the list at once; a failure says why in a toast. */
 type RunSessions = (error: string, task: () => Promise<unknown>, gone?: string[]) => Promise<void>;

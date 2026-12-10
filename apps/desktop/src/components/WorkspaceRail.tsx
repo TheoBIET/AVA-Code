@@ -11,7 +11,7 @@ import { sessionState } from '@/lib/sessionState';
 
 import { Creature, type CreatureState } from './Creature';
 import { type MenuItem, useOverlay } from './Overlay';
-import { useSessionMenu } from './SessionsView';
+import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
 import { IconButton, Input } from './ui';
 
 /**
@@ -54,16 +54,21 @@ export function WorkspaceRail({
   /** Shows the worktrees made outside AVA, to bring them in. */
   onImport?: () => void;
 }) {
-  const [data, setData] = useState<ProjectSessions | null>(() => peek(`sessions:${project.id}`));
-
+  const key = `sessions:${project.id}`;
+  const [data, setData] = useState<ProjectSessions | null>(() => peek(key));
+  // Bumped by every read and every change: an answer that comes back after either is stale and dropped. Reading the
+  // sessions runs git in each worktree and can take seconds: a read begun before a rename brought the old name back.
+  const asked = useRef(0);
   const load = useCallback(async () => {
     if (!project.path) return;
+    const ask = ++asked.current;
     try {
-      setData(keep(`sessions:${project.id}`, await api.projectSessions(project.id)));
+      const answer = await api.projectSessions(project.id);
+      if (ask === asked.current) setData(keep(key, answer));
     } catch {
-      setData(null);
+      if (ask === asked.current) setData(null);
     }
-  }, [project.id, project.path]);
+  }, [key, project.id, project.path]);
 
   useEffect(() => {
     void load();
@@ -87,6 +92,7 @@ export function WorkspaceRail({
     await optimistic({
       apply: () => {
         if (!gone.length) return;
+        asked.current += 1;
         setData((d) => d && { ...d, sessions: d.sessions.filter((s) => !gone.includes(s.path)) });
         if (current && gone.includes(current)) onChoose(null);
       },
@@ -103,12 +109,27 @@ export function WorkspaceRail({
     const next = name.trim();
     if (!next || next === session.name) return;
     const before = data;
-    const named = (to: string) => (d: ProjectSessions | null) =>
-      d && { ...d, sessions: d.sessions.map((s) => (s.path === session.path ? { ...s, name: to } : s)) };
+    const after = data && {
+      ...data,
+      sessions: data.sessions.map((s) => (s.path === session.path ? { ...s, name: next } : s)),
+    };
+    // Saved, the Sessions tab, if open, reads the cache then the backend again.
+    const told = () => window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: project.id }));
     void optimistic({
-      apply: () => setData(named(next)),
+      // The cache too, so the sidebar painted again (another project and back, a relaunch) shows the new name.
+      apply: () => {
+        asked.current += 1;
+        setData(after && keep(key, after));
+      },
       call: () => api.renameSession(project.id, session.path, next),
-      rollback: () => setData(before),
+      commit: () => {
+        told();
+        void load();
+      },
+      rollback: () => {
+        setData(before && keep(key, before));
+        told();
+      },
       error: 'Couldn’t rename the session',
     });
   }
@@ -224,7 +245,7 @@ export function WorkspaceRail({
         <button
           type="button"
           onClick={onImport}
-          className="rounded-control mx-2 mt-2 px-2 py-1.5 text-left text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-100 hover:text-foreground"
+          className="mx-2 mt-2 rounded-control px-2 py-1.5 text-left text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-100 hover:text-foreground"
         >
           {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
         </button>
