@@ -124,7 +124,7 @@ export function RoomView({
   const members = project.team?.members ?? [];
 
   return (
-    <div className="relative min-h-0 flex-1 overflow-hidden bg-panel">
+    <div className="relative mb-2 min-h-0 flex-1 overflow-hidden rounded-plate bg-panel">
       <Canvas
         shadows
         flat

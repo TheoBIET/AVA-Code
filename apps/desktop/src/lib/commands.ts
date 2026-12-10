@@ -36,6 +36,8 @@ export type CommandId =
   | 'view.overview'
   | 'view.tasks'
   | 'view.sessions'
+  | 'view.team'
+  | 'view.room'
   | 'view.code'
   | 'view.skills'
   | 'view.mcp'
@@ -135,6 +137,8 @@ export const COMMANDS: Command[] = [
   { id: 'view.overview', label: 'Show overview', group: 'Views', keys: ['ctrl+1'] },
   { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: ['ctrl+2'] },
   { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: ['ctrl+3'] },
+  { id: 'view.team', label: 'Show team', group: 'Views', keys: [] },
+  { id: 'view.room', label: 'Show the room', group: 'Views', keys: [] },
   { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
   { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
   { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },

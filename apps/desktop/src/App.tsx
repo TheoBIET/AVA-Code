@@ -12,6 +12,7 @@ import { type MenuItem, useOverlay } from './components/Overlay';
 import { CompanionOverlay } from './components/pets/CompanionOverlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
+import { toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
@@ -33,26 +34,14 @@ import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
 
-const TABS: ProjectTab[] = [
-  'overview',
-  'tasks',
-  'releases',
-  'railway',
-  'sessions',
-  'team',
-  'room',
-  'code',
-  'skills',
-  'mcp',
-];
-
 function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {
     const value: unknown = JSON.parse(localStorage.getItem('ava.page') ?? 'null');
     if (typeof value !== 'object' || value === null) throw new Error('no page');
     const projectId = 'projectId' in value && typeof value.projectId === 'string' ? value.projectId : null;
     const home = 'home' in value && typeof value.home === 'boolean' ? value.home : projectId === null;
-    const tab = TABS.find((t) => 'tab' in value && t === value.tab) ?? 'overview';
+    // A view merged into another since (the Room, now in Team) leads to where it went.
+    const tab = ('tab' in value && toProjectTab(value.tab)) || 'overview';
     const profile = 'profile' in value && value.profile === true;
     return { projectId, home, profile, tab };
   } catch {

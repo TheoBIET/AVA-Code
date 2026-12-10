@@ -11,6 +11,7 @@ import {
   TrainFront,
   Users,
 } from 'lucide-react';
+import { useState } from 'react';
 
 import type { CommandId } from '@/lib/commands';
 
@@ -23,7 +24,6 @@ export type ProjectTab =
   | 'railway'
   | 'sessions'
   | 'team'
-  | 'room'
   | 'code'
   | 'memory'
   | 'skills'
@@ -37,7 +37,6 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'railway', label: 'Railway', icon: TrainFront },
   { id: 'sessions', label: 'Sessions', icon: GitBranch },
   { id: 'team', label: 'Team', icon: Users },
-  { id: 'room', label: 'Room', icon: Building2 },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'skills', label: 'Skills', icon: Sparkles },
@@ -52,7 +51,66 @@ export const TAB_COMMANDS: Partial<Record<ProjectTab, CommandId>> = {
   overview: 'view.overview',
   tasks: 'view.tasks',
   sessions: 'view.sessions',
+  team: 'view.team',
   code: 'view.code',
   skills: 'view.skills',
   mcp: 'view.mcp',
 };
+
+/** The halves of a view that holds two, switched in the title bar. */
+export type TeamPart = 'members' | 'room';
+
+export const TEAM_PARTS: TabOption<TeamPart>[] = [
+  { id: 'members', label: 'Members', icon: Users },
+  { id: 'room', label: 'Room', icon: Building2 },
+];
+
+type Parts = { team: TeamPart };
+
+const PARTS: { [T in keyof Parts]: TabOption<Parts[T]>[] } = { team: TEAM_PARTS };
+const PART_KEY = (tab: keyof Parts) => `ava.part.${tab}`;
+
+/** The half last shown, else the first. */
+function savedPart<T extends keyof Parts>(tab: T): Parts[T] {
+  const options: TabOption<Parts[T]>[] = PARTS[tab];
+  const value = localStorage.getItem(PART_KEY(tab));
+  const saved = options.find((o) => o.id === value) ?? options[0];
+  if (!saved) throw new Error(`No parts for ${tab}`);
+  return saved.id;
+}
+
+/** Remembers which half of a view to show; read when a project view first mounts. */
+export function setPart<T extends keyof Parts>(tab: T, part: Parts[T]) {
+  localStorage.setItem(PART_KEY(tab), part);
+}
+
+/** Which half of a view shows, remembered across projects and launches. */
+export function usePart<T extends keyof Parts>(tab: T): [Parts[T], (part: Parts[T]) => void] {
+  const [part, set] = useState(() => savedPart(tab));
+  return [
+    part,
+    (next) => {
+      setPart(tab, next);
+      set(next);
+    },
+  ];
+}
+
+/**
+ * Views that were merged into another or taken out, and where they lead now, so a saved page or a link from before
+ * still lands somewhere: the Room is half of Team.
+ */
+const MOVED: Record<string, () => ProjectTab> = {
+  room: () => {
+    setPart('team', 'room');
+    return 'team';
+  },
+};
+
+/** A saved view's id as a view of today, or null when it is none. */
+export function toProjectTab(id: unknown): ProjectTab | null {
+  if (typeof id !== 'string') return null;
+  const tab = PROJECT_TABS.find((t) => t.id === id)?.id;
+  if (tab) return tab;
+  return Object.hasOwn(MOVED, id) ? (MOVED[id]?.() ?? null) : null;
+}

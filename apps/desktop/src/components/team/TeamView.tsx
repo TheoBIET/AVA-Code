@@ -58,18 +58,21 @@ export function TeamView({
   project,
   actions,
   onStart,
+  focus = null,
 }: {
   project: Project;
   actions: ProjectActions;
   /** Starts the member in an agent terminal: in a new session for the task, or where the project is. */
   onStart: (member: Member, taskId: string | null) => Promise<void>;
+  /** The member to show first (the room's "Open in Team"). */
+  focus?: string | null;
 }) {
   const { bots, setBots } = useBots();
   const states = useMemberStates();
   const overlay = useOverlay();
   const members = project.team?.members ?? [];
   const on = members.filter((m) => m.enabled).length;
-  const [selected, setSelected] = useState<string | null>(() => members[0]?.id ?? null);
+  const [selected, setSelected] = useState<string | null>(() => focus ?? members[0]?.id ?? null);
   const [editing, setEditing] = useState<{ bot: BotInput | Bot; private: boolean } | null>(null);
   const member = members.find((m) => m.id === selected) ?? members[0] ?? null;
 

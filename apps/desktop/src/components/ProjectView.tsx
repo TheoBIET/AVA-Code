@@ -46,13 +46,14 @@ import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
 import { ProjectLogo } from './ProjectLogo';
 import { ProjectOverview } from './ProjectOverview';
-import { PROJECT_TABS, type ProjectTab } from './projectTabs';
+import { PROJECT_TABS, type ProjectTab, TEAM_PARTS, usePart } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import { SessionsView } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
 import { SidebarSlot } from './SidebarSlot';
 import { SkillsView } from './SkillsView';
+import { Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
 import { TeamView } from './team/TeamView';
 import { type PanelState, loadPanel, newPanelTerminal, savePanel } from './TerminalPanel';
@@ -77,7 +78,7 @@ type ViewProps = Props & {
   onJoinShared: (link: string) => void;
 };
 
-// The 3D room is heavy: its own chunk, loaded when the tab first opens.
+// The 3D room is heavy: its own chunk, loaded when Team first shows it.
 const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.RoomView })));
 
 const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
@@ -98,6 +99,10 @@ export function ProjectView({
   // Every project has a Railway tab: unlinked, it offers to link one.
   const shownTabs = PROJECT_TABS;
   const [explorer, setExplorer] = useExplorerOpen();
+  // Team holds the members and the room, switched in the title bar; the room's "Open in Team" picks a member.
+  const [teamPart, setTeamPart] = usePart('team');
+  const [teamFocus, setTeamFocus] = useState<string | null>(null);
+  const room = tab === 'team' && teamPart === 'room';
   const editorState = useEditor(project.id, project.workspace, project.path !== null, project.path);
   // Its unsaved files, for quitting AVA.
   const { unsaved, saveAll, discard, buffers: editorBuffers } = editorState;
@@ -444,6 +449,8 @@ export function ProjectView({
       'view.overview',
       'view.tasks',
       'view.sessions',
+      'view.team',
+      'view.room',
       'view.code',
       'view.skills',
       'view.mcp',
@@ -487,7 +494,10 @@ export function ProjectView({
         setExplorerRequest({ view: 'files', focus: false, at: Date.now(), reveal: editorState.active });
       } else if (id === 'search') showExplorer('search', true);
       else if (id === 'findInExplorer') showExplorer('files', true);
-      else if (id === 'nextView' || id === 'previousView') {
+      else if (id === 'view.room' || id === 'view.team') {
+        setTeamPart(id === 'view.room' ? 'room' : 'members');
+        onTab('team');
+      } else if (id === 'nextView' || id === 'previousView') {
         const at = shownTabs.findIndex((t) => t.id === tab);
         const step = id === 'nextView' ? 1 : -1;
         onTab(shownTabs[(at + step + shownTabs.length) % shownTabs.length]?.id ?? 'overview');
@@ -535,6 +545,9 @@ export function ProjectView({
               <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
               <span className="truncate">{PROJECT_TABS.find((t) => t.id === tab)?.label}</span>
             </nav>
+            {tab === 'team' && (
+              <Tabs label="Team" value={teamPart} options={TEAM_PARTS} onChange={setTeamPart} className="ml-1" />
+            )}
             {/* Last, whatever the view adds to the bar after it (the board's tools). */}
             <div className="order-last ml-auto flex items-center gap-0.5">
               <IconButton
@@ -604,14 +617,19 @@ export function ProjectView({
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'railway' && <RailwayView project={project} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
-            {tab === 'team' && <TeamView project={project} actions={actions} onStart={startMember} />}
-            {tab === 'room' && (
+            {tab === 'team' && !room && (
+              <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
+            )}
+            {room && (
               <Suspense fallback={<div className="flex-1" />}>
                 <RoomView
                   project={project}
                   visible={active}
                   actions={actions}
-                  onOpenTeam={() => onTab('team')}
+                  onOpenTeam={(memberId) => {
+                    setTeamFocus(memberId);
+                    setTeamPart('members');
+                  }}
                   onOpenTasks={() => onTab('tasks')}
                   onOpenSession={(path) => {
                     void chooseWorkspace(path);
@@ -652,7 +670,7 @@ export function ProjectView({
           </div>
           {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. The
               files stand on the side chosen in Settings, the same on every tab. */}
-          {explorer && tab !== 'room' && (
+          {explorer && !room && (
             <div className={explorerPlace(tab, explorerSide)}>
               <FileExplorer
                 key={project.workspace ?? 'project'}
