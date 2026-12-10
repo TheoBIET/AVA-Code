@@ -740,9 +740,12 @@ function Rows({
           {task.number ? (
             <span className="shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>
           ) : null}
-          <span className={`truncate ${task.status === 'done' ? 'text-muted line-through' : ''}`}>{task.title}</span>
+          <span className={`min-w-16 truncate ${task.status === 'done' ? 'text-muted line-through' : ''}`}>
+            {task.title}
+          </span>
           {claim && (
-            <span className="ml-auto flex max-w-[45%] min-w-0 shrink-0 pl-2">
+            // The title keeps its room first: the claim shrinks to its holder's face in a narrow column.
+            <span className="ml-auto flex max-w-[45%] min-w-4 pl-2">
               <ClaimChip claim={claim} short />
             </span>
           )}

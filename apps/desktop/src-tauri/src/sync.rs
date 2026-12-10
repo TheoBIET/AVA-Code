@@ -507,8 +507,10 @@ fn three_way(base: &Value, ours: &Value, theirs: &Value) -> Value {
     Value::Object(out)
 }
 
-/// The task fields each member keeps for themselves: services are each one's own, never sent.
-const OWN_FIELDS: [&str; 2] = ["serviceId", "serviceIds"];
+/// The task fields each member keeps for themselves, never sent: services are each one's own, and assignees are ids
+/// of this copy's people and bots (`you` is whoever reads it), which mean nothing on a teammate's AVA. Who works on a
+/// shared task is its claim.
+const OWN_FIELDS: [&str; 3] = ["serviceId", "serviceIds", "assignees"];
 
 /// A merged task with the local task's own fields: the server's version never has them, so a merge alone would drop
 /// them.
@@ -1691,12 +1693,18 @@ mod tests {
     #[test]
     fn merges_keep_the_local_services() {
         let base = json!({ "id": "t", "title": "A" });
-        let ours = json!({ "id": "t", "title": "A", "serviceIds": ["mine"], "serviceId": "mine" });
+        let ours =
+            json!({ "id": "t", "title": "A", "serviceIds": ["mine"], "serviceId": "mine", "assignees": ["you"] });
         let theirs = json!({ "id": "t", "title": "B" });
         let merged = with_own(three_way(&base, &ours, &theirs), &ours);
         assert_eq!(merged["title"], "B");
         assert_eq!(merged["serviceIds"], json!(["mine"]));
         assert_eq!(merged["serviceId"], "mine");
+        assert_eq!(merged["assignees"], json!(["you"]));
+        assert!(
+            !diff(Some(&base), &ours).contains_key("assignees"),
+            "assignees are never sent"
+        );
     }
 
     #[test]

@@ -861,7 +861,12 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 .or_else(|| caller.branch.clone())
                 .ok_or("Say which git branch you work on: the session argument.")?;
             let said = crate::sync::claim(&project, &id, &kind, &session)?;
-            start_claimed(&store, &project.id, &id, &actor).map(changed)?;
+            // The claimer here: the team member the agent runs as, else the user whose agent it is.
+            let claimer = caller
+                .member_id()
+                .filter(|m| project.team.members.iter().any(|x| x.id == *m))
+                .unwrap_or(tasks::YOU);
+            start_claimed(&store, &project.id, &id, claimer, &actor).map(changed)?;
             Ok(said)
         }
         _ => crate::workforce::call(name, args, app, caller)
@@ -902,14 +907,27 @@ fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
     Ok(Some(Some(minutes).filter(|m| *m > 0)))
 }
 
-/// A claimed task waiting in the backlog or to do is now in progress.
-fn start_claimed(store: &Store, project_id: &str, task_id: &str, actor: &str) -> Result<Project, String> {
+/// A claimed task has its claimer among its assignees, and one waiting (backlog, draft, to do) is now in progress.
+fn start_claimed(
+    store: &Store,
+    project_id: &str,
+    task_id: &str,
+    claimer: &str,
+    actor: &str,
+) -> Result<Project, String> {
     store.write(|d| {
         let p = crate::projects::find(d, project_id)?;
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("The task is gone.")?;
-        if matches!(task.status, Status::Backlog | Status::Todo) {
+        let waiting = matches!(task.status, Status::Backlog | Status::Draft | Status::Todo);
+        let assigned = task.assignees.iter().any(|a| a == claimer);
+        if waiting || !assigned {
             let mut fields = TaskFields::of(task);
-            fields.status = Status::InProgress;
+            if waiting {
+                fields.status = Status::InProgress;
+            }
+            if !assigned {
+                fields.assignees = Some([task.assignees.clone(), vec![claimer.to_owned()]].concat());
+            }
             tasks::update(p, task_id, fields, actor)?;
         }
         Ok(p.clone())
@@ -1168,10 +1186,11 @@ mod tests {
             })
             .unwrap();
         let ids: Vec<String> = store.read(|d| d.projects[0].tasks.iter().map(|t| t.id.clone()).collect());
-        let after = super::start_claimed(&store, &project.id, &ids[0], "agent/claude").unwrap();
+        let after = super::start_claimed(&store, &project.id, &ids[0], tasks::YOU, "agent/claude").unwrap();
         assert_eq!(after.tasks[0].status, Status::InProgress);
+        assert_eq!(after.tasks[0].assignees, [tasks::YOU], "the claimer is assigned");
         assert_eq!(after.tasks[0].activity.last().unwrap().actor, "agent/claude");
-        let after = super::start_claimed(&store, &project.id, &ids[1], "agent/claude").unwrap();
+        let after = super::start_claimed(&store, &project.id, &ids[1], tasks::YOU, "agent/claude").unwrap();
         assert_eq!(
             after.tasks[1].status,
             Status::InReview,
