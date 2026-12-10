@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.35 (2026-12-11)
+
+- **The sidebar keeps one size everywhere**: full or folded is a single choice (⌥⌘B), remembered; the Code tab no longer folds it on its own.
+
 ## 0.4.0-exp.34 (2026-12-11)
 
 - **One size in the sidebar**: project logos, session marks, the usage rings, Home, the + and ⌘K buttons and your avatar share one smaller scale: 24 px in the open sidebar, 28 px in the rail.
