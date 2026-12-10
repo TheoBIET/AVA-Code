@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.26 (2026-12-10)
+
+- **Board cards:** a clearer layout; choose the fields a card shows (Display › Card fields, saved with the view); sub-task progress is a thin bar along the card's bottom edge; a card shows the agents working on it (spinner, provider icon, +N), whatever its column, and clicking lists them.
+- **Companion:** the pet stays in AVA's window by default; "Roam the desktop" in Companion settings lets it out. No tooltip on hover.
+- **Tasks:** switched-off bots are no longer offered as assignees; list rows have a right-click menu.
+
 ## 0.4.0-exp.25 (2026-12-10)
 
 - **Shared projects:** a sync server can be private. Its admins sign in with GitHub at `/admin`, choose who may use it (GitHub accounts, or everyone in an organisation) and read what happened: sign-ins refused, projects created, people joining, roles changed. Someone the server does not let in sees why, and their shared projects wait offline instead of disappearing.
