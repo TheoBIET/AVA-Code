@@ -1,63 +1,64 @@
 /*
  * AVA's themes, each one a set of the tokens in theme.css, from the most used VS Code themes. `data-theme` on <html>
- * picks one; without it, light or dark follows the system. Generated values: keep the token order.
+ * picks one; without it, light or dark follows the system. Generated values: keep the token order. AVA's own two
+ * (`dark`, `light`) also set the glass and plate steps the other themes derive in theme.css.
  */
 
 :root {
   color-scheme: light dark;
-  --ava-window: #0c0c0d;
-  --ava-panel: #121214;
-  --ava-hover: #1c1c1f;
-  --ava-active: #232327;
-  --ava-border: #232327;
-  --ava-border-strong: #2f2f34;
-  --ava-fg: #ededf0;
-  --ava-muted: #8d8d97;
-  --ava-faint: #5f5f68;
-  --ava-accent: #5e6ad2;
-  --ava-accent-hover: #6c77d8;
+  --ava-window: #0f1013;
+  --ava-panel: #17181c;
+  --ava-hover: rgb(255 255 255 / 0.05);
+  --ava-active: rgb(255 255 255 / 0.085);
+  --ava-border: rgb(255 255 255 / 0.07);
+  --ava-border-strong: rgb(255 255 255 / 0.12);
+  --ava-fg: #ececef;
+  --ava-muted: #a2a3ac;
+  --ava-faint: #84858e;
+  --ava-accent: #5a5fe4;
+  --ava-accent-hover: #6b70ee;
   --ava-on-accent: #ffffff;
-  --ava-danger: #eb5f5f;
-  --ava-success: #4cb782;
-  --ava-warning: #e2a336;
-  --ava-syntax-keyword: #b39df3;
-  --ava-syntax-string: #8fd0a1;
-  --ava-syntax-number: #e6b673;
-  --ava-syntax-comment: #6b6b75;
-  --ava-syntax-function: #7fb2f0;
-  --ava-syntax-type: #e3c27d;
-  --ava-syntax-property: #9fb4e8;
-  --ava-syntax-punctuation: #8d8d97;
-  --ava-syntax-variable: #ededf0;
+  --ava-danger: #ff7a72;
+  --ava-success: #56c592;
+  --ava-warning: #eeb04f;
+  --ava-syntax-keyword: #b9a3ff;
+  --ava-syntax-string: #7fd3a8;
+  --ava-syntax-number: #ff9b7a;
+  --ava-syntax-comment: #6d6e77;
+  --ava-syntax-function: #f1bf6a;
+  --ava-syntax-type: #ff9b7a;
+  --ava-syntax-property: #8cc2ff;
+  --ava-syntax-punctuation: #a2a3ac;
+  --ava-syntax-variable: #ececef;
 }
 
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light dark;
-    --ava-window: #f4f4f5;
+    --ava-window: #f1f2f4;
     --ava-panel: #ffffff;
-    --ava-hover: #f0f0f2;
-    --ava-active: #e8e8eb;
-    --ava-border: #e7e7ea;
-    --ava-border-strong: #d6d6db;
-    --ava-fg: #1a1a1e;
-    --ava-muted: #67676f;
-    --ava-faint: #a3a3ab;
-    --ava-accent: #5e6ad2;
-    --ava-accent-hover: #4f5bc4;
+    --ava-hover: rgb(16 18 24 / 0.045);
+    --ava-active: rgb(16 18 24 / 0.075);
+    --ava-border: rgb(16 18 24 / 0.08);
+    --ava-border-strong: rgb(16 18 24 / 0.14);
+    --ava-fg: #16171a;
+    --ava-muted: #55565e;
+    --ava-faint: #6c6d75;
+    --ava-accent: #5a5fe4;
+    --ava-accent-hover: #4b50d4;
     --ava-on-accent: #ffffff;
-    --ava-danger: #d63c3c;
-    --ava-success: #1f9d63;
-    --ava-warning: #b7791f;
-    --ava-syntax-keyword: #7c4dd6;
-    --ava-syntax-string: #1f8a4c;
-    --ava-syntax-number: #b45f06;
-    --ava-syntax-comment: #9a9aa2;
-    --ava-syntax-function: #2f62c4;
-    --ava-syntax-type: #9a6200;
-    --ava-syntax-property: #3c5fb0;
-    --ava-syntax-punctuation: #67676f;
-    --ava-syntax-variable: #1a1a1e;
+    --ava-danger: #cc3a3a;
+    --ava-success: #15875a;
+    --ava-warning: #a8670a;
+    --ava-syntax-keyword: #6e3fd6;
+    --ava-syntax-string: #0f7a55;
+    --ava-syntax-number: #c2410c;
+    --ava-syntax-comment: #8a8b93;
+    --ava-syntax-function: #a45a06;
+    --ava-syntax-type: #c2410c;
+    --ava-syntax-property: #2563c9;
+    --ava-syntax-punctuation: #55565e;
+    --ava-syntax-variable: #16171a;
   }
 }
 
@@ -71,30 +72,35 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --ava-window: #0c0c0d;
-  --ava-panel: #121214;
-  --ava-hover: #1c1c1f;
-  --ava-active: #232327;
-  --ava-border: #232327;
-  --ava-border-strong: #2f2f34;
-  --ava-fg: #ededf0;
-  --ava-muted: #8d8d97;
-  --ava-faint: #5f5f68;
-  --ava-accent: #5e6ad2;
-  --ava-accent-hover: #6c77d8;
+  --ava-window: #0f1013;
+  --ava-panel: #17181c;
+  --ava-hover: rgb(255 255 255 / 0.05);
+  --ava-active: rgb(255 255 255 / 0.085);
+  --ava-border: rgb(255 255 255 / 0.07);
+  --ava-border-strong: rgb(255 255 255 / 0.12);
+  --ava-fg: #ececef;
+  --ava-muted: #a2a3ac;
+  --ava-faint: #84858e;
+  --ava-accent: #5a5fe4;
+  --ava-accent-hover: #6b70ee;
   --ava-on-accent: #ffffff;
-  --ava-danger: #eb5f5f;
-  --ava-success: #4cb782;
-  --ava-warning: #e2a336;
-  --ava-syntax-keyword: #b39df3;
-  --ava-syntax-string: #8fd0a1;
-  --ava-syntax-number: #e6b673;
-  --ava-syntax-comment: #6b6b75;
-  --ava-syntax-function: #7fb2f0;
-  --ava-syntax-type: #e3c27d;
-  --ava-syntax-property: #9fb4e8;
-  --ava-syntax-punctuation: #8d8d97;
-  --ava-syntax-variable: #ededf0;
+  --ava-danger: #ff7a72;
+  --ava-success: #56c592;
+  --ava-warning: #eeb04f;
+  --ava-syntax-keyword: #b9a3ff;
+  --ava-syntax-string: #7fd3a8;
+  --ava-syntax-number: #ff9b7a;
+  --ava-syntax-comment: #6d6e77;
+  --ava-syntax-function: #f1bf6a;
+  --ava-syntax-type: #ff9b7a;
+  --ava-syntax-property: #8cc2ff;
+  --ava-syntax-punctuation: #a2a3ac;
+  --ava-syntax-variable: #ececef;
+  --ava-plate-2: #1c1d22;
+  --ava-accent-text: #a3a7ff;
+  --ava-glass: rgb(30 31 37 / 0.52);
+  --ava-glass-strong: rgb(34 35 42 / 0.78);
+  --ava-glass-ring: #25262c;
 }
 
 :root[data-theme='light'] {
@@ -103,30 +109,35 @@
   --ava-series-3: #00b894;
   --ava-series-4: #f2a600;
   --ava-series-5: #ee7fac;
-  --ava-window: #f4f4f5;
+  --ava-window: #f1f2f4;
   --ava-panel: #ffffff;
-  --ava-hover: #f0f0f2;
-  --ava-active: #e8e8eb;
-  --ava-border: #e7e7ea;
-  --ava-border-strong: #d6d6db;
-  --ava-fg: #1a1a1e;
-  --ava-muted: #67676f;
-  --ava-faint: #a3a3ab;
-  --ava-accent: #5e6ad2;
-  --ava-accent-hover: #4f5bc4;
+  --ava-hover: rgb(16 18 24 / 0.045);
+  --ava-active: rgb(16 18 24 / 0.075);
+  --ava-border: rgb(16 18 24 / 0.08);
+  --ava-border-strong: rgb(16 18 24 / 0.14);
+  --ava-fg: #16171a;
+  --ava-muted: #55565e;
+  --ava-faint: #6c6d75;
+  --ava-accent: #5a5fe4;
+  --ava-accent-hover: #4b50d4;
   --ava-on-accent: #ffffff;
-  --ava-danger: #d63c3c;
-  --ava-success: #1f9d63;
-  --ava-warning: #b7791f;
-  --ava-syntax-keyword: #7c4dd6;
-  --ava-syntax-string: #1f8a4c;
-  --ava-syntax-number: #b45f06;
-  --ava-syntax-comment: #9a9aa2;
-  --ava-syntax-function: #2f62c4;
-  --ava-syntax-type: #9a6200;
-  --ava-syntax-property: #3c5fb0;
-  --ava-syntax-punctuation: #67676f;
-  --ava-syntax-variable: #1a1a1e;
+  --ava-danger: #cc3a3a;
+  --ava-success: #15875a;
+  --ava-warning: #a8670a;
+  --ava-syntax-keyword: #6e3fd6;
+  --ava-syntax-string: #0f7a55;
+  --ava-syntax-number: #c2410c;
+  --ava-syntax-comment: #8a8b93;
+  --ava-syntax-function: #a45a06;
+  --ava-syntax-type: #c2410c;
+  --ava-syntax-property: #2563c9;
+  --ava-syntax-punctuation: #55565e;
+  --ava-syntax-variable: #16171a;
+  --ava-plate-2: #f7f7f9;
+  --ava-accent-text: #4b50d4;
+  --ava-glass: rgb(255 255 255 / 0.5);
+  --ava-glass-strong: rgb(255 255 255 / 0.8);
+  --ava-glass-ring: #eceef2;
 }
 
 :root[data-theme='dracula'] {

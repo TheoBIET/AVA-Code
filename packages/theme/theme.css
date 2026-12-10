@@ -1,43 +1,70 @@
 /*
- * Ava's visual identity (DESIGN.md): quiet neutrals, one indigo accent, Inter. Light or dark follows the system.
- * Import it right after 'tailwindcss'.
+ * AVA's visual identity (DESIGN.md): one floating layer of glass over one calm graphite canvas, lit by the project you
+ * are in. Iris accent, Geist. Light or dark follows the system. Import it right after 'tailwindcss'.
  */
 
-/* Fonts are bundled, never fetched: Inter for text, Geist Mono for repository paths and ids. */
-@import '@fontsource-variable/inter/wght.css';
+/* Fonts are bundled, never fetched: Geist for text, Geist Mono for code and paths. */
+@import '@fontsource-variable/geist/wght.css';
 @import '@fontsource-variable/geist-mono/wght.css';
 /* The other bundled fonts: a browser loads a font file only once a page uses it. */
+@import '@fontsource-variable/inter/wght.css';
 @import '@fontsource-variable/schibsted-grotesk/wght.css';
-@import '@fontsource-variable/geist/wght.css';
 @import '@fontsource-variable/space-grotesk/wght.css';
 @import '@fontsource-variable/fira-code/wght.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
-/* The colour themes: each one a set of the tokens below. */
+/* The colour themes: each one a set of the base tokens. */
 @import './themes.css';
 
+/* Registered, so a project switch cross-fades the window's light instead of cutting it. */
+@property --ava-project {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #6e73f0;
+}
+
+/*
+ * The steps every theme gets from its base tokens: AVA's own two set exact values in themes.css, an editor theme
+ * derives them here. `light-dark()` follows the theme's own colour scheme.
+ */
 :root {
-  color-scheme: light dark;
+  --ava-font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --ava-font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 
-  --ava-font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
-  --ava-font-mono: 'Fira Code Variable', ui-monospace, monospace;
+  /* Plates: opaque content surfaces, one step off the ground. The second step sits inside a plate. */
+  --ava-plate-2: color-mix(in oklab, var(--ava-panel) 96%, var(--ava-fg));
+  /* The accent as text: tuned per mode in AVA's themes so it holds 4.5:1; a fill carries --ava-on-accent. */
+  --ava-accent-text: var(--ava-accent);
+  --ava-accent-soft: color-mix(in oklab, var(--ava-accent) 13%, transparent);
+  --ava-on-danger: light-dark(#ffffff, #1c0b0a);
 
-  --ava-window: #0c0c0d;
-  --ava-panel: #121214;
-  --ava-hover: #1c1c1f;
-  --ava-active: #232327;
-  --ava-border: #232327;
-  --ava-border-strong: #2f2f34;
-  --ava-fg: #ededf0;
-  --ava-muted: #8d8d97;
-  --ava-faint: #6f6f79;
-  --ava-accent: #5e6ad2;
-  --ava-accent-hover: #6c77d8;
-  --ava-on-accent: #ffffff;
-  --ava-danger: #eb5f5f;
-  --ava-success: #4cb782;
-  --ava-warning: #e2a336;
-  /* Chart series, one per agent, in its provider's colour: Claude's orange, OpenAI's green. Validated on both surfaces; the
-     pair is close for protanopia, so a logo or a legend always goes with it. */
+  /* Glass: what floats (the sidebar, menus, the Settings sheet). Tint, frost, a rim lit from the top left, depth. */
+  --ava-glass: light-dark(
+    color-mix(in oklab, var(--ava-panel) 50%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--ava-panel) 92%, white) 54%, transparent)
+  );
+  --ava-glass-strong: light-dark(
+    color-mix(in oklab, var(--ava-panel) 80%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--ava-panel) 90%, white) 80%, transparent)
+  );
+  /* The ring around a badge sitting on glass. */
+  --ava-glass-ring: color-mix(in oklab, var(--ava-panel) 86%, var(--ava-fg));
+  --ava-rim: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.16));
+  --ava-rim-fade: light-dark(rgb(255 255 255 / 0), rgb(255 255 255 / 0.03));
+  --ava-sheen: light-dark(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.035));
+  --ava-glass-contact: light-dark(rgb(16 18 24 / 0.05), rgb(0 0 0 / 0.3));
+  --ava-glass-depth: light-dark(rgb(30 34 48 / 0.2), rgb(0 0 0 / 0.5));
+  /* A selected row on glass, a selected segment: a lifted chip. */
+  --ava-selected: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.09));
+  --ava-sel-drop: light-dark(rgb(16 18 24 / 0.09), transparent);
+  --ava-sel-rim: light-dark(transparent, rgb(255 255 255 / 0.08));
+  /* A field sunk into glass (the sidebar's search, the quota row). */
+  --ava-well: light-dark(rgb(16 18 24 / 0.045), rgb(0 0 0 / 0.18));
+
+  /* Project light: the colour of the project on screen (App sets it on the window), washed over its top left. */
+  --ava-project: #6e73f0;
+
+  /* Chart series, one per agent, in its provider's colour: Claude's coral, OpenAI's green. Validated on both surfaces;
+     the pair is close for protanopia, so a logo or a legend always goes with it. */
   --ava-series-claude: #d97757;
   --ava-series-codex: #10a37f;
   /* Categorical series (projects on the Home charts): the accent, then these, in this order. The order is validated for
@@ -50,22 +77,6 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --ava-window: #f4f4f5;
-    --ava-panel: #ffffff;
-    --ava-hover: #f0f0f2;
-    --ava-active: #e8e8eb;
-    --ava-border: #e7e7ea;
-    --ava-border-strong: #d6d6db;
-    --ava-fg: #1a1a1e;
-    --ava-muted: #67676f;
-    --ava-faint: #8f8f98;
-    --ava-accent: #5e6ad2;
-    --ava-accent-hover: #4f5bc4;
-    --ava-danger: #d63c3c;
-    --ava-success: #1f9d63;
-    --ava-warning: #b7791f;
-    --ava-series-claude: #d97757;
-    --ava-series-codex: #10a37f;
     --ava-series-2: #f47230;
     --ava-series-3: #00b894;
     --ava-series-4: #f2a600;
@@ -78,27 +89,59 @@
   --font-sans: var(--ava-font-sans);
   --font-mono: var(--ava-font-mono);
 
-  /* The window and the sidebar sit on --window; the content panel is one step lighter (darker in light mode). */
+  /* The window is the ground; plates (`panel`) are the opaque surfaces content sits on. */
   --color-window: var(--ava-window);
   --color-panel: var(--ava-panel);
+  --color-plate: var(--ava-panel);
+  --color-plate-2: var(--ava-plate-2);
   --color-hover: var(--ava-hover);
   --color-active: var(--ava-active);
   --color-border: var(--ava-border);
   --color-border-strong: var(--ava-border-strong);
   --color-foreground: var(--ava-fg);
+  /* Muted and faint both carry text: each holds 4.5:1 on the ground and on plates in AVA's themes. */
   --color-muted: var(--ava-muted);
-  /* Icons and decoration only: below text contrast. */
   --color-faint: var(--ava-faint);
   --color-accent: var(--ava-accent);
   --color-accent-hover: var(--ava-accent-hover);
+  --color-accent-text: var(--ava-accent-text);
+  --color-accent-soft: var(--ava-accent-soft);
   --color-on-accent: var(--ava-on-accent);
   --color-danger: var(--ava-danger);
+  --color-on-danger: var(--ava-on-danger);
   --color-success: var(--ava-success);
   --color-warning: var(--ava-warning);
+  --color-glass: var(--ava-glass);
+  --color-glass-strong: var(--ava-glass-strong);
+  --color-glass-ring: var(--ava-glass-ring);
+  --color-selected: var(--ava-selected);
+  --color-well: var(--ava-well);
+  --color-project: var(--ava-project);
   --color-series-claude: var(--ava-series-claude);
   --color-series-codex: var(--ava-series-codex);
   --color-series-2: var(--ava-series-2);
   --color-series-3: var(--ava-series-3);
   --color-series-4: var(--ava-series-4);
   --color-series-5: var(--ava-series-5);
+}
+
+@theme {
+  /* Radii: glass 16, the Settings sheet 22, plates 12, controls 8, chips 6. Avatars stay squircles. */
+  --radius-chip: 6px;
+  --radius-control: 8px;
+  --radius-plate: 12px;
+  --radius-glass: 16px;
+  --radius-sheet: 22px;
+
+  /* Type: 13 px UI, 14/22 reading, 20 and 28 titles. */
+  --text-ui: 13px;
+  --text-ui--line-height: 18px;
+  --text-read: 14px;
+  --text-read--line-height: 22px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-title--letter-spacing: -0.015em;
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --text-display--letter-spacing: -0.025em;
 }

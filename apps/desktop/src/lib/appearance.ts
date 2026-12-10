@@ -13,9 +13,9 @@ import { optimistic } from './optimistic';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
 export const THEMES = [
-  { id: 'system', name: 'System', scheme: 'auto', swatch: ['#121214', '#ffffff', '#5e6ad2'] },
-  { id: 'dark', name: 'AVA Dark', scheme: 'dark', swatch: ['#121214', '#ededf0', '#5e6ad2'] },
-  { id: 'light', name: 'AVA Light', scheme: 'light', swatch: ['#ffffff', '#1a1a1e', '#5e6ad2'] },
+  { id: 'system', name: 'System', scheme: 'auto', swatch: ['#17181c', '#ffffff', '#5a5fe4'] },
+  { id: 'dark', name: 'AVA Dark', scheme: 'dark', swatch: ['#17181c', '#ececef', '#5a5fe4'] },
+  { id: 'light', name: 'AVA Light', scheme: 'light', swatch: ['#ffffff', '#16171a', '#5a5fe4'] },
   { id: 'github-dark', name: 'GitHub Dark', scheme: 'dark', swatch: ['#0d1117', '#e6edf3', '#2f81f7'] },
   { id: 'github-light', name: 'GitHub Light', scheme: 'light', swatch: ['#ffffff', '#1f2328', '#0969da'] },
   { id: 'veles-dark', name: 'Veles Dark', scheme: 'dark', swatch: ['#151720', '#a6accd', '#717cb4'] },
@@ -48,15 +48,15 @@ export const themesOf = (scheme: 'light' | 'dark') => THEMES.filter((t) => t.sch
 /** Fonts that ship with AVA, under the name settings.json uses; any other name is a font of this Mac. */
 export const BUNDLED_FONTS = {
   ui: [
-    { name: 'Schibsted Grotesk', family: 'Schibsted Grotesk Variable', note: 'Default' },
+    { name: 'Geist', family: 'Geist Variable', note: 'Default' },
     { name: 'Inter', family: 'Inter Variable', note: 'Neutral' },
-    { name: 'Geist', family: 'Geist Variable', note: 'Geometric' },
+    { name: 'Schibsted Grotesk', family: 'Schibsted Grotesk Variable', note: 'Grotesk' },
     { name: 'Space Grotesk', family: 'Space Grotesk Variable', note: 'Quirky' },
   ],
   code: [
-    { name: 'Fira Code', family: 'Fira Code Variable', note: 'Default · ligatures' },
+    { name: 'Geist Mono', family: 'Geist Mono Variable', note: 'Default · plain' },
+    { name: 'Fira Code', family: 'Fira Code Variable', note: 'Ligatures' },
     { name: 'JetBrains Mono', family: 'JetBrains Mono Variable', note: 'Ligatures' },
-    { name: 'Geist Mono', family: 'Geist Mono Variable', note: 'Plain' },
   ],
 } as const;
 
@@ -82,8 +82,8 @@ export const DEFAULTS: Appearance = {
   theme: 'system',
   darkTheme: 'dark',
   lightTheme: 'light',
-  uiFont: 'Schibsted Grotesk',
-  codeFont: 'Fira Code',
+  uiFont: 'Geist',
+  codeFont: 'Geist Mono',
   textSize: 13,
   codeSize: 12.5,
   ligatures: true,

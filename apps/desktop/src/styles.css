@@ -38,20 +38,26 @@ body {
   font-feature-settings: 'cv11', 'ss01';
 }
 
+/* Numbers that line up: counts, times, percentages. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
 input,
 textarea {
   user-select: text;
+  caret-color: var(--color-accent);
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  background: color-mix(in oklab, var(--color-accent) 32%, transparent);
 }
 
 @layer base {
   /* In the base layer so a component's own focus style (an input's accent border) can replace it. */
   :focus-visible {
     outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   * {
@@ -80,7 +86,7 @@ textarea {
   .markdown {
     max-width: 65ch;
     font-size: 14px;
-    line-height: 1.6;
+    line-height: 22px;
     color: var(--color-foreground);
     user-select: text;
     cursor: text;
@@ -123,13 +129,13 @@ textarea {
       margin-top: 0.2em;
     }
     & a {
-      color: var(--color-accent);
+      color: var(--color-accent-text);
       text-decoration: underline;
       text-underline-offset: 2px;
     }
     /* A [[wikilink]] to a note of the vault: clickable, unlike the plain text around it. */
     & .wikilink {
-      color: var(--color-accent);
+      color: var(--color-accent-text);
       cursor: pointer;
       border-radius: 2px;
 
@@ -365,7 +371,7 @@ textarea {
 /* A README as GitHub renders it, in AVA's type and colours. */
 .readme {
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 22px;
   overflow-wrap: anywhere;
   user-select: text;
 
@@ -421,7 +427,7 @@ textarea {
     list-style: none;
   }
   & a {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     text-underline-offset: 2px;
     &:hover {
       text-decoration: underline;
