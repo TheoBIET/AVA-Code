@@ -90,11 +90,38 @@ export function seatFor(key: string, taken: Set<number>, count: number): number 
   return hash % count;
 }
 
+export type Bed = { at: Point; scale: number };
+
+/** The dormitory always has this many beds at least, so it reads as one even with a single agent. */
+const MIN_BEDS = 6;
+
+/**
+ * Every agent owns a bed, including those currently working, so activity never reshuffles the sleeping places. Spare
+ * beds (keys `spare:n`) fill the dormitory up to `MIN_BEDS`.
+ */
+export function assignBeds(agents: { key: string }[]): Map<string, Bed> {
+  const keys = agents.map((a) => a.key).sort((a, b) => a.localeCompare(b));
+  for (let i = keys.length; i < MIN_BEDS; i++) keys.push(`spare:${i}`);
+  const columns = Math.max(1, Math.ceil(Math.sqrt(keys.length * 1.2)));
+  const rows = Math.max(1, Math.ceil(keys.length / columns));
+  const width = 7.4 / columns;
+  const depth = 5.6 / rows;
+  return new Map(
+    keys.map((key, i) => {
+      const row = Math.floor(i / columns);
+      // A short last row stays centred under the others.
+      const inRow = Math.min(columns, keys.length - row * columns);
+      const at: Point = [((i % columns) - (inRow - 1) / 2) * width, 8 - row * depth - depth / 2];
+      return [key, { at, scale: Math.min(1.15, width / 1.7, depth / 1.7) }];
+    }),
+  );
+}
+
 /**
  * Where each agent stands. An agent keeps its own desk wherever it goes, so it comes back to it; in the other rooms
  * the ones present share the places.
  */
-export function assignSlots(agents: { key: string; room: Room }[]): Map<string, Point> {
+export function assignSlots(agents: { key: string; room: Room }[], beds = assignBeds(agents)): Map<string, Point> {
   const sorted = [...agents].sort((a, b) => a.key.localeCompare(b.key));
   const desks = new Map<string, number>();
   const taken = new Set<number>();
@@ -112,6 +139,11 @@ export function assignSlots(agents: { key: string; room: Room }[]): Map<string, 
     dorm: new Set(),
   };
   for (const agent of sorted) {
+    const bed = beds.get(agent.key);
+    if (agent.room === 'dorm' && bed) {
+      out.set(agent.key, bed.at);
+      continue;
+    }
     const slots = SLOTS[agent.room];
     const seat =
       agent.room === 'desks' ? (desks.get(agent.key) ?? 0) : seatFor(agent.key, used[agent.room], slots.length);

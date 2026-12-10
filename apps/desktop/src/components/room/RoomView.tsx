@@ -10,8 +10,9 @@ import { ROOMS } from '@/lib/room';
 import { describeEvent, PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
 import { Button, IconButton } from '../ui';
-import { assignSlots, SLOTS } from './nav';
+import { assignBeds, assignSlots, SLOTS } from './nav';
 import { Office } from './Office';
+import { PaletteContext, useRoomPalette } from './palette';
 import { PetActor } from './PetActor';
 import { type RoomAgent, useRoomAgents } from './useRoomAgents';
 
@@ -20,24 +21,6 @@ type Controls = ComponentRef<typeof OrbitControls>;
 const START: [number, number, number] = [20, 18, 20];
 const AZIMUTH = Math.PI / 4;
 const SPREAD = (35 * Math.PI) / 180;
-
-/** Whether the theme is dark, read from its panel colour, and again when the theme changes. */
-function useDark(): boolean {
-  const read = () => {
-    const panel = getComputedStyle(document.documentElement).getPropertyValue('--ava-panel').trim();
-    const rgb = /^#([0-9a-f]{6})$/i.exec(panel)?.[1];
-    if (!rgb) return window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const n = parseInt(rgb, 16);
-    return ((n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255 < 0.5;
-  };
-  const [dark, setDark] = useState(read);
-  useEffect(() => {
-    const observer = new MutationObserver(() => setDark(read()));
-    observer.observe(document.documentElement, { attributes: true });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
-}
 
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -82,10 +65,6 @@ function Rig({ reset, controls }: { reset: number; controls: RefObject<Controls 
   );
 }
 
-function accentColor(): string {
-  return getComputedStyle(document.documentElement).getPropertyValue('--ava-accent').trim() || '#5e6ad2';
-}
-
 /**
  * The project's room: its agents' pets in an isometric office, in the room that matches what the agent does (desks,
  * library, lab, launch pad, dormitory), walking there when it changes.
@@ -102,14 +81,15 @@ export function RoomView({
   onOpenSession: (path: string) => void;
 }) {
   const { agents, events } = useRoomAgents(project);
-  const dark = useDark();
+  const palette = useRoomPalette();
+  const { dark, accent } = palette;
   const reduced = useReducedMotion();
-  const accent = useMemo(accentColor, [dark]);
   const [selected, setSelected] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
   const controls = useRef<Controls | null>(null);
 
-  const slots = useMemo(() => assignSlots(agents), [agents]);
+  const beds = useMemo(() => assignBeds(agents), [agents]);
+  const slots = useMemo(() => assignSlots(agents, beds), [agents, beds]);
   const chosen = agents.find((a) => a.key === selected) ?? null;
   const lit = agents
     .flatMap((a) => (a.room === 'desks' && a.presence === 'working' ? [slots.get(a.key)] : []))
@@ -120,19 +100,23 @@ export function RoomView({
     <div className="relative min-h-0 flex-1 overflow-hidden bg-panel">
       <Canvas
         shadows
-        dpr={[1, 2]}
+        flat
+        dpr={[1, 1.5]}
         frameloop={visible ? 'always' : 'never'}
         gl={{ antialias: true }}
         onPointerMissed={() => setSelected(null)}
       >
         <Rig reset={reset} controls={controls} />
-        <Office
-          dark={dark}
-          lit={lit}
-          testing={agents.some((a) => a.room === 'lab')}
-          launching={agents.some((a) => a.room === 'launchpad')}
-          still={reduced}
-        />
+        <PaletteContext value={palette}>
+          <Office
+            beds={beds}
+            dark={dark}
+            lit={lit}
+            testing={agents.some((a) => a.room === 'lab')}
+            launching={agents.some((a) => a.room === 'launchpad')}
+            still={reduced}
+          />
+        </PaletteContext>
         {agents.map((agent, index) => (
           <PetActor
             key={agent.key}

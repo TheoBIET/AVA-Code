@@ -5,51 +5,39 @@ import type { Group, Mesh, MeshStandardMaterial } from 'three';
 
 import { type Room } from '@/lib/room';
 
-import { CORRIDOR, DOORS, FLOORS, ISLAND, type Point, SLOTS } from './nav';
-import { PALETTE } from './palette';
+import { Block } from './Block';
+import { Dorm, Library, OpenSpace, Plant } from './Furniture';
+import { CORRIDOR, DOORS, FLOORS, ISLAND, type Point, type Bed } from './nav';
+import { usePalette } from './palette';
 
 type V3 = [number, number, number];
 
-/** A flat, matte block with rounded edges: every piece of furniture is made of these. */
-function Block({
+/** A wall along one axis, from `a` to `b`, at the other axis's `at`: low between rooms, tall at the back. */
+function Wall({
+  axis,
   at,
-  size,
-  color,
-  radius = 0.06,
-  cast = true,
-  emissive,
+  a,
+  b,
+  height = 0.5,
 }: {
-  at: V3;
-  size: V3;
-  color: string;
-  radius?: number;
-  cast?: boolean;
-  emissive?: string;
+  axis: 'x' | 'z';
+  at: number;
+  a: number;
+  b: number;
+  height?: number;
 }) {
-  return (
-    <RoundedBox
-      args={size}
-      radius={Math.min(radius, Math.min(...size) / 2 - 0.001)}
-      smoothness={2}
-      position={at}
-      castShadow={cast}
-      receiveShadow
-    >
-      <meshStandardMaterial color={color} roughness={0.85} emissive={emissive} emissiveIntensity={emissive ? 1 : 0} />
-    </RoundedBox>
-  );
-}
-
-/** A low wall along one axis, from `a` to `b`, at the other axis's `at`. */
-function Wall({ axis, at, a, b }: { axis: 'x' | 'z'; at: number; a: number; b: number }) {
+  const PALETTE = usePalette();
   const length = b - a;
   const mid = (a + b) / 2;
   return axis === 'x' ? (
-    <Block at={[mid, 0.25, at]} size={[length, 0.5, 0.25]} color={PALETTE.wall} radius={0.04} />
+    <Block at={[mid, height / 2, at]} size={[length, height, 0.25]} color={PALETTE.wall} radius={0.04} />
   ) : (
-    <Block at={[at, 0.25, mid]} size={[0.25, 0.5, length]} color={PALETTE.wall} radius={0.04} />
+    <Block at={[at, height / 2, mid]} size={[0.25, height, length]} color={PALETTE.wall} radius={0.04} />
   );
 }
+
+/** The back walls' height: the camera always looks from the front corner, so they frame the rooms and hide nothing. */
+export const BACK_WALL = 3.2;
 
 const half = { x: ISLAND.w / 2, z: ISLAND.d / 2 };
 const GAP = 1.2;
@@ -69,9 +57,9 @@ function Walls() {
   };
   return (
     <>
-      {/* The outer walls stay low so the camera sees everything: the two far sides only, the near ones are kerbs. */}
-      <Wall axis="x" at={-half.z} a={-half.x} b={half.x} />
-      <Wall axis="z" at={-half.x} a={-half.z} b={half.z} />
+      {/* Only the two far sides have walls, like a doll's house; the near ones stay open. */}
+      <Wall axis="x" at={-half.z} a={-half.x - 0.125} b={half.x} height={BACK_WALL} />
+      <Wall axis="z" at={-half.x} a={-half.z} b={half.z} height={BACK_WALL} />
       {cut(north).map(([a, b]) => (
         <Wall key={`n${a}`} axis="x" at={-CORRIDOR} a={a} b={b} />
       ))}
@@ -86,6 +74,7 @@ function Walls() {
 }
 
 function Floors() {
+  const PALETTE = usePalette();
   const rooms: Room[] = ['desks', 'library', 'lab', 'dorm', 'launchpad'];
   return (
     <>
@@ -122,95 +111,9 @@ function Floors() {
   );
 }
 
-function Plant({ at }: { at: Point }) {
-  return (
-    <group position={[at[0], 0, at[1]]}>
-      <mesh position={[0, 0.25, 0]} castShadow>
-        <cylinderGeometry args={[0.28, 0.2, 0.5, 12]} />
-        <meshStandardMaterial color={PALETTE.pot} roughness={0.85} />
-      </mesh>
-      <mesh position={[0, 0.85, 0]} castShadow>
-        <icosahedronGeometry args={[0.45, 1]} />
-        <meshStandardMaterial color={PALETTE.plant} roughness={0.85} flatShading />
-      </mesh>
-    </group>
-  );
-}
-
-function OpenSpace({ lit }: { lit: Point[] }) {
-  return (
-    <>
-      {SLOTS.desks.map(([x, z]) => {
-        const on = lit.some(([lx, lz]) => lx === x && lz === z);
-        return (
-          <group key={`${x}:${z}`}>
-            <Block at={[x, 0.37, z - 0.95]} size={[1.9, 0.74, 0.8]} color={PALETTE.wood} />
-            <Block
-              at={[x, 1.05, z - 1.05]}
-              size={[0.9, 0.55, 0.06]}
-              color={on ? PALETTE.screenOn : PALETTE.screen}
-              emissive={on ? PALETTE.screenOn : undefined}
-              radius={0.03}
-            />
-            <Block at={[x, 0.82, z - 1.05]} size={[0.14, 0.18, 0.14]} color={PALETTE.metal} radius={0.03} />
-            <Block at={[x, 0.28, z + 0.05]} size={[0.6, 0.12, 0.6]} color={PALETTE.fabric} radius={0.05} />
-          </group>
-        );
-      })}
-      <Plant at={[-13, -8.2]} />
-      <Plant at={[-0.9, -8.2]} />
-      <Plant at={[-13, -1.9]} />
-    </>
-  );
-}
-
-function Library() {
-  const books = (x: number, z: number, shelf: number) =>
-    Array.from({ length: 7 }, (_, i) => (
-      <Block
-        key={`${x}:${shelf}:${i}`}
-        at={[x - 0.9 + i * 0.3, 0.45 + shelf * 0.8 + 0.2, z]}
-        size={[0.2, 0.5 + ((i * 7 + shelf) % 3) * 0.1, 0.5]}
-        color={PALETTE.books[(i + shelf * 2) % PALETTE.books.length] ?? PALETTE.wood}
-        radius={0.03}
-        cast={false}
-      />
-    ));
-  return (
-    <>
-      {[3.6, 6.2, 8.8, 11.4].map((x) => (
-        <group key={x}>
-          <Block at={[x, 0.85, -8.65]} size={[2.2, 1.7, 0.6]} color={PALETTE.shelf} />
-          {books(x, -8.65, 0)}
-          {books(x, -8.65, 1)}
-        </group>
-      ))}
-      {[
-        [5, -3.4],
-        [9.5, -3.4],
-      ].map(([x = 0, z = 0]) => (
-        <group key={x}>
-          <Block at={[x, 0.3, z + 0.15]} size={[1.1, 0.6, 1]} color={PALETTE.fabricWarm} radius={0.15} />
-          <Block at={[x, 0.75, z - 0.35]} size={[1.1, 0.9, 0.25]} color={PALETTE.fabricWarm} radius={0.12} />
-        </group>
-      ))}
-      <group position={[7.2, 0, -3.2]}>
-        <mesh position={[0, 0.6, 0]} castShadow>
-          <cylinderGeometry args={[0.04, 0.04, 1.2, 8]} />
-          <meshStandardMaterial color={PALETTE.metal} roughness={0.6} />
-        </mesh>
-        <mesh position={[0, 1.3, 0]}>
-          <sphereGeometry args={[0.25, 16, 12]} />
-          <meshStandardMaterial color={PALETTE.lamp} emissive={PALETTE.lamp} emissiveIntensity={0.8} roughness={0.6} />
-        </mesh>
-      </group>
-      <Plant at={[13, -2]} />
-    </>
-  );
-}
-
 /** A beaker whose liquid glows slowly while a test runs. */
 function Beaker({ at, active, still }: { at: V3; active: boolean; still: boolean }) {
+  const PALETTE = usePalette();
   const liquid = useRef<MeshStandardMaterial>(null);
   useFrame(({ clock }) => {
     if (!liquid.current) return;
@@ -237,17 +140,30 @@ function Beaker({ at, active, still }: { at: V3; active: boolean; still: boolean
   );
 }
 
+/** A lab bench: a cabinet with a recessed plinth under a worktop that overhangs it a little. */
+function Bench({ at, width, depth }: { at: V3; width: number; depth: number }) {
+  const PALETTE = usePalette();
+  return (
+    <group position={at}>
+      <Block at={[0, 0.05, 0]} size={[width - 0.16, 0.1, depth - 0.16]} color={PALETTE.metal} radius={0.02} />
+      <Block at={[0, 0.47, 0]} size={[width - 0.08, 0.74, depth - 0.08]} color={PALETTE.bench} radius={0.04} />
+      <Block at={[0, 0.87, 0]} size={[width, 0.06, depth]} color={PALETTE.metal} radius={0.02} />
+    </group>
+  );
+}
+
 function Lab({ active, still }: { active: boolean; still: boolean }) {
+  const PALETTE = usePalette();
   return (
     <>
       {[-11.6, -9.2, -6.8].map((x) => (
         <group key={x}>
-          <Block at={[x, 0.45, 2.75]} size={[2, 0.9, 0.9]} color={PALETTE.bench} />
+          <Bench at={[x, 0, 2.75]} width={2} depth={0.9} />
           <Beaker at={[x - 0.4, 1.1, 2.75]} active={active} still={still} />
           <Beaker at={[x + 0.35, 1.1, 2.7]} active={active} still={still} />
         </group>
       ))}
-      <Block at={[-9.2, 0.45, 6.4]} size={[2.4, 0.9, 0.8]} color={PALETTE.bench} />
+      <Bench at={[-9.2, 0, 6.4]} width={2.4} depth={0.8} />
       <group position={[-12.3, 0, 1.5]}>
         <Block at={[0, 1.5, 0]} size={[2.6, 1.3, 0.08]} color={PALETTE.rocket} radius={0.03} />
         <Block at={[-1.1, 0.4, 0]} size={[0.08, 0.8, 0.08]} color={PALETTE.metal} radius={0.02} />
@@ -268,30 +184,9 @@ function Lab({ active, still }: { active: boolean; still: boolean }) {
   );
 }
 
-function Dorm() {
-  return (
-    <>
-      <mesh position={[0, 0.045, 4]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <circleGeometry args={[1.9, 32]} />
-        <meshStandardMaterial color={PALETTE.rug} roughness={1} />
-      </mesh>
-      {SLOTS.dorm.map(([x, z]) => (
-        <group key={x}>
-          <Block at={[x, 0.2, z + 0.5]} size={[1.3, 0.4, 2.2]} color={PALETTE.bed} radius={0.1} />
-          <Block at={[x, 0.45, z + 0.95]} size={[1.2, 0.15, 1.2]} color={PALETTE.blanket} radius={0.07} cast={false} />
-          <Block at={[x, 0.6, z - 0.45]} size={[1.1, 0.3, 0.4]} color={PALETTE.rocket} radius={0.12} cast={false} />
-        </group>
-      ))}
-      <mesh position={[0, 0.7, 8.55]}>
-        <sphereGeometry args={[0.18, 16, 12]} />
-        <meshStandardMaterial color={PALETTE.nightLight} emissive={PALETTE.nightLight} emissiveIntensity={0.9} />
-      </mesh>
-    </>
-  );
-}
-
 /** The rocket lifts 1.5 units in 8 s loops while anyone ships, with a flame and a puff of steam. */
 function LaunchPad({ launching, still }: { launching: boolean; still: boolean }) {
+  const PALETTE = usePalette();
   const rocket = useRef<Group>(null);
   const flame = useRef<Mesh>(null);
   const steam = useRef<Group>(null);
@@ -381,50 +276,45 @@ function LaunchPad({ launching, still }: { launching: boolean; still: boolean })
   );
 }
 
-/** Lights: a hemisphere and a sun by day, a dim blue dusk with warm pools of light in the evening. */
+/**
+ * One shadow map for the whole island, from a sun behind the camera's right shoulder so the faces the camera sees are
+ * lit. The sky light fills the shadows softly; the canvas is flat, so these values map straight to the colours.
+ */
 function Lights({ dark }: { dark: boolean }) {
+  const PALETTE = usePalette();
   return (
     <>
-      <hemisphereLight args={dark ? ['#4a5578', '#1c1a26', 0.9] : ['#ffffff', '#c9c4d6', 1.1]} />
+      <hemisphereLight args={[PALETTE.lamp, PALETTE.island, dark ? 2.5 : 1.75]} />
       <directionalLight
-        position={dark ? [-12, 14, 8] : [10, 18, 6]}
-        intensity={dark ? 0.8 : 2.1}
-        color={dark ? '#b8a8ff' : '#fff4e0'}
+        position={[9, 16, 12]}
+        intensity={dark ? 1.7 : 1.45}
+        color={PALETTE.lamp}
         castShadow
         shadow-mapSize={[2048, 2048]}
-        shadow-radius={5}
-        shadow-bias={-0.0004}
-        shadow-camera-left={-20}
-        shadow-camera-right={20}
-        shadow-camera-top={20}
-        shadow-camera-bottom={-20}
+        shadow-radius={4}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.02}
+        shadow-camera-left={-19}
+        shadow-camera-right={19}
+        shadow-camera-top={19}
+        shadow-camera-bottom={-19}
         shadow-camera-near={1}
         shadow-camera-far={60}
       />
-      {dark &&
-        (
-          [
-            [-7, 3, -5],
-            [7, 2.5, -3.4],
-            [-9, 3, 5],
-            [0, 2.5, 6],
-            [9.25, 4, 5.6],
-          ] as V3[]
-        ).map((p, i) => (
-          <pointLight key={i} position={p} intensity={28} distance={13} decay={2} color={PALETTE.lamp} />
-        ))}
     </>
   );
 }
 
 /** The whole office. `lit` are the desks with someone working; `launching` while anyone ships. */
 export function Office({
+  beds,
   dark,
   lit,
   testing,
   launching,
   still,
 }: {
+  beds: Map<string, Bed>;
   dark: boolean;
   lit: Point[];
   testing: boolean;
@@ -439,7 +329,7 @@ export function Office({
       <OpenSpace lit={lit} />
       <Library />
       <Lab active={testing} still={still} />
-      <Dorm />
+      <Dorm beds={beds} />
       <LaunchPad launching={launching} still={still} />
       <ContactShadows
         position={[0, 0.06, 0]}
