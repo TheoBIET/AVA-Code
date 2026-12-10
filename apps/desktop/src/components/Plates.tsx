@@ -20,8 +20,21 @@ export function SectionHead({ title, count, children }: { title: ReactNode; coun
   );
 }
 
-/** A thin bar filling toward a goal: ink by default, the accent where it is the one thing to watch. */
-export function Meter({ share, accent = false, label }: { share: number; accent?: boolean; label: string }) {
+/**
+ * A thin bar filling toward a goal: ink by default, the accent where it is the one thing to watch. `draw` fills it from
+ * the left when its block is first seen (inside a `Reveal`).
+ */
+export function Meter({
+  share,
+  accent = false,
+  draw = false,
+  label,
+}: {
+  share: number;
+  accent?: boolean;
+  draw?: boolean;
+  label: string;
+}) {
   const percent = Math.round(Math.min(1, Math.max(0, share)) * 100);
   return (
     <div
@@ -33,7 +46,7 @@ export function Meter({ share, accent = false, label }: { share: number; accent?
       className="h-[3px] overflow-hidden rounded-full bg-border-strong"
     >
       <div
-        className={`h-full rounded-full transition-[width] duration-700 ease-out ${accent ? 'bg-accent' : 'bg-foreground/55'}`}
+        className={`h-full rounded-full transition-[width] duration-700 ease-out ${draw ? 'draw-x' : ''} ${accent ? 'bg-accent' : 'bg-foreground/55'}`}
         style={{ width: `${percent}%` }}
       />
     </div>

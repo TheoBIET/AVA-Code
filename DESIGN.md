@@ -2,8 +2,8 @@
 
 **One floating layer of glass over one calm canvas, lit by the project you are in.** The window is a graphite ground;
 what you work on sits on opaque plates; only what floats is glass. The current project's colour washes the window,
-so you know where you are without a banner. An agent shows its provider's logo, a bot its own face, and a small dot
-tells you what it is doing.
+and its cover tops its overview, so you know where you are. An agent shows its provider's logo, a bot its own
+face, and a small dot tells you what it is doing.
 
 It stays practical: a developer coding or running agents gets no more on screen than before, only calmer and more
 premium. Precision and restraint are the ambition on every working screen.
@@ -12,13 +12,14 @@ premium. Precision and restraint are the ambition on every working screen.
 
 - **Glass only for what floats**: the sidebar, a toolbar once content runs under it, the chat composer, menus,
   popovers, dialogs and the Settings sheet. Content sits on opaque plates; text is never set on raw glass over content.
-- **The project lights the window.** A soft wash of its colour at the top left, nothing more: no banners, no tinted
-  panels.
+- **The project lights the window.** A soft wash of its colour at the top left, and its cover on a plate above its
+  overview (on by default; a project can turn it off). No tinted panels.
 - **One accent.** Iris is for the one primary action of a view, focus, selection and what is live. States use mint,
   amber and coral, always with a word or an icon.
 - **Agents show who they are.** Wherever an agent appears, it is its `AgentMark`: its provider's logo, or the face of
   the bot it runs as. Faces are for bots only; pets stay where pets are shown.
-- **Quiet at rest.** Only the caret and an agent waiting for you move on their own.
+- **Quiet at rest.** Only the caret and an agent waiting for you move on their own. What arrives may settle in once
+  (see Motion), then stays still.
 
 ## Tokens
 
@@ -118,6 +119,12 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 - The project's light cross-fades in 700 ms. A waiting agent's dot breathes every 2.4 s.
 - On Home and the user's page, figures roll up to their value (900 ms, easing out) and rings and bars fill once when
   they appear (`useRoll`, `useMounted`); never again while you look, and not at all under reduced motion.
+- Arrival, once per view (`components/Motion.tsx`): the cover comes out of a soft blur in 900 ms and the logo rises
+  onto its edge on the spring; blocks below settle in (10 px, a 3 px blur, 480 ms) as they first scroll into view,
+  60 ms apart (`Reveal`); figures roll to their value like an odometer (`Roll`); bars and meters draw in from their
+  base (`draw-y`, `draw-x`). Nothing replays at rest.
+- A plate that opens something lifts 1 px with a soft shadow on hover (`plate-lift`); rows reveal a chevron; small
+  avatars and icons grow a little on the spring. The cover's art slides a few pixels slower than the page.
 
 ## The shell
 
@@ -175,8 +182,9 @@ Multi-line text is edited in place with `MarkdownEditor`, no box around it: 14/2
   its kind, a title saying what failed, the reason in one muted line, and Retry.
 - Settings are a glass sheet (inset 4vw/4vh, radius 22): the pages on the glass at the left, the chosen page on an
   opaque plate. GitHub data keeps GitHub's conventions (language colours) in AVA's type.
-- A project's cover is a pattern in one of ten colours mixed into the plate colour, or an image. Its colour is also
-  the project's light.
+- A project's cover is a pattern in one of ten colours mixed into the plate colour, or an image, on a plate lit from
+  its top left by the project's light. Its colour is also the project's light. The logo sits on its bottom edge in a
+  thin plate frame.
 - **Icon picker** (`components/IconPicker.tsx`), the one picker for project logos and service icons, as Notion's: a
   glass popover with tabs (Logos for services, Emoji, Icons, Upload), a search, Shuffle, a colour for icons and logos,
   the categories along the bottom, and Remove (back to the favicon, the stack's logo). An uploaded picture is cropped

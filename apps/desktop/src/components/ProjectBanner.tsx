@@ -27,7 +27,9 @@ const DEFAULT: Banner = { kind: 'pattern', pattern: 'rings', color: 'auto' };
 
 /**
  * The cover above a project's overview: a pattern in a colour (by default rings in a hue drawn from the project id,
- * so each project keeps its own), or an image. With `onChange`, hovering shows "Change cover".
+ * so each project keeps its own), or an image, on a plate lit from the top left by the project's light. The art sits
+ * in its own clip so the overview can slide it for parallax (`--cover-shift`). With `onChange`, hovering shows
+ * "Change cover".
  */
 export function ProjectBanner({
   project,
@@ -46,11 +48,16 @@ export function ProjectBanner({
 
   return (
     <div className={`group relative h-36 shrink-0 ${className}`}>
-      {banner.kind === 'image' ? (
-        <img src={banner.url} alt="" className="block size-full object-cover" draggable={false} />
-      ) : (
-        <PatternArt pattern={banner.pattern} color={banner.color} seed={project.id} className="block size-full" />
-      )}
+      <div className="cover-art absolute inset-0 overflow-hidden rounded-[inherit]">
+        <div className="cover-shift absolute inset-x-0 -top-6 -bottom-6">
+          {banner.kind === 'image' ? (
+            <img src={banner.url} alt="" className="block size-full object-cover" draggable={false} />
+          ) : (
+            <PatternArt pattern={banner.pattern} color={banner.color} seed={project.id} className="block size-full" />
+          )}
+        </div>
+        <span aria-hidden className="cover-light pointer-events-none absolute inset-0" />
+      </div>
       {banner.kind === 'image' && banner.credit && (
         <button
           type="button"

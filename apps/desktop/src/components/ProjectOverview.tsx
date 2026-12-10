@@ -3,8 +3,9 @@ import { type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, use
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { type Project, type Task, api } from '@/lib/api';
-import { setSetting, useSettingValue } from '@/lib/appearance';
+import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { useLogoRequest } from '@/lib/logoRequest';
+import { optimistic } from '@/lib/optimistic';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
@@ -18,6 +19,7 @@ import { GitHubMark } from './GitHubMark';
 import { IconPicker } from './IconPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MonorepoSplit } from './MonorepoSplit';
+import { Reveal, Roll, useReducedMotion } from './Motion';
 import { Meter, PLATE, PLATE_ROWS, ROW, SectionHead } from './Plates';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
@@ -48,8 +50,10 @@ import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
 import { WebsiteField } from './WebsiteField';
 
-/** settings.json: the cover drawn above the overview, off in the new look (the project's light carries its colour). */
+/** settings.json, the user's or the project's: `false` hides the cover drawn above the overview (shown by default). */
 const COVER_KEY = 'overview.cover';
+/** How far the cover's art slides as the page scrolls: the art is drawn this much taller than its frame. */
+const PARALLAX = 24;
 /** The in-flight tasks shown before "Open the board" takes over. */
 const IN_FLIGHT = 6;
 
@@ -98,16 +102,47 @@ export function ProjectOverview({
   useEffect(() => {
     void api.preferredEditor().then(setEditor);
   }, []);
-  const cover = useSettingValue(COVER_KEY) === true;
+  const cover = useSettingValue(COVER_KEY) !== false;
+  const userCover = useUserSettingValue(COVER_KEY);
   const scroller = useRef<HTMLDivElement>(null);
   const aside = useRef<HTMLElement>(null);
   const asideTop = useStickyTop(scroller, aside);
   const open = project.tasks.find((t) => t.id === openId);
+  const reduced = useReducedMotion();
 
+  // The cover's art slides slower than the page, a few pixels, as the view scrolls away from it.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || reduced || !cover) return undefined;
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() =>
+        box.style.setProperty('--cover-shift', `${Math.min(PARALLAX, box.scrollTop * 0.16)}px`),
+      );
+    };
+    box.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      box.removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(frame);
+      box.style.removeProperty('--cover-shift');
+    };
+  }, [reduced, cover]);
+
+  // A project turns its cover off for itself; turned back on, it follows the user's setting again.
+  const setCover = (on: boolean) => {
+    let value: boolean | null = false;
+    if (on) value = userCover === false ? true : null;
+    void optimistic({
+      call: () => api.setProjectSetting(project.id, COVER_KEY, value),
+      error: 'Couldn’t save the project’s setting',
+      id: `project-setting:${COVER_KEY}`,
+    });
+  };
   const coverSwitch = (
     <label className="flex items-center justify-between gap-3 text-xs text-muted">
-      Show the cover above the overview
-      <Toggle label="Show the cover above the overview" on={cover} onChange={(on) => void setSetting(COVER_KEY, on)} />
+      Show a cover on this project
+      <Toggle label="Show a cover on this project" on={cover} onChange={setCover} />
     </label>
   );
 
@@ -125,32 +160,36 @@ export function ProjectOverview({
           </TitleBarSlot>
         )}
         <div className="mx-auto flex max-w-[1240px] flex-col gap-7 pt-4 pr-8 pb-12 pl-6">
-          {cover && (
-            <ProjectBanner
+          <div className="flex flex-col">
+            {cover && (
+              <ProjectBanner
+                project={project}
+                className="h-[168px] rounded-plate"
+                onChange={(banner) => void actions.setProjectBanner(project.id, banner)}
+                pickerFooter={coverSwitch}
+              />
+            )}
+            <Header
               project={project}
-              className="-mb-2 overflow-visible [&>img]:rounded-plate [&>svg]:rounded-plate"
-              onChange={(banner) => void actions.setProjectBanner(project.id, banner)}
-              pickerFooter={coverSwitch}
+              actions={actions}
+              repo={repo}
+              editing={editing}
+              shown={shown}
+              onEditingDone={onEditingDone}
+              onBrowse={onBrowse}
+              cover={cover}
+              coverSwitch={coverSwitch}
             />
-          )}
-          <Header
-            project={project}
-            actions={actions}
-            repo={repo}
-            editing={editing}
-            shown={shown}
-            onEditingDone={onEditingDone}
-            onBrowse={onBrowse}
-            coverPicker={!cover}
-            coverSwitch={coverSwitch}
-          />
+          </div>
 
           <div className="grid items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_320px]">
             <div className="flex min-w-0 flex-col gap-7">
-              <InFlight project={project} onOpenTask={setOpenId} onOpenBoard={() => onTab('tasks')} />
+              <Reveal>
+                <InFlight project={project} onOpenTask={setOpenId} onOpenBoard={() => onTab('tasks')} />
+              </Reveal>
 
-              <section>
-                <SectionHead title="Services" count={services.length}>
+              <Reveal order={1}>
+                <SectionHead title="Services" count={<Roll value={services.length} />}>
                   <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setPicking(true)}>
                     <GitHubMark className="size-3.5!" /> From GitHub
                   </Button>
@@ -201,10 +240,10 @@ export function ProjectOverview({
                     be linked to its GitHub or GitLab repository.
                   </p>
                 )}
-              </section>
+              </Reveal>
 
               {repo.overview?.readmeHtml ? (
-                <section>
+                <Reveal order={2}>
                   <SectionHead title={repo.overview.readmePath ?? 'README'}>
                     {repoPaths.length > 1 && (
                       <Tabs
@@ -218,9 +257,9 @@ export function ProjectOverview({
                   <div className={`${PLATE} px-[18px] py-4`}>
                     <Readme repo={repo.overview} />
                   </div>
-                </section>
+                </Reveal>
               ) : (
-                <section>
+                <Reveal order={2}>
                   <SectionHead title="About" />
                   <div className={`${PLATE} px-[18px] py-3`}>
                     <MarkdownEditor
@@ -230,22 +269,40 @@ export function ProjectOverview({
                       onSave={(description) => void actions.updateProject(project.id, project.name, description)}
                     />
                   </div>
-                </section>
+                </Reveal>
               )}
             </div>
 
             <aside ref={aside} style={{ top: asideTop }} className="flex min-w-0 flex-col gap-3.5 @4xl:sticky">
-              <TimeCard project={project} />
-              <NextRelease project={project} onOpen={() => onTab('releases')} />
-              <TeamPlate project={project} onOpen={() => onTab('team')} />
+              <Reveal order={1}>
+                <TimeCard project={project} />
+              </Reveal>
+              <Reveal order={2}>
+                <NextRelease project={project} onOpen={() => onTab('releases')} />
+              </Reveal>
+              <Reveal order={3}>
+                <TeamPlate project={project} onOpen={() => onTab('team')} />
+              </Reveal>
               {repo.overview ? (
                 <>
-                  <RepoNumbers repo={repo.overview} />
-                  <Activity repo={repo.overview} />
-                  <Releases repo={repo.overview} />
-                  <Languages repo={repo.overview} />
-                  <Contributors repo={repo.overview} />
-                  <Commits repo={repo.overview} />
+                  <Reveal order={4}>
+                    <RepoNumbers repo={repo.overview} />
+                  </Reveal>
+                  <Reveal order={4}>
+                    <Activity repo={repo.overview} />
+                  </Reveal>
+                  <Reveal order={4}>
+                    <Releases repo={repo.overview} />
+                  </Reveal>
+                  <Reveal order={4}>
+                    <Languages repo={repo.overview} />
+                  </Reveal>
+                  <Reveal order={4}>
+                    <Contributors repo={repo.overview} />
+                  </Reveal>
+                  <Reveal order={4}>
+                    <Commits repo={repo.overview} />
+                  </Reveal>
                 </>
               ) : (
                 repo.loading && <AsideSkeleton />
@@ -278,7 +335,10 @@ export function ProjectOverview({
   );
 }
 
-/** The project's name and logo, what it is, its links, and its people; no banner, the window's light says whose it is. */
+/**
+ * The project's name and logo, what it is, its links, and its people. Under the cover, the logo rises onto its edge;
+ * clicking the logo picks another one.
+ */
 function Header({
   project,
   actions,
@@ -287,7 +347,7 @@ function Header({
   shown,
   onEditingDone,
   onBrowse,
-  coverPicker,
+  cover,
   coverSwitch,
 }: {
   project: Project;
@@ -297,16 +357,16 @@ function Header({
   shown: boolean;
   onEditingDone: () => void;
   onBrowse: (url: string, title: string) => void;
-  /** Offer the cover from the header: it is not drawn above. */
-  coverPicker: boolean;
+  /** The cover is drawn above: the logo sits on its edge, and the cover carries its own "Change cover". */
+  cover: boolean;
   coverSwitch: ReactNode;
 }) {
   const everyone = useEveryone(project);
   const [picking, setPicking] = useState(false);
   const description = repo.overview?.description || project.description.split('\n').find((l) => l.trim()) || null;
   return (
-    <header className="flex items-start gap-[18px]">
-      <LogoButton project={project} actions={actions} shown={shown} cover={false} />
+    <header className={`flex items-start gap-[18px] ${cover ? 'pt-3.5 pl-5' : ''}`}>
+      <LogoButton project={project} actions={actions} shown={shown} cover={cover} />
       <div className="flex min-w-0 flex-1 flex-col">
         {editing ? (
           <ProjectNameEditor project={project} actions={actions} onDone={onEditingDone} />
@@ -329,7 +389,7 @@ function Header({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2 pt-1.5">
-        {coverPicker && (
+        {!cover && (
           <div className="relative">
             <IconButton
               label="Cover and colour"
@@ -436,7 +496,7 @@ function InFlight({
   const tasks = project.tasks.filter((t) => isStarted(t.status) && !t.archived && t.parentId === null);
   return (
     <section>
-      <SectionHead title="In flight" count={tasks.length}>
+      <SectionHead title="In flight" count={<Roll value={tasks.length} />}>
         <button
           type="button"
           onClick={onOpenBoard}
@@ -510,7 +570,7 @@ function FlightRow({
       type="button"
       onClick={onOpen}
       title={`${task.title} · ${STATUS_LABEL.get(task.status) ?? ''}`}
-      className={`${ROW} hover:bg-hover`}
+      className={`${ROW} group/flight hover:bg-hover`}
     >
       <StatusIcon status={task.status} className={statusColor(task.status)} />
       {keyOf(project, task) && (
@@ -533,6 +593,10 @@ function FlightRow({
         />
       )}
       <span className="hidden w-[150px] shrink-0 truncate text-xs @xl:block">{where}</span>
+      <ChevronRight
+        aria-hidden
+        className="-ml-1.5 size-3.5 shrink-0 -translate-x-1 text-faint opacity-0 transition-[opacity,transform] duration-200 ease-out-soft group-hover/flight:translate-x-0 group-hover/flight:opacity-100"
+      />
     </button>
   );
 }
@@ -577,17 +641,15 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
       type="button"
       onClick={onOpen}
       title="Open the releases"
-      className={`${PLATE} flex flex-col gap-2.5 px-4 py-3.5 text-left transition-colors duration-[120ms] hover:bg-hover`}
+      className={`${PLATE} plate-lift group/release flex w-full flex-col gap-2.5 px-4 py-3.5 text-left`}
     >
       <span className="flex w-full items-center gap-2">
-        <Rocket className="size-4 shrink-0 text-muted" />
+        <Rocket className="size-4 shrink-0 text-muted transition-[transform,color] duration-300 ease-out-soft group-hover/release:translate-x-px group-hover/release:-translate-y-0.5 group-hover/release:text-accent-text" />
         <span className="num font-semibold">{next.version}</span>
         {next.due && <span className="text-faint">due {monthDay.format(new Date(`${next.due}T12:00:00`))}</span>}
-        <span className="num ml-auto text-faint">
-          {next.done} of {next.tasks.length}
-        </span>
+        <Roll value={`${next.done} of ${next.tasks.length}`} className="ml-auto text-faint" />
       </span>
-      <Meter share={next.done / next.tasks.length} accent label={`Release ${next.version}`} />
+      <Meter share={next.done / next.tasks.length} accent draw label={`Release ${next.version}`} />
       <span className="flex flex-col text-xs text-faint">
         {left.slice(0, 3).map((t) => (
           <span key={t.id} className="truncate">
@@ -618,9 +680,11 @@ function TeamPlate({ project, onOpen }: { project: Project; onOpen: () => void }
           key={a.id}
           type="button"
           onClick={onOpen}
-          className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-control px-2 py-[5px] text-left transition-colors duration-[120ms] hover:bg-hover"
+          className="group/member grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-control px-2 py-[5px] text-left transition-colors duration-[120ms] hover:bg-hover"
         >
-          <AssigneeAvatar assignee={a} size={22} />
+          <span className="transition-transform duration-300 ease-spring group-hover/member:scale-110">
+            <AssigneeAvatar assignee={a} size={22} />
+          </span>
           <span className="truncate">{a.name}</span>
           <span className="max-w-32 truncate text-xs text-faint">{roleOf(a.id, a.kind)}</span>
         </button>

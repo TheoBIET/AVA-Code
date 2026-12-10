@@ -19,6 +19,7 @@ import { formatCount } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 
 import { GitHubMark } from './GitHubMark';
+import { Roll } from './Motion';
 import { PLATE } from './Plates';
 
 /** Overviews are kept for the session and read again after ten minutes, or on demand. */
@@ -313,13 +314,13 @@ export function RepoNumbers({ repo }: { repo: RepoOverview }) {
           type="button"
           title={`${value} ${label.toLowerCase()} on GitHub`}
           onClick={() => void openUrl(href)}
-          className={`${PLATE} flex flex-col items-start gap-1 px-3.5 py-3 text-left transition-colors duration-[120ms] hover:bg-hover`}
+          className={`${PLATE} plate-lift group/tile flex flex-col items-start gap-1 px-3.5 py-3 text-left`}
         >
           <span className="flex items-center gap-1.5 text-[11px] text-muted">
-            <Icon className="size-3.5 text-faint" />
+            <Icon className="size-3.5 text-faint transition-colors duration-[120ms] group-hover/tile:text-muted" />
             {label}
           </span>
-          <span className="num text-[17px] leading-6 font-semibold">{formatCount(value)}</span>
+          <Roll value={formatCount(value)} className="text-[17px] leading-6 font-semibold" />
         </button>
       ))}
     </div>
@@ -342,7 +343,14 @@ export function Activity({ repo }: { repo: RepoOverview }) {
   const recent = weeks.slice(-4).reduce((sum, w) => sum + w.total, 0);
   const shown = hover === null ? null : weeks[hover];
   return (
-    <Card title="Activity" aside={`${formatCount(total)} commits this year`}>
+    <Card
+      title="Activity"
+      aside={
+        <>
+          <Roll value={formatCount(total)} /> commits this year
+        </>
+      }
+    >
       <figure className="flex flex-col gap-2">
         <div
           role="img"
@@ -353,8 +361,12 @@ export function Activity({ repo }: { repo: RepoOverview }) {
           {weeks.map((w, i) => (
             <span key={w.week} onMouseEnter={() => setHover(i)} className="flex h-full flex-1 items-end">
               <span
-                className={`w-full rounded-t-[2px] transition-[height,opacity] duration-300 ${w.total ? 'bg-foreground/45' : 'bg-border'} ${hover !== null && hover !== i ? 'opacity-45' : ''}`}
-                style={{ height: w.total ? `${Math.max(8, (w.total / max) * 100)}%` : 2 }}
+                className={`draw-y w-full rounded-t-[2px] ${barColor(w.total, hover === i)} ${hover !== null && hover !== i ? 'opacity-45' : ''}`}
+                style={{
+                  height: w.total ? `${Math.max(8, (w.total / max) * 100)}%` : 2,
+                  // The year draws in from the left in under a second.
+                  '--draw-i': i / 3,
+                }}
               />
             </span>
           ))}
@@ -374,6 +386,12 @@ export function Activity({ repo }: { repo: RepoOverview }) {
       </figure>
     </Card>
   );
+}
+
+/** A week's bar: ink when it has commits, darker under the pointer; a hairline when it has none. */
+function barColor(total: number, hovered: boolean): string {
+  if (!total) return 'bg-border';
+  return hovered ? 'bg-foreground/80' : 'bg-foreground/45';
 }
 
 const weekLabel = (seconds: number) =>
@@ -417,7 +435,7 @@ export function Languages({ repo }: { repo: RepoOverview }) {
   const color = (name: string) => LANGUAGE_COLORS[name] ?? 'var(--color-faint)';
   return (
     <Card title="Languages">
-      <div className="flex h-2 gap-0.5 overflow-hidden rounded-full">
+      <div className="draw-x flex h-2 gap-0.5 overflow-hidden rounded-full">
         {parts.map((l) => (
           <span key={l.name} style={{ flexGrow: l.bytes, background: color(l.name) }} title={l.name} />
         ))}
@@ -527,9 +545,14 @@ export function Contributors({ repo }: { repo: RepoOverview }) {
             <button
               type="button"
               onClick={() => void openUrl(c.url)}
-              className="flex w-full items-center gap-2 text-left text-xs hover:text-foreground"
+              className="group/person flex w-full items-center gap-2 text-left text-xs hover:text-foreground"
             >
-              <img src={c.avatar} alt="" className="size-5 shrink-0 squircle" loading="lazy" />
+              <img
+                src={c.avatar}
+                alt=""
+                className="size-5 shrink-0 squircle transition-transform duration-300 ease-spring group-hover/person:scale-110"
+                loading="lazy"
+              />
               <span className="truncate">{c.login}</span>
               <span className="ml-auto text-faint tabular-nums">{formatCount(c.contributions)}</span>
             </button>

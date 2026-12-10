@@ -5,6 +5,7 @@ import { baseName } from '@/lib/format';
 import { hoursLabel } from '@/lib/stats';
 import { localDay } from '@/lib/timeTracking';
 
+import { Roll, useSeen } from './Motion';
 import { PLATE } from './Plates';
 import { LANGUAGE_COLORS } from './RepoOverview';
 
@@ -14,9 +15,12 @@ const longDay = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long
 
 /**
  * The time spent on the project in AVA: this week and today, a bar a day in the project's own colour, then where the
- * editing time went.
+ * editing time went. The figures roll and the bars rise when the card is first seen; hovering a bar puts its day in
+ * the place of today's.
  */
 export function TimeCard({ project }: { project: Project }) {
+  const [chart, seen] = useSeen<HTMLElement>();
+  const [hover, setHover] = useState<number | null>(null);
   const time = project.time ?? {};
   const days = Array.from({ length: DAYS }, (_, i) => {
     const date = new Date();
@@ -29,31 +33,40 @@ export function TimeCard({ project }: { project: Project }) {
   // The scale's top: a round number of hours above the busiest day.
   const top = Math.max(1, Math.ceil(Math.max(...days.map((d) => d.seconds)) / 3600)) * 3600;
   if (Object.keys(time).length === 0) return null;
+  const pointed = hover === null ? null : days[hover];
   return (
-    <section className={`${PLATE} flex flex-col px-4 py-3.5`}>
+    <section ref={chart} data-seen={seen || undefined} className={`${PLATE} flex flex-col px-4 py-3.5`}>
       <div className="mb-2.5 flex justify-between">
         <div className="flex flex-col">
           <span className="text-xs text-faint">This week</span>
-          <span className="num text-[20px] leading-[26px] font-semibold">{hoursLabel(week)}</span>
+          <Roll value={hoursLabel(week)} className="text-[20px] leading-[26px] font-semibold" />
         </div>
-        <div className="flex flex-col items-end">
-          <span className="text-xs text-faint">Today</span>
-          <span className="num text-[15px] leading-[26px] font-semibold">{hoursLabel(today)}</span>
+        <div className="flex flex-col items-end" aria-live="polite">
+          <span className="text-xs text-faint">
+            {pointed && hover !== DAYS - 1 ? shortDay.format(pointed.date) : 'Today'}
+          </span>
+          <Roll value={hoursLabel(pointed?.seconds ?? today)} className="text-[15px] leading-[26px] font-semibold" />
         </div>
       </div>
-      <figure className="grid grid-cols-[auto_1fr] gap-x-2" aria-label="Time per day this week">
+      <figure
+        className="grid grid-cols-[auto_1fr] gap-x-2"
+        aria-label="Time per day this week"
+        onMouseLeave={() => setHover(null)}
+      >
         <div className="num flex h-[78px] flex-col justify-between text-[10.5px] leading-none text-faint">
           <span>{top / 3600} h</span>
           <span>0 h</span>
         </div>
         <div className="relative flex h-[78px] items-end gap-2 border-t border-dashed border-border pb-px">
           <span aria-hidden className="absolute inset-x-0 bottom-0 border-t border-border" />
-          {days.map((d) => (
-            <span key={d.day} className="flex h-full flex-1 items-end justify-center">
+          {days.map((d, i) => (
+            <span key={d.day} onMouseEnter={() => setHover(i)} className="flex h-full flex-1 items-end justify-center">
               <span
                 title={`${longDay.format(d.date)}: ${hoursLabel(d.seconds)}`}
-                className={`w-full max-w-[18px] rounded-t-[3px] ${d.seconds > 0 ? 'bg-project' : 'bg-hover'}`}
-                style={{ height: `${Math.max(2, (d.seconds / top) * 100)}%` }}
+                className={`draw-y w-full max-w-[18px] rounded-t-[3px] ${
+                  d.seconds > 0 ? 'bg-project' : 'bg-hover'
+                } ${hover !== null && hover !== i ? 'opacity-45' : ''} ${hover === i ? 'brightness-110' : ''}`}
+                style={{ height: `${Math.max(2, (d.seconds / top) * 100)}%`, '--draw-i': i }}
               />
             </span>
           ))}
@@ -61,7 +74,12 @@ export function TimeCard({ project }: { project: Project }) {
         <span />
         <div className="mt-1.5 flex gap-2 text-[10.5px] text-faint">
           {days.map((d, i) => (
-            <span key={d.day} className={`flex-1 text-center ${i === DAYS - 1 ? 'font-medium text-foreground' : ''}`}>
+            <span
+              key={d.day}
+              className={`flex-1 text-center transition-colors duration-[120ms] ${
+                i === (hover ?? DAYS - 1) ? 'font-medium text-foreground' : ''
+              }`}
+            >
               {i === DAYS - 1 ? 'Today' : shortDay.format(d.date)}
             </span>
           ))}
@@ -134,8 +152,8 @@ function Breakdown({ detail, days }: { detail: Record<string, TimeDetail>; days:
                 </span>
                 <span className="h-1 overflow-hidden rounded-full bg-hover">
                   <span
-                    className="block h-full rounded-full bg-muted/60"
-                    style={{ width: `${Math.max(2, (seconds / most) * 100)}%` }}
+                    className="draw-x block h-full rounded-full bg-muted/60"
+                    style={{ width: `${Math.max(2, (seconds / most) * 100)}%`, '--draw-i': i }}
                   />
                 </span>
                 <span className="num text-right text-faint">{hoursLabel(seconds)}</span>

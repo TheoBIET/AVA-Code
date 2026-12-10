@@ -472,6 +472,148 @@ textarea {
   animation-delay: 210ms;
 }
 
+/*
+ * The project's cover (ProjectBanner): its art on a plate, a hairline inside, lit from the top left by the project's
+ * own light and shaded a touch toward the bottom, so it reads as part of the window rather than a pasted picture. It
+ * arrives once, out of a soft blur; the overview slides the art for parallax through `--cover-shift`.
+ */
+.cover-shift {
+  transform: translateY(var(--cover-shift, 0px));
+}
+.cover-light {
+  border-radius: inherit;
+  background:
+    radial-gradient(
+      120% 140% at 0% 0%,
+      color-mix(in oklab, var(--ava-project, transparent) 26%, transparent),
+      transparent 55%
+    ),
+    linear-gradient(to bottom, transparent 55%, light-dark(rgb(0 0 0 / 0.03), rgb(0 0 0 / 0.18)));
+  box-shadow:
+    inset 0 0 0 1px var(--color-border),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.06));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cover-art {
+    animation: ava-cover-in 900ms var(--ease-out-soft) backwards;
+  }
+  .logo-in {
+    animation: ava-logo-in 620ms var(--ease-spring) 140ms backwards;
+  }
+}
+@keyframes ava-cover-in {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(1.025);
+  }
+}
+@keyframes ava-logo-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.9);
+  }
+}
+
+/*
+ * A plate that opens something lifts a pixel toward you on hover: its hairline firms and a soft shadow falls under it.
+ * It settles back as it is pressed.
+ */
+.plate-lift {
+  transition:
+    transform 240ms var(--ease-out-soft),
+    box-shadow 240ms var(--ease-out-soft),
+    background-color 120ms var(--ease-out-soft);
+}
+.plate-lift:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px var(--color-border-strong),
+    0 1px 2px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.25)),
+    0 12px 24px -14px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.7));
+}
+.plate-lift:active {
+  transform: scale(0.99);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plate-lift:hover,
+  .plate-lift:active {
+    transform: none;
+  }
+}
+
+/*
+ * Arrival (components/Motion.tsx): a block settles in out of a soft blur when first scrolled into view, its charts draw
+ * in with it, and numbers roll like an odometer. Each plays once; at rest nothing moves. Transitions only, no fill:
+ * once settled the block is not composited, so glass inside it keeps its blur.
+ */
+.reveal {
+  opacity: 0;
+  transform: translateY(10px);
+  filter: blur(3px);
+}
+.reveal:empty {
+  display: none;
+}
+.reveal[data-seen] {
+  opacity: 1;
+  transform: none;
+  filter: none;
+  transition:
+    opacity 480ms var(--ease-out-soft) var(--reveal-delay, 0ms),
+    transform 620ms var(--ease-out-soft) var(--reveal-delay, 0ms),
+    filter 480ms var(--ease-out-soft) var(--reveal-delay, 0ms);
+}
+.draw-y,
+.draw-x {
+  /* The bars' own hover (dimming the others) and value changes keep their quick transitions. */
+  transition:
+    transform 760ms var(--ease-out-soft) calc(var(--reveal-delay, 0ms) + 120ms + var(--draw-i, 0) * 32ms),
+    opacity 200ms var(--ease-out-soft),
+    filter 200ms var(--ease-out-soft),
+    width 500ms var(--ease-out-soft),
+    height 300ms var(--ease-out-soft);
+}
+.draw-y {
+  transform: scaleY(0);
+  transform-origin: bottom;
+}
+.draw-x {
+  transform: scaleX(0);
+  transform-origin: left;
+}
+[data-seen] .draw-y,
+[data-seen] .draw-x,
+.draw-y[data-seen],
+.draw-x[data-seen] {
+  transform: none;
+}
+.roll-digit {
+  display: inline-block;
+  height: 1lh;
+  overflow: hidden;
+}
+.roll-strip {
+  /* Copying takes the number from its hidden text, not the ten digits of every column. */
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(calc(var(--roll-to, 0) * -1lh));
+  transition: transform 1100ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--roll-i, 1) * 45ms);
+}
+.roll-strip > span {
+  height: 1lh;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .draw-y,
+  .draw-x {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
 /* Edit mode of the profile: blocks jiggle a little, as icons on a home screen. Off for those who ask for less motion. */
 @keyframes ava-fill {
   from {
