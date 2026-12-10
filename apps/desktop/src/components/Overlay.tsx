@@ -1,6 +1,7 @@
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
 import {
   createContext,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   useCallback,
@@ -54,6 +55,11 @@ type Overlay = {
   openMenu: (event: ReactMouseEvent, items: MenuItem[]) => void;
   /** The same at a point of the window, for a menu a key opens. */
   openMenuAt: (x: number, y: number, items: MenuItem[]) => void;
+  /**
+   * For `onKeyDown`: the context-menu key, or Shift+F10, opens the focused item's menu by its top left corner, as a
+   * right click would. Resolves to whether it did.
+   */
+  menuKey: (event: ReactKeyboardEvent, items: () => MenuItem[]) => boolean;
   /** Asks before something that cannot be undone; resolves to whether the user confirmed. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
   /** Asks to pick one of a few choices, Cancel aside; resolves to the choice, or null for Cancel. */
@@ -82,6 +88,14 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     setMenu({ x: event.clientX, y: event.clientY, items });
   }, []);
   const openMenuAt = useCallback((x: number, y: number, items: MenuItem[]) => setMenu({ x, y, items }), []);
+  const menuKey = useCallback((event: ReactKeyboardEvent, items: () => MenuItem[]) => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    setMenu({ x: box.left + Math.min(16, box.width / 2), y: box.top + Math.min(24, box.height), items: items() });
+    return true;
+  }, []);
 
   const choose = useCallback(
     <T extends string>(options: ChooseOptions<T>) =>
@@ -126,7 +140,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('contextmenu', onContextMenu);
   }, []);
 
-  const value = useMemo(() => ({ openMenu, openMenuAt, confirm, choose }), [openMenu, openMenuAt, confirm, choose]);
+  const value = useMemo(
+    () => ({ openMenu, openMenuAt, menuKey, confirm, choose }),
+    [openMenu, openMenuAt, menuKey, confirm, choose],
+  );
   const close = (id: string | null) => {
     dialog?.resolve(id);
     setDialog(null);

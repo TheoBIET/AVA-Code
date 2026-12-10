@@ -1,14 +1,18 @@
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderGit2, Plus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type Project, type ProjectSessions, api } from '@/lib/api';
+import { type Project, type ProjectSessions, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { optimistic } from '@/lib/optimistic';
 import { reportActivity } from '@/lib/presence';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
 
+import { type MenuItem, useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
-import { IconButton } from './ui';
+import { useSessionMenu } from './SessionsView';
+import { IconButton, Input } from './ui';
 
 /**
  * The project's worktrees on the left, as Orca lists its workspaces: the project's folder, then each session. The one
@@ -68,6 +72,55 @@ export function WorkspaceRail({
 
   const current = project.workspace;
   const states = useSessionStates();
+  // The session whose name is being edited, by its path.
+  const [renaming, setRenaming] = useState<string | null>(null);
+
+  /** A change to the sessions: `gone` leaves the list at once, a failure brings it back with a toast. */
+  async function run(error: string, task: () => Promise<unknown>, gone: string[] = []) {
+    const before = data;
+    await optimistic({
+      apply: () => {
+        if (!gone.length) return;
+        setData((d) => d && { ...d, sessions: d.sessions.filter((s) => !gone.includes(s.path)) });
+        if (current && gone.includes(current)) onChoose(null);
+      },
+      call: task,
+      rollback: () => setData(before),
+      error,
+    });
+    await load();
+  }
+  const { menu: sessionMenu } = useSessionMenu(project, run, (s) => setRenaming(s.path));
+
+  function rename(session: Session, name: string) {
+    setRenaming(null);
+    const next = name.trim();
+    if (!next || next === session.name) return;
+    const before = data;
+    const named = (to: string) => (d: ProjectSessions | null) =>
+      d && { ...d, sessions: d.sessions.map((s) => (s.path === session.path ? { ...s, name: to } : s)) };
+    void optimistic({
+      apply: () => setData(named(next)),
+      call: () => api.renameSession(project.id, session.path, next),
+      rollback: () => setData(before),
+      error: 'Couldn’t rename the session',
+    });
+  }
+
+  const folderMenu = (): MenuItem[] => [
+    { label: 'Open', onSelect: () => onChoose(null) },
+    'separator',
+    ...(project.path
+      ? [
+          { label: 'Show in Finder', onSelect: () => void revealItemInDir(project.path ?? '') },
+          'separator' as const,
+          { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(project.path ?? '') },
+        ]
+      : []),
+    ...(data?.branch
+      ? [{ label: 'Copy branch name', onSelect: () => void navigator.clipboard.writeText(data.branch ?? '') }]
+      : []),
+  ];
   const status = (path: string | null): Status => {
     if (!path || !agents.has(path)) return 'stopped';
     const state = states.get(path);
@@ -106,9 +159,13 @@ export function WorkspaceRail({
           branch={data?.branch ?? null}
           detail="Project folder"
           status={status(project.path)}
+          menu={folderMenu}
         />
         {sessions.map((session) => {
           const state = sessionState(session, data?.defaultBranch ?? null);
+          if (renaming === session.path) {
+            return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
+          }
           return (
             <Item
               key={session.path}
@@ -130,6 +187,11 @@ export function WorkspaceRail({
               changes={session.changes}
               ahead={session.ahead}
               behind={session.behind}
+              menu={() => [
+                { label: 'Open', onSelect: () => onChoose(session.path) },
+                'separator' as const,
+                ...sessionMenu(session),
+              ]}
             />
           );
         })}
@@ -177,22 +239,26 @@ function Item({
   ahead = 0,
   behind = 0,
   status = 'stopped',
+  menu,
 }: {
   status?: Status;
+  /** Its menu: on a right click, the context-menu key or Shift+F10. */
+  menu: () => MenuItem[];
   selected: boolean;
   onSelect: () => void;
-  icon: React.ReactNode;
+  icon: ReactNode;
   name: string;
   branch: string | null;
   detail?: string;
   /** The branch's state, beside its name, when the main icon is the agent's. */
-  branchIcon?: React.ReactNode;
+  branchIcon?: ReactNode;
   branchTone?: string;
   title?: string;
   changes?: number;
   ahead?: number;
   behind?: number;
 }) {
+  const { openMenu, menuKey } = useOverlay();
   return (
     <button
       type="button"
@@ -200,6 +266,8 @@ function Item({
       aria-selected={selected}
       title={title}
       onClick={onSelect}
+      onContextMenu={(e) => openMenu(e, menu())}
+      onKeyDown={(e) => menuKey(e, menu)}
       className={`flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 ${
         selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
@@ -225,5 +293,35 @@ function Item({
         </span>
       </span>
     </button>
+  );
+}
+
+/** A session's name being edited in place: Enter or leaving keeps it, Escape puts the old one back. */
+function RenameItem({ name, onDone }: { name: string; onDone: (name: string) => void }) {
+  const [value, setValue] = useState(name);
+  // Once: Enter or Escape, then the blur of the field going away.
+  const done = useRef(false);
+  const finish = (next: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(next);
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    finish(value);
+  };
+  return (
+    <form onSubmit={submit} className="px-1 py-1">
+      <Input
+        autoFocus
+        aria-label="Session name"
+        value={value}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => finish(value)}
+        onKeyDown={(e) => e.key === 'Escape' && finish(name)}
+        className="h-8 w-full text-[13px]"
+      />
+    </form>
   );
 }

@@ -34,7 +34,7 @@ import {
 
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
-import { useOverlay } from '../Overlay';
+import { type MenuItem, useOverlay } from '../Overlay';
 import { PetAvatar } from '../pets/PetAvatar';
 import { ProviderIcon } from '../ProviderIcon';
 import { StatusIcon } from '../StatusIcon';
@@ -107,6 +107,39 @@ export function TeamView({
     void saveMember(project, actions, { ...member, enabled });
   }
 
+  async function takeOut(member: Member) {
+    const bot = botOf(project, bots ?? [], member);
+    const ok = await overlay.confirm({
+      title: `Take ${bot?.name ?? 'this member'} out of the team?`,
+      body: 'Its tasks go back to nobody. Its memory stays in the vault, and it can join again.',
+      confirmLabel: 'Take out',
+      danger: true,
+    });
+    if (ok) {
+      run(async () => actions.replace(await api.deleteMember(project.id, member.id)), 'Couldn’t take the member out');
+    }
+  }
+
+  /** A member's menu: open it, start it, edit its bot, switch it, copy its name, then take it out. */
+  const memberMenu = (m: Member): MenuItem[] => {
+    const bot = botOf(project, bots ?? [], m);
+    const name = bot?.name ?? 'this member';
+    return [
+      { label: 'Open', onSelect: () => setSelected(m.id) },
+      {
+        label: 'Start a session',
+        disabled: !m.enabled,
+        onSelect: () => run(() => onStart(m, null), 'Couldn’t start the member'),
+      },
+      'separator',
+      ...(bot ? [{ label: 'Edit bot…', onSelect: () => setEditing({ bot, private: isPrivate(bot.id) }) }] : []),
+      { label: m.enabled ? 'Switch off here' : 'Switch on here', onSelect: () => setOn(m, !m.enabled) },
+      { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(name) },
+      'separator',
+      { label: 'Take out of the team…', danger: true, onSelect: () => void takeOut(m) },
+    ];
+  };
+
   async function saveBot(input: BotInput, isPrivate: boolean) {
     if (isPrivate) {
       const next = await api.saveProjectBot(project.id, input);
@@ -161,6 +194,7 @@ export function TeamView({
               return (
                 <li
                   key={m.id}
+                  onContextMenu={(e) => overlay.openMenu(e, memberMenu(m))}
                   className={`flex items-center gap-2 pr-4 transition-colors duration-100 ${
                     member?.id === m.id ? 'bg-active' : 'hover:bg-hover'
                   }`}
@@ -168,6 +202,7 @@ export function TeamView({
                   <button
                     type="button"
                     onClick={() => setSelected(m.id)}
+                    onKeyDown={(e) => overlay.menuKey(e, () => memberMenu(m))}
                     className={`flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left ${m.enabled ? '' : 'opacity-55'}`}
                   >
                     <BotAvatar bot={bot} presence={presence} />
@@ -203,21 +238,7 @@ export function TeamView({
             actions={actions}
             onStart={(taskId) => run(() => onStart(member, taskId), 'Couldn’t start the member')}
             onEditBot={(bot) => setEditing({ bot, private: isPrivate(bot.id) })}
-            onRemove={async () => {
-              const bot = botOf(project, bots ?? [], member);
-              const ok = await overlay.confirm({
-                title: `Take ${bot?.name ?? 'this member'} out of the team?`,
-                body: 'Its tasks go back to nobody. Its memory stays in the vault, and it can join again.',
-                confirmLabel: 'Take out',
-                danger: true,
-              });
-              if (ok) {
-                run(
-                  async () => actions.replace(await api.deleteMember(project.id, member.id)),
-                  'Couldn’t take the member out',
-                );
-              }
-            }}
+            onRemove={() => void takeOut(member)}
           />
         ) : (
           <div className="grid h-full place-items-center p-10 text-center text-muted">

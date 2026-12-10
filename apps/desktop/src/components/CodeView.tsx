@@ -1,5 +1,6 @@
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   Code2,
@@ -83,7 +84,7 @@ import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
-import { useOverlay } from './Overlay';
+import { type MenuItem, useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
 import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
@@ -543,7 +544,8 @@ export function CodeView({
     editor.closeGroup(at);
   }
 
-  function menu(event: MouseEvent, path: string, at: number) {
+  /** A tab's menu, as VS Code's: close, pin, copy and reveal, move to another group. */
+  function tabMenu(path: string, at: number): MenuItem[] {
     const tab = tabs.find((t) => t.path === path);
     const others = editor.groups.flatMap((_, i) =>
       i === at ? [] : [{ label: `Move to group ${i + 1}`, onSelect: () => editor.move(path, at, i) }],
@@ -592,7 +594,7 @@ export function CodeView({
               'separator' as const,
             ]
           : [];
-      openMenu(event, [
+      return [
         ...switching,
         { label: 'Close', onSelect: () => editor.close(path, at) },
         ...closing,
@@ -605,22 +607,21 @@ export function CodeView({
             ]
           : []),
         ...moving,
-      ]);
-      return;
+      ];
     }
-    openMenu(event, [
+    const full = `${project.path ?? ''}/${path}`;
+    return [
       { label: 'Close', onSelect: () => void close(path, at) },
       ...closing,
       'separator',
       pinning,
       { label: 'Keep open', disabled: !tab?.preview, onSelect: () => editor.pin(path) },
       { label: 'Copy relative path', onSelect: () => void navigator.clipboard.writeText(path) },
-      {
-        label: 'Copy path',
-        onSelect: () => void navigator.clipboard.writeText(`${project.path ?? ''}/${path}`),
-      },
+      { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(full) },
+      'separator',
+      { label: 'Show in Finder', disabled: !project.path, onSelect: () => void revealItemInDir(full) },
       ...moving,
-    ]);
+    ];
   }
 
   const buffer = active ? buffers.get(active) : undefined;
@@ -842,7 +843,7 @@ export function CodeView({
                 onPin={(path) => editor.pin(path)}
                 onUnpin={(path) => editor.togglePinned(path)}
                 onClose={(path) => void close(path, at)}
-                onMenu={(e, path) => menu(e, path, at)}
+                menu={(path) => tabMenu(path, at)}
                 onAdd={(e) => addMenu(e, at)}
                 onSplit={(e) => splitMenu(e, at)}
                 onCloseGroup={many ? () => void closeGroup(at) : undefined}
@@ -1251,7 +1252,7 @@ function GroupStrip({
   onPin,
   onUnpin,
   onClose,
-  onMenu,
+  menu,
   onAdd,
   onSplit,
   onCloseGroup,
@@ -1269,7 +1270,8 @@ function GroupStrip({
   onPin: (path: string) => void;
   onUnpin: (path: string) => void;
   onClose: (path: string) => void;
-  onMenu: (event: MouseEvent, path: string) => void;
+  /** A tab's menu: on a right click, the context-menu key or Shift+F10. */
+  menu: (path: string) => MenuItem[];
   onAdd: (event: MouseEvent) => void;
   onSplit: (event: MouseEvent) => void;
   onCloseGroup?: () => void;
@@ -1281,6 +1283,7 @@ function GroupStrip({
   dropping: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
+  const { openMenu, menuKey } = useOverlay();
   // The active tab stays in sight.
   useEffect(() => {
     if (!group.active) return;
@@ -1319,7 +1322,8 @@ function GroupStrip({
               onClick={() => onActivate(path)}
               onDoubleClick={() => onPin(path)}
               onAuxClick={(e) => e.button === 1 && onClose(path)}
-              onContextMenu={(e) => onMenu(e, path)}
+              onContextMenu={(e) => openMenu(e, menu(path))}
+              onKeyDown={(e) => menuKey(e, () => menu(path))}
               className={`group relative flex max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border pr-1.5 pl-3 text-[13px] ${
                 selected ? 'bg-panel text-foreground' : 'text-muted hover:bg-hover/60 hover:text-foreground'
               }`}

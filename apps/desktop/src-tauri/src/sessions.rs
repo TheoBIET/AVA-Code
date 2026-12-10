@@ -260,6 +260,24 @@ pub async fn import_sessions(store: State<'_, Store>, project_id: String, paths:
     })
 }
 
+/// Gives a session another name; its folder and branch keep theirs.
+#[tauri::command]
+pub fn rename_session(store: State<'_, Store>, project_id: String, path: String, name: String) -> Result<()> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err("A session needs a name.".into());
+    }
+    store.write(|d| {
+        let session = find(d, &project_id)?
+            .sessions
+            .iter_mut()
+            .find(|s| s.path == path)
+            .ok_or("This session is not in AVA anymore.")?;
+        session.name = name;
+        Ok(())
+    })
+}
+
 /// Starts the agent in the session, in Terminal.
 #[tauri::command]
 pub async fn session_agent(store: State<'_, Store>, project_id: String, path: String, kind: AgentKind) -> Result<()> {

@@ -140,7 +140,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   // The widget just removed, offered back for a few seconds.
   const [removed, setRemoved] = useState<{ label: string; key: number } | null>(null);
   const [copied, setCopied] = useState(false);
-  const { confirm } = useOverlay();
+  const { confirm, openMenu } = useOverlay();
 
   useEffect(() => {
     api.profile().then(
@@ -477,6 +477,26 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               onStack={stack}
               onSettings={(b) => setSheet({ block: b.id })}
               onLongPress={startEditing}
+              onMenu={(e, block) =>
+                openMenu(e, [
+                  ...(editing ? [] : [{ label: 'Edit the page', onSelect: startEditing }, 'separator' as const]),
+                  {
+                    label: 'Settings…',
+                    onSelect: () => {
+                      setSelected(null);
+                      setSheet({ block: block.id });
+                    },
+                  },
+                  {
+                    label: block.hidden ? 'Show on the page' : 'Hide from the page',
+                    onSelect: () => updateBlock(block.id, { hidden: !block.hidden }),
+                  },
+                  // A removal is undone from edit mode's notice, toolbar or ⌘Z.
+                  ...(editing
+                    ? ['separator' as const, { label: 'Remove', danger: true, onSelect: () => removeBlock(block) }]
+                    : []),
+                ])
+              }
               render={(block, isSelected) => (
                 <BlockBody
                   block={block}

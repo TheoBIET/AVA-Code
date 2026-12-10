@@ -1914,6 +1914,10 @@ const sampleBackend: Backend = {
     await delay();
     for (const s of sessionsOf(find(projectId))) if (paths.includes(s.path)) s.id = crypto.randomUUID();
   },
+  renameSession: async (projectId, path, name) => {
+    const session = sessionsOf(find(projectId)).find((s) => s.path === path);
+    if (session) session.name = name.trim();
+  },
   removeSession: async (projectId, path) => {
     const sessions = sessionsOf(find(projectId));
     const at = sessions.findIndex((s) => s.path === path);

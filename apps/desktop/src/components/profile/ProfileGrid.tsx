@@ -1,5 +1,12 @@
 import { Eye, EyeOff, Layers, Minus, SlidersHorizontal } from 'lucide-react';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import type { Profile, ProfileBlock } from '@/lib/api';
 import { BLOCKS, MAX_STACK, isBare, sizesOf } from '@/lib/profile';
@@ -36,6 +43,8 @@ type Props = {
   onSettings: (block: ProfileBlock) => void;
   /** A long press on a block, outside edit mode. */
   onLongPress: () => void;
+  /** A right click on a block: its menu. */
+  onMenu?: (event: ReactMouseEvent, block: ProfileBlock) => void;
   render: (block: ProfileBlock, selected: boolean) => ReactNode;
 };
 
@@ -424,6 +433,7 @@ export function ProfileGrid(props: Props) {
               }
             }}
             onClick={editing ? () => onSelect(isSelected ? null : block.id) : undefined}
+            onContextMenu={props.onMenu ? (e) => props.onMenu?.(e, block) : undefined}
             style={{
               gridColumn: `span ${w}`,
               gridRow: `span ${rowSpan}`,

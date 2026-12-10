@@ -70,7 +70,6 @@ import {
   progress,
   servicesOf,
   shownServices,
-  subTasks,
   taskFields,
   typeOf,
   versionsOf,
@@ -104,6 +103,7 @@ import {
   cardFieldsOf,
   useCardDisplay,
   useTaskAgents,
+  useTaskMenu,
 } from './TaskCardParts';
 import { openBlockers } from './TaskLinks';
 import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
@@ -279,6 +279,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
   }, [cursor]);
 
   const { openMenuAt } = useOverlay();
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: setOpenId });
 
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target;
@@ -344,7 +345,9 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
       )?.getBoundingClientRect();
       if (box) openMenuAt(box.left + 24, box.top + 24, items);
     };
-    if (key === 'Enter') {
+    if (key === 'ContextMenu' || (event.shiftKey && key === 'F10')) {
+      menu(taskMenu(current));
+    } else if (key === 'Enter') {
       event.preventDefault();
       setOpenId(current.id);
     } else if (key === 'x') {
@@ -1022,22 +1025,9 @@ function Column({
 }: ColumnProps) {
   const list = useRef<HTMLUListElement>(null);
   const [adding, setAdding] = useState(false);
-  const { openMenu, confirm } = useOverlay();
+  const { openMenu } = useOverlay();
   const readOnly = useReadOnly();
-
-  async function deleteTask(task: Task) {
-    const subs = subTasks(project.tasks, task.id).length;
-    const ok = await confirm({
-      title: `Delete “${task.title}”?`,
-      body:
-        subs > 0
-          ? `Its ${subs} sub-task${subs === 1 ? '' : 's'} go with it. This cannot be undone.`
-          : 'This cannot be undone.',
-      confirmLabel: 'Delete task',
-      danger: true,
-    });
-    if (ok) await actions.deleteTask(project.id, task.id);
-  }
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: handlers.onOpen });
 
   // The card the pointer is above the middle of comes after the drop point.
   function dragOver(event: DragEvent) {
@@ -1051,23 +1041,6 @@ function Column({
     const beforeId = below?.dataset.taskId ?? null;
     if (drop?.beforeId !== beforeId) handlers.onDragOver({ status, beforeId, lane });
   }
-
-  const statusItems = (task: Task): MenuItem[] => [
-    ...STATUSES.map((option) => ({
-      label: option.label,
-      checked: task.status === option.id,
-      onSelect: () => void actions.updateTask(project.id, task.id, { ...taskFields(task), status: option.id }),
-    })),
-    'separator',
-  ];
-  const endItems = (task: Task): MenuItem[] => [
-    'separator',
-    {
-      label: task.archived ? 'Restore' : 'Archive',
-      onSelect: () => void actions.updateTask(project.id, task.id, { ...taskFields(task), archived: !task.archived }),
-    },
-    { label: 'Delete task…', danger: true, onSelect: () => void deleteTask(task) },
-  ];
 
   const indicator = <li aria-hidden="true" className="h-0.5 rounded-full bg-accent" />;
 
@@ -1147,17 +1120,7 @@ function Column({
                 dragging={task.id === dragId}
                 onOpen={(event) => onCardClick(task, event)}
                 readOnly={readOnly}
-                onContextMenu={(e) =>
-                  openMenu(e, [
-                    { label: 'Open', onSelect: () => handlers.onOpen(task.id) },
-                    'separator',
-                    ...(readOnly ? [] : statusItems(task)),
-                    'separator',
-                    { label: 'Copy key', onSelect: () => void navigator.clipboard.writeText(keyOf(project, task)) },
-                    { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(task.title) },
-                    ...(readOnly ? [] : endItems(task)),
-                  ])
-                }
+                menu={() => taskMenu(task)}
                 onDragStart={() => handlers.onDragStart(task.id)}
                 onDragEnd={handlers.onDragEnd}
               />
@@ -1197,7 +1160,8 @@ type CardProps = {
   onOpen: (event: MouseEvent) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
-  onContextMenu: (event: MouseEvent) => void;
+  /** Its menu: on a right click, the context-menu key or Shift+F10. */
+  menu: () => MenuItem[];
   /** A shared board that takes no change: the card does not drag. */
   readOnly: boolean;
 };
@@ -1213,8 +1177,9 @@ function Card({
   onOpen,
   onDragStart,
   onDragEnd,
-  onContextMenu,
+  menu,
 }: CardProps) {
+  const { openMenu, menuKey } = useOverlay();
   const services = servicesOf(project, task);
   const service = services[0];
   const people = useTaskAssignees(project, task);
@@ -1255,12 +1220,13 @@ function Card({
       draggable={!readOnly}
       onClick={onOpen}
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+        if (event.target !== event.currentTarget || menuKey(event, menu)) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
         event.stopPropagation();
         event.currentTarget.click();
       }}
-      onContextMenu={onContextMenu}
+      onContextMenu={(event) => openMenu(event, menu())}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', task.title);

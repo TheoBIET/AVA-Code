@@ -1621,6 +1621,8 @@ export type Backend = {
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
+  /** Another name for a session; its folder and branch keep theirs. */
+  renameSession: (projectId: string, path: string, name: string) => Promise<void>;
   /** Chooses the worktree the explorer works in; null is the project's folder. */
   setWorkspace: (projectId: string, path: string | null) => Promise<Project>;
   addService: (projectId: string, name: string, repoUrl: string) => Promise<Project>;
@@ -1926,6 +1928,7 @@ const tauriBackend: Backend = {
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
+  renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
   setWorkspace: (projectId, path) => invoke('set_workspace', { projectId, path }),
   addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
   inspectService: (projectId, serviceId) => invoke('inspect_service', { projectId, serviceId }),

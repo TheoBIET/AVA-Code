@@ -1,3 +1,4 @@
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { ChevronRight, Lock } from 'lucide-react';
 import {
   type KeyboardEvent,
@@ -12,6 +13,36 @@ import {
 import type { VaultNote } from '@/lib/api';
 
 import { FileIcon, FolderIcon } from './FileExplorer';
+import { type MenuItem, useOverlay } from './Overlay';
+
+/** A row of the tree, for its menu: a note (its path ends in `.md`) or a folder. */
+export type NoteRow = { path: string; name: string; folder: boolean };
+
+/**
+ * A note's or a folder's menu, as Obsidian's file explorer: open it, here or in Obsidian, copy a link to it or its
+ * path, show it in Finder. `root` is the folder the tree's paths start from, on disk.
+ */
+export function noteMenu(root: string, row: NoteRow, onOpen: (path: string) => void): MenuItem[] {
+  const absolute = `${root}/${row.path}`;
+  const copy = (text: string) => () => void navigator.clipboard.writeText(text);
+  return [
+    ...(row.folder
+      ? []
+      : [
+          { label: 'Open', onSelect: () => onOpen(row.path) },
+          {
+            label: 'Open in Obsidian',
+            onSelect: () => void openUrl(`obsidian://open?path=${encodeURIComponent(absolute)}`),
+          },
+          'separator' as const,
+          { label: 'Copy wikilink', hint: `[[${row.name}]]`, onSelect: copy(`[[${row.name}]]`) },
+        ]),
+    { label: 'Copy path', onSelect: copy(absolute) },
+    { label: 'Copy relative path', onSelect: copy(row.path) },
+    'separator',
+    { label: 'Show in Finder', onSelect: () => void revealItemInDir(absolute) },
+  ];
+}
 
 type Folder = { kind: 'folder'; path: string; name: string; children: Entry[] };
 type Leaf = { kind: 'note'; path: string; name: string; note: VaultNote };
@@ -95,6 +126,7 @@ export function NoteTree({
   readOnly = () => false,
   label,
   collapse = 0,
+  menu,
 }: {
   notes: VaultNote[];
   selected: string | null;
@@ -110,7 +142,11 @@ export function NoteTree({
   label: string;
   /** Bumped by the panel's “Collapse folders” button: every folder closes. */
   collapse?: number;
+  /** A row's menu: on a right click, the context-menu key or Shift+F10. */
+  menu?: (row: NoteRow) => MenuItem[];
 }) {
+  const { openMenu, openMenuAt } = useOverlay();
+  const rowOf = (entry: Entry): NoteRow => ({ path: entry.path, name: entry.name, folder: entry.kind === 'folder' });
   const query = filter.trim().toLowerCase();
   const shown = useMemo(
     () => (query ? notes.filter((n) => n.path.toLowerCase().includes(query)) : notes),
@@ -190,7 +226,12 @@ export function NoteTree({
         ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(next.entry.path)}"]`)
         ?.scrollIntoView({ block: 'nearest' });
     };
-    if (event.key === 'ArrowDown') move(at + 1);
+    if (row && menu && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      const box = tree.current
+        ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(row.entry.path)}"]`)
+        ?.getBoundingClientRect();
+      if (box) openMenuAt(box.left + 24, box.bottom, menu(rowOf(row.entry)));
+    } else if (event.key === 'ArrowDown') move(at + 1);
     else if (event.key === 'ArrowUp') move(at < 0 ? 0 : at - 1);
     else if (event.key === 'Home') move(0);
     else if (event.key === 'End') move(rows.length - 1);
@@ -242,6 +283,11 @@ export function NoteTree({
               setCursor(entry.path);
               if (isFolder) setFolder(entry.path);
               else onSelect(entry.path);
+            }}
+            onContextMenu={(e) => {
+              if (!menu) return;
+              setCursor(entry.path);
+              openMenu(e, menu(rowOf(entry)));
             }}
             style={{ paddingLeft: depth * 12 + 6 }}
             className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${

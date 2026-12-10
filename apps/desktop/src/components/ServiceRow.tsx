@@ -70,6 +70,8 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
           ...(canRead ? ([{ label: 'Read the repository again', onSelect: onInspect }] as const) : []),
           ...(repo ? (['separator'] as const) : []),
           { label: 'Edit', onSelect: () => setEditing(true) },
+          { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(service.name) },
+          'separator',
           { label: 'Remove…', danger: true, onSelect: () => void remove() },
         ])
       }

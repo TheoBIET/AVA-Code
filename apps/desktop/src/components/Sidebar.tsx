@@ -57,7 +57,7 @@ export function Sidebar({
 }: Props) {
   // The tooltip lives outside the scrolling list, so the list never clips it.
   const [tip, setTip] = useState<{ label: string; top: number } | null>(null);
-  const { openMenu } = useOverlay();
+  const { openMenu, menuKey } = useOverlay();
   const entries = normalizeRail(rail, projects);
   // Drag and drop: a project or a folder moves between items; a project dropped onto another makes a folder.
   const [dragging, setDragging] = useState<string | null>(null);
@@ -108,6 +108,7 @@ export function Sidebar({
             setTip(null);
             openMenu(e, projectMenu(project));
           }}
+          onKeyDown={(e) => menuKey(e, () => projectMenu(project)) && setTip(null)}
           {...dragProps(project.id, false)}
           className={`relative block rounded-[11px] transition-[transform,opacity,box-shadow] duration-100 active:translate-y-px ${
             dragging === project.id ? 'opacity-40' : ''

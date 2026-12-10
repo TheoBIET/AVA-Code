@@ -30,7 +30,7 @@ import { sessionState } from '@/lib/sessionState';
 import { timeAgo } from '@/lib/time';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { useOverlay } from './Overlay';
+import { type MenuItem, useOverlay } from './Overlay';
 import { PetAvatar } from './pets/PetAvatar';
 import { ProviderIcon } from './ProviderIcon';
 import { Button, IconButton, Input } from './ui';
@@ -90,22 +90,7 @@ export function SessionsView({ project, actions }: Props) {
     await load();
   }
 
-  async function remove(session: Session, deleteBranch: boolean) {
-    const lost = session.changes > 0 ? ` Its ${plural(session.changes, 'uncommitted change')} will be lost.` : '';
-    const ok = await confirm({
-      title: deleteBranch ? `Remove ${session.name} and its branch?` : `Remove ${session.name}?`,
-      body: deleteBranch
-        ? `Its folder and the branch ${session.branch ?? ''} are deleted, with commits that are on no other branch.${lost}`
-        : `Its folder is deleted; the branch ${session.branch ?? ''} stays, to pick up again or merge.${lost}`,
-      confirmLabel: deleteBranch ? 'Remove session and branch' : 'Remove session',
-      danger: true,
-    });
-    if (ok) {
-      await run('Couldn’t remove the session', () => api.removeSession(project.id, session.path, deleteBranch), [
-        session.path,
-      ]);
-    }
-  }
+  const { menu: sessionMenu, remove } = useSessionMenu(project, run);
 
   /** Merged sessions go, but one with uncommitted changes stays: that work is not in git yet. */
   async function removeMerged(merged: Session[]) {
@@ -133,35 +118,7 @@ export function SessionsView({ project, actions }: Props) {
 
   function menu(event: MouseEvent, session: Session) {
     event.preventDefault();
-    openMenu(event, [
-      ...installed.map((kind) => ({
-        label: `Open ${agentName(kind)}`,
-        disabled: session.missing,
-        onSelect: () => void run('Couldn’t start the agent', () => api.sessionAgent(project.id, session.path, kind)),
-      })),
-      'separator',
-      {
-        label: 'Open in editor',
-        disabled: session.missing,
-        onSelect: () => void run('Couldn’t open the editor', () => api.openSession(project.id, session.path, 'editor')),
-      },
-      {
-        label: 'Open in Terminal',
-        disabled: session.missing,
-        onSelect: () => void run('Couldn’t open Terminal', () => api.openSession(project.id, session.path, 'terminal')),
-      },
-      { label: 'Show in Finder', disabled: session.missing, onSelect: () => void revealItemInDir(session.path) },
-      'separator',
-      { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(session.path) },
-      ...(session.branch
-        ? [{ label: 'Copy branch name', onSelect: () => void navigator.clipboard.writeText(session.branch ?? '') }]
-        : []),
-      'separator',
-      { label: 'Remove…', danger: true, onSelect: () => void remove(session, false) },
-      ...(session.branch
-        ? [{ label: 'Remove with its branch…', danger: true, onSelect: () => void remove(session, true) }]
-        : []),
-    ]);
+    openMenu(event, sessionMenu(session));
   }
 
   const folder = project.path ? baseName(project.path) : '';
@@ -652,6 +609,73 @@ function NewSessionDialog({
       </form>
     </div>
   );
+}
+
+/** Runs a change to the sessions, `gone` leaving the list at once; a failure says why in a toast. */
+type RunSessions = (error: string, task: () => Promise<unknown>, gone?: string[]) => Promise<void>;
+
+/**
+ * A session's menu, in the Sessions tab and the sidebar, as Orca's and VS Code's: start an agent in it, open it
+ * elsewhere, rename it (where `onRename` is given), copy its path or branch, then remove it, asked first.
+ */
+export function useSessionMenu(
+  project: Project,
+  run: RunSessions,
+  onRename?: (session: Session) => void,
+): { menu: (session: Session) => MenuItem[]; remove: (session: Session, deleteBranch: boolean) => Promise<void> } {
+  const installed = useInstalledAgents();
+  const { confirm } = useOverlay();
+
+  async function remove(session: Session, deleteBranch: boolean) {
+    const lost = session.changes > 0 ? ` Its ${plural(session.changes, 'uncommitted change')} will be lost.` : '';
+    const ok = await confirm({
+      title: deleteBranch ? `Remove ${session.name} and its branch?` : `Remove ${session.name}?`,
+      body: deleteBranch
+        ? `Its folder and the branch ${session.branch ?? ''} are deleted, with commits that are on no other branch.${lost}`
+        : `Its folder is deleted; the branch ${session.branch ?? ''} stays, to pick up again or merge.${lost}`,
+      confirmLabel: deleteBranch ? 'Remove session and branch' : 'Remove session',
+      danger: true,
+    });
+    if (ok) {
+      await run('Couldn’t remove the session', () => api.removeSession(project.id, session.path, deleteBranch), [
+        session.path,
+      ]);
+    }
+  }
+
+  const menu = (session: Session): MenuItem[] => [
+    ...installed.map((kind) => ({
+      label: `Open ${agentName(kind)}`,
+      mark: <ProviderIcon kind={kind} className="size-3.5" />,
+      disabled: session.missing,
+      onSelect: () => void run('Couldn’t start the agent', () => api.sessionAgent(project.id, session.path, kind)),
+    })),
+    'separator',
+    {
+      label: 'Open in editor',
+      disabled: session.missing,
+      onSelect: () => void run('Couldn’t open the editor', () => api.openSession(project.id, session.path, 'editor')),
+    },
+    {
+      label: 'Open in Terminal',
+      disabled: session.missing,
+      onSelect: () => void run('Couldn’t open Terminal', () => api.openSession(project.id, session.path, 'terminal')),
+    },
+    { label: 'Show in Finder', disabled: session.missing, onSelect: () => void revealItemInDir(session.path) },
+    'separator',
+    ...(onRename && session.id !== null ? [{ label: 'Rename…', onSelect: () => onRename(session) }] : []),
+    { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(session.path) },
+    ...(session.branch
+      ? [{ label: 'Copy branch name', onSelect: () => void navigator.clipboard.writeText(session.branch ?? '') }]
+      : []),
+    'separator',
+    { label: 'Remove…', danger: true, onSelect: () => void remove(session, false) },
+    ...(session.branch
+      ? [{ label: 'Remove with its branch…', danger: true, onSelect: () => void remove(session, true) }]
+      : []),
+  ];
+
+  return { menu, remove };
 }
 
 /** The agents installed on this Mac, Claude Code first. */

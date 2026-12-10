@@ -3,7 +3,7 @@ import { type PointerEvent, useState } from 'react';
 
 import { commandShortcut } from '@/lib/commands';
 
-import { useOverlay } from './Overlay';
+import { type MenuItem, useOverlay } from './Overlay';
 import { TerminalPane } from './TerminalPane';
 
 export type PanelTerminal = { id: string; title: string; name: string | null };
@@ -62,7 +62,7 @@ export function TerminalPanel({
   onOpenFile: (path: string, line: number) => void;
   onOpenUrl?: (url: string) => void;
 }) {
-  const { openMenu } = useOverlay();
+  const { openMenu, menuKey } = useOverlay();
   const [renaming, setRenaming] = useState<string | null>(null);
   const shown = visible && state.open;
 
@@ -117,6 +117,24 @@ export function TerminalPanel({
         {state.terminals.map((t) => {
           const selected = t.id === state.active;
           const label = t.name ?? t.title;
+          const others = state.terminals.filter((o) => o.id !== t.id);
+          const items = (): MenuItem[] => [
+            { label: 'New terminal', icon: Plus, onSelect: () => onState(newPanelTerminal) },
+            'separator',
+            { label: 'Rename…', onSelect: () => setRenaming(t.id) },
+            { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(label) },
+            { label: 'Hide the panel', onSelect: () => onState((s) => ({ ...s, open: false })) },
+            'separator',
+            {
+              label: 'Kill other terminals',
+              disabled: others.length === 0,
+              danger: true,
+              onSelect: () => {
+                for (const o of others) close(o.id);
+              },
+            },
+            { label: 'Kill terminal', icon: Trash2, danger: true, onSelect: () => close(t.id) },
+          ];
           return (
             <div
               key={t.id}
@@ -125,16 +143,13 @@ export function TerminalPanel({
               aria-selected={selected}
               title="Double-click to rename"
               onClick={() => onState((s) => ({ ...s, active: t.id }))}
-              onKeyDown={(e) => e.key === 'Enter' && onState((s) => ({ ...s, active: t.id }))}
+              onKeyDown={(e) => {
+                if (menuKey(e, items)) return;
+                if (e.key === 'Enter') onState((s) => ({ ...s, active: t.id }));
+              }}
               onDoubleClick={() => setRenaming(t.id)}
               onAuxClick={(e) => e.button === 1 && close(t.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openMenu(e, [
-                  { label: 'Rename', onSelect: () => setRenaming(t.id) },
-                  { label: 'Kill terminal', icon: Trash2, danger: true, onSelect: () => close(t.id) },
-                ]);
-              }}
+              onContextMenu={(e) => openMenu(e, items())}
               className={`group flex h-6 max-w-52 items-center gap-1.5 rounded-md pr-1 pl-2 text-xs ${
                 selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
               }`}

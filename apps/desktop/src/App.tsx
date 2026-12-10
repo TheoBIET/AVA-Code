@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
@@ -141,6 +141,13 @@ export function App() {
     return [
       { label: 'Open', onSelect: () => openProject(project.id, 'overview') },
       { label: 'Open tasks', onSelect: () => openProject(project.id, 'tasks') },
+      {
+        label: 'Project settings',
+        onSelect: () => {
+          openProject(project.id);
+          setSettings('project');
+        },
+      },
       ...(website
         ? ([
             'separator',
@@ -154,6 +161,12 @@ export function App() {
           ] satisfies MenuItem[])
         : []),
       'separator',
+      ...(project.path
+        ? ([
+            { label: 'Show in Finder', onSelect: () => void revealItemInDir(project.path ?? '') },
+            { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(project.path ?? '') },
+          ] satisfies MenuItem[])
+        : []),
       { label: 'Copy project ID', onSelect: () => void navigator.clipboard.writeText(project.id) },
       'separator',
       { label: 'Delete project…', danger: true, onSelect: () => void deleteProject(project) },

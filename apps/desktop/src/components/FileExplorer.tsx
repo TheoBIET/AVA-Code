@@ -238,7 +238,7 @@ export function FileExplorer({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- when the shown file changes
   }, [activeFile, autoReveal, view]);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const { openMenu, confirm } = useOverlay();
+  const { openMenu, openMenuAt, confirm } = useOverlay();
   // The session chosen on the left, or the project's folder.
   const root = project.workspace ?? project.path;
 
@@ -611,6 +611,11 @@ export function FileExplorer({
   function menu(event: ReactMouseEvent, entry: FileEntry) {
     if (!root) return;
     if (!picked.has(entry.path)) select(entry.path);
+    openMenu(event, entryItems(entry, root));
+  }
+
+  /** An entry's menu, as VS Code's explorer: new, clipboard, copy its path, open it elsewhere, rename, delete. */
+  function entryItems(entry: FileEntry, root: string): MenuItem[] {
     const targets = targetsOf(entry.path);
     const absolute = `${root}/${entry.path}`;
     const canPaste = clipboard?.projectId === project.id;
@@ -625,7 +630,7 @@ export function FileExplorer({
       onSelect,
       shortcut: keys ? shortcutLabel(keys) : undefined,
     });
-    openMenu(event, [
+    return [
       item('New file', FilePlus2, () => startNew(entry, false)),
       item('New folder', FolderPlus, () => startNew(entry, true)),
       'separator',
@@ -645,6 +650,7 @@ export function FileExplorer({
       'separator',
       item('Copy path', Link, () => void navigator.clipboard.writeText(absolute), 'mod+alt+c'),
       item('Copy relative path', Link, () => void navigator.clipboard.writeText(entry.path), 'mod+alt+shift+c'),
+      item('Copy name', Link, () => void navigator.clipboard.writeText(entry.name)),
       'separator',
       ...(entry.dir ? [] : [item('Open', PanelTop, () => onOpenFile(entry.path, { pin: true }))]),
       ...(/\.html?$/i.test(entry.name) ? [item('Open in browser', Globe, () => void openServed(entry.path))] : []),
@@ -662,7 +668,7 @@ export function FileExplorer({
         ),
         danger: true,
       },
-    ]);
+    ];
   }
 
   /** The tree's empty space: the folder itself. */
@@ -748,7 +754,11 @@ export function FileExplorer({
     };
     const mod = event.metaKey || event.ctrlKey;
     if (editing) return;
-    if (row && (event.key === 'Enter' || event.key === 'F2') && !mod) {
+    if (row && root && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      // The selected row's menu, under its name.
+      const box = tree.current?.querySelector(`[data-path="${CSS.escape(row.entry.path)}"]`)?.getBoundingClientRect();
+      if (box) openMenuAt(box.left + 24, box.bottom, entryItems(row.entry, root));
+    } else if (row && (event.key === 'Enter' || event.key === 'F2') && !mod) {
       // As VS Code on a Mac: Enter renames, ⌘↓ opens.
       setEditing({ kind: 'rename', path: row.entry.path });
     } else if (row && mod && event.key === 'ArrowDown') open(row.entry);

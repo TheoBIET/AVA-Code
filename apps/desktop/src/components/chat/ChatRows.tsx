@@ -5,6 +5,7 @@ import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import type { ChatRow } from '@/lib/chatRows';
 
 import { MarkdownPreview } from '../MarkdownPreview';
+import { type MenuItem, useOverlay } from '../Overlay';
 import { Button, IconButton } from '../ui';
 
 export type ToolRow = Extract<ChatRow, { kind: 'tool' }>;
@@ -211,6 +212,33 @@ function Actions({ text, at }: { text: string; at?: number }) {
   );
 }
 
+/** A message as a Markdown quote. */
+const quoted = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n');
+
+/** A message's menu: copy it, or the words selected in it, and quote it in the reply. */
+function messageMenu(text: string, onQuote?: (quote: string) => void): MenuItem[] {
+  const selected = window.getSelection()?.toString().trim() ?? '';
+  const copy = (value: string) => () => void navigator.clipboard.writeText(value);
+  return [
+    ...(selected ? [{ label: 'Copy selection', onSelect: copy(selected) }] : []),
+    { label: 'Copy message', onSelect: copy(text) },
+    { label: 'Copy as quote', onSelect: copy(quoted(text)) },
+    ...(onQuote
+      ? [
+          'separator' as const,
+          {
+            label: selected ? 'Quote the selection' : 'Quote in reply',
+            onSelect: () => onQuote(quoted(selected || text)),
+          },
+        ]
+      : []),
+  ];
+}
+
 export function Row({
   row,
   projectId,
@@ -218,6 +246,7 @@ export function Row({
   onOpenFile,
   onAnswer,
   onRestart,
+  onQuote,
 }: {
   row: Exclude<ChatRow, { kind: 'tool' }>;
   projectId: string;
@@ -225,18 +254,24 @@ export function Row({
   onOpenFile: (path: string) => void;
   onAnswer: (request: string, allow: boolean, always: boolean) => void;
   onRestart: () => void;
+  /** Puts a quote of a message in the reply being written. */
+  onQuote?: (quote: string) => void;
 }) {
+  const { openMenu } = useOverlay();
   switch (row.kind) {
     case 'user':
       return (
-        <div className="group relative">
+        <div className="group relative" onContextMenu={(e) => openMenu(e, messageMenu(row.text, onQuote))}>
           <p className="rounded-lg bg-hover px-3 py-2 break-words whitespace-pre-wrap">{row.text}</p>
           <Actions text={row.text} at={row.at} />
         </div>
       );
     case 'assistant':
       return (
-        <div className="group chat-markdown relative">
+        <div
+          className="group chat-markdown relative"
+          onContextMenu={(e) => !row.streaming && openMenu(e, messageMenu(row.text, onQuote))}
+        >
           <MarkdownPreview projectId={projectId} text={row.text} path="" onOpenFile={onOpenFile} inline />
           {!row.streaming && <Actions text={row.text} at={row.at} />}
         </div>

@@ -22,7 +22,7 @@ import { FileIcon } from './FileExplorer';
 import { useHermesInstall } from './HermesView';
 import { MarkdownEditor } from './MarkdownEditor';
 import { HermesEntries, VAULT_KEY, VaultSyncBar } from './MemoryView';
-import { NotesPanel, NoteTree, useNotesPanel } from './NoteTree';
+import { NotesPanel, NoteTree, noteMenu, useNotesPanel } from './NoteTree';
 import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, IconButton } from './ui';
@@ -266,6 +266,7 @@ export function VaultView({ project }: { project?: string }) {
           readOnly={ownedByHermes}
           label="Vault notes"
           collapse={collapse}
+          menu={(row) => noteMenu(vault, row, goTo)}
         />
       )}
       <VaultSyncBar vault={vault} />

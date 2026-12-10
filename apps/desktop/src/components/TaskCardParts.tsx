@@ -11,12 +11,15 @@ import {
   useState,
 } from 'react';
 
-import { type AgentProcess, type CardField, type Project, api } from '@/lib/api';
+import { type AgentProcess, type CardField, type Project, type Task, type TaskFields, api } from '@/lib/api';
 import { native } from '@/lib/native';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
+import { PRIORITIES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf } from '@/lib/tasks';
+import type { ProjectActions } from '@/lib/useProjects';
 import { useBots, useMemberStates } from '@/lib/workforce';
 
+import { assigneeItems, useEveryone } from './Assignees';
 import { type MenuItem, useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
@@ -293,4 +296,99 @@ export function CardFieldsButton({
       )}
     </div>
   );
+}
+
+/**
+ * A task's menu, the same on a board card and a list row (right click, the context-menu key or Shift+F10): open it,
+ * change its status, people, type or priority, copy it, then archive or delete it, last and asked first.
+ */
+export function useTaskMenu({
+  project,
+  actions,
+  readOnly,
+  onOpen,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  readOnly: boolean;
+  onOpen: (taskId: string) => void;
+}): (task: Task) => MenuItem[] {
+  const { confirm } = useOverlay();
+  const everyone = useEveryone(project);
+  return (task) => {
+    const save = (changes: Partial<TaskFields>) =>
+      void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
+    const assignees = task.assignees ?? [];
+    const copy = (text: string) => () => void navigator.clipboard.writeText(text);
+    async function remove() {
+      const subs = subTasks(project.tasks, task.id).length;
+      const ok = await confirm({
+        title: `Delete “${task.title}”?`,
+        body: subs
+          ? `Its ${subs} sub-task${subs === 1 ? '' : 's'} go with it. This cannot be undone.`
+          : 'This cannot be undone.',
+        confirmLabel: 'Delete task',
+        danger: true,
+      });
+      if (ok) await actions.deleteTask(project.id, task.id);
+    }
+    const changes: MenuItem[] = readOnly
+      ? []
+      : [
+          'separator',
+          {
+            label: 'Status',
+            submenu: STATUSES.map((s) => ({
+              label: s.label,
+              checked: task.status === s.id,
+              onSelect: () => save({ status: s.id }),
+            })),
+          },
+          {
+            label: 'Assign',
+            submenu: assigneeItems({
+              everyone,
+              committers: [],
+              isOn: (id) => assignees.includes(id),
+              onToggle: (id) =>
+                save({ assignees: assignees.includes(id) ? assignees.filter((a) => a !== id) : [...assignees, id] }),
+            }),
+          },
+          {
+            label: 'Type',
+            submenu: TASK_TYPES.map((t) => ({
+              label: t.label,
+              checked: typeOf(task) === t.id,
+              onSelect: () => save({ type: t.id }),
+            })),
+          },
+          {
+            label: 'Priority',
+            submenu: [
+              { label: 'No priority', checked: task.priority === null, onSelect: () => save({ priority: null }) },
+              ...PRIORITIES.map((p) => ({
+                label: p.label,
+                checked: task.priority === p.id,
+                onSelect: () => save({ priority: p.id }),
+              })),
+            ],
+          },
+        ];
+    return [
+      { label: 'Open', onSelect: () => onOpen(task.id) },
+      ...changes,
+      'separator',
+      ...(task.number ? [{ label: 'Copy key', hint: keyOf(project, task), onSelect: copy(keyOf(project, task)) }] : []),
+      { label: 'Copy title', onSelect: copy(task.title) },
+      ...(task.pullRequest ? [{ label: 'Copy pull request link', onSelect: copy(task.pullRequest) }] : []),
+      ...(task.issue ? [{ label: 'Copy issue link', onSelect: copy(task.issue) }] : []),
+      ...(readOnly
+        ? []
+        : [
+            'separator' as const,
+            { label: task.archived ? 'Restore' : 'Archive', onSelect: () => save({ archived: !task.archived }) },
+            { label: 'Delete task…', danger: true, onSelect: () => void remove() },
+          ]),
+    ];
+  };
 }

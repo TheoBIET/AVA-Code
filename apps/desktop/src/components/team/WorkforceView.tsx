@@ -15,7 +15,7 @@ import {
   useMemberStates,
 } from '@/lib/workforce';
 
-import { useOverlay } from '../Overlay';
+import { type MenuItem, useOverlay } from '../Overlay';
 import { ProjectLogo } from '../ProjectLogo';
 import type { ProjectTab } from '../ProjectView';
 import { ProviderIcon } from '../ProviderIcon';
@@ -76,6 +76,44 @@ export function WorkforceView({
   const active = members.filter((m) => m.member.enabled && m.state && m.state.state !== 'offline');
 
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? 'A project';
+
+  /** Asks, then the bot goes at once; a failure brings it back and says why. Resolves to whether it was asked to. */
+  async function deleteBot(id: string, name: string): Promise<boolean> {
+    const ok = await overlay.confirm({
+      title: `Delete ${name}?`,
+      body: 'It leaves every project’s team, and its tasks go back to nobody. Its memory stays in the vault.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (ok) {
+      const before = bots;
+      void optimistic({
+        apply: () => setBots((bots ?? []).filter((b) => b.id !== id)),
+        call: () => api.deleteBot(id),
+        commit: setBots,
+        rollback: () => before && setBots(before),
+        error: `Couldn’t delete ${name}`,
+      });
+    }
+    return ok;
+  }
+
+  /** A bot's menu: edit it, make a copy, copy its name, then delete it. */
+  const botMenu = (bot: Bot): MenuItem[] => [
+    { label: 'Edit…', onSelect: () => setEditing(bot) },
+    {
+      label: 'Duplicate',
+      onSelect: () =>
+        void optimistic({
+          call: () => api.saveBot({ ...bot, id: null, name: `${bot.name} copy` }),
+          commit: setBots,
+          error: `Couldn’t duplicate ${bot.name}`,
+        }),
+    },
+    { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(bot.name) },
+    'separator',
+    { label: 'Delete…', danger: true, onSelect: () => void deleteBot(bot.id, bot.name) },
+  ];
 
   return (
     <div className="min-h-0 flex-1 animate-enter overflow-y-auto">
@@ -202,6 +240,8 @@ export function WorkforceView({
                     <button
                       type="button"
                       onClick={() => setEditing(bot)}
+                      onContextMenu={(e) => overlay.openMenu(e, botMenu(bot))}
+                      onKeyDown={(e) => overlay.menuKey(e, () => botMenu(bot))}
                       className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors duration-100 hover:bg-hover"
                     >
                       <BotAvatar bot={bot} />
@@ -275,31 +315,7 @@ export function WorkforceView({
           onSave={async (input) => {
             setBots(await api.saveBot(input));
           }}
-          onDelete={
-            editing.id
-              ? async () => {
-                  const id = editing.id ?? '';
-                  const ok = await overlay.confirm({
-                    title: `Delete ${editing.name}?`,
-                    body: 'It leaves every project’s team, and its tasks go back to nobody. Its memory stays in the vault.',
-                    confirmLabel: 'Delete',
-                    danger: true,
-                  });
-                  if (ok) {
-                    // Gone at once; a failure brings it back and says why.
-                    const before = bots;
-                    void optimistic({
-                      apply: () => setBots((bots ?? []).filter((b) => b.id !== id)),
-                      call: () => api.deleteBot(id),
-                      commit: setBots,
-                      rollback: () => before && setBots(before),
-                      error: `Couldn’t delete ${editing.name}`,
-                    });
-                  }
-                  return ok;
-                }
-              : undefined
-          }
+          onDelete={editing.id ? () => deleteBot(editing.id ?? '', editing.name) : undefined}
           onClose={() => setEditing(null)}
         />
       )}

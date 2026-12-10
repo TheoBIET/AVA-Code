@@ -349,6 +349,7 @@ pub fn run() {
             sessions::remove_session,
             sessions::set_workspace,
             sessions::import_sessions,
+            sessions::rename_session,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_stage_drop,

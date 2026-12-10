@@ -338,6 +338,7 @@ export function ChatPane({
                     onOpenFile={onOpenFile}
                     onAnswer={answer}
                     onRestart={() => setGeneration((g) => g + 1)}
+                    onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
                     agent={agent}
                   />
                 ),

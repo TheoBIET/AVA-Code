@@ -58,7 +58,7 @@ import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
-import { AgentsPill, useCardDisplay } from './TaskCardParts';
+import { AgentsPill, useCardDisplay, useTaskMenu } from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 
 type Props = {
@@ -565,10 +565,9 @@ function Rows({
   const claim = useClaim(task.id);
   const agents = useCardDisplay().agentsOf(task.id);
   const [open, setOpen] = useState(false);
-  const { openMenu, openMenuAt, confirm } = useOverlay();
+  const { openMenu, menuKey } = useOverlay();
   const subs = order(subTasks(project.tasks, task.id));
   const people = useTaskAssignees(project, task);
-  const everyone = useEveryone(project);
   const { done, total } = progress(project.tasks, task.id);
   const estimate = estimateOf(project.tasks, task);
   const due = dueLabel(task);
@@ -577,80 +576,8 @@ function Rows({
   const service = services[0];
   const save = (changes: Partial<Task>) =>
     void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
-  const rowItems = () => [
-    { label: 'Open', onSelect: () => onOpen(task.id) },
-    ...(!readOnly
-      ? [
-          'separator' as const,
-          {
-            label: 'Move to status',
-            submenu: STATUSES.map((s) => ({
-              label: s.label,
-              checked: task.status === s.id,
-              onSelect: () => save({ status: s.id }),
-            })),
-          },
-          {
-            label: 'Assign',
-            submenu: assigneeItems({
-              everyone,
-              committers: [],
-              isOn: (id) => (task.assignees ?? []).includes(id),
-              onToggle: (id) =>
-                save({
-                  assignees: (task.assignees ?? []).includes(id)
-                    ? (task.assignees ?? []).filter((a) => a !== id)
-                    : [...(task.assignees ?? []), id],
-                }),
-            }),
-          },
-          {
-            label: 'Type',
-            submenu: TASK_TYPES.map((t) => ({
-              label: t.label,
-              checked: typeOf(task) === t.id,
-              onSelect: () => save({ type: t.id }),
-            })),
-          },
-          {
-            label: 'Priority',
-            submenu: [
-              { label: 'No priority', checked: task.priority === null, onSelect: () => save({ priority: null }) },
-              ...PRIORITIES.map((p) => ({
-                label: p.label,
-                checked: task.priority === p.id,
-                onSelect: () => save({ priority: p.id }),
-              })),
-            ],
-          },
-        ]
-      : []),
-    'separator' as const,
-    { label: 'Copy key', onSelect: () => void navigator.clipboard.writeText(keyOf(project, task)) },
-    { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(task.title) },
-    ...(!readOnly
-      ? [
-          'separator' as const,
-          { label: task.archived ? 'Restore' : 'Archive', onSelect: () => save({ archived: !task.archived }) },
-          {
-            label: 'Delete task…',
-            danger: true,
-            onSelect: () =>
-              void (async () => {
-                const ok = await confirm({
-                  title: `Delete “${task.title}”?`,
-                  body: subs.length
-                    ? `Its ${subs.length} sub-task${subs.length === 1 ? '' : 's'} go with it. This cannot be undone.`
-                    : 'This cannot be undone.',
-                  confirmLabel: 'Delete task',
-                  danger: true,
-                });
-                if (ok) await actions.deleteTask(project.id, task.id);
-              })(),
-          },
-        ]
-      : []),
-  ];
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen });
+  const rowItems = () => taskMenu(task);
   const statusMenu = (e: MouseEvent) => {
     if (readOnly) return; // The row opens the task instead.
     e.stopPropagation();
@@ -793,12 +720,8 @@ function Rows({
         onClick={() => onOpen(task.id)}
         onContextMenu={(e) => openMenu(e, rowItems())}
         onKeyDown={(e) => {
+          if (menuKey(e, rowItems)) return;
           if (e.key === 'Enter') onOpen(task.id);
-          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-            e.preventDefault();
-            const box = e.currentTarget.getBoundingClientRect();
-            openMenuAt(box.left + 24, box.top + 24, rowItems());
-          }
         }}
         style={{ ...gridOf(columns), paddingLeft: 8 + depth * 22 }}
         className={`group/row grid h-10 cursor-pointer items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 ${

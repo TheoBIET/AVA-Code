@@ -8,7 +8,7 @@ import { optimistic } from '@/lib/optimistic';
 import { newNotePath, ownedByHermes, resolveNote } from '@/lib/vaultLinks';
 
 import { MarkdownEditor } from './MarkdownEditor';
-import { NotesPanel, NoteTree } from './NoteTree';
+import { NotesPanel, NoteTree, noteMenu } from './NoteTree';
 import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, IconButton } from './ui';
@@ -203,6 +203,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
               storageKey={`ava.memory.open.${project.id}`}
               label="Project notes"
               collapse={collapse}
+              menu={(row) => noteMenu(memory.folder, row, (path) => prefix && show(prefix + path))}
             />
           )}
           <VaultSyncBar vault={vault} />
