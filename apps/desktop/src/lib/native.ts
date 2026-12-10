@@ -59,6 +59,9 @@ export type ChatStart = {
   mode: string | null;
   /** A note the chat starts with. */
   notice: string | null;
+  /** The model and reasoning effort picked in the chat; null leaves the agent's own. */
+  model: string | null;
+  effort: string | null;
 };
 
 export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {
@@ -67,7 +70,8 @@ export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => 
   events.onmessage = onEvent;
   return invoke('chat_open', { ...start, events });
 }
-export const chatSend = (id: number, text: string) => invoke<void>('chat_send', { id, text });
+export const chatSend = (id: number, text: string, attachments: string[] = []) =>
+  invoke<void>('chat_send', { id, text, attachments });
 export const chatAnswer = (id: number, request: string, allow: boolean, always: boolean) =>
   invoke<void>('chat_answer', { id, request, allow, always });
 export const chatInterrupt = (id: number) => invoke<void>('chat_interrupt', { id });

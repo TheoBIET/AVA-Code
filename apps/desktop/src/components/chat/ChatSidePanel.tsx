@@ -64,12 +64,14 @@ export function ChatSidePanel({
   visible,
   onJump,
   onOpenFile,
+  tabs: only = ['activity', 'changes', 'terminal'],
+  costLabel = 'Last turn',
 }: {
   /** Hidden, it stays mounted: its terminal keeps running. */
   shown: boolean;
   rows: ChatRow[];
-  /** The agent's process (from `chatOpen`), null while it is not running. */
-  process: number | null;
+  /** The agent's process (from `chatOpen`), null while it is not running; undefined for a chat with none to show. */
+  process?: number | null;
   running: boolean;
   projectId: string;
   workspace: string | null;
@@ -81,9 +83,14 @@ export function ChatSidePanel({
   visible: boolean;
   onJump: (tool: string) => void;
   onOpenFile: (path: string) => void;
+  /** The tabs it has: Hermes's chat has its activity alone. */
+  tabs?: Tab[];
+  /** What `cost` is the cost of: the last turn, or the whole conversation. */
+  costLabel?: string;
 }) {
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.chat.panelWidth')) || WIDTH);
-  const [tab, setTabState] = useState<Tab>(savedTab);
+  const [saved, setTabState] = useState<Tab>(savedTab);
+  const tab = only.includes(saved) ? saved : 'activity';
   // The terminal keeps its shell once opened, whichever tab shows.
   const [terminal, setTerminal] = useState(tab === 'terminal');
   if (tab === 'terminal' && !terminal) setTerminal(true);
@@ -122,10 +129,10 @@ export function ChatSidePanel({
   }
 
   const tabs: TabOption<Tab>[] = [
-    { id: 'activity', label: 'Activity' },
-    { id: 'changes', label: changes.length ? `Changes ${changes.length}` : 'Changes' },
-    { id: 'terminal', label: 'Terminal' },
-  ];
+    { id: 'activity' as const, label: 'Activity' },
+    { id: 'changes' as const, label: changes.length ? `Changes ${changes.length}` : 'Changes' },
+    { id: 'terminal' as const, label: 'Terminal' },
+  ].filter((t) => only.includes(t.id));
   const started = rows.find((r) => 'at' in r && r.at !== undefined);
   const startedAt = started && 'at' in started ? started.at : undefined;
 
@@ -133,7 +140,7 @@ export function ChatSidePanel({
     <aside
       aria-label="Chat details"
       style={{ width }}
-      className={`rounded-plate relative my-2 mr-2 min-h-0 max-w-[45%] shrink-0 flex-col bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${shown ? 'flex' : 'hidden'}`}
+      className={`relative my-2 mr-2 min-h-0 max-w-[45%] shrink-0 flex-col rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${shown ? 'flex' : 'hidden'}`}
     >
       <div
         role="separator"
@@ -146,22 +153,26 @@ export function ChatSidePanel({
         }}
         className="absolute inset-y-3 -left-1.5 z-10 w-2 cursor-col-resize rounded-full hover:bg-accent/30"
       />
-      <div className="shrink-0 px-2 pt-2 pb-1">
-        <Tabs
-          label="Chat details"
-          value={tab}
-          options={tabs}
-          onChange={setTab}
-          className="[&>button]:flex-1 [&>button]:justify-center"
-        />
-      </div>
+      {tabs.length > 1 ? (
+        <div className="shrink-0 px-2 pt-2 pb-1">
+          <Tabs
+            label="Chat details"
+            value={tab}
+            options={tabs}
+            onChange={setTab}
+            className="[&>button]:flex-1 [&>button]:justify-center"
+          />
+        </div>
+      ) : (
+        <h2 className="shrink-0 px-3.5 pt-3.5 pb-0.5 text-[13px] font-semibold">Activity</h2>
+      )}
       {tab === 'activity' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {task && project && (
             <Section
               title="Task"
               aside={
-                <span className="rounded-chip bg-accent-soft text-accent-text px-1.5 text-[11.5px] leading-5">
+                <span className="rounded-chip bg-accent-soft px-1.5 text-[11.5px] leading-5 text-accent-text">
                   {keyOf(project, task)}
                 </span>
               }
@@ -187,12 +198,14 @@ export function ChatSidePanel({
           <Section title="Tool calls" count={tools.length}>
             <ToolList tools={tools} onJump={onJump} />
           </Section>
-          <Section title="Processes">
-            <Processes process={process} running={running} live={visible} />
-          </Section>
+          {process !== undefined && (
+            <Section title="Processes">
+              <Processes process={process} running={running} live={visible} />
+            </Section>
+          )}
           <div className="mt-auto grid shrink-0 grid-cols-3 gap-2 px-3.5 py-3 shadow-[0_-1px_0_var(--color-border)]">
             <Figure label="Tool calls" value={String(tools.length)} />
-            <Figure label="Last turn" value={cost === null ? '—' : `$${cost.toFixed(2)}`} />
+            <Figure label={costLabel} value={cost === null ? '—' : `$${cost.toFixed(2)}`} />
             <Figure label="Time" value={startedAt === undefined ? '—' : formatElapsed(Date.now() - startedAt)} />
           </div>
         </div>
@@ -226,7 +239,7 @@ export function ChatSidePanel({
       )}
       {terminal && (
         <div
-          className={`rounded-b-plate min-h-0 flex-1 flex-col overflow-hidden ${tab === 'terminal' ? 'flex' : 'hidden'}`}
+          className={`min-h-0 flex-1 flex-col overflow-hidden rounded-b-plate ${tab === 'terminal' ? 'flex' : 'hidden'}`}
         >
           <TerminalPane
             projectId={projectId}
@@ -304,7 +317,7 @@ function ToolList({ tools, onJump }: { tools: ToolRow[]; onJump: (id: string) =>
               }`}
             >
               {live ? (
-                <Loader2 className="text-accent-text size-3.5 animate-spin" aria-label="Running" />
+                <Loader2 className="size-3.5 animate-spin text-accent-text" aria-label="Running" />
               ) : (
                 <Icon
                   className={`size-3.5 ${tool.status === 'failed' ? 'text-danger' : ''}`}

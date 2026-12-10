@@ -3,21 +3,75 @@
  * looks as it does in the app (screenshots, the website's GIFs). Never used in the app itself.
  */
 
-import type { ChatEvent, SlashCommand } from './api';
+import type { ChatEvent, ChatModel, SlashCommand } from './api';
 
 export type DemoChat = {
   stop: () => void;
   /** The click on the permission card. */
   answer: (request: string, allow: boolean) => void;
-  /** Something typed in the composer: answered with a short reply. */
-  send: (text: string) => void;
+  /** Something typed in the composer, with its files: answered with a short reply. */
+  send: (text: string, attachments?: string[]) => void;
   interrupt: () => void;
 };
 
 const ASK =
   'The invoice totals are one cent off when a coupon applies. Fix the rounding in the billing service, then run its tests.';
 
-const reply = (agent: string) => (agent === 'codex' ? 'gpt-5-codex' : 'claude-sonnet-4-5');
+const reply = (agent: string) => (agent === 'codex' ? 'gpt-5.2-codex' : 'claude-opus-5-5');
+
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The models each agent offers, as its CLI lists them. */
+const MODELS: Record<string, ChatModel[]> = {
+  claude: [
+    {
+      value: 'default',
+      name: 'Default (recommended)',
+      description: 'Opus 5.5 · Best for everyday, complex tasks',
+      efforts: EFFORTS,
+      resolved: 'claude-opus-5-5',
+    },
+    {
+      value: 'opus',
+      name: 'Opus 5.5',
+      description: 'For complex work and everyday tasks',
+      efforts: EFFORTS,
+      resolved: 'claude-opus-5-5',
+    },
+    {
+      value: 'sonnet',
+      name: 'Sonnet 5.5',
+      description: 'Most efficient for simpler tasks',
+      efforts: EFFORTS,
+      resolved: 'claude-sonnet-5-5',
+    },
+    {
+      value: 'haiku',
+      name: 'Haiku 5.5',
+      description: 'Fastest for quick answers',
+      efforts: EFFORTS,
+      resolved: 'claude-haiku-5-5',
+    },
+  ],
+  codex: [
+    {
+      value: 'gpt-5.2-codex',
+      name: 'GPT-5.2 Codex',
+      description: 'Optimized for coding in Codex',
+      efforts: ['low', 'medium', 'high', 'xhigh'],
+      defaultEffort: 'medium',
+      resolved: 'gpt-5.2-codex',
+    },
+    {
+      value: 'gpt-5.2',
+      name: 'GPT-5.2',
+      description: 'For broad knowledge and reasoning',
+      efforts: ['low', 'medium', 'high'],
+      defaultEffort: 'medium',
+      resolved: 'gpt-5.2',
+    },
+  ],
+};
 
 const command = (name: string, description: string, source = '', hint = ''): SlashCommand => ({
   name,
@@ -193,10 +247,17 @@ export function playDemoChat(agent: string, emit: (event: ChatEvent) => void): D
       );
     }
     if (alive()) emit({ type: 'turnEnd', cost: 0.42 });
+    if (alive()) emit({ type: 'usage', used: 61_400, window: 200_000 });
   }
 
   emit({ type: 'ready', conversation: 'demo-conversation', model: reply(agent) });
   emit({ type: 'commands', commands: COMMANDS[agent] ?? COMMANDS.claude ?? [] });
+  emit({
+    type: 'models',
+    models: MODELS[agent] ?? MODELS.claude ?? [],
+    mode: agent === 'codex' ? null : 'acceptEdits',
+    effort: agent === 'codex' ? 'medium' : 'high',
+  });
   void pause(600).then(() => (stopped ? undefined : turn()));
 
   return {
@@ -209,9 +270,9 @@ export function playDemoChat(agent: string, emit: (event: ChatEvent) => void): D
       waiting = null;
       resolve?.(allow);
     },
-    send: (text) => {
+    send: (text, attachments) => {
       interrupted = false;
-      emit({ type: 'user', text });
+      emit({ type: 'user', text, attachments });
       void (async () => {
         await pause(500);
         if (stopped) return;
@@ -240,6 +301,7 @@ export function playDemoChat(agent: string, emit: (event: ChatEvent) => void): D
         });
         await say(emit, SUMMARY, pause, live);
         emit({ type: 'turnEnd', cost: 0.06 });
+        emit({ type: 'usage', used: 74_900, window: 200_000 });
       })();
     },
     interrupt: () => {

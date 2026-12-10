@@ -913,6 +913,9 @@ const sampleBackend: Backend = {
     sampleText.set(path, text);
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
+  chatConfigure: async () => {},
+  chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
+  machineName: async () => 'Jules’s MacBook Pro',
   // The demo chat's agent while it runs the billing tests; the numbers move a little, as they do live.
   chatProcesses: async () => {
     const jitter = (value: number) => Math.max(0, value * (0.8 + Math.random() * 0.4));

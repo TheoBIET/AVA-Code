@@ -42,6 +42,9 @@ pub enum ChatEvent {
     },
     User {
         text: String,
+        /// Files sent with the message (absolute paths): images go to the model as images, the others by their path.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     Delta {
         text: String,
@@ -92,6 +95,41 @@ pub enum ChatEvent {
     Commands {
         commands: Vec<SlashCommand>,
     },
+    /// The models the agent offers, with their reasoning efforts, and the permission mode and effort it runs with
+    /// when it says: for the composer's pickers. Not kept in the transcript.
+    Models {
+        models: Vec<ChatModel>,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+    },
+    /// How much of the model's context the conversation fills, in tokens, and how much it holds; either may come
+    /// alone.
+    Usage {
+        #[serde(default)]
+        used: Option<u64>,
+        #[serde(default)]
+        window: Option<u64>,
+    },
+}
+
+/// A model the composer offers: `value` is what the agent takes (`opus`, `gpt-5-codex`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatModel {
+    pub value: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// The reasoning efforts it takes (`low` … `max`); empty when it takes none.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    /// The full model id an alias stands for (`opus` is `claude-opus-5-5`), to know which one the chat runs.
+    #[serde(default)]
+    pub resolved: Option<String>,
 }
 
 /// A command the composer offers after `/`.
@@ -143,7 +181,7 @@ enum Incoming {
     },
 }
 
-fn cap(text: &str) -> String {
+pub(crate) fn cap(text: &str) -> String {
     if text.len() <= OUTPUT_CAP {
         return text.to_owned();
     }
@@ -159,7 +197,7 @@ fn text_of(value: Option<&Value>) -> Option<String> {
 }
 
 /// The one line a tool call is known by: its command, its file, its pattern.
-fn tool_summary(input: &Value) -> String {
+pub(crate) fn tool_summary(input: &Value) -> String {
     ["command", "file_path", "path", "pattern", "url", "query", "description"]
         .iter()
         .find_map(|key| input.get(key).and_then(Value::as_str))
@@ -168,7 +206,7 @@ fn tool_summary(input: &Value) -> String {
 }
 
 /// A tool's whole input, as readable JSON.
-fn tool_input(input: &Value) -> Option<String> {
+pub(crate) fn tool_input(input: &Value) -> Option<String> {
     match input {
         Value::Null => None,
         Value::Object(map) if map.is_empty() => None,
@@ -211,6 +249,68 @@ fn claude_commands(response: &Value) -> Vec<SlashCommand> {
         })
         .filter(|c| !c.name.starts_with("__"))
         .collect()
+}
+
+/// The models of Claude Code's answer to `initialize`, as its `/model` lists them.
+fn claude_models(response: &Value) -> Vec<ChatModel> {
+    response
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            Some(ChatModel {
+                value: text_of(m.get("value"))?,
+                name: text_of(m.get("displayName")).unwrap_or_default(),
+                description: text_of(m.get("description")).unwrap_or_default(),
+                efforts: m
+                    .get("supportedEffortLevels")
+                    .and_then(Value::as_array)
+                    .map(|levels| levels.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default(),
+                default_effort: None,
+                resolved: text_of(m.get("resolvedModel")),
+            })
+        })
+        .collect()
+}
+
+/// The models of Codex's `model/list`, without the hidden ones.
+fn codex_models(result: &Value) -> Vec<ChatModel> {
+    result
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| m.get("hidden").and_then(Value::as_bool) != Some(true))
+        .filter_map(|m| {
+            let value = text_of(m.get("model")).or_else(|| text_of(m.get("id")))?;
+            Some(ChatModel {
+                name: text_of(m.get("displayName")).unwrap_or_else(|| value.clone()),
+                description: text_of(m.get("description")).unwrap_or_default(),
+                efforts: m
+                    .get("supportedReasoningEfforts")
+                    .and_then(Value::as_array)
+                    .map(|e| e.iter().filter_map(|o| text_of(o.get("reasoningEffort"))).collect())
+                    .unwrap_or_default(),
+                default_effort: text_of(m.get("defaultReasoningEffort")),
+                resolved: Some(value.clone()),
+                value,
+            })
+        })
+        .collect()
+}
+
+/// The tokens of Claude's message usage: what the conversation fills of the context after it.
+fn claude_used(usage: &Value) -> Option<u64> {
+    let tokens = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    usage.get("input_tokens")?;
+    Some(
+        tokens("input_tokens")
+            + tokens("cache_creation_input_tokens")
+            + tokens("cache_read_input_tokens")
+            + tokens("output_tokens"),
+    )
 }
 
 /// A tool result's content: a string, or blocks with some text.
@@ -273,9 +373,16 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
         if response.get("request_id").and_then(Value::as_str) == Some("ava-init")
             && let Some(body) = response.get("response")
         {
-            return vec![Incoming::Event(ChatEvent::Commands {
-                commands: claude_commands(body),
-            })];
+            return vec![
+                Incoming::Event(ChatEvent::Commands {
+                    commands: claude_commands(body),
+                }),
+                Incoming::Event(ChatEvent::Models {
+                    models: claude_models(body),
+                    mode: text_of(body.get("current_permission_mode")),
+                    effort: None,
+                }),
+            ];
         }
         return Vec::new();
     }
@@ -302,6 +409,12 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
             }
         }
         "assistant" => {
+            if let Some(used) = frame.pointer("/message/usage").and_then(claude_used) {
+                out.push(Incoming::Event(ChatEvent::Usage {
+                    used: Some(used),
+                    window: None,
+                }));
+            }
             for block in frame
                 .pointer("/message/content")
                 .and_then(Value::as_array)
@@ -365,6 +478,15 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
                 }),
                 cost: frame.get("total_cost_usd").and_then(Value::as_f64),
             }));
+            let window = frame.get("modelUsage").and_then(Value::as_object).and_then(|models| {
+                models
+                    .values()
+                    .filter_map(|m| m.get("contextWindow").and_then(Value::as_u64))
+                    .max()
+            });
+            if window.is_some() {
+                out.push(Incoming::Event(ChatEvent::Usage { used: None, window }));
+            }
         }
         _ => {}
     }
@@ -512,6 +634,13 @@ fn parse_codex(line: &str) -> Vec<Incoming> {
             });
             Some(ChatEvent::TurnEnd { error, cost: None })
         }
+        "thread/tokenUsage/updated" => {
+            let usage = params.get("tokenUsage").unwrap_or(&Value::Null);
+            Some(ChatEvent::Usage {
+                used: usage.pointer("/last/totalTokens").and_then(Value::as_u64),
+                window: usage.get("modelContextWindow").and_then(Value::as_u64),
+            })
+        }
         "error" => text_of(params.pointer("/error/message"))
             .or_else(|| text_of(params.get("message")))
             .map(|text| ChatEvent::Notice { text }),
@@ -536,6 +665,7 @@ enum Rpc {
     ThreadResume,
     TurnStart,
     Skills,
+    Models,
     Other,
 }
 
@@ -645,6 +775,20 @@ struct Shared {
     interrupts: u32,
     /// Codex's skills by name: a `$name` in a message sends the skill with it.
     skills: HashMap<String, String>,
+    /// What Claude's last message filled of the context, until its turn says how much the context holds.
+    used: Option<u64>,
+    /// Codex's reasoning effort, as its thread started.
+    effort: Option<String>,
+    /// The model, effort and permission mode picked in the chat: Codex takes them with each turn.
+    picked: Picked,
+}
+
+/// What the composer's pickers chose; `None` leaves the agent's own.
+#[derive(Default, Clone)]
+struct Picked {
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
 }
 
 struct Session {
@@ -665,7 +809,15 @@ struct Session {
 impl Session {
     fn emit(&self, event: ChatEvent) {
         // Streamed text is in the reply that follows it, and the commands are asked again: only the rest is kept.
-        if !matches!(event, ChatEvent::Delta { .. } | ChatEvent::Commands { .. }) {
+        // A usage without the context's size is not worth keeping: a later one has both.
+        let passing = matches!(
+            event,
+            ChatEvent::Delta { .. }
+                | ChatEvent::Commands { .. }
+                | ChatEvent::Models { .. }
+                | ChatEvent::Usage { window: None, .. }
+        );
+        if !passing {
             self.keep(&event);
         }
         let _ = self.events.send(event);
@@ -732,6 +884,21 @@ impl Session {
                 if matches!(event, ChatEvent::TurnEnd { .. }) {
                     self.shared().turn = None;
                 }
+                // Claude says what its messages fill, then at the turn's end what the context holds: together.
+                let event = match event {
+                    ChatEvent::Usage {
+                        used: Some(used),
+                        window: None,
+                    } => {
+                        self.shared().used = Some(used);
+                        event
+                    }
+                    ChatEvent::Usage { used: None, window } => ChatEvent::Usage {
+                        used: self.shared().used,
+                        window,
+                    },
+                    event => event,
+                };
                 self.emit(event);
             }
             Incoming::Write(line) => {
@@ -785,7 +952,11 @@ impl Session {
                 let thread = result.and_then(|r| text_of(r.pointer("/thread/id")));
                 match (thread, error) {
                     (Some(thread), _) => {
-                        self.shared().thread = Some(thread.clone());
+                        {
+                            let mut shared = self.shared();
+                            shared.thread = Some(thread.clone());
+                            shared.effort = result.and_then(|r| text_of(r.get("reasoningEffort")));
+                        }
                         self.emit(ChatEvent::Ready {
                             conversation: thread,
                             model: result.and_then(|r| text_of(r.get("model"))),
@@ -798,6 +969,7 @@ impl Session {
                             &json!({"cwds": [self.cwd.to_string_lossy()]}),
                             Rpc::Skills,
                         );
+                        let _ = self.request("model/list", &json!({}), Rpc::Models);
                     }
                     (None, error) if matches!(purpose, Rpc::ThreadResume) => {
                         self.emit(ChatEvent::Notice {
@@ -827,6 +999,14 @@ impl Session {
                 commands.extend(self.prompts.iter().cloned());
                 commands.extend(skills);
                 self.emit(ChatEvent::Commands { commands });
+            }
+            Rpc::Models => {
+                let effort = self.shared().effort.clone();
+                self.emit(ChatEvent::Models {
+                    models: result.map(codex_models).unwrap_or_default(),
+                    mode: None,
+                    effort,
+                });
             }
             Rpc::Other => {}
         }
@@ -907,6 +1087,8 @@ pub fn chat_open(
     resume: Option<bool>,
     mode: Option<String>,
     notice: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
     events: Channel<ChatEvent>,
 ) -> Result<u32> {
     if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
@@ -941,6 +1123,12 @@ pub fn chat_open(
             .to_vec();
             if !mode.is_empty() && mode != "default" {
                 extra.extend(["--permission-mode".into(), mode.clone()]);
+            }
+            if let Some(model) = model.as_ref().filter(|m| !m.is_empty() && *m != "default") {
+                extra.extend(["--model".into(), model.clone()]);
+            }
+            if let Some(effort) = effort.as_ref().filter(|e| !e.is_empty()) {
+                extra.extend(["--effort".into(), effort.clone()]);
             }
             match (&conversation, resume) {
                 (Some(id), true) => extra.extend(["--resume".into(), id.clone()]),
@@ -985,7 +1173,15 @@ pub fn chat_open(
         policy: codex_policy(&mode),
         stdin: Mutex::new(stdin),
         child: Mutex::new(child),
-        shared: Mutex::new(Shared::default()),
+        shared: Mutex::new(Shared {
+            // Codex takes the chat's model and effort with each turn; Claude Code had them as flags.
+            picked: Picked {
+                model: model.filter(|_| agent == AgentKind::Codex),
+                effort: effort.filter(|_| agent == AgentKind::Codex),
+                mode: None,
+            },
+            ..Shared::default()
+        }),
         events,
         log,
         closed: AtomicBool::new(false),
@@ -1118,14 +1314,52 @@ pub fn chat_open(
     Ok(id)
 }
 
-/// The user says something. (The page queues what is said while a turn runs.)
+/// The image types a model reads, by extension.
+pub(crate) fn image_type(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit('.').next()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// The message with the attachments that are not images named after it: the agent reads them by their path.
+pub(crate) fn with_files(text: &str, attachments: &[String]) -> String {
+    let files: Vec<&String> = attachments.iter().filter(|a| image_type(a).is_none()).collect();
+    if files.is_empty() {
+        return text.to_owned();
+    }
+    let list = files.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n");
+    format!("{text}\n\nAttached files:\n{list}").trim_start().to_owned()
+}
+
+/// The user says something, with files. (The page queues what is said while a turn runs.)
 #[tauri::command]
-pub fn chat_send(chats: State<'_, Chats>, id: u32, text: String) -> Result<()> {
+pub fn chat_send(chats: State<'_, Chats>, id: u32, text: String, attachments: Option<Vec<String>>) -> Result<()> {
+    use base64::Engine as _;
     let session = chats.get(id)?;
+    let attachments = attachments.unwrap_or_default();
+    let said = with_files(&text, &attachments);
     if session.agent == AgentKind::Claude {
+        let mut content = vec![json!({"type": "text", "text": said})];
+        for path in &attachments {
+            let Some(media) = image_type(path) else { continue };
+            let bytes = std::fs::read(path).map_err(|e| format!("Could not read {path}: {e}"))?;
+            content.push(json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": media,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                },
+            }));
+        }
         session.write(&json!({
             "type": "user",
-            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+            "message": {"role": "user", "content": content},
         }))?;
     } else {
         let thread = session.shared().thread.clone().ok_or("The chat is not ready yet.")?;
@@ -1137,20 +1371,107 @@ pub fn chat_send(chats: State<'_, Chats>, id: u32, text: String) -> Result<()> {
                 &json!({"threadId": thread, "target": {"type": "uncommittedChanges"}}),
                 Rpc::TurnStart,
             )?,
-            said => {
-                let said = if said == "/init" { CODEX_INIT } else { text.as_str() };
+            typed => {
+                let said = if typed == "/init" { CODEX_INIT } else { said.as_str() };
                 let mut input = vec![json!({"type": "text", "text": said})];
                 input.extend(codex_skill_inputs(said, &session.shared().skills));
-                session.request(
-                    "turn/start",
-                    &json!({"threadId": thread, "input": input}),
-                    Rpc::TurnStart,
-                )?;
+                input.extend(
+                    attachments
+                        .iter()
+                        .filter(|a| image_type(a).is_some())
+                        .map(|path| json!({"type": "localImage", "path": path})),
+                );
+                let mut params = json!({"threadId": thread, "input": input});
+                codex_overrides(&mut params, &session.shared().picked);
+                session.request("turn/start", &params, Rpc::TurnStart)?;
             }
         }
     }
-    session.emit(ChatEvent::User { text });
+    session.emit(ChatEvent::User { text, attachments });
     Ok(())
+}
+
+/// What the chat picked, as overrides of a Codex turn (they hold for the turns after it too).
+fn codex_overrides(params: &mut Value, picked: &Picked) {
+    if let Some(model) = &picked.model {
+        params["model"] = json!(model);
+    }
+    if let Some(effort) = &picked.effort {
+        params["effort"] = json!(effort);
+    }
+    if let Some(mode) = &picked.mode {
+        let (approval, sandbox) = codex_policy(mode);
+        params["approvalPolicy"] = json!(approval);
+        params["sandboxPolicy"] = if sandbox == "danger-full-access" {
+            json!({"type": "dangerFullAccess"})
+        } else {
+            json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false})
+        };
+    }
+}
+
+/// The composer's pickers changed the model, the effort or the permission mode: Claude Code takes them at once,
+/// Codex with its next turn. A `None` leaves that one as it is.
+#[tauri::command]
+pub fn chat_configure(
+    chats: State<'_, Chats>,
+    id: u32,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+) -> Result<()> {
+    let session = chats.get(id)?;
+    if session.agent != AgentKind::Claude {
+        let mut shared = session.shared();
+        shared.picked.model = model.or(shared.picked.model.take());
+        shared.picked.effort = effort.or(shared.picked.effort.take());
+        shared.picked.mode = mode.or(shared.picked.mode.take());
+        return Ok(());
+    }
+    let requests = [
+        model.map(|model| json!({"subtype": "set_model", "model": model})),
+        effort.map(|effort| json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}})),
+        mode.map(|mode| json!({"subtype": "set_permission_mode", "mode": mode})),
+    ];
+    for request in requests.into_iter().flatten() {
+        let n = {
+            let mut shared = session.shared();
+            shared.interrupts += 1;
+            shared.interrupts
+        };
+        session.write(&json!({
+            "type": "control_request",
+            "request_id": format!("ava-set-{n}"),
+            "request": request,
+        }))?;
+    }
+    Ok(())
+}
+
+/// A file dropped or pasted in the composer, kept in a temporary folder: its path, to send with the message.
+#[tauri::command]
+pub fn chat_stage_file(request: tauri::ipc::Request<'_>) -> Result<String> {
+    crate::terminal::stage_file(&request).map(|path| path.to_string_lossy().into_owned())
+}
+
+/// This Mac's name as its owner gave it (`Mac mini de Théo`), for the composer's footer.
+#[tauri::command]
+pub async fn machine_name() -> Result<String> {
+    crate::github::blocking(|| {
+        let run = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .filter(|name| !name.is_empty())
+        };
+        run("scutil", &["--get", "ComputerName"])
+            .or_else(|| run("hostname", &["-s"]))
+            .ok_or_else(|| "No name for this Mac.".to_owned())
+    })
+    .await
 }
 
 /// The skills a Codex message names with `$name`, as inputs of their own (how Codex's TUI sends them).
@@ -1571,10 +1892,20 @@ mod tests {
             {"name":"compact","description":"Free up context","argumentHint":"<instructions>"},
             {"name":"ava-board","description":"Keep the board in step. (user)","argumentHint":"","descriptionEnding":" (user)"},
             {"name":"stripe:test-cards","description":"(stripe) Test cards","argumentHint":"[scenario]"},
-            {"name":"__internal","description":"x"}],"pid":42}}}"#;
-        let [ChatEvent::Commands { commands }] = &events(parse_claude(init))[..] else {
-            panic!("commands");
+            {"name":"__internal","description":"x"}],"pid":42,"current_permission_mode":"auto",
+            "models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work","supportedEffortLevels":["low","high"]}]}}}"#;
+        let [ChatEvent::Commands { commands }, ChatEvent::Models { models, mode, .. }] =
+            &events(parse_claude(init))[..]
+        else {
+            panic!("commands and models");
         };
+        assert_eq!(mode.as_deref(), Some("auto"));
+        assert_eq!(
+            models
+                .first()
+                .map(|m| (m.value.as_str(), m.resolved.as_deref(), m.efforts.len())),
+            Some(("opus", Some("claude-opus-5-5"), 2))
+        );
         assert_eq!(
             commands
                 .iter()

@@ -381,6 +381,11 @@ pub fn terminal_write(terminals: State<'_, Terminals>, id: u32, data: String) ->
 /// drag and drop is off so the explorer's own drops work). Answers the shell-quoted path to type at the prompt.
 #[tauri::command]
 pub fn terminal_stage_drop(request: tauri::ipc::Request<'_>) -> Result<String> {
+    stage_file(&request).map(|path| quote(&path.to_string_lossy()))
+}
+
+/// The bytes of a request (a dropped or pasted file), written under its name to a temporary folder of its own.
+pub(crate) fn stage_file(request: &tauri::ipc::Request<'_>) -> Result<std::path::PathBuf> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected the file's bytes.".into());
     };
@@ -400,7 +405,7 @@ pub fn terminal_stage_drop(request: tauri::ipc::Request<'_>) -> Result<String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(quote(&path.to_string_lossy()))
+    Ok(path)
 }
 
 /// Decodes the `%xx` escapes of a header value (the UI sends the name through `encodeURIComponent`).

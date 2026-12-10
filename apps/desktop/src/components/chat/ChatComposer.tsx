@@ -1,13 +1,15 @@
 import type { Editor } from '@tiptap/react';
-import { ArrowUp, AtSign, ShieldCheck, Square } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, AtSign, Paperclip, Square, SquareSlash, X } from 'lucide-react';
+import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, type SlashCommand } from '@/lib/api';
 import { baseName } from '@/lib/format';
+import { notify } from '@/lib/notify';
 
 import { FileIcon } from '../FileExplorer';
 import { MarkdownEditor } from '../MarkdownEditor';
-import { Button, IconButton } from '../ui';
+import { IconButton } from '../ui';
+import { AddButton, ComposerMenu, ContextRing, MenuRow, MicButton } from './ComposerParts';
 
 /** What the caret is completing: a `/command` at the start of the message, or an `@file` anywhere. */
 type Trigger = { kind: 'command' | 'file'; query: string; before: string };
@@ -64,9 +66,55 @@ function matchFiles(files: string[], query: string): string[] {
   return [...named, ...pathed].slice(0, LIMIT);
 }
 
+/** The files to send with the next message: staged (copied to a temporary folder) as they are added. */
+export function useAttachments() {
+  const [attachments, setAttachments] = useState<string[]>([]);
+  const [dragging, setDragging] = useState(false);
+  function add(files: File[]) {
+    if (!files.length) return;
+    void Promise.all(files.map((file) => api.chatStageFile(file))).then(
+      (paths) => setAttachments((list) => [...list, ...paths.filter((p) => !list.includes(p))]),
+      (e: unknown) => notify.error('Couldn’t attach the file', e),
+    );
+  }
+  const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
+  /** Drop handlers for a whole chat: files dropped anywhere on it are attached. */
+  const dropZone = {
+    onDragOver: (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      setDragging(true);
+    },
+    onDragLeave: (event: DragEvent) => {
+      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+        setDragging(false);
+    },
+    onDropCapture: (event: DragEvent) => {
+      setDragging(false);
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      add([...event.dataTransfer.files]);
+    },
+  };
+  return {
+    attachments,
+    dragging,
+    add,
+    remove: (path: string) => setAttachments((list) => list.filter((p) => p !== path)),
+    clear: () => setAttachments([]),
+    dropZone,
+  };
+}
+
+export type Attachments = ReturnType<typeof useAttachments>;
+
 /**
- * The chat's composer: Enter sends, Shift+Enter adds a line, `/` lists the agent's commands and `@` the project's
- * files, filtered as they are typed (arrows, Enter or Tab to pick, Escape to close).
+ * The chat's composer, as Orca's: the message (Enter sends, Shift+Enter adds a line, `/` lists the agent's commands
+ * and `@` the project's files, filtered as they are typed), the files that go with it, then a row of controls: "+"
+ * (photos and files, a file mention, a command), what the caller adds (the permission mode), the model, the context
+ * ring, dictation and send or stop. Under it, a quiet line of where the agent works (`footer`).
  */
 export function ChatComposer({
   projectId,
@@ -78,11 +126,14 @@ export function ChatComposer({
   onStop,
   running,
   stopped,
-  cost,
-  model,
-  mode,
+  files: attached,
+  controls = null,
+  model = null,
+  usage = null,
+  footer = null,
 }: {
-  projectId: string;
+  /** Where `@` finds files; null offers none. */
+  projectId: string | null;
   agentName: string;
   /** The agent's commands; null until it has said them. */
   commands: SlashCommand[] | null;
@@ -92,12 +143,16 @@ export function ChatComposer({
   onStop: () => void;
   running: boolean;
   stopped: boolean;
-  cost: number | null;
-  model: string | null;
-  /** Claude Code's permission mode, or Codex's approval setting. */
-  mode: string | null;
+  files: Attachments;
+  /** After "+": the permission mode. */
+  controls?: ReactNode;
+  /** The model picker, right of the row. */
+  model?: ReactNode;
+  usage?: { used: number | null; window: number | null } | null;
+  footer?: ReactNode;
 }) {
   const editor = useRef<Editor | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const triggerRef = useRef<Trigger | null>(null);
   // Escape closes the list until the text before the caret changes.
@@ -106,18 +161,19 @@ export function ChatComposer({
   const [files, setFiles] = useState<string[] | null>(null);
   const list = useRef<HTMLDivElement>(null);
 
-  const wantsFiles = trigger?.kind === 'file' && files === null;
+  // The project's files are read once, when `@` is first typed.
+  const fileProject = trigger?.kind === 'file' && files === null ? projectId : null;
   useEffect(() => {
-    if (!wantsFiles) return;
+    if (fileProject === null) return;
     let live = true;
-    api.listFiles(projectId).then(
+    api.listFiles(fileProject).then(
       (all) => live && setFiles(all),
       () => live && setFiles([]),
     );
     return () => {
       live = false;
     };
-  }, [wantsFiles, projectId]);
+  }, [fileProject]);
 
   const items = useMemo<Item[]>(() => {
     if (!trigger) return [];
@@ -139,7 +195,10 @@ export function ChatComposer({
   }, [current, open]);
 
   function onCaret(before: string, first: boolean) {
-    const next = triggerOf(before, first);
+    // Without a project there are no files to mention, and without commands no `/` list.
+    let next = triggerOf(before, first);
+    if (next?.kind === 'file' && projectId === null) next = null;
+    if (next?.kind === 'command' && commands === null && projectId === null) next = null;
     const was = triggerRef.current;
     if (was?.before === next?.before && was?.kind === next?.kind) return;
     triggerRef.current = next;
@@ -178,124 +237,198 @@ export function ChatComposer({
     return false;
   }
 
+  /** Starts a mention or a command where the caret is, as typing its character would. */
+  function begin(character: '@' | '/') {
+    const view = editor.current;
+    if (!view) return;
+    if (character === '/') view.chain().focus().clearContent().insertContent('/').run();
+    else
+      view
+        .chain()
+        .focus()
+        .insertContent(draft.trim() ? ' @' : '@')
+        .run();
+  }
+
+  const canSend = (draft.trim() !== '' || attached.attachments.length > 0) && !stopped;
+
   return (
-    <div className="glass relative rounded-[18px] pt-3 pr-2.5 pb-2 pl-3.5 transition-shadow duration-200 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-accent)_22%,transparent),0_18px_40px_-14px_var(--ava-glass-depth)]">
-      {open && (
-        <div
-          ref={list}
-          role="listbox"
-          aria-label={trigger.kind === 'command' ? 'Commands' : 'Files'}
-          className="rounded-plate absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 animate-lift overflow-y-auto bg-panel p-[5px] shadow-[inset_0_0_0_1px_var(--color-border-strong),0_18px_40px_-14px_var(--ava-glass-depth)]"
-        >
-          {items.length === 0 && (
-            <p className="px-2.5 py-1.5 text-muted">
-              {emptyText(trigger.kind, trigger.kind === 'command' ? commands === null : files === null, agentName)}
-            </p>
-          )}
-          {items.map((item, i) => (
-            <button
-              key={item.key}
-              type="button"
-              role="option"
-              aria-selected={i === current}
-              data-index={i}
-              // The editor keeps the focus: the pick inserts where the caret is.
-              onMouseDown={(e) => e.preventDefault()}
-              onMouseMove={() => i !== current && setActive(i)}
-              onClick={() => pick(item)}
-              className={`rounded-control flex h-8 w-full cursor-default items-center gap-2 px-2.5 text-left ${i === current ? 'bg-active' : ''}`}
-            >
-              {item.kind === 'command' ? (
-                <>
-                  <span className="shrink-0 font-medium text-foreground">/{item.command.name}</span>
-                  {item.command.hint && (
-                    <span className="max-w-[30%] shrink-0 truncate font-mono text-[11px] text-muted">
-                      {item.command.hint}
+    <div className="@container/composer">
+      <div
+        onPasteCapture={(event) => {
+          // A pasted image or file is attached, not pasted as text.
+          const pasted = [...event.clipboardData.files];
+          if (!pasted.length) return;
+          event.preventDefault();
+          event.stopPropagation();
+          attached.add(pasted);
+        }}
+        className={`glass relative rounded-[18px] pt-3 pr-2 pb-2 pl-2 transition-shadow duration-200 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-accent)_22%,transparent),0_18px_40px_-14px_var(--ava-glass-depth)] ${
+          attached.dragging ? 'shadow-[0_0_0_2px_var(--color-accent),0_18px_40px_-14px_var(--ava-glass-depth)]' : ''
+        }`}
+      >
+        {open && (
+          <div
+            ref={list}
+            role="listbox"
+            aria-label={trigger.kind === 'command' ? 'Commands' : 'Files'}
+            className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 animate-lift overflow-y-auto rounded-plate bg-panel p-[5px] shadow-[inset_0_0_0_1px_var(--color-border-strong),0_18px_40px_-14px_var(--ava-glass-depth)]"
+          >
+            {items.length === 0 && (
+              <p className="px-2.5 py-1.5 text-muted">
+                {emptyText(trigger.kind, trigger.kind === 'command' ? commands === null : files === null, agentName)}
+              </p>
+            )}
+            {items.map((item, i) => (
+              <button
+                key={item.key}
+                type="button"
+                role="option"
+                aria-selected={i === current}
+                data-index={i}
+                // The editor keeps the focus: the pick inserts where the caret is.
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseMove={() => i !== current && setActive(i)}
+                onClick={() => pick(item)}
+                className={`flex h-8 w-full cursor-default items-center gap-2 rounded-control px-2.5 text-left ${i === current ? 'bg-active' : ''}`}
+              >
+                {item.kind === 'command' ? (
+                  <>
+                    <span className="shrink-0 font-medium text-foreground">/{item.command.name}</span>
+                    {item.command.hint && (
+                      <span className="max-w-[30%] shrink-0 truncate font-mono text-[11px] text-muted">
+                        {item.command.hint}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-muted">{item.command.description}</span>
+                    {item.command.source && (
+                      <span className="shrink-0 text-[11px] text-muted">{item.command.source}</span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <FileIcon name={baseName(item.path)} className="size-4" />
+                    <span className="shrink-0 text-foreground">{baseName(item.path)}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" dir="rtl">
+                      {item.path.split('/').slice(0, -1).join('/')}
                     </span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-muted">{item.command.description}</span>
-                  {item.command.source && (
-                    <span className="shrink-0 text-[11px] text-muted">{item.command.source}</span>
-                  )}
-                </>
-              ) : (
-                <>
-                  <FileIcon name={baseName(item.path)} className="size-4" />
-                  <span className="shrink-0 text-foreground">{baseName(item.path)}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" dir="rtl">
-                    {item.path.split('/').slice(0, -1).join('/')}
-                  </span>
-                </>
-              )}
-            </button>
-          ))}
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        {attached.attachments.length > 0 && (
+          <ul aria-label="Attached files" className="mb-2 flex flex-wrap gap-1.5 px-1.5">
+            {attached.attachments.map((path) => (
+              <li
+                key={path}
+                title={path}
+                className="inline-flex h-7 max-w-60 items-center gap-1.5 rounded-control bg-panel pr-0.5 pl-2 text-xs shadow-[inset_0_0_0_1px_var(--color-border)]"
+              >
+                <FileIcon name={baseName(path)} className="size-3.5 shrink-0" />
+                <span className="truncate">{baseName(path)}</span>
+                <IconButton label={`Remove ${baseName(path)}`} size="sm" onClick={() => attached.remove(path)}>
+                  <X className="size-3!" />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="max-h-48 min-h-10 overflow-y-auto px-2 text-[14px] leading-[22px]">
+          <MarkdownEditor
+            value={draft}
+            onChange={onDraft}
+            onSubmit={() => canSend && onSubmit()}
+            submitOnEnter
+            label={`Message ${agentName}`}
+            placeholder={stopped ? `${agentName} stopped.` : placeholderFor(agentName, projectId !== null, commands)}
+            onKeyDown={onKeyDown}
+            onCaret={onCaret}
+            editorRef={editor}
+          />
         </div>
+        <div className="flex h-[30px] items-center gap-1">
+          <ComposerMenu button={(toggle, isOpen) => <AddButton toggle={toggle} open={isOpen} />} width={240}>
+            {(close) => (
+              <>
+                <MenuRow
+                  icon={Paperclip}
+                  label="Add photos and files…"
+                  onSelect={() => {
+                    close();
+                    picker.current?.click();
+                  }}
+                />
+                {projectId !== null && (
+                  <MenuRow
+                    icon={AtSign}
+                    label="Mention a file"
+                    shortcut="@"
+                    onSelect={() => {
+                      close();
+                      begin('@');
+                    }}
+                  />
+                )}
+                {commands !== null && commands.length > 0 && (
+                  <MenuRow
+                    icon={SquareSlash}
+                    label="Run a command"
+                    shortcut="/"
+                    onSelect={() => {
+                      close();
+                      begin('/');
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </ComposerMenu>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              attached.add([...(event.target.files ?? [])]);
+              event.target.value = '';
+            }}
+          />
+          {controls}
+          <span className="flex-1" />
+          {model}
+          {usage?.used != null && usage.window != null && usage.window > 0 && (
+            <ContextRing used={usage.used} window={usage.window} />
+          )}
+          <MicButton onFocusEditor={() => editor.current?.commands.focus()} />
+          {running ? (
+            <IconButton label="Stop" variant="secondary" onClick={onStop} className="size-[30px]! rounded-full">
+              <Square className="size-3! fill-current" />
+            </IconButton>
+          ) : (
+            <IconButton
+              label="Send (Enter; Shift+Enter adds a line)"
+              variant="primary"
+              disabled={!canSend}
+              onClick={onSubmit}
+              className="size-[30px]! rounded-full"
+            >
+              <ArrowUp />
+            </IconButton>
+          )}
+        </div>
+      </div>
+      {footer && (
+        <div className="mt-1 flex h-6 min-w-0 items-center gap-1 overflow-hidden px-2 text-xs text-faint">{footer}</div>
       )}
-      <div className="max-h-48 min-h-10 overflow-y-auto px-0.5 text-[14px] leading-[22px]">
-        <MarkdownEditor
-          value={draft}
-          onChange={onDraft}
-          onSubmit={onSubmit}
-          submitOnEnter
-          label={`Message ${agentName}`}
-          placeholder={stopped ? 'The agent stopped.' : `Reply to ${agentName}, / for commands, @ for a file`}
-          onKeyDown={onKeyDown}
-          onCaret={onCaret}
-          editorRef={editor}
-        />
-      </div>
-      <div className="flex h-8 items-center gap-1">
-        <IconButton
-          label="Mention a file (@)"
-          onClick={() =>
-            editor.current
-              ?.chain()
-              .focus()
-              .insertContent(draft.trim() ? ' @' : '@')
-              .run()
-          }
-        >
-          <AtSign />
-        </IconButton>
-        {mode && (
-          <span
-            title="Permission mode, from Settings › Agents"
-            className="rounded-chip ml-1 inline-flex h-[22px] items-center gap-1.5 px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
-          >
-            <ShieldCheck className="size-3.5" />
-            {modeLabel(mode)}
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate px-1.5 text-right text-xs text-faint">
-          {[agentName, model].filter(Boolean).join(' · ')}
-          {cost !== null && ` · last turn $${cost.toFixed(2)}`}
-        </span>
-        {running ? (
-          <Button variant="secondary" onClick={onStop} aria-label="Stop" className="rounded-full">
-            <Square className="fill-current" />
-            Stop
-          </Button>
-        ) : (
-          <IconButton
-            label="Send (Enter; Shift+Enter adds a line)"
-            variant="primary"
-            disabled={!draft.trim() || stopped}
-            onClick={onSubmit}
-            className="ml-1 size-[30px]! rounded-full"
-          >
-            <ArrowUp />
-          </IconButton>
-        )}
-      </div>
     </div>
   );
 }
 
-/** `acceptEdits` reads "Accept edits", `on-request` "On request". */
-function modeLabel(mode: string): string {
-  const words = mode
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/[-_]/g, ' ')
-    .toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+function placeholderFor(agentName: string, mentions: boolean, commands: SlashCommand[] | null): string {
+  const hints = [commands !== null || mentions ? '/ for commands' : '', mentions ? '@ for a file' : '']
+    .filter(Boolean)
+    .join(', ');
+  return hints ? `Reply to ${agentName}, ${hints}` : `Message ${agentName}`;
 }

@@ -1122,7 +1122,7 @@ export type SlashCommand = {
  */
 export type ChatEvent = { at?: number } & (
   | { type: 'ready'; conversation: string; model?: string | null }
-  | { type: 'user'; text: string }
+  | { type: 'user'; text: string; attachments?: string[] }
   | { type: 'delta'; text: string }
   | { type: 'message'; text: string }
   | { type: 'thinking'; text: string }
@@ -1141,7 +1141,21 @@ export type ChatEvent = { at?: number } & (
   | { type: 'notice'; text: string }
   | { type: 'exit'; code?: number | null; error?: string | null }
   | { type: 'commands'; commands: SlashCommand[] }
+  | { type: 'models'; models: ChatModel[]; mode?: string | null; effort?: string | null }
+  | { type: 'usage'; used?: number | null; window?: number | null }
 );
+
+/** A model the chat's composer offers (chat.rs): `value` is what the agent takes (`opus`, `gpt-5-codex`). */
+export type ChatModel = {
+  value: string;
+  name: string;
+  description: string;
+  /** The reasoning efforts it takes (`low` … `max`); empty when it takes none. */
+  efforts: string[];
+  defaultEffort?: string | null;
+  /** The full model id an alias stands for, to know which one the chat runs. */
+  resolved?: string | null;
+};
 
 /** A process a chat's agent runs: the agent itself (depth 0) and what it started. */
 export type ChatProcess = {
@@ -1578,6 +1592,12 @@ export type Backend = {
   listFiles: (projectId: string) => Promise<string[]>;
   /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
   chatProcesses: (id: number) => Promise<ChatProcess[]>;
+  /** The composer's pickers: the model, effort or permission mode of a running chat; null leaves one as it is. */
+  chatConfigure: (id: number, model: string | null, effort: string | null, mode: string | null) => Promise<void>;
+  /** A file dropped or pasted in the composer, kept in a temporary folder: its path, to send with the message. */
+  chatStageFile: (file: File) => Promise<string>;
+  /** This Mac's name as its owner gave it (`Mac mini de Théo`). */
+  machineName: () => Promise<string>;
   searchText: (projectId: string, options: SearchOptions) => Promise<SearchResult>;
   /** A new empty file or folder in `dir`; resolves to its path. */
   createEntry: (projectId: string, dir: string, name: string, folder: boolean) => Promise<string>;
@@ -1930,6 +1950,10 @@ const tauriBackend: Backend = {
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
   chatProcesses: (id) => invoke('chat_processes', { id }),
+  chatConfigure: (id, model, effort, mode) => invoke('chat_configure', { id, model, effort, mode }),
+  chatStageFile: async (file) =>
+    invoke('chat_stage_file', await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } }),
+  machineName: () => invoke('machine_name'),
   searchText: (projectId, options) => invoke('search_text', { projectId, options }),
   createEntry: (projectId, dir, name, folder) => invoke('create_entry', { projectId, dir, name, folder }),
   renameEntry: (projectId, path, name) => invoke('rename_entry', { projectId, path, name }),

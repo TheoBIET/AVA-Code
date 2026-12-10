@@ -1,19 +1,32 @@
-import { ArrowDown, GitBranch, MessageSquare, PanelRight, SquareTerminal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Folder, GitBranch, Laptop, MessageSquare, PanelRight, SquareTerminal } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type AgentKind, type ChatEvent, type Project } from '@/lib/api';
-import { type ChatRow, type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
+import { AGENT_NAMES, type AgentKind, api, type ChatEvent, type Project, type ProjectSessions } from '@/lib/api';
+import { useBranchStatus } from '@/lib/branchStatus';
+import { peek } from '@/lib/cache';
+import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
+import { runCommand } from '@/lib/commands';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
+import { baseName } from '@/lib/format';
 import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
 
-import { ChatComposer } from './chat/ChatComposer';
-import { type Focus, formatElapsed, grouped, Row, type ToolRow, Tools, toolKind } from './chat/ChatRows';
+import { ChatComposer, useAttachments } from './chat/ChatComposer';
+import type { Focus } from './chat/ChatRows';
 import { ChatSidePanel } from './chat/ChatSidePanel';
-import { Creature, type CreatureState } from './Creature';
+import { chatState, ChatThread, type ChatWho } from './chat/ChatThread';
+import {
+  currentModel,
+  FooterItem,
+  ModelPicker,
+  ModePicker,
+  permissionModes,
+  useMachineName,
+} from './chat/ComposerParts';
+import { Creature } from './Creature';
 import { plainText } from './MarkdownEditor';
 import { useSessionsWithAgent } from './room/useRoomAgents';
 import { type TabOption, Tabs } from './Tabs';
@@ -39,6 +52,28 @@ const sentPrompts = new Set<string>();
 
 /** What is typed in a chat and not sent yet, kept per chat across tabs and restarts. */
 const draftKey = (chatId: string) => `ava.chat.draft.${chatId}`;
+
+/** The model, effort and permission mode picked in a chat's composer, kept per chat; null keeps the agent's own. */
+type Picks = { model: string | null; effort: string | null; mode: string | null };
+const picksKey = (chatId: string) => `ava.chat.picks.${chatId}`;
+
+function savedPicks(chatId: string): Picks {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(picksKey(chatId)) ?? 'null');
+  } catch {
+    // A broken entry is no pick.
+  }
+  const field = (key: keyof Picks) => {
+    const value: unknown = saved !== null && typeof saved === 'object' ? Reflect.get(saved, key) : null;
+    return typeof value === 'string' ? value : null;
+  };
+  return { model: field('model'), effort: field('effort'), mode: field('mode') };
+}
+
+/** The side panel shows unless it was closed: the chats share the choice. */
+export const PANEL_KEY = 'ava.chat.panel';
+export const panelOpen = () => localStorage.getItem(PANEL_KEY) !== 'closed';
 
 /**
  * A chat with an agent, in a tab: what the agent says as it is written, its tool calls on one line each, and a
@@ -85,26 +120,24 @@ export function ChatPane({
   const [running, setRunning] = useState(false);
   const [ready, setReady] = useState(false);
   const [draft, setDraftState] = useState(() => localStorage.getItem(draftKey(chatId)) ?? '');
-  const [queue, setQueue] = useState<string[]>([]);
+  const [queue, setQueue] = useState<Message[]>([]);
   const [generation, setGeneration] = useState(0);
   const [stopped, setStopped] = useState(false);
-  // The side panel shows unless it was closed.
-  const [panel, setPanel] = useState(() => localStorage.getItem('ava.chat.panel') !== 'closed');
+  const [panel, setPanel] = useState(panelOpen);
   const [focus, setFocus] = useState<Focus>(null);
   // Once opened, the panel stays mounted while hidden: its terminal keeps its shell.
   const [panelOpened, setPanelOpened] = useState(panel);
   if (panel && !panelOpened) setPanelOpened(true);
-  const [atBottom, setAtBottom] = useState(true);
+  const [picks, setPicks] = useState(() => savedPicks(chatId));
+  const files = useAttachments();
   // The process id, as state too: the side panel reads its processes.
   const [processId, setProcessId] = useState<number | null>(null);
   const process = useRef<number | null>(null);
   const demo = useRef<DemoChat | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
-  const latest = useRef({ onConversation, workspace, prompt });
-  latest.current = { onConversation, workspace, prompt };
+  const latest = useRef({ onConversation, workspace, prompt, picks });
+  latest.current = { onConversation, workspace, prompt, picks };
   const known = useRef(conversation);
 
   useEffect(() => {
@@ -114,19 +147,19 @@ export function ChatPane({
   // The agent's events are folded together once a frame: a streamed reply arrives word by word.
   const buffered = useRef<ChatEvent[]>([]);
   const frame = useRef(0);
-  const doSend = useCallback(function send(text: string) {
+  const doSend = useCallback(function send(message: Message) {
     setRunning(true);
     if (!native) {
-      demo.current?.send(text);
+      demo.current?.send(message.text, message.attachments);
       return;
     }
     const id = process.current;
     if (id === null) return;
     // The turn ends at once; the toast's Retry sends the same words again.
-    chatSend(id, text).catch((e: unknown) => {
+    chatSend(id, message.text, message.attachments).catch((e: unknown) => {
       setRunning(false);
       setChat((c) => foldChat(c, { type: 'turnEnd' }));
-      notify.error('Couldn’t send the message', e, { id: 'chat-send', retry: () => send(text) });
+      notify.error('Couldn’t send the message', e, { id: 'chat-send', retry: () => send(message) });
     });
   }, []);
 
@@ -160,7 +193,7 @@ export function ChatPane({
         const note = latest.current.prompt;
         if (note && !sentPrompts.has(chatId)) {
           sentPrompts.add(chatId);
-          doSend(note);
+          doSend({ text: note, attachments: [] });
         }
       }
     };
@@ -183,8 +216,10 @@ export function ChatPane({
           workspace,
           conversation: known.current,
           resume: resume || hasConversation(history) || generation > 0,
-          mode,
+          mode: latest.current.picks.mode ?? mode,
           notice: generation === 0 ? notice : null,
+          model: latest.current.picks.model,
+          effort: latest.current.picks.effort,
         },
         onEvent,
       ).catch((e: unknown) => {
@@ -224,24 +259,6 @@ export function ChatPane({
     doSend(next);
   }, [queue, running, ready, doSend]);
 
-  useEffect(() => {
-    const el = scroller.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [chat.rows, queue, running]);
-
-  // Replies grow after they render (Markdown a beat later, code coloured, images loaded): the chat follows them.
-  const content = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const inner = content.current;
-    const el = scroller.current;
-    if (!inner || !el) return;
-    const observer = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
-    });
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, []);
-
   function setDraft(text: string) {
     setDraftState(text);
     if (text) localStorage.setItem(draftKey(chatId), text);
@@ -250,23 +267,36 @@ export function ChatPane({
 
   function togglePanel() {
     setPanel(!panel);
-    localStorage.setItem('ava.chat.panel', panel ? 'closed' : 'open');
-  }
-
-  function scrollToBottom() {
-    const el = scroller.current;
-    if (!el) return;
-    pinned.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    localStorage.setItem(PANEL_KEY, panel ? 'closed' : 'open');
   }
 
   function submit() {
     // The agent reads plain text: the editor's Markdown escapes (`snake\_case`) are taken out.
-    const text = plainText(draft).trim();
-    if (!text) return;
+    const message = { text: plainText(draft).trim(), attachments: files.attachments };
+    if (!message.text && !message.attachments.length) return;
     setDraft('');
-    if (running || !ready) setQueue((q) => [...q, text]);
-    else doSend(text);
+    files.clear();
+    if (running || !ready) setQueue((q) => [...q, message]);
+    else doSend(message);
+  }
+
+  /** A picker changed: kept for the chat, and told to the agent at once (Codex takes it with its next turn). */
+  function pick(change: Partial<Picks>) {
+    const next = { ...picks, ...change };
+    // Another model may not take the effort picked for the one before.
+    if (change.model !== undefined && next.effort) {
+      const chosen = chat.models?.find((m) => m.value === change.model);
+      if (chosen && !chosen.efforts.includes(next.effort)) next.effort = null;
+    }
+    setPicks(next);
+    localStorage.setItem(picksKey(chatId), JSON.stringify(next));
+    const id = process.current;
+    if (!native || id === null) return;
+    void optimistic({
+      call: () => api.chatConfigure(id, change.model ?? null, change.effort ?? null, change.mode ?? null),
+      error: 'Couldn’t change the chat’s settings',
+      id: 'chat-configure',
+    });
   }
 
   function stop() {
@@ -296,138 +326,86 @@ export function ChatPane({
     }
   }
 
-  const groups = useMemo(() => grouped(chat.rows), [chat.rows]);
-  const last = chat.rows.at(-1);
-  const asking = chat.rows.some((r) => r.kind === 'permission' && r.answer === null);
-  const working = running && !asking && !(last?.kind === 'assistant' && last.streaming);
-  let state: CreatureState = 'idle';
-  if (asking) state = 'waiting';
-  else if (running) state = 'working';
-  else if (!stopped && chat.rows.some((r) => r.kind === 'assistant')) state = 'done';
+  const state = chatState(chat.rows, running, stopped);
+  const who: ChatWho = {
+    name: AGENT_NAMES[agent],
+    mark: (shown, size, ring) => <Creature kind={agent} state={shown} size={size} ring={ring} />,
+  };
 
-  // The session the chat runs in: its name, branch and task, in the bar.
+  // The session the chat runs in: its name, branch and task, in the bar; its folder and branch under the composer.
   const sessions = useSessionsWithAgent(projectId);
   const session = sessions.find((s) => s.path === workspace) ?? null;
   const task = (session?.taskId && project?.tasks.find((t) => t.id === session.taskId)) || null;
+  const folderBranch = peek<ProjectSessions>(`sessions:${projectId}`)?.branch ?? null;
+  // The project's folder on screen has its branch in the status bar, read live; another one, as last listed.
+  const shownBranch = useBranchStatus()?.branch ?? null;
+  let branch = shownBranch ?? folderBranch;
+  if (session) branch = session.branch;
+  else if (project?.workspace) branch = folderBranch;
+  const folder = baseName(project?.path ?? workspace ?? '');
+  const machine = useMachineName();
 
-  // Once the thread runs under the bar, the bar turns to glass; the composer floats over the thread's end.
-  const [scrolled, setScrolled] = useState(false);
-  const composer = useRef<HTMLDivElement>(null);
-  const [composerHeight, setComposerHeight] = useState(120);
-  useEffect(() => {
-    const el = composer.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => setComposerHeight(el.offsetHeight));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const models = chat.models ?? [];
+  const model = currentModel(models, picks.model, chat.model);
+  const effort = picks.effort ?? chat.effort ?? model?.defaultEffort ?? null;
+  const shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
 
   return (
     <div className="flex min-h-0 flex-1">
-      <div className="@container/chat relative min-h-0 min-w-0 flex-1">
-        <div
-          ref={scroller}
-          className="absolute inset-0 isolate overflow-y-auto"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-            pinned.current = bottom;
-            if (bottom !== atBottom) setAtBottom(bottom);
-            const under = el.scrollTop > 4;
-            if (under !== scrolled) setScrolled(under);
-          }}
-        >
-          <div
-            ref={content}
-            style={{ paddingBottom: composerHeight + 40 }}
-            className="mx-auto flex w-[min(680px,100%-48px)] flex-col gap-[22px] pt-[68px] text-[14px] leading-[22px]"
-          >
-            {chat.rows.length === 0 && !running && (
-              <p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>
-            )}
-            {groups.map((group) =>
-              group.kind === 'tools' ? (
-                <Tools key={group.key} tools={group.tools} focus={focus} />
-              ) : (
-                <Row
-                  key={group.key}
-                  row={group.row}
-                  projectId={projectId}
-                  onOpenFile={onOpenFile}
-                  onAnswer={answer}
-                  onRestart={() => setGeneration((g) => g + 1)}
-                  onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
-                  agent={agent}
-                />
-              ),
-            )}
-            {queue.map((text, i) => (
-              <p
-                key={`${i}-${text}`}
-                className="ml-auto max-w-[78%] truncate rounded-[16px_16px_6px_16px] px-3.5 py-[9px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]"
+      <ChatThread
+        who={who}
+        rows={chat.rows}
+        queue={queue.map((m) => m.text || m.attachments.map(baseName).join(', '))}
+        running={running}
+        focus={focus}
+        projectId={projectId}
+        files={files}
+        empty={<p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>}
+        onOpenFile={onOpenFile}
+        onAnswer={answer}
+        onRestart={() => setGeneration((g) => g + 1)}
+        onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
+        bar={
+          <>
+            {/* The bar: the agent as its creature, where it works, Chat or Terminal, and the side panel. */}
+            <Creature kind={agent} state={state} size={22} ring="var(--color-glass-ring)" />
+            <span className="shrink-0 font-semibold whitespace-nowrap">{session?.name ?? AGENT_NAMES[agent]}</span>
+            {session?.branch && (
+              <span
+                title={`Branch ${session.branch}`}
+                className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex"
               >
-                <span className="text-faint">Queued · </span>
-                {text}
-              </p>
-            ))}
-            {working && <Working agent={agent} rows={chat.rows} />}
-          </div>
-        </div>
-        {/* The bar: the agent as its creature, where it works, Chat or Terminal, and the side panel. */}
-        <header
-          className={`absolute inset-x-2 top-2 z-10 flex h-11 items-center gap-2 rounded-[14px] pr-1.5 pl-2.5 transition-[background-color,box-shadow] duration-200 ${
-            scrolled ? 'glass' : ''
-          }`}
-        >
-          <Creature kind={agent} state={state} size={22} ring="var(--color-glass-ring)" />
-          <span className="shrink-0 font-semibold whitespace-nowrap">{session?.name ?? AGENT_NAMES[agent]}</span>
-          {session?.branch && (
-            <span
-              title={`Branch ${session.branch}`}
-              className="rounded-chip hidden h-[22px] min-w-0 items-center gap-1.5 px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex"
+                <GitBranch className="size-3.5 shrink-0" />
+                <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
+                {session.ahead > 0 && <span className="num shrink-0 text-faint">↑{session.ahead}</span>}
+              </span>
+            )}
+            {task && project && (
+              <span
+                className="shrink-0 rounded-chip bg-accent-soft px-1.5 text-xs leading-[22px] text-accent-text"
+                title={task.title}
+              >
+                {keyOf(project, task)}
+              </span>
+            )}
+            <span className="flex-1" />
+            <Tabs
+              label="Show the agent as"
+              value="chat"
+              options={VIEWS}
+              onChange={(view) => view === 'terminal' && onSwitch()}
+            />
+            <IconButton
+              label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}
+              aria-pressed={panel}
+              className={panel ? 'bg-active text-foreground' : ''}
+              onClick={togglePanel}
             >
-              <GitBranch className="size-3.5 shrink-0" />
-              <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
-              {session.ahead > 0 && <span className="num shrink-0 text-faint">↑{session.ahead}</span>}
-            </span>
-          )}
-          {task && project && (
-            <span
-              className="rounded-chip bg-accent-soft text-accent-text shrink-0 px-1.5 text-xs leading-[22px]"
-              title={task.title}
-            >
-              {keyOf(project, task)}
-            </span>
-          )}
-          {chat.model && !session && <span className="truncate font-mono text-xs text-faint">{chat.model}</span>}
-          <span className="flex-1" />
-          <Tabs
-            label="Show the agent as"
-            value="chat"
-            options={VIEWS}
-            onChange={(view) => view === 'terminal' && onSwitch()}
-          />
-          <IconButton
-            label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}
-            aria-pressed={panel}
-            className={panel ? 'bg-active text-foreground' : ''}
-            onClick={togglePanel}
-          >
-            <PanelRight />
-          </IconButton>
-        </header>
-        {!atBottom && (
-          <IconButton
-            label="Scroll to the latest message"
-            variant="secondary"
-            onClick={scrollToBottom}
-            style={{ bottom: composerHeight + 28 }}
-            className="absolute left-1/2 z-10 -translate-x-1/2 rounded-full"
-          >
-            <ArrowDown />
-          </IconButton>
-        )}
-        <div ref={composer} className="absolute bottom-3.5 left-1/2 z-10 w-[min(712px,100%-32px)] -translate-x-1/2">
+              <PanelRight />
+            </IconButton>
+          </>
+        }
+        composer={
           <ChatComposer
             projectId={projectId}
             agentName={AGENT_NAMES[agent]}
@@ -438,12 +416,53 @@ export function ChatPane({
             onStop={stop}
             running={running}
             stopped={stopped}
-            cost={chat.cost}
-            model={chat.model}
-            mode={mode}
+            files={files}
+            usage={chat.usage}
+            controls={
+              <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />
+            }
+            model={
+              <ModelPicker
+                models={chat.models}
+                model={model}
+                fallback={chat.model}
+                effort={effort}
+                onModel={(value) => pick({ model: value })}
+                onEffort={(value) => pick({ effort: value })}
+              />
+            }
+            footer={
+              <>
+                {machine && (
+                  <FooterItem icon={Laptop} className="hidden shrink-0 @[560px]/composer:flex">
+                    {machine}
+                  </FooterItem>
+                )}
+                {folder && (
+                  <FooterItem
+                    icon={Folder}
+                    title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
+                    onClick={() => runCommand('showFiles')}
+                  >
+                    {folder}
+                    <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
+                  </FooterItem>
+                )}
+                {branch && (
+                  <FooterItem
+                    icon={GitBranch}
+                    mono
+                    title={`Branch ${branch}: open source control`}
+                    onClick={() => runCommand('showChanges')}
+                  >
+                    {branch}
+                  </FooterItem>
+                )}
+              </>
+            }
           />
-        </div>
-      </div>
+        }
+      />
       {panelOpened && (
         <ChatSidePanel
           shown={panel}
@@ -464,34 +483,5 @@ export function ChatPane({
   );
 }
 
-/**
- * The agent at work, under the thread: its creature, what it does now (the call that runs, else "Working") and for
- * how long this turn has run. Still: only the creature's badge says it lives.
- */
-function Working({ agent, rows }: { agent: AgentKind; rows: ChatRow[] }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const latest = [...rows].reverse();
-  const tool = latest.find((r): r is ToolRow => r.kind === 'tool' && r.status === 'running');
-  const asked = latest.find((r) => r.kind === 'user');
-  const since = asked && 'at' in asked ? asked.at : undefined;
-  return (
-    <p className="flex items-center gap-2.5 text-[13px]">
-      <Creature kind={agent} state="working" size={20} ring="var(--color-window)" />
-      <span className="min-w-0 truncate text-muted">
-        {tool ? (
-          <>
-            {toolKind(tool.name).verb === tool.name ? tool.name : toolKind(tool.name).verb}{' '}
-            <span className="font-mono text-[12px]">{tool.summary}</span>
-          </>
-        ) : (
-          'Working'
-        )}
-      </span>
-      {since !== undefined && <span className="num shrink-0 text-faint">· {formatElapsed(now - since)}</span>}
-    </p>
-  );
-}
+/** A message for the agent: its words and the files that go with it. */
+type Message = { text: string; attachments: string[] };

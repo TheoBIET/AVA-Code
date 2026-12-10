@@ -1,8 +1,8 @@
-import type { ChatEvent, SlashCommand } from './api';
+import type { ChatEvent, ChatModel, SlashCommand } from './api';
 
 /** What a chat shows, one row at a time, built from the agent's events. `at` is when it began (ms), when known. */
 export type ChatRow =
-  | { kind: 'user'; text: string; at?: number }
+  | { kind: 'user'; text: string; attachments?: string[]; at?: number }
   | { kind: 'assistant'; text: string; streaming: boolean; at?: number }
   | { kind: 'thinking'; text: string; at?: number }
   | {
@@ -30,9 +30,26 @@ export type ChatState = {
   cost: number | null;
   /** The agent's slash commands, once it has said them. */
   commands: SlashCommand[] | null;
+  /** The models the agent offers, once it has said them. */
+  models: ChatModel[] | null;
+  /** The permission mode and reasoning effort the agent runs with, when it says. */
+  mode: string | null;
+  effort: string | null;
+  /** How full the context is, in tokens, when the agent says. */
+  usage: { used: number | null; window: number | null } | null;
 };
 
-export const emptyChat: ChatState = { rows: [], model: null, conversation: null, cost: null, commands: null };
+export const emptyChat: ChatState = {
+  rows: [],
+  model: null,
+  conversation: null,
+  cost: null,
+  commands: null,
+  models: null,
+  mode: null,
+  effort: null,
+  usage: null,
+};
 
 /** Streamed text that never got its final message (a turn cut off) is just text. */
 function settled(rows: ChatRow[]): ChatRow[] {
@@ -47,7 +64,10 @@ export function foldChat(state: ChatState, event: ChatEvent): ChatState {
     case 'ready':
       return { ...state, conversation: event.conversation || state.conversation, model: event.model ?? state.model };
     case 'user':
-      return { ...state, rows: [...settled(rows), { kind: 'user', text: event.text, at: event.at }] };
+      return {
+        ...state,
+        rows: [...settled(rows), { kind: 'user', text: event.text, attachments: event.attachments, at: event.at }],
+      };
     case 'delta':
       if (last?.kind === 'assistant' && last.streaming) {
         return { ...state, rows: [...rows.slice(0, -1), { ...last, text: last.text + event.text }] };
@@ -68,6 +88,21 @@ export function foldChat(state: ChatState, event: ChatEvent): ChatState {
       return { ...state, rows: [...settled(rows), { kind: 'thinking', text: event.text, at: event.at }] };
     case 'commands':
       return { ...state, commands: event.commands };
+    case 'models':
+      return {
+        ...state,
+        models: event.models,
+        mode: event.mode ?? state.mode,
+        effort: event.effort ?? state.effort,
+      };
+    case 'usage':
+      return {
+        ...state,
+        usage: {
+          used: event.used ?? state.usage?.used ?? null,
+          window: event.window ?? state.usage?.window ?? null,
+        },
+      };
     case 'tool': {
       const at = rows.findIndex((r) => r.kind === 'tool' && r.id === event.id);
       const before = at >= 0 ? rows[at] : undefined;

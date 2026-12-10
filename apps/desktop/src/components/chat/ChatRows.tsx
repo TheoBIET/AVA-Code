@@ -17,10 +17,10 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import type { ChatRow } from '@/lib/chatRows';
 import { baseName } from '@/lib/format';
 
+import { FileIcon } from '../FileExplorer';
 import { MarkdownPreview } from '../MarkdownPreview';
 import { type MenuItem, useOverlay } from '../Overlay';
 import { Button, IconButton } from '../ui';
@@ -71,22 +71,28 @@ function clock(at: number) {
 type ToolKind = { id: string; icon: LucideIcon; verb: string; one: string; many: string };
 
 const KINDS: { test: RegExp; kind: ToolKind }[] = [
-  { test: /^(read|view|cat)$/i, kind: { id: 'read', icon: FileText, verb: 'Read', one: 'read', many: 'files' } },
+  {
+    test: /^(read|view|cat|read_file)$/i,
+    kind: { id: 'read', icon: FileText, verb: 'Read', one: 'read', many: 'files' },
+  },
   {
     test: /edit|write|patch|notebook/i,
     kind: { id: 'edit', icon: SquarePen, verb: 'Edit', one: 'edited', many: 'files' },
   },
   {
-    test: /^(bash|shell|exec|exec_command|local_shell|run)$/i,
+    test: /^(bash|shell|exec|exec_command|local_shell|run|terminal)$/i,
     kind: { id: 'run', icon: SquareTerminal, verb: 'Ran', one: 'ran', many: 'commands' },
   },
   {
-    test: /^(grep|glob|ls|search|find|file_search)$/i,
+    test: /^(grep|glob|ls|search|find|file_search|search_files)$/i,
     kind: { id: 'search', icon: Search, verb: 'Search', one: 'searched', many: 'searches' },
   },
   { test: /^web/i, kind: { id: 'web', icon: Globe, verb: 'Web', one: 'looked up', many: 'pages' } },
   { test: /todo|plan/i, kind: { id: 'plan', icon: ListTodo, verb: 'Plan', one: 'updated', many: 'plans' } },
-  { test: /board|task_/i, kind: { id: 'board', icon: SquareKanban, verb: 'Board', one: 'updated', many: 'tasks' } },
+  {
+    test: /board|task_|tasks/i,
+    kind: { id: 'board', icon: SquareKanban, verb: 'Board', one: 'updated', many: 'tasks' },
+  },
   { test: /^(task|agent)$/i, kind: { id: 'agent', icon: Users, verb: 'Agent', one: 'started', many: 'agents' } },
 ];
 
@@ -192,7 +198,7 @@ function Tool({ tool, focus }: { tool: ToolRow; focus: Focus }) {
         disabled={!details}
         onClick={() => setOpen(!open)}
         title={tool.at ? clock(tool.at) : undefined}
-        className="rounded-control flex h-7 w-full cursor-default items-center gap-2 px-2 text-left text-[12.5px] hover:bg-hover disabled:hover:bg-transparent"
+        className="flex h-7 w-full cursor-default items-center gap-2 rounded-control px-2 text-left text-[12.5px] hover:bg-hover disabled:hover:bg-transparent"
       >
         <StatusIcon status={tool.status} />
         <span className="shrink-0 font-medium text-foreground">{tool.name}</span>
@@ -213,7 +219,7 @@ function Tool({ tool, focus }: { tool: ToolRow; focus: Focus }) {
 
 function Block({ label, text }: { label: string; text: string }) {
   return (
-    <div className="rounded-control overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+    <div className="overflow-hidden rounded-control bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
       <div className="flex h-6 items-center justify-between border-b border-border pr-0.5 pl-2 text-[11px] text-muted">
         {label}
         <CopyButton text={text} />
@@ -276,7 +282,7 @@ function Thinking({ text }: { text: string }) {
 function Actions({ text, at }: { text: string; at?: number }) {
   return (
     <div
-      className={`rounded-control pointer-events-none absolute -top-3 right-1 z-10 flex h-6 items-center gap-1 bg-panel px-1 opacity-0 shadow-[inset_0_0_0_1px_var(--color-border),0_2px_6px_-2px_var(--ava-glass-depth)] transition-opacity duration-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100`}
+      className={`pointer-events-none absolute -top-3 right-1 z-10 flex h-6 items-center gap-1 rounded-control bg-panel px-1 opacity-0 shadow-[inset_0_0_0_1px_var(--color-border),0_2px_6px_-2px_var(--ava-glass-depth)] transition-opacity duration-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100`}
     >
       {at !== undefined && (
         <time
@@ -322,7 +328,7 @@ function messageMenu(text: string, onQuote?: (quote: string) => void): MenuItem[
 export function Row({
   row,
   projectId,
-  agent,
+  agentName,
   onOpenFile,
   onAnswer,
   onRestart,
@@ -330,7 +336,8 @@ export function Row({
 }: {
   row: Exclude<ChatRow, { kind: 'tool' }>;
   projectId: string;
-  agent: AgentKind;
+  /** Who the chat is with: Claude Code, Codex, Hermes. */
+  agentName: string;
   onOpenFile: (path: string) => void;
   onAnswer: (request: string, allow: boolean, always: boolean) => void;
   onRestart: () => void;
@@ -346,9 +353,23 @@ export function Row({
             className="group relative max-w-[78%]"
             onContextMenu={(e) => openMenu(e, messageMenu(row.text, onQuote))}
           >
-            <p className="rounded-[16px_16px_6px_16px] bg-panel px-3.5 py-[9px] break-words whitespace-pre-wrap shadow-[inset_0_0_0_1px_var(--color-border)]">
-              {row.text}
-            </p>
+            <div className="rounded-[16px_16px_6px_16px] bg-panel px-3.5 py-[9px] shadow-[inset_0_0_0_1px_var(--color-border)]">
+              {row.text && <p className="break-words whitespace-pre-wrap">{row.text}</p>}
+              {row.attachments && row.attachments.length > 0 && (
+                <ul className={`flex flex-wrap gap-1.5 ${row.text ? 'mt-2' : ''}`}>
+                  {row.attachments.map((path) => (
+                    <li
+                      key={path}
+                      title={path}
+                      className="inline-flex h-6 max-w-56 items-center gap-1.5 rounded-chip bg-plate-2 px-1.5 text-xs text-muted"
+                    >
+                      <FileIcon name={baseName(path)} className="size-3.5 shrink-0" />
+                      <span className="truncate">{baseName(path)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <Actions text={row.text} at={row.at} />
           </div>
         </div>
@@ -369,11 +390,11 @@ export function Row({
       return row.answer === null ? (
         <div className="rounded-plate bg-panel p-3.5 shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-8px_var(--ava-glass-depth)]">
           <p className="text-muted">
-            <span className="font-medium text-foreground">{AGENT_NAMES[agent]}</span> asks to run{' '}
+            <span className="font-medium text-foreground">{agentName}</span> asks to run{' '}
             <span className="font-medium text-foreground">{row.tool}</span>
           </p>
           {row.summary && (
-            <pre className="rounded-control bg-plate-2 mt-2 max-h-32 overflow-auto px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
+            <pre className="mt-2 max-h-32 overflow-auto rounded-control bg-plate-2 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
               {row.summary}
             </pre>
           )}
@@ -405,7 +426,7 @@ export function Row({
       return (
         <div className="flex flex-col gap-2 pl-1 text-muted">
           <div className="flex items-center gap-3">
-            <span>{AGENT_NAMES[agent]} stopped.</span>
+            <span>{agentName} stopped.</span>
             <Button variant="secondary" onClick={onRestart}>
               Restart
             </Button>
