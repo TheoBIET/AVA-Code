@@ -1,6 +1,6 @@
 import { Billboard, Html } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, type RefObject, useEffect, useRef, useState } from 'react';
 import { type Group, type MeshBasicMaterial, SRGBColorSpace, type Texture, TextureLoader, Vector3 } from 'three';
 
 import { ANIMS, FRAME_H, FRAME_W, type PetAnim, petFrame, usePetFor, usePetSheet } from '@/lib/pets';
@@ -41,6 +41,7 @@ export const PetActor = memo(function PetActor({
   selected,
   accent,
   onSelect,
+  labels,
 }: {
   projectId: string;
   agent: RoomAgent;
@@ -52,6 +53,11 @@ export const PetActor = memo(function PetActor({
   selected: boolean;
   accent: string;
   onSelect: (key: string) => void;
+  /**
+   * The layer its name tag is drawn in: a div of the room's own, not the canvas's parent, which the renderer's
+   * teardown re-targets mid-unmount (a DOM removal of a node already gone when leaving the Room).
+   */
+  labels: RefObject<HTMLElement>;
 }) {
   const slug = usePetFor(projectId, agent.petKey);
   // The sheet comes from the same loader as the overlay's: a blob URL WebGL may read, and its frame size.
@@ -214,7 +220,13 @@ export const PetActor = memo(function PetActor({
           />
         </mesh>
       </Billboard>
-      <Html position={[0, HEIGHT + 0.35, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+      <Html
+        portal={labels}
+        position={[0, HEIGHT + 0.35, 0]}
+        center
+        zIndexRange={[20, 0]}
+        style={{ pointerEvents: 'none' }}
+      >
         <div className="flex flex-col items-center gap-1 whitespace-nowrap">
           {asleep && (
             <span className="text-[11px] font-medium text-muted" style={{ animation: 'room-z 2.4s ease-out infinite' }}>

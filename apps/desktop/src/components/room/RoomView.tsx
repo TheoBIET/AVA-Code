@@ -87,6 +87,9 @@ export function RoomView({
   const [selected, setSelected] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
   const controls = useRef<Controls | null>(null);
+  // The pets' name tags' layer, as the ref drei's `Html` takes; the pets wait for it.
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const labels = useMemo(() => (layer ? { current: layer } : null), [layer]);
 
   const beds = useMemo(() => assignBeds(agents), [agents]);
   const slots = useMemo(() => assignSlots(agents, beds), [agents, beds]);
@@ -117,21 +120,24 @@ export function RoomView({
             still={reduced}
           />
         </PaletteContext>
-        {agents.map((agent, index) => (
-          <PetActor
-            key={agent.key}
-            projectId={project.id}
-            agent={agent}
-            slot={slots.get(agent.key) ?? SLOTS.desks[0] ?? [0, 0]}
-            index={index}
-            dark={dark}
-            reduced={reduced}
-            selected={selected === agent.key}
-            accent={accent}
-            onSelect={setSelected}
-          />
-        ))}
+        {labels &&
+          agents.map((agent, index) => (
+            <PetActor
+              key={agent.key}
+              projectId={project.id}
+              agent={agent}
+              slot={slots.get(agent.key) ?? SLOTS.desks[0] ?? [0, 0]}
+              index={index}
+              dark={dark}
+              reduced={reduced}
+              selected={selected === agent.key}
+              accent={accent}
+              onSelect={setSelected}
+              labels={labels}
+            />
+          ))}
       </Canvas>
+      <div ref={setLayer} className="pointer-events-none absolute inset-0 overflow-hidden" />
 
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-start justify-between gap-3">
         <ul className="pointer-events-auto flex flex-wrap gap-1.5">
