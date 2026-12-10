@@ -6,12 +6,12 @@ import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 
 import { MarkdownEditor } from '../MarkdownEditor';
-import { COLORS, inkFor } from '../ProjectBanner';
+import { COLORS } from '../ProjectBanner';
 import { ProviderIcon } from '../ProviderIcon';
 import { Tabs } from '../Tabs';
 import { Button, IconButton, Input } from '../ui';
 import { BotAvatar } from './BotAvatar';
-import { EMOJI_AVATAR, FACE_LABEL, FACE_STYLES, newSeed, parseFace } from './botFaces';
+import { defaultFace, EMOJI_AVATAR, FACE_LABEL, FACE_STYLES, faceColor, newSeed, parseFace } from './botFaces';
 
 const RUNTIMES: AgentKind[] = ['claude', 'codex', 'cursor', 'antigravity'];
 const EMOJIS = ['🤖', '🛠️', '🎨', '🔍', '🧪', '📐', '🚀', '✍️', '🛡️', '🧭', '🦉', '🐙', '🦊', '🐝', '⚡️', '🌱'];
@@ -45,11 +45,10 @@ function kindOf(bot: BotInput | Bot): AvatarKind {
   return bot.avatar.startsWith('data:') ? 'image' : 'face';
 }
 
-/** Eight faces to choose from: two of each style, the bot's own first when it has one. */
+/** Eight faces to choose from: the chosen one first, then others of every style. */
 function faceChoices(current: string): string[] {
-  const own = parseFace(current) ? [current] : [];
   const fresh = FACE_STYLES.flatMap((style) => [`${style}:${newSeed()}`, `${style}:${newSeed()}`]);
-  return [...own, ...fresh].slice(0, 8);
+  return [current, ...fresh.filter((f) => f !== current)].slice(0, 8);
 }
 
 /**
@@ -85,14 +84,21 @@ export function BotEditor({
     runtimes: bot.runtimes.length ? bot.runtimes : ['claude'],
     model: bot.model,
   }));
+  // Each tab keeps its own choice, so looking at another tab and coming back loses nothing; the avatar saved is the
+  // open tab's. An Image tab with no picture yet keeps the face.
   const [kind, setKind] = useState<AvatarKind>(() => kindOf(bot));
-  const [faces, setFaces] = useState(() => faceChoices(bot.avatar));
+  const [face, setFace] = useState(() => (parseFace(bot.avatar) ? bot.avatar : defaultFace(bot.id ?? newSeed())));
+  const [image, setImage] = useState<string | null>(() => (bot.avatar.startsWith('data:') ? bot.avatar : null));
+  const [faces, setFaces] = useState(() => faceChoices(face));
   const [skills, setSkills] = useState(bot.skills.join(', '));
-  const [advanced, setAdvanced] = useState(false);
+  const [advanced, setAdvanced] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const set = (fields: Partial<BotInput>) => setDraft((d) => ({ ...d, ...fields }));
-  const preview = { ...draft, id: draft.id ?? 'new', name: draft.name || '?' };
+  let avatar = face;
+  if (kind === 'emoji') avatar = EMOJI_AVATAR;
+  else if (kind === 'image' && image) avatar = image;
+  const preview = { ...draft, avatar, id: draft.id ?? 'new', name: draft.name || '?' };
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -107,7 +113,13 @@ export function BotEditor({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const input = { ...draft, skills: list, model: draft.model?.trim() || null };
+    const input = {
+      ...draft,
+      avatar,
+      emoji: draft.emoji.trim() || '🤖',
+      skills: list,
+      model: draft.model?.trim() || null,
+    };
     onClose();
     void optimistic({
       call: () => onSave(input),
@@ -121,20 +133,14 @@ export function BotEditor({
     set({ runtimes: has ? draft.runtimes.filter((r) => r !== agent) : [...draft.runtimes, agent] });
   }
 
-  function chooseKind(next: AvatarKind) {
-    setKind(next);
-    if (next === 'face' && !parseFace(draft.avatar)) set({ avatar: faces[0] ?? `bot:${newSeed()}` });
-    if (next === 'emoji') set({ avatar: EMOJI_AVATAR, emoji: draft.emoji || '🤖' });
-    if (next === 'image' && !draft.avatar.startsWith('data:')) upload.current?.click();
-  }
-
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
     try {
-      set({ avatar: await squarePicture(file) });
+      setImage(await squarePicture(file));
       setKind('image');
+      setError(null);
     } catch {
       setError('This file is not an image AVA can read.');
     }
@@ -166,7 +172,7 @@ export function BotEditor({
               <Tabs<AvatarKind>
                 label="Avatar"
                 value={kind}
-                onChange={chooseKind}
+                onChange={setKind}
                 options={[
                   { id: 'face', label: 'Face' },
                   { id: 'emoji', label: 'Emoji' },
@@ -177,34 +183,26 @@ export function BotEditor({
               {kind === 'face' && (
                 <div className="flex items-center gap-1.5">
                   <div className="grid grid-cols-8 gap-1.5">
-                    {faces.map((face) => {
-                      const style = parseFace(face)?.style;
+                    {faces.map((choice) => {
+                      const style = parseFace(choice)?.style;
                       return (
                         <button
-                          key={face}
+                          key={choice}
                           type="button"
                           title={style ? FACE_LABEL[style] : undefined}
                           aria-label={style ? FACE_LABEL[style] : 'Face'}
-                          aria-pressed={draft.avatar === face}
-                          onClick={() => set({ avatar: face })}
-                          className={`rounded-[10px] p-0.5 ring-accent transition-colors duration-100 ${
-                            draft.avatar === face ? 'ring-2' : 'hover:bg-hover'
+                          aria-pressed={choice === face}
+                          onClick={() => setFace(choice)}
+                          className={`rounded-control p-0.5 ring-accent transition-colors duration-100 ${
+                            choice === face ? 'ring-2' : 'hover:bg-hover'
                           }`}
                         >
-                          <BotAvatar bot={{ ...preview, avatar: face }} size={30} />
+                          <BotAvatar bot={{ ...preview, avatar: choice }} size={30} />
                         </button>
                       );
                     })}
                   </div>
-                  <IconButton
-                    label="Other faces"
-                    onClick={() => {
-                      const next = faceChoices('');
-                      setFaces(next);
-                      const style = parseFace(draft.avatar)?.style;
-                      set({ avatar: next.find((f) => f.startsWith(`${style}:`)) ?? next[0] ?? draft.avatar });
-                    }}
-                  >
+                  <IconButton label="Other faces" onClick={() => setFaces(faceChoices(face))}>
                     <Shuffle />
                   </IconButton>
                 </div>
@@ -213,8 +211,8 @@ export function BotEditor({
                 <div className="flex flex-wrap items-center gap-1">
                   <Input
                     value={draft.emoji}
-                    maxLength={4}
-                    onChange={(e) => set({ emoji: e.target.value, avatar: EMOJI_AVATAR })}
+                    maxLength={8}
+                    onChange={(e) => set({ emoji: e.target.value })}
                     className="w-12 text-center"
                     aria-label="Emoji"
                   />
@@ -222,7 +220,7 @@ export function BotEditor({
                     <button
                       key={emoji}
                       type="button"
-                      onClick={() => set({ emoji, avatar: EMOJI_AVATAR })}
+                      onClick={() => set({ emoji })}
                       aria-pressed={draft.emoji === emoji}
                       className={`grid size-7 place-items-center rounded-md text-base transition-colors duration-100 ${
                         draft.emoji === emoji ? 'bg-active' : 'hover:bg-hover'
@@ -236,9 +234,11 @@ export function BotEditor({
               {kind === 'image' && (
                 <div className="flex items-center gap-2">
                   <Button onClick={() => upload.current?.click()}>
-                    <ImageUp /> {draft.avatar.startsWith('data:') ? 'Another image…' : 'Choose an image…'}
+                    <ImageUp /> {image ? 'Another image…' : 'Choose an image…'}
                   </Button>
-                  <span className="text-xs text-muted">Cropped to a square.</span>
+                  <span className="text-xs text-muted">
+                    {image ? 'Cropped to a square.' : 'Until you choose one, it keeps its face.'}
+                  </span>
                 </div>
               )}
               <input ref={upload} type="file" accept="image/*" className="hidden" onChange={(e) => void onFile(e)} />
@@ -253,10 +253,13 @@ export function BotEditor({
                       aria-label={c.label}
                       aria-checked={draft.color === c.id}
                       onClick={() => set({ color: c.id })}
-                      className="relative grid size-5 place-items-center"
+                      className={`relative grid size-7 place-items-center rounded-control transition-colors duration-100 ${
+                        draft.color === c.id ? 'bg-active' : 'hover:bg-hover'
+                      }`}
                     >
-                      <span className="size-5 squircle" style={{ background: inkFor(c.id, c.id)(75) }} />
-                      {draft.color === c.id && <Check className="absolute size-3 text-foreground" strokeWidth={2.5} />}
+                      {/* The colour the face takes, so the swatch and the face match. */}
+                      <span className="size-5 squircle" style={{ background: faceColor(c.id) }} />
+                      {draft.color === c.id && <Check className="absolute size-3 text-on-accent" strokeWidth={3} />}
                     </button>
                   ))}
                 </div>

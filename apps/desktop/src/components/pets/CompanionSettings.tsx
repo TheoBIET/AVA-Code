@@ -25,6 +25,7 @@ import { botOf, useBots } from '@/lib/workforce';
 import { Card, Row, Section, Stepper, Toggle } from '../SettingsParts';
 import { Skeleton } from '../Skeleton';
 import { Tabs } from '../Tabs';
+import { BotAvatar } from '../team/BotAvatar';
 import { Button, IconButton, Input } from '../ui';
 import { PetSprite } from './PetSprite';
 
@@ -451,7 +452,10 @@ function AgentPet({
         )}
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-[13px] font-medium">{bot ? `${bot.emoji} ${bot.name}` : 'An agent'}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+          {bot && <BotAvatar bot={bot} size={16} />}
+          <span className="truncate">{bot?.name ?? 'An agent'}</span>
+        </span>
         <span className="truncate text-xs text-muted">{slug ? petName(pets, slug) : 'No favourite to draw from'}</span>
       </span>
     </li>

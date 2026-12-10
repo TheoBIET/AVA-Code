@@ -155,18 +155,27 @@ export function deriveStates(events: AgentEvent[], now = Date.now()): Record<str
 export const BOTS_ARE =
   'Bots are AVA’s: an identity any agent can run, Claude Code, Codex or another. Hermes can run them too.';
 
+/** Every `useBots` on screen: a bot saved in one view shows at once in the others (the list, a card, the room). */
+const botViews = new Set<(bots: Bot[]) => void>();
+
 /** The global bots, kept fresh. */
 export function useBots(): { bots: Bot[] | null; reload: () => void; setBots: (bots: Bot[]) => void } {
   const [bots, set] = useState<Bot[] | null>(() => peek('workforce.bots'));
-  const setBots = useCallback((next: Bot[]) => set(keep('workforce.bots', next)), []);
+  const setBots = useCallback((next: Bot[]) => {
+    keep('workforce.bots', next);
+    for (const view of botViews) view(next);
+  }, []);
   const reload = useCallback(() => {
     api.listBots().then(setBots, () => set([]));
   }, [setBots]);
   useEffect(() => {
+    botViews.add(set);
     reload();
-    if (!native) return undefined;
-    const stop = listen('workforce-changed', reload);
-    return () => void stop.then((f) => f());
+    const stop = native ? listen('workforce-changed', reload) : null;
+    return () => {
+      botViews.delete(set);
+      void stop?.then((f) => f());
+    };
   }, [reload]);
   return { bots, reload, setBots };
 }

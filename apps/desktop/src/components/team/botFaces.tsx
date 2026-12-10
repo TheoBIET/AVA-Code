@@ -81,6 +81,11 @@ export function BotFace({ style, seed, color, size }: { style: FaceStyle; seed: 
 
 type Ink = { ground: string; soft: string; main: string; deep: string };
 
+/** The main colour of a face in the bot's colour: the picker's swatches show it, so they match the faces. */
+export function faceColor(color: string): string {
+  return palette(color, color).main;
+}
+
 function palette(color: string, seed: string): Ink {
   const choice = COLORS.find((c) => c.id === color)?.hue ?? null;
   const hue = choice ?? Math.round(rng(seed)() * 360);

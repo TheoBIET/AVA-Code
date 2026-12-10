@@ -64,7 +64,7 @@ export function TeamView({
   /** Starts the member in an agent terminal: in a new session for the task, or where the project is. */
   onStart: (member: Member, taskId: string | null) => Promise<void>;
 }) {
-  const { bots } = useBots();
+  const { bots, setBots } = useBots();
   const states = useMemberStates();
   const overlay = useOverlay();
   const members = project.team?.members ?? [];
@@ -152,7 +152,7 @@ export function TeamView({
         setSelected(withMember.team?.members.find((m) => m.botId === added.id)?.id ?? null);
       }
     } else {
-      await api.saveBot(input);
+      setBots(await api.saveBot(input));
     }
   }
 
