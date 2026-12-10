@@ -385,10 +385,8 @@ async fn disallow(State(s): Shared, headers: HeaderMap, Form(form): Form<EntryFo
         Err(response) => return response,
     };
     let entry = form.entry.trim().to_lowercase();
-    match s.db.disallow(&entry) {
-        Ok(true) => s.audit(&session.login, "allowlist.removed", None, &entry),
-        Ok(false) => {}
-        Err(e) => eprintln!("ava-sync: {e}"),
+    if let Err(e) = s.disallow(&entry, &session.login) {
+        eprintln!("ava-sync: {e}");
     }
     redirect("/admin")
 }

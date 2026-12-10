@@ -58,6 +58,9 @@ pub struct OAuth {
     pub public_url: String,
 }
 
+/// A token's hash and an organisation's name: one membership check.
+type OrgKey = ([u8; 32], String);
+
 pub struct AppState {
     db: Db,
     verifier: Verifier,
@@ -67,13 +70,15 @@ pub struct AppState {
     /// Token hash → login and when it was checked.
     seen: Mutex<HashMap<[u8; 32], (String, Instant)>>,
     /// Token hash and organisation → whether the account is in it, and when it was checked.
-    orgs: Mutex<HashMap<([u8; 32], String), (bool, Instant)>>,
+    orgs: Mutex<HashMap<OrgKey, (bool, Instant)>>,
     /// Refused logins and when the refusal was last logged, so a retrying client does not flood the audit log.
     refused: Mutex<HashMap<String, Instant>>,
     channels: Mutex<HashMap<String, broadcast::Sender<String>>>,
     last_stamp: Mutex<u64>,
     /// Turns true when the server stops: the event streams end, so a graceful shutdown does not wait on them.
     closing: watch::Sender<bool>,
+    /// Changes when an entry leaves the allowlist: open event streams check their account again.
+    revoked: watch::Sender<u64>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
@@ -108,6 +113,7 @@ impl AppState {
             channels: Mutex::new(HashMap::new()),
             last_stamp: Mutex::new(last_stamp),
             closing: watch::channel(false).0,
+            revoked: watch::channel(0).0,
         })
     }
 
@@ -190,6 +196,15 @@ impl AppState {
         Err(refused())
     }
 
+    /// Takes an entry off the allowlist, and has the open event streams check their account again.
+    fn disallow(&self, entry: &str, by: &str) -> Result<(), String> {
+        if self.db.disallow(entry)? {
+            self.audit(by, "allowlist.removed", None, entry);
+            self.revoked.send_modify(|n| *n += 1);
+        }
+        Ok(())
+    }
+
     /// Whether the account is a member of the GitHub organisation, cached with the token.
     async fn in_org(&self, login: &str, token: &str, org: &str) -> bool {
         let client = match &self.verifier {
@@ -208,7 +223,10 @@ impl AppState {
         {
             return *member;
         }
-        let member = github_in_org(client, token, org).await;
+        // GitHub's failures are not answers: kept, they would lock people out for the cache's ten minutes.
+        let Some(member) = github_in_org(client, token, org).await else {
+            return false;
+        };
         let mut orgs = self.orgs.lock().unwrap_or_else(|e| e.into_inner());
         orgs.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
         orgs.insert(key, (member, Instant::now()));
@@ -345,26 +363,24 @@ async fn github_repo(client: &reqwest::Client, token: &str, repo: &str) -> Optio
     response.json().await.ok()
 }
 
-/// Whether the token's account is an active member of the organisation (needs `read:org`, which `gh` asks for).
-async fn github_in_org(client: &reqwest::Client, token: &str, org: &str) -> bool {
+/// Whether the token's account is an active member of the organisation (needs `read:org`, which `gh` asks for);
+/// `None` when GitHub did not answer.
+async fn github_in_org(client: &reqwest::Client, token: &str, org: &str) -> Option<bool> {
     if org.is_empty() || !org.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return false;
+        return Some(false);
     }
-    let Ok(response) = client
+    let response = client
         .get(format!("https://api.github.com/user/memberships/orgs/{org}"))
         .bearer_auth(token)
         .send()
         .await
-    else {
-        return false;
-    };
-    if !response.status().is_success() {
-        return false;
+        .ok()?;
+    match response.status().as_u16() {
+        200..=299 => Some(response.json::<Value>().await.ok()?["state"] == "active"),
+        // Not a member, or the token may not tell.
+        403 | 404 => Some(false),
+        _ => None,
     }
-    response
-        .json::<Value>()
-        .await
-        .is_ok_and(|body| body["state"] == "active")
 }
 
 async fn github_login(client: &reqwest::Client, token: &str) -> Option<String> {
@@ -590,28 +606,40 @@ async fn events(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let (login, _) = s.login(&headers).await?;
+    let (login, token) = s.login(&headers).await?;
     s.role(&id, &login)?;
-    let open = (s.channel(&id).subscribe(), s.closing.subscribe());
+    let open = (s.channel(&id).subscribe(), s.closing.subscribe(), s.revoked.subscribe());
     let stream = futures::stream::unfold(Some(open), move |open| {
-        let (s, id, login) = (s.clone(), id.clone(), login.clone());
+        let (s, id, login, token) = (s.clone(), id.clone(), login.clone(), token.clone());
         async move {
-            let (mut messages, mut closing) = open?;
-            let data = tokio::select! {
-                message = messages.recv() => match message {
-                    Ok(data) => Some(data),
-                    // Missed events: the client fetches the snapshot again.
-                    Err(broadcast::error::RecvError::Lagged(_)) => None,
-                    Err(broadcast::error::RecvError::Closed) => return None,
-                },
-                _ = closing.wait_for(|closed| *closed) => return None,
+            let (mut messages, mut closing, mut revoked) = open?;
+            let data = loop {
+                tokio::select! {
+                    message = messages.recv() => break match message {
+                        Ok(data) => Some(data),
+                        // Missed events: the client fetches the snapshot again.
+                        Err(broadcast::error::RecvError::Lagged(_)) => None,
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    // The guard `wait_for` answers is dropped here: held across an await, the stream would not be `Send`.
+                    () = async { let _ = closing.wait_for(|closed| *closed).await; } => return None,
+                    // Off the allowlist: the stream ends, and the client's next request hears why.
+                    changed = revoked.changed() => {
+                        if changed.is_err() || s.check_allowed(&login, &token).await.is_err() {
+                            return None;
+                        }
+                    }
+                }
             };
+            if s.check_allowed(&login, &token).await.is_err() {
+                return None;
+            }
             let member = matches!(s.db.role(&id, &login), Ok(Some(_)));
             let event = match data {
                 Some(data) if member => Event::default().data(data),
                 _ => Event::default().data(json!({ "kind": "access" }).to_string()),
             };
-            Some((Ok(event), member.then_some((messages, closing))))
+            Some((Ok(event), member.then_some((messages, closing, revoked))))
         }
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
@@ -1248,6 +1276,25 @@ mod tests {
         state.db.allow("org:halden", "alice", 1).unwrap();
         let (status, _) = call(&app, "GET", "/projects?repo=-", "tc", Value::Null).await;
         assert_eq!(status, StatusCode::OK, "a member of an allowed organisation");
+    }
+
+    #[tokio::test]
+    async fn taking_someone_off_the_allowlist_ends_their_event_stream() {
+        let (app, state) = closed();
+        state.db.allow("bob", "alice", 1).unwrap();
+        let id = shared(&app).await;
+        let stream = events_until_end(&app, &id, "tb").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state.disallow("bob", "alice").unwrap();
+        assert!(stream.await.unwrap().is_some(), "the stream ended");
+        let log = state.db.audit_log(2).unwrap();
+        let actions: Vec<&str> = log.iter().map(|e| e.action.as_str()).collect();
+        assert_eq!(
+            actions,
+            ["access.refused", "allowlist.removed"],
+            "the stream checked bob again"
+        );
+        assert_eq!(log[1].detail, "bob");
     }
 
     #[tokio::test]

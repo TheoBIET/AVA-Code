@@ -1570,8 +1570,10 @@ pub async fn leave_shared(app: AppHandle, project_id: String) -> Result<()> {
         let login = live().get(&project_id).and_then(|l| l.state.login.clone());
         if let Some(login) = login {
             let path = format!("/projects/{}/members/{login}", link.id);
+            // Not a member any more, or the project is gone: nothing to leave. Closed to us: we are still a member,
+            // so say so rather than leave only here.
             if let Err(e) = http(reqwest::Method::DELETE, &link.server, &path, None)
-                && e.status != 403
+                && (e.status != 403 || e.not_allowed())
                 && e.status != 404
             {
                 return Err(e.message());

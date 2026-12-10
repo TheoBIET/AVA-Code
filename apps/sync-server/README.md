@@ -32,6 +32,9 @@ docker run -p 9140:9140 -v ava-sync-data:/data ava-sync
 - **Activity**: access and administration, kept 90 days: sign-ins refused, admins signing in, allowlist changes,
   projects created, requests to join, approvals, role changes, removals and leaves, auto-accept, forced releases.
 
+Entries are GitHub logins, not account ids: if someone on the list renames their account, take the old login off,
+since anyone may register it.
+
 To set up sign-in, create a GitHub OAuth App (GitHub › Settings › Developer settings › OAuth Apps › New): any name,
 homepage `$AVA_SYNC_PUBLIC_URL`, callback `$AVA_SYNC_PUBLIC_URL/admin/callback`. Put its client id and a new client
 secret in `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
