@@ -1,7 +1,6 @@
 import {
   Boxes,
   ChevronRight,
-  Container,
   Copy,
   FileCode2,
   FileSearch,
@@ -20,6 +19,7 @@ import {
 } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useState } from 'react';
 
+import { DockerIcon } from '@/lib/brandIcons';
 import { useDockerStats } from '@/lib/dockerStats';
 import type { DockerContainer, DockerOverview } from '@/lib/native';
 
@@ -233,7 +233,7 @@ export function DockerPanel({
       )}
 
       <Header
-        icon={Container}
+        icon={DockerIcon}
         title="Containers"
         count={containers.length}
         open={open.has('containers')}

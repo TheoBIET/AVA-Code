@@ -1,5 +1,5 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Activity, ArrowDownUp, Cpu, DollarSign, ExternalLink, Link2, MemoryStick, TrainFront } from 'lucide-react';
+import { Activity, ArrowDownUp, Cpu, DollarSign, ExternalLink, Link2, MemoryStick } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
@@ -12,6 +12,7 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
+import { RailwayIcon } from '@/lib/brandIcons';
 import { keep, peek } from '@/lib/cache';
 import { timeAgo } from '@/lib/time';
 
@@ -81,7 +82,7 @@ export function RailwayView({ project }: { project: Project }) {
     return (
       <div className="grid h-full place-items-center overflow-y-auto p-8">
         <div className="flex w-full max-w-md flex-col items-center gap-2 text-center">
-          <TrainFront className="size-6 text-faint" />
+          <RailwayIcon className="size-6 text-faint" />
           <p className="font-medium">Link a Railway project</p>
           <p className="text-[13px] text-muted">
             See where {project.name} is deployed: its environments, services, deployments, usage and cost this month.
@@ -123,7 +124,7 @@ export function RailwayView({ project }: { project: Project }) {
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col gap-6 overflow-y-auto p-6">
       <header className="flex items-center gap-3">
-        <TrainFront className="size-4 text-faint" />
+        <RailwayIcon className="size-4 text-faint" />
         <h2 className="font-medium">{overview.name}</h2>
         <Tabs
           label="Environments"
@@ -252,7 +253,7 @@ function Empty({ title, action, children }: { title: string; action: React.React
   return (
     <div className="grid h-full place-items-center p-8">
       <div className="flex max-w-sm flex-col items-center gap-2 text-center">
-        <TrainFront className="size-6 text-faint" />
+        <RailwayIcon className="size-6 text-faint" />
         <p className="font-medium">{title}</p>
         <p className="text-[13px] text-muted">{children}</p>
         {action}
@@ -349,7 +350,7 @@ export function RailwayLink({ project, variant }: { project: Project; variant: '
           )}
           {projects.map((p) => (
             <li key={p.id} className="flex h-11 items-center gap-3 border-b border-border px-4 last:border-b-0">
-              <TrainFront className="size-4 shrink-0 text-faint" />
+              <RailwayIcon className="size-4 shrink-0 text-faint" />
               <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
               <Button onClick={() => link(p.id)}>
                 <Link2 className="size-3.5" />

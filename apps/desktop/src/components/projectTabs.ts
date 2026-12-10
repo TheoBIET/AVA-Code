@@ -7,11 +7,11 @@ import {
   Rocket,
   Sparkles,
   SquareKanban,
-  TrainFront,
   Users,
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { RailwayIcon } from '@/lib/brandIcons';
 import type { CommandId } from '@/lib/commands';
 
 import type { TabOption } from './Tabs';
@@ -23,7 +23,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'releases', label: 'Releases', icon: Rocket },
-  { id: 'railway', label: 'Railway', icon: TrainFront },
+  { id: 'railway', label: 'Railway', icon: RailwayIcon },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },

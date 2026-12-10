@@ -11,7 +11,6 @@ import {
   Download,
   ExternalLink,
   FolderCog,
-  Gamepad2,
   GitCommitHorizontal,
   Globe,
   History,
@@ -32,7 +31,6 @@ import {
   Sparkles,
   SquareKanban,
   SquareTerminal,
-  TrainFront,
   Users,
   X,
 } from 'lucide-react';
@@ -54,6 +52,7 @@ import {
   errorMessage,
 } from '@/lib/api';
 import { AUTOFETCH_KEY, useSettingValue, useSettingsFile, useUserSettingValue } from '@/lib/appearance';
+import { DiscordIcon, RailwayIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { formatAgo } from '@/lib/format';
@@ -426,7 +425,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'railway',
         label: 'Railway',
         detail: 'Railway projects linked to yours, for deploys.',
-        icon: TrainFront,
+        icon: RailwayIcon,
         keywords: 'deploy hosting link',
         settings: ['Link a project|railway project', 'Linked projects'],
       },
@@ -434,7 +433,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'discord',
         label: 'Discord',
         detail: 'What Discord shows while you work.',
-        icon: Gamepad2,
+        icon: DiscordIcon,
         keywords: 'rich presence status',
         settings: [
           'Discord status',

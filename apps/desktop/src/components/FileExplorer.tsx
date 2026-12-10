@@ -2,7 +2,6 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   ClipboardPaste,
-  Container,
   Globe,
   Copy,
   CopyPlus,
@@ -51,6 +50,7 @@ import {
 
 import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
+import { DockerIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
 import { useIconUrl } from '@/lib/fileIcons';
 import { excluder, outermost, sorted } from '@/lib/fileTree';
@@ -850,7 +850,7 @@ export function FileExplorer({
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
               { id: 'run', label: 'Run', icon: Play },
-              { id: 'docker', label: 'Docker', icon: Container },
+              { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
             compact

@@ -1,5 +1,4 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Cpu } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
@@ -24,9 +23,9 @@ import {
   errorMessage,
 } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
+import { GitHubCopilotIcon, OllamaIcon } from '@/lib/brandIcons';
 import { optimistic } from '@/lib/optimistic';
 
-import { GitHubMark } from './GitHubMark';
 import { ProviderIcon } from './ProviderIcon';
 import {
   Card,
@@ -55,10 +54,10 @@ const CAPABILITIES: [keyof AiCapabilities, string][] = [
 /** The providers that can be the main one: Ollama only does Tab completion. */
 const DEFAULTS: AiProviderId[] = ['cursor', 'github-copilot', 'claude', 'codex'];
 
-/** A provider's logo: Cursor, Claude and OpenAI from the agents' marks, Copilot as GitHub's. */
+/** A provider's logo: Cursor, Claude and OpenAI from the agents' marks, Copilot's and Ollama's own. */
 function ProviderLogo({ id }: { id: AiProviderId }) {
-  if (id === 'github-copilot') return <GitHubMark className="size-[18px]" />;
-  if (id === 'ollama') return <Cpu className="size-[18px] text-muted" />;
+  if (id === 'github-copilot') return <GitHubCopilotIcon className="size-[18px]" />;
+  if (id === 'ollama') return <OllamaIcon className="size-[18px]" />;
   return <ProviderIcon kind={id} className={`size-[18px] ${id === 'codex' ? 'text-series-codex' : ''}`} />;
 }
 
