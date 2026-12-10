@@ -15,6 +15,7 @@ function bot(id: string, name: string, role: string, emoji: string, color: strin
     name,
     role,
     emoji,
+    avatar: '',
     color,
     description: '',
     instructions: '',
@@ -29,6 +30,7 @@ function bot(id: string, name: string, role: string, emoji: string, color: strin
 export function sampleBots(): Bot[] {
   return [
     bot('bot-dev', 'Developer', 'Fullstack developer', '🛠️', 'blue', {
+      avatar: 'bot:halden-dev',
       description: 'Ships small, tested changes and says what is left.',
       instructions:
         '- Read the task and the code around it before changing anything.\n- Small, focused changes with tests; run the checks before saying it is done.',
@@ -37,11 +39,13 @@ export function sampleBots(): Bot[] {
     bot('bot-review', 'Code Reviewer', 'Reviews changes before they merge', '🔍', 'yellow', {
       instructions:
         '- Real problems first: bugs, regressions, missing tests. No style nits.\n- Change nothing yourself.',
+      avatar: 'face:mira',
       skills: ['code review', 'security', 'testing'],
       runtimes: ['codex', 'claude'],
     }),
     bot('bot-qa', 'QA Engineer', 'Tests what was built', '🧪', 'green', {
       instructions: '- Try the change as a shopper would, then the edge cases.\n- A failing test for each bug found.',
+      avatar: 'pixel:qa-halden',
       skills: ['Playwright', 'testing', 'bug reports'],
     }),
     bot('bot-arch', 'Architect', 'Designs before building', '📐', 'purple', {
@@ -64,6 +68,16 @@ function member(id: string, botId: string, runtime: Member['runtime'], extra: Pa
   };
 }
 
+/** Every global bot is a member of the team, on, unless it already is one (on or turned off). */
+export function joinGlobals(team: NonNullable<Project['team']>, bots: Bot[]): NonNullable<Project['team']> {
+  const missing = bots.filter((b) => !team.members.some((m) => m.botId === b.id));
+  if (!missing.length) return team;
+  return {
+    ...team,
+    members: [...team.members, ...missing.map((b) => member(crypto.randomUUID(), b.id, null, { autonomy: 'ask' }))],
+  };
+}
+
 /** The projects with their teams, and tasks given to members. */
 export function withTeams(projects: Project[]): Project[] {
   const teams: Record<string, { team: NonNullable<Project['team']>; assignees: Record<string, string> }> = {
@@ -72,6 +86,7 @@ export function withTeams(projects: Project[]): Project[] {
         bots: [
           bot('bot-payments', 'Payments Specialist', 'Stripe, refunds and taxes', '💳', 'teal', {
             instructions: '- Every money flow has an idempotency key.\n- Test with the test cards of each bank flow.',
+            avatar: 'shapes:payments',
             skills: ['Stripe', 'payments', 'taxes'],
             runtimes: ['claude'],
           }),
@@ -83,6 +98,8 @@ export function withTeams(projects: Project[]): Project[] {
           member('m-review', 'bot-review', 'claude'),
           member('m-qa', 'bot-qa', 'claude'),
           member('m-pay', 'bot-payments', 'claude', { autonomy: 'ask' }),
+          // The checkout needs no architecture work before the sale: turned off here.
+          member('m-arch', 'bot-arch', null, { enabled: false }),
         ],
         // The people the store's tasks go to besides Jules (the user), and Mara's own review bot.
         people: [
@@ -107,12 +124,13 @@ export function withTeams(projects: Project[]): Project[] {
       assignees: { 'a-t1': 'm-atlas-dev' },
     },
   };
+  const bots = sampleBots();
   return projects.map((project) => {
     const found = teams[project.id];
-    if (!found) return { ...project, team: { bots: [], members: [] } };
+    if (!found) return { ...project, team: joinGlobals({ bots: [], members: [] }, bots) };
     return {
       ...project,
-      team: found.team,
+      team: joinGlobals(found.team, bots),
       tasks: project.tasks.map((t) => {
         const member = found.assignees[t.id];
         return member ? { ...t, assignees: [...(t.assignees ?? []), member] } : t;

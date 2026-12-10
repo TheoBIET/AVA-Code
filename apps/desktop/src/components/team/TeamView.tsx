@@ -12,12 +12,14 @@ import {
   errorMessage,
   type Member,
   type MemberMemory,
+  type MemberState,
   type Project,
   type TeamMessage,
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import type { ProjectActions } from '@/lib/useProjects';
 import {
+  BOTS_ARE,
   botOf,
   describeEvent,
   memberName,
@@ -30,6 +32,7 @@ import {
   useMessages,
 } from '@/lib/workforce';
 
+import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { useOverlay } from '../Overlay';
 import { PetAvatar } from '../pets/PetAvatar';
@@ -37,7 +40,7 @@ import { ProviderIcon } from '../ProviderIcon';
 import { StatusIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
 import { BotAvatar } from './BotAvatar';
-import { BotEditor } from './BotEditor';
+import { BotEditor, blankBot } from './BotEditor';
 
 const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
   { id: 'ask', label: 'Asks first', detail: 'Your session settings: it asks before acting as they say.' },
@@ -47,8 +50,9 @@ const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
 
 /**
  * A project's team (WF-1): the bots working on it as members, each on its runtime, with its own instructions and
- * memory here; who is doing what right now (WF-6), and the team's messages (WF-5). A member starts in a session from
- * here, on a task or not (WF-3).
+ * memory here; who is doing what right now (WF-6), and the team's messages (WF-5). Every global bot is in it, on
+ * unless turned off here with its switch; bots only this project has join it when made. A member starts in a session
+ * from here, on a task or not (WF-3).
  */
 export function TeamView({
   project,
@@ -64,6 +68,7 @@ export function TeamView({
   const states = useMemberStates();
   const overlay = useOverlay();
   const members = project.team?.members ?? [];
+  const on = members.filter((m) => m.enabled).length;
   const [selected, setSelected] = useState<string | null>(() => members[0]?.id ?? null);
   const [editing, setEditing] = useState<{ bot: BotInput | Bot; private: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,12 +81,12 @@ export function TeamView({
     );
 
   function addMenu(event: MouseEvent) {
-    const all = [...(project.team?.bots ?? []), ...(bots ?? [])];
-    const free = all.filter((b) => !members.some((m) => m.botId === b.id));
+    // Global bots are always here; a bot of this project's own may have been taken out.
+    const free = (project.team?.bots ?? []).filter((b) => !members.some((m) => m.botId === b.id));
     overlay.openMenu(event, [
       ...free.map((b) => ({
         label: b.name,
-        hint: b.role || (project.team?.bots.includes(b) ? 'Private' : undefined),
+        hint: b.role || undefined,
         onSelect: () =>
           run(async () => {
             const next = await api.addMember(project.id, b.id, null);
@@ -91,11 +96,30 @@ export function TeamView({
       })),
       ...(free.length ? (['separator'] as const) : []),
       {
-        label: 'New private bot…',
-        hint: 'Only in this project',
-        onSelect: () => setEditing({ bot: blankBot(), private: true }),
+        label: 'New bot for this project…',
+        hint: 'Only here',
+        onSelect: () => setEditing({ bot: blankBot(['claude']), private: true }),
+      },
+      {
+        label: 'New bot for every project…',
+        onSelect: () => setEditing({ bot: blankBot(), private: false }),
       },
     ]);
+  }
+
+  function setOn(member: Member, enabled: boolean) {
+    run(async () =>
+      actions.replace(
+        await api.saveMember(project.id, {
+          id: member.id,
+          runtime: member.runtime,
+          model: member.model,
+          instructions: member.instructions,
+          autonomy: member.autonomy,
+          enabled,
+        }),
+      ),
+    );
   }
 
   async function saveBot(input: BotInput, isPrivate: boolean) {
@@ -114,25 +138,30 @@ export function TeamView({
     }
   }
 
+  const isPrivate = (botId: string) => project.team?.bots.some((b) => b.id === botId) ?? false;
+
   return (
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="flex w-[22rem] shrink-0 flex-col border-r border-border">
         <div className="flex h-12 items-center gap-2 border-b border-border px-4">
           <h2 className="flex-1 font-medium">
-            Team <span className="text-muted tabular-nums">{members.length}</span>
+            Team{' '}
+            <span className="text-muted tabular-nums" title={`${on} on, ${members.length - on} off`}>
+              {on}
+            </span>
           </h2>
           <Button onClick={addMenu}>
-            <Plus /> Add
+            <Plus /> New bot
           </Button>
         </div>
+        <p className="border-b border-border px-4 py-2.5 text-xs text-muted">
+          {BOTS_ARE} Every bot is on here unless you turn it off.
+        </p>
         {members.length === 0 ? (
           <div className="flex flex-col items-start gap-3 p-4 text-muted">
-            <p>
-              No one in the team yet. Add a bot made on Home › Team, or one only this project has: each becomes a member
-              with its own runtime, instructions and memory here.
-            </p>
+            <p>No bots yet. Make one for every project on Home › Team, or one only this project has.</p>
             <Button onClick={addMenu}>
-              <Plus /> Add a bot
+              <Plus /> New bot
             </Button>
           </div>
         ) : (
@@ -145,13 +174,16 @@ export function TeamView({
                 (t) => t.assignees?.includes(m.id) && t.status !== 'done' && !t.archived,
               );
               return (
-                <li key={m.id}>
+                <li
+                  key={m.id}
+                  className={`flex items-center gap-2 pr-4 transition-colors duration-100 ${
+                    member?.id === m.id ? 'bg-active' : 'hover:bg-hover'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => setSelected(m.id)}
-                    className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors duration-100 ${
-                      member?.id === m.id ? 'bg-active' : 'hover:bg-hover'
-                    }`}
+                    className={`flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left ${m.enabled ? '' : 'opacity-55'}`}
                   >
                     <BotAvatar bot={bot} presence={presence} />
                     <span className="flex min-w-0 flex-1 flex-col">
@@ -159,14 +191,15 @@ export function TeamView({
                         <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
                         <ProviderIcon kind={runtimeOf(m, bot)} className="size-3" />
                       </span>
-                      <span className="truncate text-xs text-muted">
-                        {state?.last && m.enabled
-                          ? describeEvent(state.last)
-                          : `${PRESENCE_LABEL[presence]}${open.length ? ` · ${open.length} task${open.length > 1 ? 's' : ''}` : ''}`}
-                      </span>
+                      <span className="truncate text-xs text-muted">{memberLine(m, bot, state, open.length)}</span>
                     </span>
                     <PetAvatar projectId={project.id} petKey={`member:${m.id}`} owner={bot?.name ?? 'this agent'} />
                   </button>
+                  <Toggle
+                    label={`${bot?.name ?? 'This bot'} in ${project.name}`}
+                    on={m.enabled}
+                    onChange={(enabled) => setOn(m, enabled)}
+                  />
                 </li>
               );
             })}
@@ -185,7 +218,7 @@ export function TeamView({
             member={member}
             actions={actions}
             onStart={(taskId) => run(() => onStart(member, taskId))}
-            onEditBot={(bot) => setEditing({ bot, private: project.team?.bots.some((b) => b.id === bot.id) ?? false })}
+            onEditBot={(bot) => setEditing({ bot, private: isPrivate(bot.id) })}
             onRemove={async () => {
               const bot = botOf(project, bots ?? [], member);
               const ok = await overlay.confirm({
@@ -214,7 +247,7 @@ export function TeamView({
       {editing && (
         <BotEditor
           bot={editing.bot}
-          scope={editing.private ? `Private to ${project.name}` : 'Global: every project whose team it is in'}
+          scope={editing.private ? `Only in ${project.name}` : 'In every project, unless a project turns it off'}
           onSave={(input) => saveBot(input, editing.private)}
           onDelete={
             editing.private && editing.bot.id
@@ -222,7 +255,7 @@ export function TeamView({
                   const id = editing.bot.id ?? '';
                   const ok = await overlay.confirm({
                     title: `Delete ${editing.bot.name}?`,
-                    body: 'Only a bot no member uses can go. Its memory stays in the vault.',
+                    body: 'It leaves the team, and its tasks go back to nobody. Its memory stays in the vault.',
                     confirmLabel: 'Delete',
                     danger: true,
                   });
@@ -238,19 +271,12 @@ export function TeamView({
   );
 }
 
-function blankBot(): BotInput {
-  return {
-    id: null,
-    name: '',
-    role: '',
-    emoji: '🤖',
-    color: 'teal',
-    description: '',
-    instructions: '',
-    skills: [],
-    runtimes: ['claude'],
-    model: null,
-  };
+/** What a member in the list is up to: off, its last action, or its role and open tasks. */
+function memberLine(member: Member, bot: Bot | null, state: MemberState | undefined, open: number): string {
+  if (!member.enabled) return 'Off in this project';
+  if (state?.last) return describeEvent(state.last);
+  const tasks = open ? ` · ${open} task${open > 1 ? 's' : ''}` : '';
+  return `${bot?.role || PRESENCE_LABEL[state?.state ?? 'offline']}${tasks}`;
 }
 
 function MemberDetail({
@@ -323,7 +349,7 @@ function MemberDetail({
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">{bot?.name ?? 'Missing bot'}</h1>
           <p className="text-muted">
-            {bot?.role || 'No role'} · {isPrivate ? `private to ${project.name}` : 'global bot'} ·{' '}
+            {bot?.role || 'No role'} · {isPrivate ? `only in ${project.name}` : 'in every project'} ·{' '}
             {PRESENCE_LABEL[presence]}
             {state?.running ? ` · ${state.running} running` : ''}
           </p>
@@ -397,17 +423,17 @@ function MemberDetail({
             </Select>
           </Row>
           <Row
-            label="Enabled"
+            label={`On in ${project.name}`}
             detail={
-              member.enabled ? 'It may work and write to the board.' : 'AVA refuses its writes; its memory stays.'
+              member.enabled
+                ? 'It may work here and write to the board.'
+                : 'Off here: AVA refuses its writes, and its memory stays.'
             }
           >
-            <input
-              type="checkbox"
-              className="size-4 accent-accent"
-              checked={member.enabled}
-              onChange={(e) => save({ enabled: e.target.checked })}
-              aria-label="Enabled"
+            <Toggle
+              label={`${bot?.name ?? 'This bot'} in ${project.name}`}
+              on={member.enabled}
+              onChange={(enabled) => save({ enabled })}
             />
           </Row>
         </div>
@@ -475,11 +501,13 @@ function MemberDetail({
         )}
       </section>
 
-      <div>
-        <Button variant="danger" onClick={onRemove}>
-          Take out of the team…
-        </Button>
-      </div>
+      {isPrivate && (
+        <div>
+          <Button variant="danger" onClick={onRemove}>
+            Take out of the team…
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

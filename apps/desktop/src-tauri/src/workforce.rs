@@ -210,8 +210,12 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
         "update_member" => change_team(app, &store, caller, text("project"), |d, index| {
             let id = member_id(d, index, &text("member").unwrap_or_default())?;
             if args.get("remove").and_then(Value::as_bool) == Some(true) {
-                bots::remove_member(&mut d.projects[index], &id)?;
-                return Ok(format!("Took member {id} out of the team."));
+                let project_id = d.projects[index].id.clone();
+                return Ok(if bots::remove_member(d, &project_id, &id)? {
+                    format!("Turned member {id} off here: a global bot stays in every team.")
+                } else {
+                    format!("Took member {id} out of the team.")
+                });
             }
             let p = &d.projects[index];
             let member = p.team.members.iter().find(|m| m.id == id).ok_or("No such member.")?;
@@ -472,6 +476,7 @@ fn save_bot(app: &AppHandle, store: &Store, caller: &Caller, args: &Value, creat
                 name: bot.name.clone(),
                 role: bot.role.clone(),
                 emoji: bot.emoji.clone(),
+                avatar: bot.avatar.clone(),
                 color: bot.color.clone(),
                 description: bot.description.clone(),
                 instructions: bot.instructions.clone(),
@@ -1042,8 +1047,18 @@ mod tests {
             },
         )
         .unwrap();
-        let m1 = bots::add(&mut d, "a", &dev.id, None).unwrap().id;
-        let m2 = bots::add(&mut d, "a", &rev.id, None).unwrap().id;
+        // Global bots are members of every project at once.
+        let member = |d: &Data, bot: &str| {
+            d.projects[0]
+                .team
+                .members
+                .iter()
+                .find(|m| m.bot_id == bot)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let (m1, m2) = (member(&d, &dev.id), member(&d, &rev.id));
         let p = &mut d.projects[0];
         for title in ["First", "Second"] {
             let task = NewTask {

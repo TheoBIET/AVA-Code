@@ -58,7 +58,7 @@ export const PRESENCE_LABEL: Record<Presence | 'disabled', string> = {
   blocked: 'Blocked',
   idle: 'Idle',
   offline: 'Offline',
-  disabled: 'Disabled',
+  disabled: 'Off here',
 };
 
 /** The dot's colour: tokens only. */
@@ -150,6 +150,10 @@ export function deriveStates(events: AgentEvent[], now = Date.now()): Record<str
   }
   return out;
 }
+
+/** What a bot is, said wherever bots are listed. */
+export const BOTS_ARE =
+  'Bots are AVA’s: an identity any agent can run, Claude Code, Codex or another. Hermes can run them too.';
 
 /** The global bots, kept fresh. */
 export function useBots(): { bots: Bot[] | null; reload: () => void; setBots: (bots: Bot[]) => void } {

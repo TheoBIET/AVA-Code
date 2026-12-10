@@ -523,7 +523,10 @@ export type Bot = {
   name: string;
   /** One line: "Fullstack developer". */
   role: string;
+  /** Shown when it has no other avatar. */
   emoji: string;
+  /** Its face: '' for the emoji, `<style>:<seed>` for a drawn face (`team/botFaces.tsx`), or a `data:image/…` URL. */
+  avatar: string;
   /** One of the cover colours. */
   color: string;
   /** Markdown: who it is. */
@@ -539,6 +542,15 @@ export type Bot = {
 
 /** A bot as it is sent: no id makes a new one. */
 export type BotInput = Omit<Bot, 'id' | 'slug' | 'createdAt'> & { id?: string | null };
+
+/** A bot found in a Hermes install or an old Hermes project: one of its profiles. */
+export type FoundBot = {
+  bot: BotInput;
+  /** Where it was found: `ava-hermes · profiles/backend`. */
+  source: string;
+  /** Why it is not ticked at first: already in AVA, or Hermes's own role. */
+  note: string | null;
+};
 
 /** How far a member goes without asking when AVA starts it on its own. */
 export type Autonomy = 'ask' | 'edits' | 'full';
@@ -1554,15 +1566,19 @@ export type Backend = {
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
   /** The global bots. */
   listBots: () => Promise<Bot[]>;
-  botTemplates: () => Promise<BotInput[]>;
-  /** Creates or changes a global bot; the global bots as they now are. */
+  /** Hermes's profiles as bots; with `pick`, those of a folder the user chooses (null when cancelled). */
+  findHermesBots: (pick: boolean) => Promise<FoundBot[] | null>;
+  /** Adds them as global bots: each joins every project. */
+  importBots: (bots: BotInput[]) => Promise<Bot[]>;
+  /** Creates or changes a global bot; the global bots as they now are. A new one joins every project. */
   saveBot: (bot: BotInput) => Promise<Bot[]>;
-  /** Refused while a team uses it. */
+  /** Deletes a global bot and its members in every project. */
   deleteBot: (botId: string) => Promise<Bot[]>;
   saveProjectBot: (projectId: string, bot: BotInput) => Promise<Project>;
   deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
   addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
   saveMember: (projectId: string, member: MemberFields) => Promise<Project>;
+  /** Takes a member out of the team; a global bot's is turned off instead. */
   deleteMember: (projectId: string, memberId: string) => Promise<Project>;
   /** A project's messages, oldest first. */
   projectMessages: (projectId: string) => Promise<TeamMessage[]>;
@@ -1862,7 +1878,8 @@ const tauriBackend: Backend = {
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   listBots: () => invoke('list_bots'),
-  botTemplates: () => invoke('bot_templates'),
+  findHermesBots: (pick) => invoke('find_hermes_bots', { pick }),
+  importBots: (bots) => invoke('import_bots', { bots }),
   saveBot: (bot) => invoke('save_bot', { bot }),
   deleteBot: (botId) => invoke('delete_bot', { botId }),
   saveProjectBot: (projectId, bot) => invoke('save_project_bot', { projectId, bot }),

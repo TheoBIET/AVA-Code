@@ -39,6 +39,7 @@ import {
   type HermesConnector,
   type Bot,
   type BotInput,
+  type FoundBot,
   type TeamMessage,
   type Companion,
   type PendingJoin,
@@ -57,7 +58,7 @@ import {
   sampleTexts,
 } from './sampleData';
 import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
-import { sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
+import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -262,9 +263,47 @@ function botFrom(input: BotInput, existing: Bot | undefined): Bot {
   };
 }
 
-function botInUse(botId: string): void {
-  const users = projects.filter((p) => p.team?.members.some((m) => m.botId === botId)).map((p) => p.name);
-  if (users.length) throw new Error(`This bot works in ${users.join(', ')}: take it out of those teams first.`);
+/** A bot leaves every team it is in: its members go, their tasks back to nobody. */
+function dropMembers(botId: string): void {
+  for (const project of projects) {
+    const gone = (project.team?.members ?? []).filter((m) => m.botId === botId).map((m) => m.id);
+    if (!gone.length || !project.team) continue;
+    const next = save({
+      ...project,
+      team: { ...project.team, members: project.team.members.filter((m) => !gone.includes(m.id)) },
+      tasks: project.tasks.map((t) => (t.assignee && gone.includes(t.assignee) ? { ...t, assignee: null } : t)),
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  }
+}
+
+/** Every global bot joins every project, as AVA does when one is made. */
+function joinEveryProject(): void {
+  for (const project of projects) {
+    const next = save({ ...project, team: joinGlobals(project.team ?? { bots: [], members: [] }, bots) });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  }
+}
+
+/** What Hermes's profiles look like in the demo: Halden's agents from its old Hermes setup. */
+function hermesProfile(name: string, role: string, description: string, color: string, folder: string): FoundBot {
+  return {
+    bot: {
+      id: null,
+      name,
+      role,
+      emoji: '',
+      avatar: `face:${name.toLowerCase()}`,
+      color,
+      description,
+      instructions: `## Identity\n\nYou are ${name}, ${role.toLowerCase()} at Halden.`,
+      skills: [],
+      runtimes: ['claude', 'codex'],
+      model: null,
+    },
+    source: `ava-hermes · profiles/${folder}`,
+    note: null,
+  };
 }
 
 /** A stand-in avatar: initials on a colour, as no real person's picture belongs in the demo. */
@@ -735,6 +774,7 @@ const sampleBackend: Backend = {
       path: `/Users/jules/Development/${folderSlug(name)}`,
       banner: null,
       workspace: null,
+      team: joinGlobals({ bots: [], members: [] }, bots),
     };
     projects = [...projects, project];
     return structuredClone(project);
@@ -1661,16 +1701,56 @@ const sampleBackend: Backend = {
     if (at >= 0) sampleMcp.splice(at, 1);
   },
   listBots: async () => structuredClone(bots),
-  botTemplates: async () =>
-    sampleBots().map(({ id: _id, slug: _slug, createdAt: _at, ...rest }) => ({ ...rest, id: null })),
+  findHermesBots: async (pick) => {
+    await delay();
+    const found = pick
+      ? [
+          hermesProfile('Tove', 'Copywriter', 'Writes product copy and the newsletter.', 'pink', 'copywriter'),
+          hermesProfile(
+            'Elio',
+            'Designer',
+            'Writes screen specs: components, tokens, the four states.',
+            'purple',
+            'designer',
+          ),
+        ]
+      : [
+          hermesProfile(
+            'Mira',
+            'Product owner',
+            'Frames the need and the acceptance criteria.',
+            'orange',
+            'product-owner',
+          ),
+          hermesProfile(
+            'Sander',
+            'Backend developer',
+            'API, data and infra, from the lead’s cards.',
+            'teal',
+            'backend',
+          ),
+          hermesProfile('Hermes', 'Orchestrator', 'Routes the work and reports back.', 'gray', 'orchestrator'),
+        ];
+    return found.map((f) => {
+      if (bots.some((b) => b.name === f.bot.name)) return { ...f, note: 'Already in AVA' };
+      if (f.source.endsWith('orchestrator')) return { ...f, note: 'Hermes’s own role: Hermes leads the bots' };
+      return f;
+    });
+  },
+  importBots: async (inputs) => {
+    bots = [...bots, ...inputs.map((input) => botFrom({ ...input, id: null }, undefined))];
+    joinEveryProject();
+    return structuredClone(bots);
+  },
   saveBot: async (input) => {
     const existing = bots.find((b) => b.id === input.id);
     const bot = botFrom(input, existing);
     bots = existing ? bots.map((b) => (b.id === bot.id ? bot : b)) : [...bots, bot];
+    if (!existing) joinEveryProject();
     return structuredClone(bots);
   },
   deleteBot: async (botId) => {
-    botInUse(botId);
+    dropMembers(botId);
     bots = bots.filter((b) => b.id !== botId);
     return structuredClone(bots);
   },
@@ -1683,7 +1763,7 @@ const sampleBackend: Backend = {
     return save({ ...project, team: { ...team, bots: list } });
   },
   deleteProjectBot: async (projectId, botId) => {
-    botInUse(botId);
+    dropMembers(botId);
     const project = find(projectId);
     const team = project.team ?? { bots: [], members: [] };
     return save({ ...project, team: { ...team, bots: team.bots.filter((b) => b.id !== botId) } });
@@ -1693,6 +1773,11 @@ const sampleBackend: Backend = {
     const team = project.team ?? { bots: [], members: [] };
     const bot = [...team.bots, ...bots].find((b) => b.id === botId);
     if (!bot) throw new Error('This bot is not available to this project.');
+    const off = team.members.find((m) => m.botId === botId && !m.enabled);
+    if (off) {
+      const members = team.members.map((m) => (m.id === off.id ? { ...m, enabled: true } : m));
+      return save({ ...project, team: { ...team, members } });
+    }
     if (team.members.some((m) => m.botId === botId)) throw new Error(`${bot.name} is already in the team.`);
     const member = {
       id: crypto.randomUUID(),
@@ -1715,6 +1800,12 @@ const sampleBackend: Backend = {
   deleteMember: async (projectId, memberId) => {
     const project = find(projectId);
     const team = project.team ?? { bots: [], members: [] };
+    // A global bot is turned off, not taken out.
+    const global = team.members.find((m) => m.id === memberId && bots.some((b) => b.id === m.botId));
+    if (global) {
+      const members = team.members.map((m) => (m.id === memberId ? { ...m, enabled: false } : m));
+      return save({ ...project, team: { ...team, members } });
+    }
     return save({
       ...project,
       team: { ...team, members: team.members.filter((m) => m.id !== memberId) },

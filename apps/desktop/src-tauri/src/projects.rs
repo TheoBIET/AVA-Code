@@ -69,8 +69,11 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             integrations: Vec::new(),
             task_seq: 0,
         };
-        d.projects.push(project.clone());
-        Ok(project)
+        let id = project.id.clone();
+        d.projects.push(project);
+        // The global bots are its team from the start.
+        crate::bots::join_globals(d);
+        Ok(find(d, &id)?.clone())
     })
 }
 

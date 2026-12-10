@@ -1,9 +1,10 @@
-import { Plus, TriangleAlert } from 'lucide-react';
-import { type MouseEvent, useEffect, useMemo, useState } from 'react';
+import { Download, Plus, TriangleAlert } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { AGENT_NAMES, api, type Bot, type BotInput, errorMessage, type Project, type TeamMessage } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import {
+  BOTS_ARE,
   botOf,
   describeEvent,
   PRESENCE_LABEL,
@@ -20,11 +21,12 @@ import { ProviderIcon } from '../ProviderIcon';
 import { SkeletonList } from '../Skeleton';
 import { Button } from '../ui';
 import { BotAvatar } from './BotAvatar';
-import { BotEditor } from './BotEditor';
+import { BotEditor, blankBot } from './BotEditor';
+import { HermesImport } from './HermesImport';
 
 /**
- * Home › Team: the global bots (made once, used in any number of projects) and the orchestration at a glance — every
- * member at work across the projects, who is blocked or waiting, and what the agents just did.
+ * Home › Team: the global bots (made once, on in every project unless a project turns one off) and the orchestration
+ * at a glance — every member at work across the projects, who is blocked or waiting, and what the agents just did.
  */
 export function WorkforceView({
   projects,
@@ -39,6 +41,7 @@ export function WorkforceView({
   const overlay = useOverlay();
   const [editing, setEditing] = useState<BotInput | Bot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [blockers, setBlockers] = useState<TeamMessage[]>([]);
 
   // Blockers are messages: the unanswered ones of every project.
@@ -72,15 +75,6 @@ export function WorkforceView({
   );
   const active = members.filter((m) => m.member.enabled && m.state && m.state.state !== 'offline');
 
-  async function newFromTemplate(event: MouseEvent) {
-    const templates = await api.botTemplates().catch(() => [] as BotInput[]);
-    overlay.openMenu(event, [
-      { label: 'Blank bot', onSelect: () => setEditing(blank()) },
-      'separator',
-      ...templates.map((t) => ({ label: `${t.emoji} ${t.name}`, hint: t.role, onSelect: () => setEditing(t) })),
-    ]);
-  }
-
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? 'A project';
 
   return (
@@ -89,7 +83,7 @@ export function WorkforceView({
         <header className="flex flex-col gap-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">Team</h1>
           <p className="text-muted">
-            Bots made once, at work in every project whose team they join. Hermes can lead them through AVA’s boards.
+            {BOTS_ARE} Each one is on in every project; a project can turn it off in its Team tab.
           </p>
         </header>
         {error && <p className="text-danger">{error}</p>}
@@ -176,7 +170,10 @@ export function WorkforceView({
             <h2 className="flex-1 font-medium">
               Bots <span className="text-muted tabular-nums">{bots?.length ?? ''}</span>
             </h2>
-            <Button onClick={(e) => void newFromTemplate(e)}>
+            <Button onClick={() => setImporting(true)}>
+              <Download /> Import from Hermes…
+            </Button>
+            <Button onClick={() => setEditing(blankBot())}>
               <Plus /> New bot
             </Button>
           </div>
@@ -184,18 +181,23 @@ export function WorkforceView({
           {bots !== null && bots.length === 0 && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-border px-4 py-4 text-muted">
               <p>
-                A bot is an identity — a Developer, a Reviewer — independent of the agent that runs it. Make one here,
-                then add it to the teams of your projects: each gets its own member, with its own memory there.
+                No bots yet. A bot is a name, a face and a role, such as a reviewer, that any agent can take on. Make
+                one, or bring in the ones you made in Hermes: each is on in every project, with its own memory there.
               </p>
-              <Button onClick={(e) => void newFromTemplate(e)}>
-                <Plus /> New bot
-              </Button>
+              <div className="flex gap-2">
+                <Button onClick={() => setEditing(blankBot())}>
+                  <Plus /> New bot
+                </Button>
+                <Button onClick={() => setImporting(true)}>
+                  <Download /> Import from Hermes…
+                </Button>
+              </div>
             </div>
           )}
           {bots !== null && bots.length > 0 && (
             <ul className="divide-y divide-border rounded-lg border border-border">
               {bots.map((bot) => {
-                const using = members.filter((m) => m.member.botId === bot.id);
+                const using = members.filter((m) => m.member.botId === bot.id && m.member.enabled);
                 return (
                   <li key={bot.id}>
                     <button
@@ -216,16 +218,17 @@ export function WorkforceView({
                           <ProviderIcon key={r} kind={r} className="size-3.5" />
                         ))}
                       </span>
-                      <span className="flex w-48 shrink-0 items-center justify-end gap-1">
-                        {using.length === 0 ? (
-                          <span className="text-xs text-muted">In no team</span>
-                        ) : (
-                          using.slice(0, 6).map(({ project, member }) => (
-                            <span key={project.id} title={`${project.name}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}>
-                              <ProjectLogo project={project} className="size-[18px]" />
-                            </span>
-                          ))
-                        )}
+                      <span className="flex w-56 shrink-0 items-center justify-end gap-1">
+                        {using.slice(0, 5).map(({ project, member }) => (
+                          <span key={project.id} title={`${project.name}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}>
+                            <ProjectLogo project={project} className="size-[18px]" />
+                          </span>
+                        ))}
+                        <span className="ml-1 text-xs text-muted tabular-nums">
+                          {using.length === projects.length
+                            ? 'On everywhere'
+                            : `On in ${using.length} of ${projects.length}`}
+                        </span>
                       </span>
                     </button>
                   </li>
@@ -269,7 +272,7 @@ export function WorkforceView({
       {editing && (
         <BotEditor
           bot={editing}
-          scope="Global: every project whose team it is in"
+          scope="In every project, unless a project turns it off"
           onSave={async (input) => {
             setBots(await api.saveBot(input));
           }}
@@ -279,7 +282,7 @@ export function WorkforceView({
                   const id = editing.id ?? '';
                   const ok = await overlay.confirm({
                     title: `Delete ${editing.name}?`,
-                    body: 'Only a bot no team uses can go. Its memory stays in the vault.',
+                    body: 'It leaves every project’s team, and its tasks go back to nobody. Its memory stays in the vault.',
                     confirmLabel: 'Delete',
                     danger: true,
                   });
@@ -298,21 +301,7 @@ export function WorkforceView({
           onClose={() => setEditing(null)}
         />
       )}
+      {importing && <HermesImport onImported={setBots} onClose={() => setImporting(false)} />}
     </div>
   );
-}
-
-function blank(): BotInput {
-  return {
-    id: null,
-    name: '',
-    role: '',
-    emoji: '🤖',
-    color: 'blue',
-    description: '',
-    instructions: '',
-    skills: [],
-    runtimes: ['claude', 'codex'],
-    model: null,
-  };
 }

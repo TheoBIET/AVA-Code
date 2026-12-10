@@ -1,9 +1,10 @@
 //! The workforce: bots, identities that do not depend on the agent running them (a Developer, a Reviewer…), the
 //! project teams they join as members, and the messages members, Hermes and the user send each other.
 //!
-//! A global bot lives at AVA's root (`Data::workforce`) and joins any number of projects; a private bot lives in its
-//! project (`Team::bots`) and goes with it. A member references its bot, never copies it: editing the bot changes every
-//! member, while each member keeps its runtime, its own instructions and its own memory in the vault.
+//! Bots are AVA's: an identity any agent can run (Claude Code, Codex…), and Hermes can run them too. A global bot lives
+//! at AVA's root (`Data::workforce`) and is a member of every project, on unless the project turns it off; a private
+//! bot lives in its project (`Team::bots`) and goes with it. A member references its bot, never copies it: editing the
+//! bot changes every member, while each member keeps its runtime, its own instructions and its own memory in the vault.
 
 use std::path::PathBuf;
 
@@ -20,6 +21,12 @@ type Result<T> = std::result::Result<T, String>;
 /// Messages kept per project: the oldest go first.
 const MESSAGES_KEPT: usize = 500;
 
+/// The faces the UI draws from a seed (`components/team/botFaces.tsx`).
+pub const AVATAR_STYLES: &[&str] = &["bot", "face", "pixel", "shapes"];
+
+/// An uploaded avatar is a small picture (the UI makes it 128 px): this keeps `ava.json` small.
+const AVATAR_MAX: usize = 400_000;
+
 /// An identity, independent of the agent that runs it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -31,9 +38,13 @@ pub struct Bot {
     /// One line: "Fullstack developer".
     #[serde(default)]
     pub role: String,
-    /// An emoji on a tinted squircle.
+    /// An emoji on a tinted squircle, when it has no other avatar.
     #[serde(default)]
     pub emoji: String,
+    /// Its face: empty for the emoji, `<style>:<seed>` for a face drawn by the UI from a seed (see `AVATAR_STYLES`),
+    /// or an uploaded image as a `data:image/…` URL.
+    #[serde(default)]
+    pub avatar: String,
     /// One of the cover colours (`blue`, `teal`…).
     #[serde(default)]
     pub color: String,
@@ -85,7 +96,8 @@ pub struct Member {
     pub instructions: String,
     #[serde(default)]
     pub autonomy: Autonomy,
-    /// A disabled member keeps its memory and history, and AVA refuses its writes.
+    /// A disabled member keeps its memory and history, and AVA refuses its writes. A global bot is turned off in a
+    /// project this way: it stays a member, so it is not added back.
     #[serde(default = "yes")]
     pub enabled: bool,
     pub created_at: u64,
@@ -168,6 +180,8 @@ pub struct BotInput {
     pub role: String,
     #[serde(default)]
     pub emoji: String,
+    #[serde(default)]
+    pub avatar: String,
     #[serde(default)]
     pub color: String,
     #[serde(default)]
@@ -283,11 +297,23 @@ fn clean(input: BotInput) -> Result<BotInput> {
     if runtimes.is_empty() {
         runtimes.push(AgentKind::Claude);
     }
+    let avatar = input.avatar.trim().to_owned();
+    let generated = avatar
+        .split_once(':')
+        .is_some_and(|(style, seed)| AVATAR_STYLES.contains(&style) && !seed.is_empty() && seed.len() <= 64);
+    let image = avatar.starts_with("data:image/") && avatar.contains(";base64,");
+    if !avatar.is_empty() && !generated && !image {
+        return Err("This avatar is not one AVA can show: pick a face, an emoji or an image.".into());
+    }
+    if avatar.len() > AVATAR_MAX {
+        return Err("This image is too large for an avatar.".into());
+    }
     Ok(BotInput {
         id: input.id,
         name,
         role: input.role.trim().to_owned(),
         emoji: input.emoji.trim().to_owned(),
+        avatar,
         color: input.color.trim().to_owned(),
         description: input.description.trim().to_owned(),
         instructions: input.instructions.trim().to_owned(),
@@ -336,6 +362,7 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         bot.name = input.name;
         bot.role = input.role;
         bot.emoji = input.emoji;
+        bot.avatar = input.avatar;
         bot.color = input.color;
         bot.description = input.description;
         bot.instructions = input.instructions;
@@ -350,6 +377,7 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         name: input.name,
         role: input.role,
         emoji: input.emoji,
+        avatar: input.avatar,
         color: input.color,
         description: input.description,
         instructions: input.instructions,
@@ -359,31 +387,69 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         created_at: now(),
     };
     list.push(bot.clone());
+    if project_id.is_none() {
+        join_globals(data);
+    }
     Ok(bot)
 }
 
-/// Deletes a bot no member uses.
-pub(crate) fn remove_bot(data: &mut Data, project_id: Option<&str>, bot_id: &str) -> Result<()> {
-    let users: Vec<&str> = data
-        .projects
-        .iter()
-        .filter(|p| p.team.members.iter().any(|m| m.bot_id == bot_id))
-        .map(|p| p.name.as_str())
-        .collect();
-    if !users.is_empty() {
-        return Err(format!(
-            "This bot works in {}: take it out of {} first.",
-            users.join(", "),
-            if users.len() == 1 { "that team" } else { "those teams" }
-        ));
+/// Makes every global bot a member of every project, on, unless it already is one (on or turned off). Run when AVA
+/// loads its data, so older projects get them, and when a project or a global bot is made. The projects it changed.
+pub(crate) fn join_globals(data: &mut Data) -> Vec<String> {
+    let globals: Vec<String> = data.workforce.bots.iter().map(|b| b.id.clone()).collect();
+    let mut changed = Vec::new();
+    for project in &mut data.projects {
+        for bot_id in &globals {
+            if project.team.members.iter().any(|m| &m.bot_id == bot_id) {
+                continue;
+            }
+            project.team.members.push(Member {
+                id: Uuid::new_v4().to_string(),
+                bot_id: bot_id.clone(),
+                runtime: None,
+                model: None,
+                instructions: String::new(),
+                autonomy: Autonomy::default(),
+                enabled: true,
+                created_at: now(),
+            });
+            if !changed.contains(&project.id) {
+                changed.push(project.id.clone());
+            }
+        }
     }
+    changed
+}
+
+/// Deletes a bot, and its members wherever it works: their tasks go back to nobody, their memory stays in the vault.
+/// The projects whose team changed.
+pub(crate) fn remove_bot(data: &mut Data, project_id: Option<&str>, bot_id: &str) -> Result<Vec<String>> {
     let list = match project_id {
         Some(id) => &mut find(data, id)?.team.bots,
         None => &mut data.workforce.bots,
     };
     let before = list.len();
     list.retain(|b| b.id != bot_id);
-    if list.len() == before { Err(not_found()) } else { Ok(()) }
+    if list.len() == before {
+        return Err(not_found());
+    }
+    let mut changed = Vec::new();
+    for project in &mut data.projects {
+        let gone: Vec<String> = project
+            .team
+            .members
+            .iter()
+            .filter(|m| m.bot_id == bot_id)
+            .map(|m| m.id.clone())
+            .collect();
+        for member in &gone {
+            take_out(project, member);
+        }
+        if !gone.is_empty() {
+            changed.push(project.id.clone());
+        }
+    }
+    Ok(changed)
 }
 
 /// Adds a bot to a project's team: one member per bot.
@@ -395,8 +461,14 @@ pub(crate) fn add(data: &mut Data, project_id: &str, bot_id: &str, runtime: Opti
         .ok_or_else(not_found)?;
     let project = &data.projects[index];
     let bot = bot(data, project, bot_id).ok_or("This bot is not available to this project.")?;
-    if project.team.members.iter().any(|m| m.bot_id == bot_id) {
-        return Err(format!("{} is already in the team.", bot.name));
+    if let Some(at) = project.team.members.iter().position(|m| m.bot_id == bot_id) {
+        if project.team.members[at].enabled {
+            return Err(format!("{} is already in the team.", bot.name));
+        }
+        // A bot turned off here is turned back on.
+        let member = &mut data.projects[index].team.members[at];
+        member.enabled = true;
+        return Ok(member.clone());
     }
     if let Some(kind) = runtime
         && !bot.runtimes.contains(&kind)
@@ -450,13 +522,27 @@ pub(crate) fn update_member(data: &mut Data, project_id: &str, fields: MemberFie
     Ok(member.clone())
 }
 
-/// Takes a member out of the team; its tasks go back to nobody, its memory folder stays in the vault.
-pub(crate) fn remove_member(project: &mut Project, member_id: &str) -> Result<()> {
-    let before = project.team.members.len();
-    project.team.members.retain(|m| m.id != member_id);
-    if project.team.members.len() == before {
-        return Err(not_found());
+/// Takes a member out of the team; its tasks go back to nobody, its memory folder stays in the vault. A global bot's
+/// member is turned off instead, as every project has its global bots: `true` when that is what happened.
+pub(crate) fn remove_member(data: &mut Data, project_id: &str, member_id: &str) -> Result<bool> {
+    let globals: Vec<String> = data.workforce.bots.iter().map(|b| b.id.clone()).collect();
+    let project = find(data, project_id)?;
+    let member = project
+        .team
+        .members
+        .iter_mut()
+        .find(|m| m.id == member_id)
+        .ok_or_else(not_found)?;
+    if globals.contains(&member.bot_id) {
+        member.enabled = false;
+        return Ok(true);
     }
+    take_out(project, member_id);
+    Ok(false)
+}
+
+fn take_out(project: &mut Project, member_id: &str) {
+    project.team.members.retain(|m| m.id != member_id);
     for task in &mut project.tasks {
         task.assignees.retain(|a| a != member_id);
     }
@@ -465,7 +551,6 @@ pub(crate) fn remove_member(project: &mut Project, member_id: &str) -> Result<()
             session.member_id = None;
         }
     }
-    Ok(())
 }
 
 /// Checks a recipient against the project: `you`, `hermes`, `team`, `member:<id>` or `bot:<id>`. A bare member id, or a
@@ -599,10 +684,12 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
             other.id,
             runtime(other, other_bot).name()
         );
+        if other.id != member.id && !other.enabled {
+            // Turned off in this project: not someone to work with.
+            continue;
+        }
         if other.id == member.id {
             line.push_str(": you");
-        } else if !other.enabled {
-            line.push_str(", disabled");
         }
         out.push_str(&line);
         out.push('\n');
@@ -650,117 +737,6 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
     out
 }
 
-// ---- Templates -----------------------------------------------------------------------------------------------------
-
-fn template(name: &str, role: &str, emoji: &str, color: &str, skills: &[&str], instructions: &str) -> BotInput {
-    BotInput {
-        id: None,
-        name: name.into(),
-        role: role.into(),
-        emoji: emoji.into(),
-        color: color.into(),
-        description: String::new(),
-        instructions: instructions.into(),
-        skills: skills.iter().map(|s| (*s).to_owned()).collect(),
-        runtimes: vec![AgentKind::Claude, AgentKind::Codex],
-        model: None,
-    }
-}
-
-/// Bots to start from.
-pub fn templates() -> Vec<BotInput> {
-    vec![
-        template(
-            "Developer",
-            "Fullstack developer",
-            "🛠️",
-            "blue",
-            &["TypeScript", "React", "Node.js", "Rust", "SQL"],
-            "- Read the task and the code around it before changing anything; follow the repository's AGENTS.md.\n\
-             - Small, focused changes with tests; run the project's checks before saying it is done.\n\
-             - Commit with clear messages in your session's branch.",
-        ),
-        template(
-            "Frontend Developer",
-            "Interfaces and design systems",
-            "🎨",
-            "pink",
-            &["React", "CSS", "accessibility", "design systems"],
-            "- Follow the project's DESIGN.md and its tokens; no raw colours.\n\
-             - Check the change in the running app or the web build, light and dark.\n\
-             - Keep components small and accessible (labels, focus, keyboard).",
-        ),
-        template(
-            "Backend Developer",
-            "APIs, data and services",
-            "🗄️",
-            "teal",
-            &["APIs", "databases", "Rust", "Node.js"],
-            "- Keep old data loading: new fields have defaults, migrations are explicit.\n\
-             - Validate input at the edges; errors say what to do.\n\
-             - Cover the change with tests that hit the real behaviour.",
-        ),
-        template(
-            "Code Reviewer",
-            "Reviews changes before they merge",
-            "🔍",
-            "yellow",
-            &["code review", "security", "testing"],
-            "- Review the diff of the session or pull request you are asked about, against the task.\n\
-             - Report real problems first (bugs, regressions, missing tests), then simplifications; no style nits.\n\
-             - Answer the review request with a result message and comment on the task; change nothing yourself.",
-        ),
-        template(
-            "QA Engineer",
-            "Tests what was built",
-            "🧪",
-            "green",
-            &["testing", "Playwright", "bug reports"],
-            "- Try the change as a user would, then the edge cases.\n\
-             - Write a failing test for each bug you find, and report it as a task with the steps.\n\
-             - Say clearly what you tried and what you did not.",
-        ),
-        template(
-            "Architect",
-            "Designs before building",
-            "📐",
-            "purple",
-            &["architecture", "planning", "trade-offs"],
-            "- Read the existing architecture first and reuse it; no second source of truth.\n\
-             - Split work into tasks with dependencies (blocked_by) small enough for one session each.\n\
-             - Write decisions down in the project's memory (notes/), with the trade-offs.",
-        ),
-        template(
-            "DevOps Engineer",
-            "Builds, releases and infrastructure",
-            "🚀",
-            "orange",
-            &["CI", "Docker", "releases"],
-            "- Never change a production setting or push a release without the user saying so.\n\
-             - Keep pipelines reproducible; pin versions.\n\
-             - Explain what each change does to the build or the deploy.",
-        ),
-        template(
-            "Technical Writer",
-            "Docs, READMEs and release notes",
-            "✍️",
-            "gray",
-            &["documentation", "release notes"],
-            "- Write for the person using the product, in plain words, present tense.\n\
-             - Keep docs next to the code they describe and in step with it.",
-        ),
-        template(
-            "Security Auditor",
-            "Finds what could go wrong",
-            "🛡️",
-            "red",
-            &["security", "threat modelling", "dependencies"],
-            "- Look for secrets, injection, unsafe defaults, missing checks and risky dependencies.\n\
-             - Rank findings by impact, with a way to reproduce and a fix; change nothing yourself.",
-        ),
-    ]
-}
-
 // ---- Commands ------------------------------------------------------------------------------------------------------
 
 /// The global bots.
@@ -769,28 +745,29 @@ pub fn list_bots(store: State<'_, Store>) -> Vec<Bot> {
     store.read(|d| d.workforce.bots.clone())
 }
 
-#[tauri::command]
-pub fn bot_templates() -> Vec<BotInput> {
-    templates()
-}
-
-/// Creates or changes a global bot; the global bots as they now are.
+/// Creates or changes a global bot; the global bots as they now are. A new one joins every project.
 #[tauri::command]
 pub fn save_bot(app: AppHandle, store: State<'_, Store>, bot: BotInput) -> Result<Vec<Bot>> {
-    let bots = store.write(|d| {
+    let new = bot.id.as_deref().is_none_or(str::is_empty);
+    let (bots, changed) = store.write(|d| {
         save(d, None, bot)?;
-        Ok(d.workforce.bots.clone())
+        let changed: Vec<Project> = if new { d.projects.clone() } else { Vec::new() };
+        Ok((d.workforce.bots.clone(), changed))
     })?;
+    projects_changed(&app, &changed);
     workforce_changed(&app);
     Ok(bots)
 }
 
+/// Deletes a global bot, and its members in every project.
 #[tauri::command]
 pub fn delete_bot(app: AppHandle, store: State<'_, Store>, bot_id: String) -> Result<Vec<Bot>> {
-    let bots = store.write(|d| {
-        remove_bot(d, None, &bot_id)?;
-        Ok(d.workforce.bots.clone())
+    let (bots, changed) = store.write(|d| {
+        let ids = remove_bot(d, None, &bot_id)?;
+        let changed: Vec<Project> = d.projects.iter().filter(|p| ids.contains(&p.id)).cloned().collect();
+        Ok((d.workforce.bots.clone(), changed))
     })?;
+    projects_changed(&app, &changed);
     workforce_changed(&app);
     Ok(bots)
 }
@@ -836,12 +813,12 @@ pub fn save_member(store: State<'_, Store>, project_id: String, member: MemberFi
     })
 }
 
+/// Takes a member out of the team, or turns a global bot off in the project.
 #[tauri::command]
 pub fn delete_member(store: State<'_, Store>, project_id: String, member_id: String) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
-        remove_member(project, &member_id)?;
-        Ok(project.clone())
+        remove_member(d, &project_id, &member_id)?;
+        Ok(find(d, &project_id)?.clone())
     })
 }
 
@@ -920,6 +897,13 @@ pub(crate) fn workforce_changed(app: &AppHandle) {
     let _ = app.emit("workforce-changed", ());
 }
 
+/// Projects whose team changed outside their own view: the UI replaces them.
+fn projects_changed(app: &AppHandle, projects: &[Project]) {
+    for project in projects {
+        let _ = app.emit("project-changed", project);
+    }
+}
+
 /// A message was posted: the UI hears of it, and the event stream records it.
 pub(crate) fn told(app: &AppHandle, message: &Message) {
     let _ = app.emit("message-posted", message);
@@ -948,6 +932,222 @@ pub(crate) fn told(app: &AppHandle, message: &Message) {
             ..Default::default()
         },
     );
+}
+
+// ---- Import from Hermes --------------------------------------------------------------------------------------------
+
+/// A bot found in a Hermes install or an old Hermes project: one of its profiles, read from its `SOUL.md`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundBot {
+    pub bot: BotInput,
+    /// Where it was found: `ava-hermes · profiles/backend`.
+    pub source: String,
+    /// Why it is not ticked at first: already in AVA, or Hermes's own role.
+    pub note: Option<String>,
+}
+
+/// Profiles that are Hermes itself, the orchestrator, rather than a bot it leads.
+const LEADS: &[&str] = &["default", "orchestrator", "hermes"];
+
+/// The colours an imported bot gets, one per name.
+const IMPORT_COLORS: &[&str] = &["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple"];
+
+/// Reads a profile's `SOUL.md`: a front matter (`name`, `description`), a `# Name: Role` title, then how it works.
+fn from_soul(text: &str, folder: &str) -> Option<BotInput> {
+    let text = text.replace("\r\n", "\n");
+    let (front, body) = match text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---")) {
+        Some((front, body)) => (front, body.trim_start_matches('-').trim()),
+        None => ("", text.trim()),
+    };
+    let field = |key: &str| {
+        front.lines().find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            let v = v.trim().trim_matches(['"', '\'']).trim();
+            (k.trim() == key && !v.is_empty()).then(|| v.to_owned())
+        })
+    };
+    let title = body.lines().find_map(|l| l.strip_prefix("# ")).map(str::trim);
+    let (title_name, title_role) = match title.and_then(|t| t.split_once(':')) {
+        Some((n, r)) => (Some(n.trim()), Some(r.trim())),
+        None => (title, None),
+    };
+    let description = field("description").unwrap_or_default();
+    let name = field("name")
+        .or_else(|| title_name.filter(|n| !n.is_empty()).map(str::to_owned))
+        .unwrap_or_else(|| {
+            let mut name: Vec<char> = folder.replace(['-', '_'], " ").chars().collect();
+            if let Some(first) = name.first_mut() {
+                *first = first.to_ascii_uppercase();
+            }
+            name.into_iter().collect()
+        });
+    let role = title_role
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned)
+        .or_else(|| description.split('.').next().map(|r| r.trim().to_owned()))
+        .map(|r| {
+            let mut chars = r.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let instructions: String = body
+        .lines()
+        .skip_while(|l| l.trim().is_empty())
+        .enumerate()
+        .filter(|(i, l)| !(*i == 0 && l.starts_with("# ")))
+        .map(|(_, l)| l)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if name.trim().is_empty() || (instructions.trim().is_empty() && description.is_empty()) {
+        return None;
+    }
+    let hash = name
+        .bytes()
+        .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    Some(BotInput {
+        id: None,
+        avatar: format!("face:{}", slug(&name)),
+        color: IMPORT_COLORS[hash % IMPORT_COLORS.len()].to_owned(),
+        name,
+        role,
+        emoji: String::new(),
+        description,
+        instructions: instructions.trim().to_owned(),
+        skills: Vec::new(),
+        runtimes: vec![AgentKind::Claude, AgentKind::Codex],
+        model: None,
+    })
+}
+
+/// A `SOUL.md` found: its folder's name, its text, and where it was.
+type Soul = (String, String, String);
+
+/// The profiles under `root`: `*/SOUL.md` in it, and in its `agents/`, `profiles/` and `obsidian/agents/` folders.
+fn souls_in(root: &std::path::Path, label: &str, out: &mut Vec<Soul>) {
+    for sub in ["", "agents", "profiles", "obsidian/agents", "vault/agents"] {
+        let dir = if sub.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(sub)
+        };
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut folders: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        folders.sort();
+        for folder in folders {
+            let Ok(text) = std::fs::read_to_string(folder.join("SOUL.md")) else {
+                continue;
+            };
+            let name = folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let at = if sub.is_empty() {
+                name.clone()
+            } else {
+                format!("{sub}/{name}")
+            };
+            out.push((name, text, format!("{label} · {at}")));
+        }
+    }
+}
+
+/// The profiles of the Hermes containers running in Docker, read with `cat`: nothing in them changes.
+fn docker_souls() -> Vec<Soul> {
+    let Ok(list) = crate::docker::docker(&["ps", "--format", "{{.Names}}\t{{.Image}}"]) else {
+        return Vec::new();
+    };
+    let script = r#"for f in /opt/data/profiles/*/SOUL.md; do [ -f "$f" ] && printf '\n@@ava-soul %s\n' "$f" && cat "$f"; done; true"#;
+    let mut out = Vec::new();
+    for (name, image) in list.lines().filter_map(|l| l.split_once('\t')) {
+        if !image.contains("hermes") {
+            continue;
+        }
+        let Ok(text) = crate::docker::docker(&["exec", name, "sh", "-c", script]) else {
+            continue;
+        };
+        for chunk in text.split("\n@@ava-soul ").skip(1) {
+            let (path, soul) = chunk.split_once('\n').unwrap_or((chunk, ""));
+            let folder = path.trim_end_matches("/SOUL.md").rsplit('/').next().unwrap_or_default();
+            out.push((
+                folder.to_owned(),
+                soul.to_owned(),
+                format!("{name} · profiles/{folder}"),
+            ));
+        }
+    }
+    out
+}
+
+/// The bots in what was found, once each, with why some are not ticked at first.
+fn found(souls: Vec<Soul>, known: &[String]) -> Vec<FoundBot> {
+    let mut out: Vec<FoundBot> = Vec::new();
+    for (folder, text, source) in souls {
+        let Some(bot) = from_soul(&text, &folder) else { continue };
+        if out.iter().any(|f| f.bot.name.eq_ignore_ascii_case(&bot.name)) {
+            continue;
+        }
+        let note = if known.iter().any(|k| k.eq_ignore_ascii_case(&bot.name)) {
+            Some("Already in AVA".to_owned())
+        } else if LEADS.contains(&folder.as_str()) {
+            Some("Hermes’s own role: Hermes leads the bots".to_owned())
+        } else {
+            None
+        };
+        out.push(FoundBot { bot, source, note });
+    }
+    out
+}
+
+/// The bots Hermes knows: the profiles of the Hermes containers in Docker, of `~/.hermes` and of the memory vault; or,
+/// with `pick`, of a folder the user chooses (an old Hermes project, its vault). `None` when the choice is cancelled.
+#[tauri::command]
+pub async fn find_hermes_bots(app: AppHandle, pick: bool) -> Result<Option<Vec<FoundBot>>> {
+    let vault = app
+        .try_state::<crate::user_settings::SettingsPath>()
+        .and_then(|s| crate::memory::vault(&s.0));
+    let known: Vec<String> = app
+        .state::<Store>()
+        .read(|d| d.workforce.bots.iter().map(|b| b.name.clone()).collect());
+    crate::github::blocking(move || {
+        let mut souls = Vec::new();
+        if pick {
+            let Some(folder) = crate::folders::choose_folder(&crate::folders::default_root()) else {
+                return Ok(None);
+            };
+            let folder = PathBuf::from(folder);
+            let label = folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            souls_in(&folder, &label, &mut souls);
+        } else {
+            souls.extend(docker_souls());
+            souls_in(&crate::agents::home().join(".hermes"), "~/.hermes", &mut souls);
+            if let Some(vault) = vault {
+                souls_in(&vault, "Vault", &mut souls);
+            }
+        }
+        Ok(Some(found(souls, &known)))
+    })
+    .await
+}
+
+/// Adds the bots the user ticked as global bots: each joins every project.
+#[tauri::command]
+pub fn import_bots(app: AppHandle, store: State<'_, Store>, bots: Vec<BotInput>) -> Result<Vec<Bot>> {
+    let (list, changed) = store.write(|d| {
+        for bot in bots {
+            save(d, None, BotInput { id: None, ..bot })?;
+        }
+        Ok((d.workforce.bots.clone(), d.projects.clone()))
+    })?;
+    projects_changed(&app, &changed);
+    workforce_changed(&app);
+    Ok(list)
 }
 
 #[cfg(test)]
@@ -984,8 +1184,13 @@ mod tests {
         assert_eq!(bot.slug, "developer");
         assert_eq!(bot.runtimes, vec![AgentKind::Codex, AgentKind::Claude]);
         assert_eq!(bot.skills, vec!["TypeScript"]);
-        let a = add(&mut d, "a", &bot.id, None).unwrap();
-        let b = add(&mut d, "b", &bot.id, Some(AgentKind::Claude)).unwrap();
+        // A global bot is a member of every project at once.
+        let a = d.projects[0].team.members[0].clone();
+        let b = d.projects[1].team.members[0].clone();
+        assert_eq!(
+            (a.bot_id.as_str(), b.bot_id.as_str()),
+            (bot.id.as_str(), bot.id.as_str())
+        );
         assert_ne!(a.id, b.id);
         assert!(add(&mut d, "a", &bot.id, None).is_err(), "one member per bot");
         assert!(add(&mut d, "a", "nope", None).is_err());
@@ -1020,7 +1225,73 @@ mod tests {
         assert!(!identity(&d, &d.projects[1], &d.projects[1].team.members[0], None).contains("TCG"));
         // The slug stays: the memory folder does not move.
         assert_eq!(d.workforce.bots[0].slug, "developer");
-        assert!(remove_bot(&mut d, None, &bot.id).is_err(), "still in teams");
+        // Deleting the bot takes its members out of every team.
+        assert_eq!(remove_bot(&mut d, None, &bot.id).unwrap(), vec!["a", "b"]);
+        assert!(d.projects.iter().all(|p| p.team.members.is_empty()));
+    }
+
+    #[test]
+    fn global_bots_join_every_project_and_can_be_turned_off() {
+        let mut d = data();
+        let bot = developer(&mut d);
+        let member = d.projects[0].team.members[0].id.clone();
+        // Taking a global bot out turns it off: it stays, and is not added back.
+        assert!(remove_member(&mut d, "a", &member).unwrap());
+        assert!(!d.projects[0].team.members[0].enabled);
+        assert!(join_globals(&mut d).is_empty());
+        assert_eq!(d.projects[0].team.members.len(), 1);
+        // Adding it again turns it back on.
+        assert_eq!(add(&mut d, "a", &bot.id, None).unwrap().id, member);
+        assert!(d.projects[0].team.members[0].enabled);
+        // A project made later, or one from an older file, gets it.
+        d.projects[1].team.members.clear();
+        assert_eq!(join_globals(&mut d), vec!["b"]);
+    }
+
+    #[test]
+    fn avatars_are_checked() {
+        let mut d = data();
+        let mut input = BotInput {
+            name: "Ada".into(),
+            avatar: "face:ada-1".into(),
+            ..Default::default()
+        };
+        assert_eq!(save(&mut d, None, input.clone()).unwrap().avatar, "face:ada-1");
+        input.avatar = "data:image/png;base64,iVBORw0KGgo=".into();
+        assert!(save(&mut d, None, input.clone()).is_ok());
+        for wrong in ["https://example.com/a.png", "cats:1", "face:"] {
+            input.avatar = wrong.into();
+            assert!(save(&mut d, None, input.clone()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn reads_a_hermes_profile() {
+        let soul = "---\nname: Linus\nprofile: backend\ndescription: Backend developer. Implements the API.\n---\n\
+                    # Linus: Backend developer\n\n## Identity\n\nYou are Linus.\n";
+        let bot = from_soul(soul, "backend").unwrap();
+        assert_eq!((bot.name.as_str(), bot.role.as_str()), ("Linus", "Backend developer"));
+        assert_eq!(bot.description, "Backend developer. Implements the API.");
+        assert_eq!(bot.instructions, "## Identity\n\nYou are Linus.");
+        assert_eq!(bot.avatar, "face:linus");
+        assert!(clean(bot).is_ok());
+        let bare = from_soul("You review code.", "code-reviewer").unwrap();
+        assert_eq!(bare.name, "Code reviewer");
+        assert!(from_soul("", "empty").is_none());
+        let list = found(
+            vec![
+                ("backend".into(), soul.into(), "x".into()),
+                ("backend".into(), soul.into(), "y".into()),
+                (
+                    "orchestrator".into(),
+                    "# Ava: orchestrator\n\nRoutes.".into(),
+                    "x".into(),
+                ),
+            ],
+            &["Grace".into()],
+        );
+        assert_eq!(list.len(), 2, "once each");
+        assert!(list[0].note.is_none() && list[1].note.is_some());
     }
 
     #[test]
@@ -1028,7 +1299,7 @@ mod tests {
         let mut d = data();
         let bot = save(
             &mut d,
-            None,
+            Some("a"),
             BotInput {
                 name: "Writer".into(),
                 runtimes: vec![AgentKind::Claude],
@@ -1058,7 +1329,11 @@ mod tests {
         let member = add(&mut d, "a", &bot.id, None).unwrap();
         let p = &d.projects[0];
         assert_eq!(find_member(&d, p, "tcg specialist").map(|m| &m.id), Some(&member.id));
-        remove_member(&mut d.projects[0], &member.id).unwrap();
+        assert!(
+            !remove_member(&mut d, "a", &member.id).unwrap(),
+            "a private bot is taken out"
+        );
+        assert!(d.projects[0].team.members.is_empty());
         remove_bot(&mut d, Some("a"), &bot.id).unwrap();
         assert!(d.projects[0].team.bots.is_empty());
     }
@@ -1088,7 +1363,7 @@ mod tests {
     fn messages_reach_the_right_inboxes() {
         let mut d = data();
         let dev = developer(&mut d);
-        let reviewer = save(
+        save(
             &mut d,
             None,
             BotInput {
@@ -1097,8 +1372,8 @@ mod tests {
             },
         )
         .unwrap();
-        let m1 = add(&mut d, "a", &dev.id, None).unwrap();
-        let m2 = add(&mut d, "a", &reviewer.id, None).unwrap();
+        let m1 = d.projects[0].team.members[0].clone();
+        let m2 = d.projects[0].team.members[1].clone();
         let review = post(
             &mut d,
             "a",
@@ -1141,13 +1416,5 @@ mod tests {
         let member: Member = serde_json::from_str(r#"{"id":"m","botId":"b","createdAt":1}"#).unwrap();
         assert!(member.enabled);
         assert_eq!(member.autonomy, Autonomy::Ask);
-    }
-
-    #[test]
-    fn templates_are_complete() {
-        for t in templates() {
-            assert!(clean(t.clone()).is_ok(), "{}", t.name);
-            assert!(!t.instructions.is_empty() && !t.emoji.is_empty() && !t.role.is_empty());
-        }
     }
 }

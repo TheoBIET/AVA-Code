@@ -2,27 +2,45 @@ import type { Bot, Presence } from '@/lib/api';
 import { PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
 import { inkFor } from '../ProjectBanner';
+import { BotFace, parseFace } from './botFaces';
 
-/** A bot's face: its emoji on a squircle tinted with its colour, and its state as a dot when given. */
+/**
+ * A bot's face, on a squircle: its drawn face, its picture, or its emoji on its colour; and its state as a dot when
+ * given.
+ */
 export function BotAvatar({
   bot,
   size = 28,
   presence,
 }: {
-  bot: Pick<Bot, 'emoji' | 'color' | 'name' | 'id'> | null;
+  bot: (Pick<Bot, 'emoji' | 'color' | 'name' | 'id'> & { avatar?: string }) | null;
   size?: number;
   presence?: Presence | 'disabled';
 }) {
+  const avatar = bot?.avatar ?? '';
+  const face = parseFace(avatar);
   const ink = inkFor(bot?.color || 'gray', bot?.id ?? 'bot');
+  let picture = (
+    <span
+      className="grid place-items-center squircle select-none"
+      style={{ background: ink(22), fontSize: Math.round(size * 0.52), width: size, height: size }}
+      aria-hidden
+    >
+      {bot?.emoji || bot?.name.slice(0, 1).toUpperCase() || '?'}
+    </span>
+  );
+  if (face) {
+    picture = (
+      <span className="overflow-hidden squircle" style={{ width: size, height: size }} aria-hidden>
+        <BotFace style={face.style} seed={face.seed} color={bot?.color ?? ''} size={size} />
+      </span>
+    );
+  } else if (avatar.startsWith('data:image/')) {
+    picture = <img src={avatar} alt="" className="squircle object-cover" style={{ width: size, height: size }} />;
+  }
   return (
     <span className="relative inline-grid shrink-0" style={{ width: size, height: size }}>
-      <span
-        className="grid place-items-center squircle select-none"
-        style={{ background: ink(22), fontSize: Math.round(size * 0.52), width: size, height: size }}
-        aria-hidden
-      >
-        {bot?.emoji || bot?.name.slice(0, 1).toUpperCase() || '?'}
-      </span>
+      {picture}
       {presence && (
         <span
           title={PRESENCE_LABEL[presence]}

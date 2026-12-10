@@ -178,6 +178,8 @@ impl Store {
             Err(err) => return Err(err),
         };
         crate::tasks::migrate(&mut data);
+        // Global bots are on in every project; older files had them join one by one.
+        crate::bots::join_globals(&mut data);
         Ok(Self {
             path,
             data: Mutex::new(data),

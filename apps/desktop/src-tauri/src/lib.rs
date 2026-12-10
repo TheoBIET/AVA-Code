@@ -236,7 +236,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bots::list_bots,
-            bots::bot_templates,
             bots::save_bot,
             bots::delete_bot,
             bots::save_project_bot,
@@ -248,6 +247,8 @@ pub fn run() {
             bots::send_message,
             bots::read_messages,
             bots::member_memory,
+            bots::find_hermes_bots,
+            bots::import_bots,
             events::agent_events,
             events::member_states,
             lint::lint_file,
