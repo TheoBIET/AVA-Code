@@ -47,7 +47,7 @@ export function Logo({
   logos: Map<string, SimpleIcon> | null;
   size?: 'md' | 'lg';
 }) {
-  const box = size === 'lg' ? 'size-12 rounded-[13px]' : 'size-9 rounded-[10px]';
+  const box = size === 'lg' ? 'size-12 squircle' : 'size-8 squircle';
   const icon = item.icon ? logos?.get(item.icon) : undefined;
   if (!icon) return <McpLogo name={item.name} domain={item.domain} className={`${box} text-[14px]`} />;
   const n = Number.parseInt(icon.hex, 16);
@@ -56,7 +56,7 @@ export function Logo({
   return (
     <span
       aria-hidden
-      className={`grid shrink-0 place-items-center border border-border ${box} ${neutral ? 'bg-active text-foreground' : ''}`}
+      className={`grid shrink-0 place-items-center ${box} ${neutral ? 'bg-active text-foreground' : ''}`}
       style={neutral ? undefined : { background: `color-mix(in srgb, #${icon.hex} 13%, transparent)` }}
     >
       <svg viewBox="0 0 24 24" className="size-[52%]" fill={neutral ? 'currentColor' : `#${icon.hex}`}>
@@ -65,6 +65,9 @@ export function Logo({
     </span>
   );
 }
+
+/** An opaque plate with its hairline (DESIGN.md › Materials). */
+const PLATE = 'rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]';
 
 /** The integrations connected for every project, read once and kept as the page changes them. */
 function useGlobalIntegrations() {
@@ -99,7 +102,7 @@ function useResolved(projectId: string | null) {
 /** Where an integration that applies to a project comes from, as a small badge. */
 export function SourceBadge({ source }: { source: IntegrationSource }) {
   return (
-    <span className="rounded-full border border-border px-1.5 py-px text-[11.5px] leading-4 font-normal text-muted">
+    <span className="rounded-chip px-1.5 text-[11.5px] leading-5 font-normal text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
       {SOURCE_LABEL[source]}
     </span>
   );
@@ -197,10 +200,10 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
               role="tab"
               aria-selected={category === c.id}
               onClick={() => setCategory(c.id)}
-              className={`h-7 rounded-full border px-3 text-[12.5px] transition-colors duration-100 ${
+              className={`h-7 press rounded-chip px-2.5 text-[12.5px] ${
                 category === c.id
-                  ? 'border-foreground/20 bg-active text-foreground'
-                  : 'border-border text-muted hover:bg-hover hover:text-foreground'
+                  ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim),inset_0_0_0_1px_var(--color-border)]'
+                  : 'text-muted shadow-[inset_0_0_0_1px_var(--color-border)] hover:bg-hover hover:text-foreground'
               }`}
             >
               {c.label}
@@ -211,8 +214,10 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
 
       {mine.length > 0 && !q && category === 'all' && (
         <section className="flex flex-col gap-2.5">
-          <h3 className="text-[13px] font-medium text-muted">Connected · {mine.length}</h3>
-          <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
+          <h3 className="text-[14px] font-semibold">
+            Connected <span className="num font-normal text-faint">{mine.length}</span>
+          </h3>
+          <div className={`flex flex-col divide-y divide-border ${PLATE}`}>
             {mine.map((item) => {
               const source = sources.get(item.id) ?? null;
               return (
@@ -220,7 +225,7 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
                   key={item.id}
                   type="button"
                   onClick={() => setOpen(item.id)}
-                  className="flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-100 first:rounded-t-lg last:rounded-b-lg hover:bg-hover"
+                  className="flex min-h-row items-center gap-3 px-3.5 py-2 text-left transition-colors duration-[120ms] first:rounded-t-plate last:rounded-b-plate hover:bg-hover"
                 >
                   <Logo item={item} logos={logos} />
                   <span className="flex min-w-0 flex-col">
@@ -243,7 +248,7 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
         if (items.length === 0) return null;
         return (
           <section key={c.id} className="flex flex-col gap-2.5">
-            <h3 className="text-[13px] font-medium text-muted">{c.label}</h3>
+            <h3 className="text-[14px] font-semibold">{c.label}</h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2.5">
               {items.map((item) => {
                 const source = sources.get(item.id);
@@ -252,7 +257,7 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
                     key={item.id}
                     type="button"
                     onClick={() => setOpen(item.id)}
-                    className="flex items-start gap-3 rounded-lg border border-border p-3 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover"
+                    className={`flex press items-start gap-3 p-3 text-left hover:bg-hover ${PLATE}`}
                   >
                     <Logo item={item} logos={logos} />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -366,7 +371,7 @@ function Detail({
       <header className="flex items-start gap-4">
         <Logo item={item} logos={logos} size="lg" />
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.01em]">
+          <h2 className="flex items-center gap-2.5 text-title font-semibold">
             {item.name}
             {source && <SourceBadge source={source} />}
             {connected && <ConnectedDot />}
@@ -384,7 +389,7 @@ function Detail({
       </header>
 
       {source === 'inherited' && !overriding && (
-        <p className="flex items-start gap-2.5 rounded-lg border border-border bg-window/60 px-3.5 py-3 text-[13px] text-muted">
+        <p className="flex items-start gap-2.5 rounded-plate bg-plate-2 px-3.5 py-3 text-[13px] text-muted">
           <Globe className="mt-0.5 size-4 shrink-0" />
           <span>
             Inherited from the integrations of all projects: its keys are read-only here. Override it to give{' '}
@@ -393,7 +398,7 @@ function Detail({
         </p>
       )}
       {source === 'override' && (
-        <p className="flex items-start gap-2.5 rounded-lg border border-border bg-window/60 px-3.5 py-3 text-[13px] text-muted">
+        <p className="flex items-start gap-2.5 rounded-plate bg-plate-2 px-3.5 py-3 text-[13px] text-muted">
           <Globe className="mt-0.5 size-4 shrink-0" />
           <span>{project?.name} uses keys of its own in place of those for all projects.</span>
         </p>
@@ -541,7 +546,7 @@ function KeyField({
           <button
             type="button"
             onClick={() => void openUrl(keyUrl)}
-            className="ml-auto flex items-center gap-1 text-[12.5px] font-normal text-accent hover:underline"
+            className="ml-auto flex items-center gap-1 text-[12.5px] font-normal text-accent-text hover:underline"
           >
             Create one
             <ExternalLink className="size-3" />
@@ -555,7 +560,7 @@ function KeyField({
           autoComplete="off"
           spellCheck={false}
           readOnly={readOnly || shown !== null}
-          className={`w-full pl-8 font-mono ${saved ? 'pr-16' : ''} ${readOnly ? 'bg-window/60' : ''}`}
+          className={`w-full pl-8 font-mono ${saved ? 'pr-16' : ''} ${readOnly ? 'bg-plate-2' : ''}`}
           placeholder={placeholder}
           value={shown ?? value}
           onChange={(e) => onChange(e.target.value)}

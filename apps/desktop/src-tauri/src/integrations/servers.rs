@@ -46,7 +46,7 @@ pub struct IntegrationServers {
 }
 
 /// Whether `entry` is the one AVA writes for `catalog` (the same URL, or the same command line).
-fn is_ours(catalog: &Entry, entry: &Value) -> bool {
+pub(crate) fn is_ours(catalog: &Entry, entry: &Value) -> bool {
     let Some(ours) = catalog.mcp_entry() else {
         return false;
     };

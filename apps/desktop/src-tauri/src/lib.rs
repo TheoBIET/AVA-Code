@@ -232,6 +232,7 @@ pub fn run() {
                 let store = handle.state::<store::Store>();
                 quota::enable_by_default(&store);
                 folders::detect_paths(&store);
+                integrations::forget_claude_servers(&store);
             });
             Ok(())
         })

@@ -349,6 +349,53 @@ pub async fn integration_reveal(
     Ok(keychain_get(&account(&owner, &key)))
 }
 
+/// Once: takes out of Claude Code's user-scope servers those that 0.4.0-exp.21 to exp.24 wrote for global integrations
+/// (an integration's server is now added per project, from its MCP tab). Only entries as AVA wrote them go; a server
+/// of the user's own under the same name stays. Blocks: run it off the main thread.
+pub(crate) fn forget_claude_servers(store: &Store) {
+    if store.read(|d| d.claude_servers_migrated) {
+        return;
+    }
+    let ids: Vec<String> = store.read(|d| d.integrations.iter().map(|i| i.id.clone()).collect());
+    let Ok((program, env)) = crate::agents::active_launch(store, crate::agents::AgentKind::Claude) else {
+        return;
+    };
+    let config = env
+        .iter()
+        .find(|(k, _)| k == "CLAUDE_CONFIG_DIR")
+        .and_then(|(_, v)| v.as_deref())
+        .map_or_else(
+            || crate::agents::home().join(".claude.json"),
+            |dir| std::path::Path::new(dir).join(".claude.json"),
+        );
+    let servers: serde_json::Map<String, serde_json::Value> = std::fs::read(&config)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|v| v.get("mcpServers").and_then(|s| s.as_object()).cloned())
+        .unwrap_or_default();
+    for id in ids {
+        let (Some(entry), Some(value)) = (catalog::get(&id), servers.get(&id)) else {
+            continue;
+        };
+        if !servers::is_ours(entry, value) {
+            continue;
+        }
+        let mut command = std::process::Command::new(&program);
+        command.args(["mcp", "remove", "--scope", "user", &id]);
+        for (key, value) in &env {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        let _ = command.output();
+    }
+    let _ = store.write(|d| {
+        d.claude_servers_migrated = true;
+        Ok::<_, String>(())
+    });
+}
+
 /// Asks macOS whether the Mac's owner is there: Touch ID, else the password. Blocks until they answer.
 #[cfg(target_os = "macos")]
 fn owner_present(reason: &str) -> bool {
@@ -388,14 +435,16 @@ mod tests {
     use super::*;
 
     fn data(global: &[&str], own: &[&str]) -> Data {
-        let mut data = Data::default();
-        data.integrations = global
-            .iter()
-            .map(|id| Integration {
-                id: (*id).into(),
-                keys: vec![format!("{}_KEY", id.to_uppercase())],
-            })
-            .collect();
+        let mut data = Data {
+            integrations: global
+                .iter()
+                .map(|id| Integration {
+                    id: (*id).into(),
+                    keys: vec![format!("{}_KEY", id.to_uppercase())],
+                })
+                .collect(),
+            ..Data::default()
+        };
         let mut project: Project =
             serde_json::from_value(serde_json::json!({ "id": "p1", "name": "AVA Code", "createdAt": 0 })).unwrap();
         project.integrations = own

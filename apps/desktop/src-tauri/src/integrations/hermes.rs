@@ -82,9 +82,11 @@ out = outside + ([BEGIN] + ["%s=%s" % kv for kv in block.items()] + [END] if blo
 with open(env_path, "w") as f:
     f.write("\n".join(out) + "\n")
 os.chmod(env_path, 0o600)
-terminal["env_passthrough"] = passthrough
-config["terminal"] = terminal
-config["mcp_servers"] = servers
+if passthrough or "env_passthrough" in terminal:
+    terminal["env_passthrough"] = passthrough
+    config["terminal"] = terminal
+if servers or "mcp_servers" in config:
+    config["mcp_servers"] = servers
 with open(path, "w") as f:
     yaml.dump(config, f)
 "##;

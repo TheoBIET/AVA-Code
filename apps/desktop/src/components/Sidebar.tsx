@@ -19,10 +19,10 @@ import { commandShortcut } from '@/lib/commands';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
 
+import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
 import { ProjectLogo } from './ProjectLogo';
-import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { MAIN_TABS, PROJECT_TABS, type ProjectTab, TAB_COMMANDS } from './projectTabs';
 import { sidebarSlotRef } from './SidebarSlot';
 import { QuotaRow } from './UsageRings';
@@ -198,7 +198,7 @@ export function Sidebar(props: Props) {
   return (
     <aside
       aria-label="Sidebar"
-      className={`rounded-glass glass relative z-20 my-2 mr-2 ml-2 flex shrink-0 flex-col ${
+      className={`glass relative z-20 my-2 mr-2 ml-2 flex shrink-0 flex-col rounded-glass ${
         folded ? 'mt-11 w-[60px] items-center px-1.5 pt-2 pb-2' : 'w-[248px] px-2 pb-2'
       }`}
     >
@@ -223,7 +223,7 @@ export function Sidebar(props: Props) {
           <button
             type="button"
             onClick={props.onNewSession}
-            className="rounded-control mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-1.5 bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
+            className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
           >
             <Sparkles className="size-3.5" />
             New session
@@ -231,7 +231,7 @@ export function Sidebar(props: Props) {
           <button
             type="button"
             onClick={props.onSearch}
-            className="rounded-control bg-well mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-2 px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
+            className="mx-0.5 mb-2 flex h-[30px] shrink-0 press items-center gap-2 rounded-control bg-well px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
           >
             <Search className="size-3.5" />
             <span className="flex-1 text-left">Search or jump to…</span>
@@ -275,7 +275,7 @@ export function Sidebar(props: Props) {
               type="button"
               onClick={props.onOpenProfile}
               aria-current={profileOpen ? 'page' : undefined}
-              className="rounded-control flex min-w-0 flex-1 press items-center gap-2.5 text-left"
+              className="flex min-w-0 flex-1 press items-center gap-2.5 rounded-control text-left"
             >
               <span className="grid size-[30px] shrink-0 place-items-center overflow-hidden bg-active squircle text-muted">
                 {avatar}
@@ -302,7 +302,7 @@ export function Sidebar(props: Props) {
           <div
             role="tooltip"
             style={{ left: tip.x, top: tip.y }}
-            className={`rounded-control glass pointer-events-none fixed z-50 animate-fade px-2.5 py-1.5 font-medium whitespace-nowrap glass-strong ${
+            className={`glass pointer-events-none fixed z-50 animate-fade rounded-control px-2.5 py-1.5 font-medium whitespace-nowrap glass-strong ${
               tip.side === 'right' ? '-translate-y-1/2' : '-translate-x-1/2'
             }`}
           >
@@ -354,7 +354,7 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
       type="button"
       aria-current={entry.current ? 'page' : undefined}
       onClick={(e) => entry.onClick(e.currentTarget)}
-      className={`group rounded-control flex h-[30px] press items-center gap-2.5 px-2 text-left ${
+      className={`group flex h-[30px] press items-center gap-2.5 rounded-control px-2 text-left ${
         entry.current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
@@ -402,7 +402,7 @@ function SideButton({
       aria-label={label}
       aria-current={current ? 'page' : undefined}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`rounded-control grid size-7 shrink-0 press place-items-center ${
+      className={`grid size-7 shrink-0 press place-items-center rounded-control ${
         current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
       {...tip(label)}
@@ -505,7 +505,7 @@ function Projects({
           {project.shared && (
             <span
               aria-hidden
-              className="bg-glass-ring pointer-events-none absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full"
+              className="pointer-events-none absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-glass-ring"
             >
               <Users className="size-2.5 text-muted" />
             </span>
@@ -600,7 +600,7 @@ function Projects({
         createPortal(
           <form
             style={{ left: renaming.x, top: renaming.y }}
-            className="rounded-control glass fixed z-50 animate-lift p-1.5 glass-strong"
+            className="glass fixed z-50 animate-lift rounded-control p-1.5 glass-strong"
             onSubmit={(e) => {
               e.preventDefault();
               onRail(
@@ -619,7 +619,7 @@ function Projects({
               onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
               onBlur={() => setRenaming(null)}
               onKeyDown={(e) => e.key === 'Escape' && setRenaming(null)}
-              className="rounded-chip relative z-[2] h-7 w-48 bg-hover px-2 text-[13px] outline-none placeholder:text-faint"
+              className="relative z-[2] h-7 w-48 rounded-chip bg-hover px-2 text-[13px] outline-none placeholder:text-faint"
             />
           </form>,
           document.body,
@@ -699,7 +699,7 @@ function FolderItem({
           onContextMenu={onContextMenu}
           {...dragProps}
           {...tip(label)}
-          className={`bg-accent-soft relative grid size-[30px] press grid-cols-2 place-content-center gap-0.5 rounded-[9px] p-1 hover:bg-accent/25 ${
+          className={`relative grid size-[30px] press grid-cols-2 place-content-center gap-0.5 rounded-[9px] bg-accent-soft p-1 hover:bg-accent/25 ${
             selected ? CURRENT : ''
           } ${ring}`}
         >
@@ -718,7 +718,7 @@ function FolderItem({
   return (
     <Slot folded={folded} drop={drop}>
       <div
-        className={`bg-accent-soft flex gap-1.5 rounded-[11px] p-[3px] ${folded ? 'flex-col items-center' : 'flex-wrap'}`}
+        className={`flex gap-1.5 rounded-[11px] bg-accent-soft p-[3px] ${folded ? 'flex-col items-center' : 'flex-wrap'}`}
       >
         <button
           type="button"
@@ -728,7 +728,7 @@ function FolderItem({
           onContextMenu={onContextMenu}
           {...dragProps}
           {...tip(label)}
-          className={`text-accent-text grid size-[30px] press place-items-center rounded-[9px] hover:bg-accent/15 ${ring}`}
+          className={`grid size-[30px] press place-items-center rounded-[9px] text-accent-text hover:bg-accent/15 ${ring}`}
         >
           <Folder className="size-4" fill="currentColor" fillOpacity={0.25} />
         </button>

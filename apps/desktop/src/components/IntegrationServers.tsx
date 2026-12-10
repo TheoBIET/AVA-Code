@@ -108,7 +108,7 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
         return (
           <div
             key={server.id}
-            className="flex items-center gap-3 rounded-lg border border-accent/30 bg-accent/5 px-3.5 py-3"
+            className="flex items-center gap-3 rounded-plate bg-panel px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--color-border)]"
           >
             <Logo item={item} logos={logos} />
             <p className="min-w-0 flex-1 text-[13px]">
@@ -119,9 +119,7 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
                 agents its key.
               </span>
             </p>
-            <Button variant="primary" onClick={() => window.dispatchEvent(new Event(OPEN_PROJECT_INTEGRATIONS))}>
-              Connect
-            </Button>
+            <Button onClick={() => window.dispatchEvent(new Event(OPEN_PROJECT_INTEGRATIONS))}>Connect</Button>
             <IconButton label="Don’t suggest it again" onClick={() => void dismiss(server.id)}>
               <X className="size-4" />
             </IconButton>
@@ -134,7 +132,7 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
           <div className="flex flex-col gap-1">
             <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
               From your integrations
-              <span className="font-normal text-muted tabular-nums">{offered.length}</span>
+              <span className="num font-normal text-faint">{offered.length}</span>
             </h2>
             <p className="text-muted">
               Servers of the services connected in AVA. Added to .mcp.json with a placeholder for each key, which AVA
@@ -142,12 +140,12 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
               {servers.tracked && ' The file is in git: sessions get a change once it is committed.'}
             </p>
           </div>
-          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+          <ul className="flex flex-col divide-y divide-border rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
             {offered.map((server) => {
               const item = entry(server.id);
               if (!item) return null;
               return (
-                <li key={server.id} className="flex items-center gap-3 px-3.5 py-2.5">
+                <li key={server.id} className="flex min-h-row items-center gap-3 px-3.5 py-2">
                   <Logo item={item} logos={logos} />
                   <span className="flex min-w-0 flex-col">
                     <span className="flex items-center gap-2 font-medium">
