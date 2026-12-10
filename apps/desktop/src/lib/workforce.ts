@@ -180,6 +180,18 @@ export function useBots(): { bots: Bot[] | null; reload: () => void; setBots: (b
   return { bots, reload, setBots };
 }
 
+/** The bot a session's member runs as in `project`, for its mark: null for a plain agent. */
+export function useMemberBot(project: Project | null | undefined): (memberId: string | null | undefined) => Bot | null {
+  const { bots } = useBots();
+  return useCallback(
+    (memberId: string | null | undefined) => {
+      const member = memberId && project ? project.team?.members.find((m) => m.id === memberId) : undefined;
+      return member && project ? botOf(project, bots ?? [], member) : null;
+    },
+    [project, bots],
+  );
+}
+
 /** Every member's live state, following the event stream. */
 export function useMemberStates(pollMs = 60_000): Record<string, MemberState> {
   const [states, setStates] = useState<Record<string, MemberState>>(() => peek('workforce.states') ?? {});

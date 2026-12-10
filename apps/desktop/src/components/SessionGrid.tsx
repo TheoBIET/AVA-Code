@@ -149,7 +149,7 @@ export function SessionTile({
 }: {
   selected: boolean;
   onSelect: () => void;
-  /** Its mark (a creature, a folder, Hermes), drawn at the look's size. */
+  /** Its mark (an agent's mark, a folder, Hermes), drawn at the look's size. */
   mark: (size: number) => ReactNode;
   name: string;
   /** The list row's second line: a branch, a date. */

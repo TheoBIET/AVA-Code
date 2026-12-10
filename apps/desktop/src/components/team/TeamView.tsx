@@ -32,14 +32,13 @@ import {
   useMessages,
 } from '@/lib/workforce';
 
+import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { type MenuItem, useOverlay } from '../Overlay';
 import { PetAvatar } from '../pets/PetAvatar';
-import { ProviderIcon } from '../ProviderIcon';
 import { StatusIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
-import { BotAvatar } from './BotAvatar';
 import { BotEditor, blankBot } from './BotEditor';
 
 const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
@@ -208,12 +207,14 @@ export function TeamView({
                     onKeyDown={(e) => overlay.menuKey(e, () => memberMenu(m))}
                     className={`flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left ${m.enabled ? '' : 'opacity-55'}`}
                   >
-                    <BotAvatar bot={bot} presence={presence} />
+                    <AgentMark
+                      kind={runtimeOf(m, bot)}
+                      bot={bot}
+                      state={presenceState(presence)}
+                      title={`${bot?.name ?? 'Missing bot'}, on ${AGENT_NAMES[runtimeOf(m, bot)]} · ${PRESENCE_LABEL[presence]}`}
+                    />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex items-center gap-1.5">
-                        <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
-                        <ProviderIcon kind={runtimeOf(m, bot)} className="size-3" />
-                      </span>
+                      <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
                       <span className="truncate text-xs text-muted">{memberLine(m, bot, state, open.length)}</span>
                     </span>
                     <PetAvatar projectId={project.id} petKey={`member:${m.id}`} owner={bot?.name ?? 'this agent'} />
@@ -338,7 +339,13 @@ function MemberDetail({
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-8">
       <header className="flex items-start gap-4">
-        <BotAvatar bot={bot} size={48} presence={presence} />
+        <AgentMark
+          kind={runtime}
+          bot={bot}
+          size={48}
+          state={presenceState(presence)}
+          title={`${bot?.name ?? 'Missing bot'}, on ${AGENT_NAMES[runtime]} · ${PRESENCE_LABEL[presence]}`}
+        />
         <PetAvatar projectId={project.id} petKey={`member:${member.id}`} owner={bot?.name ?? 'this agent'} size={48} />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">{bot?.name ?? 'Missing bot'}</h1>

@@ -567,6 +567,15 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: 'Payment Element in place of the card input',
       ago: 25 * 60_000,
     }),
+    // The team's Developer works here: its face shows, Claude Code in its badge.
+    session('halden-store', 'Apple Pay', 'claude', {
+      taskId: 't1b',
+      memberId: 'm-dev',
+      changes: 2,
+      ahead: 1,
+      subject: 'Apple Pay button on the payment step',
+      ago: 9 * 60_000,
+    }),
     session('halden-store', 'Partial refunds', 'codex', {
       taskId: 't3',
       changes: 1,
@@ -618,6 +627,7 @@ export const sampleSessions: Record<string, Session[]> = {
 /** The agents running now, as the status bar and the home find them. */
 export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: number; cpu: number; memory: number }[] = [
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/stripe-elements`, elapsed: 3_811, cpu: 12.3, memory: 1.24e9 },
+  { kind: 'claude', cwd: `${SESSIONS}/halden-store/apple-pay`, elapsed: 1_250, cpu: 8.4, memory: 930e6 },
   { kind: 'codex', cwd: `${SESSIONS}/halden-store/partial-refunds`, elapsed: 11_400, cpu: 0.4, memory: 412e6 },
   { kind: 'claude', cwd: `${SESSIONS}/tidewater/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
   { kind: 'claude', cwd: `${SESSIONS}/atlas/search-v2`, elapsed: 430, cpu: 2.2, memory: 540e6 },

@@ -3,7 +3,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { CircleHelp, ListTodo, Play, Plus, RotateCcw, SquareTerminal, X } from 'lucide-react';
 import { type ComponentRef, type MouseEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentEvent, Member, Presence, Project } from '@/lib/api';
+import type { AgentEvent, Member, Project } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { petName, useInstalledPets, usePetFor } from '@/lib/pets';
@@ -12,7 +12,7 @@ import { taskFields } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { describeEvent, PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
-import { Creature, type CreatureState } from '../Creature';
+import { AgentMark, presenceState } from '../AgentMark';
 import { useOverlay } from '../Overlay';
 import { BotAvatar } from '../team/BotAvatar';
 import { Button, IconButton } from '../ui';
@@ -312,14 +312,6 @@ function RoomGuide({
   );
 }
 
-const CREATURE: Record<Presence, CreatureState> = {
-  working: 'working',
-  waiting: 'waiting',
-  blocked: 'waiting',
-  idle: 'idle',
-  offline: 'idle',
-};
-
 function AgentCard({
   project,
   agent,
@@ -375,7 +367,7 @@ function AgentCard({
         {agent.bot ? (
           <BotAvatar bot={agent.bot} size={40} presence={agent.presence} />
         ) : (
-          <Creature kind={agent.runtime} state={CREATURE[agent.presence]} size={40} />
+          <AgentMark kind={agent.runtime} state={presenceState(agent.presence)} size={40} />
         )}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold">{agent.name}</h2>

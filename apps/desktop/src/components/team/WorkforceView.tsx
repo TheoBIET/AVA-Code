@@ -15,6 +15,7 @@ import {
   useMemberStates,
 } from '@/lib/workforce';
 
+import { AgentMark, presenceState } from '../AgentMark';
 import { type MenuItem, useOverlay } from '../Overlay';
 import { ProjectLogo } from '../ProjectLogo';
 import type { ProjectTab } from '../ProjectView';
@@ -179,7 +180,12 @@ export function WorkforceView({
                       className="flex w-full flex-col gap-2 rounded-lg border border-border p-3 text-left transition-colors duration-100 hover:bg-hover"
                     >
                       <span className="flex items-center gap-2.5">
-                        <BotAvatar bot={bot} presence={state?.state} />
+                        <AgentMark
+                          kind={runtimeOf(member, bot)}
+                          bot={bot}
+                          state={presenceState(state?.state)}
+                          title={`${bot?.name ?? 'A bot'}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}
+                        />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{bot?.name}</span>
                           <span className="flex items-center gap-1 text-xs text-muted">

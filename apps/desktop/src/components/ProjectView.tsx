@@ -620,7 +620,7 @@ export function ProjectView({
         )}
 
         <div className="flex min-h-0 flex-1">
-          {/* The project's sessions live in the sidebar, as creatures: only the project on screen puts them there. */}
+          {/* The project's sessions live in the sidebar, as agent marks: only the project on screen puts them there. */}
           {active && rail && project.path && (
             <SidebarSlot>
               <WorkspaceRail

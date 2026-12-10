@@ -52,7 +52,7 @@ function heat(percent: number | null): 'calm' | 'warm' | 'hot' {
 const VALUE_TONE = { calm: 'text-foreground', warm: 'text-warning', hot: 'text-danger' } as const;
 const ARC_TONE = { calm: '', warm: 'stroke-warning', hot: 'stroke-danger' } as const;
 
-/** Each provider's arc, in its creature's colour; Cursor's graphite would vanish on dark glass, so it takes muted ink. */
+/** Each provider's arc, in its provider's colour; Cursor's graphite would vanish on dark glass, so it takes muted ink. */
 const HUES: Record<AgentKind, string> = {
   claude: 'var(--color-series-claude)',
   codex: 'var(--color-series-codex)',

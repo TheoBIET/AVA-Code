@@ -19,14 +19,27 @@ const VERBS: Record<string, string> = {
   running: 'Running',
   researching: 'Researching',
   claimed: 'Took on',
-  started: 'Starting as',
   planning: 'Planning',
   reviewing: 'Reviewing',
+};
+
+/** How Claude Code's SessionStart hook says a session began, in words. */
+const STARTS: Record<string, string> = {
+  startup: 'Just started',
+  resume: 'Picked its conversation up again',
+  clear: 'Started afresh',
+  compact: 'Compacted its context',
 };
 
 /** The agent's last event, said as what it is doing. */
 export function doingOf(event: AgentEvent): Doing {
   const detail = event.detail?.trim() || null;
+  // A start says how it began (the hook's source), or the bot it runs as (AVA's own launch).
+  if (event.kind === 'started') {
+    if (!detail) return { verb: 'Just started', object: null, code: false };
+    const said = STARTS[detail];
+    return said ? { verb: said, object: null, code: false } : { verb: 'Started as', object: detail, code: false };
+  }
   const verb = VERBS[event.kind] ?? event.kind.charAt(0).toUpperCase() + event.kind.slice(1);
   if (!detail) return { verb, object: null, code: false };
   const file = /^[\w@./-]+\.\w+$/.test(detail) && detail.includes('/');

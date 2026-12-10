@@ -37,7 +37,7 @@ import { ChatSidePanel } from './chat/ChatSidePanel';
 import { chatState, ChatThread, type ChatWho } from './chat/ChatThread';
 import { FooterItem, ModelPicker, useMachineName } from './chat/ComposerParts';
 import { PANEL_KEY, panelOpen } from './ChatPane';
-import type { CreatureState } from './Creature';
+import type { AgentState } from './AgentMark';
 import { useHermesInstall } from './HermesView';
 import { MarkdownEditor, plainText } from './MarkdownEditor';
 import { PLATE } from './Plates';
@@ -197,7 +197,7 @@ export function HermesChat() {
 }
 
 /** Hermes as the chat shows it: its portrait in a squircle, with the state's badge. */
-function HermesMark({ state, size, ring }: { state: CreatureState; size: number; ring: string }) {
+function HermesMark({ state, size, ring }: { state: AgentState; size: number; ring: string }) {
   const badge = { working: 'bg-accent', waiting: 'bg-warning', done: 'bg-success', idle: null }[state];
   return (
     <span

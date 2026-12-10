@@ -5,7 +5,6 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   Code2,
   Columns2,
-  Container,
   Eye,
   FileCode2,
   GitCompare,
@@ -37,8 +36,18 @@ import {
 
 import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
 import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
-import { AGENT_NAMES, type AgentKind, type AiProviderId, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
+import {
+  AGENT_NAMES,
+  type AgentKind,
+  type AiProviderId,
+  type Bot,
+  ENCODINGS,
+  type Project,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
 import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
@@ -77,7 +86,9 @@ import {
   MAX_GROUPS,
   type SplitDirection,
 } from '@/lib/useEditor';
+import { useMemberBot } from '@/lib/workforce';
 
+import { AgentMark } from './AgentMark';
 import { BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
@@ -115,6 +126,7 @@ export function CodeView({
   onPanel: (update: (state: PanelState) => PanelState) => void;
 }) {
   const { tabs, active, buffers } = editor;
+  const botOf = useMemberBot(project);
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
   const openChangesOf = useCallback((path: string) => editor.openChanges(path, false), [editor]);
   useCommand(['clearTerminal', 'findInTerminal'], (id) => {
@@ -860,6 +872,7 @@ export function CodeView({
                 focused={focused && many}
                 tabs={tabs}
                 buffers={buffers}
+                botOf={botOf}
                 onActivate={(path) => editor.activate(at, path)}
                 onPin={(path) => editor.pin(path)}
                 onUnpin={(path) => editor.togglePinned(path)}
@@ -1294,6 +1307,7 @@ function GroupStrip({
   focused,
   tabs,
   buffers,
+  botOf,
   onActivate,
   onPin,
   onUnpin,
@@ -1312,6 +1326,8 @@ function GroupStrip({
   focused: boolean;
   tabs: EditorTab[];
   buffers: Editor['buffers'];
+  /** The bot a team member runs as: an agent's tab shows its face. */
+  botOf: (memberId: string | null | undefined) => Bot | null;
   onActivate: (path: string) => void;
   onPin: (path: string) => void;
   onUnpin: (path: string) => void;
@@ -1376,7 +1392,7 @@ function GroupStrip({
                   : 'text-muted hover:bg-hover hover:text-foreground'
               }`}
             >
-              <TabIcon tab={tab} />
+              <TabIcon tab={tab} botOf={botOf} />
               <span
                 className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
               >
@@ -1758,16 +1774,29 @@ function tabTitle(tab: EditorTab): string {
   return tab.path;
 }
 
-function TabIcon({ tab }: { tab: EditorTab }) {
+function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | null | undefined) => Bot | null }) {
+  // An agent's tab shows who works there: its provider's logo, or its bot's face.
+  const agent = Object.values(AGENT_KINDS).find((kind) => kind === tab.agent) ?? null;
+  const bot = tab.kind === 'terminal' || tab.kind === 'chat' ? botOf(tab.member) : null;
+  if (agent || bot) return <AgentMark kind={agent} bot={bot} size={16} />;
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'chat') return <MessagesSquare className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'simulator') return <Smartphone className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'docker') return <DockerIcon className="size-4 shrink-0" style={{ color: BRAND_COLORS.docker }} />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
   if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
+
+/** Every agent AVA knows, to tell one from a tab's string. */
+const AGENT_KINDS: Record<AgentKind, AgentKind> = {
+  claude: 'claude',
+  codex: 'codex',
+  cursor: 'cursor',
+  antigravity: 'antigravity',
+  kilo: 'kilo',
+};
 
 function agentLabel(kind: string): string {
   return Object.entries(AGENT_NAMES).find(([id]) => id === kind)?.[1] ?? kind;

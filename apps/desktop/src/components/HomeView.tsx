@@ -17,7 +17,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { END_EVENTS, WAIT_EVENTS, type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
-import { AGENT_NAMES, type AgentEvent, type AgentProcess, type Project, type Session, api } from '@/lib/api';
+import { AGENT_NAMES, type AgentEvent, type AgentProcess, type Bot, type Project, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand } from '@/lib/commands';
 import { baseName } from '@/lib/format';
@@ -25,8 +25,9 @@ import { useSessionStates } from '@/lib/sessionActivity';
 import { dayBefore, hoursLabel } from '@/lib/stats';
 import { isStarted, keyOf, shownServices } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
+import { botOf, useBots } from '@/lib/workforce';
 
-import { Creature, type CreatureState } from './Creature';
+import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
 import {
   HermesAutomations,
   HermesChat,
@@ -157,9 +158,13 @@ type AtWork = {
   agent: AgentProcess;
   project: Project | null;
   session: Session | null;
-  /** Its folder's name, outside any project. */
+  /** The bot the session's member runs as. */
+  bot: Bot | null;
+  /** Its folder's name, when it works outside a session: the project's own folder. */
   folder: string | null;
-  state: CreatureState;
+  /** The branch it works on: its session's, or the project folder's. */
+  branch: string | null;
+  state: AgentState;
   doing: Doing | null;
   /** Since when it waits for you, in milliseconds. */
   waitingSince: number | null;
@@ -182,6 +187,14 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
   const [sessions, setSessions] = useState<Record<string, Session[]>>(() =>
     Object.fromEntries(projects.map((p) => [p.id, peek<{ sessions: Session[] }>(`sessions:${p.id}`)?.sessions ?? []])),
   );
+  // Each project folder's own branch, for an agent at work there rather than in a session.
+  const [branches, setBranches] = useState<Record<string, string | null>>(() =>
+    Object.fromEntries(
+      projects.map((p) => [p.id, peek<{ branch: string | null }>(`sessions:${p.id}`)?.branch ?? null]),
+    ),
+  );
+  const [showAll, setShowAll] = useState(false);
+  const { bots } = useBots();
   const withFolder = projects
     .filter((p) => p.path)
     .map((p) => p.id)
@@ -199,7 +212,10 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
   const loadSessions = useCallback(() => {
     for (const id of withFolder.split(' ').filter(Boolean)) {
       api.projectSessions(id).then(
-        (data) => setSessions((all) => ({ ...all, [id]: keep(`sessions:${id}`, data).sessions })),
+        (data) => {
+          setSessions((all) => ({ ...all, [id]: keep(`sessions:${id}`, data).sessions }));
+          setBranches((all) => ({ ...all, [id]: data.branch }));
+        },
         () => {},
       );
     }
@@ -219,8 +235,11 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
   const terminals = useSessionStates();
 
   const atWork = useMemo(
-    () => (running ?? []).map((agent) => describe(agent, projects, sessions, events, terminals)),
-    [running, projects, sessions, events, terminals],
+    () =>
+      atWorkOf(
+        (running ?? []).map((agent) => describe(agent, projects, sessions, branches, bots ?? [], events, terminals)),
+      ),
+    [running, projects, sessions, branches, bots, events, terminals],
   );
 
   if (projects.length === 0) {
@@ -242,15 +261,26 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
     0,
   );
   const needs = needsOf(projects, atWork, onOpen);
+  const shownAgents = showAll ? atWork : atWork.slice(0, AT_WORK_SHOWN);
+  const hidden = atWork.length - shownAgents.length;
   let agents: ReactNode = (
     <div className={`${PLATE} grid grid-cols-[repeat(auto-fill,minmax(max(220px,24.9%),1fr))] overflow-hidden`}>
-      {atWork.map((work) => (
+      {shownAgents.map((work) => (
         <AgentTile
           key={work.agent.pid}
           work={work}
           onOpen={work.project ? () => onOpen(work.project?.id ?? '', 'code') : undefined}
         />
       ))}
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="flex min-h-[76px] items-center justify-center p-4 text-muted shadow-[-1px_0_0_var(--color-border),0_-1px_0_var(--color-border)] transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
+        >
+          and {hidden} more
+        </button>
+      )}
     </div>
   );
   if (running === null) agents = <SkeletonList rows={2} label="Looking for running agents" />;
@@ -331,19 +361,17 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
   );
 }
 
-const STATE_NAMES: Record<CreatureState, string> = {
-  working: 'working',
-  waiting: 'waiting for you',
-  done: 'done with its turn',
-  idle: 'idle',
-};
+const STATE_NAMES: Record<AgentState, string> = { ...AGENT_STATE_NAMES, done: 'done with its turn' };
 
-/** An agent at work: its creature, its session and how long it has run, where, and what it does now. */
+/** The agents at work shown at first; the others behind "and N more". */
+const AT_WORK_SHOWN = 8;
+
+/** An agent at work: its mark, its session and how long it has run, where, and what it does now. */
 function AgentTile({ work, onOpen }: { work: AtWork; onOpen?: () => void }) {
-  const { agent, project, session, folder, state, doing } = work;
-  const name = session?.name ?? (project ? AGENT_NAMES[agent.kind] : (folder ?? AGENT_NAMES[agent.kind]));
-  const where = project ? project.name : (folder ?? 'Outside a project');
-  const branch = session?.branch ?? null;
+  const { agent, project, session, bot, folder, branch, state, doing } = work;
+  const name = session?.name ?? folder ?? project?.name ?? AGENT_NAMES[agent.kind];
+  const where = project ? project.name : 'Outside a project';
+  const who = bot ? `${bot.name}, on ${AGENT_NAMES[agent.kind]}` : AGENT_NAMES[agent.kind];
   return (
     <button
       type="button"
@@ -352,7 +380,7 @@ function AgentTile({ work, onOpen }: { work: AtWork; onOpen?: () => void }) {
       title={agent.cwd ?? undefined}
       className="flex min-w-0 gap-3 p-4 text-left shadow-[-1px_0_0_var(--color-border),0_-1px_0_var(--color-border)] transition-colors duration-[120ms] enabled:hover:bg-hover"
     >
-      <Creature kind={agent.kind} state={state} size={40} title={`${AGENT_NAMES[agent.kind]}, ${STATE_NAMES[state]}`} />
+      <AgentMark kind={agent.kind} bot={bot} state={state} size={40} title={`${who}, ${STATE_NAMES[state]}`} />
       <span className="flex min-w-0 flex-col gap-[3px]">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate font-semibold">{name}</span>
@@ -378,7 +406,7 @@ function AgentTile({ work, onOpen }: { work: AtWork; onOpen?: () => void }) {
   );
 }
 
-function DoingLine({ doing, state }: { doing: Doing | null; state: CreatureState }) {
+function DoingLine({ doing, state }: { doing: Doing | null; state: AgentState }) {
   if (!doing) return <span className="text-muted">{state === 'working' ? 'Working' : 'Between two turns'}</span>;
   return (
     <>
@@ -425,12 +453,13 @@ function ProjectRow({
       )}
       <span className="flex min-w-12 shrink-0 justify-end gap-1">
         {shown.map((w) => (
-          <Creature
+          <AgentMark
             key={w.agent.pid}
             kind={w.agent.kind}
+            bot={w.bot}
             state={w.state}
             size={20}
-            title={`${w.session?.name ?? AGENT_NAMES[w.agent.kind]}, ${STATE_NAMES[w.state]}`}
+            title={`${w.session?.name ?? w.bot?.name ?? AGENT_NAMES[w.agent.kind]}, ${STATE_NAMES[w.state]}`}
           />
         ))}
         {crew.length > shown.length && (
@@ -451,6 +480,8 @@ function describe(
   agent: AgentProcess,
   projects: Project[],
   sessions: Record<string, Session[]>,
+  branches: Record<string, string | null>,
+  bots: Bot[],
   events: AgentEvent[],
   terminals: ReadonlyMap<string, { working: boolean; news: boolean }>,
 ): AtWork {
@@ -470,13 +501,17 @@ function describe(
     if (!project && match && candidate.path && match[1] === baseName(candidate.path)) project = candidate;
     if (project) break;
   }
-  const folder = !project && agent.folder ? baseName(agent.folder) : null;
+  const folder = project && !session ? baseName(agent.folder ?? project.path ?? cwd) : null;
+  let branch = session?.branch ?? null;
+  if (project && !session) branch = branches[project.id] ?? null;
+  const member = project && session?.memberId ? project.team?.members.find((m) => m.id === session.memberId) : null;
+  const bot = project && member ? botOf(project, bots, member) : null;
   const home = session?.path ?? cwd;
   // A question stays open until the agent moves on, however long you take.
   const newest = cwd ? events.find((e) => e.cwd !== null && inside(e.cwd, home)) : undefined;
   const recent = cwd ? lastEventIn(events, home) : null;
   const terminal = terminals.get(home);
-  let state: CreatureState = 'idle';
+  let state: AgentState = 'idle';
   let doing: Doing | null = null;
   let waitingSince: number | null = null;
   if (newest && WAIT_EVENTS.includes(newest.kind)) {
@@ -494,7 +529,25 @@ function describe(
   } else if (recent) {
     state = 'done';
   }
-  return { agent, project, session, folder, state, doing, waitingSince };
+  return { agent, project, session, bot, folder, branch, state, doing, waitingSince };
+}
+
+const URGENCY: Record<AgentState, number> = { waiting: 0, working: 1, done: 2, idle: 3 };
+
+/**
+ * The agents worth a tile: those in a project (an agent at the root of the Mac or in a folder AVA does not know is a
+ * helper, such as an editor's completion process), one per session and provider (a second process of the same agent
+ * in the same folder adds nothing), the ones waiting for you first, then the working ones, the longest-running first.
+ */
+function atWorkOf(all: AtWork[]): AtWork[] {
+  const kept = new Map<string, AtWork>();
+  for (const work of all) {
+    if (!work.project) continue;
+    const key = `${work.agent.kind}|${work.session?.path ?? work.project.path ?? work.project.id}`;
+    const before = kept.get(key);
+    if (!before || URGENCY[work.state] < URGENCY[before.state]) kept.set(key, work);
+  }
+  return [...kept.values()].sort((a, b) => URGENCY[a.state] - URGENCY[b.state] || b.agent.elapsed - a.agent.elapsed);
 }
 
 /** What waits on you, the agents first, then the reviews, then what is late. */
@@ -507,8 +560,8 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
     needs.push({
       key: `agent:${work.agent.pid}`,
       project,
-      lead: <Creature kind={work.agent.kind} state="waiting" size={30} />,
-      title: work.doing?.object ?? `${AGENT_NAMES[work.agent.kind]} waits for you`,
+      lead: <AgentMark kind={work.agent.kind} bot={work.bot} state="waiting" size={30} />,
+      title: work.doing?.object ?? `${work.bot?.name ?? AGENT_NAMES[work.agent.kind]} waits for you`,
       meta: [project.name, work.session?.name, since ? `waiting ${hoursLabel((Date.now() - since) / 1000)}` : 'waiting']
         .filter(Boolean)
         .join(' · '),

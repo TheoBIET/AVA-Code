@@ -13,7 +13,9 @@ import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
+import { useMemberBot } from '@/lib/workforce';
 
+import { AgentMark } from './AgentMark';
 import { ChatComposer, useAttachments } from './chat/ChatComposer';
 import type { Focus } from './chat/ChatRows';
 import { ChatSidePanel } from './chat/ChatSidePanel';
@@ -26,7 +28,6 @@ import {
   permissionModes,
   useMachineName,
 } from './chat/ComposerParts';
-import { Creature } from './Creature';
 import { plainText } from './MarkdownEditor';
 import { useSessionsWithAgent } from './room/useRoomAgents';
 import { type TabOption, Tabs } from './Tabs';
@@ -326,16 +327,17 @@ export function ChatPane({
     }
   }
 
-  const state = chatState(chat.rows, running, stopped);
-  const who: ChatWho = {
-    name: AGENT_NAMES[agent],
-    mark: (shown, size, ring) => <Creature kind={agent} state={shown} size={size} ring={ring} />,
-  };
-
   // The session the chat runs in: its name, branch and task, in the bar; its folder and branch under the composer.
   const sessions = useSessionsWithAgent(projectId);
   const session = sessions.find((s) => s.path === workspace) ?? null;
   const task = (session?.taskId && project?.tasks.find((t) => t.id === session.taskId)) || null;
+  const bot = useMemberBot(project)(session?.memberId);
+
+  const state = chatState(chat.rows, running, stopped);
+  const who: ChatWho = {
+    name: bot?.name ?? AGENT_NAMES[agent],
+    mark: (shown, size, ring) => <AgentMark kind={agent} bot={bot} state={shown} size={size} ring={ring} />,
+  };
   const folderBranch = peek<ProjectSessions>(`sessions:${projectId}`)?.branch ?? null;
   // The project's folder on screen has its branch in the status bar, read live; another one, as last listed.
   const shownBranch = useBranchStatus()?.branch ?? null;
@@ -367,9 +369,11 @@ export function ChatPane({
         onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
         bar={
           <>
-            {/* The bar: the agent as its creature, where it works, Chat or Terminal, and the side panel. */}
-            <Creature kind={agent} state={state} size={22} ring="var(--color-glass-ring)" />
-            <span className="shrink-0 font-semibold whitespace-nowrap">{session?.name ?? AGENT_NAMES[agent]}</span>
+            {/* The bar: the agent as its mark, where it works, Chat or Terminal, and the side panel. */}
+            <AgentMark kind={agent} bot={bot} state={state} size={22} ring="var(--color-glass-ring)" />
+            <span className="shrink-0 font-semibold whitespace-nowrap">
+              {session?.name ?? bot?.name ?? AGENT_NAMES[agent]}
+            </span>
             {session?.branch && (
               <span
                 title={`Branch ${session.branch}`}

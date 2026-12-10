@@ -3,15 +3,15 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ChatRow } from '@/lib/chatRows';
 
-import type { CreatureState } from '../Creature';
+import type { AgentState } from '../AgentMark';
 import { IconButton } from '../ui';
 import { type Attachments } from './ChatComposer';
 import { type Focus, formatElapsed, grouped, Row, type ToolRow, Tools, toolKind } from './ChatRows';
 
-/** Who a chat is with: its name, and its mark (a creature, Hermes's portrait) in a state, at a size, on a ring. */
+/** Who a chat is with: its name, and its mark (an agent's logo, Hermes's portrait) in a state, at a size, on a ring. */
 export type ChatWho = {
   name: string;
-  mark: (state: CreatureState, size: number, ring: string) => ReactNode;
+  mark: (state: AgentState, size: number, ring: string) => ReactNode;
 };
 
 /**
@@ -175,7 +175,7 @@ export function ChatThread({
 }
 
 /** The state of the agent's mark in the bar: waiting on a question, working, done once it has answered. */
-export function chatState(rows: ChatRow[], running: boolean, stopped: boolean): CreatureState {
+export function chatState(rows: ChatRow[], running: boolean, stopped: boolean): AgentState {
   if (rows.some((r) => r.kind === 'permission' && r.answer === null)) return 'waiting';
   if (running) return 'working';
   if (!stopped && rows.some((r) => r.kind === 'assistant')) return 'done';

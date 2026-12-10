@@ -22,6 +22,8 @@ export type TaskAgent = {
   taskId: string;
   name: string;
   kind: AgentKind | null;
+  /** The bot it runs as, whose face it shows; null for a plain agent. */
+  bot: Bot | null;
   /** The model, or what else tells it apart (its branch). */
   detail: string | null;
   status: TaskAgentStatus;
@@ -100,6 +102,7 @@ export function taskAgents({
       taskId: session.taskId,
       name: bot?.name ?? (kind ? AGENT_NAMES[kind] : session.name),
       kind,
+      bot,
       detail: member?.model ?? session.branch,
       status,
       since: process ? now - process.elapsed * 1000 : session.createdAt,
@@ -138,6 +141,7 @@ export function taskAgents({
       taskId,
       name: bot?.name ?? 'An agent',
       kind: runtimeOf(member, bot),
+      bot,
       detail: member.model,
       status,
       since: run.at(-1)?.at ?? lastAt,

@@ -2,7 +2,8 @@
 
 **One floating layer of glass over one calm canvas, lit by the project you are in.** The window is a graphite ground;
 what you work on sits on opaque plates; only what floats is glass. The current project's colour washes the window,
-so you know where you are without a banner. Agents are small creatures whose eyes tell you what they are doing.
+so you know where you are without a banner. An agent shows its provider's logo, a bot its own face, and a small dot
+tells you what it is doing.
 
 It stays practical: a developer coding or running agents gets no more on screen than before, only calmer and more
 premium. Precision and restraint are the ambition on every working screen.
@@ -15,7 +16,8 @@ premium. Precision and restraint are the ambition on every working screen.
   panels.
 - **One accent.** Iris is for the one primary action of a view, focus, selection and what is live. States use mint,
   amber and coral, always with a word or an icon.
-- **Agents are creatures.** Wherever an agent appears as a session, it is its creature; pets stay where pets are shown.
+- **Agents show who they are.** Wherever an agent appears, it is its `AgentMark`: its provider's logo, or the face of
+  the bot it runs as. Faces are for bots only; pets stay where pets are shown.
 - **Quiet at rest.** Only the caret and an agent waiting for you move on their own.
 
 ## Tokens
@@ -67,20 +69,30 @@ theme's base set). Components use the Tailwind names, never raw colours.
 `project-light` class draws two radial washes from the top left (40 % and 18 % in dark, 44 % and 20 % in light) and
 cross-fades them in 700 ms on a project switch. Settings › Appearance › Project light turns it off.
 
-## Creatures
+## Agent marks
 
-`components/Creature.tsx`: a squircle in the provider's colour (Claude coral with a sprout, Codex green with two round
-ears, Cursor graphite, Antigravity blue, Kilo gold, a plain branch slate), lit by a small highlight at its top left.
-The eyes give the state, a badge repeats it in its colour:
+`components/AgentMark.tsx`, one component everywhere an agent appears: Home's agents at work, the sidebar's sessions,
+the Sessions view, task cards (pill and foot line), the chat's bar, the team, the Code tab's agent tabs.
 
-- **working**: eyes on the work, an iris badge;
-- **waiting for you**: eyes wide and up, a small mouth, an amber badge; the only state that pulses, and only where
-  `pulse` asks (the sidebar's sessions);
-- **done**: eyes closed in a smile, a mint badge;
-- **idle**: eyes shut, no badge.
+- **An agent** (Claude Code, Codex, Cursor, Antigravity, Kilo: what `agents.rs` knows) is its provider's own logo
+  (`ProviderIcon`) on a squircle tinted 16 % with the provider's colour (Claude coral, Codex green, Cursor graphite,
+  Antigravity blue, Kilo gold). A session with no agent is a branch on slate.
+- **A bot** (a Team identity such as Developer, running on an agent) is its own face, emoji or picture (`BotAvatar`),
+  with its provider's logo in a small round badge at the bottom right. Drawn faces belong to bots alone.
+- **The state** is a dot at the bottom right (a bot's badge takes it as its ring): iris **working**, amber **waiting
+  for you**, mint **done**, nothing **idle**. Only waiting pulses, and only where `pulse` asks (the sidebar's
+  sessions).
 
-30 px in the sidebar's grid, 22 in its list, 26 in the rail, 16 to 20 inline. The badge's ring takes the colour of
+40 px on Home, 30 in the sidebar's grid, 22 in its list, 26 in the rail, 16 to 22 inline. Under 24 px the logo stands
+alone, without its tile; under 22 a bot loses its provider badge for the dot. The badge's ring takes the colour of
 what it sits on.
+
+## Brand marks
+
+Brands are shown by their own logos, never a stand-in pictogram: the agents' marks (`ProviderIcon`), GitHub's
+(`GitHubMark`), and Simple Icons for the rest (`lib/brandIcons.ts` makes them Lucide icons: Docker, Discord, Railway,
+Ollama, Copilot; services and integrations read Simple Icons directly). In navigation and menus they take the text
+colour like their neighbours; in an editor tab or a list of providers they may keep the brand's colour.
 
 ## Type
 
@@ -93,7 +105,7 @@ Geist (UI) and Geist Mono (code, paths, ids, keys), bundled through Fontsource. 
 ## Radii and shapes
 
 Glass 16 (`rounded-glass`), the Settings sheet and dialogs 22 (`rounded-sheet`), plates 12 (`rounded-plate`), controls
-8 (`rounded-control`), chips 6 (`rounded-chip`). Logos, avatars and creatures stay squircles (`squircle` utility).
+8 (`rounded-control`), chips 6 (`rounded-chip`). Logos, avatars and agent marks stay squircles (`squircle` utility).
 
 ## Motion
 
@@ -103,7 +115,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 - Menus and popovers lift in 260 ms (`animate-lift`: 4 px, scale .97, a little blur).
 - The Settings sheet rises in 340 ms (`animate-sheet`) and leaves in 150 ms (`animate-sheet-out`).
 - Segmented controls (`Tabs`): the pill slides with a slight overshoot.
-- The project's light cross-fades in 700 ms. A waiting creature breathes every 2.4 s.
+- The project's light cross-fades in 700 ms. A waiting agent's dot breathes every 2.4 s.
 
 ## The shell
 
@@ -114,13 +126,13 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
   action; Search or jump to (⌘K); the views, a project's five (Overview, Tasks, Code, Releases, Memory) and More (the
   others, in a menu), or Home's own (Overview, Team, Hermes's Chat, Dashboard, Automations, Logs, then Memory and
-  Configuration); the arrow keys move between them. Then the project's sessions, a grid of creatures or a list (a 36 px
-  row: creature, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
+  Configuration); the arrow keys move between them. Then the project's sessions, a grid of agent marks or a list (a 36 px
+  row: agent mark, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a ring per
   provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as
   an iris ring; you and Settings.
 - **The rail**: folding the sidebar (⌥⌘B, remembered) leaves a 60 px rail under the traffic lights: Home as a circle,
-  the projects' squircles, the + (New session) and ⌘K, the views as icons with tooltips, the sessions as creatures,
+  the projects' squircles, the + (New session) and ⌘K, the views as icons with tooltips, the sessions as agent marks,
   the limits as small rings stacked, then Unfold, Settings and you. The code session takes the rail by default (its
   own choice, remembered too), so explorer, editor and terminal get the window. Each editor group and the terminal
   panel sit on a plate with pill tabs, and the file's line, indentation and language join the status bar. An agent's
@@ -142,6 +154,9 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 - Switches: 30 × 18, the knob on a spring.
 - Settings rows sit in plates (`Card`), label and detail left, control right.
 - Selected rows on glass are a lifted chip (`selected` with a hairline drop), never a coloured side bar.
+- Links off the app open in the system browser, wherever they are (`lib/externalLinks.ts`, and the backend refuses
+  any navigation of the app's page off the app); the built-in browser opens a page only when asked.
+- A page embedded full size (the Hermes dashboard) sits on a plate like the rest: rounded 12, its hairline kept.
 
 ## Rich text
 

@@ -2,14 +2,15 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type AgentKind, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
+import { type AgentKind, type Bot, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
 import { reportActivity } from '@/lib/presence';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
+import { useMemberBot } from '@/lib/workforce';
 
-import { Creature, type CreatureState } from './Creature';
+import { AgentMark, type AgentState } from './AgentMark';
 import { type MenuItem } from './Overlay';
 import { SessionGrid, SessionTile } from './SessionGrid';
 import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
@@ -17,9 +18,9 @@ import { Input } from './ui';
 
 /**
  * The project's sessions in the sidebar: the project's folder, then each session (a worktree). The one chosen is where
- * the explorer, the Code tab, search, problems and new terminals work. A grid of creatures or a list of rows (avatar,
- * name, branch, state), chosen in the header and remembered; folded into the rail, the creatures alone, their names in
- * the tooltip.
+ * the explorer, the Code tab, search, problems and new terminals work. A grid of agent marks or a list of rows (mark,
+ * name, branch, state), chosen in the header and remembered; folded into the rail, the marks alone, their names in the
+ * tooltip.
  */
 type Status = 'working' | 'waiting' | 'news' | 'stopped';
 
@@ -30,8 +31,8 @@ const STATUS_LABELS: Record<Status, string> = {
   stopped: 'No agent running',
 };
 
-/** The creature's eyes for each status: news is what waits for you, and the one state that pulses. */
-const STATUS_STATES: Record<Status, CreatureState> = {
+/** The mark's state for each status: news is what waits for you, and the one state that pulses. */
+const STATUS_STATES: Record<Status, AgentState> = {
   working: 'working',
   waiting: 'done',
   news: 'waiting',
@@ -99,6 +100,7 @@ export function WorkspaceRail({
 
   const current = project.workspace;
   const states = useSessionStates();
+  const botOf = useMemberBot(project);
   // The session whose name is being edited, by its path.
   const [renaming, setRenaming] = useState<string | null>(null);
 
@@ -265,6 +267,7 @@ export function WorkspaceRail({
             selected={current === session.path}
             onSelect={() => onChoose(session.path)}
             kind={session.agent ?? agents.get(session.path) ?? null}
+            bot={botOf(session.memberId)}
             name={session.name}
             branch={session.branch ?? 'detached'}
             branchState={state}
@@ -286,6 +289,7 @@ function Item({
   selected,
   onSelect,
   kind,
+  bot = null,
   folder = false,
   name,
   branch,
@@ -299,8 +303,10 @@ function Item({
   menu: () => MenuItem[];
   selected: boolean;
   onSelect: () => void;
-  /** The session's agent, for its creature's colour. */
+  /** The session's agent: its logo. */
   kind: AgentKind | null;
+  /** The bot it runs as: its face, the agent in a badge. */
+  bot?: Bot | null;
   /** The project's own folder: a folder unless an agent works there. */
   folder?: boolean;
   name: string;
@@ -319,8 +325,9 @@ function Item({
         <FolderGit2 className={size < 26 ? 'size-3.5' : 'size-4'} />
       </span>
     ) : (
-      <Creature
+      <AgentMark
         kind={kind}
+        bot={bot}
         state={STATUS_STATES[status]}
         size={size}
         pulse={status === 'news'}

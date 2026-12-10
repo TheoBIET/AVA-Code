@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { shortcutLabel } from '@/lib/commands';
 
-import { Creature } from './Creature';
+import { AgentMark } from './AgentMark';
 import { Button } from './ui';
 
 /**
@@ -176,7 +176,7 @@ function ProposalBar({
         aria-label={what}
         className="flex w-fit animate-lift items-center gap-2.5 rounded-[10px] bg-plate-2 py-[5px] pr-1.5 pl-2 font-sans text-[12.5px] text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-10px_var(--ava-glass-depth)]"
       >
-        <Creature
+        <AgentMark
           kind="claude"
           state="waiting"
           size={18}

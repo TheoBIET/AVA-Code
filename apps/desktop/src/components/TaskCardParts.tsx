@@ -19,8 +19,8 @@ import { PRIORITIES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf }
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots, useMemberStates } from '@/lib/workforce';
 
+import { AgentMark } from './AgentMark';
 import { assigneeItems, useEveryone } from './Assignees';
-import { Creature } from './Creature';
 import { type MenuItem, useOverlay } from './Overlay';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
 
@@ -107,11 +107,12 @@ const STATUS_LABELS: Record<TaskAgentStatus, string> = {
   done: 'done',
 };
 
-/** One agent in the pill: its creature, whose eyes and badge give its state. */
-function AgentMark({ agent, size = 16 }: { agent: TaskAgent; size?: number }) {
+/** One agent on a card: its provider's logo, or its bot's face, with its state. */
+function TaskAgentMark({ agent, size = 16 }: { agent: TaskAgent; size?: number }) {
   return (
-    <Creature
+    <AgentMark
       kind={agent.kind}
+      bot={agent.bot}
       state={agent.status}
       size={size}
       title={`${agent.name}, ${STATUS_LABELS[agent.status]}`}
@@ -120,8 +121,7 @@ function AgentMark({ agent, size = 16 }: { agent: TaskAgent; size?: number }) {
 }
 
 /**
- * The agents on a task: a compact rounded pill of the first two as creatures (their eyes and badge give their
- * state), then +N. Clicking it lists them; one opens its session.
+ * The agents on a task: a compact rounded pill of the first two marks (their badge gives their state), then +N. Clicking it lists them; one opens its session.
  */
 export function AgentsPill({
   agents,
@@ -146,7 +146,7 @@ export function AgentsPill({
       hint: [agent.detail, elapsedLabel(agent.since)].filter(Boolean).join(' · '),
       mark: (
         <span className="flex w-5 shrink-0 items-center">
-          <AgentMark agent={agent} size={18} />
+          <TaskAgentMark agent={agent} size={18} />
         </span>
       ),
       onSelect: () => onOpenAgent(agent),
@@ -166,9 +166,9 @@ export function AgentsPill({
         compact ? 'gap-1 px-0.5 hover:bg-active' : 'gap-1.5 bg-hover px-1 hover:bg-active'
       }`}
     >
-      {compact && agents[0] && <AgentMark agent={agents[0]} />}
+      {compact && agents[0] && <TaskAgentMark agent={agents[0]} />}
       {shown.map((agent) => (
-        <AgentMark key={agent.key} agent={agent} />
+        <TaskAgentMark key={agent.key} agent={agent} />
       ))}
       {compact && agents.length > 1 && <span className="tabular-nums">{agents.length}</span>}
       {!compact && agents.length > shown.length && (
@@ -186,7 +186,7 @@ export const CHIP =
 const URGENCY: Record<TaskAgentStatus, number> = { waiting: 0, working: 1, done: 2 };
 
 /**
- * The agent on a card, at its foot: its creature, its name and what it does, on a line of its own under a hairline.
+ * The agent on a card, at its foot: its mark, its name and what it does, on a line of its own under a hairline.
  * Waiting for you, the line takes the amber tint. With several agents, the most pressing shows and the others count;
  * a click opens its session, or lists them all.
  */
@@ -212,7 +212,7 @@ export function AgentLine({ agents }: { agents: TaskAgent[] }) {
         hint: [STATUS_LABELS[agent.status], agent.detail, elapsedLabel(agent.since)].filter(Boolean).join(' · '),
         mark: (
           <span className="flex w-5 shrink-0 items-center">
-            <AgentMark agent={agent} size={18} />
+            <TaskAgentMark agent={agent} size={18} />
           </span>
         ),
         onSelect: () => onOpenAgent(agent),
@@ -235,7 +235,7 @@ export function AgentLine({ agents }: { agents: TaskAgent[] }) {
       title={sorted.length > 1 ? 'Show the agents on this task' : `Open ${lead.name}’s session`}
       className={`-mx-3 mt-0.5 -mb-[11px] flex min-w-0 cursor-default items-center gap-2 rounded-b-plate px-3 pt-2 pb-[9px] text-left text-xs shadow-[0_-1px_0_var(--color-border)] transition-colors duration-100 ${tone}`}
     >
-      <AgentMark agent={lead} size={18} />
+      <TaskAgentMark agent={lead} size={18} />
       <span className="min-w-0 truncate">
         <span className="font-medium">{lead.name}</span> {STATUS_LABELS[lead.status]}
       </span>

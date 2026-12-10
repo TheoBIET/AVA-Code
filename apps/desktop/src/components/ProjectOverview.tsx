@@ -9,9 +9,9 @@ import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { AgentMark } from './AgentMark';
 import { AssigneeAvatar, AssigneesProvider, AvatarStack, useEveryone } from './Assignees';
 import { CoverPicker } from './CoverPicker';
-import { Creature } from './Creature';
 import { FolderField } from './FolderField';
 import { GitHubMark } from './GitHubMark';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -461,8 +461,9 @@ function FlightRow({
         </Chip>
       )}
       {agent && (
-        <Creature
+        <AgentMark
           kind={agent.kind}
+          bot={agent.bot}
           state={agent.status}
           size={20}
           title={`${agent.name}, ${agent.status === 'waiting' ? 'waiting for you' : agent.status}`}
