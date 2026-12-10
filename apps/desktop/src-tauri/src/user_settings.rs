@@ -403,6 +403,17 @@ pub async fn list_fonts() -> Result<Vec<Font>> {
     .await
 }
 
+/// Whether macOS asks for less transparency (Accessibility › Display): AVA's glass turns solid.
+#[tauri::command]
+pub fn reduce_transparency() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// The open folder's `.vscode/settings.json` (comments and trailing commas allowed), under the project's own settings.
 #[tauri::command]
 pub async fn workspace_settings(

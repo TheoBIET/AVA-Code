@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useState } from 'react';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { DictationIndicator } from './components/DictationIndicator';
@@ -11,6 +11,7 @@ import { NewProjectDialog } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { CompanionOverlay } from './components/pets/CompanionOverlay';
 import { ProfileView } from './components/profile/ProfileView';
+import { projectColor } from './components/ProjectBanner';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
@@ -57,6 +58,9 @@ function lastPage(): { projectId: string | null; home: boolean; profile: boolean
     return { projectId: null, home: true, profile: false, tab: 'overview' };
   }
 }
+
+/** Home's light: iris, AVA's own. */
+const HOME_LIGHT = '#6e73f0';
 
 const PROJECT_COMMANDS: CommandId[] = [
   'project1',
@@ -280,8 +284,11 @@ export function App() {
     openProject(project.id);
   }
 
+  // The window's light: the project's colour, iris on Home and on the user's page.
+  const light = shownProject ? projectColor(shownProject) : HOME_LIGHT;
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="project-light relative flex h-full flex-col" style={{ '--ava-project': light } as CSSProperties}>
       <TitleBar agents={agents} onOpenAgents={() => setSettings('agents')} />
       <div className="flex min-h-0 flex-1">
         {projects && sidebar && (

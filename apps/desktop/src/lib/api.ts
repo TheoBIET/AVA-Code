@@ -1585,6 +1585,8 @@ export type Backend = {
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
+  /** macOS's Reduce transparency (Accessibility › Display): the glass turns solid. */
+  reduceTransparency: () => Promise<boolean>;
   /** The global bots. */
   listBots: () => Promise<Bot[]>;
   /** Hermes's profiles as bots; with `pick`, those of a folder the user chooses (null when cancelled). */
@@ -1905,6 +1907,7 @@ const tauriBackend: Backend = {
   openKeybindingsFile: () => invoke('open_keybindings_file'),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
+  reduceTransparency: () => invoke('reduce_transparency'),
   listBots: () => invoke('list_bots'),
   findHermesBots: (pick) => invoke('find_hermes_bots', { pick }),
   importBots: (bots) => invoke('import_bots', { bots }),

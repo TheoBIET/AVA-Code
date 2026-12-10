@@ -2,7 +2,16 @@ import { Check, FileJson, Loader2, Minus, Plus, Sparkles, X } from 'lucide-react
 import { useEffect, useState } from 'react';
 
 import { type IconBackground, api } from '@/lib/api';
-import { THEMES, type ThemeId, resetAppearance, themesOf, useAppearance, zoom } from '@/lib/appearance';
+import {
+  ACCENTS,
+  THEMES,
+  type ThemeId,
+  resetAppearance,
+  shownTheme,
+  themesOf,
+  useAppearance,
+  zoom,
+} from '@/lib/appearance';
 import { APP_ICONS, type AppIconId, appIconUrl, backgroundIcon, rememberBackgrounds } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
@@ -17,6 +26,8 @@ export { Row, Stepper, Toggle } from './SettingsParts';
 /** Settings › Appearance: the theme, the app icon, the fonts, the text sizes, the zoom. Applied at once. */
 export function AppearanceSettings() {
   const [appearance, set] = useAppearance();
+  // The first swatch is the theme's own accent: iris in AVA's themes, the editor theme's otherwise.
+  const themeAccent = THEMES.find((t) => t.id === shownTheme(appearance))?.swatch[2] ?? ACCENTS[0].color;
 
   return (
     <>
@@ -52,6 +63,45 @@ export function AppearanceSettings() {
             />
           ))}
         </div>
+        <Card narrow>
+          <Row label="Accent" detail="Primary actions, focus and selection. The first is the theme's own.">
+            <div role="radiogroup" aria-label="Accent" className="flex items-center gap-2">
+              {ACCENTS.map((accent) => {
+                const on = appearance.accent === accent.id;
+                return (
+                  <button
+                    key={accent.id || 'theme'}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    aria-label={accent.id ? accent.name : 'The theme’s own'}
+                    title={accent.id ? accent.name : 'The theme’s own'}
+                    onClick={() => set({ accent: accent.id })}
+                    style={{ background: accent.id ? accent.color : themeAccent }}
+                    className={`size-6 press rounded-full ring-offset-2 ring-offset-panel ${on ? 'ring-2 ring-foreground/70' : 'hover:ring-2 hover:ring-border-strong'}`}
+                  />
+                );
+              })}
+            </div>
+          </Row>
+          <Row label="Project light" detail="The window takes a soft wash of the current project's colour.">
+            <Toggle
+              label="Project light"
+              on={appearance.projectLight}
+              onChange={(projectLight) => set({ projectLight })}
+            />
+          </Row>
+          <Row
+            label="Translucency"
+            detail="Glass behind the sidebar, menus and the settings. Solid when off, or when macOS reduces transparency."
+          >
+            <Toggle
+              label="Translucency"
+              on={appearance.translucency}
+              onChange={(translucency) => set({ translucency })}
+            />
+          </Row>
+        </Card>
       </Section>
 
       <Section title="Text" detail="The font and size of the whole interface.">

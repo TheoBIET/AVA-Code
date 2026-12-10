@@ -956,6 +956,7 @@ const sampleBackend: Backend = {
       name,
       mono: name === 'Menlo' || name === 'Monaco',
     })),
+  reduceTransparency: async () => window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
   searchText: async (_projectId, options) => {
     await delay();
     if (!options.query) return { hits: [], truncated: false };

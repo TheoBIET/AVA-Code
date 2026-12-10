@@ -221,16 +221,22 @@ textarea {
 }
 
 /*
- * Motion: short and quiet, never in the way. Views rise in, menus and popovers pop from where they open, side
- * panels slide in. One easing for all of it; nothing longer than 220ms.
+ * Motion: short and small, never in the way (DESIGN.md › Motion). Hover 120 ms, a press scales to .97 on a small
+ * spring, menus lift in 260 ms, the Settings sheet rises in 340 ms and leaves in 150 ms, the project's light
+ * cross-fades in 700 ms. All of it off under reduced motion.
  */
 @theme {
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --ease-in-quick: cubic-bezier(0.5, 0, 0.75, 0);
   --animate-enter: ava-enter 200ms var(--ease-out-soft) both;
-  --animate-pop: ava-pop 140ms var(--ease-out-soft) both;
+  --animate-pop: ava-lift 260ms var(--ease-out-soft) both;
+  --animate-lift: ava-lift 260ms var(--ease-out-soft) both;
   --animate-fade: ava-fade 160ms ease-out both;
   --animate-slide-in: ava-slide-in 220ms var(--ease-out-soft) both;
-  --animate-sheet: ava-sheet 260ms var(--ease-out-soft) both;
+  --animate-sheet: ava-sheet 340ms var(--ease-out-soft) both;
+  --animate-sheet-out: ava-sheet-out 150ms var(--ease-in-quick) both;
+  --animate-fade-out: ava-fade-out 150ms var(--ease-in-quick) both;
 
   @keyframes ava-enter {
     from {
@@ -238,14 +244,20 @@ textarea {
       transform: translateY(4px);
     }
   }
-  @keyframes ava-pop {
+  @keyframes ava-lift {
     from {
       opacity: 0;
-      transform: scale(0.96);
+      transform: translateY(4px) scale(0.97);
+      filter: blur(4px);
     }
   }
   @keyframes ava-fade {
     from {
+      opacity: 0;
+    }
+  }
+  @keyframes ava-fade-out {
+    to {
       opacity: 0;
     }
   }
@@ -258,7 +270,17 @@ textarea {
   @keyframes ava-sheet {
     from {
       opacity: 0;
-      transform: translateY(24px) scale(0.98);
+      transform: translateY(10px) scale(0.965);
+      filter: blur(8px);
+    }
+    70% {
+      transform: translateY(-1px) scale(1.004);
+    }
+  }
+  @keyframes ava-sheet-out {
+    to {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
     }
   }
   /* An indefinite progress bar's moving third. */
@@ -270,6 +292,105 @@ textarea {
       transform: translateX(300%);
     }
   }
+}
+
+/* A control that answers a press: colours in 120 ms, a scale to .97 on a small spring. */
+@utility press {
+  transition:
+    background-color 120ms var(--ease-out-soft),
+    color 120ms var(--ease-out-soft),
+    border-color 120ms var(--ease-out-soft),
+    box-shadow 120ms var(--ease-out-soft),
+    opacity 120ms var(--ease-out-soft),
+    transform 160ms var(--ease-spring);
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+/*
+ * Glass, only for what floats: the sidebar, menus, the Settings sheet. A tint with a faint sheen from the light's
+ * side, frosted, a specular rim bright at the top left (dark) and a deeper shadow (light). The element must be
+ * positioned (relative, absolute or fixed): the rim is drawn over it. Solid when macOS reduces transparency or the
+ * user turns translucency off (`data-translucency` on <html>).
+ */
+@utility glass {
+  background: linear-gradient(180deg, var(--ava-sheen), transparent 120px), var(--ava-glass);
+  backdrop-filter: blur(28px) saturate(170%);
+  box-shadow:
+    0 1px 1px var(--ava-glass-contact),
+    0 18px 40px -14px var(--ava-glass-depth),
+    0 3px 8px -3px var(--ava-glass-depth);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      155deg,
+      var(--ava-rim) 0%,
+      var(--ava-rim-fade) 28%,
+      var(--ava-rim-fade) 72%,
+      color-mix(in oklab, var(--ava-rim) 40%, transparent) 100%
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+}
+/* The same frost, denser: menus and popovers, where text must read over anything. */
+@utility glass-strong {
+  background: var(--ava-glass-strong);
+}
+:root[data-translucency='solid'] .glass {
+  background: var(--color-panel);
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--color-panel);
+    backdrop-filter: none;
+  }
+}
+
+/*
+ * Project light: the window takes a soft wash of the current project's colour (`--ava-project`, set by App), one
+ * source at the top left where the glass rims catch it. Registered as a colour, it cross-fades on a project switch.
+ */
+.project-light {
+  isolation: isolate;
+  transition: --ava-project 700ms var(--ease-out-soft);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        900px 620px at -4% -8%,
+        light-dark(
+          color-mix(in oklab, var(--ava-project) 44%, transparent),
+          color-mix(in oklab, var(--ava-project) 40%, transparent)
+        ),
+        transparent 70%
+      ),
+      radial-gradient(
+        700px 380px at 38% -18%,
+        light-dark(
+          color-mix(in oklab, var(--ava-project) 20%, transparent),
+          color-mix(in oklab, var(--ava-project) 18%, transparent)
+        ),
+        transparent 72%
+      );
+    transition: opacity 700ms var(--ease-out-soft);
+  }
+}
+:root[data-project-light='off'] .project-light::before {
+  opacity: 0;
 }
 
 /*
@@ -365,6 +486,35 @@ textarea {
   ::after {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
+  }
+  /* No scale on press, no pulse: only colour changes stay. */
+  .press:active {
+    transform: none !important;
+  }
+  .creature-pulse::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+/* An agent that waits for you: a ring breathes out of its badge, the one call for attention on screen. */
+.creature-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-warning);
+  opacity: 0;
+  animation: ava-breathe 2.4s var(--ease-out-soft) infinite;
+}
+@keyframes ava-breathe {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
   }
 }
 

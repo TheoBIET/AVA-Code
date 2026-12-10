@@ -76,7 +76,22 @@ export type Appearance = {
   zoom: number;
   /** The icon in the Dock while AVA runs. */
   appIcon: AppIconId;
+  /** One of `ACCENTS` in place of the theme's own accent; '' keeps the theme's. */
+  accent: string;
+  /** Glass behind what floats; off makes every pane solid, as macOS's Reduce transparency does. */
+  translucency: boolean;
+  /** The window takes a soft wash of the current project's colour. */
+  projectLight: boolean;
 };
+
+/** Accents to put in place of the theme's: iris is AVA's own. */
+export const ACCENTS = [
+  { id: '', name: 'Iris', color: '#5a5fe4' },
+  { id: 'teal', name: 'Teal', color: '#12998b' },
+  { id: 'amber', name: 'Amber', color: '#c27c0e' },
+  { id: 'rose', name: 'Rose', color: '#d6457f' },
+  { id: 'graphite', name: 'Graphite', color: '#62646e' },
+] as const;
 
 export const DEFAULTS: Appearance = {
   theme: 'system',
@@ -89,6 +104,9 @@ export const DEFAULTS: Appearance = {
   ligatures: true,
   zoom: 1,
   appIcon: 'default',
+  accent: '',
+  translucency: true,
+  projectLight: true,
 };
 
 /** Each appearance field's key in settings.json. */
@@ -103,6 +121,9 @@ export const KEYS: Record<keyof Appearance, string> = {
   ligatures: 'editor.ligatures',
   zoom: 'zoom',
   appIcon: 'appIcon',
+  accent: 'theme.accent',
+  translucency: 'window.translucency',
+  projectLight: 'window.projectLight',
 };
 
 const FIELDS: (keyof Appearance)[] = [
@@ -116,6 +137,9 @@ const FIELDS: (keyof Appearance)[] = [
   'ligatures',
   'zoom',
   'appIcon',
+  'accent',
+  'translucency',
+  'projectLight',
 ];
 
 /** VS Code's steps, roughly: 50% to 200%. */
@@ -160,7 +184,10 @@ function parse(values: Record<string, unknown>): Appearance {
     const v = values[key];
     return typeof v === 'string' && v.trim() ? v.trim() : fallback;
   };
-  const ligatures = values[KEYS.ligatures];
+  const bool = (key: string, fallback: boolean) => {
+    const v = values[key];
+    return typeof v === 'boolean' ? v : fallback;
+  };
   return {
     theme: THEMES.find((t) => t.id === values[KEYS.theme])?.id ?? DEFAULTS.theme,
     darkTheme: themesOf('dark').find((t) => t.id === values[KEYS.darkTheme])?.id ?? DEFAULTS.darkTheme,
@@ -169,9 +196,12 @@ function parse(values: Record<string, unknown>): Appearance {
     codeFont: str(KEYS.codeFont, DEFAULTS.codeFont),
     textSize: num(KEYS.textSize, DEFAULTS.textSize, 9, 24),
     codeSize: num(KEYS.codeSize, DEFAULTS.codeSize, 8, 32),
-    ligatures: typeof ligatures === 'boolean' ? ligatures : DEFAULTS.ligatures,
+    ligatures: bool(KEYS.ligatures, DEFAULTS.ligatures),
     zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
     appIcon: appIconOf(values[KEYS.appIcon]),
+    accent: ACCENTS.find((a) => a.id === values[KEYS.accent])?.id ?? DEFAULTS.accent,
+    translucency: bool(KEYS.translucency, DEFAULTS.translucency),
+    projectLight: bool(KEYS.projectLight, DEFAULTS.projectLight),
   };
 }
 
@@ -190,8 +220,46 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
   root.style.setProperty('--ava-font-mono', fontStack(appearance.codeFont, 'code'));
   root.style.setProperty('--ava-code-size', `${appearance.codeSize}px`);
   root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
+  applyAccent(ACCENTS.find((a) => a.id === appearance.accent && a.id !== '')?.color ?? null);
+  // Glass needs both the setting and macOS not asking for less transparency.
+  root.dataset.translucency = appearance.translucency && !macReducesTransparency ? 'glass' : 'solid';
+  root.dataset.projectLight = appearance.projectLight ? 'on' : 'off';
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
   void applyAppIcon(appearance.appIcon);
+}
+
+/** An accent in place of the theme's: its hover one step deeper, its text tone readable in light and dark. */
+function applyAccent(color: string | null) {
+  const root = document.documentElement;
+  const values: [string, string][] = color
+    ? [
+        ['--ava-accent', color],
+        ['--ava-accent-hover', `color-mix(in oklab, ${color} 88%, black)`],
+        [
+          '--ava-accent-text',
+          `light-dark(color-mix(in oklab, ${color} 82%, black), color-mix(in oklab, ${color} 62%, white))`,
+        ],
+      ]
+    : [];
+  for (const name of ['--ava-accent', '--ava-accent-hover', '--ava-accent-text']) {
+    const value = values.find(([n]) => n === name)?.[1];
+    if (value) root.style.setProperty(name, value);
+    else root.style.removeProperty(name);
+  }
+}
+
+/** macOS's Accessibility › Display › Reduce transparency, read at launch and when AVA comes to the front. */
+let macReducesTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+
+async function readReduceTransparency() {
+  try {
+    const reduce = await api.reduceTransparency();
+    if (reduce === macReducesTransparency) return;
+    macReducesTransparency = reduce;
+    applyAppearance();
+  } catch {
+    // Keeps the media query's answer.
+  }
 }
 
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -247,9 +315,11 @@ export async function loadSettings() {
 export function watchSettings() {
   void loadSettings();
   void loadKeybindings();
+  void readReduceTransparency();
   window.addEventListener('focus', () => {
     void loadSettings();
     void loadKeybindings();
+    void readReduceTransparency();
   });
   setInterval(() => {
     if (!document.hasFocus()) return;

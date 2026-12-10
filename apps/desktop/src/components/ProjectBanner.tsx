@@ -151,6 +151,17 @@ export function inkFor(color: string, seed: string): (share: number) => string {
   return (share) => `color-mix(in oklch, oklch(0.62 ${chroma} ${Math.max(hue, 0)}) ${share}%, var(--color-panel))`;
 }
 
+/**
+ * The project's own colour, for the window's light: its cover's hue (or the one drawn from its id), a little brighter
+ * than the cover's ink so the wash reads in light and dark. A gray cover gives a quiet slate.
+ */
+export function projectColor(project: Pick<Project, 'id' | 'banner'>): string {
+  const color = project.banner?.kind === 'pattern' ? project.banner.color : 'auto';
+  const choice = COLORS.find((c) => c.id === color)?.hue ?? null;
+  const hue = choice ?? Math.round(mulberry32(fnv1a(project.id))() * 360);
+  return choice === -1 ? 'oklch(0.6 0.02 260)' : `oklch(0.64 0.13 ${hue})`;
+}
+
 /** A sine across the banner. */
 function wave(y: number, amplitude: number, period: number, phase: number): string {
   const points: string[] = [];

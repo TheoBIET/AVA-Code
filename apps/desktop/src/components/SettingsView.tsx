@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { marked } from 'marked';
-import { type ComponentType, useEffect, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useState } from 'react';
 
 import {
   AGENT_NAMES,
@@ -167,6 +167,9 @@ const NAV: { group: string; items: NavItem[] }[] = [
         wide: true,
         settings: [
           'Theme|dark light mode colours colors',
+          'Accent|colour color highlight',
+          'Project light|wash glow tint project colour',
+          'Translucency|glass blur transparency solid',
           'Interface font|typeface',
           'Text size|font size bigger smaller',
           'Zoom|scale',
@@ -513,12 +516,22 @@ export function SettingsModal({
   const chosen = projects.find((p) => p.id === chosenId) ?? null;
   const { account } = github;
   useReveal(section, target);
+  // The sheet leaves in 150 ms before it goes; at once when the Mac asks for less motion.
+  const [leaving, setLeaving] = useState(false);
+  const close = useCallback(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onClose();
+      return;
+    }
+    setLeaving(true);
+    window.setTimeout(onClose, 150);
+  }, [onClose]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && close();
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [onClose]);
+  }, [close]);
 
   const nav = chosen
     ? [
@@ -586,19 +599,17 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 animate-fade bg-black/55 p-[max(24px,4vh)_max(24px,4vw)]"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      className={`fixed inset-0 z-50 bg-black/25 p-[max(24px,4vh)_max(24px,4vw)] backdrop-blur-[6px] dark:bg-black/45 ${leaving ? 'animate-fade-out' : 'animate-fade'}`}
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
+      {/* A glass sheet: the pages on the glass, the chosen one on an opaque plate inside it. */}
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="flex size-full animate-pop overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.4)]"
+        className={`rounded-sheet glass relative mx-auto flex size-full max-w-[1180px] gap-2 p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
       >
-        <nav
-          aria-label="Settings sections"
-          className="flex w-64 shrink-0 flex-col gap-3 border-r border-border bg-window/60 p-3"
-        >
+        <nav aria-label="Settings sections" className="flex w-60 shrink-0 flex-col gap-3 p-1.5">
           <div className="flex items-center gap-3 px-1.5 py-1.5">
             {account?.avatarUrl ? (
               <img src={account.avatarUrl} alt="" className="size-10 squircle" />
@@ -676,10 +687,10 @@ export function SettingsModal({
           </div>
         </nav>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center border-b border-border pr-3 pl-8">
-            <h2 className="text-[15px] font-semibold">{title}</h2>
-            <IconButton label="Close settings" className="ml-auto" onClick={onClose}>
+        <div className="rounded-glass relative z-[2] flex min-w-0 flex-1 flex-col overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+          <header className="flex h-14 shrink-0 items-center pr-3 pl-8">
+            <h2 className="text-title font-semibold">{title}</h2>
+            <IconButton label="Close settings" className="ml-auto" onClick={close}>
               <X className="size-4" />
             </IconButton>
           </header>

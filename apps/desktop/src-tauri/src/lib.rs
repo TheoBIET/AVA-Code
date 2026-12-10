@@ -281,6 +281,7 @@ pub fn run() {
             app_icon::generate_icon_background,
             user_settings::open_settings_file,
             user_settings::list_fonts,
+            user_settings::reduce_transparency,
             projects::list_projects,
             projects::create_project,
             projects::update_project,
