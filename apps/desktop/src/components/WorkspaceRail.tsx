@@ -41,14 +41,14 @@ export function WorkspaceRail({
   onChoose,
   onNewSession,
   onImport,
-  agents = new Set(),
+  agents = new Map(),
   compact = false,
 }: {
   project: Project;
   /** The code session's rail: creatures only. */
   compact?: boolean;
-  /** The folders an agent's terminal is open in. */
-  agents?: ReadonlySet<string>;
+  /** The folders an agent's terminal or chat is open in, and that agent. */
+  agents?: ReadonlyMap<string, AgentKind | null>;
   onChoose: (path: string | null) => void;
   onNewSession: () => void;
   /** Shows the worktrees made outside AVA, to bring them in. */
@@ -165,7 +165,7 @@ export function WorkspaceRail({
           compact={compact}
           selected={current === null}
           onSelect={() => onChoose(null)}
-          kind={null}
+          kind={agents.get(project.path ?? '') ?? null}
           folder
           name={folderName}
           title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
@@ -188,7 +188,7 @@ export function WorkspaceRail({
               compact={compact}
               selected={current === session.path}
               onSelect={() => onChoose(session.path)}
-              kind={session.agent}
+              kind={session.agent ?? agents.get(session.path) ?? null}
               name={session.name}
               title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
               status={status(session.path)}

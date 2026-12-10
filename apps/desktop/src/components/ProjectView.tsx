@@ -610,7 +610,15 @@ export function ProjectView({
           {active && rail && project.path && (
             <SidebarSlot>
               <WorkspaceRail
-                agents={new Set(editorState.tabs.flatMap((t) => (t.agent ? [t.workspace ?? project.path ?? ''] : [])))}
+                agents={
+                  new Map(
+                    editorState.tabs.flatMap((t) =>
+                      t.agent
+                        ? [[t.workspace ?? project.path ?? '', isAgentKind(t.agent) ? t.agent : null] as const]
+                        : [],
+                    ),
+                  )
+                }
                 project={project}
                 compact={tab === 'code'}
                 onChoose={(path) => void chooseWorkspace(path)}
