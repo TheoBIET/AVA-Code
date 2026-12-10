@@ -234,23 +234,29 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
   const single: Group = { id: 'all', label: '', icon: null, tasks: boardTasks, add: {} };
   const laneList: Group[] = lanes?.length ? lanes : [single];
   const [closedLanes, setClosedLanes] = useState<Set<string>>(new Set());
-  // Folded columns stand as a narrow strip you open with a click; Done starts folded. Kept on this Mac.
+  // Folded columns stand as a narrow strip you open with a click. Done and the columns without a task start folded;
+  // a column the user folds or opens keeps that choice, on this Mac.
   const foldedKey = `ava.taskFolded.${project.id}`;
-  const [folded, setFolded] = useState<Set<TaskStatus>>(() => {
+  const [foldChoices, setFoldChoices] = useState<Partial<Record<TaskStatus, boolean>>>(() => {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(foldedKey) ?? 'null');
-      if (Array.isArray(saved)) return new Set(STATUSES.filter((s) => saved.includes(s.id)).map((s) => s.id));
+      // Before the choices, the folded columns were saved as a list.
+      if (Array.isArray(saved)) return Object.fromEntries(saved.map((id) => [id, true]));
+      if (saved && typeof saved === 'object') return saved;
     } catch {
       // A broken value: the default.
     }
-    return new Set<TaskStatus>(['done']);
+    return {};
   });
+  const folded = new Set<TaskStatus>(
+    STATUSES.filter((s) => foldChoices[s.id] ?? (s.id === 'done' || !boardTasks.some((t) => t.status === s.id))).map(
+      (s) => s.id,
+    ),
+  );
   function fold(status: TaskStatus, on: boolean) {
-    setFolded((set) => {
-      const next = new Set(set);
-      if (on) next.add(status);
-      else next.delete(status);
-      localStorage.setItem(foldedKey, JSON.stringify([...next]));
+    setFoldChoices((choices) => {
+      const next = { ...choices, [status]: on };
+      localStorage.setItem(foldedKey, JSON.stringify(next));
       return next;
     });
   }
@@ -553,7 +559,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
                               return next;
                             })
                           }
-                          className="rounded-control flex h-7 press items-center gap-1.5 pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
+                          className="flex h-7 press items-center gap-1.5 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
                         >
                           {closedLanes.has(lane.id) ? (
                             <ChevronRight className="size-4 text-faint" />
@@ -912,7 +918,7 @@ function Toolbar({
             {/* The search folds to its icon; it opens on a click, on / or while it holds words. */}
             <label
               title="Search tasks (/)"
-              className="group/search rounded-control flex h-7 w-7 items-center gap-1.5 px-1.5 text-muted transition-[width,background-color,box-shadow] duration-200 ease-out focus-within:w-52 focus-within:bg-panel focus-within:shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground has-[input:not(:placeholder-shown)]:w-52 has-[input:not(:placeholder-shown)]:bg-panel has-[input:not(:placeholder-shown)]:shadow-[inset_0_0_0_1px_var(--color-border)]"
+              className="group/search flex h-7 w-7 items-center gap-1.5 rounded-control px-1.5 text-muted transition-[width,background-color,box-shadow] duration-200 ease-out focus-within:w-52 focus-within:bg-panel focus-within:shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground has-[input:not(:placeholder-shown)]:w-52 has-[input:not(:placeholder-shown)]:bg-panel has-[input:not(:placeholder-shown)]:shadow-[inset_0_0_0_1px_var(--color-border)]"
             >
               <Search className="size-4 shrink-0" />
               <input
@@ -938,7 +944,7 @@ function Toolbar({
               <ListFilter />
               <span className="max-[1280px]:hidden">Filter</span>
               {filters > 0 && (
-                <span className="rounded-chip bg-accent-soft text-accent-text num px-1 text-xs">{filters}</span>
+                <span className="num rounded-chip bg-accent-soft px-1 text-xs text-accent-text">{filters}</span>
               )}
             </button>
             <button
@@ -982,7 +988,7 @@ function Toolbar({
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="rounded-chip flex h-6 items-center gap-1 bg-panel pr-0.5 pl-2 text-xs shadow-[inset_0_0_0_1px_var(--color-border)]"
+              className="flex h-6 items-center gap-1 rounded-chip bg-panel pr-0.5 pl-2 text-xs shadow-[inset_0_0_0_1px_var(--color-border)]"
             >
               <span className="text-muted">{chip.field}</span>
               <span>{chip.label}</span>
@@ -990,7 +996,7 @@ function Toolbar({
                 type="button"
                 aria-label={`Remove ${chip.field} ${chip.label}`}
                 onClick={chip.remove}
-                className="rounded-chip grid size-5 place-items-center text-muted hover:bg-hover hover:text-foreground"
+                className="grid size-5 place-items-center rounded-chip text-muted hover:bg-hover hover:text-foreground"
               >
                 <X className="size-3" />
               </button>
@@ -999,7 +1005,7 @@ function Toolbar({
           <button
             type="button"
             onClick={() => onChange({ filter: { text: filter.text } })}
-            className="rounded-chip h-6 px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
+            className="h-6 rounded-chip px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
           >
             Clear
           </button>
@@ -1028,7 +1034,7 @@ function ViewNameInput({
         onChange={(e) => onName({ ...naming, name: e.target.value })}
         onKeyDown={(e) => e.key === 'Escape' && onName(null)}
         onBlur={() => onName(null)}
-        className="rounded-control h-7 w-40 border border-accent bg-panel px-2 text-[13px] ring-3 ring-accent/20 outline-none"
+        className="h-7 w-40 rounded-control border border-accent bg-panel px-2 text-[13px] ring-3 ring-accent/20 outline-none"
       />
     </form>
   );
@@ -1212,7 +1218,7 @@ function Column({
           if (!dropping) handlers.onDragOver({ status, beforeId: null, lane });
         }}
         onDrop={handlers.onDrop}
-        className={`rounded-plate flex h-40 w-10 shrink-0 press cursor-default flex-col items-center gap-2.5 self-start py-2.5 text-[13px] font-semibold shadow-[inset_0_0_0_1px_var(--color-border)] hover:bg-hover ${
+        className={`flex h-40 w-10 shrink-0 press cursor-default flex-col items-center gap-2.5 self-start rounded-plate py-2.5 text-[13px] font-semibold shadow-[inset_0_0_0_1px_var(--color-border)] hover:bg-hover ${
           dropping ? 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--color-accent)]' : ''
         }`}
       >
@@ -1234,7 +1240,7 @@ function Column({
     >
       <h2
         onContextMenu={columnMenu}
-        className={`group/column rounded-control sticky top-1 z-10 flex h-[30px] shrink-0 items-center gap-1.5 pr-0.5 pl-1.5 transition-[background-color,box-shadow] duration-200 ${
+        className={`group/column sticky top-1 z-10 flex h-[30px] shrink-0 items-center gap-1.5 rounded-control pr-0.5 pl-1.5 transition-[background-color,box-shadow] duration-200 ${
           scrolled ? 'glass' : ''
         }`}
       >
@@ -1455,7 +1461,7 @@ function Card({
       }}
       onDragEnd={onDragEnd}
       aria-pressed={selected || picked}
-      className={`rounded-plate relative flex w-full cursor-default flex-col gap-[7px] px-3 pt-2.5 pb-[11px] text-left transition-[box-shadow,transform,opacity] duration-150 ease-out outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.985] ${
+      className={`relative flex w-full cursor-default flex-col gap-[7px] rounded-plate px-3 pt-2.5 pb-[11px] text-left transition-[box-shadow,transform,opacity] duration-150 ease-out outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.985] ${
         picked ? 'bg-[color-mix(in_oklab,var(--color-accent)_10%,var(--color-panel))]' : 'bg-panel'
       } ${ring} ${dragging ? 'opacity-40' : ''}`}
     >
