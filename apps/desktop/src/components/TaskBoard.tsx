@@ -5,12 +5,13 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  CircleCheck,
   CircleDashed,
   CircleDot,
   Columns3,
   Ellipsis,
+  FoldHorizontal,
   Gauge,
-  GitBranch,
   GitPullRequest,
   Hash,
   Keyboard,
@@ -20,10 +21,10 @@ import {
   ListFilter,
   MessageSquare,
   Plus,
-  Rows3,
   Search,
   SignalHigh,
   Shapes,
+  SquareStack,
   Tag,
   Timer,
   User,
@@ -34,6 +35,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -51,6 +53,7 @@ import {
   type TaskView,
   api,
 } from '@/lib/api';
+import { ActiveProject } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import type { TaskAgent } from '@/lib/taskAgents';
@@ -86,20 +89,18 @@ import {
   useEveryone,
   useTaskAssignees,
 } from './Assignees';
-import { GitHubMark } from './GitHubMark';
 import { LoginAvatar } from './LoginAvatar';
 import { type MenuItem, useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
-import { TagChip, tagsOf } from './TaskActivity';
+import { tagDot, tagsOf } from './TaskActivity';
 import {
-  AgentsPill,
+  AgentLine,
+  CHIP,
   CardDisplayContext,
   CardFieldsButton,
   DEFAULT_CARD_FIELDS,
-  Spinner,
-  SubTaskBar,
   cardFieldsOf,
   useCardDisplay,
   useTaskAgents,
@@ -109,6 +110,7 @@ import { openBlockers } from './TaskLinks';
 import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
 import { TaskTypeIcon } from './TaskTypeIcon';
+import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
@@ -232,15 +234,45 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
   const single: Group = { id: 'all', label: '', icon: null, tasks: boardTasks, add: {} };
   const laneList: Group[] = lanes?.length ? lanes : [single];
   const [closedLanes, setClosedLanes] = useState<Set<string>>(new Set());
+  // Folded columns stand as a narrow strip you open with a click; Done starts folded. Kept on this Mac.
+  const foldedKey = `ava.taskFolded.${project.id}`;
+  const [folded, setFolded] = useState<Set<TaskStatus>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(foldedKey) ?? 'null');
+      if (Array.isArray(saved)) return new Set(STATUSES.filter((s) => saved.includes(s.id)).map((s) => s.id));
+    } catch {
+      // A broken value: the default.
+    }
+    return new Set<TaskStatus>(['done']);
+  });
+  function fold(status: TaskStatus, on: boolean) {
+    setFolded((set) => {
+      const next = new Set(set);
+      if (on) next.add(status);
+      else next.delete(status);
+      localStorage.setItem(foldedKey, JSON.stringify([...next]));
+      return next;
+    });
+  }
   // The cards in the order the arrow keys walk them: lane by lane, column by column, top to bottom.
   const cells = laneList.flatMap((lane) =>
     closedLanes.has(lane.id)
       ? []
-      : STATUSES.map((s) => ({
+      : STATUSES.filter((s) => !folded.has(s.id)).map((s) => ({
           lane: lane.id,
           ids: lane.tasks.filter((t) => t.status === s.id).map((t) => t.id),
         })),
   );
+
+  // New task (the toolbar's button, or C): a title field in the first lane's Todo column, or the list's group.
+  const [newTask, setNewTask] = useState(0);
+  function addTask() {
+    if (readOnly) return;
+    fold('todo', false);
+    setNewTask((n) => n + 1);
+  }
+  // Once cards run under the column headers, the headers float on glass.
+  const [scrolled, setScrolled] = useState(false);
   const order = cells.flatMap((c) => c.ids);
 
   // Cards picked for a change to all of them, and the one the keys are on.
@@ -296,6 +328,12 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
       return;
     }
     if (event.altKey) return;
+    if (key === 'c' || key === '/') {
+      event.preventDefault();
+      if (key === 'c') addTask();
+      else document.getElementById(`task-search-${project.id}`)?.focus();
+      return;
+    }
     if (key === 'Escape') {
       if (picked.size === 0 && !cursor) return;
       event.preventDefault();
@@ -440,6 +478,10 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
   const columnOf = (lane: Group, status: (typeof STATUSES)[number]) => (
     <Column
       key={status.id}
+      folded={folded.has(status.id)}
+      onFold={(on) => fold(status.id, on)}
+      scrolled={scrolled}
+      newTask={lane.id === laneList[0]?.id && status.id === 'todo' ? newTask : 0}
       project={project}
       actions={actions}
       lane={lane.id}
@@ -472,25 +514,34 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
           changed={changed}
           onSelect={select}
           onChange={change}
+          onNewTask={readOnly ? null : addTask}
         />
         {draft.layout === 'list' ? (
-          <TaskList project={project} actions={actions} tasks={boardTasks} groupBy={draft.groupBy} onOpen={setOpenId} />
+          <TaskList
+            project={project}
+            actions={actions}
+            tasks={boardTasks}
+            groupBy={draft.groupBy}
+            onOpen={setOpenId}
+            newTask={newTask}
+          />
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               ref={region}
               tabIndex={-1}
               onKeyDown={onKeyDown}
-              className={`flex min-h-0 min-w-0 flex-1 outline-none ${laned ? 'flex-col gap-4 overflow-auto' : 'gap-3 overflow-x-auto'} p-3`}
+              onScroll={(e) => {
+                const below = e.currentTarget.scrollTop > 2;
+                if (below !== scrolled) setScrolled(below);
+              }}
+              className="min-h-0 min-w-0 flex-1 overflow-auto outline-none"
             >
-              {laned
-                ? laneList.map((lane) => (
-                    <section
-                      key={lane.id}
-                      aria-label={lane.label || 'Tasks'}
-                      className="flex w-max min-w-full flex-col gap-2"
-                    >
-                      <h2 className="sticky left-0 flex w-fit items-center gap-1.5">
+              {laned ? (
+                <div className="flex w-max min-w-full flex-col gap-5 pt-1 pr-4 pb-6 pl-3">
+                  {laneList.map((lane) => (
+                    <section key={lane.id} aria-label={lane.label || 'Tasks'} className="flex flex-col gap-2">
+                      <h2 className="sticky left-3 flex w-fit items-center gap-1.5">
                         <button
                           type="button"
                           aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
@@ -502,29 +553,34 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
                               return next;
                             })
                           }
-                          className="flex h-7 items-center gap-1.5 rounded-md pr-2 pl-1 text-[13px] font-medium hover:bg-hover"
+                          className="rounded-control flex h-7 press items-center gap-1.5 pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
                         >
                           {closedLanes.has(lane.id) ? (
-                            <ChevronRight className="size-4 text-muted" />
+                            <ChevronRight className="size-4 text-faint" />
                           ) : (
-                            <ChevronDown className="size-4 text-muted" />
+                            <ChevronDown className="size-4 text-faint" />
                           )}
                           {lane.icon}
                           {lane.label}
-                          <span className="font-normal text-muted tabular-nums">{lane.tasks.length}</span>
+                          <span className="num font-normal text-faint">{lane.tasks.length}</span>
                           {estimateTotal(lane.tasks, project.tasks) !== null && (
-                            <span className="font-normal text-muted tabular-nums">
-                              · {formatDuration(estimateTotal(lane.tasks, project.tasks) ?? 0)}
+                            <span className="num font-normal text-faint">
+                              {formatDuration(estimateTotal(lane.tasks, project.tasks) ?? 0)}
                             </span>
                           )}
                         </button>
                       </h2>
                       {!closedLanes.has(lane.id) && (
-                        <div className="flex gap-3">{STATUSES.map((s) => columnOf(lane, s))}</div>
+                        <div className="flex items-start gap-2.5">{STATUSES.map((s) => columnOf(lane, s))}</div>
                       )}
                     </section>
-                  ))
-                : STATUSES.map((s) => columnOf(single, s))}
+                  ))}
+                </div>
+              ) : (
+                <div className="flex min-h-full w-max min-w-full gap-2.5 pt-1 pr-4 pb-6 pl-3">
+                  {STATUSES.map((s) => columnOf(single, s))}
+                </div>
+              )}
             </div>
             {pickedTasks.length > 0 && (
               <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
@@ -577,6 +633,7 @@ function Toolbar({
   changed,
   onSelect,
   onChange,
+  onNewTask,
 }: {
   project: Project;
   actions: ProjectActions;
@@ -586,8 +643,12 @@ function Toolbar({
   changed: boolean;
   onSelect: (view: TaskView | null) => void;
   onChange: (next: Partial<Draft>) => void;
+  /** Null on a shared board that takes no change. */
+  onNewTask: (() => void) | null;
 }) {
   const { openMenu, confirm } = useOverlay();
+  // Hidden projects stay mounted: only the one on screen fills the title bar.
+  const active = useContext(ActiveProject);
   const [naming, setNaming] = useState<{ id: string | null; name: string } | null>(null);
   const { filter } = draft;
   const versions = versionsOf(project.tasks);
@@ -735,25 +796,48 @@ function Toolbar({
     }
   }
 
-  function viewMenu(event: MouseEvent, view: TaskView) {
+  function deleteView(view: TaskView) {
+    void confirm({
+      title: `Delete the view “${view.name}”?`,
+      body: 'Its tasks stay; only this way of showing them goes.',
+      confirmLabel: 'Delete view',
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return;
+      void actions.deleteTaskView(project.id, view.id);
+      if (current?.id === view.id) onSelect(null);
+    });
+  }
+
+  /** The saved views, and what can be done with the one on screen. */
+  function viewsMenu(event: MouseEvent) {
     event.preventDefault();
     openMenu(event, [
-      { label: 'Rename', onSelect: () => setNaming({ id: view.id, name: view.name }) },
-      {
-        label: 'Delete view…',
-        danger: true,
-        onSelect: () =>
-          void confirm({
-            title: `Delete the view “${view.name}”?`,
-            body: 'Its tasks stay; only this way of showing them goes.',
-            confirmLabel: 'Delete view',
-            danger: true,
-          }).then((ok) => {
-            if (!ok) return;
-            void actions.deleteTaskView(project.id, view.id);
-            if (current?.id === view.id) onSelect(null);
-          }),
-      },
+      { label: 'All tasks', icon: Layers, checked: current === null, onSelect: () => onSelect(null) },
+      ...views.map((view) => ({
+        label: view.name,
+        icon: view.layout === 'list' ? List : Columns3,
+        checked: current?.id === view.id,
+        onSelect: () => onSelect(view),
+      })),
+      'separator',
+      { label: 'New view from this one…', icon: Plus, onSelect: () => setNaming({ id: null, name: '' }) },
+      ...(current
+        ? [
+            ...(changed
+              ? [
+                  {
+                    label: 'Save view',
+                    onSelect: () => void actions.saveTaskView(project.id, { ...current, ...draft }),
+                  },
+                  { label: 'Reset changes', onSelect: () => onSelect(current) },
+                ]
+              : []),
+            { label: 'Rename view…', onSelect: () => setNaming({ id: current.id, name: current.name }) },
+            'separator' as const,
+            { label: 'Delete view…', danger: true, onSelect: () => deleteView(current) },
+          ]
+        : []),
     ]);
   }
 
@@ -785,114 +869,120 @@ function Toolbar({
     toggle,
     (archived) => onChange({ filter: { ...filter, archived } }),
   );
-  const viewTab = (active: boolean) =>
-    `flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors duration-100 ${
-      active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
-    }`;
+  const filters = filterCount(filter);
+  const quiet =
+    'flex h-7 press shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0';
 
   return (
-    <div className="flex shrink-0 flex-col border-b border-border">
-      <div className="flex h-11 items-center gap-1 px-3">
-        <nav aria-label="Views" className="flex min-w-0 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto">
-          <button type="button" onClick={() => onSelect(null)} className={viewTab(current === null)}>
-            <Layers className="size-3.5" /> All tasks
-          </button>
-          {views.map((view) =>
-            naming?.id === view.id ? (
-              <ViewNameInput key={view.id} naming={naming} onName={setNaming} onSubmit={saveName} />
+    <>
+      {active && (
+        <TitleBarSlot>
+          <div className="ml-1 flex shrink-0 items-center gap-1">
+            <Tabs label="Layout" value={draft.layout} options={LAYOUTS} onChange={(layout) => onChange({ layout })} />
+            {naming ? (
+              <ViewNameInput naming={naming} onName={setNaming} onSubmit={saveName} />
             ) : (
               <button
-                key={view.id}
                 type="button"
-                onClick={() => onSelect(view)}
-                onDoubleClick={() => setNaming({ id: view.id, name: view.name })}
-                onContextMenu={(e) => viewMenu(e, view)}
-                className={viewTab(current?.id === view.id)}
+                aria-haspopup="menu"
+                title="Views"
+                onClick={viewsMenu}
+                onContextMenu={viewsMenu}
+                className={`${quiet} max-w-48 ${current ? 'text-foreground' : ''}`}
               >
-                {view.layout === 'list' ? <List className="size-3.5" /> : <Columns3 className="size-3.5" />}
-                {view.name}
-                {current?.id === view.id && changed && <span className="size-1.5 rounded-full bg-accent" />}
+                <SquareStack />
+                <span className="truncate">{current?.name ?? 'All tasks'}</span>
+                {changed && <span aria-label="Changed" className="size-1.5 shrink-0 rounded-full bg-accent" />}
+                <ChevronDown className="text-faint" />
               </button>
-            ),
-          )}
-          {naming?.id === null ? (
-            <ViewNameInput naming={naming} onName={setNaming} onSubmit={saveName} />
-          ) : (
-            <IconButton label="New view from this one" onClick={() => setNaming({ id: null, name: '' })}>
-              <Plus className="size-4" />
-            </IconButton>
-          )}
-        </nav>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {current && changed && (
-            <>
-              <Button variant="ghost" onClick={() => onSelect(current)}>
-                Reset
-              </Button>
-              <Button onClick={() => void actions.saveTaskView(project.id, { ...current, ...draft })}>Save view</Button>
-            </>
-          )}
-          <label className="flex h-7 w-52 items-center gap-1.5 rounded-md border border-border bg-window px-2 focus-within:border-border-strong">
-            <Search className="size-3.5 shrink-0 text-muted" />
-            <input
-              aria-label="Search tasks"
-              placeholder="Search tasks"
-              value={filter.text ?? ''}
-              onChange={(e) => onChange({ filter: { ...filter, text: e.target.value } })}
-              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={filterMenu}
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[13px] transition-colors duration-100 hover:bg-hover ${
-              filterCount(filter) > 0 ? 'border-accent/50 text-foreground' : 'border-border text-muted'
-            }`}
-          >
-            <ListFilter className="size-3.5" /> Filter
-            {filterCount(filter) > 0 && (
-              <span className="rounded bg-accent/15 px-1 text-xs text-accent tabular-nums">{filterCount(filter)}</span>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={(e) =>
-              openMenu(
-                e,
-                GROUPS.map((g) => ({
-                  label: g.label,
-                  checked: draft.groupBy === g.id,
-                  onSelect: () => onChange({ groupBy: g.id }),
-                })),
-              )
-            }
-            className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
-          >
-            <Rows3 className="size-3.5" /> Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}
-          </button>
-          {draft.layout === 'board' && (
-            <CardFieldsButton fields={draft.cardFields} onChange={(cardFields) => onChange({ cardFields })} />
-          )}
-          {draft.layout === 'board' && (
-            <IconButton label="Keyboard shortcuts" onClick={helpMenu}>
-              <Keyboard className="size-4" />
-            </IconButton>
-          )}
-          <Tabs
-            label="Layout"
-            value={draft.layout}
-            options={LAYOUTS}
-            onChange={(layout) => onChange({ layout })}
-            compact
-          />
-        </div>
-      </div>
+            {current && changed && (
+              <>
+                <Button variant="ghost" onClick={() => onSelect(current)}>
+                  Reset
+                </Button>
+                <Button onClick={() => void actions.saveTaskView(project.id, { ...current, ...draft })}>
+                  Save view
+                </Button>
+              </>
+            )}
+          </div>
+          <span data-tauri-drag-region className="min-w-2 flex-1 self-stretch" />
+          <div className="flex shrink-0 items-center gap-0.5">
+            {/* The search folds to its icon; it opens on a click, on / or while it holds words. */}
+            <label
+              title="Search tasks (/)"
+              className="group/search rounded-control flex h-7 w-7 items-center gap-1.5 px-1.5 text-muted transition-[width,background-color,box-shadow] duration-200 ease-out focus-within:w-52 focus-within:bg-panel focus-within:shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground has-[input:not(:placeholder-shown)]:w-52 has-[input:not(:placeholder-shown)]:bg-panel has-[input:not(:placeholder-shown)]:shadow-[inset_0_0_0_1px_var(--color-border)]"
+            >
+              <Search className="size-4 shrink-0" />
+              <input
+                id={`task-search-${project.id}`}
+                aria-label="Search tasks"
+                placeholder="Search tasks"
+                value={filter.text ?? ''}
+                onChange={(e) => onChange({ filter: { ...filter, text: e.target.value } })}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  onChange({ filter: { ...filter, text: '' } });
+                  e.currentTarget.blur();
+                }}
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
+              />
+            </label>
+            <button
+              type="button"
+              title="Filter"
+              onClick={filterMenu}
+              className={`${quiet} ${filters > 0 ? 'text-foreground' : ''}`}
+            >
+              <ListFilter />
+              <span className="max-[1280px]:hidden">Filter</span>
+              {filters > 0 && (
+                <span className="rounded-chip bg-accent-soft text-accent-text num px-1 text-xs">{filters}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              title={`Group by ${GROUPS.find((g) => g.id === draft.groupBy)?.label.toLowerCase()}`}
+              onClick={(e) =>
+                openMenu(
+                  e,
+                  GROUPS.map((g) => ({
+                    label: g.label,
+                    checked: draft.groupBy === g.id,
+                    onSelect: () => onChange({ groupBy: g.id }),
+                  })),
+                )
+              }
+              className={quiet}
+            >
+              <Layers />
+              <span className="max-[1280px]:hidden">Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}</span>
+            </button>
+            {draft.layout === 'board' && (
+              <CardFieldsButton fields={draft.cardFields} onChange={(cardFields) => onChange({ cardFields })} />
+            )}
+            {draft.layout === 'board' && (
+              <IconButton label="Keyboard shortcuts" onClick={helpMenu}>
+                <Keyboard />
+              </IconButton>
+            )}
+            {onNewTask && (
+              <Button onClick={onNewTask} title="New task (C)" className="ml-1.5">
+                <Plus />
+                New task
+                <kbd className="ml-0.5 font-sans text-[11px] text-faint">C</kbd>
+              </Button>
+            )}
+          </div>
+        </TitleBarSlot>
+      )}
       {chips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pt-1 pb-2">
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="flex h-6 items-center gap-1 rounded-md border border-border bg-window pr-0.5 pl-2 text-xs"
+              className="rounded-chip flex h-6 items-center gap-1 bg-panel pr-0.5 pl-2 text-xs shadow-[inset_0_0_0_1px_var(--color-border)]"
             >
               <span className="text-muted">{chip.field}</span>
               <span>{chip.label}</span>
@@ -900,7 +990,7 @@ function Toolbar({
                 type="button"
                 aria-label={`Remove ${chip.field} ${chip.label}`}
                 onClick={chip.remove}
-                className="grid size-5 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+                className="rounded-chip grid size-5 place-items-center text-muted hover:bg-hover hover:text-foreground"
               >
                 <X className="size-3" />
               </button>
@@ -909,13 +999,13 @@ function Toolbar({
           <button
             type="button"
             onClick={() => onChange({ filter: { text: filter.text } })}
-            className="h-6 rounded-md px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
+            className="rounded-chip h-6 px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
           >
             Clear
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -938,7 +1028,7 @@ function ViewNameInput({
         onChange={(e) => onName({ ...naming, name: e.target.value })}
         onKeyDown={(e) => e.key === 'Escape' && onName(null)}
         onBlur={() => onName(null)}
-        className="h-7 w-36 rounded-md border border-accent/60 bg-window px-2 text-[13px] outline-none"
+        className="rounded-control h-7 w-40 border border-accent bg-panel px-2 text-[13px] ring-3 ring-accent/20 outline-none"
       />
     </form>
   );
@@ -1001,6 +1091,13 @@ type ColumnProps = Props & {
   openId: string | null;
   dragId: string | null;
   drop: Drop | null;
+  /** Folded to a narrow strip that opens on a click (and still takes a dropped card). */
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+  /** Cards run under the header: it floats on glass. */
+  scrolled: boolean;
+  /** Asks for the title field when it changes (the toolbar's New task); 0 never does. */
+  newTask: number;
   onOpen: (id: string) => void;
   onDragStart: (id: string) => void;
   onDragOver: (drop: Drop) => void;
@@ -1020,11 +1117,20 @@ function Column({
   drop,
   picked,
   cursor,
+  folded,
+  onFold,
+  scrolled,
+  newTask,
   onCardClick,
   ...handlers
 }: ColumnProps) {
   const list = useRef<HTMLUListElement>(null);
   const [adding, setAdding] = useState(false);
+  const [asked, setAsked] = useState(newTask);
+  if (asked !== newTask) {
+    setAsked(newTask);
+    if (newTask > 0) setAdding(true);
+  }
   const { openMenu } = useOverlay();
   const readOnly = useReadOnly();
   const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: handlers.onOpen });
@@ -1039,7 +1145,7 @@ function Column({
       return event.clientY < box.top + box.height / 2;
     });
     const beforeId = below?.dataset.taskId ?? null;
-    if (drop?.beforeId !== beforeId) handlers.onDragOver({ status, beforeId, lane });
+    if (drop?.beforeId !== beforeId || drop.status !== status) handlers.onDragOver({ status, beforeId, lane });
   }
 
   const indicator = <li aria-hidden="true" className="h-0.5 rounded-full bg-accent" />;
@@ -1048,7 +1154,9 @@ function Column({
   const limit = wipLimit(project, status);
   const total = project.tasks.filter((t) => t.status === status && t.parentId === null && !t.archived).length;
   const over = limit !== null && total > limit && tasks.length > 0;
-  function limitMenu(event: MouseEvent) {
+  const estimate = estimateTotal(tasks, project.tasks);
+  function columnMenu(event: MouseEvent) {
+    event.preventDefault();
     const raw = project.settings?.['board.wipLimits'];
     const limits: Record<string, unknown> = raw && typeof raw === 'object' ? { ...raw } : {};
     const set = (n: number | null) => {
@@ -1060,6 +1168,9 @@ function Column({
       });
     };
     openMenu(event, [
+      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => setAdding(true) }]),
+      { label: 'Fold the column', icon: FoldHorizontal, onSelect: () => onFold(true) },
+      'separator',
       {
         label: 'WIP limit',
         icon: Gauge,
@@ -1076,74 +1187,108 @@ function Column({
     ]);
   }
 
+  const count = (
+    <span
+      className={`num shrink-0 ${over ? 'text-warning' : 'text-faint'}`}
+      title={over ? `Over its limit of ${limit}` : undefined}
+    >
+      {limit === null || lane !== 'all' ? tasks.length : `${total}/${limit}`}
+    </span>
+  );
+
+  if (folded) {
+    // Read top to bottom, as a closed drawer's label: open it, or drop a card on it.
+    const dropping = drop?.status === status;
+    return (
+      <button
+        type="button"
+        aria-label={`${label}, ${tasks.length} task${tasks.length === 1 ? '' : 's'}: open the column`}
+        title={`Open ${label}`}
+        onClick={() => onFold(false)}
+        onContextMenu={columnMenu}
+        onDragOver={(event) => {
+          if (!dragId) return;
+          event.preventDefault();
+          if (!dropping) handlers.onDragOver({ status, beforeId: null, lane });
+        }}
+        onDrop={handlers.onDrop}
+        className={`rounded-plate flex h-40 w-10 shrink-0 press cursor-default flex-col items-center gap-2.5 self-start py-2.5 text-[13px] font-semibold shadow-[inset_0_0_0_1px_var(--color-border)] hover:bg-hover ${
+          dropping ? 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--color-accent)]' : ''
+        }`}
+      >
+        <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
+        <span className="flex items-center gap-2.5 [writing-mode:vertical-rl]">
+          {label}
+          <span className="font-normal">{count}</span>
+        </span>
+      </button>
+    );
+  }
+
   return (
     <section
       aria-label={label}
       onDragOver={dragOver}
       onDrop={handlers.onDrop}
-      className="flex w-68 shrink-0 flex-col rounded-lg bg-window"
+      className="flex w-[220px] shrink-0 flex-col gap-2"
     >
-      <h2 onContextMenu={limitMenu} className="group/column flex h-10 shrink-0 items-center gap-2 px-3">
-        <StatusIcon status={status} className={statusColor(status)} />
-        <span className="font-medium">{label}</span>
-        <span
-          className={`tabular-nums ${over ? 'text-warning' : 'text-muted'}`}
-          title={over ? `Over its limit of ${limit}` : undefined}
-        >
-          {limit === null || lane !== 'all' ? tasks.length : `${total}/${limit}`}
-        </span>
-        {estimateTotal(tasks, project.tasks) !== null && (
-          <span className="text-muted tabular-nums" title="Estimated, with the sub-tasks">
-            · {formatDuration(estimateTotal(tasks, project.tasks) ?? 0)}
+      <h2
+        onContextMenu={columnMenu}
+        className={`group/column rounded-control sticky top-1 z-10 flex h-[30px] shrink-0 items-center gap-1.5 pr-0.5 pl-1.5 transition-[background-color,box-shadow] duration-200 ${
+          scrolled ? 'glass' : ''
+        }`}
+      >
+        <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
+        <span className="min-w-0 truncate font-semibold">{label}</span>
+        {count}
+        {estimate !== null && (
+          <span className="num shrink-0 whitespace-nowrap text-faint" title="Estimated, with the sub-tasks">
+            {formatDuration(estimate)}
           </span>
         )}
-        <button
-          type="button"
-          aria-label={`${label} column options`}
-          onClick={limitMenu}
-          className="ml-auto grid size-6 place-items-center rounded text-muted opacity-0 group-hover/column:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
+        <span className="flex-1" />
+        {/* Takes no room until the pointer is on the header, so the label keeps it. */}
+        <IconButton
+          label={`${label} column options`}
+          size="sm"
+          onClick={columnMenu}
+          className="w-0 overflow-hidden group-hover/column:w-6 focus-visible:w-6"
         >
-          <Ellipsis className="size-4" />
-        </button>
+          <Ellipsis />
+        </IconButton>
+        {!readOnly && (
+          <IconButton label={`Add a task to ${label}`} size="sm" onClick={() => setAdding(true)}>
+            <Plus />
+          </IconButton>
+        )}
       </h2>
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5">
-        <ul ref={list} className="flex flex-col gap-1.5">
-          {tasks.map((task) => (
-            <li key={task.id} data-task-id={task.id} className="flex flex-col gap-1.5">
-              {drop?.beforeId === task.id && indicator}
-              <Card
-                project={project}
-                task={task}
-                selected={task.id === openId}
-                picked={picked.has(task.id)}
-                focused={task.id === cursor}
-                dragging={task.id === dragId}
-                onOpen={(event) => onCardClick(task, event)}
-                readOnly={readOnly}
-                menu={() => taskMenu(task)}
-                onDragStart={() => handlers.onDragStart(task.id)}
-                onDragEnd={handlers.onDragEnd}
-              />
-            </li>
-          ))}
-          {drop && drop.beforeId === null && indicator}
-        </ul>
-        {!readOnly &&
-          (adding ? (
-            <NewTaskInput
-              onSubmit={(title) => actions.createTask(project.id, { title, status })}
-              onDone={() => setAdding(false)}
+      <ul ref={list} className="flex flex-col gap-2">
+        {tasks.map((task) => (
+          <li key={task.id} data-task-id={task.id} className="flex flex-col gap-2">
+            {drop?.beforeId === task.id && indicator}
+            <Card
+              project={project}
+              task={task}
+              selected={task.id === openId}
+              picked={picked.has(task.id)}
+              focused={task.id === cursor}
+              dragging={task.id === dragId}
+              onOpen={(event) => onCardClick(task, event)}
+              readOnly={readOnly}
+              menu={() => taskMenu(task)}
+              onDragStart={() => handlers.onDragStart(task.id)}
+              onDragEnd={handlers.onDragEnd}
             />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAdding(true)}
-              className="flex h-8 items-center gap-1.5 rounded-md px-2 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
-            >
-              <Plus className="size-4" /> Add task
-            </button>
-          ))}
-      </div>
+          </li>
+        ))}
+        {drop && drop.beforeId === null && indicator}
+      </ul>
+      {!readOnly && adding && (
+        <NewTaskInput
+          onSubmit={(title) => actions.createTask(project.id, { title, status })}
+          onDone={() => setAdding(false)}
+        />
+      )}
     </section>
   );
 }
@@ -1166,6 +1311,16 @@ type CardProps = {
   readOnly: boolean;
 };
 
+/** `#214` for a GitHub or GitLab pull request or issue URL, else null. */
+function numberOf(url: string | null | undefined): string | null {
+  const match = url ? /\/(?:pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
+  return match ? `#${match[1]}` : null;
+}
+
+/**
+ * A quiet card on a plate: its key, priority and people on top, the title, what blocks it, its facts as small chips,
+ * and the agent working on it at its foot. Which facts show is the view's Display panel.
+ */
 function Card({
   project,
   task,
@@ -1187,33 +1342,99 @@ function Card({
   const estimate = estimateOf(project.tasks, task).total;
   const due = dueLabel(task);
   const list = checklist(task.description);
-  let edge = 'border-border';
-  if (selected || picked) edge = 'border-accent';
-  else if (focused) edge = 'border-border-strong';
   const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
   const claim = useClaim(task.id);
   const { fields, agentsOf } = useCardDisplay();
   const show = (field: CardField) => fields.has(field);
   const agents = show('agents') ? agentsOf(task.id) : [];
-  // Worked on now, whatever the column: an agent of this Mac, or one holding the task on a shared board.
-  const running = show('agents') && (agents.some((a) => a.status === 'working') || Boolean(claim?.agent));
   const comments = task.comments?.length ?? 0;
   const tags = show('tags') ? (task.tags ?? []) : [];
-  const head = (show('key') && task.number) || show('type') || (show('priority') && task.priority) || running;
-  const meta =
-    (show('due') && due) ||
-    (show('estimate') && estimate) ||
-    (show('version') && task.version) ||
-    (show('services') && service) ||
-    (show('checklist') && list.total > 0) ||
-    (show('links') && (task.pullRequest || task.issue)) ||
-    (show('comments') && comments > 0) ||
-    tags.length > 0 ||
-    agents.length > 0 ||
-    (show('assignees') && people.length > 0);
+  const assignees = show('assignees') ? people : [];
+  const blocker = waiting[0];
+
+  let ring =
+    'shadow-[inset_0_0_0_1px_var(--color-border)] hover:shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-8px_var(--ava-glass-depth)]';
+  if (selected || picked) ring = 'shadow-[inset_0_0_0_1.5px_var(--color-accent)]';
+  else if (focused) ring = 'shadow-[inset_0_0_0_1.5px_var(--color-border-strong)]';
+
+  const chips = [
+    show('services') && service && (
+      <span key="service" className={CHIP} title={services.map((s) => s.name).join(', ')}>
+        <span className="truncate">{service.name}</span>
+        {services.length > 1 && <span className="num">+{services.length - 1}</span>}
+      </span>
+    ),
+    show('due') && due && (
+      <span key="due" className={`${CHIP} ${due.late ? 'bg-danger/10 text-danger' : ''}`}>
+        <CalendarDays />
+        {due.text}
+      </span>
+    ),
+    show('estimate') && estimate ? (
+      <span key="estimate" className={CHIP} title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}>
+        <Timer />
+        <span className="num">{formatDuration(estimate)}</span>
+      </span>
+    ) : null,
+    show('subTasks') && total > 0 && (
+      <span
+        key="subTasks"
+        className={`${CHIP} ${done === total ? 'bg-success/10 text-success' : ''}`}
+        title={`${done} of ${total} sub-tasks done`}
+      >
+        <CircleCheck />
+        <span className="num">
+          {done}/{total}
+        </span>
+      </span>
+    ),
+    show('checklist') && list.total > 0 && (
+      <span key="checklist" className={CHIP} title="Checklist items done">
+        <ListChecks />
+        <span className="num">
+          {list.done}/{list.total}
+        </span>
+      </span>
+    ),
+    show('version') && task.version && (
+      <span key="version" className={CHIP} title="Version">
+        <Tag />
+        {task.version}
+      </span>
+    ),
+    show('links') && task.pullRequest && (
+      <span key="pr" className={CHIP} title="Linked pull request">
+        <GitPullRequest />
+        {numberOf(task.pullRequest) ?? 'Pull request'}
+      </span>
+    ),
+    show('links') && task.issue && (
+      <span key="issue" className={CHIP} title="Linked issue">
+        <CircleDot />
+        {numberOf(task.issue) ?? 'Issue'}
+      </span>
+    ),
+    show('comments') && comments > 0 && (
+      <span key="comments" className={CHIP} title="Comments">
+        <MessageSquare />
+        <span className="num">{comments}</span>
+      </span>
+    ),
+    ...tags.slice(0, 3).map((tag) => (
+      <span key={`tag:${tag}`} className={CHIP}>
+        <span className={`size-1.5 shrink-0 rounded-full ${tagDot(tag)}`} aria-hidden />
+        <span className="truncate">{tag}</span>
+      </span>
+    )),
+    tags.length > 3 && (
+      <span key="tags+" className={CHIP} title={tags.slice(3).join(', ')}>
+        +{tags.length - 3}
+      </span>
+    ),
+  ].filter(Boolean);
 
   return (
-    // A div, not a button: the agents' pill inside it is a button of its own.
+    // A div, not a button: the agent's line inside it is a button of its own.
     <div
       role="button"
       tabIndex={0}
@@ -1234,103 +1455,40 @@ function Card({
       }}
       onDragEnd={onDragEnd}
       aria-pressed={selected || picked}
-      className={`relative flex w-full cursor-default flex-col gap-1.5 overflow-hidden rounded-lg border px-3 pt-2 pb-2.5 text-left transition-colors duration-100 outline-none hover:border-border-strong focus-visible:border-accent ${picked ? 'bg-accent/8' : 'bg-panel'} ${edge} ${focused ? 'ring-1 ring-border-strong' : ''} ${dragging ? 'opacity-40' : ''}`}
+      className={`rounded-plate relative flex w-full cursor-default flex-col gap-[7px] px-3 pt-2.5 pb-[11px] text-left transition-[box-shadow,transform,opacity] duration-150 ease-out outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.985] ${
+        picked ? 'bg-[color-mix(in_oklab,var(--color-accent)_10%,var(--color-panel))]' : 'bg-panel'
+      } ${ring} ${dragging ? 'opacity-40' : ''}`}
     >
-      {head && (
-        <span className="flex h-4 items-center gap-1.5 text-muted">
+      {(show('type') ||
+        (show('key') && task.number) ||
+        (show('priority') && task.priority) ||
+        assignees.length > 0) && (
+        <span className="flex h-[18px] items-center gap-1.5 text-muted">
           {show('type') && <TaskTypeIcon type={typeOf(task)} />}
           {show('key') && task.number ? (
-            <span className="font-mono text-[11px] tabular-nums">{keyOf(project, task)}</span>
+            <span className="num font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
           ) : null}
-          {running && (
-            <span role="img" aria-label="Being worked on" title="An agent is working on it" className="text-accent">
-              <Spinner className="size-3" />
-            </span>
-          )}
-          {show('priority') && task.priority && <PriorityIcon priority={task.priority} className="ml-auto" />}
+          {show('priority') && task.priority && <PriorityIcon priority={task.priority} />}
+          <span className="flex-1" />
+          {assignees.length > 0 && <AvatarStack people={assignees} size={18} />}
         </span>
       )}
-      <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
-      {waiting.length > 0 && (
+      <span className={`line-clamp-3 leading-[18px] font-medium ${task.status === 'done' ? 'text-muted' : ''}`}>
+        {task.title}
+      </span>
+      {blocker && (
         <span
           className="flex min-w-0 items-center gap-1.5 text-xs text-warning"
           title={`Waiting on ${waiting.map((t) => t.title).join(', ')}`}
         >
           <Ban className="size-3.5 shrink-0" />
-          <span className="truncate">Blocked by {waiting[0]?.title}</span>
-          {waiting.length > 1 && <span className="shrink-0">+{waiting.length - 1}</span>}
+          <span className="truncate">Blocked by {blocker.number ? keyOf(project, blocker) : blocker.title}</span>
+          {waiting.length > 1 && <span className="num shrink-0">+{waiting.length - 1}</span>}
         </span>
       )}
       {claim && <ClaimChip claim={claim} />}
-      {meta && (
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted">
-          {show('due') && due && (
-            <span className={`flex shrink-0 items-center gap-1 ${due.late ? 'text-danger' : ''}`}>
-              <CalendarDays className="size-3.5" />
-              {due.text}
-            </span>
-          )}
-          {show('estimate') && estimate ? (
-            <span
-              className="flex shrink-0 items-center gap-1 tabular-nums"
-              title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}
-            >
-              <Timer className="size-3.5" />
-              {formatDuration(estimate)}
-            </span>
-          ) : null}
-          {show('version') && task.version && (
-            <span className="shrink-0 rounded border border-border px-1.5 text-[11px] leading-4">{task.version}</span>
-          )}
-          {show('services') && service && (
-            <span className="flex min-w-0 items-center gap-1">
-              {service.repo?.provider === 'github' ? (
-                <GitHubMark className="size-3.5 shrink-0" />
-              ) : (
-                <GitBranch className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate">{service.name}</span>
-              {services.length > 1 && (
-                <span className="shrink-0 tabular-nums" title={services.map((s) => s.name).join(', ')}>
-                  +{services.length - 1}
-                </span>
-              )}
-            </span>
-          )}
-          {show('checklist') && list.total > 0 && (
-            <span
-              className={`flex shrink-0 items-center gap-1 tabular-nums ${list.done === list.total ? 'text-foreground' : ''}`}
-              title="Checklist items done"
-            >
-              <ListChecks className="size-3.5" />
-              {list.done}/{list.total}
-            </span>
-          )}
-          {show('links') && (task.pullRequest || task.issue) && (
-            <span className="flex shrink-0 items-center gap-1.5">
-              {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
-              {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
-            </span>
-          )}
-          {show('comments') && comments > 0 && (
-            <span className="flex shrink-0 items-center gap-1 tabular-nums" title="Comments">
-              <MessageSquare className="size-3.5" />
-              {comments}
-            </span>
-          )}
-          {tags.slice(0, 3).map((tag) => (
-            <TagChip key={tag} tag={tag} />
-          ))}
-          {tags.length > 3 && <span className="text-[11px] tabular-nums">+{tags.length - 3}</span>}
-          {(agents.length > 0 || (show('assignees') && people.length > 0)) && (
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              <AgentsPill agents={agents} />
-              {show('assignees') && <AvatarStack people={people} size={18} />}
-            </span>
-          )}
-        </span>
-      )}
-      {show('subTasks') && <SubTaskBar done={done} total={total} />}
+      {chips.length > 0 && <span className="flex flex-wrap gap-1">{chips}</span>}
+      {agents.length > 0 && <AgentLine agents={agents} />}
     </div>
   );
 }

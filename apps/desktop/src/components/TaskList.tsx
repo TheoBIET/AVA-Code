@@ -60,6 +60,7 @@ import { TagChip, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
 import { AgentsPill, useCardDisplay, useTaskMenu } from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
+import { IconButton } from './ui';
 
 type Props = {
   project: Project;
@@ -68,6 +69,8 @@ type Props = {
   tasks: Task[];
   groupBy: TaskGroupBy;
   onOpen: (id: string) => void;
+  /** Asks for a title field in the Todo group (or the first) when it changes: the toolbar's New task. */
+  newTask?: number;
 };
 
 export type Group = {
@@ -184,7 +187,7 @@ function loadSort(): Sort {
 
 /** The grid of a row: the name, then the shown columns. */
 const gridOf = (columns: ColumnId[]): CSSProperties => ({
-  gridTemplateColumns: ['minmax(220px,1fr)', ...columns.map((id) => COLUMN_DEFS.find((c) => c.id === id)?.width)].join(
+  gridTemplateColumns: ['minmax(300px,1fr)', ...columns.map((id) => COLUMN_DEFS.find((c) => c.id === id)?.width)].join(
     ' ',
   ),
 });
@@ -211,7 +214,7 @@ function sortTasks(tasks: Task[], sort: Sort, rowOf: (task: Task) => Row): Task[
 }
 
 /** The tasks as rows, ClickUp-like: in collapsible groups, sub-tasks folded under their task. */
-export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
+export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0 }: Props) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState<string | null>(null);
   const toggle = (id: string) =>
@@ -223,6 +226,19 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
     });
   const nameOf = useAssigneeOf(project);
   const groups = groupsOf(project, tasks, groupBy, nameOf);
+  const [asked, setAsked] = useState(newTask);
+  if (asked !== newTask) {
+    setAsked(newTask);
+    const target = groups.find((g) => g.add.status === 'todo') ?? groups[0];
+    if (target) {
+      setAdding(target.id);
+      setFolded((set) => {
+        const next = new Set(set);
+        next.delete(target.id);
+        return next;
+      });
+    }
+  }
   // Tasks ticked for a change to all of them at once.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const select = (id: string) =>
@@ -288,42 +304,45 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
   };
 
   return (
-    <div className="@container relative flex min-h-0 flex-1 flex-col overflow-auto px-4 pt-2 pb-6">
+    <div className="@container relative flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-4 pt-1 pb-6">
       {groups.map((group) => {
         const closed = folded.has(group.id);
+        const estimate = estimateTotal(group.tasks, project.tasks);
         return (
-          <section key={group.id} aria-label={group.label} className="mt-3 flex flex-col">
-            <header className="group/header flex h-9 items-center gap-2">
+          <section key={group.id} aria-label={group.label} className="flex flex-col gap-1.5">
+            <header className="group/header flex h-8 items-center gap-2 pl-1">
               <button
                 type="button"
+                aria-expanded={!closed}
                 aria-label={closed ? `Show ${group.label}` : `Hide ${group.label}`}
                 onClick={() => toggle(group.id)}
-                className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+                className="rounded-control flex h-7 press items-center gap-2 pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
               >
-                {closed ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
-              </button>
-              <span className="flex items-center gap-2 rounded-md bg-hover px-2 py-1 text-[13px] font-medium">
+                <ChevronRight
+                  className={`size-3.5 text-faint transition-transform duration-150 ${closed ? '' : 'rotate-90'}`}
+                />
                 {group.icon}
                 {group.label}
-              </span>
-              <span className="text-[13px] text-muted tabular-nums">{group.tasks.length}</span>
-              {estimateTotal(group.tasks, project.tasks) !== null && (
-                <span className="text-[13px] text-muted tabular-nums">
-                  · {formatDuration(estimateTotal(group.tasks, project.tasks) ?? 0)}
-                </span>
-              )}
+                <span className="num font-normal text-faint">{group.tasks.length}</span>
+                {estimate !== null && <span className="num font-normal text-faint">{formatDuration(estimate)}</span>}
+              </button>
               {!readOnly && (
-                <button
-                  type="button"
+                <IconButton
+                  label={`Add a task to ${group.label}`}
+                  size="sm"
                   onClick={() => setAdding(group.id)}
-                  className="flex h-7 items-center gap-1 rounded px-2 text-[13px] text-muted opacity-0 group-hover/header:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
+                  className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
                 >
-                  <Plus className="size-3.5" /> Add task
-                </button>
+                  <Plus />
+                </IconButton>
               )}
             </header>
-            {!closed && (
-              <div role="table" aria-label={group.label} className="flex flex-col">
+            {!closed && (group.tasks.length > 0 || adding === group.id) && (
+              <div
+                role="table"
+                aria-label={group.label}
+                className="rounded-plate flex w-fit min-w-full flex-col overflow-hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
+              >
                 {group.tasks.length > 0 && (
                   <div
                     role="row"
@@ -338,7 +357,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                       aria-label="Choose the columns"
                       title="Choose the columns"
                       onClick={columnsMenu}
-                      className="absolute right-1 grid size-6 place-items-center rounded text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
+                      className="rounded-control absolute right-1 grid size-6 place-items-center text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
                     >
                       <Settings2 className="size-3.5" />
                     </button>
@@ -359,7 +378,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen }: Props) {
                   />
                 ))}
                 {adding === group.id && !readOnly && (
-                  <div className="py-1.5 pl-8">
+                  <div className="p-1.5 pl-8">
                     <NewTaskInput
                       onSubmit={(title) => actions.createTask(project.id, { title, ...group.add })}
                       onDone={() => setAdding(null)}
@@ -398,9 +417,9 @@ export function BulkBar({
   const versions = versionsOf(project.tasks);
   const everyone = useEveryone(project);
   const button =
-    'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground';
+    'flex h-7 press items-center gap-1.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-hover hover:text-foreground';
   return (
-    <div className="sticky bottom-2 z-10 mx-auto mt-4 flex animate-pop items-center gap-1 rounded-lg border border-border-strong bg-panel p-1 pl-3 shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+    <div className="rounded-glass glass sticky bottom-2 z-10 mx-auto mt-4 flex animate-lift items-center gap-1 p-1 pl-3 glass-strong">
       <span className="pr-2 text-[13px] tabular-nums">{tasks.length} selected</span>
       <button
         type="button"
@@ -530,7 +549,7 @@ export function BulkBar({
         type="button"
         aria-label="Clear the selection"
         onClick={onDone}
-        className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground"
+        className="rounded-control grid size-7 press place-items-center text-muted hover:bg-hover hover:text-foreground"
       >
         <X className="size-3.5" />
       </button>
@@ -724,8 +743,8 @@ function Rows({
           if (e.key === 'Enter') onOpen(task.id);
         }}
         style={{ ...gridOf(columns), paddingLeft: 8 + depth * 22 }}
-        className={`group/row grid h-10 cursor-pointer items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 ${
-          ticked ? 'bg-accent/8' : 'hover:bg-hover/60'
+        className={`group/row grid h-11 cursor-default items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 outline-none last:border-b-0 focus-visible:bg-hover ${
+          ticked ? 'bg-accent-soft' : 'hover:bg-hover'
         }`}
       >
         <span role="cell" className="flex min-w-0 items-center gap-2">
@@ -764,9 +783,9 @@ function Rows({
           <AgentsPill agents={agents} compact />
           <TaskTypeIcon type={typeOf(task)} />
           {task.number ? (
-            <span className="shrink-0 font-mono text-[11px] text-muted">{keyOf(project, task)}</span>
+            <span className="num shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
           ) : null}
-          <span className={`min-w-16 truncate ${task.status === 'done' ? 'text-muted line-through' : ''}`}>
+          <span className={`min-w-16 truncate font-medium ${task.status === 'done' ? 'text-muted line-through' : ''}`}>
             {task.title}
           </span>
           {claim && (

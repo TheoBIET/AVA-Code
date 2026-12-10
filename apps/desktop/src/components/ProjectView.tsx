@@ -533,7 +533,8 @@ export function ProjectView({
               <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
               <span className="truncate">{PROJECT_TABS.find((t) => t.id === tab)?.label}</span>
             </nav>
-            <div className="ml-auto flex items-center gap-0.5">
+            {/* Last, whatever the view adds to the bar after it (the board's tools). */}
+            <div className="order-last ml-auto flex items-center gap-0.5">
               <IconButton
                 label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
                 aria-pressed={explorer}

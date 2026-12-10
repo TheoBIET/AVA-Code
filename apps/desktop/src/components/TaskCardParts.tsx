@@ -101,21 +101,6 @@ export function useTaskAgents(project: Project): (taskId: string) => TaskAgent[]
   return useCallback((taskId: string) => agentsOn(agents, tasks, taskId), [agents, tasks]);
 }
 
-/** A small arc that turns while something works; still under reduced motion. */
-export function Spinner({ className = 'size-3.5' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      aria-hidden="true"
-      className={`shrink-0 motion-safe:animate-spin ${className}`}
-    >
-      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-      <path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 const STATUS_LABELS: Record<TaskAgentStatus, string> = {
   working: 'working',
   waiting: 'waiting for you',
@@ -193,21 +178,70 @@ export function AgentsPill({
   );
 }
 
-/** The sub-tasks' progress as a 2 px bar along the card's bottom edge, inside its radius. */
-export function SubTaskBar({ done, total }: { done: number; total: number }) {
-  if (total === 0) return null;
+/** A card's small fact (a service, a date, a count): a quiet chip on the plate's tint. */
+export const CHIP =
+  'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-chip bg-hover px-1.5 text-[11.5px] whitespace-nowrap text-muted [&_svg]:size-3 [&_svg]:shrink-0';
+
+/** The most pressing first: an agent waiting for you, then one at work, then one done. */
+const URGENCY: Record<TaskAgentStatus, number> = { waiting: 0, working: 1, done: 2 };
+
+/**
+ * The agent on a card, at its foot: its creature, its name and what it does, on a line of its own under a hairline.
+ * Waiting for you, the line takes the amber tint. With several agents, the most pressing shows and the others count;
+ * a click opens its session, or lists them all.
+ */
+export function AgentLine({ agents }: { agents: TaskAgent[] }) {
+  const { onOpenAgent } = useCardDisplay();
+  const { openMenuAt } = useOverlay();
+  const sorted = [...agents].sort((a, b) => URGENCY[a.status] - URGENCY[b.status]);
+  const lead = sorted[0];
+  if (!lead) return null;
+  const since = elapsedLabel(lead.since);
+
+  const only = sorted.length === 1 ? lead : null;
+
+  function open(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    if (only) return onOpenAgent(only);
+    const box = event.currentTarget.getBoundingClientRect();
+    openMenuAt(
+      box.left,
+      box.bottom + 4,
+      sorted.map((agent) => ({
+        label: agent.name,
+        hint: [STATUS_LABELS[agent.status], agent.detail, elapsedLabel(agent.since)].filter(Boolean).join(' · '),
+        mark: (
+          <span className="flex w-5 shrink-0 items-center">
+            <AgentMark agent={agent} size={18} />
+          </span>
+        ),
+        onSelect: () => onOpenAgent(agent),
+      })),
+    );
+  }
+
+  const tone = {
+    waiting: 'bg-warning/10 text-warning hover:bg-warning/15',
+    working: 'text-foreground hover:bg-hover',
+    done: 'text-muted hover:bg-hover hover:text-foreground',
+  }[lead.status];
   return (
-    <span
-      role="progressbar"
-      aria-label="Sub-tasks done"
-      aria-valuemin={0}
-      aria-valuemax={total}
-      aria-valuenow={done}
-      title={`${done} of ${total} sub-tasks done`}
-      className="absolute inset-x-0 bottom-0 h-0.5 bg-border"
+    <button
+      type="button"
+      onClick={open}
+      onKeyDown={(e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && e.stopPropagation()}
+      onDragStart={(e) => e.preventDefault()}
+      draggable={false}
+      title={sorted.length > 1 ? 'Show the agents on this task' : `Open ${lead.name}’s session`}
+      className={`rounded-b-plate -mx-3 mt-0.5 -mb-[11px] flex min-w-0 cursor-default items-center gap-2 px-3 pt-2 pb-[9px] text-left text-xs shadow-[0_-1px_0_var(--color-border)] transition-colors duration-100 ${tone}`}
     >
-      <span className="block h-full bg-accent" style={{ width: `${(done / total) * 100}%` }} />
-    </span>
+      <AgentMark agent={lead} size={18} />
+      <span className="min-w-0 truncate">
+        <span className="font-medium">{lead.name}</span> {STATUS_LABELS[lead.status]}
+      </span>
+      {since && <span className="num shrink-0 opacity-70">· {since}</span>}
+      {sorted.length > 1 && <span className="num ml-auto shrink-0 opacity-70">+{sorted.length - 1}</span>}
+    </button>
   );
 }
 
@@ -245,15 +279,17 @@ export function CardFieldsButton({
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
+        title="Card fields"
+        className="rounded-control flex h-7 press items-center gap-1.5 px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
       >
-        <SlidersHorizontal className="size-3.5" /> Display
+        <SlidersHorizontal className="size-4 shrink-0" />
+        <span className="max-[1280px]:hidden">Display</span>
       </button>
       {open && (
         <div
           role="dialog"
           aria-label="Card fields"
-          className="absolute top-full right-0 z-30 mt-1.5 flex w-56 origin-top-right animate-pop flex-col rounded-lg border border-border-strong bg-panel p-1 text-[13px] shadow-[0_8px_24px_rgb(0_0_0/0.22),0_1px_3px_rgb(0_0_0/0.12)]"
+          className="rounded-plate glass absolute top-full right-0 z-30 mt-1.5 flex w-56 origin-top-right animate-lift flex-col p-[5px] text-[13px] glass-strong"
         >
           <span className="flex h-7 items-center px-2 text-xs text-muted">Card fields</span>
           {CARD_FIELDS.map((field) => {
@@ -265,7 +301,7 @@ export function CardFieldsButton({
                 role="menuitemcheckbox"
                 aria-checked={on}
                 onClick={() => toggle(field.id)}
-                className="flex h-7 items-center gap-2 rounded-md px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover"
+                className="rounded-control flex h-7 items-center gap-2 px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover"
               >
                 <span
                   className={`grid size-4 shrink-0 place-items-center rounded-[4px] border ${on ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
@@ -281,7 +317,7 @@ export function CardFieldsButton({
             type="button"
             disabled={defaults}
             onClick={() => onChange(DEFAULT_CARD_FIELDS)}
-            className="flex h-7 items-center rounded-md px-2 text-left text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent"
+            className="rounded-control flex h-7 items-center px-2 text-left text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent"
           >
             Back to the defaults
           </button>
