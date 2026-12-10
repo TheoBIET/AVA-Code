@@ -33,10 +33,10 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
         initialName={service.name}
         initialRepoUrl={service.repo?.url ?? ''}
         submitLabel="Save"
-        onSubmit={async (name, repoUrl) => {
-          const ok = await onUpdate(name, repoUrl);
-          if (ok) setEditing(false);
-          return ok;
+        onSubmit={(name, repoUrl) => {
+          // Optimistic: the new name shows at once; a refused change comes back in a toast.
+          setEditing(false);
+          return onUpdate(name, repoUrl);
         }}
         onCancel={() => setEditing(false)}
       />

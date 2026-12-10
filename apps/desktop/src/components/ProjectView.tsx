@@ -769,10 +769,10 @@ export function ProjectView({
                           {adding && (
                             <ServiceForm
                               submitLabel="Add service"
-                              onSubmit={async (name, repoUrl) => {
-                                const ok = await actions.addService(project.id, name, repoUrl);
-                                if (ok) setAdding(false);
-                                return ok;
+                              onSubmit={(name, repoUrl) => {
+                                // Optimistic: the row shows at once; a refused address comes back in a toast.
+                                setAdding(false);
+                                return actions.addService(project.id, name, repoUrl);
                               }}
                               onCancel={() => setAdding(false)}
                             />
@@ -880,9 +880,11 @@ export function ProjectView({
 function ProjectNameEditor({ project, actions, onDone }: Props & { onDone: () => void }) {
   const [name, setName] = useState(project.name);
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
-    if (await actions.updateProject(project.id, name, project.description)) onDone();
+    // Optimistic: the new name shows at once, and the old one comes back if saving fails.
+    void actions.updateProject(project.id, name, project.description);
+    onDone();
   }
 
   return (
