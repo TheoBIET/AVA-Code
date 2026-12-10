@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::State;
 
 use crate::user_settings::SettingsPath;
@@ -1548,56 +1548,6 @@ fn pending(install: &str) -> Vec<PendingSkill> {
         .collect()
 }
 
-/// An MCP server Hermes connects to (`mcp_servers` in its config.yaml). Header and variable values stay in Hermes.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct HermesMcp {
-    pub name: String,
-    pub url: Option<String>,
-    pub command: Option<String>,
-    pub args: Vec<String>,
-    pub env: Vec<String>,
-    pub headers: Vec<String>,
-    pub enabled: bool,
-}
-
-/// Prints `mcp_servers` of Hermes's config.yaml as JSON, with the YAML library of Hermes's own Python.
-const MCP_READ: &str = r#"
-import json
-from ruamel.yaml import YAML
-config = YAML(typ="safe").load(open("/opt/data/config.yaml")) or {}
-print(json.dumps(config.get("mcp_servers") or {}))
-"#;
-
-fn mcp_servers(json: &str) -> Vec<HermesMcp> {
-    let Ok(Value::Object(servers)) = serde_json::from_str::<Value>(json) else {
-        return Vec::new();
-    };
-    let keys = |v: Option<&Value>| -> Vec<String> {
-        v.and_then(Value::as_object)
-            .map(|o| o.keys().cloned().collect())
-            .unwrap_or_default()
-    };
-    servers
-        .into_iter()
-        .map(|(name, server)| HermesMcp {
-            url: server.get("url").and_then(Value::as_str).map(str::to_owned),
-            command: server.get("command").and_then(Value::as_str).map(str::to_owned),
-            args: server
-                .get("args")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|a| a.as_str().map(str::to_owned))
-                .collect(),
-            env: keys(server.get("env")),
-            headers: keys(server.get("headers")),
-            enabled: server.get("enabled").and_then(Value::as_bool).unwrap_or(true),
-            name,
-        })
-        .collect()
-}
-
 fn docker_container(install: &str) -> Result<String> {
     install
         .strip_prefix("docker:")
@@ -1605,185 +1555,105 @@ fn docker_container(install: &str) -> Result<String> {
         .ok_or_else(|| "Only a Docker install is supported here.".into())
 }
 
-/// Hermes's MCP servers.
-#[tauri::command]
-pub async fn hermes_mcp(install: String) -> Result<Vec<HermesMcp>> {
-    let container = docker_container(&install)?;
-    crate::github::blocking(move || {
-        let json = crate::docker::docker(&[
-            "exec",
-            "-u",
-            "hermes",
-            &container,
-            "/opt/hermes/.venv/bin/python",
-            "-c",
-            MCP_READ,
-        ])?;
-        Ok(mcp_servers(&json))
-    })
-    .await
-}
-
-/// An address on this Mac as the container reaches it, and back.
+/// An address on this Mac as the container reaches it.
 fn to_container(url: &str) -> String {
     url.replace("://127.0.0.1:", "://host.docker.internal:")
         .replace("://localhost:", "://host.docker.internal:")
 }
 
-fn to_mac(url: &str) -> String {
-    url.replace("://host.docker.internal:", "://127.0.0.1:")
-}
+/// Writes a project integration into Hermes: its keys into `.env` (and the terminal's passthrough, so Hermes's CLIs
+/// read them), its MCP server into `config.yaml`; `gone` are variables to take out. Read from stdin, never a command
+/// line.
+const SHARE: &str = r#"
+import json, os, sys
+from ruamel.yaml import YAML
+req = json.load(sys.stdin)
+names = set(req["set"]) | set(req["gone"])
+env_path = "/opt/data/.env"
+lines = open(env_path).read().splitlines() if os.path.exists(env_path) else []
+lines = [l for l in lines if l.split("=", 1)[0].strip() not in names]
+lines += ["%s=%s" % (k, v) for k, v in req["set"].items()]
+with open(env_path, "w") as f:
+    f.write("\n".join(lines) + "\n")
+os.chmod(env_path, 0o600)
+yaml = YAML()
+yaml.preserve_quotes = True
+yaml.indent(mapping=2, sequence=4, offset=2)
+path = "/opt/data/config.yaml"
+config = yaml.load(open(path)) or {}
+terminal = config.get("terminal") or {}
+passthrough = [n for n in (terminal.get("env_passthrough") or []) if n not in names]
+terminal["env_passthrough"] = passthrough + list(req["set"])
+config["terminal"] = terminal
+servers = config.get("mcp_servers") or {}
+servers.pop(req["name"], None)
+if req.get("server"):
+    servers[req["name"]] = req["server"]
+config["mcp_servers"] = servers
+with open(path, "w") as f:
+    yaml.dump(config, f)
+"#;
 
-/// Gives Hermes an MCP server of a project (its `.mcp.json` entry), then restarts it so its gateway connects. Values
-/// written as `${NAME}` are taken from Hermes's `.env`; set them there.
-#[tauri::command]
-pub async fn hermes_mcp_add(install: String, name: String, config: Value) -> Result<()> {
-    let container = docker_container(&install)?;
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err("An MCP server's name is letters, digits, - and _.".into());
-    }
-    let mut sets: Vec<(String, String)> = Vec::new();
-    if let Some(url) = config.get("url").and_then(Value::as_str) {
-        sets.push(("url".into(), to_container(url)));
-    } else if let Some(command) = config.get("command").and_then(Value::as_str) {
-        sets.push(("command".into(), command.into()));
-        if let Some(args) = config.get("args").filter(|a| a.is_array()) {
-            sets.push(("args".into(), args.to_string()));
-        }
-    } else {
-        return Err("This server has neither a url nor a command.".into());
-    }
-    for field in ["env", "headers"] {
-        for (key, value) in config.get(field).and_then(Value::as_object).into_iter().flatten() {
-            if let Some(value) = value.as_str() {
-                sets.push((format!("{field}.{key}"), value.into()));
-            }
-        }
-    }
-    crate::github::blocking(move || {
-        for (key, value) in &sets {
-            hermes_cli(
-                &container,
-                &["config", "set", &format!("mcp_servers.{name}.{key}"), value],
-            )?;
-        }
-        crate::docker::docker(&["restart", &container]).map(drop)
-    })
-    .await
-}
-
-/// Takes an MCP server away from Hermes, then restarts it.
-#[tauri::command]
-pub async fn hermes_mcp_remove(install: String, name: String) -> Result<()> {
-    let container = docker_container(&install)?;
-    crate::github::blocking(move || {
-        hermes_cli(&container, &["config", "unset", &format!("mcp_servers.{name}")])?;
-        crate::docker::docker(&["restart", &container]).map(drop)
-    })
-    .await
-}
-
-/// Hermes's MCP server as a project's `.mcp.json` entry, to share it with the project's agents: addresses of the
-/// container's host become this Mac's, and header and variable values are left as `${NAME}`, to set on this Mac.
-#[tauri::command]
-pub async fn hermes_mcp_entry(install: String, name: String) -> Result<Value> {
-    let server = hermes_mcp(install)
-        .await?
-        .into_iter()
-        .find(|s| s.name == name)
-        .ok_or("Hermes has no such MCP server.")?;
-    Ok(mcp_entry(&server))
-}
-
-fn mcp_entry(server: &HermesMcp) -> Value {
-    let placeholders = |keys: &[String]| -> Value {
-        keys.iter()
-            .map(|k| (k.clone(), Value::from(format!("${{{k}}}"))))
-            .collect::<serde_json::Map<_, _>>()
-            .into()
-    };
+/// An integration's server (`.mcp.json` form) as Hermes's config writes it.
+fn hermes_entry(server: &Value) -> Value {
     let mut entry = serde_json::Map::new();
-    if let Some(url) = &server.url {
-        entry.insert("type".into(), "http".into());
-        entry.insert("url".into(), to_mac(url).into());
-    } else {
-        entry.insert("command".into(), server.command.clone().unwrap_or_default().into());
-        entry.insert("args".into(), server.args.clone().into());
+    if let Some(url) = server.get("url").and_then(Value::as_str) {
+        entry.insert("url".into(), Value::String(to_container(url)));
     }
-    if !server.env.is_empty() {
-        entry.insert("env".into(), placeholders(&server.env));
+    for field in ["headers", "command", "args", "env"] {
+        if let Some(value) = server.get(field) {
+            entry.insert(field.into(), value.clone());
+        }
     }
-    if !server.headers.is_empty() {
-        entry.insert("headers".into(), placeholders(&server.headers));
-    }
-    entry.into()
+    Value::Object(entry)
 }
 
-/// An app Hermes reaches through Nous Portal (Gmail, Linear, Notion…), and whether an account of it is connected.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct HermesApp {
-    pub id: String,
-    pub connected: bool,
-    /// What Hermes says of it: `connected`, `not connected`, `2 accounts`…
-    pub status: String,
+fn write_integration(container: &str, request: &Value) -> Result<()> {
+    pipe(
+        &[
+            "exec",
+            "-i",
+            "-u",
+            "hermes",
+            container,
+            "/opt/hermes/.venv/bin/python",
+            "-c",
+            SHARE,
+        ],
+        &request.to_string(),
+    )?;
+    crate::docker::docker(&["restart", container]).map(drop)
 }
 
-fn apps(text: &str) -> Vec<HermesApp> {
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            let (id, status) = line.split_once(char::is_whitespace)?;
-            let status = status.trim();
-            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-                return None;
-            }
-            Some(HermesApp {
-                id: id.to_owned(),
-                connected: !status.starts_with("not ") && !status.is_empty(),
-                status: status.to_owned(),
-            })
-        })
-        .collect()
+/// Gives Hermes a project's integration: `keys` (named for the project) and its server, then restarts it.
+pub(crate) async fn share_integration(
+    install: &str,
+    name: &str,
+    keys: std::collections::BTreeMap<String, String>,
+    gone: Vec<String>,
+    server: Option<Value>,
+) -> Result<()> {
+    let container = docker_container(install)?;
+    let request = json!({
+        "name": name,
+        "set": keys,
+        "gone": gone,
+        "server": server.as_ref().map(hermes_entry),
+    });
+    crate::github::blocking(move || write_integration(&container, &request)).await
 }
 
-/// The apps Hermes can use through Nous Portal, and which are connected.
-#[tauri::command]
-pub async fn hermes_apps(install: String) -> Result<Vec<HermesApp>> {
-    let container = docker_container(&install)?;
-    crate::github::blocking(move || Ok(apps(&hermes_cli(&container, &["connectors", "list"])?))).await
+/// Takes a project's integration back from Hermes: its variables and its server.
+pub(crate) async fn unshare_integration(install: &str, name: &str, gone: Vec<String>) -> Result<()> {
+    let container = docker_container(install)?;
+    let request = json!({ "name": name, "set": {}, "gone": gone, "server": null });
+    crate::github::blocking(move || write_integration(&container, &request)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn reads_apps_and_mcp_servers() {
-        let list = apps("gmail                      not connected\nlinear                     connected (work)\n\n");
-        assert_eq!(list.len(), 2);
-        assert!(!list[0].connected && list[1].connected);
-        assert_eq!(list[1].status, "connected (work)");
-        let servers = mcp_servers(
-            r#"{"ava-boards":{"url":"http://host.docker.internal:9130/mcp","headers":{"X-Ava-Member":"hermes"}},
-                "fs":{"command":"npx","args":["-y","@x/fs"],"env":{"TOKEN":"secret"},"enabled":false}}"#,
-        );
-        assert_eq!(servers.len(), 2);
-        let boards = servers.iter().find(|s| s.name == "ava-boards").unwrap();
-        let entry = mcp_entry(boards);
-        assert_eq!(entry["url"], "http://127.0.0.1:9130/mcp");
-        assert_eq!(entry["headers"]["X-Ava-Member"], "${X-Ava-Member}");
-        let fs = servers.iter().find(|s| s.name == "fs").unwrap();
-        assert!(!fs.enabled);
-        assert_eq!(mcp_entry(fs)["env"]["TOKEN"], "${TOKEN}");
-        assert_eq!(
-            to_container("http://localhost:3000/mcp"),
-            "http://host.docker.internal:3000/mcp"
-        );
-    }
-
-    /// Against a throwaway container: `docker run -d --name ava-hermes-probe nousresearch/hermes-agent:v1.0.0 gateway
-    /// run`, then `cargo test -- --ignored links_a_vault`.
     #[test]
     #[ignore = "needs Docker and the ava-hermes-probe container"]
     fn links_a_vault() {

@@ -28,6 +28,7 @@ mod hermes;
 mod ide;
 mod imports;
 mod inline_edit;
+mod integrations;
 mod launch;
 mod lint;
 mod lsp;
@@ -314,6 +315,8 @@ pub fn run() {
             mcp::project_mcp,
             mcp::search_mcp,
             mcp::add_mcp,
+            integrations::integration_connect,
+            integrations::integration_disconnect,
             code::read_file,
             code::read_image,
             code::write_file,
@@ -420,11 +423,6 @@ pub fn run() {
             hermes::hermes_sign_in,
             hermes::hermes_state,
             hermes::hermes_dashboard_sign_in,
-            hermes::hermes_mcp,
-            hermes::hermes_mcp_add,
-            hermes::hermes_mcp_remove,
-            hermes::hermes_mcp_entry,
-            hermes::hermes_apps,
             hermes::hermes_providers,
             hermes::hermes_add_key,
             hermes::hermes_cron,

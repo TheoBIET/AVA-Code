@@ -271,21 +271,17 @@ export type HermesCronJob = {
   lastError: string | null;
 };
 
-/** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
-/** An MCP server Hermes connects to; header and variable values stay in Hermes. */
-export type HermesMcp = {
-  name: string;
-  url: string | null;
-  command: string | null;
-  args: string[];
-  env: string[];
-  headers: string[];
-  enabled: boolean;
+/** An integration a project has connected (lib/integrations.ts's catalog). */
+export type ProjectIntegration = {
+  id: string;
+  keys: string[];
+  /** Its MCP server is in the folder's `.mcp.json`. */
+  server: boolean;
+  /** The Hermes install it was given to. */
+  hermes: string | null;
 };
 
-/** An app Hermes reaches through Nous Portal, and whether an account of it is connected. */
-export type HermesApp = { id: string; connected: boolean; status: string };
-
+/** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
 export type HermesSignIn = { username: string; password: string };
 
 /** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
@@ -466,6 +462,8 @@ export type Project = {
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
+  /** Its integrations; their keys are in the keychain, only their names here. */
+  integrations?: ProjectIntegration[];
   /** The website's favicon as a `data:` URL: the project's logo. */
   icon: string | null;
   /** The project's folder on this Mac, where its skills are installed. */
@@ -1324,12 +1322,6 @@ export type Backend = {
   /** `ready`, `starting` or `down`. */
   hermesState: (install: string, url: string | null) => Promise<'ready' | 'starting' | 'down'>;
   hermesDashboardSignIn: (install: string, label: string) => Promise<void>;
-  hermesMcp: (install: string) => Promise<HermesMcp[]>;
-  hermesMcpAdd: (install: string, name: string, config: unknown) => Promise<void>;
-  hermesMcpRemove: (install: string, name: string) => Promise<void>;
-  /** Hermes's MCP server as a project's `.mcp.json` entry. */
-  hermesMcpEntry: (install: string, name: string) => Promise<unknown>;
-  hermesApps: (install: string) => Promise<HermesApp[]>;
   /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
   localModelServers: () => Promise<LocalServer[]>;
   hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
@@ -1555,6 +1547,15 @@ export type Backend = {
   railwayUsage: (railwayProjectId: string, environmentId: string | null) => Promise<RailwayUsage>;
   /** Links a Railway project (null unlinks it). */
   setRailwayProject: (projectId: string, railwayProjectId: string | null) => Promise<void>;
+  /** Connects an integration, or updates it: an empty key keeps the one in the keychain. */
+  integrationConnect: (
+    projectId: string,
+    id: string,
+    keys: Record<string, string>,
+    server: unknown,
+    hermes: string | null,
+  ) => Promise<Project>;
+  integrationDisconnect: (projectId: string, id: string) => Promise<Project>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
@@ -1670,11 +1671,6 @@ const tauriBackend: Backend = {
   hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
   hermesState: (install, url) => invoke('hermes_state', { install, url }),
   hermesDashboardSignIn: (install, label) => invoke('hermes_dashboard_sign_in', { install, label }),
-  hermesMcp: (install) => invoke('hermes_mcp', { install }),
-  hermesMcpAdd: (install, name, config) => invoke('hermes_mcp_add', { install, name, config }),
-  hermesMcpRemove: (install, name) => invoke('hermes_mcp_remove', { install, name }),
-  hermesMcpEntry: (install, name) => invoke('hermes_mcp_entry', { install, name }),
-  hermesApps: (install) => invoke('hermes_apps', { install }),
   localModelServers: () => invoke('local_model_servers'),
   hermesModel: (install) => invoke('hermes_model', { install }),
   hermesProviders: (install) => invoke('hermes_providers', { install }),
@@ -1834,6 +1830,9 @@ const tauriBackend: Backend = {
   railwayUsage: (railwayProjectId, environmentId) =>
     invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
   setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
+  integrationConnect: (projectId, id, keys, server, hermes) =>
+    invoke('integration_connect', { projectId, id, keys, server, hermes }),
+  integrationDisconnect: (projectId, id) => invoke('integration_disconnect', { projectId, id }),
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),

@@ -36,7 +36,6 @@ import {
   type RailEntry,
   type Scm,
   type HermesConnector,
-  type HermesMcp,
   type Bot,
   type BotInput,
   type TeamMessage,
@@ -582,27 +581,6 @@ function sessionsOf(project: Project): Session[] {
 
 const delay = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const sampleHermesMcp: HermesMcp[] = [
-  {
-    name: 'ava-boards',
-    url: 'http://host.docker.internal:9130/mcp',
-    command: null,
-    args: [],
-    env: [],
-    headers: [],
-    enabled: true,
-  },
-  {
-    name: 'context7',
-    url: null,
-    command: 'npx',
-    args: ['-y', '@upstash/context7-mcp'],
-    env: [],
-    headers: [],
-    enabled: true,
-  },
-];
-
 let boardAccess: BoardAccess = { links: [], outside: true };
 
 /** Halden Store's team on the sample sync server. */
@@ -1075,42 +1053,6 @@ export const browserBackend: Backend = {
     return 'ready';
   },
   hermesDashboardSignIn: async () => {},
-  hermesMcp: async () => sampleHermesMcp.map((m) => ({ ...m })),
-  hermesMcpAdd: async (_install, name, config) => {
-    await delay();
-    const c: { url?: string; command?: string; args?: string[] } =
-      typeof config === 'object' && config !== null ? config : {};
-    sampleHermesMcp.push({
-      name,
-      url: c.url ?? null,
-      command: c.command ?? null,
-      args: c.args ?? [],
-      env: [],
-      headers: [],
-      enabled: true,
-    });
-  },
-  hermesMcpRemove: async (_install, name) => {
-    await delay();
-    sampleHermesMcp.splice(
-      sampleHermesMcp.findIndex((m) => m.name === name),
-      1,
-    );
-  },
-  hermesMcpEntry: async (_install, name) => {
-    const m = sampleHermesMcp.find((s) => s.name === name);
-    return m?.url
-      ? { type: 'http', url: m.url.replace('host.docker.internal', '127.0.0.1') }
-      : { command: m?.command, args: m?.args };
-  },
-  hermesApps: async () =>
-    ['gmail', 'googlecalendar', 'linear', 'notion', 'slack', 'github', 'sentry_mcp', 'vercel_mcp', 'stripe_mcp'].map(
-      (id) => ({
-        id,
-        connected: id === 'linear' || id === 'gmail',
-        status: id === 'linear' || id === 'gmail' ? 'connected' : 'not connected',
-      }),
-    ),
   hermesWriteSoul: async () => {
     await delay();
   },
@@ -2102,6 +2044,24 @@ export const browserBackend: Backend = {
   setRailwayProject: async (projectId, railwayProjectId) => {
     const next = save({ ...find(projectId), railwayProjectId });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
+  integrationConnect: async (projectId, id, keys, server, hermes) => {
+    await delay(700);
+    const project = find(projectId);
+    const integration = { id, keys: Object.keys(keys), server: Boolean(server), hermes };
+    const next = save({
+      ...project,
+      integrations: [...(project.integrations ?? []).filter((i) => i.id !== id), integration],
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  integrationDisconnect: async (projectId, id) => {
+    await delay();
+    const project = find(projectId);
+    const next = save({ ...project, integrations: (project.integrations ?? []).filter((i) => i.id !== id) });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
   },
   connectGitHub: async () => {
     await delay();

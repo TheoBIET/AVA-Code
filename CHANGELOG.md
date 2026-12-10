@@ -20,6 +20,20 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.21 (2026-12-10)
+
+### New
+
+- **Integrations, connected once.** Settings › your project › Integrations: Railway, Supabase, Neon, Sentry, Linear,
+  Notion, Stripe and twenty more, by category, with their logos. Paste a key once: the project's agents get it in their
+  terminals and the service's MCP server in `.mcp.json`, Hermes gets the same for this project, and AVA uses it where
+  it can (Railway's key opens the Railway tab without the CLI's login). Keys stay in your Mac's keychain.
+
+### Improved
+
+- **The Home's Integrations tab is gone**: integrations moved to Settings. The global "Integrations" settings page is
+  now "Boards and skills".
+
 ## 0.4.0-exp.20 (2026-12-10)
 
 - **Shared projects (first version).** Share a project's board with your team from Settings › Sharing. It lives on a sync server you pick, and everyone who joins sees the same tasks live. Teammates join with the link (⌘K › Join a shared project). Owners approve each request as a member or a viewer, or let anyone who can push to the repository in at once. Agents claim a task before working on it, so two agents never take the same one. The card shows who holds it, and an owner can take over. Offline or as a viewer, the board is read-only. Your edits are kept and sent once it reconnects.

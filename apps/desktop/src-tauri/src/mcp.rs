@@ -208,6 +208,28 @@ pub fn remove_mcp(store: State<'_, Store>, project_id: String, key: String) -> R
     write_root(&file, &root)
 }
 
+/// Writes a server into a folder's `.mcp.json` under `key`, replacing the one there: an integration's.
+pub(crate) fn put(dir: &Path, key: &str, config: Value) -> Result<()> {
+    validate(key, &config)?;
+    let file = dir.join(FILE);
+    let mut root = read_root(&file)?;
+    servers_of(&mut root)?.insert(key.to_owned(), config);
+    write_root(&file, &root)
+}
+
+/// Takes a server out of a folder's `.mcp.json`, if it is there.
+pub(crate) fn take(dir: &Path, key: &str) -> Result<()> {
+    let file = dir.join(FILE);
+    if !file.exists() {
+        return Ok(());
+    }
+    let mut root = read_root(&file)?;
+    if servers_of(&mut root)?.shift_remove(key).is_some() {
+        write_root(&file, &root)?;
+    }
+    Ok(())
+}
+
 fn read_root(file: &Path) -> Result<Value> {
     match fs::read_to_string(file) {
         Ok(text) => serde_json::from_str(&text).map_err(|_| format!("{FILE} is not valid JSON: fix it first.")),

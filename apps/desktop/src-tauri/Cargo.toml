@@ -50,6 +50,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
   "NSResponder",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+# Integrations' keys, kept in the login keychain rather than in ava.json.
+security-framework = "3"
 
 [dev-dependencies]
 # The shared boards' tests run the real sync server in-process.

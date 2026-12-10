@@ -88,6 +88,10 @@ fn ambient_env(
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
     }
     env.push((crate::board::MEMBER_VARIABLE.to_owned(), member.map(str::to_owned)));
+    // The project's integrations: their keys, for its agents' MCP servers and CLIs.
+    if let Some(store) = app.try_state::<Store>() {
+        env.extend(crate::integrations::env(&store, project_id));
+    }
     if let Some(ide) = app
         .try_state::<Option<crate::ide::Ide>>()
         .and_then(|s| s.inner().clone())

@@ -110,6 +110,9 @@ pub struct Project {
     /// The Railway project linked in Settings: its tab shows the environments, services and usage.
     #[serde(default)]
     pub railway_project_id: Option<String>,
+    /// Its integrations: which services it has and the names of their keys, which live in the keychain.
+    #[serde(default)]
+    pub integrations: Vec<crate::integrations::Integration>,
     /// The prefix of its task keys (`STO` in `STO-12`).
     #[serde(default)]
     pub key: String,
@@ -242,6 +245,7 @@ mod tests {
                     history: vec![],
                     team: Default::default(),
                     railway_project_id: None,
+                    integrations: Vec::new(),
                     key: String::new(),
                     task_seq: 0,
                 });

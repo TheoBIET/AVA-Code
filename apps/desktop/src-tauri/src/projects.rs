@@ -66,6 +66,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             history: vec![],
             team: Default::default(),
             railway_project_id: None,
+            integrations: Vec::new(),
             task_seq: 0,
         };
         d.projects.push(project.clone());

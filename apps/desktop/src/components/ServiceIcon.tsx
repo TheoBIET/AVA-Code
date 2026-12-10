@@ -11,7 +11,7 @@ import { Skeleton } from './Skeleton';
 
 /** Every logo, emoji and symbol, loaded the first time the picker or a chosen icon needs them. */
 let logos: Promise<Map<string, SimpleIcon>> | null = null;
-function loadLogos() {
+export function loadLogos() {
   logos ??= import('simple-icons').then(
     (m) =>
       new Map(

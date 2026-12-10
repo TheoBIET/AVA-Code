@@ -1,6 +1,6 @@
-//! A project's Railway deployment, through the Railway CLI's login. Ava stores no token: it reads the CLI's session
-//! (`~/.railway/config.json`) on every call, so `railway logout` also cuts Ava off. Only the id of the linked Railway
-//! project is kept, on the project.
+//! A project's Railway deployment, through the Railway integration's key (in the keychain, see `integrations.rs`) or
+//! else the Railway CLI's login, read from its session (`~/.railway/config.json`) on every call. Only the id of the
+//! linked Railway project is kept, on the project.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -99,7 +99,10 @@ pub struct Usage {
 }
 
 #[tauri::command]
-pub async fn railway_status() -> Result<CliStatus> {
+pub async fn railway_status(store: State<'_, Store>) -> Result<CliStatus> {
+    if integration_key(&store, None).is_some() {
+        return Ok(CliStatus::Ready);
+    }
     blocking(|| {
         Ok(match cli_path() {
             None => CliStatus::NotInstalled,
@@ -111,8 +114,9 @@ pub async fn railway_status() -> Result<CliStatus> {
 }
 
 #[tauri::command]
-pub async fn railway_projects() -> Result<Vec<RailwayProject>> {
-    let data = gql("{ me { projects { edges { node { id name } } } } }", json!({})).await?;
+pub async fn railway_projects(store: State<'_, Store>) -> Result<Vec<RailwayProject>> {
+    let key = integration_key(&store, None);
+    let data = gql(&key, "{ me { projects { edges { node { id name } } } } }", json!({})).await?;
     Ok(nodes(&data["me"]["projects"])
         .filter_map(|p| {
             Some(RailwayProject {
@@ -124,8 +128,10 @@ pub async fn railway_projects() -> Result<Vec<RailwayProject>> {
 }
 
 #[tauri::command]
-pub async fn railway_overview(project_id: String) -> Result<Overview> {
+pub async fn railway_overview(store: State<'_, Store>, project_id: String) -> Result<Overview> {
+    let key = integration_key(&store, Some(&project_id));
     let data = gql(
+        &key,
         "query($id: String!) { project(id: $id) { name environments { edges { node { id name serviceInstances { edges { node {
             serviceId serviceName
             latestDeployment { status createdAt url staticUrl }
@@ -138,16 +144,27 @@ pub async fn railway_overview(project_id: String) -> Result<Overview> {
 }
 
 #[tauri::command]
-pub async fn railway_usage(project_id: String, environment_id: Option<String>) -> Result<Usage> {
+pub async fn railway_usage(
+    store: State<'_, Store>,
+    project_id: String,
+    environment_id: Option<String>,
+) -> Result<Usage> {
+    let key = integration_key(&store, Some(&project_id));
     let now = chrono::Utc::now();
     let start = now.format("%Y-%m-01T00:00:00Z").to_string();
     let end = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     // Each query on its own: a field Railway does not know loses its chart, not the others.
     let series = |measurement: &'static str| {
-        let (project_id, environment_id, start, end) =
-            (project_id.clone(), environment_id.clone(), start.clone(), end.clone());
+        let (project_id, environment_id, start, end, key) = (
+            project_id.clone(),
+            environment_id.clone(),
+            start.clone(),
+            end.clone(),
+            key.clone(),
+        );
         async move {
             let data = gql(
+                &key,
                 "query($p: String!, $e: String, $s: DateTime!, $t: DateTime!, $m: [MetricMeasurement!]!) {
                     metrics(projectId: $p, environmentId: $e, startDate: $s, endDate: $t, measurements: $m,
                         sampleRateSeconds: 86400, averagingWindowSeconds: 86400) { values { ts value } } }",
@@ -159,16 +176,18 @@ pub async fn railway_usage(project_id: String, environment_id: Option<String>) -
         }
     };
     let totals = |measurements: &'static [&'static str], estimated: bool| {
-        let (project_id, start, end) = (project_id.clone(), start.clone(), end.clone());
+        let (project_id, start, end, key) = (project_id.clone(), start.clone(), end.clone(), key.clone());
         async move {
             let data = if estimated {
                 gql(
+                    &key,
                     "query($p: String!, $m: [MetricMeasurement!]!) { estimatedUsage(projectId: $p, measurements: $m) { measurement estimatedValue } }",
                     json!({ "p": project_id, "m": measurements }),
                 )
                 .await
             } else {
                 gql(
+                    &key,
                     "query($p: String!, $s: DateTime!, $t: DateTime!, $m: [MetricMeasurement!]!) { usage(projectId: $p, startDate: $s, endDate: $t, measurements: $m) { measurement value } }",
                     json!({ "p": project_id, "s": start, "t": end, "m": measurements }),
                 )
@@ -206,7 +225,7 @@ pub async fn railway_usage(project_id: String, environment_id: Option<String>) -
     let totals = totals_of(&used, &estimated);
     if cpu.is_empty() && memory.is_empty() && network_tx.is_empty() && totals.iter().all(|t| t.used == 0.0) {
         // Nothing came back at all: Railway refused, or the project has no usage yet.
-        gql("{ me { id } }", json!({})).await?;
+        gql(&key, "{ me { id } }", json!({})).await?;
     }
     let days = cpu.len().max(memory.len()).max(network_tx.len());
     // Per day: a vCPU average held for a day is 1440 vCPU-minutes, memory likewise; network is already in GB.
@@ -365,8 +384,19 @@ fn daily(values: &Value) -> Vec<f64> {
         .collect()
 }
 
-async fn gql(query: &str, variables: Value) -> Result<Value> {
-    let token = blocking(token).await?;
+/// The Railway integration's key, from the project linked to `railway_project` if it has one.
+fn integration_key(store: &Store, railway_project: Option<&str>) -> Option<String> {
+    crate::integrations::key(store, "railway", "RAILWAY_API_TOKEN", |p| {
+        railway_project.is_some_and(|id| p.railway_project_id.as_deref() == Some(id))
+    })
+}
+
+/// A query to Railway's API, with the integration's `key`, else the CLI's login.
+async fn gql(key: &Option<String>, query: &str, variables: Value) -> Result<Value> {
+    let token = match key {
+        Some(key) => key.clone(),
+        None => blocking(token).await?,
+    };
     let response = client()?
         .post(API)
         .bearer_auth(token)
@@ -375,7 +405,11 @@ async fn gql(query: &str, variables: Value) -> Result<Value> {
         .await
         .map_err(|e| format!("Could not reach Railway: {e}"))?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("Railway rejected the CLI's login: run `railway login` in a terminal.".into());
+        return Err(if key.is_some() {
+            "Railway rejected the integration's token: paste a new one in Settings › Integrations.".into()
+        } else {
+            "Railway rejected the CLI's login: run `railway login` in a terminal.".into()
+        });
     }
     let body: Value = response
         .json()
@@ -467,7 +501,10 @@ mod tests {
     #[ignore = "network: needs `railway login`"]
     fn lists_projects_live() {
         tauri::async_runtime::block_on(async {
-            assert!(!railway_projects().await.unwrap().is_empty());
+            let data = gql(&None, "{ me { projects { edges { node { id } } } } }", json!({}))
+                .await
+                .unwrap();
+            assert!(nodes(&data["me"]["projects"]).next().is_some());
         });
     }
 }

@@ -5,7 +5,6 @@ import {
   Globe,
   LayoutGrid,
   MessageSquare,
-  Plug,
   Plus,
   ScrollText,
   Settings2,
@@ -22,7 +21,6 @@ import {
   HermesAutomations,
   HermesChat,
   HermesDashboard,
-  HermesIntegrations,
   HermesLogs,
   HermesStarting,
   useHermesState,
@@ -54,23 +52,13 @@ type HomeProps = {
   onCreate: () => void;
 };
 
-type HomeTab =
-  | 'overview'
-  | 'team'
-  | 'chat'
-  | 'dashboard'
-  | 'automations'
-  | 'integrations'
-  | 'logs'
-  | 'memory'
-  | 'configuration';
+type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
 const HOME_TABS: TabOption<HomeTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'dashboard', label: 'Dashboard', icon: Globe },
   { id: 'automations', label: 'Automations', icon: CalendarClock },
-  { id: 'integrations', label: 'Integrations', icon: Plug },
   { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'configuration', label: 'Configuration', icon: Settings2 },
@@ -79,7 +67,7 @@ const HOME_TABS: TabOption<HomeTab>[] = [
 const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
 const HOME_TAB_KEY = 'ava.home.tab';
 /** The tabs that show a running Hermes: hidden without one, closed while it starts. */
-const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'integrations', 'logs']);
+const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'logs']);
 
 /**
  * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
@@ -112,7 +100,6 @@ export function HomeView(props: HomeProps) {
       {!waiting && shown === 'chat' && <HermesChat />}
       {!waiting && shown === 'dashboard' && <HermesDashboard />}
       {!waiting && shown === 'automations' && <HermesAutomations />}
-      {!waiting && shown === 'integrations' && <HermesIntegrations projects={props.projects} />}
       {!waiting && shown === 'logs' && <HermesLogs />}
       {shown === 'memory' && <VaultView project={props.currentProject} />}
       {shown === 'configuration' && <HermesConfiguration />}

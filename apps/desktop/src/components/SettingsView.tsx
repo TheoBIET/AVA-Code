@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Smile,
   Sparkles,
+  SquareKanban,
   SquareTerminal,
   Users,
   X,
@@ -83,6 +84,7 @@ import { BrowserSettings } from './BrowserSettings';
 import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { GitHubMark } from './GitHubMark';
+import { IntegrationsSettings } from './IntegrationsSettings';
 import { LoginAvatar } from './LoginAvatar';
 import { Logo } from './Logo';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -98,6 +100,7 @@ import { UsageStats } from './UsageStats';
 
 export type SettingsSection =
   | 'project'
+  | 'projectIntegrations'
   | 'history'
   | 'accounts'
   | 'agents'
@@ -137,8 +140,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'integrations',
-        label: 'Integrations',
-        icon: Plug,
+        label: 'Boards and skills',
+        icon: SquareKanban,
         keywords: 'mcp boards tasks server skills draft memory',
       },
       { id: 'usage', label: 'Usage and costs', icon: ChartColumn, keywords: 'tokens spend cost limits hermes' },
@@ -232,6 +235,12 @@ export function SettingsModal({
               label: project.name,
               icon: FolderCog,
               keywords: 'this project override own default agent account',
+            },
+            {
+              id: 'projectIntegrations' as const,
+              label: 'Integrations',
+              icon: Plug,
+              keywords: 'connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
             },
             {
               id: 'history' as const,
@@ -329,10 +338,13 @@ export function SettingsModal({
             </IconButton>
           </header>
           <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
-            <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+            <div
+              className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' || section === 'projectIntegrations' ? 'max-w-4xl' : 'max-w-2xl'}`}
+            >
               {section === 'project' && project && (
                 <ProjectSettingsPage project={project} agents={agents} onLeft={onClose} />
               )}
+              {section === 'projectIntegrations' && project && <IntegrationsSettings project={project} />}
               {section === 'history' && project && <ProjectHistory project={project} />}
               {section === 'accounts' && (
                 <Group

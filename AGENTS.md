@@ -17,7 +17,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
   packages, `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
   agent skills (`skills-lock.json`, skills.sh search and audits), `cover.rs`: the project's cover (patterns, Openverse
-  images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `mcp.rs`: the project's
+  images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `integrations.rs`: a project's integrations (keys in the keychain, given to its terminals,
+  `.mcp.json` and Hermes), `mcp.rs`: the project's
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
   branch of their own, where agents work),
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
@@ -71,8 +72,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 ## Rules
 
 - Data lives in one JSON file in the app data dir (`ava.json`). New fields get `#[serde(default)]` so old files load.
-- The Rust backend owns the data; the UI never writes files itself. Ava stores no token: GitHub calls take one from
-  `gh auth token` each time.
+- The Rust backend owns the data; the UI never writes files itself. `ava.json` holds no token: GitHub calls take one
+  from `gh auth token` each time, and integrations' keys live in the macOS keychain (`integrations.rs`).
 - Every multi-line text field is a `MarkdownEditor` (Tiptap), stored as Markdown. No `<textarea>`.
 - Visual identity follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
 - English for code, comments, docs and commits. Commits follow the `gitmoji` skill.
