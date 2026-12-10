@@ -1,0 +1,324 @@
+import { Ban, FileText } from 'lucide-react';
+
+import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
+import { AGENT_NAMES, type AgentKind } from '@/lib/api';
+import { useSettingValue } from '@/lib/appearance';
+import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
+import { SOUND_KEY } from '@/lib/sessionActivity';
+import {
+  AGENT_KEY,
+  CLAUDE_MODES,
+  CLAUDE_PERMISSIONS_KEY,
+  CODEX_APPROVAL_KEY,
+  CODEX_MODES,
+  type SessionAgent,
+  sessionAgent,
+} from '@/lib/sessionAgent';
+import type { Agents } from '@/lib/useAgents';
+
+import { AgentList } from './AgentsView';
+import { MarkdownEditor } from './MarkdownEditor';
+import { ProviderIcon } from './ProviderIcon';
+import { Card, type Choice, Choices, Row, Section, Toggle, save } from './SettingsParts';
+import { Tabs } from './Tabs';
+import { Button } from './ui';
+
+/** The tint behind an agent's logo: its provider's colour, faint. */
+const TINTS: Partial<Record<AgentKind, string>> = {
+  claude: 'bg-series-claude/12',
+  codex: 'bg-series-codex/12',
+};
+
+/** An agent's logo, Codex's in OpenAI's green. */
+export function AgentMark({ kind, className = 'size-[18px]' }: { kind: AgentKind; className?: string }) {
+  return <ProviderIcon kind={kind} className={`${className} ${kind === 'codex' ? 'text-series-codex' : ''}`} />;
+}
+
+/** The agent an agent session starts with, as cards. */
+export const SESSION_AGENTS: Choice<SessionAgent>[] = [
+  {
+    id: 'claude',
+    label: 'Claude Code',
+    detail: "Anthropic's coding agent.",
+    icon: <AgentMark kind="claude" />,
+    tint: TINTS.claude,
+  },
+  {
+    id: 'codex',
+    label: 'Codex',
+    detail: "OpenAI's coding agent.",
+    icon: <AgentMark kind="codex" />,
+    tint: TINTS.codex,
+  },
+  {
+    id: 'none',
+    label: 'None',
+    detail: 'Sessions open on their files. You start an agent yourself.',
+    icon: <Ban className="size-4 text-muted" />,
+  },
+];
+
+/** A miniature of an agent in a terminal: its prompt, its tool calls, a cursor. */
+function TerminalPreview() {
+  return (
+    <span className="flex h-28 flex-col gap-0.5 overflow-hidden rounded-md border border-border bg-panel px-2.5 py-2 font-mono text-[10px] leading-[1.5] text-muted">
+      <span>
+        <span className="text-success">~/halden-store</span> <span className="text-foreground">claude</span>
+      </span>
+      <span className="text-series-claude">✻ Welcome to Claude Code</span>
+      <span>
+        <span className="text-foreground">&gt;</span> fix the cart total rounding
+      </span>
+      <span>
+        <span className="text-series-claude">⏺</span> Read(src/cart/total.ts)
+      </span>
+      <span>
+        <span className="text-series-claude">⏺</span> Update(src/cart/total.ts) <span className="text-success">+4</span>{' '}
+        <span className="text-danger">−2</span>
+      </span>
+      <span className="flex items-center gap-1">
+        <span className="text-foreground">&gt;</span>
+        <span className="h-2.5 w-1.5 bg-foreground/70" />
+      </span>
+    </span>
+  );
+}
+
+/** A miniature of an agent as a chat: your message, a tool call, its answer, the reply box. */
+function ChatPreview() {
+  return (
+    <span className="flex h-28 flex-col gap-1 overflow-hidden rounded-md border border-border bg-panel px-2.5 py-2 text-[10px] leading-snug">
+      <span className="self-end rounded-lg rounded-br-sm bg-accent/15 px-2 py-1 text-foreground">
+        Fix the cart total rounding
+      </span>
+      <span className="flex items-center gap-1 self-start rounded border border-border px-1.5 py-0.5 text-muted">
+        <FileText className="size-2.5" /> Read src/cart/total.ts
+      </span>
+      <span className="self-start text-foreground">Fixed: the total now rounds once, at the end.</span>
+      <span className="mt-auto flex items-center rounded-md border border-border px-2 py-1 text-faint">
+        Reply…
+        <span className="ml-auto grid size-3.5 place-items-center rounded bg-accent text-[8px] text-on-accent">↑</span>
+      </span>
+    </span>
+  );
+}
+
+const INTERFACES: Choice<'cli' | 'chat'>[] = [
+  {
+    id: 'cli',
+    label: 'Terminal',
+    detail: 'The agent runs as its own command line, in a terminal tab. Every feature of the CLI works.',
+    preview: <TerminalPreview />,
+  },
+  {
+    id: 'chat',
+    label: 'Chat',
+    detail: 'A conversation, with tool calls, diffs and questions shown in the page. Claude Code and Codex only.',
+    preview: <ChatPreview />,
+  },
+];
+
+/** Settings › Agents: the agent sessions start with, how agents open, and the agents installed on this Mac. */
+export function AgentSettings({ agents }: { agents: Agents }) {
+  const agent = sessionAgent(useSettingValue(AGENT_KEY));
+  const openOnStart = useSettingValue('sessions.openOnProjectOpen') !== false;
+  return (
+    <>
+      <Section
+        title="Default agent"
+        detail="The agent that starts when you open a session, in the session's folder. A project can pick another in its own settings."
+      >
+        <Choices
+          label="Default agent"
+          value={agent}
+          options={SESSION_AGENTS}
+          onChange={(v) => save(AGENT_KEY, v)}
+          columns={3}
+        />
+        {agent !== 'none' && (
+          <Card>
+            <Row
+              label="Start it when a project opens"
+              detail="The first time you open a project after AVA starts, its agent starts on main, or on the session you left."
+            >
+              <Toggle
+                label="Start it when a project opens"
+                on={openOnStart}
+                onChange={(on) => save('sessions.openOnProjectOpen', on ? null : false)}
+              />
+            </Row>
+          </Card>
+        )}
+      </Section>
+      <InterfaceSettings />
+      <Section
+        title="Installed agents"
+        detail="The coding agents found on this Mac. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex."
+      >
+        <AgentList agents={agents} />
+      </Section>
+    </>
+  );
+}
+
+/** How agents open, for all of them and for each one: a chat or a terminal. */
+function InterfaceSettings() {
+  const global = agentInterface('claude', useSettingValue(INTERFACE_KEY), null);
+  const own: Partial<Record<AgentKind, unknown>> = {
+    claude: useSettingValue(interfaceKey('claude')),
+    codex: useSettingValue(interfaceKey('codex')),
+  };
+  const name = (id: string) => INTERFACES.find((i) => i.id === id)?.label ?? id;
+  const terminalOnly = Object.keys(AGENT_NAMES).filter(
+    (k): k is AgentKind => k in AGENT_NAMES && !CHAT_AGENTS.some((c) => c === k),
+  );
+  return (
+    <Section
+      title="Terminal or chat"
+      detail="How an agent opens when you start it. You can switch an open agent from its tab menu."
+    >
+      <Choices
+        label="Terminal or chat"
+        value={global}
+        options={INTERFACES}
+        onChange={(v) => save(INTERFACE_KEY, v === 'cli' ? null : v)}
+      />
+      <Card>
+        {CHAT_AGENTS.map((kind) => {
+          const value = own[kind] === 'chat' || own[kind] === 'cli' ? String(own[kind]) : 'default';
+          return (
+            <div
+              key={kind}
+              data-setting={kind === 'claude' ? 'Per agent' : undefined}
+              className="flex items-center gap-3 border-b border-border py-3 last:border-b-0"
+            >
+              <span className={`grid size-8 shrink-0 place-items-center squircle ${TINTS[kind] ?? 'bg-hover'}`}>
+                <AgentMark kind={kind} className="size-4" />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="font-medium">{AGENT_NAMES[kind]}</span>
+                <span className="text-[13px] text-muted">
+                  {value === 'default'
+                    ? `Opens like the others, as a ${name(global).toLowerCase()}.`
+                    : 'Its own choice.'}
+                </span>
+              </span>
+              <Tabs
+                label={`${AGENT_NAMES[kind]} opens as`}
+                value={value}
+                onChange={(v) => save(interfaceKey(kind), v === 'default' || v === global ? null : v)}
+                options={[
+                  { id: 'default', label: 'Default' },
+                  { id: 'cli', label: 'Terminal' },
+                  { id: 'chat', label: 'Chat' },
+                ]}
+              />
+            </div>
+          );
+        })}
+      </Card>
+      <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
+        {terminalOnly.map((kind) => (
+          <AgentMark key={kind} kind={kind} className="size-3.5" />
+        ))}
+        {new Intl.ListFormat('en').format(terminalOnly.map((k) => AGENT_NAMES[k]))} always open in a terminal.
+      </p>
+    </Section>
+  );
+}
+
+/** Settings › Sessions: what agents may do without asking, the chime, and what happens after a crash. */
+export function SessionSettings() {
+  const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
+  const codex = useSettingValue(CODEX_APPROVAL_KEY);
+  const sound = useSettingValue(SOUND_KEY) !== false;
+  return (
+    <>
+      <Section
+        title="Permissions"
+        detail="What an agent may do in a session without asking you first. A project can override these in its own settings."
+      >
+        <PermissionHeading kind="claude" />
+        <Choices
+          label="Claude Code permissions"
+          value={CLAUDE_MODES.find((m) => m.id === claude)?.id ?? 'default'}
+          options={CLAUDE_MODES}
+          onChange={(v) => save(CLAUDE_PERMISSIONS_KEY, v)}
+        />
+        <PermissionHeading kind="codex" />
+        <Choices
+          label="Codex approvals"
+          value={CODEX_MODES.find((m) => m.id === codex)?.id ?? 'on-request'}
+          options={CODEX_MODES}
+          onChange={(v) => save(CODEX_APPROVAL_KEY, v)}
+        />
+      </Section>
+      <Section title="Notifications">
+        <Card>
+          <Row
+            label="Play a sound when an agent finishes"
+            detail="A soft chime when an agent in another session is done. The session shows a dot either way."
+          >
+            <Toggle
+              label="Play a sound when an agent finishes"
+              on={sound}
+              onChange={(on) => save(SOUND_KEY, on ? null : false)}
+            />
+          </Row>
+        </Card>
+      </Section>
+      <ResumeSettings />
+    </>
+  );
+}
+
+function PermissionHeading({ kind }: { kind: 'claude' | 'codex' }) {
+  return (
+    <span className="mt-1 flex items-center gap-2 font-medium" data-setting={`${AGENT_NAMES[kind]} permissions`}>
+      <AgentMark kind={kind} className="size-4" />
+      {AGENT_NAMES[kind]}
+    </span>
+  );
+}
+
+/** After a crash or a restart: whether the agents cut off resume, and the note they get. */
+function ResumeSettings() {
+  const mode = resumeMode(useSettingValue(RESUME_MODE_KEY));
+  const saved = useSettingValue(RESUME_PROMPT_KEY);
+  const prompt = typeof saved === 'string' && saved.trim() ? saved : DEFAULT_RESUME_PROMPT;
+  return (
+    <>
+      <Section
+        title="After a crash or restart"
+        detail="Agents working in AVA stop when it quits. They can pick up their conversation where they left it."
+      >
+        <Choices
+          label="After a crash or restart"
+          value={mode}
+          options={RESUME_MODES}
+          onChange={(v) => save(RESUME_MODE_KEY, v)}
+          columns={3}
+        />
+      </Section>
+      {mode !== 'never' && (
+        <Section
+          title="Resume message"
+          detail="Sent to each agent when it resumes. {reason}, {project}, {session}, {branch} and {stopped} are filled in for you."
+        >
+          <div className="rounded-lg border border-border px-4 py-2">
+            <MarkdownEditor
+              label="Resume message"
+              value={prompt}
+              onSave={(text) => save(RESUME_PROMPT_KEY, text.trim() === DEFAULT_RESUME_PROMPT.trim() ? null : text)}
+            />
+          </div>
+          {prompt !== DEFAULT_RESUME_PROMPT && (
+            <Button className="self-start" onClick={() => save(RESUME_PROMPT_KEY, null)}>
+              Restore the default message
+            </Button>
+          )}
+        </Section>
+      )}
+    </>
+  );
+}

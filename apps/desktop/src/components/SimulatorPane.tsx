@@ -1,7 +1,13 @@
 import { ExternalLink, Power, PowerOff, Smartphone } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
+import { setSetting, useSettingValue } from '@/lib/appearance';
 import {
+  DEFAULT_ADDRESS,
+  DEFAULT_REFRESH_MS,
+  SIMULATOR_ADDRESS_KEY,
+  SIMULATOR_DEVICE_KEY,
+  SIMULATOR_REFRESH_KEY,
   type SimulatorDevice,
   type SimulatorOverview,
   simulatorAction,
@@ -13,8 +19,8 @@ import {
 
 import { Button, IconButton, Input, Select } from './ui';
 
-const FRAME_MS = 300;
-const DEVICE_KEY = 'ava.simulator.device';
+/** Where the tab kept its device before it was a setting. */
+const OLD_DEVICE_KEY = 'ava.simulator.device';
 
 /** An Android emulator reaches this Mac's localhost as 10.0.2.2; an iOS simulator shares it. */
 function addressFor(device: SimulatorDevice, text: string): string {
@@ -28,11 +34,17 @@ function addressFor(device: SimulatorDevice, text: string): string {
  */
 export function SimulatorPane({ visible }: { visible: boolean }) {
   const [overview, setOverview] = useState<SimulatorOverview | null>(null);
-  const [chosen, setChosen] = useState(() => localStorage.getItem(DEVICE_KEY));
+  const saved = useSettingValue(SIMULATOR_DEVICE_KEY);
+  const chosen = typeof saved === 'string' ? saved : localStorage.getItem(OLD_DEVICE_KEY);
+  const savedAddress = useSettingValue(SIMULATOR_ADDRESS_KEY);
+  const refresh = useSettingValue(SIMULATOR_REFRESH_KEY);
+  const frameMs = typeof refresh === 'number' && refresh >= 100 ? refresh : DEFAULT_REFRESH_MS;
   const [screen, setScreen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [address, setAddress] = useState('localhost:3000');
+  const [address, setAddress] = useState(() =>
+    typeof savedAddress === 'string' && savedAddress.trim() ? savedAddress : DEFAULT_ADDRESS,
+  );
   // An emulator takes a while to come up after its command returns: shown as booting until the list says so.
   const [starting, setStarting] = useState<string | null>(null);
 
@@ -81,20 +93,20 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
       } catch (e) {
         if (!stopped) setError(String(e));
       }
-      if (!stopped) timer = window.setTimeout(() => void tick(), FRAME_MS);
+      if (!stopped) timer = window.setTimeout(() => void tick(), frameMs);
     };
     void tick();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [visible, booted, deviceKey]);
+  }, [visible, booted, deviceKey, frameMs]);
 
   function choose(id: string) {
-    setChosen(id);
     setScreen(null);
     setError(null);
-    localStorage.setItem(DEVICE_KEY, id);
+    localStorage.removeItem(OLD_DEVICE_KEY);
+    void setSetting(SIMULATOR_DEVICE_KEY, id);
   }
 
   async function act(action: 'boot' | 'shutdown') {

@@ -1,39 +1,28 @@
 import { Check, FileJson, Loader2, Minus, Plus, Sparkles, X } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { type IconBackground, api, errorMessage } from '@/lib/api';
-import {
-  THEMES,
-  type ThemeId,
-  resetAppearance,
-  themesOf,
-  useAppearance,
-  useSettingsFile,
-  zoom,
-} from '@/lib/appearance';
+import { THEMES, type ThemeId, resetAppearance, themesOf, useAppearance, zoom } from '@/lib/appearance';
 import { APP_ICONS, type AppIconId, appIconUrl, backgroundIcon, rememberBackgrounds } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 
 import { FontPicker } from './FontPicker';
+import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
 import { Button, IconButton, Input } from './ui';
 
-/** Settings › Appearance: the theme, the fonts, the text sizes, the zoom. Kept in settings.json, applied at once. */
+// Kept here too: other components import them from this file.
+export { Row, Stepper, Toggle } from './SettingsParts';
+
+/** Settings › Appearance: the theme, the app icon, the fonts, the text sizes, the zoom. Applied at once. */
 export function AppearanceSettings() {
   const [appearance, set] = useAppearance();
-  const file = useSettingsFile();
 
   return (
     <>
-      <SettingsFileBanner path={file?.path ?? null} error={file?.error ?? null} />
-
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">Theme</h3>
-          <p className="max-w-[65ch] text-muted">
-            AVA’s own light and dark, or the colours of a popular editor theme, code included. System follows macOS
-            between the light and dark themes you prefer.
-          </p>
-        </div>
+      <Section
+        title="Theme"
+        detail="AVA's own light and dark themes, or the colours of a popular editor theme, code included. System switches with macOS."
+      >
         {appearance.theme === 'system' && (
           <div className="grid grid-cols-2 gap-2.5">
             <PreferredTheme
@@ -50,7 +39,7 @@ export function AppearanceSettings() {
             />
           </div>
         )}
-        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2.5">
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2.5 lg:grid-cols-4 xl:grid-cols-5">
           {THEMES.map((theme) => (
             <ThemeCard
               key={theme.id}
@@ -62,36 +51,14 @@ export function AppearanceSettings() {
             />
           ))}
         </div>
-      </section>
+      </Section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">App icon</h3>
-          <p className="max-w-[65ch] text-muted">
-            The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one.
-          </p>
-        </div>
-        <div role="radiogroup" aria-label="App icon" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
-          {APP_ICONS.map((icon) => (
-            <IconChoice
-              key={icon.id}
-              name={icon.name}
-              url={appIconUrl(icon)}
-              selected={appearance.appIcon === icon.id}
-              onSelect={() => set({ appIcon: icon.id })}
-            />
-          ))}
-        </div>
-        <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <h3 className="text-[15px] font-semibold">Text</h3>
-        <div className="flex flex-col">
-          <Row label="Interface font" detail="Hover a font in the menu to see it everywhere.">
+      <Section title="Text" detail="The font and size of the whole interface.">
+        <Card narrow>
+          <Row label="Interface font" detail="Hover a font in the list to preview it.">
             <FontPicker kind="ui" value={appearance.uiFont} onChange={(uiFont) => set({ uiFont })} />
           </Row>
-          <Row label="Text size" detail="The whole interface grows or shrinks with it. AVA’s own is 13 px.">
+          <Row label="Text size" detail="Everything grows or shrinks with it. The default is 13 px.">
             <Stepper
               label="text size"
               value={appearance.textSize}
@@ -103,7 +70,7 @@ export function AppearanceSettings() {
           </Row>
           <Row
             label="Zoom"
-            detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} goes back to 100%.`}
+            detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} resets to 100%.`}
           >
             <IconButton label="Zoom out" onClick={() => zoom(-1)}>
               <Minus />
@@ -113,13 +80,12 @@ export function AppearanceSettings() {
               <Plus />
             </IconButton>
           </Row>
-        </div>
-      </section>
+        </Card>
+      </Section>
 
-      <section className="flex flex-col gap-3">
-        <h3 className="text-[15px] font-semibold">Code</h3>
-        <div className="flex flex-col">
-          <Row label="Code font" detail="In the Code tab and wherever code shows.">
+      <Section title="Code font" detail="Used in the Code tab, terminals and wherever code shows.">
+        <Card narrow>
+          <Row label="Code font">
             <FontPicker kind="code" value={appearance.codeFont} onChange={(codeFont) => set({ codeFont })} />
           </Row>
           <Row label="Code size">
@@ -132,21 +98,38 @@ export function AppearanceSettings() {
               onChange={(codeSize) => set({ codeSize })}
             />
           </Row>
-          <Row label="Ligatures" detail="Joins => != and the like into one sign, in fonts that have them.">
+          <Row label="Ligatures" detail="Draws => and != as single symbols, in fonts that have them.">
             <Toggle label="Ligatures" on={appearance.ligatures} onChange={(ligatures) => set({ ligatures })} />
           </Row>
-        </div>
-        <p className="font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
+        </Card>
+        <p className="max-w-3xl rounded-lg border border-border bg-window px-4 py-3 font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
           {'const done = tasks.filter((t) => t.status !== "todo"); // => 0x1F'}
         </p>
-      </section>
+        <Button
+          className="self-start"
+          onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}
+        >
+          Reset fonts and sizes
+        </Button>
+      </Section>
 
-      <Button
-        className="self-start"
-        onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}
+      <Section
+        title="App icon"
+        detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
       >
-        Reset fonts and sizes
-      </Button>
+        <div role="radiogroup" aria-label="App icon" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
+          {APP_ICONS.map((icon) => (
+            <IconChoice
+              key={icon.id}
+              name={icon.name}
+              url={appIconUrl(icon)}
+              selected={appearance.appIcon === icon.id}
+              onSelect={() => set({ appIcon: icon.id })}
+            />
+          ))}
+        </div>
+        <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
+      </Section>
     </>
   );
 }
@@ -162,10 +145,10 @@ export function SettingsFileBanner({ path, error }: { path: string | null; error
       <FileJson className={`size-5 shrink-0 ${error ? 'text-danger' : 'text-muted'}`} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium">
-          {error ? 'settings.json has a mistake' : 'Every setting is in settings.json'}
+          {error ? 'settings.json has an error' : 'All settings live in settings.json'}
         </span>
-        <span className={`truncate text-xs ${error ? 'text-danger' : 'text-muted'}`} title={path ?? undefined}>
-          {error ?? 'Edit it by hand: AVA follows the changes as you save.'}
+        <span className={`text-xs ${error ? 'text-danger' : 'text-muted'}`} title={path ?? undefined}>
+          {error ?? 'You can edit it by hand. AVA picks up your changes when you save.'}
         </span>
       </div>
       <div className="flex shrink-0 gap-1.5">
@@ -223,78 +206,6 @@ function ThemeCard({
         {selected && <Check className="size-3.5 shrink-0 text-accent" />}
       </span>
     </button>
-  );
-}
-
-export function Stepper({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-  unit = 'px',
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (value: number) => void;
-  unit?: string;
-}) {
-  return (
-    <>
-      <IconButton
-        label={`Smaller ${label}`}
-        disabled={value <= min}
-        onClick={() => onChange(Math.max(min, value - step))}
-      >
-        <Minus />
-      </IconButton>
-      <span className="w-14 text-center tabular-nums">
-        {value}
-        {unit ? ` ${unit}` : ''}
-      </span>
-      <IconButton
-        label={`Larger ${label}`}
-        disabled={value >= max}
-        onClick={() => onChange(Math.min(max, value + step))}
-      >
-        <Plus />
-      </IconButton>
-    </>
-  );
-}
-
-export function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 rounded-full transition-colors duration-150 ${on ? 'bg-accent' : 'bg-border-strong'}`}
-    >
-      <span
-        className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-          on ? 'translate-x-4' : ''
-        }`}
-      />
-    </button>
-  );
-}
-
-export function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-6 border-b border-border py-3.5 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-medium">{label}</span>
-        {detail && <span className="text-xs text-muted">{detail}</span>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
   );
 }
 
@@ -439,8 +350,8 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
       <div className="flex flex-col gap-1">
         <span className="text-[13px] font-medium">Your own background</span>
         <span className="text-[13px] text-muted">
-          Describe one and Codex draws it with its image generation, on your Codex account; AVA’s mark goes on top.
-          About a minute.
+          Describe a background and Codex draws it on your Codex account, with AVA's logo on top. It takes about a
+          minute.
         </span>
       </div>
       {list.length > 0 && (

@@ -35,6 +35,10 @@ pub struct SimulatorOverview {
     pub missing: Vec<String>,
     /// At least one of the two tools works.
     pub available: bool,
+    /// Xcode's developer folder (`xcode-select -p`), when its simulators can be listed.
+    pub xcode: Option<String>,
+    /// The Android SDK's folder, where `adb` was found.
+    pub android_sdk: Option<String>,
 }
 
 const NO_XCODE: &str =
@@ -205,6 +209,15 @@ fn android_devices(adb: &PathBuf, emulator: &PathBuf) -> Vec<Device> {
     out
 }
 
+/// The SDK folder that holds `platform-tools/adb`, or adb's own path when it came from the PATH.
+fn sdk_folder(adb: &std::path::Path) -> String {
+    let parent = adb.parent();
+    match parent {
+        Some(dir) if dir.ends_with("platform-tools") => dir.parent().unwrap_or(dir).display().to_string(),
+        _ => adb.display().to_string(),
+    }
+}
+
 fn overview() -> SimulatorOverview {
     let mut out = SimulatorOverview::default();
     let mut working = false;
@@ -212,12 +225,17 @@ fn overview() -> SimulatorOverview {
         Ok(json) => {
             working = true;
             out.devices.extend(parse_ios(&String::from_utf8_lossy(&json)));
+            out.xcode = run(&PathBuf::from("/usr/bin/xcode-select"), &["-p"])
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .filter(|p| !p.is_empty());
         }
         Err(_) => out.missing.push(NO_XCODE.into()),
     }
     match (adb(), emulator()) {
         (Some(adb), Some(emulator)) => {
             working = true;
+            out.android_sdk = Some(sdk_folder(&adb));
             out.devices.extend(android_devices(&adb, &emulator));
         }
         _ => out.missing.push(NO_ANDROID.into()),
@@ -361,6 +379,16 @@ mod tests {
         assert_eq!(devices[0].runtime, "iOS 18.6");
         assert_eq!(devices[0].state, "booted");
         assert_eq!(devices[1].form, "tablet");
+    }
+
+    #[test]
+    fn finds_the_sdk_folder() {
+        let adb = PathBuf::from("/Users/me/Library/Android/sdk/platform-tools/adb");
+        assert_eq!(sdk_folder(&adb), "/Users/me/Library/Android/sdk");
+        assert_eq!(
+            sdk_folder(&PathBuf::from("/opt/homebrew/bin/adb")),
+            "/opt/homebrew/bin/adb"
+        );
     }
 
     #[test]

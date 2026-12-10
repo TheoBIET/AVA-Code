@@ -1,5 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { type ReactNode, useEffect, useState } from 'react';
+import { Cpu } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import {
   AI_AUTO_FALLBACK_KEY,
@@ -22,47 +23,53 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
 
-import { Row, Toggle } from './AppearanceSettings';
-import { Field } from './CommitSettings';
-import { Button, Input, Select } from './ui';
+import { GitHubMark } from './GitHubMark';
+import { ProviderIcon } from './ProviderIcon';
+import {
+  Card,
+  type Choice,
+  Choices,
+  FieldSelect,
+  Keys,
+  NumberSetting,
+  Row,
+  Section,
+  TextSetting,
+  Toggle,
+  save,
+} from './SettingsParts';
+import { Button } from './ui';
 
 const CAPABILITIES: [keyof AiCapabilities, string][] = [
-  ['inlineCompletion', 'Ghost text'],
-  ['fillInMiddle', 'Fill in the middle'],
+  ['inlineCompletion', 'Tab completion'],
   ['cycling', 'Several suggestions'],
-  ['inlineEditing', 'Ctrl+K'],
-  ['streaming', 'Streaming'],
+  ['inlineEditing', 'Inline edit'],
   ['multiFileEditing', 'Multi-file edits'],
   ['chat', 'Chat'],
   ['codeActions', 'Code actions'],
 ];
 
-/** The providers Ctrl+K and the default can be: Ollama only writes ghost text. */
+/** The providers that can be the main one: Ollama only does Tab completion. */
 const DEFAULTS: AiProviderId[] = ['cursor', 'github-copilot', 'claude', 'codex'];
 
-function Section({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <h3 className="text-[15px] font-semibold">{title}</h3>
-        {detail && <p className="max-w-[65ch] text-muted">{detail}</p>}
-      </div>
-      {children}
-    </section>
-  );
+/** A provider's logo: Cursor, Claude and OpenAI from the agents' marks, Copilot as GitHub's. */
+function ProviderLogo({ id }: { id: AiProviderId }) {
+  if (id === 'github-copilot') return <GitHubMark className="size-[18px]" />;
+  if (id === 'ollama') return <Cpu className="size-[18px] text-muted" />;
+  return <ProviderIcon kind={id} className={`size-[18px] ${id === 'codex' ? 'text-series-codex' : ''}`} />;
 }
 
 function Capabilities({ provider }: { provider: AiProvider }) {
   return (
-    <div className="flex flex-wrap gap-1">
+    <span className="mt-1.5 flex flex-wrap gap-1">
       {CAPABILITIES.filter(([key]) => provider.capabilities[key]).map(([key, label]) => (
         <span key={key} className="rounded border border-border px-1.5 py-px text-[11px] text-muted">
           {label}
         </span>
       ))}
-    </div>
+    </span>
   );
 }
 
@@ -135,6 +142,9 @@ function Account({ provider }: { provider: AiProvider }) {
   return (
     <div className="flex flex-col gap-2 border-b border-border py-3.5 last:border-b-0">
       <div className="flex items-center gap-3">
+        <span className="grid size-8 shrink-0 place-items-center bg-hover squircle">
+          <ProviderLogo id={provider.id} />
+        </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="font-medium">{provider.name}</span>
           <span className={`text-xs ${status?.signedIn ? 'text-success' : 'text-muted'}`}>{busy ?? line}</span>
@@ -169,7 +179,7 @@ function Account({ provider }: { provider: AiProvider }) {
       {code && (
         <div className="flex items-center gap-3 rounded-md border border-border bg-window px-3 py-2">
           <span className="font-mono text-[15px] font-semibold tracking-widest">{code.userCode}</span>
-          <span className="flex-1 text-xs text-muted">Enter this code on GitHub to let AVA Code use your Copilot.</span>
+          <span className="flex-1 text-xs text-muted">Enter this code on GitHub to let AVA use your Copilot plan.</span>
           <Button variant="primary" disabled={busy !== null} onClick={() => void finish(code)}>
             Copy and open GitHub
           </Button>
@@ -186,30 +196,16 @@ function statusLine(status: AiProviderStatus | null, error: string | null, copil
     return copilot ? 'Starting Copilot’s language server…' : 'Checking…';
   }
   if (!status.installed) {
-    return copilot ? 'Its language server is not installed.' : 'Cursor’s CLI, cursor-agent, is not installed.';
+    return copilot
+      ? 'The Copilot language server is not installed.'
+      : 'The Cursor CLI (cursor-agent) is not installed.';
   }
   return status.signedIn ? `Signed in as ${status.account ?? 'you'}` : 'Signed out';
 }
 
-function NumberSetting({ settingKey, value, label }: { settingKey: string; value: number; label: string }) {
-  return (
-    <Input
-      key={value}
-      type="number"
-      aria-label={label}
-      defaultValue={value}
-      onBlur={(e) => {
-        const next = Number(e.target.value);
-        void setSetting(settingKey, Number.isFinite(next) && next > 0 ? next : null);
-      }}
-      className="w-24 text-right"
-    />
-  );
-}
-
 /**
- * Settings → AI: the provider of the Code tab's ghost text and Ctrl+K (Cursor by default), its accounts, what each one
- * can do, and what leaves the Mac. All in settings.json under `ai.*`.
+ * Settings › AI completion: Tab completion and inline edit (Ctrl+K) in the Code tab, the provider behind them (Cursor
+ * by default), its accounts, and what leaves the Mac. All in settings.json under `ai.*`.
  */
 export function AiSettings() {
   const providers = useAiProviders();
@@ -217,136 +213,167 @@ export function AiSettings() {
   const completionOn = useSettingValue(AI_COMPLETION_KEY) !== false;
   const editOn = useSettingValue(AI_EDIT_KEY) !== false;
   const explicit = useSettingValue(AI_COMPLETION_PROVIDER_KEY);
-  const set = (key: string, value: unknown) => void setSetting(key, value);
+  const ollama = useSettingValue(AUTOCOMPLETE_KEY);
   if (!providers) return null;
   const byId = (id: AiProviderId) => providers.find((p) => p.id === id);
   const current = byId(ai.provider);
-  const ghostProviders = providers.filter((p) => p.capabilities.inlineCompletion);
+  const completers = providers.filter((p) => p.capabilities.inlineCompletion);
 
   const name = current?.name ?? ai.provider;
-  let completionLine = `None: ${name} writes no ghost text. Pick GitHub Copilot below, or turn on the fallback.`;
+  let completionLine = `${name} has no Tab completion. Pick GitHub Copilot or Ollama below, or turn on the backup provider.`;
   if (!completionOn) completionLine = 'Off.';
   else if (ai.completion)
-    completionLine = `From ${ai.completion.name}${ai.completion.fallback ? ', the fallback' : ''}.`;
-  let editLine = `None: ${name} cannot edit inline.`;
+    completionLine = `Suggestions come from ${ai.completion.name}${ai.completion.fallback ? ' (the backup provider)' : ''}.`;
+  let editLine = `${name} cannot edit inline.`;
   if (!editOn) editLine = 'Off.';
-  else if (ai.edit.length) editLine = `By ${ai.edit.map((c) => c.name).join(', then ')}.`;
+  else if (ai.edit.length) editLine = `Runs on ${ai.edit.map((c) => c.name).join(', then ')}.`;
+
+  const options: Choice<AiProviderId>[] = DEFAULTS.flatMap((id) => {
+    const provider = byId(id);
+    if (!provider) return [];
+    return [
+      {
+        id,
+        label: provider.name,
+        badge: id === 'cursor' ? 'Default' : undefined,
+        icon: <ProviderLogo id={id} />,
+        detail: provider.detail,
+        extra: <Capabilities provider={provider} />,
+      },
+    ];
+  });
 
   return (
     <>
       <Section
-        title="Provider"
-        detail="Ghost text and Ctrl+K in the Code tab come from your own subscription, through each provider's official tools: no API key to buy. AVA Code stores no token; each provider's own tool keeps its sign-in."
+        title="Tab completion"
+        detail="Grey suggestions appear as you type in the Code tab. Press Tab to accept one."
       >
-        <div role="radiogroup" aria-label="Default provider" className="grid grid-cols-2 gap-2">
-          {DEFAULTS.map((id) => {
-            const provider = byId(id);
-            if (!provider) return null;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={ai.provider === id}
-                onClick={() => set(AI_PROVIDER_KEY, id === 'cursor' ? null : id)}
-                className="flex flex-col gap-1.5 rounded-lg border border-border p-3 text-left hover:border-border-strong aria-checked:border-accent aria-checked:bg-accent/6"
+        <Card>
+          <Row label="Tab completion" detail={completionLine}>
+            <Toggle
+              label="Tab completion"
+              on={completionOn}
+              onChange={(on) => save(AI_COMPLETION_KEY, on ? null : false)}
+            />
+          </Row>
+          {completionOn && (
+            <>
+              <Row
+                label="Suggestions from"
+                detail="Automatic uses the main provider, then the backup provider if it is on, then Ollama."
               >
-                <span className="font-medium">
-                  {provider.name}
-                  {id === 'cursor' && <span className="ml-1.5 text-xs font-normal text-faint">default</span>}
+                <FieldSelect
+                  aria-label="Suggestions from"
+                  value={typeof explicit === 'string' ? explicit : 'auto'}
+                  onChange={(e) => save(AI_COMPLETION_PROVIDER_KEY, e.target.value === 'auto' ? null : e.target.value)}
+                >
+                  <option value="auto">Automatic</option>
+                  {completers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </FieldSelect>
+              </Row>
+              <Row label="Delay" detail="How long you pause typing before AVA asks for a suggestion.">
+                <NumberSetting settingKey={AI_COMPLETION_DELAY_KEY} value={ai.delay} label="Delay" unit="ms" />
+              </Row>
+              <Row label="Timeout" detail="Suggestions that take longer are dropped.">
+                <NumberSetting settingKey={AI_COMPLETION_TIMEOUT_KEY} value={ai.timeout} label="Timeout" unit="ms" />
+              </Row>
+              <Row
+                label="Ollama model"
+                detail="A local model for completions that never leave your Mac. Get one with ollama pull qwen2.5-coder:1.5b."
+              >
+                <TextSetting
+                  settingKey={AUTOCOMPLETE_KEY}
+                  value={ollama}
+                  label="Ollama model"
+                  placeholder="qwen2.5-coder:1.5b"
+                />
+              </Row>
+              <Row label="Keys">
+                <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[13px] text-muted">
+                  <span className="flex items-center gap-1.5">
+                    <Keys keys="Tab" /> accept
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Keys keys="Esc" /> dismiss
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Keys keys="⌥[" />
+                    <Keys keys="⌥]" /> previous, next
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Keys keys={'⌥\\'} /> ask now
+                  </span>
                 </span>
-                <span className="text-xs leading-snug text-muted">{provider.detail}</span>
-                <Capabilities provider={provider} />
-              </button>
-            );
-          })}
-        </div>
-        <div className="rounded-lg border border-border px-4">
+              </Row>
+            </>
+          )}
+        </Card>
+      </Section>
+
+      <Section
+        title="Inline edit (Ctrl+K)"
+        detail="Select code, press Ctrl+K and describe the change. The result shows as a diff: ↵ accepts, ⌘↵ tries again, Esc rejects. ⌘Z undoes an accepted edit."
+      >
+        <Card>
+          <Row label="Inline edit (Ctrl+K)" detail={editLine}>
+            <Toggle label="Inline edit (Ctrl+K)" on={editOn} onChange={(on) => save(AI_EDIT_KEY, on ? null : false)} />
+          </Row>
+        </Card>
+      </Section>
+
+      <Section
+        title="Provider"
+        detail="Tab completion and inline edit run on your own subscription, through each provider's official tools. You don't need an API key, and AVA stores no token."
+      >
+        <Choices
+          label="Main provider"
+          value={ai.provider}
+          options={options}
+          onChange={(id) => save(AI_PROVIDER_KEY, id === 'cursor' ? null : id)}
+        />
+        <Card>
           <Row
-            label="Fall back automatically"
-            detail="When the provider cannot do something (Cursor's ghost text) or fails, use the fallback. Off: nothing is ever sent to another provider without your say."
+            label="Backup provider"
+            detail="Used when the main provider can't do something (Cursor has no Tab completion) or fails. Off means nothing is ever sent to another provider."
           >
-            <Select
-              aria-label="Fallback provider"
+            <FieldSelect
+              aria-label="Backup provider"
               value={ai.fallbackProvider}
-              onChange={(e) => set(AI_FALLBACK_KEY, e.target.value === 'github-copilot' ? null : e.target.value)}
+              onChange={(e) => save(AI_FALLBACK_KEY, e.target.value === 'github-copilot' ? null : e.target.value)}
             >
               {DEFAULTS.filter((id) => id !== ai.provider).map((id) => (
                 <option key={id} value={id}>
                   {byId(id)?.name ?? id}
                 </option>
               ))}
-            </Select>
+            </FieldSelect>
             <Toggle
-              label="Fall back automatically"
+              label="Backup provider"
               on={ai.autoFallback}
-              onChange={(on) => set(AI_AUTO_FALLBACK_KEY, on || null)}
+              onChange={(on) => save(AI_AUTO_FALLBACK_KEY, on || null)}
             />
           </Row>
-        </div>
+        </Card>
       </Section>
 
-      <Section title="Accounts" detail="Signed in with your own accounts, in your browser.">
-        <div className="rounded-lg border border-border px-4">
+      <Section
+        title="Accounts"
+        detail="Sign in with your own accounts, in your browser. Claude Code and Codex use the accounts in Agents."
+      >
+        <Card>
           {(['cursor', 'github-copilot'] as const).map((id) => {
             const provider = byId(id);
             return provider ? <Account key={id} provider={provider} /> : null;
           })}
-        </div>
+        </Card>
       </Section>
 
-      <Section title="Ghost text" detail="Suggestions in grey as you type in the Code tab.">
-        <div className="rounded-lg border border-border px-4">
-          <Row label="Ghost text" detail={completionLine}>
-            <Toggle label="Ghost text" on={completionOn} onChange={(on) => set(AI_COMPLETION_KEY, on ? null : false)} />
-          </Row>
-          <Row
-            label="Comes from"
-            detail="Automatic: the provider's, then the fallback's when it is on, then the Ollama model below."
-          >
-            <Select
-              aria-label="Ghost text comes from"
-              value={typeof explicit === 'string' ? explicit : 'auto'}
-              onChange={(e) => set(AI_COMPLETION_PROVIDER_KEY, e.target.value === 'auto' ? null : e.target.value)}
-            >
-              <option value="auto">Automatic</option>
-              {ghostProviders.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
-          </Row>
-          <Row label="Delay" detail="Milliseconds of pause in typing before asking.">
-            <NumberSetting settingKey={AI_COMPLETION_DELAY_KEY} value={ai.delay} label="Delay" />
-          </Row>
-          <Row label="Longest wait" detail="Milliseconds: a slower suggestion is dropped.">
-            <NumberSetting settingKey={AI_COMPLETION_TIMEOUT_KEY} value={ai.timeout} label="Longest wait" />
-          </Row>
-          <Row label="Keys" detail="Tab takes the suggestion, Escape drops it, ⌥] and ⌥[ go through several, ⌥\ asks.">
-            <span />
-          </Row>
-        </div>
-        <Field
-          label="Ollama model"
-          detail="A model on this Mac, for ghost text with nothing sent anywhere, e.g. qwen2.5-coder:1.5b (ollama pull qwen2.5-coder:1.5b)."
-          settingKey={AUTOCOMPLETE_KEY}
-          placeholder="qwen2.5-coder:1.5b"
-        />
-      </Section>
-
-      <Section
-        title="Ctrl+K"
-        detail="Select code (or place the cursor), press Ctrl+K and say what to change: the answer shows as a diff to accept (↵ or Tab), write again (⌘↵) or reject (Esc). Accepted, it is one change ⌘Z undoes."
-      >
-        <div className="rounded-lg border border-border px-4">
-          <Row label="Ctrl+K" detail={editLine}>
-            <Toggle label="Ctrl+K" on={editOn} onChange={(on) => set(AI_EDIT_KEY, on ? null : false)} />
-          </Row>
-        </div>
-      </Section>
-
-      <Section title="What leaves the Mac">
+      <Section title="What leaves your Mac">
         <ul className="flex flex-col gap-1.5 text-[13px] text-muted">
           {providers.map((p) => (
             <li key={p.id}>

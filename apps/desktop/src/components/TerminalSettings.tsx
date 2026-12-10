@@ -1,11 +1,7 @@
-import { api } from '@/lib/api';
-import { loadSettings, useAppearance, useSettingValue } from '@/lib/appearance';
+import { useAppearance, useSettingValue } from '@/lib/appearance';
 
-import { Row, Stepper, Toggle } from './AppearanceSettings';
 import { FontPicker } from './FontPicker';
-import { Input, Select } from './ui';
-
-const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+import { Card, FieldSelect, Row, Section, Stepper, TextSetting, Toggle, save } from './SettingsParts';
 
 const CURSOR_STYLES = [
   { id: 'block', label: 'Block' },
@@ -14,14 +10,20 @@ const CURSOR_STYLES = [
 ] as const;
 
 const BELL_STYLES = [
-  { id: 'none', label: 'None' },
-  { id: 'visual', label: 'Visual' },
-  { id: 'sound', label: 'Sound' },
+  { id: 'none', label: 'Nothing' },
+  { id: 'visual', label: 'Flash the terminal' },
+  { id: 'sound', label: 'Play a sound' },
+] as const;
+
+const PASTE_WARNINGS = [
+  { id: 'auto', label: 'When the program needs it' },
+  { id: 'always', label: 'Always' },
+  { id: 'never', label: 'Never' },
 ] as const;
 
 /**
- * Settings › Terminal: font, cursor, scrollback, copy on select, Option as Meta, the shell and the bell. Applied live
- * in open terminals, except the shell (the next tab).
+ * Settings › Terminal: font, cursor, scrollback, copy on select, Option as Meta, the shell, the bell and pasting.
+ * Applied at once in open terminals, except the shell (the next tab).
  */
 export function TerminalSettings() {
   const [appearance] = useAppearance();
@@ -35,37 +37,38 @@ export function TerminalSettings() {
   const optionIsMeta = useSettingValue('terminal.macOptionIsMeta') !== false;
   const shell = useSettingValue('terminal.shell');
   const bell = useSettingValue('terminal.bellStyle');
+  const paste = useSettingValue('terminal.enableMultiLinePasteWarning');
+  const shiftEnter = useSettingValue('terminal.shiftEnterNewline') !== false;
+  const sensitivity = useSettingValue('terminal.scrollSensitivity');
 
   const size = typeof fontSize === 'number' && fontSize > 0 ? fontSize : appearance.codeSize;
   const height = typeof lineHeight === 'number' && lineHeight >= 1 ? lineHeight : 1.25;
   const lines = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 10_000;
+  const speed = typeof sensitivity === 'number' && sensitivity > 0 ? sensitivity : 3;
   const cursor = CURSOR_STYLES.find((c) => c.id === cursorStyle)?.id ?? 'block';
   const bellStyle = BELL_STYLES.find((b) => b.id === bell)?.id ?? 'none';
+  let pasteWarning: (typeof PASTE_WARNINGS)[number]['id'] = 'auto';
+  if (paste === 'always') pasteWarning = 'always';
+  else if (paste === 'never' || paste === false) pasteWarning = 'never';
 
   return (
     <>
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">Appearance</h3>
-          <p className="max-w-[65ch] text-muted">
-            Applied at once in open terminals. Empty font and size follow the editor’s.
-          </p>
-        </div>
-        <div className="rounded-lg border border-border px-4">
-          <Row label="Font" detail="Same as the editor when empty.">
+      <Section title="Text and cursor" detail="Changes apply right away in open terminals.">
+        <Card>
+          <Row label="Font" detail="Leave empty to use the code font.">
             <FontPicker
               kind="code"
-              emptyLabel="Same as the editor"
+              emptyLabel="Same as the code font"
               value={typeof fontFamily === 'string' ? fontFamily : ''}
-              onChange={(name) => set('terminal.fontFamily', name || null)}
+              onChange={(name) => save('terminal.fontFamily', name || null)}
             />
           </Row>
           <Row
             label="Font size"
             detail={
               typeof fontSize === 'number' && fontSize > 0
-                ? 'Applied live.'
-                : `Using the editor’s ${appearance.codeSize} px.`
+                ? undefined
+                : `Uses the code size, ${appearance.codeSize} px.`
             }
           >
             <Stepper
@@ -74,10 +77,10 @@ export function TerminalSettings() {
               min={8}
               max={32}
               step={0.5}
-              onChange={(next) => set('terminal.fontSize', next)}
+              onChange={(next) => save('terminal.fontSize', next)}
             />
           </Row>
-          <Row label="Line height" detail="Applied live.">
+          <Row label="Line height">
             <Stepper
               label="terminal line height"
               value={Math.round(height * 100) / 100}
@@ -85,42 +88,38 @@ export function TerminalSettings() {
               max={2}
               step={0.05}
               unit=""
-              onChange={(next) => set('terminal.lineHeight', Math.round(next * 100) / 100)}
+              onChange={(next) => save('terminal.lineHeight', Math.round(next * 100) / 100)}
             />
           </Row>
-          <Row label="Cursor" detail="Applied live.">
-            <Select
-              aria-label="Cursor style"
+          <Row label="Cursor shape">
+            <FieldSelect
+              aria-label="Cursor shape"
               value={cursor}
-              onChange={(e) => set('terminal.cursorStyle', e.target.value)}
-              className="h-8 border-border! bg-window px-2.5"
+              onChange={(e) => save('terminal.cursorStyle', e.target.value)}
             >
               {CURSOR_STYLES.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.label}
                 </option>
               ))}
-            </Select>
+            </FieldSelect>
           </Row>
-          <Row label="Blinking cursor" detail="Applied live.">
+          <Row label="Blinking cursor">
             <Toggle
               label="Blinking cursor"
               on={cursorBlink}
-              onChange={(on) => set('terminal.cursorBlink', on ? null : false)}
+              onChange={(on) => save('terminal.cursorBlink', on ? null : false)}
             />
           </Row>
-        </div>
-      </section>
+        </Card>
+      </Section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">Behaviour</h3>
-          <p className="max-w-[65ch] text-muted">
-            Scrollback and copy on select apply live; the shell is used by the next terminal tab.
-          </p>
-        </div>
-        <div className="rounded-lg border border-border px-4">
-          <Row label="Scrollback lines" detail="How many lines stay above the viewport.">
+      <Section title="Shell and scrolling">
+        <Card>
+          <Row label="Shell" detail="Leave empty for your login shell. Used by the next terminal you open.">
+            <TextSetting settingKey="terminal.shell" value={shell} label="Shell" placeholder="/bin/zsh" />
+          </Row>
+          <Row label="Scrollback" detail="How many lines a terminal keeps to scroll back through.">
             <Stepper
               label="scrollback lines"
               value={lines}
@@ -128,54 +127,82 @@ export function TerminalSettings() {
               max={100_000}
               step={1000}
               unit=""
-              onChange={(next) => set('terminal.scrollback', next)}
+              onChange={(next) => save('terminal.scrollback', next)}
             />
           </Row>
-          <Row label="Copy on select" detail="Puts the selection on the clipboard as soon as you select it.">
+          <Row label="Scroll speed" detail="Lines per notch of the mouse wheel.">
+            <Stepper
+              label="scroll speed"
+              value={speed}
+              min={1}
+              max={10}
+              step={1}
+              unit=""
+              onChange={(next) => save('terminal.scrollSensitivity', next === 3 ? null : next)}
+            />
+          </Row>
+        </Card>
+      </Section>
+
+      <Section title="Keyboard and clipboard">
+        <Card>
+          <Row label="Copy on select" detail="Copies text to the clipboard as soon as you select it.">
             <Toggle
               label="Copy on select"
               on={copyOnSelection}
-              onChange={(on) => set('terminal.copyOnSelection', on ? true : null)}
+              onChange={(on) => save('terminal.copyOnSelection', on ? true : null)}
             />
           </Row>
           <Row
-            label="Option as Meta"
-            detail="Option sends Meta in the terminal (readline, Emacs, and most shells expect it)."
+            label="Use Option as Meta"
+            detail="Option+B and Option+F jump between words, as most shells and Emacs expect. Off, Option types special characters."
           >
             <Toggle
-              label="Option as Meta"
+              label="Use Option as Meta"
               on={optionIsMeta}
-              onChange={(on) => set('terminal.macOptionIsMeta', on ? null : false)}
+              onChange={(on) => save('terminal.macOptionIsMeta', on ? null : false)}
             />
           </Row>
-          <Row label="Shell" detail="Empty: the login shell ($SHELL). Applied when you open the next terminal.">
-            <Input
-              key={String(shell ?? '')}
-              aria-label="Shell"
-              defaultValue={typeof shell === 'string' ? shell : ''}
-              placeholder="/bin/zsh"
-              spellCheck={false}
-              onBlur={(e) => set('terminal.shell', e.target.value.trim() || null)}
-              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-              className="w-56 font-mono text-xs"
+          <Row label="Shift+Enter adds a new line" detail="Lets you write several lines to an agent before sending.">
+            <Toggle
+              label="Shift+Enter adds a new line"
+              on={shiftEnter}
+              onChange={(on) => save('terminal.shiftEnterNewline', on ? null : false)}
             />
           </Row>
-          <Row label="Bell" detail="What happens on a terminal bell. Applied live.">
-            <Select
+          <Row
+            label="Warn before pasting several lines"
+            detail="Each pasted line can run as a command. Programs that accept a pasted block don't need the warning."
+          >
+            <FieldSelect
+              aria-label="Warn before pasting several lines"
+              value={pasteWarning}
+              onChange={(e) =>
+                save('terminal.enableMultiLinePasteWarning', e.target.value === 'auto' ? null : e.target.value)
+              }
+            >
+              {PASTE_WARNINGS.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.label}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row label="Bell" detail="What happens when a program rings the terminal bell.">
+            <FieldSelect
               aria-label="Bell"
               value={bellStyle}
-              onChange={(e) => set('terminal.bellStyle', e.target.value === 'none' ? null : e.target.value)}
-              className="h-8 border-border! bg-window px-2.5"
+              onChange={(e) => save('terminal.bellStyle', e.target.value === 'none' ? null : e.target.value)}
             >
               {BELL_STYLES.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.label}
                 </option>
               ))}
-            </Select>
+            </FieldSelect>
           </Row>
-        </div>
-      </section>
+        </Card>
+      </Section>
     </>
   );
 }

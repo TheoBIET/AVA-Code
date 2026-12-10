@@ -227,7 +227,7 @@ export function App() {
       } else if (id === 'profile') {
         setProfile(true);
         setSettings(null);
-      } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
+      } else if (id === 'settings') setSettings((s) => (s ? null : 'general'));
       else if (id === 'openKeybindings') void api.openKeybindingsFile();
       else if (id === 'newProject') setCreating(true);
       else if (id === 'joinShared') setJoining('');
@@ -286,7 +286,7 @@ export function App() {
             }}
             onCreate={() => setCreating(true)}
             settingsOpen={settings !== null}
-            onOpenSettings={() => setSettings('accounts')}
+            onOpenSettings={() => setSettings('general')}
             profileOpen={profile}
             avatarUrl={github.account?.avatarUrl ?? null}
             onOpenProfile={() => {

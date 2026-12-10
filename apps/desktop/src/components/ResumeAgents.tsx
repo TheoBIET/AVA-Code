@@ -80,8 +80,8 @@ export function ResumeAgents({
               {restartTitle(crashed, updated)} with {shown.length === 1 ? 'an agent' : `${shown.length} agents`} at work
             </h2>
             <p className="text-[13px] text-muted">
-              Each one picks its conversation up again in its session, with a note on what happened. You can change the
-              note, or resume on its own, in Settings → Agents.
+              Each one picks up its conversation in its session, with a message about what happened. You can change the
+              message, or resume automatically, in Settings › Sessions.
             </p>
           </div>
         </header>

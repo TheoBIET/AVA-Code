@@ -60,9 +60,9 @@ fn providers() -> Vec<Provider> {
                 streaming: true,
                 ..Capabilities::default()
             },
-            detail: "Through Cursor's official CLI, cursor-agent, on your Cursor plan. Cursor publishes no API for its \
-                     Tab completions, so ghost text cannot come from Cursor.",
-            sends: "Ctrl+K sends the instruction and the code around the cursor to Cursor.",
+            detail: "Inline edit through Cursor's official CLI, on your Cursor plan. Cursor has no public API for its \
+                     Tab completion, so AVA can't offer it.",
+            sends: "Inline edit sends your instruction and the code around the cursor to Cursor.",
         },
         Provider {
             id: COPILOT,
@@ -75,24 +75,24 @@ fn providers() -> Vec<Provider> {
                 streaming: true,
                 ..Capabilities::default()
             },
-            detail: "Through GitHub's official Copilot language server, on your Copilot plan (Free included): ghost \
-                     text as you type, and Ctrl+K through its agent.",
-            sends: "The open file and the project's folder name go to GitHub for completions; Ctrl+K sends the \
-                    instruction and the code around the cursor.",
+            detail: "Tab completion and inline edit through GitHub's official Copilot language server, on your \
+                     Copilot plan (Free works too).",
+            sends: "Tab completion sends the open file and the project's folder name to GitHub. Inline edit sends \
+                    your instruction and the code around the cursor.",
         },
         Provider {
             id: "claude",
             name: "Claude Code",
             capabilities: edit_only,
-            detail: "Ctrl+K through Claude Code, the account chosen in Coding agents.",
-            sends: "Ctrl+K sends the instruction and the code around the cursor to Anthropic.",
+            detail: "Inline edit through Claude Code, with the account chosen in Agents.",
+            sends: "Inline edit sends your instruction and the code around the cursor to Anthropic.",
         },
         Provider {
             id: "codex",
             name: "Codex",
             capabilities: edit_only,
-            detail: "Ctrl+K through Codex, the account chosen in Coding agents.",
-            sends: "Ctrl+K sends the instruction and the code around the cursor to OpenAI.",
+            detail: "Inline edit through Codex, with the account chosen in Agents.",
+            sends: "Inline edit sends your instruction and the code around the cursor to OpenAI.",
         },
         Provider {
             id: "ollama",
@@ -102,7 +102,7 @@ fn providers() -> Vec<Provider> {
                 fill_in_middle: true,
                 ..Capabilities::default()
             },
-            detail: "A model on this Mac, served by Ollama: ghost text only, free and private.",
+            detail: "A model running on your Mac with Ollama. Tab completion only, free and private.",
             sends: "Nothing leaves the Mac.",
         },
     ]

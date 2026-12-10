@@ -154,12 +154,8 @@ export function ProjectView({
   onJoinShared,
 }: ViewProps) {
   const [adding, setAdding] = useState(false);
-  // The Railway tab only exists for a project linked to a Railway project.
-  const linked = Boolean(project.railwayProjectId);
-  const shownTabs = linked ? TABS : TABS.filter((t) => t.id !== 'railway');
-  useEffect(() => {
-    if (!linked && tab === 'railway') onTab('overview');
-  }, [linked, tab, onTab]);
+  // Every project has a Railway tab: unlinked, it offers to link one.
+  const shownTabs = TABS;
   const services = shownServices(project.services);
   const [picking, setPicking] = useState(false);
   const [explorer, setExplorer] = useExplorerOpen();
@@ -640,7 +636,7 @@ export function ProjectView({
             <SharedBanner project={project} onJoin={onJoinShared} />
             {tab === 'tasks' && <TaskBoard project={project} actions={actions} />}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
-            {tab === 'railway' && linked && <RailwayView project={project} />}
+            {tab === 'railway' && <RailwayView project={project} />}
             {tab === 'sessions' && <SessionsView project={project} actions={actions} />}
             {tab === 'team' && <TeamView project={project} actions={actions} onStart={startMember} />}
             {tab === 'room' && (

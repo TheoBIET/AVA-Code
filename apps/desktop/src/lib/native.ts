@@ -196,6 +196,13 @@ export async function dockerAction(kind: DockerKind, target: string, action: str
 
 // Simulators and emulators.
 
+/** settings.json: the device the Simulator tab opens on, the address it offers, and how often it reads the screen. */
+export const SIMULATOR_DEVICE_KEY = 'simulator.device';
+export const SIMULATOR_ADDRESS_KEY = 'simulator.address';
+export const SIMULATOR_REFRESH_KEY = 'simulator.refreshMs';
+export const DEFAULT_ADDRESS = 'localhost:3000';
+export const DEFAULT_REFRESH_MS = 300;
+
 export type SimulatorDevice = {
   id: string;
   name: string;
@@ -204,7 +211,18 @@ export type SimulatorDevice = {
   form: 'phone' | 'tablet';
   state: 'booted' | 'booting' | 'shutdown';
 };
-export type SimulatorOverview = { devices: SimulatorDevice[]; missing: string[]; available: boolean };
+export type SimulatorOverview = {
+  devices: SimulatorDevice[];
+  missing: string[];
+  available: boolean;
+  /** Xcode's developer folder, when its simulators can be listed. */
+  xcode: string | null;
+  /** The Android SDK's folder, where adb was found. */
+  androidSdk: string | null;
+};
+
+const NO_ANDROID_SAMPLE =
+  'Android emulators need the Android SDK: install Android Studio, then create a device in its Device Manager.';
 
 /** The demo's two iPhones: the first starts shut down, and booting it in the demo only flips its state. */
 const sampleSimulators: SimulatorDevice[] = [
@@ -213,7 +231,15 @@ const sampleSimulators: SimulatorDevice[] = [
 ];
 
 export async function simulatorOverview(): Promise<SimulatorOverview> {
-  if (!native) return { devices: sampleSimulators, missing: [], available: true };
+  if (!native) {
+    return {
+      devices: sampleSimulators,
+      missing: [NO_ANDROID_SAMPLE],
+      available: true,
+      xcode: '/Applications/Xcode.app/Contents/Developer',
+      androidSdk: null,
+    };
+  }
   return invoke('simulator_overview');
 }
 

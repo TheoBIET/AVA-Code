@@ -1771,7 +1771,7 @@ function InlineEdit({
 
   const unavailable =
     ai.edit.length === 0
-      ? `${defaultName} cannot edit inline${ai.provider === 'ollama' ? '' : ' here'}: pick another provider in Settings → AI.`
+      ? `${defaultName} cannot edit inline${ai.provider === 'ollama' ? '' : ' here'}: pick another provider in Settings › AI completion.`
       : null;
   const shown = proposal ?? written;
 

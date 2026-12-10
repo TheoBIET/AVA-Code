@@ -1,11 +1,12 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Activity, ArrowDownUp, Cpu, DollarSign, ExternalLink, MemoryStick, TrainFront } from 'lucide-react';
+import { Activity, ArrowDownUp, Cpu, DollarSign, ExternalLink, Link2, MemoryStick, TrainFront } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
   type Project,
   type RailwayCliStatus,
   type RailwayOverview,
+  type RailwayProject,
   type RailwayService,
   type RailwayUsage,
   api,
@@ -17,7 +18,7 @@ import { timeAgo } from '@/lib/time';
 import { Metric, Sparkline } from './DockerMonitor';
 import { Skeleton } from './Skeleton';
 import { Tabs } from './Tabs';
-import { Button } from './ui';
+import { Button, Select } from './ui';
 
 const money = (n: number) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
 const gb = (n: number) => `${n < 10 ? n.toFixed(2) : n.toFixed(1)} GB`;
@@ -76,21 +77,29 @@ export function RailwayView({ project }: { project: Project }) {
     return () => window.clearInterval(timer);
   }, [railwayId, cli]);
 
+  if (!railwayId) {
+    return (
+      <div className="grid h-full place-items-center overflow-y-auto p-8">
+        <div className="flex w-full max-w-md flex-col items-center gap-2 text-center">
+          <TrainFront className="size-6 text-faint" />
+          <p className="font-medium">Link a Railway project</p>
+          <p className="text-[13px] text-muted">
+            See where {project.name} is deployed: its environments, services, deployments, usage and cost this month.
+          </p>
+          <div className="mt-3 w-full text-left">
+            <RailwayLink project={project} variant="list" />
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (cli === 'notInstalled' || cli === 'signedOut') {
-    const command = cli === 'notInstalled' ? 'brew install railway' : 'railway login';
     return (
       <Empty
         title={cli === 'notInstalled' ? 'The Railway CLI is not installed' : 'The Railway CLI is signed out'}
         action={<Button onClick={() => setChecks((n) => n + 1)}>Check again</Button>}
       >
-        AVA reads Railway through the CLI's login and stores no token. Run{' '}
-        <code className="font-mono text-xs">{command}</code> in a terminal
-        {cli === 'notInstalled' && (
-          <>
-            , then <code className="font-mono text-xs">railway login</code>
-          </>
-        )}
-        .
+        <CliHelp status={cli} />
       </Empty>
     );
   }
@@ -248,6 +257,119 @@ function Empty({ title, action, children }: { title: string; action: React.React
         <p className="text-[13px] text-muted">{children}</p>
         {action}
       </div>
+    </div>
+  );
+}
+
+/** What to run in a terminal to install or sign in to the Railway CLI. */
+function CliHelp({ status }: { status: 'notInstalled' | 'signedOut' }) {
+  const code = (text: string) => <code className="font-mono text-xs">{text}</code>;
+  return status === 'notInstalled' ? (
+    <>
+      AVA reads Railway through its CLI and stores no token. Run {code('brew install railway')}, then{' '}
+      {code('railway login')} in a terminal.
+    </>
+  ) : (
+    <>AVA reads Railway through its CLI and stores no token. Run {code('railway login')} in a terminal.</>
+  );
+}
+
+/**
+ * Links a project to one of the Railway projects of the CLI's account, or unlinks it: a list in the Railway tab's empty
+ * state, a select in the project's settings. Says how to install or sign in to the CLI first when needed.
+ */
+export function RailwayLink({ project, variant }: { project: Project; variant: 'list' | 'select' }) {
+  const [cli, setCli] = useState<RailwayCliStatus | null>(null);
+  const [projects, setProjects] = useState<RailwayProject[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checks, setChecks] = useState(0);
+  useEffect(() => {
+    setCli(null);
+    void api.railwayStatus().then(
+      (status) => {
+        setCli(status);
+        if (status !== 'ready') return;
+        setError(null);
+        void api.railwayProjects().then(setProjects, (e: unknown) => setError(errorMessage(e)));
+      },
+      () => setCli('signedOut'),
+    );
+  }, [checks]);
+  const linked = project.railwayProjectId ?? '';
+  const link = (id: string | null) =>
+    void api.setRailwayProject(project.id, id).catch((e: unknown) => setError(errorMessage(e)));
+  const again = (
+    <Button disabled={cli === null} onClick={() => setChecks((n) => n + 1)}>
+      Check again
+    </Button>
+  );
+
+  if (cli === 'notInstalled' || cli === 'signedOut') {
+    return (
+      <div className={`flex items-center gap-3 ${variant === 'list' ? 'flex-col text-center' : ''}`}>
+        <p className="flex-1 text-[13px] text-muted">
+          <CliHelp status={cli} />
+        </p>
+        {again}
+      </div>
+    );
+  }
+
+  if (variant === 'select') {
+    return (
+      <div className="flex flex-col items-end gap-1">
+        <Select
+          aria-label="Railway project"
+          disabled={cli === null || projects === null}
+          className="h-8 max-w-60 border-border! bg-window px-2.5"
+          value={linked}
+          onChange={(e) => link(e.target.value || null)}
+        >
+          <option value="">{cli === null || projects === null ? 'Loading…' : 'Not linked'}</option>
+          {linked && !projects?.some((p) => p.id === linked) && <option value={linked}>{linked}</option>}
+          {projects?.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
+        {error && <p className="text-xs text-danger">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {projects === null ? (
+        <Skeleton className="h-32" />
+      ) : (
+        <ul aria-label="Railway projects" className="rounded-lg border border-border">
+          {projects.length === 0 && (
+            <li className="px-4 py-5 text-center text-[13px] text-muted">Your Railway account has no project yet.</li>
+          )}
+          {projects.map((p) => (
+            <li key={p.id} className="flex h-11 items-center gap-3 border-b border-border px-4 last:border-b-0">
+              <TrainFront className="size-4 shrink-0 text-faint" />
+              <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+              <Button onClick={() => link(p.id)}>
+                <Link2 className="size-3.5" />
+                Link
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="text-[13px] text-danger">{error}</p>}
+      <p className="text-center text-xs text-faint">
+        Projects of the account signed in to the Railway CLI.{' '}
+        <button
+          type="button"
+          onClick={() => void openUrl('https://railway.com/new').catch(() => {})}
+          className="text-muted hover:text-foreground hover:underline"
+        >
+          New project on Railway
+        </button>
+      </p>
     </div>
   );
 }

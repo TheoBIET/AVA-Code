@@ -4,7 +4,7 @@ import { api } from '@/lib/api';
 import { loadSettings, useSettingsFile } from '@/lib/appearance';
 import { PRESENCE_DEFAULTS } from '@/lib/presence';
 
-import { Row, Toggle } from './AppearanceSettings';
+import { Card, Row, Section, Toggle } from './SettingsParts';
 import { Input } from './ui';
 
 const TEMPLATES: { title: string; details: string; state: string }[] = [
@@ -36,19 +36,19 @@ const IGNORES: { key: string; label: string; detail: string; placeholder: string
   {
     key: 'discord.ignore.files',
     label: 'Files',
-    detail: 'Patterns: *.env, secrets/**. Nothing shows while one of them is on screen.',
+    detail: 'Patterns like *.env or secrets/**. Nothing shows while one of these files is open.',
     placeholder: '.env*, secrets/**',
   },
   {
     key: 'discord.ignore.gitHosts',
     label: 'Git hosts',
-    detail: 'Projects whose repository is on one of them.',
+    detail: 'Projects whose repository is hosted there.',
     placeholder: 'gitlab.company.com',
   },
   {
     key: 'discord.ignore.organizations',
     label: 'Organizations',
-    detail: 'Projects whose repository belongs to one of them.',
+    detail: 'Projects whose repository belongs to them.',
     placeholder: 'my-company',
   },
 ];
@@ -76,29 +76,21 @@ export function DiscordSettings() {
 
   return (
     <>
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">Discord</h3>
-          <p className="max-w-[65ch] text-muted">
-            Shows what you work on in AVA Code on your Discord profile, as vscord does for VS Code. Discord&rsquo;s app
-            must be open on this Mac.
-          </p>
-        </div>
-        <div className="rounded-lg border border-border px-4">
+      <Section
+        title="Discord status"
+        detail="Shows what you're working on in your Discord profile, like the vscord extension does for VS Code. The Discord app must be open on this Mac."
+      >
+        <Card>
           {toggle('discord.enabled', 'Show my activity on Discord')}
           {enabled && (
             <>
-              {toggle(
-                'discord.privacyMode',
-                'Hide names',
-                'Projects, branches and files show as “a project”, “a file”.',
-              )}
-              {toggle('discord.showElapsedTime', 'Show the time spent')}
-              {toggle('discord.resetElapsedTimePerProject', 'Restart the time with each project')}
-              {toggle('discord.resetElapsedTimePerFile', 'Restart the time with each file')}
-              {toggle('discord.problems.enabled', 'Show the file’s problems')}
-              {toggle('discord.idle.enabled', 'Show when I am away')}
-              <Row label="Away after" detail="Without a key or a click in AVA Code.">
+              {toggle('discord.privacyMode', 'Hide names', 'Shows "a project" and "a file" instead of the real names.')}
+              {toggle('discord.showElapsedTime', 'Show time spent')}
+              {toggle('discord.resetElapsedTimePerProject', 'Reset the timer for each project')}
+              {toggle('discord.resetElapsedTimePerFile', 'Reset the timer for each file')}
+              {toggle('discord.problems.enabled', "Show the file's errors and warnings")}
+              {toggle('discord.idle.enabled', "Show when I'm away")}
+              <Row label="Away after" detail="Minutes without a key press or click in AVA.">
                 <Input
                   type="number"
                   min={1}
@@ -109,34 +101,35 @@ export function DiscordSettings() {
                 />
                 <span className="text-muted">min</span>
               </Row>
-              {toggle('discord.idle.clear', 'Hide the activity while away')}
-              {toggle('discord.idle.resetElapsedTime', 'Restart the time when I come back')}
+              {toggle('discord.idle.clear', 'Hide my activity while away')}
+              {toggle('discord.idle.resetElapsedTime', 'Reset the timer when I come back')}
               {toggle('discord.details.enabled', 'Show the first line')}
               {toggle('discord.state.enabled', 'Show the second line')}
               {toggle(
                 'discord.swapImages',
                 'Swap the images',
-                'The language’s icon small, over AVA Code’s, rather than the other way round.',
+                "Puts the language's icon small, on top of AVA's, instead of the other way round.",
               )}
               {toggle(
                 'discord.buttons.repository',
                 'Repository button',
-                'A button to the project’s GitHub repository. Anyone who sees your profile can open it.',
+                "Adds a button to the project's GitHub repository. Anyone who sees your profile can open it.",
               )}
             </>
           )}
-        </div>
-      </section>
+        </Card>
+      </Section>
 
       {enabled && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h3 className="text-[15px] font-semibold">Lines</h3>
-            <p className="max-w-[65ch] text-muted">
+        <Section
+          title="Status text"
+          detail={
+            <>
               The two lines under AVA Code on your profile, for each situation. Placeholders:{' '}
               <code className="font-mono text-xs">{PLACEHOLDERS}</code>
-            </p>
-          </div>
+            </>
+          }
+        >
           <div className="flex flex-col gap-3">
             {TEMPLATES.map((t) => (
               <div key={t.title} className="grid grid-cols-[9rem_1fr] items-center gap-x-3 gap-y-1.5">
@@ -154,18 +147,12 @@ export function DiscordSettings() {
               </div>
             ))}
           </div>
-        </section>
+        </Section>
       )}
 
       {enabled && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <h3 className="text-[15px] font-semibold">Hidden for</h3>
-            <p className="max-w-[65ch] text-muted">
-              Discord shows nothing while you work on these. Separate several with commas.
-            </p>
-          </div>
-          <div className="rounded-lg border border-border px-4">
+        <Section title="Hide for" detail="Discord shows nothing while you work on these. Separate several with commas.">
+          <Card>
             {IGNORES.map((rule) => {
               const current = value(rule.key);
               const list = Array.isArray(current) ? current.filter((v) => typeof v === 'string') : [];
@@ -188,12 +175,11 @@ export function DiscordSettings() {
                 </Row>
               );
             })}
-          </div>
-        </section>
+          </Card>
+        </Section>
       )}
       {enabled && (
-        <section className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-semibold">Custom button and application</h3>
+        <Section title="Custom button and application">
           <div className="grid grid-cols-[9rem_1fr] items-center gap-3">
             <span className="text-[13px] text-muted">Button label</span>
             <Template
@@ -214,7 +200,7 @@ export function DiscordSettings() {
               label="Discord application ID"
             />
           </div>
-        </section>
+        </Section>
       )}
     </>
   );

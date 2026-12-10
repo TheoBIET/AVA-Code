@@ -13,9 +13,9 @@ export const RESUME_PROMPT_KEY = 'sessions.resume.prompt';
 
 export type ResumeMode = 'ask' | 'always' | 'never';
 export const RESUME_MODES = [
-  { id: 'ask', label: 'Ask me', detail: 'A list of the agents that were cut off, to resume or not.' },
-  { id: 'always', label: 'Resume on their own', detail: 'Each agent starts again in its session as AVA opens.' },
-  { id: 'never', label: 'Leave them', detail: 'Nothing restarts; their conversations stay in their history.' },
+  { id: 'ask', label: 'Ask me', detail: 'AVA lists the agents that were stopped, and you pick which ones resume.' },
+  { id: 'always', label: 'Resume automatically', detail: 'Each agent restarts in its session when AVA opens.' },
+  { id: 'never', label: "Don't resume", detail: 'Nothing restarts. Their conversations stay in the history.' },
 ] as const;
 
 export function resumeMode(value: unknown): ResumeMode {
