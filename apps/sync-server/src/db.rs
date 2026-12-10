@@ -121,6 +121,8 @@ impl Db {
                id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
                project_id TEXT, detail TEXT NOT NULL DEFAULT '');
              CREATE INDEX IF NOT EXISTS audit_at ON audit (at);
+             CREATE TABLE IF NOT EXISTS admins (
+               login TEXT PRIMARY KEY, owner INTEGER NOT NULL DEFAULT 0, added_by TEXT NOT NULL, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS admin_sessions (
                token_hash TEXT PRIMARY KEY, login TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);",
         )
@@ -691,6 +693,16 @@ pub struct AuditEntry {
     pub detail: String,
 }
 
+/// One of the server's admins; its owner claimed it with the setup code.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Admin {
+    pub login: String,
+    pub owner: bool,
+    pub added_by: String,
+    pub at: u64,
+}
+
 /// An admin signed in to the admin page.
 #[derive(Debug, Clone)]
 pub struct AdminSession {
@@ -699,6 +711,83 @@ pub struct AdminSession {
 }
 
 impl Db {
+    /// The server's owner, once someone claimed it.
+    pub fn owner(&self) -> Result<Option<String>> {
+        self.conn()
+            .query_row("SELECT login FROM admins WHERE owner = 1", [], |row| row.get(0))
+            .optional()
+            .map_err(sql)
+    }
+
+    /// Makes `login` the owner, unless the server has one already: false then.
+    pub fn claim_server(&self, login: &str, now: u64) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        let owned: bool = tx
+            .query_row("SELECT 1 FROM admins WHERE owner = 1", [], |_| Ok(()))
+            .optional()
+            .map_err(sql)?
+            .is_some();
+        if owned {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO admins (login, owner, added_by, at) VALUES (?1, 1, ?1, ?2)",
+            params![login, now as i64],
+        )
+        .map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(true)
+    }
+
+    pub fn admins(&self) -> Result<Vec<Admin>> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare("SELECT login, owner, added_by, at FROM admins ORDER BY owner DESC, login")
+            .map_err(sql)?;
+        statement
+            .query_map([], |row| {
+                Ok(Admin {
+                    login: row.get(0)?,
+                    owner: row.get(1)?,
+                    added_by: row.get(2)?,
+                    at: row.get::<_, i64>(3)? as u64,
+                })
+            })
+            .map_err(sql)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sql)
+    }
+
+    pub fn is_admin(&self, login: &str) -> Result<bool> {
+        self.conn()
+            .query_row("SELECT 1 FROM admins WHERE login = ?1", params![login], |_| Ok(()))
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(sql)
+    }
+
+    /// Adds an admin; false when they were one already.
+    pub fn add_admin(&self, login: &str, by: &str, now: u64) -> Result<bool> {
+        self.conn()
+            .execute(
+                "INSERT OR IGNORE INTO admins (login, owner, added_by, at) VALUES (?1, 0, ?2, ?3)",
+                params![login, by, now as i64],
+            )
+            .map(|n| n > 0)
+            .map_err(sql)
+    }
+
+    /// Removes an admin, never the owner; false when there was none to remove.
+    pub fn remove_admin(&self, login: &str) -> Result<bool> {
+        self.conn()
+            .execute("DELETE FROM admins WHERE login = ?1 AND owner = 0", params![login])
+            .map(|n| n > 0)
+            .map_err(sql)
+    }
+
     pub fn allowed(&self) -> Result<Vec<Allowed>> {
         let conn = self.conn();
         let mut statement = conn

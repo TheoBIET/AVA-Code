@@ -2042,7 +2042,7 @@ mod shared_tests {
         assert!(folder.exists(), "the folder stays on disk");
     }
 
-    /// A sync server closed to all but its admin, bob: theo is not on its allowlist.
+    /// A sync server bob owns: theo is not on its allowlist.
     fn closed_server() -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -2052,14 +2052,12 @@ mod shared_tests {
             runtime.block_on(async move {
                 let tokens = HashMap::from([("t1".into(), "theo".into()), ("t2".into(), "bob".into())]);
                 let access = ava_sync::Access {
-                    admins: vec!["bob".into()],
+                    open: false,
                     ..Default::default()
                 };
-                let state = ava_sync::AppState::with_access(
-                    ava_sync::db::Db::open(":memory:").unwrap(),
-                    ava_sync::Verifier::Fixed(tokens),
-                    access,
-                );
+                let db = ava_sync::db::Db::open(":memory:").unwrap();
+                db.claim_server("bob", 1).unwrap();
+                let state = ava_sync::AppState::with_access(db, ava_sync::Verifier::Fixed(tokens), access);
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 axum::serve(listener, ava_sync::router(state)).await.unwrap();
             });

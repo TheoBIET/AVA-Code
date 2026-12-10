@@ -6,8 +6,10 @@
 //! viewers read it. The server is the authority: it stamps every change with its own clock, so the latest write wins
 //! field by field, and it hands out claims one agent at a time.
 //!
-//! A server with admins (`AVA_SYNC_ADMINS`) is closed: only its admins and the accounts or organisations on its
-//! allowlist use it. Admins keep the allowlist and read the audit log at `/admin`, signed in with GitHub.
+//! A new server has no owner: it prints a setup code in its logs, and whoever enters it on the server's page and signs
+//! in with GitHub owns it. From then on only its admins and the accounts or organisations on its allowlist use it;
+//! admins keep the allowlist and read the audit log at `/admin`. A server with fixed development tokens is open to
+//! all, with no owner.
 
 pub mod admin;
 pub mod db;
@@ -39,23 +41,38 @@ pub enum Verifier {
     Fixed(HashMap<String, String>),
 }
 
-/// Who runs the server and who may use it.
-#[derive(Default)]
+/// AVA Code's GitHub OAuth App, which admins sign in with through GitHub's device flow. A client id is public (the
+/// device flow needs no secret); `AVA_SYNC_GITHUB_CLIENT_ID` replaces it.
+pub const GITHUB_CLIENT_ID: &str = "Ov23liCE8F6I5VXZ0tYK";
+
+/// Who may use the server.
 pub struct Access {
-    /// GitHub logins, lowercase. Empty: the server is open to every GitHub account and has no admin page.
-    pub admins: Vec<String>,
-    /// The GitHub OAuth App admins sign in with.
-    pub oauth: Option<OAuth>,
+    /// Open to every GitHub account, with no owner, setup or admin page: for fixed development tokens and tests.
+    pub open: bool,
+    /// The GitHub OAuth App admins sign in with; empty, they cannot.
+    pub client_id: String,
+    /// GitHub's web address, for the device flow: `https://github.com` (tests stand in for it).
+    pub github_web: String,
     /// With fixed tokens: the organisations each login belongs to (tests, trying the allowlist on one Mac).
     pub dev_orgs: HashMap<String, Vec<String>>,
 }
 
-/// A GitHub OAuth App: its callback is `<public_url>/admin/callback`.
-pub struct OAuth {
-    pub client_id: String,
-    pub client_secret: String,
-    /// The server's address as people reach it, `https://code.example.com`.
-    pub public_url: String,
+impl Default for Access {
+    fn default() -> Self {
+        Self {
+            open: true,
+            client_id: GITHUB_CLIENT_ID.into(),
+            github_web: "https://github.com".into(),
+            dev_orgs: HashMap::new(),
+        }
+    }
+}
+
+/// The setup code a server without an owner prints, and when a wrong try at it was last logged.
+#[derive(Default)]
+struct Setup {
+    code: Option<String>,
+    logged: Option<Instant>,
 }
 
 /// A token's hash and an organisation's name: one membership check.
@@ -79,6 +96,9 @@ pub struct AppState {
     closing: watch::Sender<bool>,
     /// Changes when an entry leaves the allowlist: open event streams check their account again.
     revoked: watch::Sender<u64>,
+    setup: Mutex<Setup>,
+    /// GitHub sign-ins under way on the admin page, by the hash of their cookie.
+    devices: Mutex<HashMap<String, admin::Device>>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
@@ -89,15 +109,14 @@ impl AppState {
         Self::with_access(db, verifier, Access::default())
     }
 
-    pub fn with_access(db: Db, verifier: Verifier, mut access: Access) -> Arc<Self> {
+    /// A server with an owner, or waiting for one: it then has a setup code, [`AppState::setup_code`].
+    pub fn with_access(db: Db, verifier: Verifier, access: Access) -> Arc<Self> {
         // Stamps go on from the latest stored one, should the clock now be behind it.
         let last_stamp = db.last_stamp().unwrap_or(0);
-        access.admins = access
-            .admins
-            .iter()
-            .map(|a| a.trim().to_lowercase())
-            .filter(|a| !a.is_empty())
-            .collect();
+        let setup = Setup {
+            code: (!access.open && matches!(db.owner(), Ok(None))).then(admin::setup_code),
+            logged: None,
+        };
         Arc::new(Self {
             db,
             verifier,
@@ -114,7 +133,14 @@ impl AppState {
             last_stamp: Mutex::new(last_stamp),
             closing: watch::channel(false).0,
             revoked: watch::channel(0).0,
+            setup: Mutex::new(setup),
+            devices: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The code that claims a server without an owner: printed in its logs, for whoever runs it.
+    pub fn setup_code(&self) -> Option<String> {
+        self.setup.lock().unwrap_or_else(|e| e.into_inner()).code.clone()
     }
 
     /// Ends every event stream, now and from now on: call it when the server stops.
@@ -156,19 +182,21 @@ impl AppState {
     }
 
     fn is_admin(&self, login: &str) -> bool {
-        self.access.admins.iter().any(|a| a == login)
+        !self.access.open && self.db.is_admin(login).unwrap_or(false)
     }
 
-    /// Whether the server is closed to accounts off its allowlist.
-    fn closed(&self) -> bool {
-        !self.access.admins.is_empty()
-    }
-
-    /// Lets an account use the server: anyone on an open one; on a closed one, admins, allowed logins and members of
-    /// allowed organisations.
+    /// Lets an account use the server: anyone on an open one; else its admins, allowed logins and members of allowed
+    /// organisations, once it has an owner.
     async fn check_allowed(&self, login: &str, token: &str) -> Result<(), ApiError> {
-        if !self.closed() || self.is_admin(login) {
+        if self.access.open || self.is_admin(login) {
             return Ok(());
+        }
+        if self.db.owner().map_err(ApiError::internal)?.is_none() {
+            return Err(ApiError::coded(
+                StatusCode::FORBIDDEN,
+                "This sync server is not set up yet: whoever runs it opens it in a browser to finish.",
+                "not-allowed",
+            ));
         }
         let refused = || {
             ApiError::coded(
@@ -203,6 +231,24 @@ impl AppState {
             self.revoked.send_modify(|n| *n += 1);
         }
         Ok(())
+    }
+
+    /// Takes away an admin (never the owner), and has the open event streams check their account again.
+    fn remove_admin(&self, login: &str, by: &str) -> Result<(), String> {
+        if self.db.remove_admin(login)? {
+            self.audit(by, "admin.removed", None, login);
+            self.revoked.send_modify(|n| *n += 1);
+        }
+        Ok(())
+    }
+
+    /// The GitHub login a token belongs to, asked afresh.
+    async fn who(&self, token: &str) -> Option<String> {
+        match &self.verifier {
+            Verifier::Fixed(tokens) => tokens.get(token).cloned(),
+            Verifier::GitHub(client) => github_login(client, token).await,
+        }
+        .map(|login| login.to_lowercase())
     }
 
     /// Whether the account is a member of the GitHub organisation, cached with the token.
@@ -461,6 +507,7 @@ type Shared = State<Arc<AppState>>;
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
+        .route("/", get(admin::root))
         .route("/join/{id}", get(join_page))
         .route("/projects", post(create_project).get(find_projects))
         .route("/projects/{id}", get(snapshot))
@@ -1244,13 +1291,205 @@ mod tests {
             ("tb".to_owned(), "bob".to_owned()),
             ("tc".to_owned(), "carol".to_owned()),
         ]);
+        let state = unclaimed("http://127.0.0.1:1", tokens);
+        state.db.claim_server("alice", 1).unwrap();
+        state.setup.lock().unwrap().code = None;
+        (router(state.clone()), state)
+    }
+
+    /// A server waiting for its owner, GitHub's web at `github_web`.
+    fn unclaimed(github_web: &str, tokens: HashMap<String, String>) -> Arc<AppState> {
         let access = Access {
-            admins: vec!["alice".into()],
-            oauth: None,
+            open: false,
+            client_id: "test-client".into(),
+            github_web: github_web.into(),
             dev_orgs: HashMap::from([("carol".to_owned(), vec!["Halden".to_owned()])]),
         };
-        let state = AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access);
-        (router(state.clone()), state)
+        AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access)
+    }
+
+    /// A stand-in for github.com's device flow: every sign-in comes back as the token in `token`.
+    async fn fake_github(token: Arc<Mutex<String>>) -> String {
+        let app = Router::new()
+            .route(
+                "/login/device/code",
+                post(|| async {
+                    Json(json!({
+                        "device_code": "dc", "user_code": "ABCD-1234",
+                        "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0
+                    }))
+                }),
+            )
+            .route(
+                "/login/oauth/access_token",
+                post(move || async move { Json(json!({ "access_token": token.lock().unwrap().clone() })) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    /// A browser's request: status, headers and body.
+    async fn browse(
+        app: &Router,
+        uri: &str,
+        cookie: Option<&str>,
+        form: Option<&str>,
+    ) -> (StatusCode, axum::http::HeaderMap, String) {
+        let mut request = Request::builder().uri(uri);
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        let request = match form {
+            Some(form) => request
+                .method("POST")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(form.to_owned())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The value a response sets for a cookie.
+    fn set_cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+        headers
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|v| v.strip_prefix(&format!("{name}=")))
+            .map(|v| v.split(';').next().unwrap_or("").to_owned())
+    }
+
+    /// Signs in through the fake GitHub, from the device page on: answers the device page's response.
+    async fn through_github(
+        app: &Router,
+        started: &axum::http::HeaderMap,
+    ) -> (StatusCode, axum::http::HeaderMap, String) {
+        assert_eq!(started.get("location").unwrap(), "/admin/device");
+        let device = set_cookie(started, "ava_device").unwrap();
+        browse(app, "/admin/device", Some(&format!("ava_device={device}")), None).await
+    }
+
+    fn fixed_tokens() -> HashMap<String, String> {
+        HashMap::from([
+            ("ta".to_owned(), "Alice".to_owned()),
+            ("tb".to_owned(), "bob".to_owned()),
+        ])
+    }
+
+    #[tokio::test]
+    async fn the_setup_code_and_github_make_an_owner() {
+        let token = Arc::new(Mutex::new("ta".to_owned()));
+        let state = unclaimed(&fake_github(token.clone()).await, fixed_tokens());
+        let app = router(state.clone());
+        let (status, refused) = call(&app, "GET", "/projects?repo=-", "ta", Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refused["code"], "not-allowed");
+        assert!(refused["error"].as_str().unwrap().contains("not set up"));
+        let (_, _, html) = browse(&app, "/", None, None).await;
+        assert!(html.contains("Set up this sync server"));
+        let (status, _, _) = browse(&app, "/admin", None, None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "no admin page before the setup");
+
+        let (status, _, html) = browse(&app, "/admin/setup", None, Some("code=WRONG")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(html.contains("not the setup code"));
+        let code = state.setup_code().unwrap().to_lowercase().replace('-', " ");
+        let (status, started, _) = browse(&app, "/admin/setup", None, Some(&format!("code={code}"))).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "the code, typed loosely");
+        let (status, signed, _) = through_github(&app, &started).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(state.db.owner().unwrap().as_deref(), Some("alice"));
+        assert!(state.setup_code().is_none());
+        let session = set_cookie(&signed, "ava_admin").unwrap();
+        let (_, _, html) = browse(&app, "/admin", Some(&format!("ava_admin={session}")), None).await;
+        assert!(html.contains("Signed in as alice") && html.contains("server.claimed"));
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "ta", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "the owner uses the server");
+        let (_, _, html) = browse(&app, "/", None, None).await;
+        assert!(html.contains("Settings › Sharing") && !html.contains("Set up"));
+
+        // Someone else signing in later is not an admin.
+        *token.lock().unwrap() = "tb".into();
+        let (_, started, _) = browse(&app, "/admin/login", None, Some("")).await;
+        let (status, _, html) = through_github(&app, &started).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(html.contains("Not an admin"));
+    }
+
+    #[tokio::test]
+    async fn a_second_setup_finishing_late_claims_nothing() {
+        let token = Arc::new(Mutex::new("ta".to_owned()));
+        let state = unclaimed(&fake_github(token.clone()).await, fixed_tokens());
+        let app = router(state.clone());
+        for _ in 0..30 {
+            browse(&app, "/admin/setup", None, Some("code=WRONG")).await;
+        }
+        let code = state.setup_code().unwrap();
+        let (_, first, _) = browse(&app, "/admin/setup", None, Some(&format!("code={code}"))).await;
+        let (_, second, _) = browse(&app, "/admin/setup", None, Some(&format!("code={code}"))).await;
+        let (status, _, _) = through_github(&app, &first).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "wrong tries lock nobody out");
+        *token.lock().unwrap() = "tb".into();
+        let (status, _, html) = through_github(&app, &second).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(html.contains("Not an admin"));
+        assert_eq!(state.db.owner().unwrap().as_deref(), Some("alice"));
+        let refusals = state.db.audit_log(50).unwrap();
+        assert_eq!(
+            refusals.iter().filter(|e| e.action == "setup.refused").count(),
+            1,
+            "logged once a minute"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_owner_chooses_admins() {
+        let (app, state) = closed();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (token, csrf) = admin::test_session(&state, "alice");
+        let cookie = format!("ava_admin={token}");
+        browse(
+            &app,
+            "/admin/admins",
+            Some(&cookie),
+            Some(&format!("csrf={csrf}&login=Bob")),
+        )
+        .await;
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "an admin uses the server");
+        let (bob, bob_csrf) = admin::test_session(&state, "bob");
+        let (status, _, _) = browse(
+            &app,
+            "/admin/admins/remove",
+            Some(&format!("ava_admin={bob}")),
+            Some(&format!("csrf={bob_csrf}&login=alice")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "only the owner");
+        browse(
+            &app,
+            "/admin/admins/remove",
+            Some(&cookie),
+            Some(&format!("csrf={csrf}&login=bob")),
+        )
+        .await;
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        browse(
+            &app,
+            "/admin/admins/remove",
+            Some(&cookie),
+            Some(&format!("csrf={csrf}&login=alice")),
+        )
+        .await;
+        assert_eq!(state.db.owner().unwrap().as_deref(), Some("alice"), "the owner stays");
     }
 
     #[tokio::test]
@@ -1302,8 +1541,8 @@ mod tests {
         let app = app();
         let (status, _) = call(&app, "GET", "/projects?repo=-", "tb", Value::Null).await;
         assert_eq!(status, StatusCode::OK);
-        let (_, html) = page(&app, "/admin").await;
-        assert!(html.contains("No admin on this server"));
+        let (_, html) = page(&app, "/").await;
+        assert!(html.contains("Development mode"));
     }
 
     #[tokio::test]
@@ -1351,7 +1590,7 @@ mod tests {
     async fn admins_keep_the_allowlist_from_the_admin_page() {
         let (app, state) = closed();
         let (_, html) = admin_page(&app, "/admin", None, None).await;
-        assert!(html.contains("Sign-in is not set up"), "no OAuth App: says what to set");
+        assert!(html.contains("Sign in with GitHub"));
         let (token, csrf) = admin::test_session(&state, "alice");
         let (status, html) = admin_page(&app, "/admin", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);

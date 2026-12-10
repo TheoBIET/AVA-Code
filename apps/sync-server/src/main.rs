@@ -5,17 +5,16 @@
 //! - `AVA_SYNC_DB`: the SQLite file, `ava-sync.db` by default.
 //! - `AVA_SYNC_DEV_TOKENS`: `token=login,…` to accept fixed tokens instead of asking GitHub, for trying two people on
 //!   one Mac. Never set it on a server others reach.
-//! - `AVA_SYNC_ADMINS`: GitHub logins, comma-separated. Set, the server is closed to every account but its admins and
-//!   those on the allowlist they keep at `/admin`.
-//! - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: the GitHub OAuth App admins sign in with; its callback is
-//!   `$AVA_SYNC_PUBLIC_URL/admin/callback`.
-//! - `AVA_SYNC_PUBLIC_URL`: the server's address as people reach it, `https://code.example.com`.
+//! - `AVA_SYNC_GITHUB_CLIENT_ID`: another GitHub OAuth App for admins to sign in with (device flow enabled), instead
+//!   of AVA Code's.
+//!
+//! A new server prints a setup code: open the server in a browser, enter it and sign in with GitHub to own it.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use ava_sync::db::Db;
-use ava_sync::{Access, AppState, OAuth, Verifier, router};
+use ava_sync::{Access, AppState, GITHUB_CLIENT_ID, Verifier, router};
 
 #[tokio::main]
 async fn main() {
@@ -25,6 +24,7 @@ async fn main() {
     };
     let path = std::env::var("AVA_SYNC_DB").unwrap_or_else(|_| "ava-sync.db".into());
     let db = Db::open(&path).unwrap_or_else(|e| panic!("could not open {path}: {e}"));
+    let dev = std::env::var("AVA_SYNC_DEV_TOKENS").is_ok_and(|list| !list.trim().is_empty());
     let verifier = match std::env::var("AVA_SYNC_DEV_TOKENS") {
         Ok(list) if !list.trim().is_empty() => {
             eprintln!("ava-sync: fixed development tokens, GitHub is not asked");
@@ -47,7 +47,16 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("could not listen on {addr}: {e}"));
     eprintln!("ava-sync: listening on {addr}, data in {path}");
-    let state = AppState::with_access(db, verifier, access());
+    let state = AppState::with_access(db, verifier, access(dev));
+    if let Some(code) = state.setup_code() {
+        let address = std::env::var("RAILWAY_PUBLIC_DOMAIN")
+            .map(|domain| format!("https://{domain}"))
+            .unwrap_or_else(|_| "this server's address".into());
+        eprintln!(
+            "\n  ava-sync: this server has no owner yet.\n  Open {address} in a browser, enter this setup code, then sign \
+             in with GitHub:\n\n      {code}\n"
+        );
+    }
     let stopping = state.clone();
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
@@ -59,51 +68,20 @@ async fn main() {
         .expect("the server");
 }
 
-/// Who runs the server, from the environment.
-fn access() -> Access {
-    let var = |name: &str| {
-        std::env::var(name)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-    };
-    let admins: Vec<String> = var("AVA_SYNC_ADMINS")
-        .map(|list| {
-            list.split(',')
-                .map(|a| a.trim().to_lowercase())
-                .filter(|a| !a.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let oauth = match (
-        var("GITHUB_CLIENT_ID"),
-        var("GITHUB_CLIENT_SECRET"),
-        var("AVA_SYNC_PUBLIC_URL"),
-    ) {
-        (Some(client_id), Some(client_secret), Some(public_url)) => Some(OAuth {
-            client_id,
-            client_secret,
-            public_url: public_url.trim_end_matches('/').to_owned(),
-        }),
-        _ => None,
-    };
-    if admins.is_empty() {
-        eprintln!("ava-sync: no AVA_SYNC_ADMINS, the server is open to every GitHub account");
-    } else {
-        eprintln!(
-            "ava-sync: closed to all but {} admin(s) and the allowlist",
-            admins.len()
-        );
-        if oauth.is_none() {
-            eprintln!(
-                "ava-sync: GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET or AVA_SYNC_PUBLIC_URL missing: /admin cannot sign in"
-            );
-        }
+/// Who may use the server: everyone with development tokens, else its owner's choice.
+fn access(dev: bool) -> Access {
+    let client_id = std::env::var("AVA_SYNC_GITHUB_CLIENT_ID")
+        .ok()
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| GITHUB_CLIENT_ID.to_owned());
+    if dev {
+        eprintln!("ava-sync: open to every account, with no owner (development tokens)");
     }
     Access {
-        admins,
-        oauth,
-        dev_orgs: Default::default(),
+        open: dev,
+        client_id,
+        ..Access::default()
     }
 }
 
