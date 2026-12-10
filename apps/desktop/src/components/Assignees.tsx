@@ -98,7 +98,7 @@ export function useEveryone(project: Project): Assignee[] {
   const ids = [
     'you',
     ...(project.team?.people ?? []).map((p) => p.id),
-    ...(project.team?.members ?? []).map((m) => m.id),
+    ...(project.team?.members ?? []).filter((m) => m.enabled).map((m) => m.id),
   ];
   const all = ids.flatMap((id) => of(id) ?? []);
   return [...all.filter((a) => a.kind !== 'bot'), ...all.filter((a) => a.kind === 'bot')];
