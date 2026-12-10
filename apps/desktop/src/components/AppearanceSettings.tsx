@@ -157,7 +157,7 @@ export function AppearanceSettings() {
             label="Zoom"
             detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} resets to 100%.`}
           >
-            <span className="rounded-control inline-flex items-center shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+            <span className="inline-flex items-center rounded-control shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
               <IconButton label="Zoom out" className="[&_svg]:size-3.5!" onClick={() => zoom(-1)}>
                 <Minus />
               </IconButton>
@@ -169,7 +169,7 @@ export function AppearanceSettings() {
           </Row>
         </Card>
         <div className="flex items-center gap-3">
-          <p className="rounded-control bg-plate-2 min-w-0 flex-1 truncate px-3.5 py-2.5 font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
+          <p className="min-w-0 flex-1 truncate rounded-control bg-plate-2 px-3.5 py-2.5 font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
             {'const done = tasks.filter((t) => t.status !== "todo"); // => 0x1F'}
           </p>
           <Button onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}>
@@ -265,7 +265,7 @@ function ModeCard({ mode, selected, onSelect }: { mode: Mode; selected: boolean;
       <span
         aria-hidden="true"
         style={{ background: grounds[mode.ground] }}
-        className={`rounded-plate flex h-28 w-full gap-1.5 p-[7px] transition-shadow duration-[120ms] ${
+        className={`flex h-28 w-full gap-1.5 rounded-plate p-[7px] transition-shadow duration-[120ms] ${
           selected
             ? 'shadow-[0_0_0_2px_var(--color-panel),0_0_0_4px_var(--color-accent)]'
             : 'shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:shadow-[inset_0_0_0_1px_var(--color-faint)]'
@@ -337,7 +337,7 @@ function ThemeCard({
       role="radio"
       aria-checked={selected}
       onClick={onSelect}
-      className={`rounded-plate flex flex-col gap-2 border p-1.5 text-left transition-colors duration-[120ms] ${
+      className={`flex flex-col gap-2 rounded-plate border p-1.5 text-left transition-colors duration-[120ms] ${
         selected ? 'border-accent ring-1 ring-accent' : 'border-border hover:border-border-strong'
       }`}
     >
@@ -379,9 +379,9 @@ function PreferredTheme({
   const themes = themesOf(scheme);
   const current = themes.find((t) => t.id === value);
   return (
-    <span className="rounded-control flex h-7 items-center gap-2 pl-2 shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+    <span className="flex h-7 items-center gap-2 rounded-control pl-2 shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
       {current && (
-        <span aria-hidden="true" className="rounded-chip flex shrink-0 overflow-hidden ring-1 ring-border">
+        <span aria-hidden="true" className="flex shrink-0 overflow-hidden rounded-chip ring-1 ring-border">
           {current.swatch.map((color) => (
             <span key={color} className="size-3" style={{ background: color }} />
           ))}

@@ -25,6 +25,7 @@ import { commandShortcut } from '@/lib/commands';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
 
+import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
 import { projectColor } from './ProjectBanner';
@@ -138,6 +139,9 @@ export function Sidebar(props: Props) {
     : [];
   const more = PROJECT_TABS.filter((t) => !MAIN_TABS.includes(t.id));
   const inMore = more.find((t) => t.id === props.tab);
+  // Skills & MCP has a dot while the project's `.mcp.json` runs a service that is not connected in AVA.
+  const [integrationServers] = useIntegrationServers(project);
+  const mcpWaits = unconnected(integrationServers).length > 0;
 
   function openMore(el: HTMLElement) {
     const box = el.getBoundingClientRect();
@@ -150,6 +154,7 @@ export function Sidebar(props: Props) {
         const command = TAB_COMMANDS[t.id];
         return {
           label: t.label,
+          hint: t.id === 'skills' && mcpWaits ? 'A service to connect' : undefined,
           icon: t.icon,
           shortcut: command ? commandShortcut(command) : undefined,
           checked: onPage && props.tab === t.id ? true : undefined,
@@ -180,13 +185,23 @@ export function Sidebar(props: Props) {
         }),
         // A view from More, while it shows, gets a row of its own.
         ...(inMore?.icon && onPage
-          ? [{ id: inMore.id, label: inMore.label, icon: inMore.icon, current: true, onClick: () => {} }]
+          ? [
+              {
+                id: inMore.id,
+                label: inMore.label,
+                icon: inMore.icon,
+                current: true,
+                dot: inMore.id === 'skills' && mcpWaits,
+                onClick: () => {},
+              },
+            ]
           : []),
         {
           id: 'more',
           label: 'More',
           icon: Ellipsis,
           current: false,
+          dot: mcpWaits && !(onPage && props.tab === 'skills'),
           detail: more
             .slice(0, 3)
             .map((t) => t.label)
@@ -407,6 +422,8 @@ export type NavEntry = {
   count?: string;
   /** Quiet words on the right (More lists what it holds). */
   detail?: string;
+  /** Something there waits for the user: a dot on its icon. */
+  dot?: boolean;
   shortcut?: string;
   onClick: (el: HTMLElement) => void;
 };
@@ -447,6 +464,11 @@ export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[
 }
 
 /** A view: a 30 px row on glass, its shortcut on hover; folded, an icon with a tooltip. */
+/** The dot of a view where something waits. */
+function NavDot() {
+  return <span aria-hidden className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-accent" />;
+}
+
 function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip: (label: string) => object }) {
   const Icon = entry.icon;
   if (folded) {
@@ -458,7 +480,10 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
         onClick={entry.onClick}
         tip={tip}
       >
-        <Icon className="size-4" />
+        <span className="relative">
+          <Icon className="size-4" />
+          {entry.dot && <NavDot />}
+        </span>
       </SideButton>
     );
   }
@@ -472,7 +497,10 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
         entry.current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
-      <Icon className="size-4 shrink-0" />
+      <span className="relative shrink-0">
+        <Icon className="size-4" />
+        {entry.dot && <NavDot />}
+      </span>
       <span className="flex-1 truncate">{entry.label}</span>
       {entry.detail && <span className="truncate text-[11px] text-faint">{entry.detail}</span>}
       {entry.count && <span className="num text-[11px] text-faint group-hover:hidden">{entry.count}</span>}

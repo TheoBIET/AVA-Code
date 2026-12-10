@@ -67,7 +67,7 @@ export function Segment({
         className={
           plain
             ? buttonClass
-            : `flex ${buttonClass} rounded-chip items-center gap-1.5 px-1.5 transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground`
+            : `flex ${buttonClass} items-center gap-1.5 rounded-chip px-1.5 transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground`
         }
       >
         {button}
@@ -77,7 +77,7 @@ export function Segment({
           role="dialog"
           aria-label={label}
           style={{ width }}
-          className={`glass absolute z-30 flex glass-strong ${below ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} rounded-plate max-h-[min(640px,80vh)] animate-lift flex-col overflow-hidden text-[13px] text-foreground ${origin}`}
+          className={`glass absolute z-30 flex glass-strong ${below ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} max-h-[min(640px,80vh)] animate-lift flex-col overflow-hidden rounded-plate text-[13px] text-foreground ${origin}`}
         >
           {children(() => setOpen(false))}
         </div>

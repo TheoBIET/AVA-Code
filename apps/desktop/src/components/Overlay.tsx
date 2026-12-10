@@ -338,7 +338,7 @@ function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-body"
-        className="rounded-sheet glass relative flex w-full max-w-sm animate-sheet flex-col gap-2 p-5 glass-strong"
+        className="glass relative flex w-full max-w-sm animate-sheet flex-col gap-2 rounded-sheet p-5 glass-strong"
       >
         <h2 id="confirm-title" className="text-[15px] font-semibold">
           {title}

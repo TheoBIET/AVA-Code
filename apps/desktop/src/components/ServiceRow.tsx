@@ -91,7 +91,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
           {inspecting ? (
             <span aria-busy="true" aria-label="Reading repository" className="flex items-center gap-1">
-              <Skeleton className="rounded-chip h-3 w-24" />
+              <Skeleton className="h-3 w-24 rounded-chip" />
             </span>
           ) : (
             what.length > 0 && (
@@ -109,7 +109,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
         {service.parentId && (
           <span
             title="Found in the repository's monorepo"
-            className="rounded-chip flex h-[22px] items-center gap-1 bg-hover px-[7px] text-xs text-muted"
+            className="flex h-[22px] items-center gap-1 rounded-chip bg-hover px-[7px] text-xs text-muted"
           >
             <Boxes className="size-3" />
             Package
@@ -118,7 +118,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
         {packages > 0 && (
           <span
             title={service.workspace?.tool ?? undefined}
-            className="rounded-chip flex h-[22px] items-center px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
+            className="flex h-[22px] items-center rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
           >
             {packages} {packages === 1 ? 'package' : 'packages'}
           </span>

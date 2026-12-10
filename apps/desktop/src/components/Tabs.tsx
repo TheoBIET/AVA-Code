@@ -74,7 +74,7 @@ export function Tabs<T extends string>({
         <span
           aria-hidden="true"
           style={{ transform: `translateX(${pill.left - 2}px)`, width: pill.width }}
-          className={`bg-selected absolute top-0.5 bottom-0.5 left-0.5 rounded-[7px] shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)] ${
+          className={`absolute top-0.5 bottom-0.5 left-0.5 rounded-[7px] bg-selected shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)] ${
             placed ? `transition-[transform,width] duration-[260ms] ${EASE}` : ''
           }`}
         />
@@ -172,7 +172,7 @@ function Tooltip({ children }: { children: string }) {
   return (
     <span
       role="tooltip"
-      className="rounded-control glass pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 translate-y-0.5 px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 transition-[opacity,translate] delay-0 duration-[120ms] glass-strong group-hover/tab:translate-y-0 group-hover/tab:opacity-100 group-hover/tab:delay-300 group-focus-visible/tab:translate-y-0 group-focus-visible/tab:opacity-100"
+      className="glass pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 translate-y-0.5 rounded-control px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 transition-[opacity,translate] delay-0 duration-[120ms] glass-strong group-hover/tab:translate-y-0 group-hover/tab:opacity-100 group-hover/tab:delay-300 group-focus-visible/tab:translate-y-0 group-focus-visible/tab:opacity-100"
     >
       {children}
     </span>

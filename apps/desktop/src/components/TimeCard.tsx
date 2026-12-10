@@ -104,7 +104,7 @@ function Breakdown({ detail, days }: { detail: Record<string, TimeDetail>; days:
             role="tab"
             aria-selected={kind === k.id}
             onClick={() => setKind(k.id)}
-            className={`rounded-chip h-5 px-1 transition-colors duration-[120ms] ${
+            className={`h-5 rounded-chip px-1 transition-colors duration-[120ms] ${
               kind === k.id ? 'text-foreground' : 'text-faint hover:text-muted'
             }`}
           >

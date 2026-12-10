@@ -146,7 +146,7 @@ export function RepoStats({
           title={state.syncedAt ? `Synced with GitHub ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
           aria-label="Sync with GitHub"
           onClick={state.reload}
-          className="rounded-chip grid size-5 place-items-center text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
+          className="grid size-5 place-items-center rounded-chip text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
         >
           <RotateCw className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
         </button>
@@ -178,7 +178,7 @@ function Chip({
       type="button"
       title={title}
       onClick={onClick ?? (() => void openUrl(href))}
-      className="rounded-chip -mx-1 flex h-6 items-center gap-1.5 px-1 transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
+      className="-mx-1 flex h-6 items-center gap-1.5 rounded-chip px-1 transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
     >
       {children}
     </button>
@@ -194,7 +194,7 @@ export function Topics({ topics }: { topics: string[] }) {
           key={t}
           type="button"
           onClick={() => void openUrl(`https://github.com/topics/${t}`)}
-          className="rounded-chip flex h-[22px] items-center bg-hover px-[7px] text-xs text-muted transition-colors duration-[120ms] hover:bg-active hover:text-foreground"
+          className="flex h-[22px] items-center rounded-chip bg-hover px-[7px] text-xs text-muted transition-colors duration-[120ms] hover:bg-active hover:text-foreground"
         >
           {t}
         </button>
@@ -449,7 +449,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
               key={t}
               type="button"
               onClick={() => void openUrl(`${repo.url}/releases/tag/${encodeURIComponent(t)}`)}
-              className="rounded-chip flex items-center gap-1 bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-active hover:text-foreground"
+              className="flex items-center gap-1 rounded-chip bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-active hover:text-foreground"
             >
               <Tag className="size-3.5" />
               {t}
@@ -471,7 +471,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
       <button
         type="button"
         onClick={() => void openUrl(latest.url)}
-        className="rounded-control bg-plate-2 flex items-center gap-2.5 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-hover"
+        className="flex items-center gap-2.5 rounded-control bg-plate-2 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-hover"
       >
         <Tag className="size-4 shrink-0 text-success" />
         <span className="flex min-w-0 flex-col">

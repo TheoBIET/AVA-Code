@@ -174,7 +174,7 @@ function ProposalBar({
       <div
         role="group"
         aria-label={what}
-        className="bg-plate-2 flex w-fit animate-lift items-center gap-2.5 rounded-[10px] py-[5px] pr-1.5 pl-2 font-sans text-[12.5px] text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-10px_var(--ava-glass-depth)]"
+        className="flex w-fit animate-lift items-center gap-2.5 rounded-[10px] bg-plate-2 py-[5px] pr-1.5 pl-2 font-sans text-[12.5px] text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-10px_var(--ava-glass-depth)]"
       >
         <Creature
           kind="claude"

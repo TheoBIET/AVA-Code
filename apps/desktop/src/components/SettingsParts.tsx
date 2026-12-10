@@ -124,7 +124,7 @@ export function Stepper({
 }) {
   // One control: − value +, in a hairline.
   return (
-    <span className="rounded-control inline-flex items-center shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+    <span className="inline-flex items-center rounded-control shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
       <IconButton
         label={`Smaller ${label}`}
         disabled={value <= min}
@@ -267,10 +267,10 @@ export function Choices<T extends string>({
             role="radio"
             aria-checked={checked}
             onClick={() => onChange(option.id)}
-            className="group rounded-plate flex flex-col overflow-hidden border border-border bg-panel text-left transition-colors duration-[120ms] hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
+            className="group flex flex-col overflow-hidden rounded-plate border border-border bg-panel text-left transition-colors duration-[120ms] hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
           >
             {option.preview && (
-              <span aria-hidden="true" className="bg-plate-2 block border-b border-border p-3">
+              <span aria-hidden="true" className="block border-b border-border bg-plate-2 p-3">
                 {option.preview}
               </span>
             )}
@@ -304,7 +304,7 @@ export function Choices<T extends string>({
 /** Keys as the Mac draws them, each in its own cap. */
 export function Keys({ keys }: { keys: string }) {
   return (
-    <kbd className="rounded-chip bg-plate-2 inline-flex h-5 min-w-5 items-center justify-center border border-border px-1.5 font-sans text-[11px] text-muted tabular-nums">
+    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-chip border border-border bg-plate-2 px-1.5 font-sans text-[11px] text-muted tabular-nums">
       {keys}
     </kbd>
   );

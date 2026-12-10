@@ -67,7 +67,7 @@ export function ProjectBanner({
             type="button"
             aria-expanded={picking}
             onClick={() => setPicking((p) => !p)}
-            className={`rounded-control glass relative flex h-7 items-center gap-1.5 px-2.5 text-[13px] text-muted transition-opacity duration-150 hover:text-foreground ${picking ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}
+            className={`glass relative flex h-7 items-center gap-1.5 rounded-control px-2.5 text-[13px] text-muted transition-opacity duration-150 hover:text-foreground ${picking ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}
           >
             <ImageIcon className="size-3.5" /> Change cover
           </button>

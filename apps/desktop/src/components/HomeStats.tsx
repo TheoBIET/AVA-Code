@@ -120,7 +120,7 @@ export function HomeStatStrip({ projects }: { projects: Project[] }) {
             aria-label="Daily goal"
             value={goal / 60}
             onChange={(e) => void setSetting(GOAL_KEY, Number(e.target.value))}
-            className="rounded-chip -mx-0.5 appearance-none bg-transparent px-0.5 text-muted underline decoration-dotted underline-offset-2 outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+            className="-mx-0.5 appearance-none rounded-chip bg-transparent px-0.5 text-muted underline decoration-dotted underline-offset-2 outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
           >
             {GOALS.map((g) => (
               <option key={g} value={g}>
@@ -280,7 +280,7 @@ export function HomeActivity({ projects, onOpen }: { projects: Project[]; onOpen
           {usage ? (
             <UsageChart days={usage.days.slice(-14)} />
           ) : (
-            <div className="rounded-control h-60 animate-pulse bg-hover/60" />
+            <div className="h-60 animate-pulse rounded-control bg-hover/60" />
           )}
         </Panel>
         <Panel title="Tasks shipped" aside="moved to Done">
@@ -368,7 +368,7 @@ function ProjectBars({
             type="button"
             title={`Open ${project.name}`}
             onClick={() => onOpen(project.id)}
-            className="rounded-chip flex items-center gap-1.5 transition-colors duration-[120ms] hover:text-foreground"
+            className="flex items-center gap-1.5 rounded-chip transition-colors duration-[120ms] hover:text-foreground"
           >
             <span className="size-2 rounded-[2px]" style={{ background: fill }} />
             {project.name}
@@ -475,7 +475,7 @@ function ProjectBars({
 
 function ChartTip({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="rounded-control glass relative flex min-w-44 flex-col gap-1.5 px-3 py-2.5 text-xs glass-strong">
+    <div className="glass relative flex min-w-44 flex-col gap-1.5 rounded-control px-3 py-2.5 text-xs glass-strong">
       <span className="font-medium">{title}</span>
       {children}
     </div>
@@ -678,7 +678,7 @@ function YearHeatmap({ totals }: { totals: Map<string, number> }) {
       </div>
       {hovered && (
         <div
-          className="rounded-control glass pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full px-2.5 py-1.5 text-xs whitespace-nowrap glass-strong"
+          className="glass pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-control px-2.5 py-1.5 text-xs whitespace-nowrap glass-strong"
           style={{ left: hovered.x + hovered.size / 2, top: hovered.y - 6 }}
         >
           <span className="font-medium">{hoursLabel(totals.get(hovered.day) ?? 0)}</span>
@@ -767,9 +767,9 @@ function Badge({ badge }: { badge: Achievement }) {
   const Icon = BADGE_ICONS[badge.id] ?? Calendar;
   const earned = badge.progress === 1;
   return (
-    <li className="rounded-control bg-plate-2 flex items-center gap-3 px-3 py-2.5" title={badge.goal}>
+    <li className="flex items-center gap-3 rounded-control bg-plate-2 px-3 py-2.5" title={badge.goal}>
       <span
-        className={`grid size-9 shrink-0 place-items-center squircle ${earned ? 'text-accent-text bg-accent/15' : 'bg-hover text-faint'}`}
+        className={`grid size-9 shrink-0 place-items-center squircle ${earned ? 'bg-accent/15 text-accent-text' : 'bg-hover text-faint'}`}
       >
         <Icon className="size-[18px]" />
       </span>

@@ -233,7 +233,7 @@ export function AgentLine({ agents }: { agents: TaskAgent[] }) {
       onDragStart={(e) => e.preventDefault()}
       draggable={false}
       title={sorted.length > 1 ? 'Show the agents on this task' : `Open ${lead.name}’s session`}
-      className={`rounded-b-plate -mx-3 mt-0.5 -mb-[11px] flex min-w-0 cursor-default items-center gap-2 px-3 pt-2 pb-[9px] text-left text-xs shadow-[0_-1px_0_var(--color-border)] transition-colors duration-100 ${tone}`}
+      className={`-mx-3 mt-0.5 -mb-[11px] flex min-w-0 cursor-default items-center gap-2 rounded-b-plate px-3 pt-2 pb-[9px] text-left text-xs shadow-[0_-1px_0_var(--color-border)] transition-colors duration-100 ${tone}`}
     >
       <AgentMark agent={lead} size={18} />
       <span className="min-w-0 truncate">
@@ -280,7 +280,7 @@ export function CardFieldsButton({
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
         title="Card fields"
-        className="rounded-control flex h-7 press items-center gap-1.5 px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
+        className="flex h-7 press items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
       >
         <SlidersHorizontal className="size-4 shrink-0" />
         <span className="max-[1280px]:hidden">Display</span>
@@ -289,7 +289,7 @@ export function CardFieldsButton({
         <div
           role="dialog"
           aria-label="Card fields"
-          className="rounded-plate glass absolute top-full right-0 z-30 mt-1.5 flex w-56 origin-top-right animate-lift flex-col p-[5px] text-[13px] glass-strong"
+          className="glass absolute top-full right-0 z-30 mt-1.5 flex w-56 origin-top-right animate-lift flex-col rounded-plate p-[5px] text-[13px] glass-strong"
         >
           <span className="flex h-7 items-center px-2 text-xs text-muted">Card fields</span>
           {CARD_FIELDS.map((field) => {
@@ -301,7 +301,7 @@ export function CardFieldsButton({
                 role="menuitemcheckbox"
                 aria-checked={on}
                 onClick={() => toggle(field.id)}
-                className="rounded-control flex h-7 items-center gap-2 px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover"
+                className="flex h-7 items-center gap-2 rounded-control px-2 text-left outline-none hover:bg-hover focus-visible:bg-hover"
               >
                 <span
                   className={`grid size-4 shrink-0 place-items-center rounded-[4px] border ${on ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
@@ -317,7 +317,7 @@ export function CardFieldsButton({
             type="button"
             disabled={defaults}
             onClick={() => onChange(DEFAULT_CARD_FIELDS)}
-            className="rounded-control flex h-7 items-center px-2 text-left text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent"
+            className="flex h-7 items-center rounded-control px-2 text-left text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent"
           >
             Back to the defaults
           </button>

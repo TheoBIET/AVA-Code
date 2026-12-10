@@ -56,7 +56,7 @@ export function CoverPicker({
       ref={ref}
       role="dialog"
       aria-label="Change cover"
-      className="rounded-plate glass absolute top-9 right-0 z-30 flex w-[440px] origin-top-right animate-lift flex-col glass-strong"
+      className="glass absolute top-9 right-0 z-30 flex w-[440px] origin-top-right animate-lift flex-col rounded-plate glass-strong"
     >
       <div className="flex h-10 items-center gap-1 border-b border-border px-2">
         <Tabs label="Cover" value={tab} options={TABS} onChange={setTab} />

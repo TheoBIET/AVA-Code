@@ -844,7 +844,7 @@ export function CodeView({
               key={`rim-${group.id}`}
               aria-hidden="true"
               style={plate}
-              className={`rounded-plate pointer-events-none z-[5] ${lower} ${
+              className={`pointer-events-none z-[5] rounded-plate ${lower} ${
                 focused && many
                   ? 'shadow-[inset_0_0_0_1px_var(--color-border-strong)]'
                   : 'shadow-[inset_0_0_0_1px_var(--color-border)]'
@@ -878,7 +878,7 @@ export function CodeView({
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
               {...dropProps(at)}
-              className={`rounded-b-plate relative min-h-0 min-w-0 flex-col overflow-hidden ${
+              className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${
                 shown?.kind === 'terminal' ||
                 shown?.kind === 'chat' ||
                 shown?.kind === 'browser' ||
@@ -1043,7 +1043,7 @@ export function CodeView({
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
               {...(at >= 0 ? dropProps(at) : {})}
-              className={`rounded-b-plate relative min-h-0 min-w-0 flex-col overflow-hidden ${shown ? 'flex' : 'hidden'}`}
+              className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${shown ? 'flex' : 'hidden'}`}
             >
               {at >= 0 && dropHint(at)}
               {pane}
@@ -1339,7 +1339,7 @@ function GroupStrip({
     <div
       style={style}
       {...drop}
-      className={`rounded-t-plate flex h-[38px] min-w-0 items-center shadow-[inset_0_-1px_0_var(--color-border)] ${className} ${dropping ? 'bg-accent/10' : ''}`}
+      className={`flex h-[38px] min-w-0 items-center rounded-t-plate shadow-[inset_0_-1px_0_var(--color-border)] ${className} ${dropping ? 'bg-accent/10' : ''}`}
     >
       <div
         ref={strip}
@@ -1391,7 +1391,7 @@ function GroupStrip({
                     e.stopPropagation();
                     onUnpin(path);
                   }}
-                  className="rounded-chip grid size-5 shrink-0 place-items-center text-muted hover:bg-active hover:text-foreground"
+                  className="grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground"
                 >
                   <Pin className="size-3.5" />
                 </button>
@@ -1403,7 +1403,7 @@ function GroupStrip({
                     e.stopPropagation();
                     onClose(path);
                   }}
-                  className={`rounded-chip grid size-5 shrink-0 place-items-center text-muted hover:bg-active hover:text-foreground ${
+                  className={`grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground ${
                     changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   }`}
                 >
@@ -1421,7 +1421,7 @@ function GroupStrip({
           aria-label="New terminal or browser tab"
           title="New terminal or browser tab"
           onClick={onAdd}
-          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <Plus className="size-4" />
         </button>
@@ -1430,7 +1430,7 @@ function GroupStrip({
           aria-label="Split the editor"
           title="Split the editor"
           onClick={onSplit}
-          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <Columns2 className="size-4" />
         </button>
@@ -1440,7 +1440,7 @@ function GroupStrip({
             aria-label={`Close group ${at + 1}`}
             title="Close this group"
             onClick={onCloseGroup}
-            className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
+            className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
           >
             <X className="size-4" />
           </button>
@@ -2193,7 +2193,7 @@ function StatusSelect({
       title={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="rounded-chip [field-sizing:content] cursor-pointer appearance-none bg-transparent px-1 hover:bg-hover hover:text-foreground"
+      className="[field-sizing:content] cursor-pointer appearance-none rounded-chip bg-transparent px-1 hover:bg-hover hover:text-foreground"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>

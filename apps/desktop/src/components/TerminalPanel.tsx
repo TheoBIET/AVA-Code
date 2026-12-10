@@ -103,7 +103,7 @@ export function TerminalPanel({
   return (
     <section
       aria-label="Terminal panel"
-      className={`rounded-plate relative mt-2 shrink-0 flex-col overflow-hidden bg-panel ${shown ? 'flex' : 'hidden'}`}
+      className={`relative mt-2 shrink-0 flex-col overflow-hidden rounded-plate bg-panel ${shown ? 'flex' : 'hidden'}`}
       style={{ height: state.height }}
     >
       <div
@@ -116,7 +116,7 @@ export function TerminalPanel({
       {/* The plate's hairline, over the terminal's own ground. */}
       <span
         aria-hidden="true"
-        className="rounded-plate pointer-events-none absolute inset-0 z-[5] shadow-[inset_0_0_0_1px_var(--color-border)]"
+        className="pointer-events-none absolute inset-0 z-[5] rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)]"
       />
       <div
         className="flex h-[38px] shrink-0 items-center gap-0.5 px-1.5 shadow-[inset_0_-1px_0_var(--color-border)]"
@@ -190,7 +190,7 @@ export function TerminalPanel({
                   e.stopPropagation();
                   close(t.id);
                 }}
-                className={`rounded-chip grid size-5 place-items-center text-faint hover:bg-hover hover:text-foreground ${
+                className={`grid size-5 place-items-center rounded-chip text-faint hover:bg-hover hover:text-foreground ${
                   selected ? '' : 'opacity-0 group-hover:opacity-100'
                 }`}
               >
@@ -204,7 +204,7 @@ export function TerminalPanel({
           aria-label="New terminal in the panel"
           title="New terminal"
           onClick={() => onState(newPanelTerminal)}
-          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
@@ -214,7 +214,7 @@ export function TerminalPanel({
           aria-label="Hide the panel"
           title={`Hide the panel (${commandShortcut('togglePanel') ?? ''})`}
           onClick={() => onState((s) => ({ ...s, open: false }))}
-          className="rounded-control grid size-7 place-items-center text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <X className="size-3.5" />
         </button>

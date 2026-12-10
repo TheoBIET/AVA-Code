@@ -126,7 +126,7 @@ export function ProjectOverview({
           {cover && (
             <ProjectBanner
               project={project}
-              className="[&>img]:rounded-plate [&>svg]:rounded-plate -mb-2 overflow-visible"
+              className="-mb-2 overflow-visible [&>img]:rounded-plate [&>svg]:rounded-plate"
               onChange={(banner) => void actions.setProjectBanner(project.id, banner)}
               pickerFooter={coverSwitch}
             />
@@ -312,7 +312,7 @@ function Header({
         ) : (
           <h1 className="text-title font-semibold text-balance">{project.name}</h1>
         )}
-        {description && <p className="text-read mt-1 text-pretty text-muted">{description.replace(/^#+\s*/, '')}</p>}
+        {description && <p className="mt-1 text-read text-pretty text-muted">{description.replace(/^#+\s*/, '')}</p>}
         <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <WebsiteField key={project.website} project={project} actions={actions} />
           <FolderField project={project} actions={actions} />
@@ -377,7 +377,7 @@ function InFlight({
         <button
           type="button"
           onClick={onOpenBoard}
-          className="rounded-chip flex items-center text-xs text-muted transition-colors duration-[120ms] hover:text-foreground"
+          className="flex items-center rounded-chip text-xs text-muted transition-colors duration-[120ms] hover:text-foreground"
         >
           Open the board <ChevronRight className="size-3.5" />
         </button>
@@ -475,7 +475,7 @@ function FlightRow({
 
 function Chip({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-chip num flex h-[22px] shrink-0 items-center gap-1 bg-hover px-[7px] text-xs text-muted">
+    <span className="num flex h-[22px] shrink-0 items-center gap-1 rounded-chip bg-hover px-[7px] text-xs text-muted">
       {children}
     </span>
   );
@@ -554,7 +554,7 @@ function TeamPlate({ project, onOpen }: { project: Project; onOpen: () => void }
           key={a.id}
           type="button"
           onClick={onOpen}
-          className="rounded-control grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2.5 px-2 py-[5px] text-left transition-colors duration-[120ms] hover:bg-hover"
+          className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-control px-2 py-[5px] text-left transition-colors duration-[120ms] hover:bg-hover"
         >
           <AssigneeAvatar assignee={a} size={22} />
           <span className="truncate">{a.name}</span>
@@ -597,7 +597,7 @@ function ProjectNameEditor({
       <Input
         autoFocus
         aria-label="Project name"
-        className="text-title h-8 flex-1 font-semibold"
+        className="h-8 flex-1 text-title font-semibold"
         value={name}
         onChange={(e) => setName(e.target.value)}
       />
@@ -617,7 +617,7 @@ function AsideSkeleton() {
     <div className="flex flex-col gap-3" aria-label="Reading the repository on GitHub">
       <div className="grid grid-cols-2 gap-2">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="skeleton rounded-plate h-[68px]" />
+          <div key={i} className="skeleton h-[68px] rounded-plate" />
         ))}
       </div>
       {[120, 96, 72].map((h) => (
