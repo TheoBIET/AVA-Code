@@ -1558,7 +1558,7 @@ fn history_events(messages: Vec<StoredMessage>) -> Vec<Value> {
         }
         for event in events {
             if let Ok(mut line) = serde_json::to_value(&event) {
-                line["at"] = json!((message.at * 1000.0).round());
+                line["at"] = serde_json::json!((message.at * 1000.0).round());
                 out.push(line);
             }
         }
