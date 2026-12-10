@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.27 (2026-12-10)
+
+- **Right-click menus** on sessions, projects, board cards and list rows, code and terminal tabs, files, services, memory notes, team members, bots, profile widgets and chat messages; Shift+F10 opens them from the keyboard. Sessions can be renamed.
+- **Instant changes** in Settings, chat, memory, team, the profile and the task window: they show at once and roll back with a toast and Retry if saving fails.
+- **A GitHub star nudge**, rarely: after a few days of use, once; "Later" waits three weeks.
+- **Room:** leaving it no longer throws; local images load.
+
 ## 0.4.0-exp.26 (2026-12-10)
 
 - **Board cards:** a clearer layout; choose the fields a card shows (Display › Card fields, saved with the view); sub-task progress is a thin bar along the card's bottom edge; a card shows the agents working on it (spinner, provider icon, +N), whatever its column, and clicking lists them.
