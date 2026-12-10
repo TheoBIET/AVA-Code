@@ -163,8 +163,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   of its logos; drag and folders work as in the row), New project. Picking one switches and folds it back, as do a
   click elsewhere, Escape, or 4 s untouched (not while the pointer is on it). Then the + (New session) and ⌘K; the views as 20 px icons in 40 px targets, muted until open, the open one
   in ink with an iris bar on the edge, name and shortcut in the tooltip; the sessions as 28 px agent marks; the limits
-  as 28 px rings stacked, then Unfold, Settings and you. The code session takes the rail by default (its
-  own choice, remembered too), so explorer, editor and terminal get the window. Each editor group and the terminal
+  as 28 px rings stacked, then Unfold, Settings and you. Full or folded is one choice for every view, remembered. Each editor group and the terminal
   panel sit on a plate with pill tabs, and the file's line, indentation and language join the status bar. An agent's
   proposed edit is answered under each change, in the file's own tab (a bar: accept ⌘↵, reject ⌘⌫), or as a whole
   from its diff tab.

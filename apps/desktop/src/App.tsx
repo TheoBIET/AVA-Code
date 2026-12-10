@@ -51,7 +51,6 @@ function lastPage(): { projectId: string | null; home: boolean; profile: boolean
 }
 
 const SIDEBAR_KEY = 'ava.sidebar';
-const CODE_SIDEBAR_KEY = 'ava.sidebar.code';
 
 /** Whether the sidebar starts folded into its rail: as last left (`hidden` was the rail's old name), else `fallback`. */
 function foldedAtLaunch(key: string, fallback: boolean): boolean {
@@ -232,15 +231,11 @@ export function App() {
       repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
     });
   }, [shownProject]);
-  // The sidebar, full or folded into its 60 px rail (⌥⌘B), remembered. The code session keeps its own choice, the rail
-  // by default, so explorer, editor and terminal get the window.
+  // The sidebar, full or folded into its rail (⌥⌘B): one choice for every view, remembered.
   const [rail, setRail] = useState(() => foldedAtLaunch(SIDEBAR_KEY, false));
-  const [codeRail, setCodeRail] = useState(() => foldedAtLaunch(CODE_SIDEBAR_KEY, true));
-  const inCode = shownProject !== null && projectTab === 'code';
   function toggleSidebar() {
-    const [key, folded, set] = inCode ? [CODE_SIDEBAR_KEY, codeRail, setCodeRail] : [SIDEBAR_KEY, rail, setRail];
-    localStorage.setItem(key, folded ? 'full' : 'rail');
-    set(!folded);
+    localStorage.setItem(SIDEBAR_KEY, rail ? 'full' : 'rail');
+    setRail(!rail);
   }
   useCommand(['toggleProjects'], toggleSidebar);
   useCommand(['palette', 'quickOpen', 'commands', 'goToSymbol', 'goToWorkspaceSymbol'], (id) => {
@@ -357,7 +352,7 @@ export function App() {
           }}
           onSearch={() => setPalette('all')}
           onToggle={toggleSidebar}
-          folded={inCode ? codeRail : rail}
+          folded={rail}
         />
       )}
 

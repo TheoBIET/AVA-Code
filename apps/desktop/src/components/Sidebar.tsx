@@ -129,7 +129,7 @@ function useTips(side: Tip['side']) {
 /**
  * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New session (the one primary
  * action), search, the views (a project's five and More, or Home's own), the project's sessions, the agents' limits as
- * rings and you. Folded (⌥⌘B, and by default in the code session) it is a 56 px rail of the same things as icons.
+ * rings and you. Folded (⌥⌘B, one choice for every view) it is a 56 px rail of the same things as icons.
  * Every mark in it is one size (`mark-sm` in the sidebar, `mark-md` in the rail), so the column lines up.
  */
 export function Sidebar(props: Props) {
