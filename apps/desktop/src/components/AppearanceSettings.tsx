@@ -14,10 +14,18 @@ import {
   useAppearance,
   zoom,
 } from '@/lib/appearance';
-import { APP_ICONS, type AppIconId, appIconUrl, backgroundIcon, rememberBackgrounds } from '@/lib/appIcon';
+import {
+  CLASSIC_ICONS,
+  GALLERY_ICONS,
+  type AppIcon,
+  type AppIconId,
+  backgroundIcon,
+  rememberBackgrounds,
+} from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 
+import { AppIconImage } from './AppIconImage';
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
 import { type TabOption, Tabs } from './Tabs';
@@ -199,17 +207,31 @@ export function AppearanceSettings() {
         title="App icon"
         detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
       >
-        <div role="radiogroup" aria-label="App icon" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
-          {APP_ICONS.map((icon) => (
-            <IconChoice
-              key={icon.id}
-              name={icon.name}
-              url={appIconUrl(icon)}
-              selected={appearance.appIcon === icon.id}
-              onSelect={() => set({ appIcon: icon.id })}
-            />
-          ))}
-        </div>
+        {(
+          [
+            ['Classic', CLASSIC_ICONS],
+            ['Gallery', GALLERY_ICONS],
+          ] as const
+        ).map(([label, icons]) => (
+          <div key={label} className="flex flex-col gap-3">
+            <h3 className="text-[13px] font-medium">{label}</h3>
+            <div
+              role="radiogroup"
+              aria-label={`${label} app icons`}
+              className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+            >
+              {icons.map((icon) => (
+                <IconChoice
+                  key={icon.id}
+                  name={icon.name}
+                  icon={icon}
+                  selected={appearance.appIcon === icon.id}
+                  onSelect={() => set({ appIcon: icon.id })}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
         <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
       </Section>
     </>
@@ -409,13 +431,13 @@ function PreferredTheme({
 /** One icon to pick: its picture, its name, a tick when chosen; `onRemove` adds a cross on hover. */
 function IconChoice({
   name,
-  url,
+  icon,
   selected,
   onSelect,
   onRemove,
 }: {
   name: string;
-  url: string;
+  icon: AppIcon;
   selected: boolean;
   onSelect: () => void;
   onRemove?: () => void;
@@ -426,7 +448,7 @@ function IconChoice({
         type="button"
         role="radio"
         aria-checked={selected}
-        title={onRemove ? name : undefined}
+        title={name}
         onClick={onSelect}
         className="flex w-full flex-col items-center gap-1.5 rounded-lg text-xs"
       >
@@ -435,7 +457,7 @@ function IconChoice({
             selected ? 'ring-2 ring-accent' : 'group-hover:ring-1 group-hover:ring-border-strong'
           }`}
         >
-          <img src={url} alt="" draggable={false} className="size-20 max-w-none" />
+          <AppIconImage icon={icon} className="size-20" />
           {selected && (
             <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
               <Check className="size-3" strokeWidth={3} />
@@ -509,7 +531,7 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
   }
 
   return (
-    <div className="flex max-w-xl flex-col gap-3 border-t border-border pt-4">
+    <div className="flex w-full flex-col gap-3 border-t border-border pt-4">
       <div className="flex flex-col gap-1">
         <span className="text-[13px] font-medium">Your own background</span>
         <span className="text-[13px] text-muted">
@@ -518,14 +540,18 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
         </span>
       </div>
       {list.length > 0 && (
-        <div role="radiogroup" aria-label="Generated app icons" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
+        <div
+          role="radiogroup"
+          aria-label="Generated app icons"
+          className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+        >
           {list.map((b) => {
             const icon = backgroundIcon(b.id, b.url);
             return (
               <IconChoice
                 key={b.id}
                 name={b.prompt || 'Generated'}
-                url={appIconUrl(icon)}
+                icon={icon}
                 selected={selected === icon.id}
                 onSelect={() => onSelect(`bg:${b.id}`)}
                 onRemove={() => void remove(b.id)}

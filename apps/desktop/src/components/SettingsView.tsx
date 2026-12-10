@@ -75,6 +75,7 @@ import type { GitHub } from '@/lib/useGitHub';
 import { AgentSettings, SESSION_AGENTS, SessionSettings } from './AgentSettings';
 import { AiSettings } from './AiSettings';
 import { AppearanceSettings, SettingsFileBanner } from './AppearanceSettings';
+import { SelectedAppIcon } from './AppIconImage';
 import { AvaSkillsCard } from './AvaSkillsCard';
 import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
@@ -85,7 +86,6 @@ import { EditorSettings } from './EditorSettings';
 import { GitHubMark } from './GitHubMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { LoginAvatar } from './LoginAvatar';
-import { Logo } from './Logo';
 import { useOverlay } from './Overlay';
 import { CompanionSettings } from './pets/CompanionSettings';
 import { ProjectHistory } from './ProjectHistory';
@@ -1159,7 +1159,7 @@ function About() {
     <>
       <Section title="AVA Code">
         <div className="flex items-center gap-4 rounded-lg border border-border px-4 py-4">
-          <Logo className="size-10" />
+          <SelectedAppIcon className="size-10" />
           <div className="flex flex-col">
             <span className="font-medium">AVA Code</span>
             <span className="text-xs text-muted">{version ? `Version ${version}` : 'Development build'}</span>
