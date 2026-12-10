@@ -16,6 +16,7 @@ import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { JoinSharedDialog } from './components/SharedBanner';
 import { Sidebar } from './components/Sidebar';
+import { StarNudge } from './components/StarNudge';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { Toaster } from './components/Toaster';
@@ -407,6 +408,7 @@ export function App() {
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
       <StatusBar projects={projects ?? []} sidebar={sidebar} onToggleSidebar={toggleSidebar} />
+      <StarNudge projects={projects ?? []} />
 
       <Toaster />
     </div>

@@ -17,6 +17,7 @@ const WORK = 3000;
 const states = new Map<string, SessionState>();
 const bursts = new Map<string, { start: number; timer: number }>();
 const listeners = new Set<() => void>();
+const finished = new Set<() => void>();
 let snapshot = new Map(states);
 let soundOn = true;
 
@@ -44,12 +45,19 @@ export function agentOutput(workspace: string, onScreen: () => boolean) {
   const timer = window.setTimeout(() => {
     bursts.delete(workspace);
     const worked = Date.now() - QUIET - start >= WORK;
+    if (worked) for (const listener of finished) listener();
     const unseen = worked && !(onScreen() && document.hasFocus());
     set(workspace, { working: false, news: unseen || (states.get(workspace)?.news ?? false) });
     if (unseen && soundOn) chime();
   }, QUIET);
   bursts.set(workspace, { start, timer });
   if (Date.now() - start >= WORK) set(workspace, { working: true, news: states.get(workspace)?.news ?? false });
+}
+
+/** Calls `listener` each time an agent finishes a turn it worked on; returns the way to stop. */
+export function onAgentFinished(listener: () => void): () => void {
+  finished.add(listener);
+  return () => finished.delete(listener);
 }
 
 /** The user looks at the session: its news is read. */
