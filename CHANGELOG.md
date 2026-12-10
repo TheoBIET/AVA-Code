@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.34 (2026-12-11)
+
+- **One size in the sidebar**: project logos, session marks, the usage rings, Home, the + and ⌘K buttons and your avatar share one smaller scale: 24 px in the open sidebar, 28 px in the rail.
+- **The folded rail shows only your current project** (Home on Home). Click it, or press Enter or ↓, and the other projects, folders and New project unfold below like a shutter; it folds back when you pick one, click elsewhere, press Escape or leave it for 4 seconds. A dot on the logo tells you when a hidden project has a question or needs you.
+
 ## 0.4.0-exp.33 (2026-12-10)
 
 - **A sync server you set up from its page**: a new server prints a setup code in its logs; open its address, enter the code and sign in with GitHub to become its owner. No secret or variable to configure.
