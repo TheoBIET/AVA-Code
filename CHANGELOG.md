@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.25 (2026-12-10)
+
+- **Shared projects:** a sync server can be private. Its admins sign in with GitHub at `/admin`, choose who may use it (GitHub accounts, or everyone in an organisation) and read what happened: sign-ins refused, projects created, people joining, roles changed. Someone the server does not let in sees why, and their shared projects wait offline instead of disappearing.
+
 ## 0.4.0-exp.24 (2026-12-10)
 
 ### New
