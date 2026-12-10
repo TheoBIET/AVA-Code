@@ -271,7 +271,7 @@ function dropMembers(botId: string): void {
     const next = save({
       ...project,
       team: { ...project.team, members: project.team.members.filter((m) => !gone.includes(m.id)) },
-      tasks: project.tasks.map((t) => (t.assignee && gone.includes(t.assignee) ? { ...t, assignee: null } : t)),
+      tasks: project.tasks.map((t) => ({ ...t, assignees: (t.assignees ?? []).filter((a) => !gone.includes(a)) })),
     });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   }
