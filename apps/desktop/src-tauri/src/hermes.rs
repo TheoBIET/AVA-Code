@@ -1466,6 +1466,334 @@ pub async fn hermes_sessions(install: String) -> Result<Vec<HermesSession>> {
     .await
 }
 
+// ---- The chat --------------------------------------------------------------------------------------------------------
+
+const MESSAGES_SCRIPT: &str = r#"
+import json, sqlite3, sys
+db = sqlite3.connect("file:/opt/data/state.db?mode=ro", uri=True)
+rows = db.execute(
+    "select role, coalesce(content, ''), coalesce(tool_calls, ''), coalesce(tool_call_id, ''), timestamp, "
+    "coalesce(reasoning, '') from messages where session_id = ? and coalesce(active, 1) = 1 order by id",
+    (sys.argv[1],),
+).fetchall()
+print(json.dumps([dict(role=r[0], content=r[1], toolCalls=r[2], toolCallId=r[3], at=r[4], reasoning=r[5]) for r in rows]))
+"#;
+
+/// A message of a Hermes conversation, as its `state.db` keeps it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredMessage {
+    role: String,
+    content: String,
+    /// The calls of an assistant message, as JSON: `[{id, function: {name, arguments}}]`.
+    tool_calls: String,
+    tool_call_id: String,
+    /// Seconds since the Unix epoch.
+    at: f64,
+    reasoning: String,
+}
+
+/// A tool's arguments, which Hermes keeps as a JSON string.
+fn arguments(call: &Value) -> Value {
+    match call.pointer("/function/arguments") {
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::Null),
+        Some(value) => value.clone(),
+        None => Value::Null,
+    }
+}
+
+/// A conversation's messages as the chat's events, each with the time it happened (`at`, in milliseconds).
+fn history_events(messages: Vec<StoredMessage>) -> Vec<Value> {
+    use crate::chat::{ChatEvent, ToolStatus};
+    let mut out = Vec::new();
+    for message in messages {
+        let mut events = Vec::new();
+        match message.role.as_str() {
+            "user" => events.push(ChatEvent::User {
+                text: message.content,
+                attachments: Vec::new(),
+            }),
+            "assistant" => {
+                if !message.reasoning.trim().is_empty() {
+                    events.push(ChatEvent::Thinking {
+                        text: message.reasoning,
+                    });
+                }
+                if !message.content.trim().is_empty() {
+                    events.push(ChatEvent::Message { text: message.content });
+                }
+                let calls: Vec<Value> = serde_json::from_str(&message.tool_calls).unwrap_or_default();
+                for call in calls {
+                    let input = arguments(&call);
+                    events.push(ChatEvent::Tool {
+                        id: call.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                        name: call
+                            .pointer("/function/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("tool")
+                            .to_owned(),
+                        summary: crate::chat::tool_summary(&input),
+                        status: ToolStatus::Running,
+                        output: None,
+                        input: crate::chat::tool_input(&input),
+                    });
+                }
+            }
+            "tool" => {
+                // A failed call says so in its JSON output: `{"error": "…"}`.
+                let failed = serde_json::from_str::<Value>(&message.content)
+                    .ok()
+                    .and_then(|v| v.get("error").cloned())
+                    .is_some_and(|e| !e.is_null());
+                events.push(ChatEvent::Tool {
+                    id: message.tool_call_id,
+                    name: String::new(),
+                    summary: String::new(),
+                    status: if failed { ToolStatus::Failed } else { ToolStatus::Done },
+                    output: (!message.content.is_empty()).then(|| crate::chat::cap(&message.content)),
+                    input: None,
+                });
+            }
+            _ => {}
+        }
+        for event in events {
+            if let Ok(mut line) = serde_json::to_value(&event) {
+                line["at"] = json!((message.at * 1000.0).round());
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+/// What a Hermes conversation has said so far, as chat events.
+#[tauri::command]
+pub async fn hermes_chat_history(install: String, session: String) -> Result<Vec<Value>> {
+    crate::github::blocking(move || {
+        let container = docker_container(&install)?;
+        let out = crate::docker::docker(&["exec", &container, "python3", "-c", MESSAGES_SCRIPT, &session])?;
+        let messages: Vec<StoredMessage> = serde_json::from_str(out.trim()).map_err(|e| e.to_string())?;
+        Ok(history_events(messages))
+    })
+    .await
+}
+
+/// A line of `hermes chat --format stream-json`, as chat events. `result` ends the turn with the whole reply.
+fn parse_stream(line: &str) -> Vec<crate::chat::ChatEvent> {
+    use crate::chat::{ChatEvent, ToolStatus};
+    let Ok(frame) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let text = |key: &str| frame.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let id = || {
+        let id = text("tool_call_id");
+        if id.is_empty() { text("name") } else { id }
+    };
+    match frame.get("type").and_then(Value::as_str).unwrap_or_default() {
+        "system" => {
+            let session = text("session_id");
+            if session.is_empty() {
+                return Vec::new();
+            }
+            vec![ChatEvent::Ready {
+                conversation: session,
+                model: Some(text("model")).filter(|m| !m.is_empty()),
+            }]
+        }
+        "text" => vec![ChatEvent::Delta { text: text("text") }],
+        "tool_use" => {
+            let input = frame.get("input").cloned().unwrap_or(Value::Null);
+            vec![ChatEvent::Tool {
+                id: id(),
+                name: text("name"),
+                summary: crate::chat::tool_summary(&input),
+                status: ToolStatus::Running,
+                output: None,
+                input: crate::chat::tool_input(&input),
+            }]
+        }
+        "tool_result" => {
+            let output = text("output");
+            vec![ChatEvent::Tool {
+                id: id(),
+                name: String::new(),
+                summary: String::new(),
+                status: if frame.get("is_error").and_then(Value::as_bool) == Some(true) {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Done
+                },
+                output: (!output.is_empty()).then(|| crate::chat::cap(&output)),
+                input: None,
+            }]
+        }
+        "result" => {
+            let mut out = Vec::new();
+            let reply = text("text");
+            if !reply.trim().is_empty() {
+                out.push(ChatEvent::Message { text: reply });
+            }
+            let session = text("session_id");
+            if !session.is_empty() {
+                out.push(ChatEvent::Ready {
+                    conversation: session,
+                    model: None,
+                });
+            }
+            let error = Some(text("error")).filter(|e| !e.is_empty());
+            out.push(ChatEvent::TurnEnd { error, cost: None });
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Where a running turn writes its process id in the container, to stop it.
+fn pid_file(run: &str) -> String {
+    format!("/tmp/ava-chat-{run}.pid")
+}
+
+/// Says something to Hermes: one turn of `hermes chat` in its container, resuming `session` (a new conversation when
+/// there is none), with the files copied in. Its events arrive on `events`; the run's id stops it.
+#[tauri::command]
+pub async fn hermes_chat_send(
+    install: String,
+    session: Option<String>,
+    text: String,
+    attachments: Option<Vec<String>>,
+    events: tauri::ipc::Channel<crate::chat::ChatEvent>,
+) -> Result<String> {
+    use crate::chat::ChatEvent;
+    use std::io::{BufRead, Write};
+    let container = docker_container(&install)?;
+    let attachments = attachments.unwrap_or_default();
+    let run = uuid::Uuid::new_v4().simple().to_string();
+    let _ = events.send(ChatEvent::User {
+        text: text.clone(),
+        attachments: attachments.clone(),
+    });
+    let (said, image) = {
+        let container = container.clone();
+        let run = run.clone();
+        let text = text.clone();
+        crate::github::blocking(move || copy_in(&container, &run, &text, &attachments)).await?
+    };
+    let mut args: Vec<String> = [
+        "exec",
+        "-i",
+        "-u",
+        "hermes",
+        "-e",
+        "HOME=/opt/data",
+        "-w",
+        DATA,
+        &container,
+        "sh",
+        "-c",
+    ]
+    .map(String::from)
+    .to_vec();
+    args.push(format!(
+        "echo $$ > {}; exec hermes chat --query-file - --format stream-json \"$@\"",
+        pid_file(&run)
+    ));
+    args.push("sh".into());
+    if let Some(session) = session.filter(|s| !s.is_empty()) {
+        args.extend(["--resume".into(), session]);
+    }
+    if let Some(image) = image {
+        args.extend(["--image".into(), image]);
+    }
+    let program = crate::agents::find_program("docker").ok_or("Docker is not installed.")?;
+    let mut child = std::process::Command::new(program)
+        .args(&args)
+        .env("PATH", crate::agents::program_path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not reach Hermes: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(said.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let stdout = child.stdout.take().ok_or("No output from Hermes.")?;
+    let stderr = child.stderr.take().ok_or("No error output from Hermes.")?;
+    let tail = std::thread::spawn(move || {
+        let lines: Vec<String> = std::io::BufReader::new(stderr)
+            .lines()
+            .map_while(std::result::Result::ok)
+            .filter(|l| !l.trim().is_empty() && !l.starts_with("session_id:"))
+            .collect();
+        lines[lines.len().saturating_sub(5)..].join("\n")
+    });
+    std::thread::spawn(move || {
+        let mut ended = false;
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            for event in parse_stream(&line) {
+                ended |= matches!(event, ChatEvent::TurnEnd { .. });
+                let _ = events.send(event);
+            }
+        }
+        let status = child.wait().ok();
+        let error = tail.join().unwrap_or_default();
+        if !ended {
+            let stopped = status.is_some_and(|s| s.code() == Some(130));
+            let _ = events.send(ChatEvent::TurnEnd {
+                error: (!stopped).then(|| {
+                    if error.is_empty() {
+                        "Hermes stopped before it answered.".to_owned()
+                    } else {
+                        error
+                    }
+                }),
+                cost: None,
+            });
+        }
+    });
+    Ok(run)
+}
+
+/// Copies the attachments into the container: the message names the files, and the first image goes as Hermes's
+/// image.
+fn copy_in(container: &str, run: &str, text: &str, attachments: &[String]) -> Result<(String, Option<String>)> {
+    if attachments.is_empty() {
+        return Ok((text.to_owned(), None));
+    }
+    let dir = format!("/tmp/ava-attachments/{run}");
+    crate::docker::docker(&["exec", container, "mkdir", "-p", &dir])?;
+    let mut inside = Vec::new();
+    for path in attachments {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let target = format!("{dir}/{name}");
+        crate::docker::docker(&["cp", path, &format!("{container}:{target}")])?;
+        inside.push(target);
+    }
+    crate::docker::docker(&["exec", container, "chmod", "-R", "a+rX", &dir])?;
+    let image = inside.iter().find(|p| crate::chat::image_type(p).is_some()).cloned();
+    let files: Vec<String> = inside.into_iter().filter(|p| Some(p) != image.as_ref()).collect();
+    Ok((crate::chat::with_files(text, &files), image))
+}
+
+/// Stops a turn of `hermes_chat_send`, as Ctrl+C would.
+#[tauri::command]
+pub async fn hermes_chat_stop(install: String, run: String) -> Result<()> {
+    if !run.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("That is not a turn of Hermes.".into());
+    }
+    crate::github::blocking(move || {
+        let container = docker_container(&install)?;
+        let script = format!("kill -INT $(cat {}) 2>/dev/null; true", pid_file(&run));
+        crate::docker::docker(&["exec", &container, "sh", "-c", &script]).map(|_| ())
+    })
+    .await
+}
+
 /// Replaces Hermes's persona, SOUL.md.
 #[tauri::command]
 pub async fn hermes_write_soul(install: String, text: String) -> Result<()> {
@@ -1661,6 +1989,57 @@ mod tests {
         assert_eq!(model("model: claude-opus\n").as_deref(), Some("claude-opus"));
         assert!(is_version("v0.23.6") && !is_version("latest") && !is_version("v1.0"));
         assert_eq!(tag("nousresearch/hermes-agent:v1.0.0").as_deref(), Some("v1.0.0"));
+    }
+
+    #[test]
+    fn reads_a_conversation_as_chat_events() {
+        let stored = |role: &str, content: &str, calls: &str, call: &str| StoredMessage {
+            role: role.into(),
+            content: content.into(),
+            tool_calls: calls.into(),
+            tool_call_id: call.into(),
+            at: 1_765_000_000.5,
+            reasoning: String::new(),
+        };
+        let events = history_events(vec![
+            stored("user", "What moved yesterday?", "", ""),
+            stored(
+                "assistant",
+                "",
+                r#"[{"id": "c1", "function": {"name": "read_file", "arguments": "{\"path\": \"/vault/journal.md\"}"}}]"#,
+                "",
+            ),
+            stored("tool", r#"{"error": "Write denied"}"#, "", "c1"),
+            stored("assistant", "Two releases.", "", ""),
+        ]);
+        let kinds: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert_eq!(kinds, ["user", "tool", "tool", "message"]);
+        assert_eq!(events[1]["summary"], "/vault/journal.md");
+        assert_eq!(events[2]["status"], "failed");
+        assert_eq!(events[0]["at"], 1_765_000_000_500.0);
+    }
+
+    #[test]
+    fn reads_the_chat_stream() {
+        use crate::chat::ChatEvent;
+        assert!(matches!(
+            &parse_stream(r#"{"type": "system", "subtype": "init", "model": "m", "session_id": ""}"#)[..],
+            []
+        ));
+        assert!(matches!(
+            &parse_stream(r#"{"type": "text", "text": "Hel"}"#)[..],
+            [ChatEvent::Delta { text }] if text == "Hel"
+        ));
+        assert!(matches!(
+            &parse_stream(r#"{"type": "tool_use", "name": "terminal", "tool_call_id": "t1", "input": {"command": "ls"}}"#)[..],
+            [ChatEvent::Tool { id, summary, .. }] if id == "t1" && summary == "ls"
+        ));
+        let end = parse_stream(r#"{"type": "result", "session_id": "s9", "text": "Done.", "exit_code": 0}"#);
+        assert!(matches!(
+            &end[..],
+            [ChatEvent::Message { .. }, ChatEvent::Ready { conversation, .. }, ChatEvent::TurnEnd { error: None, .. }]
+                if conversation == "s9"
+        ));
     }
 
     #[test]

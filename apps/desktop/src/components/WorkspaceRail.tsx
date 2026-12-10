@@ -1,5 +1,5 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { FolderGit2, Plus } from 'lucide-react';
+import { FolderGit2 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
@@ -10,9 +10,10 @@ import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
 
 import { Creature, type CreatureState } from './Creature';
-import { type MenuItem, useOverlay } from './Overlay';
+import { type MenuItem } from './Overlay';
+import { SessionGrid, SessionTile } from './SessionGrid';
 import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
-import { IconButton, Input } from './ui';
+import { Input } from './ui';
 
 /**
  * The project's sessions in the sidebar, as creatures: the project's folder, then each session (a worktree). The one
@@ -168,95 +169,73 @@ export function WorkspaceRail({
   const folderName = project.path?.split('/').pop() ?? project.name;
 
   return (
-    <section aria-label="Sessions" className={compact ? 'flex flex-col items-center' : 'flex flex-col'}>
-      {!compact && (
-        <header className="flex items-center justify-between px-2 pt-3.5 pb-1.5 text-[11px] font-medium text-faint">
-          <span>Sessions</span>
-          <IconButton label="New session" size="sm" onClick={onNewSession}>
-            <Plus className="size-3.5!" />
-          </IconButton>
-        </header>
-      )}
-      <div
-        role="listbox"
-        aria-label="Where to work"
-        className={compact ? 'flex flex-col items-center gap-1' : 'grid grid-cols-3 gap-0.5 px-0.5'}
-      >
-        <Item
-          compact={compact}
-          selected={current === null}
-          onSelect={() => onChoose(null)}
-          kind={agents.get(project.path ?? '') ?? null}
-          folder
-          name={folderName}
-          title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
-          status={status(project.path)}
-          menu={folderMenu}
-        />
-        {sessions.map((session) => {
-          const state = sessionState(session, data?.defaultBranch ?? null);
-          if (renaming === session.path) {
-            return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
-          }
-          const counts = [
-            session.changes > 0 ? `${session.changes} changed` : '',
-            session.ahead > 0 ? `↑${session.ahead}` : '',
-            session.behind > 0 ? `↓${session.behind}` : '',
-          ].filter(Boolean);
-          return (
-            <Item
-              key={session.path}
-              compact={compact}
-              selected={current === session.path}
-              onSelect={() => onChoose(session.path)}
-              kind={session.agent ?? agents.get(session.path) ?? null}
-              name={session.name}
-              title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
-              status={status(session.path)}
-              menu={() => [
-                { label: 'Open', onSelect: () => onChoose(session.path) },
-                'separator' as const,
-                ...sessionMenu(session),
-              ]}
-            />
-          );
-        })}
-        {!data &&
-          [0, 1].map((i) => (
-            <div key={i} className="flex flex-col items-center gap-1.5 py-2" aria-hidden>
-              <div className="skeleton size-[30px] rounded-[10px]" />
-              {!compact && <div className="skeleton h-2 w-12 rounded" />}
-            </div>
-          ))}
-        {!compact && (
-          <button
-            type="button"
-            onClick={onNewSession}
-            className="flex press flex-col items-center gap-1 rounded-[10px] px-0.5 pt-2 pb-1.5 text-[11px] leading-[15px] text-faint hover:bg-hover hover:text-foreground"
-          >
-            <span className="grid size-[30px] place-items-center rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
-              <Plus className="size-3.5" />
-            </span>
-            <span className="min-h-[30px]">New</span>
-          </button>
-        )}
-      </div>
-      {!compact && outside > 0 && onImport && (
-        <button
-          type="button"
-          onClick={onImport}
-          className="mx-2 mt-2 rounded-control px-2 py-1.5 text-left text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-100 hover:text-foreground"
-        >
-          {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
-        </button>
-      )}
-      {!compact && data && sessions.length === 0 && (
-        <p className="px-2 pt-2 text-xs leading-relaxed text-faint">
-          A session is a branch in a folder of its own, where an agent works without touching the project&rsquo;s
-          folder.
-        </p>
-      )}
-    </section>
+    <SessionGrid
+      title="Sessions"
+      label="Where to work"
+      compact={compact}
+      loading={!data}
+      onNew={onNewSession}
+      newLabel="New session"
+      after={
+        <>
+          {outside > 0 && onImport && (
+            <button
+              type="button"
+              onClick={onImport}
+              className="mx-2 mt-2 rounded-control px-2 py-1.5 text-left text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-100 hover:text-foreground"
+            >
+              {outside === 1 ? 'A worktree' : `${outside} worktrees`} started outside AVA · Bring in…
+            </button>
+          )}
+          {data && sessions.length === 0 && (
+            <p className="px-2 pt-2 text-xs leading-relaxed text-faint">
+              A session is a branch in a folder of its own, where an agent works without touching the project&rsquo;s
+              folder.
+            </p>
+          )}
+        </>
+      }
+    >
+      <Item
+        compact={compact}
+        selected={current === null}
+        onSelect={() => onChoose(null)}
+        kind={agents.get(project.path ?? '') ?? null}
+        folder
+        name={folderName}
+        title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
+        status={status(project.path)}
+        menu={folderMenu}
+      />
+      {sessions.map((session) => {
+        const state = sessionState(session, data?.defaultBranch ?? null);
+        if (renaming === session.path) {
+          return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
+        }
+        const counts = [
+          session.changes > 0 ? `${session.changes} changed` : '',
+          session.ahead > 0 ? `↑${session.ahead}` : '',
+          session.behind > 0 ? `↓${session.behind}` : '',
+        ].filter(Boolean);
+        return (
+          <Item
+            key={session.path}
+            compact={compact}
+            selected={current === session.path}
+            onSelect={() => onChoose(session.path)}
+            kind={session.agent ?? agents.get(session.path) ?? null}
+            name={session.name}
+            title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
+            status={status(session.path)}
+            menu={() => [
+              { label: 'Open', onSelect: () => onChoose(session.path) },
+              'separator' as const,
+              ...sessionMenu(session),
+            ]}
+          />
+        );
+      })}
+    </SessionGrid>
   );
 }
 
@@ -284,7 +263,6 @@ function Item({
   name: string;
   title: string;
 }) {
-  const { openMenu, menuKey } = useOverlay();
   const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
   const mark =
     folder && status === 'stopped' ? (
@@ -302,30 +280,15 @@ function Item({
       />
     );
   return (
-    <button
-      type="button"
-      role="option"
-      aria-selected={selected}
-      aria-label={name}
-      title={compact ? title : undefined}
-      onClick={onSelect}
-      onContextMenu={(e) => openMenu(e, menu())}
-      onKeyDown={(e) => menuKey(e, menu)}
-      className={`flex press flex-col items-center rounded-[10px] text-[11px] leading-[15px] ${
-        compact ? 'p-1' : 'gap-1 px-0.5 pt-2 pb-1.5'
-      } ${
-        selected
-          ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
-          : 'text-muted hover:bg-hover hover:text-foreground'
-      }`}
-    >
-      {mark}
-      {!compact && (
-        <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
-          {name}
-        </span>
-      )}
-    </button>
+    <SessionTile
+      compact={compact}
+      selected={selected}
+      onSelect={onSelect}
+      mark={mark}
+      name={name}
+      title={title}
+      menu={menu}
+    />
   );
 }
 

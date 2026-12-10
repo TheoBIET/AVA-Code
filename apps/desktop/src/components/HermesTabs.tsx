@@ -1,20 +1,51 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Pause, Play, Plus, RotateCw, Trash2, Wrench } from 'lucide-react';
+import {
+  Container,
+  Cpu,
+  Laptop,
+  MessageSquare,
+  PanelRight,
+  Pause,
+  Play,
+  Plus,
+  RotateCw,
+  SquareTerminal,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type HermesCronJob, type HermesInstall, type HermesSession, api, errorMessage } from '@/lib/api';
+import {
+  type ChatEvent,
+  type HermesCronJob,
+  type HermesInstall,
+  type HermesSession,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
-import { formatAgo } from '@/lib/format';
+import { type ChatState, emptyChat, foldChat, replayChat } from '@/lib/chatRows';
+import { baseName, formatAgo } from '@/lib/format';
 import { dockerAction, onBrowserEvent } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 
 import { BrowserPane } from './BrowserPane';
+import { ChatComposer, useAttachments } from './chat/ChatComposer';
+import type { Focus } from './chat/ChatRows';
+import { ChatSidePanel } from './chat/ChatSidePanel';
+import { chatState, ChatThread, type ChatWho } from './chat/ChatThread';
+import { FooterItem, ModelPicker, useMachineName } from './chat/ComposerParts';
+import { PANEL_KEY, panelOpen } from './ChatPane';
+import type { CreatureState } from './Creature';
 import { useHermesInstall } from './HermesView';
-import { MarkdownEditor } from './MarkdownEditor';
+import { MarkdownEditor, plainText } from './MarkdownEditor';
+import { SessionGrid, SessionTile } from './SessionGrid';
+import { SidebarSlot } from './SidebarSlot';
 import { SkeletonList } from './Skeleton';
+import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane } from './TerminalPane';
-import { Input } from './ui';
+import { IconButton, Input } from './ui';
 
 /**
  * The Home's Hermes tabs that fill the page: Chat, Dashboard, Automations and Logs. Each needs a Hermes in Docker:
@@ -150,12 +181,177 @@ function Full({ children }: { children: ReactNode }) {
   return <div className="flex min-h-0 flex-1 animate-enter flex-col gap-3 p-3">{children}</div>;
 }
 
-/** Talk to Hermes: its own chat in a terminal, and its past conversations to pick one up again. */
+/** The Hermes conversation open last, to come back to. */
+const CONVERSATION_KEY = 'ava.hermes.conversation';
+
+/**
+ * Talk to Hermes as to the agents: the same thread, tool calls folded, the same composer and side panel; its
+ * conversations in the sidebar, where a project's sessions are. Each message is a turn of `hermes chat` in its
+ * container; the Terminal view is Hermes's own chat, for what the thread does not do.
+ */
 export function HermesChat() {
   const { installs, install, container } = useDockerHermes();
-  const [session, setSession] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
   if (!container || !install?.running) return <Missing installs={installs} install={install} what="its chat" />;
+  return <HermesConversation key={install.id} install={install.id} container={container} />;
+}
+
+/** Hermes as the chat shows it: its portrait in a squircle, with the state's badge. */
+function HermesMark({ state, size, ring }: { state: CreatureState; size: number; ring: string }) {
+  const badge = { working: 'bg-accent', waiting: 'bg-warning', done: 'bg-success', idle: null }[state];
+  return (
+    <span
+      role="img"
+      aria-label={`Hermes, ${state}`}
+      title={`Hermes, ${state}`}
+      className="relative inline-block shrink-0"
+      style={{ width: size, height: size }}
+    >
+      <img src="/hermes.png" alt="" className="size-full bg-white squircle object-cover p-[8%]" />
+      {badge && (
+        <span
+          className={`absolute -right-0.5 -bottom-0.5 rounded-full ${badge}`}
+          style={{ width: Math.max(6, size * 0.3), height: Math.max(6, size * 0.3), boxShadow: `0 0 0 2px ${ring}` }}
+        />
+      )}
+    </span>
+  );
+}
+
+const HERMES: ChatWho = {
+  name: 'Hermes',
+  mark: (state, size, ring) => <HermesMark state={state} size={size} ring={ring} />,
+};
+
+const VIEWS: TabOption<'chat' | 'terminal'>[] = [
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+];
+
+function HermesConversation({ install, container }: { install: string; container: string }) {
+  const [session, setSessionState] = useState<string | null>(() => localStorage.getItem(CONVERSATION_KEY));
+  const [sessions, setSessions] = useState<HermesSession[] | null>(() => peek(`hermes.sessions:${install}`));
+  const [chat, setChat] = useState<ChatState>(emptyChat);
+  const [running, setRunning] = useState(false);
+  const [queue, setQueue] = useState<{ text: string; attachments: string[] }[]>([]);
+  const [draft, setDraft] = useState('');
+  const [focus, setFocus] = useState<Focus>(null);
+  const [panel, setPanel] = useState(panelOpen);
+  const [view, setView] = useState<'chat' | 'terminal'>('chat');
+  const [model, setModel] = useState<{ provider: string; model: string; baseUrl: string } | null>(null);
+  const files = useAttachments();
+  const machine = useMachineName();
+  const run = useRef<string | null>(null);
+  // A conversation this chat started: its id arrives mid-turn, and its history is already on screen.
+  const adopted = useRef<string | null>(null);
+
+  function setSession(id: string | null) {
+    setSessionState(id);
+    if (id) localStorage.setItem(CONVERSATION_KEY, id);
+    else localStorage.removeItem(CONVERSATION_KEY);
+  }
+
+  const loadSessions = useCallback(() => {
+    void api.hermesSessions(install).then(
+      (list) => setSessions(keep(`hermes.sessions:${install}`, list)),
+      () => setSessions((s) => s ?? []),
+    );
+  }, [install]);
+  useEffect(loadSessions, [loadSessions]);
+
+  useEffect(() => {
+    let live = true;
+    api.hermesModel(install).then(
+      (m) => live && setModel(m),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [install]);
+
+  useEffect(() => {
+    if (session === null) {
+      setChat(emptyChat);
+      return;
+    }
+    if (session === adopted.current) return;
+    let live = true;
+    setChat(emptyChat);
+    api.hermesChatHistory(install, session).then(
+      (events) => live && setChat(replayChat(events)),
+      (e: unknown) => live && setChat(foldChat(emptyChat, { type: 'notice', text: errorMessage(e) })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [install, session]);
+
+  const send = useCallback(
+    (message: { text: string; attachments: string[] }, to: string | null) => {
+      setRunning(true);
+      const onEvent = (arrived: ChatEvent) => {
+        const event = arrived.at === undefined ? { ...arrived, at: Date.now() } : arrived;
+        setChat((c) => foldChat(c, event));
+        if (event.type === 'ready' && event.conversation && event.conversation !== to) {
+          adopted.current = event.conversation;
+          setSession(event.conversation);
+        }
+        if (event.type === 'turnEnd') {
+          setRunning(false);
+          run.current = null;
+          loadSessions();
+        }
+      };
+      api.hermesChatSend(install, to, message.text, message.attachments, onEvent).then(
+        (id) => {
+          run.current = id;
+        },
+        (e: unknown) => {
+          setRunning(false);
+          setChat((c) => foldChat(c, { type: 'turnEnd', error: errorMessage(e) }));
+        },
+      );
+    },
+    [install, loadSessions],
+  );
+
+  // What is said while Hermes answers goes out after.
+  useEffect(() => {
+    const [next, ...rest] = queue;
+    if (next === undefined || running) return;
+    setQueue(rest);
+    send(next, session);
+  }, [queue, running, send, session]);
+
+  function submit() {
+    const message = { text: plainText(draft).trim(), attachments: files.attachments };
+    if (!message.text && !message.attachments.length) return;
+    setDraft('');
+    files.clear();
+    if (running) setQueue((q) => [...q, message]);
+    else send(message, session);
+  }
+
+  function stop() {
+    setQueue([]);
+    const id = run.current;
+    if (id) void optimistic({ call: () => api.hermesChatStop(install, id), error: 'Couldn’t stop Hermes' });
+  }
+
+  function newConversation() {
+    if (running) return;
+    adopted.current = null;
+    setSession(null);
+    setView('chat');
+  }
+
+  function togglePanel() {
+    setPanel(!panel);
+    localStorage.setItem(PANEL_KEY, panel ? 'closed' : 'open');
+  }
+
+  const current = sessions?.find((s) => s.id === session) ?? null;
+  const state = chatState(chat.rows, running, false);
   const command = [
     'docker',
     'exec',
@@ -173,74 +369,169 @@ export function HermesChat() {
     'chat',
     ...(session ? ['--resume', session] : []),
   ];
-  return (
-    <Full>
-      <div className="flex min-h-0 flex-1 gap-3">
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-panel">
-          <TerminalPane
-            key={`${container}:${session ?? 'new'}:${round}`}
-            projectId=""
-            command={command}
-            agent={null}
-            dir={null}
-            visible
-            onTitle={() => {}}
-          />
-        </div>
-        <aside className="flex w-72 shrink-0 flex-col gap-2 overflow-y-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setSession(null);
-              setRound((r) => r + 1);
-            }}
-            className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-border text-[13px] hover:border-border-strong"
-          >
-            <Plus className="size-3.5" /> New chat
-          </button>
-          <PastChats install={install.id} current={session} onPick={setSession} />
-        </aside>
-      </div>
-    </Full>
-  );
-}
 
-function PastChats({
-  install,
-  current,
-  onPick,
-}: {
-  install: string;
-  current: string | null;
-  onPick: (id: string) => void;
-}) {
-  const [sessions, setSessions] = useState<HermesSession[] | null>(() => peek(`hermes.sessions:${install}`));
-  useEffect(() => {
-    void api.hermesSessions(install).then(
-      (list) => setSessions(keep(`hermes.sessions:${install}`, list)),
-      () => setSessions([]),
-    );
-  }, [install]);
-  if (!sessions) return <SkeletonList dense rows={6} label="Reading Hermes's conversations" />;
-  if (sessions.length === 0) return <p className="px-1 text-[13px] text-muted">No conversation yet.</p>;
   return (
-    <ul className="flex flex-col gap-0.5">
-      {sessions.map((s) => (
-        <li key={s.id}>
-          <button
-            type="button"
-            aria-pressed={current === s.id}
-            onClick={() => onPick(s.id)}
-            className="flex w-full flex-col rounded-md px-2 py-1.5 text-left hover:bg-hover aria-pressed:bg-hover"
-          >
-            <span className="truncate text-[13px]">{s.title || 'Untitled'}</span>
-            <span className="text-xs text-faint">
-              {s.source} · {formatAgo(s.lastActivity)} · {s.messages} messages
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="flex min-h-0 flex-1 animate-enter">
+      <SidebarSlot>
+        <SessionGrid
+          title="Conversations"
+          label="Hermes's conversations"
+          loading={sessions === null}
+          onNew={newConversation}
+          newLabel="New conversation"
+        >
+          {(sessions ?? []).map((s) => (
+            <SessionTile
+              key={s.id}
+              selected={s.id === session}
+              onSelect={() => {
+                if (running || s.id === session) return;
+                adopted.current = null;
+                setSession(s.id);
+              }}
+              mark={
+                <HermesMark
+                  state={s.id === session && running ? 'working' : 'idle'}
+                  size={30}
+                  ring={s.id === session ? 'var(--ava-selected)' : 'var(--ava-glass-ring)'}
+                />
+              }
+              name={s.title || 'Untitled'}
+              title={[s.title || 'Untitled', s.source, formatAgo(s.lastActivity), `${s.messages} messages`].join(' · ')}
+              menu={() => [
+                { label: 'Open', onSelect: () => !running && setSession(s.id) },
+                'separator',
+                { label: 'Copy conversation id', onSelect: () => void navigator.clipboard.writeText(s.id) },
+              ]}
+            />
+          ))}
+        </SessionGrid>
+      </SidebarSlot>
+      {view === 'terminal' ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2">
+          <div className="flex h-11 shrink-0 items-center gap-2 pr-1.5 pl-2.5">
+            <HermesMark state="idle" size={22} ring="var(--color-window)" />
+            <span className="font-semibold">{current?.title || 'Hermes'}</span>
+            <span className="flex-1" />
+            <Tabs label="Show Hermes as" value="terminal" options={VIEWS} onChange={setView} />
+          </div>
+          <div className="flex min-h-0 flex-1 overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+            <TerminalPane
+              key={`${container}:${session ?? 'new'}`}
+              projectId=""
+              command={command}
+              agent={null}
+              dir={null}
+              visible
+              onTitle={() => {}}
+            />
+          </div>
+        </div>
+      ) : (
+        <ChatThread
+          who={HERMES}
+          rows={chat.rows}
+          queue={queue.map((m) => m.text || m.attachments.map(baseName).join(', '))}
+          running={running}
+          focus={focus}
+          projectId=""
+          files={files}
+          empty={
+            <div className="flex flex-col items-center gap-3 py-16 text-center">
+              <HermesMark state="idle" size={48} ring="var(--color-window)" />
+              <p className="text-muted">
+                Ask Hermes about your projects: what moved, what is blocked, what to do next.
+              </p>
+            </div>
+          }
+          onOpenFile={() => {}}
+          onAnswer={() => {}}
+          onRestart={() => {}}
+          onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
+          bar={
+            <>
+              <HermesMark state={state} size={22} ring="var(--color-glass-ring)" />
+              <span className="min-w-0 truncate font-semibold">
+                {current ? current.title || 'Untitled' : 'New conversation'}
+              </span>
+              {current && (
+                <span className="hidden h-[22px] shrink-0 items-center rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex">
+                  {current.source}
+                </span>
+              )}
+              <span className="flex-1" />
+              <Tabs label="Show Hermes as" value="chat" options={VIEWS} onChange={setView} />
+              <IconButton
+                label={panel ? 'Hide the side panel' : 'Show what Hermes did'}
+                aria-pressed={panel}
+                className={panel ? 'bg-active text-foreground' : ''}
+                onClick={togglePanel}
+              >
+                <PanelRight />
+              </IconButton>
+            </>
+          }
+          composer={
+            <ChatComposer
+              projectId={null}
+              agentName="Hermes"
+              commands={null}
+              draft={draft}
+              onDraft={setDraft}
+              onSubmit={submit}
+              onStop={stop}
+              running={running}
+              stopped={false}
+              files={files}
+              model={
+                <ModelPicker
+                  models={null}
+                  model={null}
+                  fallback={model?.model || current?.model || null}
+                  effort={null}
+                  onModel={() => {}}
+                  onEffort={() => {}}
+                />
+              }
+              footer={
+                <>
+                  {machine && (
+                    <FooterItem icon={Laptop} className="hidden shrink-0 @[560px]/composer:flex">
+                      {machine}
+                    </FooterItem>
+                  )}
+                  <FooterItem icon={Container} title="Hermes runs in this Docker container">
+                    {container}
+                  </FooterItem>
+                  {model?.provider && (
+                    <FooterItem icon={Cpu} title={model.baseUrl || undefined}>
+                      {model.provider}
+                    </FooterItem>
+                  )}
+                </>
+              }
+            />
+          }
+        />
+      )}
+      {view === 'chat' && (
+        <ChatSidePanel
+          shown={panel}
+          rows={chat.rows}
+          running={running}
+          projectId=""
+          workspace={null}
+          task={null}
+          project={null}
+          cost={current?.cost ?? null}
+          visible={panel}
+          tabs={['activity']}
+          costLabel="Cost"
+          onJump={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
+          onOpenFile={() => {}}
+        />
+      )}
+    </div>
   );
 }
 

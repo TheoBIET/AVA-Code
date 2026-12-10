@@ -49,6 +49,8 @@ import {
   type Companion,
   type PendingJoin,
   type SharedState,
+  type ChatEvent,
+  type HermesSession,
 } from './api';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { newBlock } from './profile';
@@ -1182,35 +1184,18 @@ const sampleBackend: Backend = {
   hermesCronCreate: async () => {
     await delay();
   },
-  hermesSessions: async () => [
-    {
-      id: 's1',
-      title: 'Weekly status of every project',
-      source: 'cron',
-      model: 'claude-sonnet-5-5',
-      lastActivity: Date.now() / 1000 - 3600,
-      messages: 14,
-      cost: 0.42,
-    },
-    {
-      id: 's2',
-      title: 'Triage new GitHub issues',
-      source: 'discord',
-      model: 'claude-haiku-5-5',
-      lastActivity: Date.now() / 1000 - 86400,
-      messages: 31,
-      cost: 0.08,
-    },
-    {
-      id: 's3',
-      title: '',
-      source: 'cli',
-      model: 'qwen2.5-coder',
-      lastActivity: Date.now() / 1000 - 3 * 86400,
-      messages: 6,
-      cost: 0,
-    },
-  ],
+  hermesSessions: async () => hermesSessions.map((h) => ({ ...h })),
+  hermesChatHistory: async (_install, session) => {
+    await delay(250);
+    return sampleHermesChat(session);
+  },
+  hermesChatSend: async (_install, session, text, attachments, onEvent) => {
+    void playHermesTurn(session, text, attachments, onEvent);
+    return 'demo-run';
+  },
+  hermesChatStop: async () => {
+    hermesTurn.stopped = true;
+  },
   hermesSetUp: async () => {
     await delay();
   },
@@ -3106,4 +3091,153 @@ function sampleSettings(): SettingsFile {
     error: null,
     modified: Number(localStorage.getItem('ava.sample.settings.modified') ?? 0),
   };
+}
+
+/** Hermes's conversations in the demo; one started in the chat joins them. */
+const hermesSessions: HermesSession[] = [
+  {
+    id: 's1',
+    title: 'Weekly status of every project',
+    source: 'cron',
+    model: 'claude-sonnet-5-5',
+    lastActivity: Date.now() / 1000 - 3600,
+    messages: 14,
+    cost: 0.42,
+  },
+  {
+    id: 's2',
+    title: 'Triage new GitHub issues',
+    source: 'discord',
+    model: 'claude-haiku-5-5',
+    lastActivity: Date.now() / 1000 - 86400,
+    messages: 31,
+    cost: 0.08,
+  },
+  {
+    id: 's3',
+    title: '',
+    source: 'cli',
+    model: 'qwen2.5-coder',
+    lastActivity: Date.now() / 1000 - 3 * 86400,
+    messages: 6,
+    cost: 0,
+  },
+];
+
+/** A Hermes conversation of the demo, as chat events: the weekly status reads the boards and the vault. */
+function sampleHermesChat(session: string): ChatEvent[] {
+  const at = Date.now() - 3_600_000;
+  if (session !== 's1') {
+    return [
+      { type: 'user', text: 'Anything new on GitHub for Halden Store?', at },
+      {
+        type: 'tool',
+        id: 'h1',
+        name: 'terminal',
+        summary: 'gh issue list --repo halden/store --state open --limit 20',
+        status: 'running',
+        at: at + 2000,
+      },
+      { type: 'tool', id: 'h1', name: '', summary: '', status: 'done', output: '7 open issues', at: at + 3500 },
+      {
+        type: 'message',
+        text: 'Seven issues are open. Two are new since Monday: **#212** (checkout fails with an expired coupon) and **#214** (a typo on the returns page). I put #212 on the board as a bug.',
+        at: at + 9000,
+      },
+    ];
+  }
+  return [
+    {
+      type: 'user',
+      text: 'Give me the weekly status of every project: what moved, what is blocked, what needs me.',
+      at,
+    },
+    {
+      type: 'tool',
+      id: 'w1',
+      name: 'mcp_ava_boards_list_tasks',
+      summary: 'Halden Store',
+      status: 'running',
+      input: '{\n  "project": "Halden Store"\n}',
+      at: at + 1500,
+    },
+    { type: 'tool', id: 'w1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress', at: at + 2600 },
+    {
+      type: 'tool',
+      id: 'w2',
+      name: 'mcp_ava_boards_list_tasks',
+      summary: 'Halden Website',
+      status: 'running',
+      at: at + 2700,
+    },
+    { type: 'tool', id: 'w2', name: '', summary: '', status: 'done', output: '11 tasks, 2 in progress', at: at + 3400 },
+    {
+      type: 'tool',
+      id: 'w3',
+      name: 'read_file',
+      summary: '/vault/projects/halden-store/MEMORY.md',
+      status: 'running',
+      at: at + 3500,
+    },
+    { type: 'tool', id: 'w3', name: '', summary: '', status: 'done', output: '48 lines', at: at + 3900 },
+    {
+      type: 'message',
+      text: `## This week
+
+**Halden Store** moved the most: the coupon rounding fix is merged and the PDF invoice shows the coupon line. Checkout's address autocomplete is in review.
+
+| Project | Done | In progress | Blocked |
+| --- | ---: | ---: | ---: |
+| Halden Store | 9 | 6 | 1 |
+| Halden Website | 4 | 2 | 0 |
+
+### Needs you
+
+- [ ] Approve the Stripe tax settings for the EU launch (blocks *Checkout: VAT by country*)
+- [ ] Pick a date for the spring catalogue shoot`,
+      at: at + 12_000,
+    },
+  ];
+}
+
+/** Whether the demo's Hermes turn was stopped: read through a call, as it changes while the turn plays. */
+const hermesTurn = { stopped: false };
+const hermesStopped = () => hermesTurn.stopped;
+
+/** A turn with Hermes in the demo: a look at the boards, then a short answer, streamed. */
+async function playHermesTurn(
+  session: string | null,
+  text: string,
+  attachments: string[],
+  emit: (event: ChatEvent) => void,
+) {
+  hermesTurn.stopped = false;
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  emit({ type: 'user', text, attachments });
+  await pause(500);
+  const id = session ?? `s${hermesSessions.length + 1}`;
+  if (!session) {
+    hermesSessions.unshift({
+      id,
+      title: text.length > 48 ? `${text.slice(0, 47)}…` : text,
+      source: 'cli',
+      model: 'claude-opus-5-5',
+      lastActivity: Date.now() / 1000,
+      messages: 4,
+      cost: 0.03,
+    });
+  }
+  emit({ type: 'ready', conversation: id, model: 'claude-opus-5-5' });
+  emit({ type: 'tool', id: 'd1', name: 'mcp_ava_boards_list_tasks', summary: 'Halden Store', status: 'running' });
+  await pause(900);
+  emit({ type: 'tool', id: 'd1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress' });
+  const reply =
+    'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.';
+  for (const word of reply.split(/(?<= )/)) {
+    if (hermesStopped()) break;
+    emit({ type: 'delta', text: word });
+    await pause(45);
+  }
+  if (!hermesStopped()) emit({ type: 'message', text: reply });
+  emit({ type: 'turnEnd' });
 }

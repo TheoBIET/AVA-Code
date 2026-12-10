@@ -1482,6 +1482,20 @@ export type Backend = {
   hermesUsage: (days: number) => Promise<HermesUsage>;
   /** A Hermes's latest conversations. */
   hermesSessions: (install: string) => Promise<HermesSession[]>;
+  /** A Hermes conversation's messages, as a chat's events. */
+  hermesChatHistory: (install: string, session: string) => Promise<ChatEvent[]>;
+  /**
+   * One turn with Hermes: `text` and the files, in `session` (a new conversation when null). Its events arrive on
+   * `onEvent`; the answer is the run's id, to stop it.
+   */
+  hermesChatSend: (
+    install: string,
+    session: string | null,
+    text: string,
+    attachments: string[],
+    onEvent: (event: ChatEvent) => void,
+  ) => Promise<string>;
+  hermesChatStop: (install: string, run: string) => Promise<void>;
   hermesWriteSoul: (install: string, text: string) => Promise<void>;
   /** Sets a Docker Hermes up as AVA's orchestrator: Webapp, persona, first meeting, clutter off, GitHub CLI. */
   hermesSetUp: (install: string) => Promise<void>;
@@ -1879,6 +1893,13 @@ const tauriBackend: Backend = {
   hermesInstalls: () => invoke('hermes_installs'),
   hermesUsage: (days) => invoke('hermes_usage', { days }),
   hermesSessions: (install) => invoke('hermes_sessions', { install }),
+  hermesChatHistory: (install, session) => invoke('hermes_chat_history', { install, session }),
+  hermesChatSend: (install, session, text, attachments, onEvent) => {
+    const events = new Channel<ChatEvent>();
+    events.onmessage = onEvent;
+    return invoke('hermes_chat_send', { install, session, text, attachments, events });
+  },
+  hermesChatStop: (install, run) => invoke('hermes_chat_stop', { install, run }),
   hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
   hermesSetUp: (install) => invoke('hermes_set_up', { install }),
   hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
