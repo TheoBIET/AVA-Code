@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.28 (2026-12-10)
+
+- **A new look across the app**: one floating layer of glass over a calm canvas, lit by the project you are in. Geist type, an iris accent, plates for content, short motion. Settings › Appearance adds Accent, Project light, Translucency (Glass, Subtle, Solid; solid when macOS reduces transparency) and Density.
+- **The sidebar**: your projects as a row of squircles on top, New session, ⌘K, the project's views, its sessions as creatures (their eyes say working, waiting for you, done or idle), and the Claude, Codex and today counters at its foot. In a code session it folds into a narrow rail.
+- **Home**: one stat strip, the agents at work, what needs you, your projects, then the activity.
+- **Overview**: no banner (bring it back from "Cover and colour"), in flight, services and README, with time, release and team on the side.
+- **Board**: quiet cards with the agent working on them at their foot, columns that fold (Done starts folded), the tools in the title bar.
+- **Chat**: one centred column, tool calls folded into a line, a glass composer, a side panel with Activity, Changes and Terminal.
+- **Code**: explorer on the left, editors and terminal on plates; Claude's proposed edits can be accepted or rejected right under each change.
+
 ## 0.4.0-exp.27 (2026-12-10)
 
 - **Right-click menus** on sessions, projects, board cards and list rows, code and terminal tabs, files, services, memory notes, team members, bots, profile widgets and chat messages; Shift+F10 opens them from the keyboard. Sessions can be renamed.
