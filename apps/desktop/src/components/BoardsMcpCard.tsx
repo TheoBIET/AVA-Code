@@ -1,19 +1,20 @@
 import { Check, Copy, Plus, RefreshCw, SquareKanban } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { AGENT_NAMES, api, errorMessage } from '@/lib/api';
+import { AGENT_NAMES, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { optimistic } from '@/lib/optimistic';
 
 type Agent = 'claude' | 'codex';
 const AGENTS: Agent[] = ['claude', 'codex'];
 /** What an agent can do with the boards: the server's tools. */
 const TOOLS = ['list_projects', 'list_tasks', 'create_task', 'update_task', 'archive_task', 'delete_task'];
 
-type State = 'checking' | 'added' | 'missing' | 'outdated' | 'busy' | { error: string };
+type State = 'checking' | 'added' | 'missing' | 'outdated' | 'busy';
 
 function tone(state: State): string {
   if (state === 'added') return 'text-success';
-  return typeof state === 'object' ? 'text-danger' : 'text-muted';
+  return 'text-muted';
 }
 
 /**
@@ -40,14 +41,14 @@ export function BoardsMcpCard() {
   }, []);
 
   async function add(agent: Agent) {
+    const before = states[agent];
     set(agent, 'busy');
-    try {
-      await api.boardMcpInstall(agent);
-      keep(`boards-mcp:${agent}`, 'added');
-      set(agent, 'added');
-    } catch (e) {
-      set(agent, { error: errorMessage(e) });
-    }
+    await optimistic({
+      call: () => api.boardMcpInstall(agent),
+      commit: () => set(agent, keep(`boards-mcp:${agent}`, 'added')),
+      rollback: () => set(agent, before),
+      error: `Couldn’t add the boards to ${AGENT_NAMES[agent]}`,
+    });
   }
 
   return (
@@ -96,7 +97,6 @@ export function BoardsMcpCard() {
                     {state === 'outdated' && 'An update is ready'}
                     {state === 'checking' && 'Checking…'}
                     {state === 'busy' && 'Adding…'}
-                    {typeof state === 'object' && <span className="truncate">{state.error}</span>}
                   </span>
                 </span>
                 {added ? (

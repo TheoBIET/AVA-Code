@@ -57,6 +57,8 @@ import { AUTOFETCH_KEY, useSettingValue, useSettingsFile, useUserSettingValue } 
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { formatAgo } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
 import {
   AGENT_KEY,
   CLAUDE_MODES,
@@ -827,7 +829,14 @@ function MacosPermissionsSettings() {
               <span className={`text-[13px] ${permissionStatusClass(status)}`}>
                 {list === null && loading ? '…' : permissionStatusLabel(status)}
               </span>
-              <Button onClick={() => void api.openMacosPermission(permission.id).catch(() => {})}>
+              <Button
+                onClick={() =>
+                  void optimistic({
+                    call: () => api.openMacosPermission(permission.id),
+                    error: 'Couldn’t open System Settings',
+                  })
+                }
+              >
                 Open System Settings
               </Button>
             </Row>
@@ -856,7 +865,17 @@ function KeepAwakeSettings() {
             type="button"
             role="radio"
             aria-checked={status?.mode === mode}
-            onClick={() => void api.setKeepAwake(mode).then(setStatus, () => {})}
+            onClick={() => {
+              const before = status;
+              void optimistic({
+                apply: () => setStatus((s) => (s ? { ...s, mode } : s)),
+                call: () => api.setKeepAwake(mode),
+                commit: setStatus,
+                rollback: () => setStatus(before),
+                error: 'Couldn’t change keep awake',
+                id: 'keep-awake',
+              });
+            }}
             className="flex items-start gap-3 rounded-lg border border-border px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
           >
             <span className="flex flex-1 flex-col gap-0.5">
@@ -909,7 +928,7 @@ function DictationSettings() {
           set(DICTATION_MODEL_KEY, id);
           refresh();
         },
-        (e: unknown) => setError(errorMessage(e)),
+        (e: unknown) => notify.error('Couldn’t download the model', e, { retry: () => download(id) }),
       )
       .finally(() => setProgress(null));
   };
@@ -924,7 +943,11 @@ function DictationSettings() {
             {status?.program ? (
               <span className="text-[13px] text-success">Installed</span>
             ) : (
-              <Button onClick={() => void api.sttInstall().catch((e: unknown) => setError(errorMessage(e)))}>
+              <Button
+                onClick={() =>
+                  void optimistic({ call: api.sttInstall, commit: refresh, error: 'Couldn’t install whisper.cpp' })
+                }
+              >
                 Install
               </Button>
             )}
@@ -1384,7 +1407,11 @@ function ProjectSettingsPage({
 }) {
   const own = project.settings ?? {};
   const set = (key: string, value: string) =>
-    void api.setProjectSetting(project.id, key, value === '' ? null : value).catch(() => {});
+    void optimistic({
+      call: () => api.setProjectSetting(project.id, key, value === '' ? null : value),
+      error: 'Couldn’t save the project’s setting',
+      id: `project-setting:${key}`,
+    });
   const value = (key: string) => (typeof own[key] === 'string' ? own[key] : '');
   const user = {
     agent: sessionAgent(useUserSettingValue(AGENT_KEY)),
@@ -1557,7 +1584,6 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
   const shared = useShared(project);
   const { confirm } = useOverlay();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   // The sync server to share on: the user's, unless changed here.
   const [server, setServer] = useState<string | null>(null);
@@ -1576,16 +1602,11 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
       alive = false;
     };
   }, [local]);
-  const act = async (work: () => Promise<unknown>) => {
+  // A failure says why in a toast, whose Retry runs it again.
+  const act = async (work: () => Promise<unknown>, error = 'Couldn’t change the sharing') => {
     setBusy(true);
-    setError(null);
     try {
-      await work();
-      refreshShared(project.id);
-      return true;
-    } catch (e) {
-      setError(errorMessage(e));
-      return false;
+      return await optimistic({ call: work, commit: () => refreshShared(project.id), error });
     } finally {
       setBusy(false);
     }
@@ -1598,7 +1619,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
       confirmLabel: 'Leave',
       danger: true,
     });
-    if (ok && (await act(() => api.leaveShared(project.id)))) onLeft();
+    if (ok && (await act(() => api.leaveShared(project.id), 'Couldn’t leave the project'))) onLeft();
   }
 
   if (local) {
@@ -1623,12 +1644,11 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
           <Button
             variant="secondary"
             disabled={busy || !url}
-            onClick={() => void act(() => api.shareProject(project.id, url))}
+            onClick={() => void act(() => api.shareProject(project.id, url), 'Couldn’t share the project')}
           >
             <Users className="size-4" />
             {busy ? 'Sharing…' : 'Share this project'}
           </Button>
-          {error && <p className="text-[13px] text-danger">{error}</p>}
         </div>
       </Section>
     );
@@ -1769,7 +1789,6 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
           <LogOut className="size-4" />
           Leave the shared project…
         </Button>
-        {error && <p className="text-[13px] text-danger">{error}</p>}
       </div>
     </Section>
   );

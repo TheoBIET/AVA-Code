@@ -2,6 +2,7 @@ import { ArrowRight, X } from 'lucide-react';
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { type BoardAccess, type Project, api, errorMessage } from '@/lib/api';
+import { optimistic } from '@/lib/optimistic';
 
 import { Toggle } from './AppearanceSettings';
 import { ProjectLogo } from './ProjectLogo';
@@ -68,13 +69,15 @@ export function BoardAccessGraph({ projects }: { projects: Project[] }) {
   const links = (access?.links ?? []).filter((l) => at.has(l.from) && at.has(l.to));
 
   async function save(next: BoardAccess) {
-    setAccess(next);
-    try {
-      setAccess(await api.setBoardAccess(next));
-      setError(null);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    const before = access;
+    await optimistic({
+      apply: () => setAccess(next),
+      call: () => api.setBoardAccess(next),
+      commit: setAccess,
+      rollback: () => setAccess(before),
+      error: 'Couldn’t change the boards’ access',
+      id: 'board-access',
+    });
   }
 
   function toggleLink(from: string, to: string) {

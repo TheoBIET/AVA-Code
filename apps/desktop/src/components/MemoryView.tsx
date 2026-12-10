@@ -3,7 +3,8 @@ import { Brain, Cloud, CloudUpload, ExternalLink, FolderOpen, ListCollapse, Refr
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
-import { loadSettings, useSettingValue } from '@/lib/appearance';
+import { setSetting, useSettingValue } from '@/lib/appearance';
+import { optimistic } from '@/lib/optimistic';
 import { newNotePath, ownedByHermes, resolveNote } from '@/lib/vaultLinks';
 
 import { MarkdownEditor } from './MarkdownEditor';
@@ -78,21 +79,22 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
       confirmLabel: 'Create',
     });
     if (!ok) return;
-    try {
-      await api.writeVaultNote(vault, path, `# ${target.split('/').pop() ?? target}\n`);
-      load();
-      show(path);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    const text = `# ${target.split('/').pop() ?? target}\n`;
+    const before = open;
+    await optimistic({
+      apply: () => setOpen({ path, text }),
+      call: () => api.writeVaultNote(vault, path, text),
+      commit: load,
+      rollback: () => setOpen(before),
+      error: `Couldn’t create “${target}”`,
+    });
   }
 
   async function choose() {
     const picked = await api.pickVault();
     if (picked) {
       setPicked(picked);
-      await api.setSetting(VAULT_KEY, picked);
-      await loadSettings();
+      await setSetting(VAULT_KEY, picked);
     }
   }
 
@@ -133,7 +135,13 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
                 wikilinkExists={exists}
                 onSave={(text) => {
                   setOpen({ path: open.path, text });
-                  void api.writeVaultNote(vault, open.path, text).then(load, (e) => setError(errorMessage(e)));
+                  // What was typed stays in the editor; Retry saves it again.
+                  void optimistic({
+                    call: () => api.writeVaultNote(vault, open.path, text),
+                    commit: load,
+                    error: 'Couldn’t save the note',
+                    id: `note:${open.path}`,
+                  });
                 }}
               />
             )}
@@ -233,20 +241,13 @@ export function HermesEntries({ text }: { text: string }) {
 export function VaultSyncBar({ vault }: { vault: string }) {
   const [sync, setSync] = useState<VaultSync | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void api.vaultSyncStatus(vault).then(setSync, () => {});
   }, [vault]);
-  async function run(action: () => Promise<VaultSync>) {
+  async function run(action: () => Promise<VaultSync>, error: string) {
     setBusy(true);
-    setError(null);
-    try {
-      setSync(await action());
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    await optimistic({ call: action, commit: setSync, error, id: 'vault-sync' });
+    setBusy(false);
   }
   if (!sync) return null;
   const pending = sync.changes + sync.ahead + sync.behind;
@@ -256,7 +257,7 @@ export function VaultSyncBar({ vault }: { vault: string }) {
         <button
           type="button"
           disabled={busy}
-          onClick={() => void run(() => api.vaultSync(vault))}
+          onClick={() => void run(() => api.vaultSync(vault), 'Couldn’t sync the vault')}
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
           {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <Cloud className="size-3.5" />}
@@ -268,14 +269,13 @@ export function VaultSyncBar({ vault }: { vault: string }) {
           type="button"
           disabled={busy}
           title="Creates a private repository on your GitHub account, through the GitHub CLI"
-          onClick={() => void run(() => api.vaultPublish(vault, 'obsidian-vault'))}
+          onClick={() => void run(() => api.vaultPublish(vault, 'obsidian-vault'), 'Couldn’t back up the vault')}
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
           {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CloudUpload className="size-3.5" />}
           <span className="truncate">{busy ? 'Backing up…' : 'Back up on GitHub (private)'}</span>
         </button>
       )}
-      {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );
 }

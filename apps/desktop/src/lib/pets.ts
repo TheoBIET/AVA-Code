@@ -5,6 +5,7 @@ import { api, type Companion, type MemberState, type Pet } from './api';
 import { useUserSettingValue } from './appearance';
 import { keep, peek } from './cache';
 import { native } from './native';
+import { optimistic } from './optimistic';
 import type { SessionState } from './sessionActivity';
 
 /**
@@ -90,8 +91,30 @@ export function useCompanion(): Companion | null {
   return useSyncExternalStore(subscribe, () => companion);
 }
 
-export const setCompanionPet = (slug: string) => api.setCompanionPet(slug).then(publish);
-export const setFavourite = (slug: string, on: boolean) => api.setFavourite(slug, on).then(publish);
+/** A change to the companion, shown at once; a failure puts it back and says why. */
+function change(guess: (c: Companion) => Companion, call: () => Promise<Companion>, error: string) {
+  const before = companion;
+  return optimistic({
+    apply: () => before && publish(guess(before)),
+    call,
+    commit: publish,
+    rollback: () => before && publish(before),
+    error,
+  });
+}
+
+export const setCompanionPet = (slug: string) =>
+  change(
+    (c) => ({ ...c, pet: slug }),
+    () => api.setCompanionPet(slug),
+    'Couldn’t change the pet',
+  );
+export const setFavourite = (slug: string, on: boolean) =>
+  change(
+    (c) => ({ ...c, favourites: on ? [...c.favourites, slug] : c.favourites.filter((f) => f !== slug) }),
+    () => api.setFavourite(slug, on),
+    on ? 'Couldn’t add the pet to your favourites' : 'Couldn’t remove the pet from your favourites',
+  );
 export const installPet = (slug: string) =>
   api.petdexInstall(slug).then((c) => {
     reloadInstalledPets();

@@ -27,10 +27,10 @@ import {
   type Task,
   type TaskFields,
   api,
-  errorMessage,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatAgo } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import {
   PRIORITIES,
@@ -102,13 +102,13 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
 
-  async function remove() {
-    // Deleting a sub-task shows its parent; deleting a board task closes the modal.
+  function remove() {
+    // Deleting a sub-task shows its parent; deleting a board task closes the modal. At once: the task leaves the
+    // board as it is asked, and a failure puts it back with a toast.
     const parentId = task.parentId;
-    if (await actions.deleteTask(project.id, task.id)) {
-      if (parentId) onOpen(parentId);
-      else onClose();
-    }
+    if (parentId) onOpen(parentId);
+    else onClose();
+    void actions.deleteTask(project.id, task.id);
   }
 
   // In the body: the board's entry animation would otherwise hold the modal inside it.
@@ -152,7 +152,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 {task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
               </IconButton>
               {confirmDelete ? (
-                <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={() => void remove()}>
+                <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={remove}>
                   {total > 0 ? 'Delete with sub-tasks?' : 'Delete task?'}
                 </Button>
               ) : (
@@ -443,7 +443,12 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
   const ids = task.assignees ?? [];
   const set = (assignees: string[]) => void actions.updateTask(project.id, task.id, { ...taskFields(task), assignees });
   const toggle = (id: string) => set(ids.includes(id) ? ids.filter((a) => a !== id) : [...ids, id]);
-  const add = (person: NewPerson) => void api.assignPerson(project.id, task.id, person).then(actions.replace, () => {});
+  const add = (person: NewPerson) =>
+    void optimistic({
+      call: () => api.assignPerson(project.id, task.id, person),
+      commit: actions.replace,
+      error: 'Couldn’t assign the person',
+    });
 
   function pick(event: React.MouseEvent) {
     openMenu(
@@ -705,7 +710,6 @@ function ClaimBar({ project, taskId }: { project: Project; taskId: string }) {
   const shared = useSharedContext();
   const claim = useClaim(taskId);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   if (!claim || !shared) return null;
   const mine = claim.login === shared.login;
   // Offline, the server would not hear it.
@@ -713,15 +717,12 @@ function ClaimBar({ project, taskId }: { project: Project; taskId: string }) {
 
   async function release() {
     setBusy(true);
-    setError(null);
-    try {
-      await api.forceRelease(project.id, taskId);
-      refreshShared(project.id);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    await optimistic({
+      call: () => api.forceRelease(project.id, taskId),
+      commit: () => refreshShared(project.id),
+      error: mine ? 'Couldn’t release the task' : 'Couldn’t take over the task',
+    });
+    setBusy(false);
   }
   return (
     <div className="-mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border px-3 py-2">
@@ -738,7 +739,6 @@ function ClaimBar({ project, taskId }: { project: Project; taskId: string }) {
           {mine ? 'Release' : 'Take over'}
         </Button>
       )}
-      {error && <p className="basis-full text-[13px] text-danger">{error}</p>}
     </div>
   );
 }

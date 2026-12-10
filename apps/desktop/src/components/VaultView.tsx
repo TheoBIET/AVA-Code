@@ -14,7 +14,8 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type VaultGraph as Graph, type VaultNote, api, errorMessage } from '@/lib/api';
-import { loadSettings, useSettingValue } from '@/lib/appearance';
+import { setSetting, useSettingValue } from '@/lib/appearance';
+import { optimistic } from '@/lib/optimistic';
 import { newNotePath, ownedByHermes, projectSlug, resolveNote } from '@/lib/vaultLinks';
 
 import { FileIcon } from './FileExplorer';
@@ -119,25 +120,28 @@ export function VaultView({ project }: { project?: string }) {
     });
     if (!ok) return;
     const title = target.split('/').pop() ?? target;
-    try {
-      await api.writeVaultNote(vault, path, `# ${title}\n`);
-      load();
-      goTo(path);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    const text = `# ${title}\n`;
+    const before = open;
+    await optimistic({
+      apply: () => {
+        setMode('note');
+        setOpen({ path, text });
+      },
+      call: () => api.writeVaultNote(vault, path, text),
+      commit: load,
+      rollback: () => setOpen(before),
+      error: `Couldn’t create “${target}”`,
+    });
   }
 
   async function link(folder: string | null) {
     if (!docker) return;
     setBusy(folder ? 'Giving Hermes the vault: it restarts…' : 'Taking the vault back from Hermes: it restarts…');
-    setError(null);
-    try {
-      await api.hermesLinkVault(docker, folder);
-      setLinked(folder);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({
+      call: () => api.hermesLinkVault(docker, folder),
+      commit: () => setLinked(folder),
+      error: folder ? 'Couldn’t give Hermes the vault' : 'Couldn’t take the vault back from Hermes',
+    });
     setBusy(null);
   }
 
@@ -145,8 +149,7 @@ export function VaultView({ project }: { project?: string }) {
     const folder = await api.pickVault();
     if (!folder) return;
     setPicked(folder);
-    await api.setSetting(VAULT_KEY, folder);
-    await loadSettings();
+    await setSetting(VAULT_KEY, folder);
     // The vault belongs to Hermes: it gets it at once when it runs in Docker.
     if (docker) await link(folder);
   }
@@ -347,7 +350,13 @@ export function VaultView({ project }: { project?: string }) {
                   wikilinkExists={exists}
                   onSave={(text) => {
                     setOpen({ path: open.path, text });
-                    void api.writeVaultNote(vault, open.path, text).then(load, (e) => setError(errorMessage(e)));
+                    // What was typed stays in the editor; Retry saves it again.
+                    void optimistic({
+                      call: () => api.writeVaultNote(vault, open.path, text),
+                      commit: load,
+                      error: 'Couldn’t save the note',
+                      id: `note:${open.path}`,
+                    });
                   }}
                 />
               )}

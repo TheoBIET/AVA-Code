@@ -28,6 +28,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import {
   BLOCKS,
   blocksOf,
@@ -176,21 +177,20 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     if (account) loadGitHub(gh === null);
   }, [account, gh, loadGitHub]);
 
+  // The page is already shown as changed; a failure puts back what is saved, and Retry saves this one again.
   const persist = useCallback((next: Profile) => {
-    api.saveProfile(next).then(
-      (done) => {
-        keep('profile', done);
-        setError(null);
-      },
-      (e) => {
-        setError(errorMessage(e));
+    void optimistic({
+      call: () => api.saveProfile(next),
+      commit: (done) => keep('profile', done),
+      rollback: () =>
         void api.profile().then((answer) => {
           const p = filledProfile(answer);
           latest.current = keep('profile', p);
           setProfile(p);
-        });
-      },
-    );
+        }),
+      error: 'Couldn’t save your page',
+      id: 'profile',
+    });
   }, []);
 
   // While arranging, saves wait for a pause, so a drag or a resize is one write; leaving the page saves at once.

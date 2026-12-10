@@ -1,8 +1,9 @@
 import { Download, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { AGENT_NAMES, api, type Bot, type BotInput, errorMessage, type Project, type TeamMessage } from '@/lib/api';
+import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import {
   BOTS_ARE,
   botOf,
@@ -40,7 +41,6 @@ export function WorkforceView({
   const events = useAgentEvents(null, null, 40);
   const overlay = useOverlay();
   const [editing, setEditing] = useState<BotInput | Bot | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [blockers, setBlockers] = useState<TeamMessage[]>([]);
 
@@ -86,7 +86,6 @@ export function WorkforceView({
             {BOTS_ARE} Each one is on in every project; a project can turn it off in its Team tab.
           </p>
         </header>
-        {error && <p className="text-danger">{error}</p>}
 
         {blockers.length > 0 && (
           <section className="flex flex-col gap-2">
@@ -287,12 +286,15 @@ export function WorkforceView({
                     danger: true,
                   });
                   if (ok) {
-                    try {
-                      setBots(await api.deleteBot(id));
-                    } catch (e) {
-                      setError(errorMessage(e));
-                      throw e;
-                    }
+                    // Gone at once; a failure brings it back and says why.
+                    const before = bots;
+                    void optimistic({
+                      apply: () => setBots((bots ?? []).filter((b) => b.id !== id)),
+                      call: () => api.deleteBot(id),
+                      commit: setBots,
+                      rollback: () => before && setBots(before),
+                      error: `Couldn’t delete ${editing.name}`,
+                    });
                   }
                   return ok;
                 }

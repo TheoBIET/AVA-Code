@@ -5,6 +5,8 @@ import { AGENT_NAMES, type AgentKind, type ChatEvent } from '@/lib/api';
 import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
 import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
 import { ChatComposer } from './chat/ChatComposer';
@@ -100,7 +102,7 @@ export function ChatPane({
   // The agent's events are folded together once a frame: a streamed reply arrives word by word.
   const buffered = useRef<ChatEvent[]>([]);
   const frame = useRef(0);
-  const doSend = useCallback((text: string) => {
+  const doSend = useCallback(function send(text: string) {
     setRunning(true);
     if (!native) {
       demo.current?.send(text);
@@ -108,9 +110,11 @@ export function ChatPane({
     }
     const id = process.current;
     if (id === null) return;
+    // The turn ends at once; the toast's Retry sends the same words again.
     chatSend(id, text).catch((e: unknown) => {
       setRunning(false);
-      setChat((c) => foldChat(c, { type: 'turnEnd', error: e instanceof Error ? e.message : String(e) }));
+      setChat((c) => foldChat(c, { type: 'turnEnd' }));
+      notify.error('Couldn’t send the message', e, { id: 'chat-send', retry: () => send(text) });
     });
   }, []);
 
@@ -255,14 +259,28 @@ export function ChatPane({
 
   function stop() {
     if (!native) demo.current?.interrupt();
-    else if (process.current !== null) void chatInterrupt(process.current);
+    else if (process.current !== null) {
+      const id = process.current;
+      void optimistic({ call: () => chatInterrupt(id), error: 'Couldn’t stop the agent', id: 'chat-stop' });
+    }
     setQueue([]);
   }
 
   function answer(request: string, allow: boolean, always: boolean) {
     if (!native) demo.current?.answer(request, allow);
     else if (process.current !== null) {
-      void chatAnswer(process.current, request, allow, always).catch(() => {});
+      // The answer shows at once; a failure asks again.
+      const id = process.current;
+      void optimistic({
+        apply: () => setChat((c) => foldChat(c, { type: 'answered', request, allowed: allow })),
+        call: () => chatAnswer(id, request, allow, always),
+        rollback: () =>
+          setChat((c) => ({
+            ...c,
+            rows: c.rows.map((r) => (r.kind === 'permission' && r.request === request ? { ...r, answer: null } : r)),
+          })),
+        error: 'Couldn’t answer the agent',
+      });
     }
   }
 

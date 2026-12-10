@@ -51,6 +51,7 @@ import {
   type TaskView,
   api,
 } from '@/lib/api';
+import { optimistic } from '@/lib/optimistic';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import type { TaskAgent } from '@/lib/taskAgents';
 import {
@@ -1080,9 +1081,10 @@ function Column({
     const set = (n: number | null) => {
       if (n === null) delete limits[status];
       else limits[status] = n;
-      void api
-        .setProjectSetting(project.id, 'board.wipLimits', Object.keys(limits).length ? limits : null)
-        .catch(() => {});
+      void optimistic({
+        call: () => api.setProjectSetting(project.id, 'board.wipLimits', Object.keys(limits).length ? limits : null),
+        error: 'Couldn’t set the WIP limit',
+      });
     };
     openMenu(event, [
       {

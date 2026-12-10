@@ -1,7 +1,9 @@
 import { Check, ChevronRight, ImageUp, Shuffle } from 'lucide-react';
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type AgentKind, type Bot, type BotInput, errorMessage } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, type Bot, type BotInput } from '@/lib/api';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { COLORS, inkFor } from '../ProjectBanner';
@@ -88,7 +90,6 @@ export function BotEditor({
   const [faces, setFaces] = useState(() => faceChoices(bot.avatar));
   const [skills, setSkills] = useState(bot.skills.join(', '));
   const [advanced, setAdvanced] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const set = (fields: Partial<BotInput>) => setDraft((d) => ({ ...d, ...fields }));
@@ -100,23 +101,19 @@ export function BotEditor({
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
 
-  async function submit(event: FormEvent) {
+  // Closes at once; a failure says why in a toast whose Retry saves the same bot again.
+  function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const list = skills
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await onSave({ ...draft, skills: list, model: draft.model?.trim() || null });
-      onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const list = skills
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const input = { ...draft, skills: list, model: draft.model?.trim() || null };
+    onClose();
+    void optimistic({
+      call: () => onSave(input),
+      error: draft.id ? `Couldn’t save ${input.name.trim() || 'the bot'}` : 'Couldn’t create the bot',
+    });
   }
 
   function toggleRuntime(agent: AgentKind) {
@@ -371,7 +368,7 @@ export function BotEditor({
               onClick={() =>
                 void onDelete().then(
                   (deleted) => deleted && onClose(),
-                  (e: unknown) => setError(errorMessage(e)),
+                  (e: unknown) => notify.error('Couldn’t delete the bot', e),
                 )
               }
             >
@@ -380,7 +377,7 @@ export function BotEditor({
           )}
           <span className="flex-1" />
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={busy || !draft.name.trim()}>
+          <Button variant="primary" type="submit" disabled={!draft.name.trim()}>
             {draft.id ? 'Save' : 'Create bot'}
           </Button>
         </footer>

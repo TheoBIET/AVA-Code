@@ -198,7 +198,6 @@ export function TaskActivityFeed({
   actions: ProjectActions;
 }) {
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
   const shared = useSharedContext();
   // A shared board offline, or the user a viewer: the thread reads, takes no comment.
   const readOnly = useReadOnly();
@@ -209,12 +208,12 @@ export function TaskActivityFeed({
     ...(task.activity ?? []).filter((a) => a.action !== 'commented').map((activity) => ({ at: activity.at, activity })),
   ].sort((a, b) => a.at - b.at);
 
+  // The comment shows and the box empties at once; a failure puts the words back, unless something new was typed.
   async function send() {
     const body = draft.trim();
-    if (!body || sending) return;
-    setSending(true);
-    if (await actions.addTaskComment(project.id, task.id, body)) setDraft('');
-    setSending(false);
+    if (!body) return;
+    setDraft('');
+    if (!(await actions.addTaskComment(project.id, task.id, body))) setDraft((now) => now || body);
   }
 
   return (
@@ -260,7 +259,7 @@ export function TaskActivityFeed({
           />
           <div className="flex items-center justify-end gap-2">
             <span className="text-xs text-faint">⌘↵</span>
-            <Button variant="primary" disabled={!draft.trim() || sending} onClick={() => void send()}>
+            <Button variant="primary" disabled={!draft.trim()} onClick={() => void send()}>
               Comment
             </Button>
           </div>

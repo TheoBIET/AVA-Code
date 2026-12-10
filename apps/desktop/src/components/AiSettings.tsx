@@ -24,6 +24,7 @@ import {
   errorMessage,
 } from '@/lib/api';
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
+import { optimistic } from '@/lib/optimistic';
 
 import { GitHubMark } from './GitHubMark';
 import { ProviderIcon } from './ProviderIcon';
@@ -92,49 +93,52 @@ function useStatus(id: AiProviderId) {
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read once per provider
   }, [id]);
-  return { status, error, refresh, setError };
+  return { status, error, refresh };
 }
 
 /** A provider's account: installed, signed in as whom, and the buttons to change it. */
 function Account({ provider }: { provider: AiProvider }) {
-  const { status, error, refresh, setError } = useStatus(provider.id);
+  const { status, error, refresh } = useStatus(provider.id);
   const [busy, setBusy] = useState<string | null>(null);
   const [code, setCode] = useState<CopilotDeviceCode | null>(null);
   const copilot = provider.id === 'github-copilot';
 
-  async function act(label: string, work: () => Promise<unknown>) {
+  /** Runs `work` with `label` on the button; a failure says why in a toast whose Retry runs it again. */
+  async function act(label: string, work: () => Promise<unknown>, failure: string) {
     setBusy(label);
-    setError(null);
-    try {
-      await work();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-    await refresh();
+    await optimistic({ call: work, commit: () => void refresh(), rollback: () => void refresh(), error: failure });
     setBusy(null);
   }
 
   async function signIn() {
     if (!copilot) {
       // Cursor's CLI opens its page and waits: the account shows once it is done.
-      await act('Waiting for Cursor…', async () => {
-        await api.aiSignIn('cursor');
-        for (let i = 0; i < 60; i++) {
-          await new Promise((r) => setTimeout(r, 3000));
-          if ((await api.aiProviderStatus('cursor')).signedIn) return;
-        }
-      });
+      await act(
+        'Waiting for Cursor…',
+        async () => {
+          await api.aiSignIn('cursor');
+          for (let i = 0; i < 60; i++) {
+            await new Promise((r) => setTimeout(r, 3000));
+            if ((await api.aiProviderStatus('cursor')).signedIn) return;
+          }
+        },
+        'Couldn’t sign in to Cursor',
+      );
       return;
     }
-    await act('Starting…', async () => setCode(await api.aiSignIn('github-copilot')));
+    await act('Starting…', async () => setCode(await api.aiSignIn('github-copilot')), 'Couldn’t sign in to GitHub');
   }
 
   async function finish(device: CopilotDeviceCode) {
     await navigator.clipboard.writeText(device.userCode).catch(() => {});
-    await act('Waiting for GitHub…', async () => {
-      await api.copilotFinishSignIn(device.command);
-      setCode(null);
-    });
+    await act(
+      'Waiting for GitHub…',
+      async () => {
+        await api.copilotFinishSignIn(device.command);
+        setCode(null);
+      },
+      'Couldn’t sign in to GitHub',
+    );
   }
 
   const line = statusLine(status, error, copilot);
@@ -153,7 +157,7 @@ function Account({ provider }: { provider: AiProvider }) {
           <Button
             variant="primary"
             disabled={busy !== null}
-            onClick={() => void act('Installing…', api.copilotInstall)}
+            onClick={() => void act('Installing…', api.copilotInstall, 'Couldn’t install Copilot')}
           >
             Install
           </Button>
@@ -170,7 +174,7 @@ function Account({ provider }: { provider: AiProvider }) {
           <Button
             variant="ghost"
             disabled={busy !== null}
-            onClick={() => void act('Signing out…', () => api.aiSignOut(provider.id))}
+            onClick={() => void act('Signing out…', () => api.aiSignOut(provider.id), 'Couldn’t sign out')}
           >
             Sign out
           </Button>

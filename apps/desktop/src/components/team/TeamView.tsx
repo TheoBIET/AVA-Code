@@ -9,7 +9,6 @@ import {
   type Autonomy,
   type Bot,
   type BotInput,
-  errorMessage,
   type Member,
   type MemberMemory,
   type MemberState,
@@ -17,6 +16,7 @@ import {
   type TeamMessage,
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import type { ProjectActions } from '@/lib/useProjects';
 import {
   BOTS_ARE,
@@ -71,14 +71,10 @@ export function TeamView({
   const on = members.filter((m) => m.enabled).length;
   const [selected, setSelected] = useState<string | null>(() => members[0]?.id ?? null);
   const [editing, setEditing] = useState<{ bot: BotInput | Bot; private: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const member = members.find((m) => m.id === selected) ?? members[0] ?? null;
 
-  const run = (work: () => Promise<unknown>) =>
-    void work().then(
-      () => setError(null),
-      (e: unknown) => setError(errorMessage(e)),
-    );
+  /** Saves, then says why in a toast whose Retry runs it again if it fails. */
+  const run = (work: () => Promise<unknown>, error: string) => void optimistic({ call: work, error });
 
   function addMenu(event: MouseEvent) {
     // Global bots are always here; a bot of this project's own may have been taken out.
@@ -92,7 +88,7 @@ export function TeamView({
             const next = await api.addMember(project.id, b.id, null);
             actions.replace(next);
             setSelected(next.team?.members.find((m) => m.botId === b.id)?.id ?? null);
-          }),
+          }, `Couldn’t add ${b.name}`),
       })),
       ...(free.length ? (['separator'] as const) : []),
       {
@@ -108,18 +104,7 @@ export function TeamView({
   }
 
   function setOn(member: Member, enabled: boolean) {
-    run(async () =>
-      actions.replace(
-        await api.saveMember(project.id, {
-          id: member.id,
-          runtime: member.runtime,
-          model: member.model,
-          instructions: member.instructions,
-          autonomy: member.autonomy,
-          enabled,
-        }),
-      ),
-    );
+    void saveMember(project, actions, { ...member, enabled });
   }
 
   async function saveBot(input: BotInput, isPrivate: boolean) {
@@ -209,7 +194,6 @@ export function TeamView({
       </div>
 
       <div className="min-w-0 flex-1 overflow-y-auto">
-        {error && <p className="mx-6 mt-4 text-danger">{error}</p>}
         {member ? (
           <MemberDetail
             key={member.id}
@@ -217,7 +201,7 @@ export function TeamView({
             bots={bots ?? []}
             member={member}
             actions={actions}
-            onStart={(taskId) => run(() => onStart(member, taskId))}
+            onStart={(taskId) => run(() => onStart(member, taskId), 'Couldn’t start the member')}
             onEditBot={(bot) => setEditing({ bot, private: isPrivate(bot.id) })}
             onRemove={async () => {
               const bot = botOf(project, bots ?? [], member);
@@ -227,9 +211,13 @@ export function TeamView({
                 confirmLabel: 'Take out',
                 danger: true,
               });
-              if (ok) run(async () => actions.replace(await api.deleteMember(project.id, member.id)));
+              if (ok) {
+                run(
+                  async () => actions.replace(await api.deleteMember(project.id, member.id)),
+                  'Couldn’t take the member out',
+                );
+              }
             }}
-            onError={setError}
           />
         ) : (
           <div className="grid h-full place-items-center p-10 text-center text-muted">
@@ -287,7 +275,6 @@ function MemberDetail({
   onStart,
   onEditBot,
   onRemove,
-  onError,
 }: {
   project: Project;
   bots: Bot[];
@@ -296,7 +283,6 @@ function MemberDetail({
   onStart: (taskId: string | null) => void;
   onEditBot: (bot: Bot) => void;
   onRemove: () => void;
-  onError: (error: string | null) => void;
 }) {
   const bot = botOf(project, bots, member);
   const isPrivate = project.team?.bots.some((b) => b.id === member.botId) ?? false;
@@ -321,23 +307,7 @@ function MemberDetail({
   }, [project.id, member.id]);
 
   function save(fields: Partial<Member>) {
-    const next = { ...member, ...fields };
-    void api
-      .saveMember(project.id, {
-        id: next.id,
-        runtime: next.runtime,
-        model: next.model,
-        instructions: next.instructions,
-        autonomy: next.autonomy,
-        enabled: next.enabled,
-      })
-      .then(
-        (p) => {
-          actions.replace(p);
-          onError(null);
-        },
-        (e: unknown) => onError(errorMessage(e)),
-      );
+    void saveMember(project, actions, { ...member, ...fields });
   }
 
   const presence = member.enabled ? (state?.state ?? 'offline') : 'disabled';
@@ -561,14 +531,41 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
   }, [count]);
 
   useEffect(() => {
+    // Quiet: the next visit marks them read again.
     if (unread > 0) void api.readMessages(project.id).catch(() => {});
   }, [project.id, unread]);
 
   async function send() {
     if (!draft.trim()) return;
-    setMessages(await api.sendMessage(project.id, to, draft, null));
-    setDraft('');
-    setKey((k) => k + 1);
+    const body = draft;
+    const before = messages;
+    // Shown at once and the line cleared; a failure takes it back and puts the words back in the line.
+    await optimistic({
+      apply: () => {
+        const mine: TeamMessage = {
+          id: `sending-${Date.now()}`,
+          projectId: project.id,
+          at: Date.now(),
+          from: 'you',
+          to,
+          kind: 'message',
+          taskId: null,
+          body,
+          readBy: ['you'],
+        };
+        setMessages([...(before ?? []), mine]);
+        setDraft('');
+        setKey((k) => k + 1);
+      },
+      call: () => api.sendMessage(project.id, to, body, null),
+      commit: setMessages,
+      rollback: () => {
+        setMessages(before ?? []);
+        setDraft(body);
+        setKey((k) => k + 1);
+      },
+      error: 'Couldn’t send the message',
+    });
   }
 
   return (
@@ -621,4 +618,30 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
       </div>
     </div>
   );
+}
+
+/** A member's settings, shown at once on the team; a failure puts them back and says why. */
+function saveMember(project: Project, actions: ProjectActions, next: Member) {
+  return optimistic({
+    apply: () =>
+      actions.replace({
+        ...project,
+        team: project.team && {
+          ...project.team,
+          members: project.team.members.map((m) => (m.id === next.id ? next : m)),
+        },
+      }),
+    call: () =>
+      api.saveMember(project.id, {
+        id: next.id,
+        runtime: next.runtime,
+        model: next.model,
+        instructions: next.instructions,
+        autonomy: next.autonomy,
+        enabled: next.enabled,
+      }),
+    commit: actions.replace,
+    rollback: () => actions.replace(project),
+    error: next.enabled ? 'Couldn’t save the member' : 'Couldn’t switch the member off',
+  });
 }

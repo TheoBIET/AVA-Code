@@ -9,6 +9,7 @@ function appIconOf(value: unknown): AppIconId {
   return APP_ICONS.find((i) => i.id === value)?.id ?? 'default';
 }
 import { loadKeybindings } from './keybindings';
+import { optimistic } from './optimistic';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
 export const THEMES = [
@@ -259,45 +260,72 @@ export function watchSettings() {
 
 /** Writes appearance settings to settings.json; shown at once, before the file is written. */
 export function setAppearance(change: Partial<Appearance>) {
-  publish({ ...state, appearance: { ...state.appearance, ...change } });
-  void (async () => {
-    for (const field of FIELDS) {
-      if (!(field in change)) continue;
-      try {
-        state = { ...state, file: await api.setSetting(KEYS[field], change[field]) };
-      } catch (e) {
-        console.warn(`settings.json: ${KEYS[field]}`, e);
+  const before = state.appearance;
+  void optimistic({
+    apply: () => publish({ ...state, appearance: { ...state.appearance, ...change } }),
+    call: async () => {
+      for (const field of FIELDS) {
+        if (field in change) state = { ...state, file: await api.setSetting(KEYS[field], change[field]) };
       }
-    }
-    notify();
-  })();
+    },
+    commit: notify,
+    // Back to what was shown, but for what another change set meanwhile.
+    rollback: () => {
+      const back = { ...state.appearance };
+      for (const field of FIELDS) if (field in change) Object.assign(back, { [field]: before[field] });
+      publish({ ...state, appearance: back });
+    },
+    error: 'Couldn’t save the appearance',
+    id: 'appearance',
+  });
 }
 
 /** Writes one setting to settings.json (null removes it). */
-export async function setSetting(key: string, value: unknown) {
-  try {
-    state = { ...state, file: await api.setSetting(key, value) };
+export function setSetting(key: string, value: unknown): Promise<boolean> {
+  const before = state.file?.values[key];
+  const had = state.file ? key in state.file.values : false;
+  // Only this key, so a change made meanwhile to another one stays.
+  const put = (present: boolean, next: unknown) => {
+    if (!state.file) return;
+    const values = Object.fromEntries(Object.entries(state.file.values).filter(([k]) => k !== key));
+    if (present) values[key] = next;
+    state = { ...state, file: { ...state.file, values } };
     notify();
-  } catch (e) {
-    console.warn(`settings.json: ${key}`, e);
-  }
+  };
+  return optimistic({
+    apply: () => put(value !== null && value !== undefined, value),
+    call: () => api.setSetting(key, value),
+    commit: (file) => {
+      state = { ...state, file };
+      notify();
+    },
+    rollback: () => put(had, before),
+    error: 'Couldn’t save the setting',
+    id: `setting:${key}`,
+  });
 }
 
 /** Back to the defaults: the keys leave settings.json. */
 export function resetAppearance(fields: (keyof Appearance)[]) {
-  const appearance = { ...state.appearance };
-  for (const field of fields) Object.assign(appearance, { [field]: DEFAULTS[field] });
-  publish({ ...state, appearance });
-  void (async () => {
-    for (const field of fields) {
-      try {
-        state = { ...state, file: await api.setSetting(KEYS[field], null) };
-      } catch (e) {
-        console.warn(`settings.json: ${KEYS[field]}`, e);
-      }
-    }
-    notify();
-  })();
+  const before = state.appearance;
+  void optimistic({
+    apply: () => {
+      const appearance = { ...state.appearance };
+      for (const field of fields) Object.assign(appearance, { [field]: DEFAULTS[field] });
+      publish({ ...state, appearance });
+    },
+    call: async () => {
+      for (const field of fields) state = { ...state, file: await api.setSetting(KEYS[field], null) };
+    },
+    commit: notify,
+    rollback: () => {
+      const back = { ...state.appearance };
+      for (const field of fields) Object.assign(back, { [field]: before[field] });
+      publish({ ...state, appearance: back });
+    },
+    error: 'Couldn’t reset the appearance',
+    id: 'appearance',
+  });
 }
 
 export function zoom(direction: 1 | -1 | 0) {

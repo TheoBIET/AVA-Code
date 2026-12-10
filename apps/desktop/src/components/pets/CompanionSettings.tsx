@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api, type Bot, errorMessage, type Pet, type Project } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
+import { optimistic } from '@/lib/optimistic';
 import {
   COMPANION_ENABLED_KEY,
   COMPANION_ROAM_KEY,
@@ -232,7 +233,12 @@ function PetCard({ pet, starred, chosen }: { pet: Pet; starred: boolean; chosen:
           <Button className="h-7 flex-1 px-2 text-xs" disabled={chosen} onClick={() => void setCompanionPet(pet.slug)}>
             {chosen ? 'Your companion' : 'Make companion'}
           </Button>
-          <IconButton label="Show in Finder" onClick={() => void api.petReveal(pet.slug).catch(() => {})}>
+          <IconButton
+            label="Show in Finder"
+            onClick={() =>
+              void optimistic({ call: () => api.petReveal(pet.slug), error: 'Couldn’t show the pet in Finder' })
+            }
+          >
             <FolderSearch className="size-3.5" />
           </IconButton>
         </div>
@@ -306,15 +312,12 @@ function Catalog({ query, installed, onInstalled }: { query: string; installed: 
 
   async function install(pet: Pet) {
     setBusy(pet.slug);
-    try {
-      await installPet(pet.slug);
-      onInstalled();
-      setError(null);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
+    await optimistic({
+      call: () => installPet(pet.slug),
+      commit: onInstalled,
+      error: `Couldn’t install ${pet.displayName}`,
+    });
+    setBusy(null);
   }
 
   return (

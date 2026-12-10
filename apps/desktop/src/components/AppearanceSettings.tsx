@@ -1,10 +1,11 @@
 import { Check, FileJson, Loader2, Minus, Plus, Sparkles, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { type IconBackground, api, errorMessage } from '@/lib/api';
+import { type IconBackground, api } from '@/lib/api';
 import { THEMES, type ThemeId, resetAppearance, themesOf, useAppearance, zoom } from '@/lib/appearance';
 import { APP_ICONS, type AppIconId, appIconUrl, backgroundIcon, rememberBackgrounds } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
+import { optimistic } from '@/lib/optimistic';
 
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
@@ -314,7 +315,6 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
   const [list, setList] = useState<IconBackground[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const keep = (next: IconBackground[]) => {
     rememberBackgrounds(next);
     setList(next);
@@ -326,23 +326,34 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
   async function generate() {
     if (!prompt.trim() || busy) return;
     setBusy(true);
-    setError(null);
-    try {
-      const made = await api.generateIconBackground(prompt.trim());
-      keep([made, ...list]);
-      setPrompt('');
-      onSelect(`bg:${made.id}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const description = prompt.trim();
+    await optimistic({
+      call: () => api.generateIconBackground(description),
+      commit: (made) => {
+        keep([made, ...list]);
+        setPrompt('');
+        onSelect(`bg:${made.id}`);
+      },
+      error: 'Couldn’t make the icon',
+    });
+    setBusy(false);
   }
 
-  async function remove(id: string) {
-    await api.deleteIconBackground(id).catch(() => {});
-    keep(list.filter((b) => b.id !== id));
-    if (selected === `bg:${id}`) onSelect('default');
+  function remove(id: string) {
+    const before = list;
+    const wasSelected = selected === `bg:${id}`;
+    void optimistic({
+      apply: () => {
+        keep(list.filter((b) => b.id !== id));
+        if (wasSelected) onSelect('default');
+      },
+      call: () => api.deleteIconBackground(id),
+      rollback: () => {
+        keep(before);
+        if (wasSelected) onSelect(`bg:${id}`);
+      },
+      error: 'Couldn’t delete the icon',
+    });
   }
 
   return (
@@ -391,7 +402,6 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
           {busy ? 'Generating…' : 'Generate'}
         </Button>
       </form>
-      {error && <p className="text-[13px] text-warning">{error}</p>}
     </div>
   );
 }
