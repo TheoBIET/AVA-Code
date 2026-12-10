@@ -20,6 +20,7 @@ import { optimistic } from '@/lib/optimistic';
 import { Logo, useLogos } from './IntegrationsSettings';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Toggle } from './SettingsParts';
+import { SideLayout } from './SideLayout';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, Input } from './ui';
 
@@ -174,8 +175,38 @@ export function HermesConfiguration() {
         {install && !overview && !error && <PageSkeleton />}
 
         {overview && (
-          <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_300px]">
-            <div className="flex min-w-0 flex-col gap-6">
+          <SideLayout
+            sideWidth={300}
+            minWidth={720}
+            sideLabel="Hermes at a glance"
+            sideClassName="flex flex-col gap-6"
+            side={
+              <>
+                {install?.id.startsWith('docker:') && <BoardsCard install={install.id} />}
+                {install?.id.startsWith('docker:') && <ConnectorsCard install={install.id} />}
+                {install?.id.startsWith('docker:') && <IntegrationsCard install={install.id} />}
+                {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
+                <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
+                  {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
+                  <ul className="flex flex-col gap-2">
+                    {dedupe(overview.pendingSkills).map(({ skill, count }) => (
+                      <li key={skill.id} className="flex items-start gap-2 text-[13px]">
+                        <span className="mt-0.5 rounded bg-hover px-1 font-mono text-[10px] text-muted">
+                          {skill.action === 'create' ? 'new' : 'edit'}
+                        </span>
+                        <span className="min-w-0 flex-1">{skill.summary || skill.id}</span>
+                        {count > 1 && <span className="text-xs text-faint">×{count}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+                <Memory title="Remembers" detail="MEMORY.md" entries={overview.memory} />
+                <Memory title="About you" detail="USER.md" entries={overview.user} />
+                {!install?.oldDashboard && setUpCard}
+              </>
+            }
+          >
+            <div className="flex flex-col gap-6">
               <Card title="Persona" detail="SOUL.md">
                 {install && (
                   <MarkdownEditor
@@ -202,30 +233,7 @@ export function HermesConfiguration() {
                 </Card>
               )}
             </div>
-            <aside className="flex flex-col gap-6">
-              {install?.id.startsWith('docker:') && <BoardsCard install={install.id} />}
-              {install?.id.startsWith('docker:') && <ConnectorsCard install={install.id} />}
-              {install?.id.startsWith('docker:') && <IntegrationsCard install={install.id} />}
-              {install?.id.startsWith('docker:') && <ProviderCard install={install.id} />}
-              <Card title="Skills to approve" detail={String(overview.pendingSkills.length)}>
-                {overview.pendingSkills.length === 0 && <p className="text-muted">Nothing waits.</p>}
-                <ul className="flex flex-col gap-2">
-                  {dedupe(overview.pendingSkills).map(({ skill, count }) => (
-                    <li key={skill.id} className="flex items-start gap-2 text-[13px]">
-                      <span className="mt-0.5 rounded bg-hover px-1 font-mono text-[10px] text-muted">
-                        {skill.action === 'create' ? 'new' : 'edit'}
-                      </span>
-                      <span className="min-w-0 flex-1">{skill.summary || skill.id}</span>
-                      {count > 1 && <span className="text-xs text-faint">×{count}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-              <Memory title="Remembers" detail="MEMORY.md" entries={overview.memory} />
-              <Memory title="About you" detail="USER.md" entries={overview.user} />
-              {!install?.oldDashboard && setUpCard}
-            </aside>
-          </div>
+          </SideLayout>
         )}
       </div>
     </div>

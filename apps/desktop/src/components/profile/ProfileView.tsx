@@ -13,7 +13,7 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
   type GitHubProfile,
@@ -48,6 +48,7 @@ import { CoverPicker } from '../CoverPicker';
 import { GitHubMark } from '../GitHubMark';
 import { useOverlay } from '../Overlay';
 import { COLORS, PatternArt } from '../ProjectBanner';
+import { SideLayout } from '../SideLayout';
 import { Skeleton } from '../Skeleton';
 import { TitleBarSlot } from '../TitleBar';
 import { Button, IconButton } from '../ui';
@@ -163,38 +164,6 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     if (account) loadGitHub(gh === null);
   }, [account, gh, loadGitHub]);
 
-  // The identity column fills the height below the cover and sticks while the blocks scroll: its height follows the
-  // scroll, set straight on the element so a scroll never re-renders the page.
-  const scroller = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const aside = useRef<HTMLElement>(null);
-  const split = profile?.layout !== 'centered';
-  const ready = profile !== null;
-  useEffect(() => {
-    const el = scroller.current;
-    const side = aside.current;
-    const wrap = body.current;
-    if (!el || !side || !wrap) return;
-    if (!split) {
-      side.style.height = '';
-      return;
-    }
-    const fit = () => {
-      // The column starts 56px above the grid (the avatar overlaps the cover) and sticks 24px from the top.
-      const top = Math.max(24, wrap.offsetTop - 56 - el.scrollTop);
-      side.style.height = `${Math.max(320, el.clientHeight - top - 24)}px`;
-    };
-    fit();
-    el.addEventListener('scroll', fit, { passive: true });
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    observer.observe(wrap);
-    return () => {
-      el.removeEventListener('scroll', fit);
-      observer.disconnect();
-    };
-  }, [split, ready, error, account]);
-
   if (!profile) return <ProfileSkeleton />;
 
   const blocks = blocksOf(profile);
@@ -280,7 +249,6 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
 
       <div className="relative min-w-0 flex-1">
         <div
-          ref={scroller}
           data-scroll
           className="absolute inset-0 overflow-y-auto"
           onClick={(e) => {
@@ -318,25 +286,24 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
             </div>
           )}
 
-          <div
-            ref={body}
-            className={`mx-auto max-w-[1240px] px-8 ${editing ? 'pb-40' : 'pb-16'} ${
-              profile.layout === 'split' ? 'grid grid-cols-[280px_minmax(0,1fr)] gap-12' : 'flex flex-col gap-8'
-            }`}
+          <PageBody
+            split={profile.layout !== 'centered'}
+            className={`mx-auto max-w-[1240px] px-8 ${editing ? 'pb-40' : 'pb-16'}`}
+            identity={
+              <Header
+                profile={profile}
+                gh={shown}
+                avatar={account?.avatarUrl ?? null}
+                login={account?.login ?? null}
+                centered={profile.layout === 'centered'}
+                editing={editing}
+                onEdit={() => {
+                  setSelected(null);
+                  setSheet('page');
+                }}
+              />
+            }
           >
-            <Header
-              asideRef={aside}
-              profile={profile}
-              gh={shown}
-              avatar={account?.avatarUrl ?? null}
-              login={account?.login ?? null}
-              centered={profile.layout === 'centered'}
-              editing={editing}
-              onEdit={() => {
-                setSelected(null);
-                setSheet('page');
-              }}
-            />
             <ProfileGrid
               columns={profile.columns}
               cards={profile.cards}
@@ -386,7 +353,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
                 />
               )}
             />
-          </div>
+          </PageBody>
         </div>
 
         {editing && (
@@ -527,7 +494,6 @@ function Cover({
  * height and stays while the blocks scroll; centred, it sits above them.
  */
 function Header({
-  asideRef,
   profile,
   gh,
   avatar,
@@ -536,7 +502,6 @@ function Header({
   editing,
   onEdit,
 }: {
-  asideRef: React.RefObject<HTMLElement | null>;
   profile: Profile;
   gh: GitHubProfile | null;
   avatar: string | null;
@@ -565,16 +530,15 @@ function Header({
   })();
   return (
     <header
-      ref={asideRef}
-      className={`group/aside relative flex flex-col ${align} ${
-        centered ? 'mx-auto max-w-xl gap-4' : 'sticky top-6 -mt-14 self-start'
-      } ${editing ? 'cursor-pointer' : ''}`}
+      className={`group/aside relative flex flex-col ${align} ${centered ? 'mx-auto max-w-xl gap-4' : ''} ${
+        editing ? 'cursor-pointer' : ''
+      }`}
       onClick={editing ? onEdit : undefined}
     >
       {editing && (
         <span className="pointer-events-none absolute -inset-3 top-10 rounded-2xl border border-dashed border-border-strong opacity-0 transition-opacity duration-100 group-hover/aside:opacity-100" />
       )}
-      <div className={`flex min-h-0 w-full flex-col gap-4 ${align} ${centered ? '' : 'overflow-y-auto pb-4'}`}>
+      <div className={`flex w-full flex-col gap-4 ${align}`}>
         <div className={`relative bg-panel squircle p-1 ${centered ? '-mt-14' : ''}`}>
           {avatar ? (
             <img src={avatar} alt="" className="size-[120px] squircle object-cover" draggable={false} />
@@ -681,5 +645,46 @@ function Meta({ icon, children }: { icon: ReactNode; children: ReactNode }) {
       {icon}
       <span className="min-w-0 truncate">{children}</span>
     </li>
+  );
+}
+
+/**
+ * The page under the cover: the identity column beside the blocks, sticking while they scroll (its avatar over the
+ * cover), or above them, centred.
+ */
+function PageBody({
+  split,
+  identity,
+  children,
+  className,
+}: {
+  split: boolean;
+  identity: ReactNode;
+  children: ReactNode;
+  className: string;
+}) {
+  if (!split)
+    return (
+      <div className={`flex flex-col gap-8 ${className}`}>
+        {identity}
+        {children}
+      </div>
+    );
+  return (
+    <SideLayout
+      sidePosition="left"
+      sideWidth={280}
+      minWidth={0}
+      gap={48}
+      top={24}
+      bottom={24}
+      bleed={16}
+      lift={56}
+      sideLabel="About you"
+      className={className}
+      side={identity}
+    >
+      {children}
+    </SideLayout>
   );
 }

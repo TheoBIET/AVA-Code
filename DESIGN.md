@@ -153,6 +153,9 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   It drags the window.
 - **Status bar**: one 28 px line in faint text under the canvas: branch and problems left, the Mac's state right.
 - **Canvas**: no panel; views sit on the ground and put their content on plates.
+- **A main column and a side column** (the overview, Hermes, the profile) are one piece, `SideLayout`: the shorter
+  column sticks just under the title bar while the other scrolls, scrolls on its own when taller than the window, and
+  lets go at the end. Never `sticky` by hand.
 
 ## Components
 

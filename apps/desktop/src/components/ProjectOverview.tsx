@@ -1,5 +1,5 @@
 import { ChevronRight, Code2, GitPullRequest, ImageIcon, Plus, Rocket, SquareTerminal } from 'lucide-react';
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { type Project, type Task, api } from '@/lib/api';
@@ -42,6 +42,7 @@ import { useProjectEvents } from './room/useRoomAgents';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
 import { Toggle } from './SettingsParts';
+import { SideLayout } from './SideLayout';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { Tabs } from './Tabs';
 import { useTaskAgents } from './TaskCardParts';
@@ -108,8 +109,6 @@ export function ProjectOverview({
   const cover = useSettingValue(COVER_KEY) !== false;
   const userCover = useUserSettingValue(COVER_KEY);
   const scroller = useRef<HTMLDivElement>(null);
-  const aside = useRef<HTMLElement>(null);
-  const asideTop = useStickyTop(scroller, aside);
   const open = project.tasks.find((t) => t.id === openId);
   const reduced = useReducedMotion();
 
@@ -186,8 +185,50 @@ export function ProjectOverview({
             />
           </div>
 
-          <div className="grid items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="flex min-w-0 flex-col gap-7">
+          <SideLayout
+            sideWidth={320}
+            minWidth={840}
+            sideLabel="About the project"
+            sideClassName="flex flex-col gap-3.5"
+            side={
+              <>
+                <Reveal order={1}>
+                  <TimeCard project={project} />
+                </Reveal>
+                <Reveal order={2}>
+                  <NextRelease project={project} onOpen={() => onTab('releases')} />
+                </Reveal>
+                <Reveal order={3}>
+                  <TeamPlate project={project} onOpen={() => onTab('team')} />
+                </Reveal>
+                {repo.overview ? (
+                  <>
+                    <Reveal order={4}>
+                      <RepoNumbers repo={repo.overview} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <Activity repo={repo.overview} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <Releases repo={repo.overview} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <Languages repo={repo.overview} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <Contributors repo={repo.overview} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <Commits repo={repo.overview} />
+                    </Reveal>
+                  </>
+                ) : (
+                  repo.loading && <AsideSkeleton />
+                )}
+              </>
+            }
+          >
+            <div className="flex flex-col gap-7">
               <Reveal>
                 <InFlight project={project} onOpenTask={setOpenId} onOpenBoard={() => onTab('tasks')} />
               </Reveal>
@@ -276,43 +317,7 @@ export function ProjectOverview({
                 </Reveal>
               )}
             </div>
-
-            <aside ref={aside} style={{ top: asideTop }} className="flex min-w-0 flex-col gap-3.5 @4xl:sticky">
-              <Reveal order={1}>
-                <TimeCard project={project} />
-              </Reveal>
-              <Reveal order={2}>
-                <NextRelease project={project} onOpen={() => onTab('releases')} />
-              </Reveal>
-              <Reveal order={3}>
-                <TeamPlate project={project} onOpen={() => onTab('team')} />
-              </Reveal>
-              {repo.overview ? (
-                <>
-                  <Reveal order={4}>
-                    <RepoNumbers repo={repo.overview} />
-                  </Reveal>
-                  <Reveal order={4}>
-                    <Activity repo={repo.overview} />
-                  </Reveal>
-                  <Reveal order={4}>
-                    <Releases repo={repo.overview} />
-                  </Reveal>
-                  <Reveal order={4}>
-                    <Languages repo={repo.overview} />
-                  </Reveal>
-                  <Reveal order={4}>
-                    <Contributors repo={repo.overview} />
-                  </Reveal>
-                  <Reveal order={4}>
-                    <Commits repo={repo.overview} />
-                  </Reveal>
-                </>
-              ) : (
-                repo.loading && <AsideSkeleton />
-              )}
-            </aside>
-          </div>
+          </SideLayout>
         </div>
       </div>
 
@@ -732,25 +737,4 @@ function AsideSkeleton() {
       ))}
     </div>
   );
-}
-
-/**
- * One scroll for the page and its aside: a short aside sticks at the top; a tall one scrolls with the page until its
- * bottom shows, then sticks there (a negative `top`), so nothing in it is ever out of reach.
- */
-function useStickyTop(scroller: RefObject<HTMLElement | null>, aside: RefObject<HTMLElement | null>): number {
-  const GAP = 16;
-  const [top, setTop] = useState(GAP);
-  useEffect(() => {
-    const box = scroller.current;
-    const side = aside.current;
-    if (!box || !side) return undefined;
-    const measure = () => setTop(Math.min(GAP, box.clientHeight - side.offsetHeight - GAP));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    observer.observe(side);
-    return () => observer.disconnect();
-  });
-  return top;
 }
