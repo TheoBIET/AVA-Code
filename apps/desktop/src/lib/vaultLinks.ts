@@ -40,3 +40,6 @@ export function newNotePath(target: string, from: string): string {
   const folder = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : '';
   return `${folder}${name}`;
 }
+
+/** Hermes's core memory: only its memory tool writes it (`§`-separated entries). */
+export const ownedByHermes = (path: string) => /^agents\/[^/]+\/(MEMORY|USER)\.md$/.test(path);

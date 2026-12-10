@@ -15,21 +15,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type VaultGraph as Graph, type VaultNote, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
-import { newNotePath, projectSlug, resolveNote } from '@/lib/vaultLinks';
+import { newNotePath, ownedByHermes, projectSlug, resolveNote } from '@/lib/vaultLinks';
 
 import { FileIcon } from './FileExplorer';
 import { useHermesInstall } from './HermesView';
 import { MarkdownEditor } from './MarkdownEditor';
-import { VAULT_KEY, VaultSyncBar } from './MemoryView';
+import { HermesEntries, VAULT_KEY, VaultSyncBar } from './MemoryView';
 import { NotesPanel, NoteTree, useNotesPanel } from './NoteTree';
 import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, IconButton } from './ui';
 import { VaultGraph } from './VaultGraph';
 import { VaultSwitcher } from './VaultSwitcher';
-
-/** Hermes's core memory: only its memory tool writes it (`§`-separated entries). */
-const ownedByHermes = (path: string) => /^agents\/[^/]+\/(MEMORY|USER)\.md$/.test(path);
 
 /**
  * The Home's Memory tab: the agents' Obsidian vault, which Hermes owns. Its shared memory, a folder per project, the
@@ -106,13 +103,13 @@ export function VaultView({ project }: { project?: string }) {
     show(path);
   };
 
+  const paths = useMemo(() => (notes ?? []).map((n) => n.path), [notes]);
+  const exists = useCallback((target: string) => resolveNote(target, paths) !== null, [paths]);
+
   // A [[wikilink]]: opens the note, or makes it after asking when it does not exist.
   async function followLink(target: string) {
     if (!vault || !notes) return;
-    const found = resolveNote(
-      target,
-      notes.map((n) => n.path),
-    );
+    const found = resolveNote(target, paths);
     if (found) return goTo(found);
     const path = newNotePath(target, open?.path ?? '');
     const ok = await confirm({
@@ -341,22 +338,13 @@ export function VaultView({ project }: { project?: string }) {
                 </p>
               )}
               {readOnly ? (
-                <ul className="flex flex-col gap-2">
-                  {open.text
-                    .split('§')
-                    .map((entry) => entry.trim())
-                    .filter(Boolean)
-                    .map((entry) => (
-                      <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
-                        {entry}
-                      </li>
-                    ))}
-                </ul>
+                <HermesEntries text={open.text} />
               ) : (
                 <MarkdownEditor
                   label={open.path}
                   value={open.text}
                   onWikilink={(target) => void followLink(target)}
+                  wikilinkExists={exists}
                   onSave={(text) => {
                     setOpen({ path: open.path, text });
                     void api.writeVaultNote(vault, open.path, text).then(load, (e) => setError(errorMessage(e)));

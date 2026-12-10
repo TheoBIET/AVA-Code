@@ -29,6 +29,8 @@ type Props = {
   onWikilink?: (target: string) => void;
   /** Shows the text without letting it change. */
   readOnly?: boolean;
+  /** Whether a `[[wikilink]]` names a note that exists: the others are drawn dimmed. */
+  wikilinkExists?: (target: string) => boolean;
 };
 
 /**
@@ -45,12 +47,13 @@ export function MarkdownEditor({
   placeholder = '',
   onWikilink,
   readOnly = false,
+  wikilinkExists,
 }: Props) {
   // The editor is created once; its callbacks read the latest props through this ref.
-  const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter, onWikilink });
+  const latest = useRef({ value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists });
   useEffect(() => {
-    latest.current = { value, onSave, onChange, onSubmit, submitOnEnter, onWikilink };
-  }, [value, onSave, onChange, onSubmit, submitOnEnter, onWikilink]);
+    latest.current = { value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists };
+  }, [value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists]);
 
   const editor = useEditor({
     extensions: [
@@ -79,8 +82,15 @@ export function MarkdownEditor({
         const marks: Decoration[] = [];
         state.doc.descendants((node, pos) => {
           if (!node.isText || node.marks.some((m) => m.type.name === 'code')) return;
-          for (const m of (node.text ?? '').matchAll(/\[\[[^\]\n]+\]\]/g)) {
-            marks.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'wikilink' }));
+          const exists = latest.current.wikilinkExists;
+          for (const m of (node.text ?? '').matchAll(/\[\[([^\]\n]+)\]\]/g)) {
+            const target = (m[1] ?? '').split(/[|#]/)[0]?.trim() ?? '';
+            const missing = exists !== undefined && !exists(target);
+            marks.push(
+              Decoration.inline(pos + m.index, pos + m.index + m[0].length, {
+                class: missing ? 'wikilink wikilink-missing' : 'wikilink',
+              }),
+            );
           }
         });
         return DecorationSet.create(state.doc, marks);

@@ -894,14 +894,17 @@ export const browserBackend: Backend = {
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;
+    const folder = 'projects/halden-store/';
     return {
       folder: `${VAULT}/projects/halden-store`,
       relative: 'projects/halden-store',
-      notes: [
-        { path: 'log/2026-12-09.md', title: '2026-12-09', modified: now - 3600 },
-        { path: 'MEMORY.md', title: 'MEMORY', modified: now - 86400 },
-        { path: 'notes/stripe-elements.md', title: 'stripe-elements', modified: now - 7 * 86400 },
-      ],
+      notes: vaultHours
+        .filter(([path]) => path.startsWith(folder))
+        .map(([path, hours]) => ({
+          path: path.slice(folder.length),
+          title: path.split('/').pop()?.replace(/\.md$/, '') ?? path,
+          modified: now - hours * 3600,
+        })),
     };
   },
   readNote: async (_projectId, _vault, path) => sampleNote(`projects/halden-store/${path}`),

@@ -483,6 +483,8 @@ export function ProjectView({
   useOpenFileRequest((path, line) => openFile(path, { pin: true, line }));
   function showExplorer(view: ExplorerView, focus: boolean) {
     setExplorer(true);
+    // The Memory tab shows its notes in the explorer's place: the files are on the Code tab.
+    if (tab === 'memory') onTab('code');
     setExplorerRequest({ view, focus, at: Date.now() });
   }
   useCommand(
@@ -610,7 +612,7 @@ export function ProjectView({
                 {rail ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
               </IconButton>
               <IconButton
-                label={explorer ? 'Hide files' : 'Show files'}
+                label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
                 aria-pressed={explorer}
                 className={explorer ? 'text-foreground' : ''}
                 onClick={() => setExplorer(!explorer)}
@@ -659,7 +661,7 @@ export function ProjectView({
             )}
             {tab === 'skills' && <SkillsView project={project} actions={actions} />}
             {tab === 'mcp' && <McpView project={project} actions={actions} />}
-            {tab === 'memory' && <MemoryView project={project} />}
+            {tab === 'memory' && <MemoryView project={project} showNotes={explorer} />}
 
             <div
               ref={overviewScroller}
@@ -827,34 +829,37 @@ export function ProjectView({
               </div>
             </div>
           </div>
+          {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. */}
           {explorer && tab !== 'room' && (
-            <FileExplorer
-              key={project.workspace ?? 'project'}
-              project={project}
-              actions={actions}
-              request={explorerRequest}
-              openFiles={openFiles}
-              activeFile={
-                tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
-              }
-              onOpenFile={openFile}
-              onTerminal={(command, title, dir) => {
-                editorState.openTerminal(command, title, dir ?? null);
-                onTab('code');
-              }}
-              onBrowser={(url, title) => {
-                editorState.openBrowser(url, title);
-                onTab('code');
-              }}
-              onDocker={() => {
-                editorState.openDocker();
-                onTab('code');
-              }}
-              onOpenChanges={(path, staged) => {
-                editorState.openChanges(path, staged);
-                onTab('code');
-              }}
-            />
+            <div className={tab === 'memory' ? 'hidden' : 'contents'}>
+              <FileExplorer
+                key={project.workspace ?? 'project'}
+                project={project}
+                actions={actions}
+                request={explorerRequest}
+                openFiles={openFiles}
+                activeFile={
+                  tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
+                }
+                onOpenFile={openFile}
+                onTerminal={(command, title, dir) => {
+                  editorState.openTerminal(command, title, dir ?? null);
+                  onTab('code');
+                }}
+                onBrowser={(url, title) => {
+                  editorState.openBrowser(url, title);
+                  onTab('code');
+                }}
+                onDocker={() => {
+                  editorState.openDocker();
+                  onTab('code');
+                }}
+                onOpenChanges={(path, staged) => {
+                  editorState.openChanges(path, staged);
+                  onTab('code');
+                }}
+              />
+            </div>
           )}
         </div>
 

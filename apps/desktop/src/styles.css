@@ -136,6 +136,10 @@ textarea {
       &:hover {
         background: color-mix(in srgb, var(--color-accent) 14%, transparent);
       }
+      /* No note has this name yet: a click offers to make it, as in Obsidian. */
+      &.wikilink-missing {
+        opacity: 0.55;
+      }
     }
     & code {
       font-family: var(--font-mono);

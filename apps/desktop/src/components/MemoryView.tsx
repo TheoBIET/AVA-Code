@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { loadSettings, useSettingValue } from '@/lib/appearance';
+import { newNotePath, ownedByHermes, resolveNote } from '@/lib/vaultLinks';
 
 import { MarkdownEditor } from './MarkdownEditor';
 import { NotesPanel, NoteTree } from './NoteTree';
+import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
 import { Button, IconButton } from './ui';
 
@@ -17,13 +19,17 @@ export const VAULT_KEY = 'memory.vault';
  * vault). Its index (MEMORY.md, kept by Hermes), notes and daily log, newest first, and the chosen one to read and
  * edit. Agents follow the vault's AGENTS.md.
  */
-export function MemoryView({ project }: { project: Project }) {
+export function MemoryView({ project, showNotes = true }: { project: Project; showNotes?: boolean }) {
+  const { confirm } = useOverlay();
   const saved = useSettingValue(VAULT_KEY);
   // The vault just picked, shown before settings.json is read again.
   const [picked, setPicked] = useState<string | null>(null);
   const vault = picked ?? (typeof saved === 'string' && saved ? saved : null);
   const [memory, setMemory] = useState<ProjectMemory | null>(null);
+  // Every note of the vault, from its root: what a [[wikilink]] can name, in this project or elsewhere.
+  const [paths, setPaths] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The open note, by its path from the vault's root: a link may lead out of the project's folder.
   const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
   const [filter, setFilter] = useState('');
   const [collapse, setCollapse] = useState(0);
@@ -31,25 +37,55 @@ export function MemoryView({ project }: { project: Project }) {
   const load = useCallback(() => {
     if (!vault) return;
     api.projectMemory(project.id, vault).then(setMemory, (e) => setError(errorMessage(e)));
+    api.vaultNotes(vault).then(
+      (notes) => setPaths(notes.map((n) => n.path)),
+      () => setPaths([]),
+    );
   }, [project.id, vault]);
   useEffect(() => {
     setMemory(null);
+    setPaths(null);
     setOpen(null);
     load();
   }, [load]);
 
+  const prefix = memory ? `${memory.relative}/` : null;
   const show = (path: string) => {
     if (!vault) return;
-    api.readNote(project.id, vault, path).then(
+    api.readVaultNote(vault, path).then(
       (text) => setOpen({ path, text }),
       (e) => setError(errorMessage(e)),
     );
   };
   useEffect(() => {
-    if (memory && !open) show(memory.notes.find((n) => n.path === 'MEMORY.md')?.path ?? memory.notes[0]?.path ?? '');
+    if (!memory || !paths || open || !prefix) return;
+    const index = memory.notes.find((n) => n.path === 'MEMORY.md') ?? memory.notes[0];
+    if (index) show(prefix + index.path);
     // Opens the index once the notes are known.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [memory]);
+  }, [memory, paths]);
+
+  const exists = useCallback((target: string) => resolveNote(target, paths ?? []) !== null, [paths]);
+  // A [[wikilink]]: opens the note, or makes it after asking when it does not exist.
+  async function followLink(target: string) {
+    if (!vault || !paths) return;
+    const found = resolveNote(target, paths);
+    if (found) return show(found);
+    const path = newNotePath(target, open?.path ?? prefix ?? '');
+    const ok = await confirm({
+      title: `Create “${target}”?`,
+      body: `No note has this name yet. It will be made at ${path}.`,
+      confirmLabel: 'Create',
+    });
+    if (!ok) return;
+    try {
+      await api.writeVaultNote(vault, path, `# ${target.split('/').pop() ?? target}\n`);
+      load();
+      show(path);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
 
   async function choose() {
     const picked = await api.pickVault();
@@ -85,85 +121,111 @@ export function MemoryView({ project }: { project: Project }) {
       <div className="min-w-0 flex-1 overflow-y-auto">
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
         {open && (
-          <div key={open.path} className="mx-auto max-w-3xl px-8 py-6">
-            <MarkdownEditor
-              label={open.path}
-              value={open.text}
-              onSave={(text) => {
-                setOpen({ path: open.path, text });
-                void api.writeNote(project.id, vault, open.path, text).then(load, (e) => setError(errorMessage(e)));
-              }}
-            />
+          <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">
+            {prefix && !open.path.startsWith(prefix) && <p className="font-mono text-xs text-faint">{open.path}</p>}
+            {ownedByHermes(open.path) ? (
+              <HermesEntries text={open.text} />
+            ) : (
+              <MarkdownEditor
+                label={open.path}
+                value={open.text}
+                onWikilink={(target) => void followLink(target)}
+                wikilinkExists={exists}
+                onSave={(text) => {
+                  setOpen({ path: open.path, text });
+                  void api.writeVaultNote(vault, open.path, text).then(load, (e) => setError(errorMessage(e)));
+                }}
+              />
+            )}
           </div>
         )}
       </div>
-      <NotesPanel label="Project notes">
-        <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium" title={memory?.folder}>
-            {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
-          </span>
-          <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
-            <ListCollapse />
-          </IconButton>
-          {memory && (
-            <IconButton
-              label="Open in Obsidian"
-              size="sm"
-              onClick={() =>
-                void openUrl(
-                  `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'MEMORY.md'}`)}`,
-                )
-              }
-            >
-              <ExternalLink />
+      {showNotes && (
+        <NotesPanel label="Project notes">
+          <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium" title={memory?.folder}>
+              {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
+            </span>
+            <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
+              <ListCollapse />
             </IconButton>
+            {memory && (
+              <IconButton
+                label="Open in Obsidian"
+                size="sm"
+                onClick={() =>
+                  void openUrl(
+                    `obsidian://open?path=${encodeURIComponent(`${memory.folder}/${open?.path ?? 'MEMORY.md'}`)}`,
+                  )
+                }
+              >
+                <ExternalLink />
+              </IconButton>
+            )}
+          </div>
+          <div className="relative mx-2 mb-1.5">
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => e.key === 'Escape' && setFilter('')}
+              placeholder="Filter notes"
+              aria-label="Filter notes"
+              className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+            />
+            {filter && (
+              <button
+                type="button"
+                aria-label="Clear the filter"
+                onClick={() => setFilter('')}
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+          {!memory && !error && <SkeletonList dense rows={4} label="Reading the vault" />}
+          {memory && (
+            <NoteTree
+              key={project.id}
+              notes={memory.notes}
+              selected={open && prefix && open.path.startsWith(prefix) ? open.path.slice(prefix.length) : null}
+              onSelect={(path) => prefix && show(prefix + path)}
+              expandAll
+              filter={filter}
+              storageKey={`ava.memory.open.${project.id}`}
+              label="Project notes"
+              collapse={collapse}
+            />
           )}
-        </div>
-        <div className="relative mx-2 mb-1.5">
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setFilter('')}
-            placeholder="Filter notes"
-            aria-label="Filter notes"
-            className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
-          />
-          {filter && (
-            <button
-              type="button"
-              aria-label="Clear the filter"
-              onClick={() => setFilter('')}
-              className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </div>
-        {!memory && !error && <SkeletonList dense rows={4} label="Reading the vault" />}
-        {memory && (
-          <NoteTree
-            key={project.id}
-            notes={memory.notes}
-            selected={open?.path ?? null}
-            onSelect={show}
-            expandAll
-            filter={filter}
-            storageKey={`ava.memory.open.${project.id}`}
-            label="Project notes"
-            collapse={collapse}
-          />
-        )}
-        <VaultSyncBar vault={vault} />
-        <button
-          type="button"
-          onClick={() => void choose()}
-          className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
-          title={vault}
-        >
-          Vault: {vault.split('/').pop()}
-        </button>
-      </NotesPanel>
+          <VaultSyncBar vault={vault} />
+          <button
+            type="button"
+            onClick={() => void choose()}
+            className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
+            title={vault}
+          >
+            Vault: {vault.split('/').pop()}
+          </button>
+        </NotesPanel>
+      )}
     </div>
+  );
+}
+
+/** Hermes's core memory, written by its memory tool alone: its `§`-separated entries, to read. */
+export function HermesEntries({ text }: { text: string }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {text
+        .split('§')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map((entry) => (
+          <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
+            {entry}
+          </li>
+        ))}
+    </ul>
   );
 }
 
