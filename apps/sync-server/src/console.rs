@@ -420,7 +420,7 @@ fn task_items(tasks: &[(String, Value)]) -> Vec<Item> {
 fn timeline(s: &AppState, tasks: &[(String, Value)], before: u64, limit: usize) -> Result<Vec<Item>, ApiError> {
     let mut items = s.db.audit_items(before, limit).map_err(internal)?;
     items.extend(task_items(tasks).into_iter().filter(|i| i.at < before));
-    items.sort_by(|a, b| b.at.cmp(&a.at));
+    items.sort_by_key(|i| std::cmp::Reverse(i.at));
     Ok(items)
 }
 
@@ -864,17 +864,15 @@ async fn events(
         let (s, headers) = (s.clone(), headers.clone());
         async move {
             let (mut messages, mut closing) = open?;
-            let data = loop {
-                tokio::select! {
-                    message = messages.recv() => match message {
-                        Ok(data) => break data,
-                        Err(broadcast::error::RecvError::Lagged(_)) => {
-                            break json!({ "kind": "lagged", "project": null }).to_string()
-                        }
-                        Err(broadcast::error::RecvError::Closed) => return None,
-                    },
-                    () = async { let _ = closing.wait_for(|closed| *closed).await; } => return None,
-                }
+            let data = tokio::select! {
+                message = messages.recv() => match message {
+                    Ok(data) => data,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        json!({ "kind": "lagged", "project": null }).to_string()
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                },
+                () = async { let _ = closing.wait_for(|closed| *closed).await; } => return None,
             };
             admin(&s, &headers).ok()?;
             Some((Ok(Event::default().data(data)), Some((messages, closing))))

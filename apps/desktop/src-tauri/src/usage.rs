@@ -106,6 +106,9 @@ pub async fn usage_report(store: State<'_, Store>, usage: State<'_, UsageState>,
         .map_err(|e| e.to_string())
 }
 
+/// Requests, each once by agent and key, with their account.
+type Requests<'a> = HashMap<(AgentKind, u64), (&'a str, Entry)>;
+
 /// One day of one agent and model in a shared project, as AVA reports it to the sync server: numbers only.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,10 +140,10 @@ impl UsageState {
         &self,
         sources: &'a [(String, AgentKind, PathBuf)],
         days: u32,
-    ) -> (NaiveDate, NaiveDate, HashMap<(AgentKind, u64), (&'a str, Entry)>) {
+    ) -> (NaiveDate, NaiveDate, Requests<'a>) {
         let today = Local::now().date_naive();
         let first = today - chrono::Days::new(u64::from(days.max(1) - 1));
-        let mut requests: HashMap<(AgentKind, u64), (&str, Entry)> = HashMap::new();
+        let mut requests: Requests = HashMap::new();
         for (account, kind, home) in sources {
             for scan in self.scan(*kind, home) {
                 for entry in scan.entries.iter().filter(|e| e.day >= first && e.day <= today) {
