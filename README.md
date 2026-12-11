@@ -44,7 +44,7 @@ manager runs. They follow GitHub's light or dark theme.
     <td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/overview-light.webp" /><img src="docs/media/overview.webp" alt="A project: tasks in flight, services, README, time, release and team" /></picture><br /><sub><b>Project</b>: what is in flight, its services, README and next release.</sub></td>
   </tr>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/board-light.webp" /><img src="docs/media/board.webp" alt="The task board, from backlog to in review, with the agent on each card" /></picture><br /><sub><b>Board</b>: types, estimates, blockers, pull requests and the agent on each card.</sub></td>
+    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/board-light.webp" /><img src="docs/media/board.webp" alt="The task board, from backlog to done, with the agent on each card" /></picture><br /><sub><b>Board</b>: types, estimates, blockers, pull requests and the agent on each card.</sub></td>
     <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/task-light.webp" /><img src="docs/media/task.webp" alt="A task: checklist, sub-tasks, people and bots, its session" /></picture><br /><sub><b>Task</b>: Markdown, sub-tasks, dependencies, people and bots, its session.</sub></td>
   </tr>
   <tr>
