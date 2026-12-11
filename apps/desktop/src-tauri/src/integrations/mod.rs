@@ -1,6 +1,8 @@
 //! Integrations: connections to the services (Railway, Linear, Vercel…) that AVA, the agents and Hermes use, made once
-//! for every project or for one (whose own keys win there). A connection is its keys and nothing else: they live in the
-//! login keychain, never in `ava.json`, which keeps only which integrations there are and the names of their keys.
+//! for every project or for one (whose own keys win there). A connection is its keys and nothing else: they live in
+//! `~/.ava/config.json` (readable by the user only), never in `ava.json`, which keeps only which integrations there are
+//! and the names of their keys. Keys saved in the macOS keychain by older versions move to the file the first time
+//! they are read, so the keychain no longer asks for the password in every terminal.
 //! AVA's terminals get the keys a project resolves to (`env`). The MCP servers the integrations offer are a project's
 //! choice, in its MCP tab (`servers.rs`), and Hermes's, in its own (`hermes.rs`).
 
@@ -17,11 +19,11 @@ use crate::store::{Data, Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
 
-/// The keychain item's service: one item per scope and key.
+/// The keychain item's service older versions kept the keys under: one item per scope and key.
 #[cfg(target_os = "macos")]
 const SERVICE: &str = "AVA Code integrations";
 
-/// The keychain account of the integrations connected for every project.
+/// The scope of the integrations connected for every project.
 const GLOBAL: &str = "*";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -29,7 +31,7 @@ const GLOBAL: &str = "*";
 pub struct Integration {
     /// Its id in the catalog (`railway`).
     pub id: String,
-    /// The environment variables it sets, whose values are in the keychain.
+    /// The environment variables it sets, whose values are in `~/.ava/config.json`.
     #[serde(default)]
     pub keys: Vec<String>,
 }
@@ -56,7 +58,7 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// The keychain account its keys are under.
+    /// The scope its keys are under.
     fn owner<'a>(&self, project_id: &'a str) -> &'a str {
         if self.source == Source::Inherited {
             GLOBAL
@@ -70,35 +72,109 @@ fn account(owner: &str, key: &str) -> String {
     format!("{owner}:{key}")
 }
 
-#[cfg(target_os = "macos")]
-fn keychain_set(account: &str, secret: &str) -> Result<()> {
-    security_framework::passwords::set_generic_password(SERVICE, account, secret.as_bytes())
-        .map_err(|e| format!("Could not save the key in the keychain: {e}"))
+/// `~/.ava/config.json`: the integrations' keys, by `scope:key`.
+fn config_path() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").map_or_else(|| std::path::PathBuf::from("/"), std::path::PathBuf::from);
+    home.join(".ava").join("config.json")
 }
 
-#[cfg(target_os = "macos")]
+/// One writer at a time: reading, changing and writing the file is one step.
+static CONFIG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Default, Serialize, Deserialize)]
+struct Config {
+    /// `scope:key` → the key's value.
+    #[serde(default)]
+    integrations: BTreeMap<String, String>,
+    /// Whatever else the file holds, kept as it is.
+    #[serde(flatten)]
+    other: BTreeMap<String, serde_json::Value>,
+}
+
+fn read_config(path: &std::path::Path) -> Config {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Writes the file for the user's eyes only (a 0700 folder, a 0600 file), through a temporary file.
+fn write_config(path: &std::path::Path, config: &Config) -> Result<()> {
+    let fail = |e: std::io::Error| format!("Could not save the key in {}: {e}", path.display());
+    let dir = path.parent().ok_or("No folder for the config file.")?;
+    std::fs::create_dir_all(dir).map_err(fail)?;
+    let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, text).map_err(fail)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(fail)?;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600)).map_err(fail)?;
+    }
+    std::fs::rename(&temp, path).map_err(fail)
+}
+
+fn file_set(path: &std::path::Path, account: &str, secret: &str) -> Result<()> {
+    let _lock = CONFIG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut config = read_config(path);
+    config.integrations.insert(account.to_owned(), secret.to_owned());
+    write_config(path, &config)
+}
+
+fn file_get(path: &std::path::Path, account: &str) -> Option<String> {
+    let _lock = CONFIG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    read_config(path).integrations.get(account).cloned()
+}
+
+fn file_delete(path: &std::path::Path, account: &str) {
+    let _lock = CONFIG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut config = read_config(path);
+    if config.integrations.remove(account).is_some() {
+        let _ = write_config(path, &config);
+    }
+}
+
+fn keychain_set(account: &str, secret: &str) -> Result<()> {
+    file_set(&config_path(), account, secret)
+}
+
+/// The key, from the file; one an older AVA left in the macOS keychain moves to the file on the way.
 fn keychain_get(account: &str) -> Option<String> {
+    let path = config_path();
+    if let Some(value) = file_get(&path, account) {
+        return Some(value);
+    }
+    let old = old_keychain_take(account)?;
+    let _ = file_set(&path, account, &old);
+    Some(old)
+}
+
+fn keychain_delete(account: &str) {
+    file_delete(&config_path(), account);
+    old_keychain_delete(account);
+}
+
+/// Takes a key out of the keychain older versions used: its value, and the item deleted.
+#[cfg(target_os = "macos")]
+fn old_keychain_take(account: &str) -> Option<String> {
     let bytes = security_framework::passwords::get_generic_password(SERVICE, account).ok()?;
+    let _ = security_framework::passwords::delete_generic_password(SERVICE, account);
     String::from_utf8(bytes).ok()
 }
 
+#[cfg(not(target_os = "macos"))]
+fn old_keychain_take(_: &str) -> Option<String> {
+    None
+}
+
 #[cfg(target_os = "macos")]
-fn keychain_delete(account: &str) {
+fn old_keychain_delete(account: &str) {
     let _ = security_framework::passwords::delete_generic_password(SERVICE, account);
 }
 
 #[cfg(not(target_os = "macos"))]
-fn keychain_set(_: &str, _: &str) -> Result<()> {
-    Err("Integrations keep their keys in the macOS keychain.".into())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn keychain_get(_: &str) -> Option<String> {
-    None
-}
-
-#[cfg(not(target_os = "macos"))]
-fn keychain_delete(_: &str) {}
+fn old_keychain_delete(_: &str) {}
 
 /// The catalog's own check: a key is an environment variable's name.
 #[cfg(test)]
@@ -286,7 +362,7 @@ pub async fn integration_connect(
 }
 
 /// Takes an integration away, from a project ("Revert to global" when a global one exists) or from every project: its
-/// keys leave the keychain, and the servers AVA wrote for it leave the projects it no longer applies to, and Hermes.
+/// keys leave the config file, and the servers AVA wrote for it leave the projects it no longer applies to, and Hermes.
 #[tauri::command]
 pub async fn integration_disconnect(
     app: AppHandle,
@@ -433,6 +509,34 @@ fn owner_present(_: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_live_in_a_private_file() {
+        let dir = std::env::temp_dir().join(format!("ava-config-{}", std::process::id()));
+        let path = dir.join(".ava").join("config.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("unrelated"), "x").unwrap();
+        super::file_set(&path, "*:RAILWAY_TOKEN", "secret").unwrap();
+        super::file_set(&path, "p1:LINEAR_API_KEY", "lin").unwrap();
+        assert_eq!(super::file_get(&path, "*:RAILWAY_TOKEN").as_deref(), Some("secret"));
+        super::file_delete(&path, "*:RAILWAY_TOKEN");
+        assert_eq!(super::file_get(&path, "*:RAILWAY_TOKEN"), None);
+        assert_eq!(super::file_get(&path, "p1:LINEAR_API_KEY").as_deref(), Some("lin"));
+        // Other settings in the file stay.
+        let mut text: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        text["theme"] = serde_json::json!("dark");
+        std::fs::write(&path, text.to_string()).unwrap();
+        super::file_set(&path, "*:X", "y").unwrap();
+        let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back["theme"], "dark");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn data(global: &[&str], own: &[&str]) -> Data {

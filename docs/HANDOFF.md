@@ -11,7 +11,7 @@
   picker, `fc-list` for fonts, `systemd-inhibit` to keep awake, /proc for memory and agents' folders, ~/.config for
   Cursor. No menu bar on Linux, solid glass (`reduce_transparency` is true). UI: `lib/platform.ts` (`isMac`,
   `keyLabel` writes ⌘ as Ctrl, `FILE_MANAGER`); no traffic-light padding; macOS permissions, App icon and
-  Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only: integrations' keychain,
+  Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only:
   whisper.cpp install, Dock icon, iOS simulators. Checked in an arm64 ubuntu:24.04 container (clippy, tests, bundle).
 
 - Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
@@ -81,9 +81,9 @@
   connection to a service by its API key, never an MCP server by itself. Connected for every project (Settings →
   Integrations → Services, `Data.integrations`) or for one (Settings → project → Integrations, `Project.integrations`).
   A project inherits every global one and can override it with keys of its own (badges Inherited, Overrides global,
-  Project; inherited keys are read-only; Override, Revert to global). Keys go to the login keychain (service
-  `AVA Code integrations`, account `*:<VARIABLE>` global, `<project id>:<VARIABLE>` for a project), `ava.json` keeps
-  only their names; Show and Copy go through `integration_reveal` (LocalAuthentication: Touch ID or the password),
+  Project; inherited keys are read-only; Override, Revert to global). Keys go to `~/.ava/config.json` (0600, `integrations`: `*:<VARIABLE>` global, `<project id>:<VARIABLE>` for a
+  project; keys an older version left in the login keychain, service `AVA Code integrations`, move there when first
+  read, since the keychain asked for the password in every terminal), `ava.json` keeps only their names; Show and Copy go through `integration_reveal` (LocalAuthentication: Touch ID or the password),
   shown for 30 s. The terminals get the keys as variables. The settings pages never talk of MCP.
 - A project's MCP tab has "From your integrations" (`IntegrationServers.tsx`, `servers.rs`): the servers of the
   integrations that apply, added to `.mcp.json` with `${VARIABLE}` placeholders (Add, Added, "Already in this project

@@ -308,7 +308,7 @@ export type HermesCronJob = {
   lastError: string | null;
 };
 
-/** A connected integration (the catalog's id), for every project or for one; its keys' values are in the keychain. */
+/** A connected integration (the catalog's id), for every project or for one; its keys' values are in ~/.ava/config.json. */
 export type ProjectIntegration = {
   id: string;
   keys: string[];
@@ -573,7 +573,7 @@ export type Project = {
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
-  /** Its integrations; their keys are in the keychain, only their names here. */
+  /** Its integrations; their keys are in ~/.ava/config.json, only their names here. */
   integrations?: ProjectIntegration[];
   /** Services of its `.mcp.json` it was told to connect in AVA, and said no. */
   dismissedIntegrations?: string[];
@@ -1888,7 +1888,7 @@ export type Backend = {
   integrationsGlobal: () => Promise<ProjectIntegration[]>;
   /**
    * Connects an integration for a project, or for every project when `projectId` is null; or updates it: an empty key
-   * keeps the one in the keychain. Gives back that scope's integrations.
+   * keeps the one saved. Gives back that scope's integrations.
    */
   integrationConnect: (
     projectId: string | null,

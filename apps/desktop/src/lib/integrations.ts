@@ -1,6 +1,6 @@
 /**
  * The services AVA can connect: what each needs (its keys, where to create them). The catalog itself is the backend's
- * (`integrations/catalog.json`), which also builds every server entry AVA writes; the keys go to the keychain.
+ * (`integrations/catalog.json`), which also builds every server entry AVA writes; the keys go to ~/.ava/config.json.
  */
 import { useEffect, useState } from 'react';
 
