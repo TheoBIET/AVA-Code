@@ -1,5 +1,4 @@
 import {
-  Ellipsis,
   Folder,
   PanelLeftClose,
   PanelLeftOpen,
@@ -35,7 +34,7 @@ import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
 import { projectColor } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
-import { MAIN_TABS, PROJECT_TABS, type ProjectTab, TAB_COMMANDS } from './projectTabs';
+import { PROJECT_TABS, type ProjectTab, TAB_COMMANDS } from './projectTabs';
 import { setSidebarFolded, sidebarSlotRef, sidebarViewsRef, useSidebarFolded } from './SidebarSlot';
 import { QuotaRings } from './UsageRings';
 
@@ -128,14 +127,13 @@ function useTips(side: Tip['side']) {
 
 /**
  * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New session (the one primary
- * action), search, the views (a project's five and More, or Home's own), the project's sessions, the agents' limits as
+ * action), search, the views (all of a project's, or Home's own), the project's sessions, the agents' limits as
  * rings and you. Folded (⌥⌘B, one choice for every view) it is a 56 px rail of the same things as icons.
  * Every mark in it is one size (`mark-sm` in the sidebar, `mark-md` in the rail), so the column lines up.
  */
 export function Sidebar(props: Props) {
   const { folded, project, home, profileOpen, settingsOpen } = props;
   const { tipProps, setTip, node: tipNode } = useTips(folded ? 'right' : 'below');
-  const { openMenuAt } = useOverlay();
   useLayoutEffect(() => setSidebarFolded(folded), [folded]);
 
   const onPage = !home && !profileOpen && !settingsOpen;
@@ -143,79 +141,30 @@ export function Sidebar(props: Props) {
   const tasksOpen = project
     ? project.tasks.filter((t) => !t.archived && t.parentId === null && OPEN.has(t.status))
     : [];
-  const more = PROJECT_TABS.filter((t) => !MAIN_TABS.includes(t.id));
-  const inMore = more.find((t) => t.id === props.tab);
   // Skills & MCP has a dot while the project's `.mcp.json` runs a service that is not connected in AVA.
   const [integrationServers] = useIntegrationServers(project);
   const mcpWaits = unconnected(integrationServers).length > 0;
 
-  function openMore(el: HTMLElement) {
-    const box = el.getBoundingClientRect();
-    const x = folded ? box.right + 6 : box.left;
-    const y = folded ? box.top : box.bottom + 4;
-    openMenuAt(
-      x,
-      y,
-      more.map((t) => {
-        const command = TAB_COMMANDS[t.id];
-        return {
-          label: t.label,
-          hint: t.id === 'skills' && mcpWaits ? 'A service to connect' : undefined,
-          icon: t.icon,
-          shortcut: command ? commandShortcut(command) : undefined,
-          checked: onPage && props.tab === t.id ? true : undefined,
-          onSelect: () => props.onTab(t.id),
-        };
-      }),
-    );
-  }
-
-  // A project's views: its five and More. Home lists its own through the views place (`SidebarSlot`).
+  // A project's views, every one of them, always listed. Home lists its own through the views place (`SidebarSlot`).
   const nav: NavEntry[] = project
-    ? [
-        ...MAIN_TABS.flatMap((id) => {
-          const t = PROJECT_TABS.find((x) => x.id === id);
-          if (!t?.icon) return [];
-          const command = TAB_COMMANDS[id];
+    ? [...PROJECT_TABS]
+        .sort((a, b) => viewRank(a.id) - viewRank(b.id))
+        .flatMap((t) => {
+          if (!t.icon) return [];
+          const command = TAB_COMMANDS[t.id];
           return [
             {
-              id,
+              id: t.id,
               label: t.label,
               icon: t.icon,
-              current: onPage && props.tab === id,
-              count: id === 'tasks' && tasksOpen.length > 0 ? String(tasksOpen.length) : undefined,
+              current: onPage && props.tab === t.id,
+              count: t.id === 'tasks' && tasksOpen.length > 0 ? String(tasksOpen.length) : undefined,
+              dot: t.id === 'skills' && mcpWaits,
               shortcut: command ? commandShortcut(command) : undefined,
-              onClick: () => props.onTab(id),
+              onClick: () => props.onTab(t.id),
             },
           ];
-        }),
-        // A view from More, while it shows, gets a row of its own.
-        ...(inMore?.icon && onPage
-          ? [
-              {
-                id: inMore.id,
-                label: inMore.label,
-                icon: inMore.icon,
-                current: true,
-                dot: inMore.id === 'skills' && mcpWaits,
-                onClick: () => {},
-              },
-            ]
-          : []),
-        {
-          id: 'more',
-          label: 'More',
-          icon: Ellipsis,
-          current: false,
-          dot: mcpWaits && !(onPage && props.tab === 'skills'),
-          detail: more
-            .slice(0, 3)
-            .map((t) => t.label)
-            .join(', ')
-            .concat('…'),
-          onClick: (el: HTMLElement) => openMore(el),
-        },
-      ]
+        })
     : [];
 
   const avatar = props.account?.avatarUrl ? (
@@ -617,7 +566,7 @@ export type NavEntry = {
   /** Not open yet (Hermes's views while it starts). */
   disabled?: boolean;
   count?: string;
-  /** Quiet words on the right (More lists what it holds). */
+  /** Quiet words on the right. */
   detail?: string;
   /** Something there waits for the user: a dot on its icon. */
   dot?: boolean;
@@ -658,6 +607,13 @@ export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[
       {node}
     </nav>
   );
+}
+
+/** The sidebar's order of a project's views: the daily ones first, then the team, its tools and its hosting. */
+const VIEW_ORDER: ProjectTab[] = ['overview', 'tasks', 'code', 'releases', 'memory', 'team', 'skills'];
+function viewRank(id: ProjectTab): number {
+  const i = VIEW_ORDER.indexOf(id);
+  return i === -1 ? VIEW_ORDER.length : i;
 }
 
 /** The dot of a view where something waits. */

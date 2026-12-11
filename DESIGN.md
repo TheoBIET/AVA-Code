@@ -148,8 +148,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   the + and ⌘K as 28 px squircles). Logos fill their squircle edge to edge; badges are 14 px in the sidebar, 16 in
   the rail. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
   it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
-  action; Search or jump to (⌘K); the views, a project's five (Overview, Tasks, Code, Releases, Memory) and More (the
-  others, in a menu), or Home's own (Overview, Team, Hermes's Chat, Dashboard, Automations, Logs, then Memory and
+  action; Search or jump to (⌘K); the views, every one of a project's, always listed (no More menu), or Home's own (Overview, Team, Hermes's Chat, Dashboard, Automations, Logs, then Memory and
   Configuration); the arrow keys move between them. Then the project's sessions, a grid of agent marks or a list (a 36 px
   row: agent mark, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a 24 px ring per

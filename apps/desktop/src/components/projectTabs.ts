@@ -20,9 +20,6 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'skills', label: 'Skills & MCP', icon: Sparkles },
 ];
 
-/** The five the sidebar shows; the others fold into More. */
-export const MAIN_TABS: ProjectTab[] = ['overview', 'tasks', 'code', 'releases', 'memory'];
-
 /** The command that opens a view, for the shortcut shown beside it. */
 export const TAB_COMMANDS: Partial<Record<ProjectTab, CommandId>> = {
   overview: 'view.overview',
