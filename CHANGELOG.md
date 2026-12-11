@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.1 (2026-12-11)
+
+- **Sessions**: opening a session clears its bell (a question still waits for its answer); in a project of several repositories, each session shows which repository it is on.
+- **Chat side panel**: its Terminal opens again (it refused every project's folder), and a file the agent changed outside the project's folder opens read-only, labelled with its full path; anything else outside says to add its repository to the project.
+- **Linux**: texts say "this computer" and "the system" where macOS says Mac.
+- **Removed**: the Open in Cursor button in the project's title bar.
+
 ## 0.4.0 (2026-12-11)
 
 Everything tried on the experimental channel since 0.3.0.
