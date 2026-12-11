@@ -842,6 +842,9 @@ fn diff(base: Option<&Value>, ours: &Value) -> Map<String, Value> {
     fields
 }
 
+/// The largest change sent to the sync server: its requests stop at 2 MB (axum's default body limit).
+const MAX_CHANGE_BYTES: usize = 2 * 1024 * 1024 - 4096;
+
 /// Sends the board's local changes: changed and new tasks, deleted ones, the order.
 fn push(app: &impl Host, id: &str, link: &SharedLink) {
     let (login, mirror, order, refused) = {
@@ -883,12 +886,18 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             continue;
         }
         let path = format!("/projects/{}/tasks/{task_id}", link.id);
-        match http(
-            reqwest::Method::PUT,
-            &link.server,
-            &path,
-            Some(json!({ "fields": fields })),
-        ) {
+        let body = json!({ "fields": fields });
+        // Over the server's limit, a change is refused here: sent, the server would cut the connection mid-upload,
+        // which looks like an outage and would hold back every other change.
+        let sent = if body.to_string().len() > MAX_CHANGE_BYTES {
+            Err(HttpError {
+                status: 413,
+                body: json!({ "error": "This change is larger than the sync server takes (2 MB)." }),
+            })
+        } else {
+            http(reqwest::Method::PUT, &link.server, &path, Some(body))
+        };
+        match sent {
             Ok(answer) => {
                 let Some(theirs) = normalize(&answer["task"]) else {
                     // Deleted on the server meanwhile.
