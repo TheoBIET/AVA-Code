@@ -139,6 +139,32 @@ export type GitHubRepo = {
   private: boolean;
   /** ISO 8601. */
   pushedAt: string | null;
+  /** ISO 8601: an organization's repositories made after it was followed are suggested. */
+  createdAt?: string | null;
+  archived?: boolean;
+  fork?: boolean;
+};
+
+/** An account repositories can be listed from: the user's own, or one of their organizations. */
+export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' };
+
+/** The GitHub organization (or account) a project follows: its repositories can be brought in as services. */
+export type OrgLink = {
+  provider: 'github';
+  login: string;
+  /** When it was followed (ms): repositories created after are suggested. */
+  linkedAt: number;
+  /** Repositories (`owner/name`) not to suggest again. */
+  dismissed: string[];
+};
+
+/** What using a parent folder would change for a project of several repositories: nothing moves on disk. */
+export type FolderPlan = {
+  current: string | null;
+  proposed: string;
+  /** The proposed folder does not exist yet: it is made. */
+  create: boolean;
+  repos: { serviceId: string; name: string; folder: string | null; inside: boolean }[];
 };
 
 export type NewService = { name: string; repoUrl: string };
@@ -175,6 +201,8 @@ export type Service = {
   inspectedAt: number | null;
   /** The icon chosen for it; null shows the one of its stack. */
   icon: ServiceIcon | null;
+  /** Its repository's clone on this Mac, found under the project's folder or cloned there. */
+  folder?: string | null;
 };
 
 /**
@@ -221,6 +249,8 @@ export type Scm = {
   staged: ScmChange[];
   changes: ScmChange[];
   conflicts: ScmChange[];
+  /** The repository's name, in a project of several. */
+  repo?: string | null;
 };
 export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
 export type ScmBranch = { name: string; current: boolean; remote: boolean };
@@ -571,6 +601,12 @@ export type Project = {
   team?: Team;
   /** Set for a shared project: its board lives on this sync server, with the team's. */
   shared?: SharedLink | null;
+  /** The GitHub organization or account it follows. */
+  org?: OrgLink | null;
+  /** The service whose repository Source control, the branch and Releases follow, in a project of several. */
+  repoFocus?: string | null;
+  /** Its folder holds the clones of its repositories (a project of several), rather than being one of them. */
+  parentFolder?: boolean;
 };
 
 /** An identity independent of the agent that runs it: a Developer, a Reviewer… */
@@ -1065,6 +1101,8 @@ export type Session = {
   state: 'merged' | 'stale' | 'active';
   /** Its folder is gone. */
   missing: boolean;
+  /** The service whose repository it is a worktree of. */
+  serviceId?: string | null;
 };
 
 export type ProjectSessions = {
@@ -1078,6 +1116,20 @@ export type ProjectSessions = {
   /** Where new sessions go. */
   root: string;
   sessions: Session[];
+  /** Each repository sessions can start in: the project's folder, or its services' clones. */
+  repos?: SessionRepo[];
+};
+
+/** A repository of the project, as New session offers it. */
+export type SessionRepo = {
+  serviceId: string | null;
+  name: string;
+  path: string;
+  hasCommits: boolean;
+  branch: string | null;
+  branches: string[];
+  /** Where its new sessions go. */
+  root: string;
 };
 
 export type NewSession = {
@@ -1087,6 +1139,8 @@ export type NewSession = {
   agent: AgentKind | null;
   /** The team member who works in it. */
   memberId?: string | null;
+  /** The service whose repository it starts in; by default the task's, else the first. */
+  serviceId?: string | null;
 };
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
@@ -1370,7 +1424,8 @@ export type Backend = {
   projectRail: () => Promise<RailEntry[]>;
   /** Saves the rail; the projects take its order. */
   setProjectRail: (rail: RailEntry[]) => Promise<RailEntry[]>;
-  createProject: (name: string, description: string) => Promise<Project>;
+  /** `several`: a plain parent folder for the clones of several repositories, without `git init`. */
+  createProject: (name: string, description: string, several?: boolean) => Promise<Project>;
   updateProject: (id: string, name: string, description: string) => Promise<Project>;
   deleteProject: (id: string) => Promise<null>;
   /** Links a website (null unlinks it) and fetches its favicon as the project's logo. */
@@ -1831,6 +1886,19 @@ export type Backend = {
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
+  /** The user's own account, then their organizations. */
+  gitHubOwners: () => Promise<GitHubOwner[]>;
+  gitHubOwnerRepos: (login: string) => Promise<GitHubRepo[]>;
+  /** Follows a GitHub organization or account; null stops (the services stay). */
+  linkProjectOrg: (projectId: string, login: string | null) => Promise<Project>;
+  dismissOrgRepos: (projectId: string, names: string[]) => Promise<Project>;
+  setRepoFocus: (projectId: string, serviceId: string | null) => Promise<Project>;
+  locateServiceFolders: (projectId: string) => Promise<Project>;
+  cloneService: (projectId: string, serviceId: string) => Promise<Project>;
+  folderPlan: (projectId: string) => Promise<FolderPlan>;
+  setProjectFolder: (projectId: string, path: string) => Promise<Project>;
+  /** The system's folder picker; null when cancelled. */
+  pickFolder: (start: string | null) => Promise<string | null>;
   gitHubProfile: () => Promise<GitHubProfile>;
   profile: () => Promise<Profile>;
   saveProfile: (profile: Profile) => Promise<Profile>;
@@ -1846,7 +1914,7 @@ const tauriBackend: Backend = {
   listProjects: () => invoke('list_projects'),
   projectRail: () => invoke('project_rail'),
   setProjectRail: (rail) => invoke('set_project_rail', { rail }),
-  createProject: (name, description) => invoke('create_project', { name, description }),
+  createProject: (name, description, several) => invoke('create_project', { name, description, several }),
   updateProject: (id, name, description) => invoke('update_project', { id, name, description }),
   deleteProject: (id) => invoke('delete_project', { id }),
   setProjectWebsite: (projectId, url) => invoke('set_project_website', { projectId, url }),
@@ -2143,6 +2211,16 @@ const tauriBackend: Backend = {
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),
+  gitHubOwners: () => invoke('github_owners'),
+  gitHubOwnerRepos: (login) => invoke('github_owner_repos', { login }),
+  linkProjectOrg: (projectId, login) => invoke('link_project_org', { projectId, login }),
+  dismissOrgRepos: (projectId, names) => invoke('dismiss_org_repos', { projectId, names }),
+  setRepoFocus: (projectId, serviceId) => invoke('set_repo_focus', { projectId, serviceId }),
+  locateServiceFolders: (projectId) => invoke('locate_service_folders', { projectId }),
+  cloneService: (projectId, serviceId) => invoke('clone_service', { projectId, serviceId }),
+  folderPlan: (projectId) => invoke('folder_plan', { projectId }),
+  setProjectFolder: (projectId, path) => invoke('set_project_folder', { projectId, path }),
+  pickFolder: (start) => invoke('pick_folder', { start }),
   gitHubProfile: () => invoke('github_profile'),
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),

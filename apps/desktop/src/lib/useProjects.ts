@@ -225,9 +225,13 @@ export function useProjects() {
         error: 'Couldn’t arrange the projects',
       });
     },
-    async createProject(name: string, description: string): Promise<Project | null> {
+    /** `several`: a plain folder for the clones of several repositories, rather than a new git repository. */
+    async createProject(name: string, description: string, several = false): Promise<Project | null> {
       let created: Project | null = null;
-      await run('Couldn’t create the project', async () => (created = await api.createProject(name, description)));
+      await run(
+        'Couldn’t create the project',
+        async () => (created = await api.createProject(name, description, several)),
+      );
       return created;
     },
     /** A project of a folder picked on this Mac, added to the list unless it was already there. */
@@ -323,6 +327,33 @@ export function useProjects() {
         () => api.setWorkspace(projectId, path),
       ),
     pickProjectPath: (projectId: string) => run('Couldn’t choose the folder', () => api.pickProjectPath(projectId)),
+    /** Follows a GitHub organization or account; null stops following it, the services stay. */
+    linkOrg: (projectId: string, login: string | null) =>
+      mutate(
+        projectId,
+        login ? 'Couldn’t follow the organization' : 'Couldn’t stop following the organization',
+        (p) => ({ ...p, org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null }),
+        () => api.linkProjectOrg(projectId, login),
+      ),
+    dismissOrgRepos: (projectId: string, names: string[]) =>
+      mutate(
+        projectId,
+        'Couldn’t hide the suggestion',
+        (p) => (p.org ? { ...p, org: { ...p.org, dismissed: [...p.org.dismissed, ...names] } } : p),
+        () => api.dismissOrgRepos(projectId, names),
+      ),
+    /** The repository Source control, the branch and Releases follow. */
+    setRepoFocus: (projectId: string, serviceId: string | null) =>
+      mutate(
+        projectId,
+        'Couldn’t switch the repository',
+        (p) => ({ ...p, repoFocus: serviceId }),
+        () => api.setRepoFocus(projectId, serviceId),
+      ),
+    cloneService: (projectId: string, serviceId: string) =>
+      run('Couldn’t clone the repository', () => api.cloneService(projectId, serviceId)),
+    setProjectFolder: (projectId: string, path: string) =>
+      run('Couldn’t change the project’s folder', () => api.setProjectFolder(projectId, path)),
     clearProjectPath: (projectId: string) =>
       mutate(
         projectId,

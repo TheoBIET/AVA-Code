@@ -16,7 +16,7 @@ use crate::store::{Project, Service, Store};
 type Result<T> = std::result::Result<T, String>;
 
 /// Where people keep their code, below the home folder.
-const ROOTS: [&str; 8] = [
+pub(crate) const ROOTS: [&str; 8] = [
     "Development",
     "Developer",
     "Projects",
@@ -27,25 +27,45 @@ const ROOTS: [&str; 8] = [
     "repos",
 ];
 
-/// Gives a folder to the projects that have none, when one clearly belongs to them. Runs at launch.
+/// Gives a folder to the projects that have none, when one clearly belongs to them, then finds their services' clones.
+/// Runs at launch.
 pub fn detect_paths(store: &Store) {
     let projects = store.read(|d| d.projects.clone());
-    if projects.iter().all(|p| p.path.is_some()) {
-        return;
-    }
-    let folders = candidate_folders();
+    let folders = if projects.iter().all(|p| p.path.is_some()) {
+        Vec::new()
+    } else {
+        candidate_folders()
+    };
     let found: Vec<(String, String)> = projects
         .iter()
         .filter(|p| p.path.is_none())
         .filter_map(|p| best_folder(p, &folders).map(|f| (p.id.clone(), f.path.to_string_lossy().into_owned())))
         .collect();
-    if found.is_empty() {
+    let mut changed = !found.is_empty();
+    let mut located = projects;
+    for project in &mut located {
+        if let Some((_, path)) = found.iter().find(|(id, _)| id == &project.id) {
+            project.path.get_or_insert_with(|| path.clone());
+        }
+        changed |= crate::repos::locate(project);
+    }
+    if !changed {
         return;
     }
+    // Only the paths and the clones are taken: the rest may have changed meanwhile.
     let _ = store.write(|d| {
-        for (id, path) in &found {
-            if let Some(project) = d.projects.iter_mut().find(|p| &p.id == id) {
-                project.path.get_or_insert_with(|| path.clone());
+        for project in d.projects.iter_mut() {
+            let Some(done) = located.iter().find(|p| p.id == project.id) else {
+                continue;
+            };
+            if project.path.is_none() {
+                project.path.clone_from(&done.path);
+            }
+            project.parent_folder |= done.parent_folder;
+            for service in project.services.iter_mut() {
+                if let Some(s) = done.services.iter().find(|s| s.id == service.id) {
+                    service.folder.clone_from(&s.folder);
+                }
             }
         }
         Ok(())
@@ -174,6 +194,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             workspace,
             inspected_at: inspected,
             icon: None,
+            folder: None,
         });
         if !paths.is_empty() {
             crate::manifest::split(project, &service_id, &paths)?;
@@ -278,7 +299,7 @@ fn folder(path: PathBuf) -> Folder {
     }
 }
 
-fn subfolders(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn subfolders(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -298,7 +319,7 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn remotes_of(dir: &Path) -> Vec<String> {
+pub(crate) fn remotes_of(dir: &Path) -> Vec<String> {
     fs::read_to_string(dir.join(".git/config"))
         .map(|config| remote_urls(&config))
         .unwrap_or_default()
@@ -411,6 +432,9 @@ mod tests {
             dismissed_integrations: Vec::new(),
             key: String::new(),
             task_seq: 0,
+            org: None,
+            repo_focus: None,
+            parent_folder: false,
         }
     }
 
@@ -459,6 +483,7 @@ mod tests {
             workspace: None,
             inspected_at: None,
             icon: None,
+            folder: None,
         });
         assert_eq!(best_folder(&matepedia, &folders).unwrap().name, "Matepedia");
         let portfolio = project("Portfolio", Some("https://www.theobiet.dev/"));

@@ -143,6 +143,31 @@ pub struct Project {
     /// Set for a shared project: its board lives on this sync server, with the team's.
     #[serde(default)]
     pub shared: Option<crate::sync::SharedLink>,
+    /// The GitHub organization (or account) it follows: its repositories can be brought in as services.
+    #[serde(default)]
+    pub org: Option<OrgLink>,
+    /// The service whose repository the one-repo views follow (Source control, the branch, Releases) in a project of
+    /// several; `None` is the project's folder when it is a repository, else the first clone.
+    #[serde(default)]
+    pub repo_focus: Option<String>,
+    /// Its folder holds the clones of its repositories (a project of several), rather than being one of them.
+    #[serde(default)]
+    pub parent_folder: bool,
+}
+
+/// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgLink {
+    /// `github`, the only one for now.
+    pub provider: String,
+    pub login: String,
+    /// When it was followed, in milliseconds since the Unix epoch: repositories created after are suggested.
+    #[serde(default)]
+    pub linked_at: u64,
+    /// Repositories (`owner/name`) the user chose not to add: never suggested again.
+    #[serde(default)]
+    pub dismissed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,6 +196,9 @@ pub struct Service {
     /// The icon chosen for it; `None` shows the one of its stack.
     #[serde(default)]
     pub icon: Option<ServiceIcon>,
+    /// Its repository's clone on this Mac, found under the project's folder or cloned there.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// An icon picked like in Notion, for a service or a project: a technology's logo, an emoji, a plain symbol, or an
@@ -277,6 +305,9 @@ mod tests {
                     dismissed_integrations: Vec::new(),
                     key: String::new(),
                     task_seq: 0,
+                    org: None,
+                    repo_focus: None,
+                    parent_folder: false,
                 });
                 Ok(())
             })
@@ -298,5 +329,27 @@ mod tests {
             serde_json::from_str(r#"{"projects":[{"id":"p","name":"A","createdAt":1}],"settings":{}}"#).unwrap();
         assert!(data.projects[0].shared.is_none());
         assert!(data.settings.pending_joins.is_empty());
+    }
+
+    #[test]
+    fn old_files_load_as_projects_of_one_repository() {
+        let data: Data = serde_json::from_str(
+            r#"{"projects":[{"id":"p","name":"A","createdAt":1,"path":"/dev/a",
+                "services":[{"id":"s","name":"web","createdAt":1,"repo":{"provider":"github","url":"https://github.com/a/web","host":"github.com","path":"a/web"}}],
+                "sessions":[{"id":"x","name":"Fix","path":"/s/fix","branch":"fix","base":"main","createdAt":1}]}]}"#,
+        )
+        .unwrap();
+        let p = &data.projects[0];
+        assert!(p.org.is_none() && p.repo_focus.is_none());
+        assert!(p.services[0].folder.is_none());
+        assert!(p.sessions[0].service_id.is_none());
+        let org: Project = serde_json::from_str(
+            r#"{"id":"p","name":"A","createdAt":1,"org":{"provider":"github","login":"halden"},"repoFocus":"s"}"#,
+        )
+        .unwrap();
+        let link = org.org.unwrap();
+        assert_eq!((link.login.as_str(), link.linked_at), ("halden", 0));
+        assert!(link.dismissed.is_empty());
+        assert_eq!(org.repo_focus.as_deref(), Some("s"));
     }
 }

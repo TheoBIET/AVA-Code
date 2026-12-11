@@ -1275,6 +1275,7 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(P
                 workspace: None,
                 inspected_at: None,
                 icon: None,
+                folder: None,
             });
         }
         Ok(p.clone())
@@ -2379,6 +2380,7 @@ mod shared_tests {
                     workspace: None,
                     inspected_at: None,
                     icon: None,
+                    folder: None,
                 });
                 p.tasks[0].service_ids = vec!["web".into()];
                 p.tasks[0].service_id = Some("web".into());

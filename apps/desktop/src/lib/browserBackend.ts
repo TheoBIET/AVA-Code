@@ -24,6 +24,7 @@ import {
   type GitHubAccount,
   type GitHubProfile,
   type HomeLayout,
+  type GitHubOwner,
   type GitHubRepo,
   type GitHubRepoCard,
   type LinkPreview,
@@ -601,6 +602,67 @@ function descendants(tasks: Task[], id: string): string[] {
   return tasks.filter((t) => t.parentId === id).flatMap((t) => [t.id, ...descendants(tasks, t.id)]);
 }
 
+/** The demo user's account and organizations, as GitHub lists them. */
+const sampleOwners: GitHubOwner[] = [
+  { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2'), kind: 'user' },
+  { login: 'halden', name: null, avatarUrl: initials('Halden', '#0f766e'), kind: 'org' },
+  { login: 'halden-labs', name: null, avatarUrl: initials('Halden Labs', '#b45309'), kind: 'org' },
+  { login: 'tidewater-surf', name: null, avatarUrl: initials('Tidewater', '#2563eb'), kind: 'org' },
+];
+
+/** An organization's repositories: name, description, private, pushed and created (hours ago), archived, fork. */
+type OrgRepo = [string, string | null, boolean, number, number, boolean?, boolean?];
+const ORG_REPOS: Record<string, OrgRepo[]> = {
+  'tidewater-surf': [
+    ['tidewater-app', 'The booking app, React Native', true, 1, 24 * 300],
+    ['bookings-api', 'Lessons, rentals and payments', true, 3, 24 * 290],
+    ['tide-charts', 'Tide and swell forecasts from the NOAA feed', false, 20, 24 * 5],
+    ['instructor-portal', 'Schedules and payouts for the instructors', true, 30, 24 * 11],
+    ['tidewater-push', 'Push notifications worker', true, 24 * 4, 24 * 200],
+    ['tidewater-web-legacy', 'The old booking site, before the app', false, 24 * 400, 24 * 900, true],
+    ['react-native-calendars', 'Fork with the lesson-slot fixes', false, 24 * 60, 24 * 120, false, true],
+  ],
+  halden: [
+    ['store-web', 'Storefront, Next.js', false, 2, 24 * 500],
+    ['payments-api', 'Stripe and PayPal adapters', true, 5, 24 * 480],
+    ['atlas', 'The developer portal', false, 24, 24 * 600],
+    ['atlas-search', 'Search indexer for the portal', false, 48, 24 * 300],
+    ['release-bot', 'Writes the release notes', true, 24 * 3, 24 * 200],
+    ['design-tokens', null, false, 24 * 9, 24 * 700],
+  ],
+  'halden-labs': [
+    ['voice-orders', 'Ordering by voice, an experiment', true, 24 * 12, 24 * 40],
+    ['edge-cache', 'Image cache at the edge', false, 24 * 30, 24 * 90, true],
+  ],
+};
+
+function orgRepos(login: string): GitHubRepo[] {
+  if (login === 'jules-moreau') return structuredClone(sampleRepos);
+  return (ORG_REPOS[login] ?? []).map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
+    name,
+    fullName: `${login}/${name}`,
+    url: `https://github.com/${login}/${name}`,
+    description,
+    private: isPrivate,
+    pushedAt: new Date(Date.now() - pushed * hour).toISOString(),
+    createdAt: new Date(Date.now() - created * hour).toISOString(),
+    archived: archived ?? false,
+    fork: fork ?? false,
+  }));
+}
+
+/** The repositories on this Mac in the demo: the services' clones, each folder once. */
+function clones(project: Project): Service[] {
+  const seen = new Set<string>();
+  return project.services.filter((s) => {
+    if (s.parentId !== null || !s.folder || seen.has(s.folder)) return false;
+    seen.add(s.folder);
+    return true;
+  });
+}
+
+const lastFolder = (path: string) => path.replace(/\/+$/, '').split('/').pop() ?? path;
+
 function repo(url: string): Repo | null {
   const match = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url.trim());
   if (!match?.[1] || !match[2]?.includes('/')) return null;
@@ -615,11 +677,8 @@ function repo(url: string): Repo | null {
 
 /** The demo projects' GitHub releases: what their services shipped before the version on the board. */
 function sampleReleases(project: Project): ServiceRelease[] {
-  const web = project.services.find((s) => s.repo?.path === 'halden/store-web');
-  const api = project.services.find((s) => s.repo?.path === 'halden/payments-api');
-  if (!web || !api) return [];
   const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-  const release = (service: typeof web, tag: string, days: number, body: string): ServiceRelease => ({
+  const release = (service: Service, tag: string, days: number, body: string): ServiceRelease => ({
     serviceId: service.id,
     tag,
     name: tag,
@@ -628,6 +687,29 @@ function sampleReleases(project: Project): ServiceRelease[] {
     prerelease: false,
     url: `https://github.com/${service.repo?.path ?? ''}/releases/tag/${tag}`,
   });
+  const app = project.services.find((s) => s.repo?.path === 'tidewater-surf/tidewater-app');
+  const bookings = project.services.find((s) => s.repo?.path === 'tidewater-surf/bookings-api');
+  if (app && bookings) {
+    return [
+      release(
+        app,
+        'v0.9.0',
+        6,
+        '### Features\n\n- Sign in with Apple.\n- The tide chart on the lesson page.\n\n### Fixes\n\n- Android keeps the booking after the app is closed.',
+      ),
+      release(app, 'v0.8.2', 20, '### Fixes\n\n- Times show in the surf school’s time zone.'),
+      release(
+        bookings,
+        'v1.4.0',
+        4,
+        '### Features\n\n- `POST /bookings/sync` takes a batch of offline bookings.\n\n### Changes\n\n- Deposits are held, not charged, until the lesson.',
+      ),
+      release(bookings, 'v1.3.0', 27, '### Features\n\n- Board rentals have their own stock.'),
+    ];
+  }
+  const web = project.services.find((s) => s.repo?.path === 'halden/store-web');
+  const api = project.services.find((s) => s.repo?.path === 'halden/payments-api');
+  if (!web || !api) return [];
   return [
     release(
       web,
@@ -708,9 +790,12 @@ function port(number: number, name: string, address: string, folder: string | nu
   return { port: number, pid: number * 7, name, address, cwd: folder, folder, external: folder === null };
 }
 
+/** The demo projects' sessions by their first folder, so a project given a parent folder keeps them. */
+const SESSION_FOLDERS: Record<string, string> = { 'sample-checkout': 'halden-store', 'sample-tidewater': 'tidewater' };
+
 /** The sessions of a project, kept by its folder's name. */
 function sessionsOf(project: Project): Session[] {
-  const folder = project.path?.split('/').pop();
+  const folder = SESSION_FOLDERS[project.id] ?? project.path?.split('/').pop();
   if (!folder) return [];
   sampleSessions[folder] ??= [];
   return sampleSessions[folder];
@@ -848,7 +933,7 @@ const sampleBackend: Backend = {
     projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     return structuredClone(rail);
   },
-  createProject: async (name, description) => {
+  createProject: async (name, description, several) => {
     const project = {
       id: crypto.randomUUID(),
       name: required(name, 'project name'),
@@ -858,6 +943,7 @@ const sampleBackend: Backend = {
       tasks: [],
       website: null,
       icon: null,
+      parentFolder: several ?? false,
       path: `/Users/jules/Development/${folderSlug(name)}`,
       banner: null,
       workspace: null,
@@ -1629,9 +1715,34 @@ const sampleBackend: Backend = {
     insertFinalNewline: null,
     trimTrailingWhitespace: null,
   }),
-  scmStatus: async () => {
+  scmStatus: async (projectId) => {
     await delay();
-    return structuredClone(sampleScm);
+    const project = find(projectId);
+    const cloned = clones(project);
+    // A parent folder with no clone yet is no repository.
+    if (project.parentFolder && cloned.length === 0) return null;
+    if (cloned.length < 2 || project.workspace) return structuredClone(sampleScm);
+    // A project of several repositories: the focused clone's changes, below its folder.
+    const focused = cloned.find((s) => s.id === project.repoFocus) ?? cloned[0];
+    const dir = lastFolder(focused?.folder ?? '');
+    const changes: Record<string, [string, string][]> = {
+      'tidewater-app': [
+        ['src/screens/Booking.tsx', 'M'],
+        ['src/sync/queue.ts', 'U'],
+      ],
+      'bookings-api': [['src/routes/sync.ts', 'M']],
+    };
+    return {
+      branch: 'main',
+      upstream: 'origin/main',
+      ahead: 0,
+      behind: dir === 'bookings-api' ? 1 : 0,
+      hasCommits: true,
+      staged: [],
+      changes: (changes[dir] ?? []).map(([path, letter]) => ({ path: `${dir}/${path}`, letter, from: null })),
+      conflicts: [],
+      repo: focused?.name ?? null,
+    };
   },
   scmStage: async (_projectId, paths) => {
     const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
@@ -1940,6 +2051,28 @@ const sampleBackend: Backend = {
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);
+    const cloned = clones(project);
+    if (cloned.length > 1) {
+      const repos = cloned.map((s) => ({
+        serviceId: s.id,
+        name: s.name,
+        path: s.folder ?? '',
+        hasCommits: true,
+        branch: 'main',
+        branches: ['main', 'develop'],
+        root: `${SESSIONS}/${lastFolder(s.folder ?? '')}`,
+      }));
+      return {
+        repository: true,
+        hasCommits: true,
+        branch: 'main',
+        defaultBranch: 'main',
+        branches: repos[0]?.branches ?? [],
+        root: repos[0]?.root ?? SESSIONS,
+        sessions: sessionsOf(project),
+        repos,
+      };
+    }
     return {
       repository: project.path !== null,
       hasCommits: true,
@@ -1952,8 +2085,15 @@ const sampleBackend: Backend = {
   },
   createSession: async (projectId, session) => {
     await delay();
-    const folder = find(projectId).path?.split('/').pop() ?? 'project';
-    const task = find(projectId).tasks.find((t) => t.id === session.taskId);
+    const project = find(projectId);
+    const task = project.tasks.find((t) => t.id === session.taskId);
+    // The repository asked for, else the task's service's, else the first: its sessions folder.
+    const cloned = clones(project);
+    const target =
+      cloned.find((s) => s.id === session.serviceId) ??
+      cloned.find((s) => task?.serviceIds.includes(s.id)) ??
+      (cloned.length > 1 ? cloned[0] : undefined);
+    const folder = target?.folder ? lastFolder(target.folder) : (project.path?.split('/').pop() ?? 'project');
     const name = session.name.trim() || task?.title || 'session';
     const branch = folderSlug(name) || 'session';
     const id = crypto.randomUUID();
@@ -1967,6 +2107,7 @@ const sampleBackend: Backend = {
       taskId: session.taskId,
       agent: session.agent,
       memberId: session.memberId ?? null,
+      serviceId: target?.id ?? null,
       changes: 0,
       ahead: 0,
       behind: 0,
@@ -2394,6 +2535,77 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return structuredClone(sampleRepos);
   },
+  gitHubOwners: async () => {
+    await delay();
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return structuredClone(sampleOwners);
+  },
+  gitHubOwnerRepos: async (login) => {
+    await delay(600);
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return orgRepos(login);
+  },
+  linkProjectOrg: async (projectId, login) => {
+    const project = find(projectId);
+    if (login && project.org?.login === login) return structuredClone(project);
+    return save({
+      ...project,
+      org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null,
+    });
+  },
+  dismissOrgRepos: async (projectId, names) => {
+    const project = find(projectId);
+    if (!project.org) throw new Error('This project follows no organization.');
+    return save({ ...project, org: { ...project.org, dismissed: [...project.org.dismissed, ...names] } });
+  },
+  setRepoFocus: async (projectId, serviceId) => save({ ...find(projectId), repoFocus: serviceId }),
+  locateServiceFolders: async (projectId) => structuredClone(find(projectId)),
+  cloneService: async (projectId, serviceId) => {
+    await delay(1800);
+    const project = find(projectId);
+    if (!project.path) throw new Error('Choose the project’s folder first.');
+    if (!project.parentFolder)
+      throw new Error('The project’s folder is a repository itself: use a parent folder first.');
+    const base = project.path;
+    return save({
+      ...project,
+      services: project.services.map((s) =>
+        s.id === serviceId && s.repo ? { ...s, folder: `${base}/${lastFolder(s.repo.path)}` } : s,
+      ),
+    });
+  },
+  folderPlan: async (projectId) => {
+    await delay(200);
+    const project = find(projectId);
+    const current = project.path;
+    const owner = project.services.find((s) => s.repo)?.repo?.path.split('/')[0];
+    const name = project.org?.login ?? owner ?? folderSlug(project.name);
+    let proposed = current ?? `/Users/jules/Development/${name}`;
+    if (current && !project.parentFolder) {
+      const parent = current.slice(0, current.lastIndexOf('/'));
+      proposed = ['/Users/jules', '/Users/jules/dev', '/Users/jules/Development'].includes(parent)
+        ? `${parent}/${name}`
+        : parent;
+    }
+    return {
+      current,
+      proposed,
+      create: proposed !== current,
+      repos: project.services
+        .filter((s) => s.parentId === null && s.repo)
+        .map((s) => ({
+          serviceId: s.id,
+          name: s.name,
+          folder: s.folder ?? null,
+          inside: Boolean(s.folder?.startsWith(`${proposed}/`)),
+        })),
+    };
+  },
+  setProjectFolder: async (projectId, path) => {
+    await delay();
+    return save({ ...find(projectId), path, workspace: null, parentFolder: true });
+  },
+  pickFolder: async () => '/Users/jules/dev/halden',
   gitHubProfile: async () => {
     await new Promise((resolve) => setTimeout(resolve, 700));
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
@@ -2790,7 +3002,40 @@ function sampleSource(path: string): string {
   return `${name}\n`;
 }
 
+/** What GitHub says of a demo repository: Tidewater's are the surf school's, the others read as Halden's store. */
 function sampleOverview(path: string): RepoOverview {
+  const store = storeOverview(path);
+  const [owner, name] = path.split('/');
+  if (owner !== 'tidewater-surf') return store;
+  const api = name === 'bookings-api';
+  return {
+    ...store,
+    description: api
+      ? 'Lessons, rentals and payments for the surf school.'
+      : 'The surf school booking app, React Native.',
+    homepage: 'https://tidewater.surf',
+    pages: null,
+    topics: api ? ['bookings', 'fastify', 'postgres', 'typescript'] : ['expo', 'react-native', 'surf', 'typescript'],
+    stars: api ? 4 : 12,
+    forks: 1,
+    watchers: 5,
+    openIssues: api ? 3 : 9,
+    license: null,
+    private: true,
+    languages: [
+      { name: 'TypeScript', bytes: api ? 284_000 : 512_000 },
+      { name: api ? 'PLpgSQL' : 'Swift', bytes: api ? 22_000 : 18_000 },
+      { name: api ? 'Dockerfile' : 'Kotlin', bytes: api ? 1_000 : 9_000 },
+    ],
+    readmeHtml: `<div id="readme" class="md" data-path="README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">${name}</h1></div>
+<p>${api ? 'The bookings API behind the Tidewater app: lessons, board rentals, deposits and the offline sync.' : 'Tidewater on iOS and Android: book a lesson, rent a board, read the tides. <strong>Expo</strong> and React Native.'}</p>
+<div class="markdown-heading"><h2 class="heading-element">Getting started</h2></div>
+<div class="highlight"><pre>pnpm install
+pnpm ${api ? 'dev' : 'start'}</pre></div></article></div>`,
+  };
+}
+
+function storeOverview(path: string): RepoOverview {
   const now = Date.now();
   const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
   const sunday = (() => {

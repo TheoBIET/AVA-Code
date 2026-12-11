@@ -48,7 +48,7 @@ function repo(url: string): Repo | null {
   return { provider: match[1] === 'github.com' ? 'github' : 'gitlab', url, host: match[1], path: match[2] };
 }
 
-function service(id: string, name: string, url: string): Service {
+function service(id: string, name: string, url: string, folder: string | null = null): Service {
   return {
     id,
     name,
@@ -60,6 +60,7 @@ function service(id: string, name: string, url: string): Service {
     workspace: null,
     inspectedAt: null,
     icon: null,
+    folder,
   };
 }
 
@@ -259,7 +260,7 @@ function rawProjects(): Project[] {
         },
       ],
       services: [
-        service('s1', 'Web app', 'https://github.com/halden/store-web'),
+        service('s1', 'Web app', 'https://github.com/halden/store-web', `${HOME}/dev/halden-store`),
         service('s2', 'Payments API', 'https://github.com/halden/payments-api'),
         service('s3', 'Email worker', 'https://gitlab.com/halden/store/email-worker'),
       ],
@@ -424,10 +425,23 @@ function rawProjects(): Project[] {
       createdAt: Date.now() - 50 * day,
       time: timeLog(2),
       timeDetail: hoursLog(2),
+      // The surf school's own GitHub organization, followed: its repositories are cloned side by side in one folder.
+      org: { provider: 'github', login: 'tidewater-surf', linkedAt: Date.now() - 30 * day, dismissed: [] },
+      parentFolder: true,
       services: [
-        service('m1', 'Mobile app', 'https://github.com/halden/tidewater-app'),
-        service('m2', 'Bookings API', 'https://github.com/halden/bookings-api'),
-        service('m3', 'Push notifications', 'https://github.com/halden/tidewater-push'),
+        service(
+          'm1',
+          'Mobile app',
+          'https://github.com/tidewater-surf/tidewater-app',
+          `${HOME}/dev/tidewater/tidewater-app`,
+        ),
+        service(
+          'm2',
+          'Bookings API',
+          'https://github.com/tidewater-surf/bookings-api',
+          `${HOME}/dev/tidewater/bookings-api`,
+        ),
+        service('m3', 'Push notifications', 'https://github.com/tidewater-surf/tidewater-push'),
       ],
       tasks: [
         task('m-t1', 'Offline bookings, synced when back online', 'inProgress', {
@@ -439,7 +453,7 @@ function rawProjects(): Project[] {
           ...p('medium'),
           version: '1.0.0',
           services: ['m1'],
-          pullRequest: 'https://github.com/halden/tidewater-app/pull/64',
+          pullRequest: 'https://github.com/tidewater-surf/tidewater-app/pull/64',
         }),
         task('m-t3', 'Reminder the evening before a lesson', 'todo', {
           ...p('medium'),
@@ -603,13 +617,23 @@ export const sampleSessions: Record<string, Session[]> = {
       ago: 23 * 24 * hour,
     }),
   ],
+  // Tidewater's sessions are worktrees of its two clones, each in the sessions folder of its repository.
   tidewater: [
-    session('tidewater', 'Offline bookings', 'claude', {
+    session('tidewater-app', 'Offline bookings', 'claude', {
       taskId: 'm-t1',
+      serviceId: 'm1',
       changes: 7,
       ahead: 2,
       subject: 'Queue bookings made offline',
       ago: 40 * 60_000,
+    }),
+    session('bookings-api', 'Sync endpoint', 'codex', {
+      taskId: 'm-t1',
+      serviceId: 'm2',
+      changes: 2,
+      ahead: 3,
+      subject: 'Accept a batch of offline bookings',
+      ago: 2 * hour,
     }),
   ],
   atlas: [
@@ -629,7 +653,7 @@ export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: num
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/stripe-elements`, elapsed: 3_811, cpu: 12.3, memory: 1.24e9 },
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/apple-pay`, elapsed: 1_250, cpu: 8.4, memory: 930e6 },
   { kind: 'codex', cwd: `${SESSIONS}/halden-store/partial-refunds`, elapsed: 11_400, cpu: 0.4, memory: 412e6 },
-  { kind: 'claude', cwd: `${SESSIONS}/tidewater/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
+  { kind: 'claude', cwd: `${SESSIONS}/tidewater-app/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
   { kind: 'claude', cwd: `${SESSIONS}/atlas/search-v2`, elapsed: 430, cpu: 2.2, memory: 540e6 },
 ];
 

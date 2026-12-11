@@ -47,6 +47,7 @@ mod rail;
 mod railway;
 mod repo;
 mod repo_overview;
+mod repos;
 mod scm;
 mod scripts;
 mod sessions;
@@ -418,6 +419,16 @@ pub fn run() {
             rail::set_project_rail,
             repo_overview::project_versions,
             repo_overview::project_releases,
+            repos::locate_service_folders,
+            repos::link_project_org,
+            repos::dismiss_org_repos,
+            repos::set_repo_focus,
+            repos::clone_service,
+            repos::folder_plan,
+            repos::set_project_folder,
+            repos::pick_folder,
+            github::github_owners,
+            github::github_owner_repos,
             tasks::save_task_view,
             tasks::delete_task_view,
             sessions::git_fetch,

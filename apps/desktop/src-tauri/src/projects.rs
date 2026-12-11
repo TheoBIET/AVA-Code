@@ -18,23 +18,26 @@ pub fn list_projects(store: State<'_, Store>) -> Vec<Project> {
 }
 
 /// Creates a project with a new folder of its own, in the developer folder (`~/Development` when it exists), made a
-/// git repository so agents can branch and commit from the start, and its folder in the agents' memory vault.
+/// git repository so agents can branch and commit from the start, and its folder in the agents' memory vault. A project
+/// of `several` repositories gets a plain folder: their clones go in it.
 #[tauri::command]
 pub fn create_project(
     store: State<'_, Store>,
     settings: State<'_, crate::user_settings::SettingsPath>,
     name: String,
     description: Option<String>,
+    several: Option<bool>,
 ) -> Result<Project> {
     let name = required(name, "project name")?;
-    let dir = new_folder(&crate::folders::default_root(), &name)?;
+    let dir = new_folder(&crate::folders::default_root(), &name, !several.unwrap_or(false))?;
     let mut project = new_project(&store, name, Some(dir.to_string_lossy().into_owned()))?;
     crate::memory::project_added(&settings.0, &project.name);
     let description = description.unwrap_or_default().trim().to_owned();
-    if !description.is_empty() {
+    if !description.is_empty() || several == Some(true) {
         project = store.write(|d| {
             let p = find(d, &project.id)?;
             p.description = description;
+            p.parent_folder = several == Some(true);
             Ok(p.clone())
         })?;
     }
@@ -70,6 +73,9 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             integrations: Vec::new(),
             dismissed_integrations: Vec::new(),
             task_seq: 0,
+            org: None,
+            repo_focus: None,
+            parent_folder: false,
         };
         let id = project.id.clone();
         d.projects.push(project);
@@ -79,8 +85,8 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
     })
 }
 
-/// `root/<name as a slug>`, `-2`, `-3`… if taken, created and `git init`-ed.
-fn new_folder(root: &std::path::Path, name: &str) -> Result<std::path::PathBuf> {
+/// `root/<name as a slug>`, `-2`, `-3`… if taken, created and `git init`-ed when `init`.
+fn new_folder(root: &std::path::Path, name: &str, init: bool) -> Result<std::path::PathBuf> {
     let slug = slug(name);
     let slug = if slug.is_empty() { "project".to_owned() } else { slug };
     let dir = (1..1000)
@@ -94,6 +100,9 @@ fn new_folder(root: &std::path::Path, name: &str) -> Result<std::path::PathBuf> 
         .find(|p| !p.exists())
         .ok_or("No free folder name for this project.")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    if !init {
+        return Ok(dir);
+    }
     let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
     let status = std::process::Command::new(git)
         .args(["init", "--quiet"])
@@ -184,7 +193,9 @@ pub fn add_service(
             workspace: None,
             inspected_at: None,
             icon: None,
+            folder: None,
         });
+        crate::repos::locate(project);
         Ok(project.clone())
     })
 }
@@ -214,6 +225,7 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
                 workspace: None,
                 inspected_at: None,
                 icon: None,
+                folder: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -223,6 +235,7 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
             record(project, "serviceAdded", None, Some(service.name.clone()));
         }
         project.services.extend(services);
+        crate::repos::locate(project);
         Ok(project.clone())
     })
 }
@@ -631,8 +644,8 @@ mod tests {
         assert_eq!(slug("  AVA Code! "), "ava-code");
         assert_eq!(slug("Été 2026"), "ete-2026");
         let root = std::env::temp_dir().join(format!("ava-new-{}", std::process::id()));
-        let a = new_folder(&root, "My App").unwrap();
-        let b = new_folder(&root, "My App").unwrap();
+        let a = new_folder(&root, "My App", true).unwrap();
+        let b = new_folder(&root, "My App", true).unwrap();
         assert!(a.ends_with("my-app") && b.ends_with("my-app-2"));
         assert!(a.join(".git").is_dir());
         std::fs::remove_dir_all(&root).unwrap();

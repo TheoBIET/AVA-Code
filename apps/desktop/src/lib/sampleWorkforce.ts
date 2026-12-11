@@ -281,7 +281,7 @@ export function sampleEvents(): AgentEvent[] {
     event(70_000, '', 'testing', 'xcodebuild test -scheme Tidewater', {
       memberId: null,
       projectId: 'sample-tidewater',
-      cwd: '/Users/jules/ava/sessions/tidewater/offline-bookings',
+      cwd: '/Users/jules/ava/sessions/tidewater-app/offline-bookings',
     }),
     event(25_000, '', 'reading', 'packages/search/synonyms.json', {
       memberId: null,
