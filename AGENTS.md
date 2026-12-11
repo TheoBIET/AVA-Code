@@ -62,7 +62,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
 - `docs/HANDOFF.md`: current state and next ideas. Read it first when you pick up the work.
 - `DESIGN.md`: the visual direction (glass over a calm graphite canvas, lit by the project). Read it before touching the UI.
-- `packages/theme/theme.css`: colour tokens, light and dark.
+- `packages/theme/theme.css`: colour tokens, light and dark; `kit.css`: glass, squircle, press and motion utilities.
+- `packages/ui` (`@ava/ui`): the components the desktop app and the sync server's console share (buttons, plates,
+  agent marks, bot faces, status icons, skeletons).
+- `apps/sync-server` (`ava-sync`): the shared boards' server; `apps/console`: its admin console (React), built into it.
 - `pnpm dev:web`: the UI alone in a browser, on an in-memory sample backend (`lib/browserBackend.ts`), for fast UI
   iteration without rebuilding Rust.
   Its data are the demo projects of `lib/sampleData.ts` (Halden, a made-up company): keep them believable, they are
