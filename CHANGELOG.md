@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.36 (2026-12-11)
+
+- **Every view of a project in the sidebar**: Overview, Tasks, Code, Releases, Memory, Team, Skills & MCP and Railway are always listed; the More menu is gone.
+
 ## 0.4.0-exp.35 (2026-12-11)
 
 - **The sidebar keeps one size everywhere**: full or folded is a single choice (⌥⌘B), remembered; the Code tab no longer folds it on its own.
