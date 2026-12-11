@@ -84,7 +84,7 @@ the Sessions view, task cards (pill and foot line), the chat's bar, the team, th
   for you**, mint **done**, nothing **idle**. Only waiting pulses, and only where `pulse` asks (the sidebar's
   sessions).
 
-40 px on Home, 24 in the sidebar (grid and list), 28 in the rail, 16 to 22 inline. Under 24 px the logo stands
+40 px on Home, 28 in the sidebar (grid and list) and in the rail, 16 to 22 inline. Under 24 px the logo stands
 alone, without its tile; under 22 a bot loses its provider badge for the dot. The badge's ring takes the colour of
 what it sits on.
 
@@ -143,7 +143,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   **Home**, a labelled pill with the app icon picked in Appearance cut round (never one more squircle among the
   projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
   One size scale for every mark of the sidebar and the rail (`styles.css`, `MARK` in `SidebarSlot.tsx`): `mark-sm`,
-  24 px on a 30 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
+  28 px on a 34 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
   list, the rings, the New project tile, you); `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus
   the + and ⌘K as 28 px squircles). Logos fill their squircle edge to edge; badges are 14 px in the sidebar, 16 in
   the rail. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of

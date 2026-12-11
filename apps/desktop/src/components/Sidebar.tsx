@@ -545,9 +545,9 @@ function SharedBadge() {
   return (
     <span
       aria-hidden
-      className="pointer-events-none absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-glass-ring"
+      className="pointer-events-none absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-glass-ring shadow-[0_0_0_1.5px_var(--color-surface)]"
     >
-      <Users className="size-2.5 text-muted" />
+      <Users className="size-2.5 text-foreground" />
     </span>
   );
 }

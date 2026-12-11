@@ -420,8 +420,8 @@ textarea {
  * in numbers, for what draws itself at a size in pixels.
  */
 @theme {
-  --spacing-mark-sm: 24px;
-  --spacing-target-sm: 30px;
+  --spacing-mark-sm: 28px;
+  --spacing-target-sm: 34px;
   --spacing-mark-md: 28px;
   --spacing-target-md: 40px;
 }
