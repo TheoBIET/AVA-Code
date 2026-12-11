@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.38 (2026-12-11)
+
+- **Nicer scrollbars**: thin and rounded, with no grey track, quiet until you hover them; a side column that sticks while you scroll (Overview, Hermes, profile) shows no second bar.
+
 ## 0.4.0-exp.37 (2026-12-11)
 
 - **Sidebar marks back to 28 px**: project logos, sessions, rings and your avatar are one size again, a little larger, in the open sidebar as in the rail; a shared project's badge is readable.
