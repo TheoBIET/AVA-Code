@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, type Encoding, type Eol, errorMessage } from './api';
+import { keyLabel } from './platform';
 
 /**
  * A tab of the Code tab: a file (a preview tab, from one click in the explorer, gives way to the next file opened, as
@@ -10,7 +11,7 @@ import { api, type Encoding, type Eol, errorMessage } from './api';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'browser' | 'docker' | 'diff' | 'changes';
+  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -25,6 +26,13 @@ export type EditorTab = {
   conversation?: string | null;
   /** When an agent tab opened (ISO), to find the conversation Codex started. */
   started?: string | null;
+  /** The team member the agent runs as. */
+  member?: string | null;
+  /** A chat resumes its conversation even before it has said anything (it began in a terminal, or was cut off). */
+  resume?: boolean;
+  /** A chat's first message, sent once it is ready (the resume note), and a note shown first. */
+  prompt?: string | null;
+  notice?: string | null;
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
@@ -32,13 +40,23 @@ export type EditorTab = {
   staged?: boolean;
   /** Pinned: first in its group, never closed with the others. */
   pinned?: boolean;
+  /**
+   * The session (worktree) a page or a diff belongs to; null is the project's folder. A terminal's is `workspace`, a
+   * file's the worktree whose list it is in.
+   */
+  session?: string | null;
 };
+
+/** Tabs that go with the session they were opened in when another is chosen; the others are made again on demand. */
+const KEPT_KINDS = new Set(['terminal', 'chat', 'browser', 'diff']);
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
 export const isFilePath = (path: string) =>
   !path.startsWith('terminal:') &&
+  !path.startsWith('chat:') &&
   !path.startsWith('browser-') &&
   !path.startsWith('docker:') &&
+  !path.startsWith('simulator-') &&
   !path.startsWith('diff:') &&
   !path.startsWith('changes:') &&
   !path.startsWith('staged:');
@@ -90,13 +108,21 @@ type Layout = { tabs: EditorTab[]; groups: EditorGroup[]; focus: number; directi
  * editor (each with its tabs; a file can show in several, a terminal or a page in one). The list is remembered per
  * project; files are read again when AVA comes back to the front, unless they have unsaved changes.
  */
-export function useEditor(projectId: string, workspace: string | null, canRead: boolean) {
-  // Files are remembered per worktree; browser tabs per project; terminals end with the app.
+export function useEditor(projectId: string, workspace: string | null, canRead: boolean, home: string | null = null) {
+  // Each session (the project's folder, or a worktree) has its own tabs, as in Orca: files are remembered per worktree,
+  // pages per project with their session; terminals end with the app. Another session's terminals keep running,
+  // hidden.
   const key = `ava.editor.${projectId}${workspace ? `:${workspace}` : ''}`;
+  const session = workspace === home ? null : workspace;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const homeRef = useRef(home);
+  homeRef.current = home;
   const [layout, setLayout] = useState<Layout>(() => {
     const saved = stored(key);
     const tabs = [...saved.tabs, ...storedBrowsers(projectId)];
-    return { tabs, ...arranged(tabs, saved), focus: 0 };
+    const here = tabs.filter((t) => belongs(t, session, home));
+    return { tabs, ...arranged(here, saved), focus: 0 };
   });
   const { tabs, groups, focus, direction } = layout;
   const active = groups[focus]?.active ?? null;
@@ -118,25 +144,31 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     else keeping.current.set(path, window.setTimeout(write, 400));
   }, []);
 
-  // Another worktree: its own files, the same terminals and browser tabs, the same groups.
+  // Another session: its own tabs and groups, as it was left. The one left keeps its terminals, pages and diffs, hidden.
   const shownKey = useRef(key);
+  const shownSession = useRef(session);
+  const parked = useRef(new Map<string, Pick<Layout, 'groups' | 'focus' | 'direction'>>());
   useEffect(() => {
     if (shownKey.current === key) return;
+    const left = shownSession.current;
     shownKey.current = key;
+    shownSession.current = session;
     const next = stored(key);
     loaded.current.clear();
     setBuffers(new Map());
     setLayout((l) => {
-      const kept = l.tabs.filter((t) => !isFile(t));
-      const keep = (paths: string[]) => paths.filter((p) => kept.some((t) => t.path === p));
-      const shown = l.groups.map((g, i) => {
-        const paths = i === 0 ? [...next.tabs.map((t) => t.path), ...keep(g.paths)] : keep(g.paths);
-        const active = i === 0 && next.active ? next.active : g.active;
-        return { ...g, paths, active: active && paths.includes(active) ? active : (paths[0] ?? null) };
+      parked.current.set(left ?? '', { groups: l.groups, focus: l.focus, direction: l.direction });
+      // The tabs of every session but files: those come from the new session's list.
+      const kept = l.tabs.filter((t) => {
+        if (isFile(t)) return false;
+        return KEPT_KINDS.has(t.kind ?? '') || !belongs(t, left, home);
       });
-      return { ...l, tabs: [...next.tabs, ...kept], groups: shown };
+      const tabs = [...next.tabs, ...kept];
+      const here = tabs.filter((t) => belongs(t, session, home));
+      const back = parked.current.get(session ?? '');
+      return { tabs, ...shownFor(here, back, next) };
     });
-  }, [key]);
+  }, [key, session, home]);
 
   useEffect(() => {
     if (shownKey.current !== key) return;
@@ -150,7 +182,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     );
     const browsers = tabs
       .filter((t) => t.kind === 'browser')
-      .map((t) => ({ path: t.path, url: t.url, title: t.title }));
+      .map((t) => ({ path: t.path, url: t.url, title: t.title, session: t.session ?? null }));
     localStorage.setItem(`ava.browsers.${projectId}`, JSON.stringify(browsers));
   }, [key, projectId, tabs, active, groups, direction]);
 
@@ -264,15 +296,24 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     }
   }, []);
 
-  /** A new tab in the focused group. */
+  /**
+   * A new tab in the focused group, in the session on screen. A tab of another session (an agent resumed there) waits,
+   * hidden, for that session.
+   */
   const add = useCallback((tab: EditorTab) => {
+    const here = sessionRef.current;
+    const stamped: EditorTab =
+      tab.kind === 'terminal' || tab.kind === 'chat'
+        ? { ...tab, workspace: tab.workspace ?? here }
+        : { ...tab, session: tab.session ?? here };
     setLayout((l) => {
       const g = l.groups[l.focus];
       if (!g) return l;
+      if (!belongs(stamped, here, homeRef.current)) return { ...l, tabs: [...l.tabs, stamped] };
       return {
         ...l,
-        tabs: [...l.tabs, tab],
-        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, tab.path], active: tab.path }),
+        tabs: [...l.tabs, stamped],
+        groups: replace(l.groups, l.focus, { ...g, paths: [...g.paths, stamped.path], active: stamped.path }),
       };
     });
   }, []);
@@ -286,6 +327,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       agent: string | null = null,
       inWorkspace: string | null = null,
       conversation: string | null = null,
+      member: string | null = null,
     ) => {
       const path = `terminal:${crypto.randomUUID()}`;
       const started = agent ? new Date().toISOString() : null;
@@ -300,10 +342,85 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
         workspace: inWorkspace,
         conversation,
         started,
+        member,
       });
       return path;
     },
     [add],
+  );
+
+  /** A chat with an agent, in the current folder. `chatId` brings back a transcript (an agent cut off by a restart). */
+  const openChat = useCallback(
+    (
+      title: string,
+      agent: string,
+      inWorkspace: string | null,
+      conversation: string | null = null,
+      more: Pick<EditorTab, 'resume' | 'prompt' | 'notice'> & { chatId?: string } = {},
+    ) => {
+      const { chatId, ...rest } = more;
+      const path = `chat:${chatId ?? crypto.randomUUID()}`;
+      add({
+        path,
+        preview: false,
+        kind: 'chat',
+        title,
+        agent,
+        workspace: inWorkspace,
+        conversation,
+        started: new Date().toISOString(),
+        ...rest,
+      });
+      return path;
+    },
+    [add],
+  );
+
+  /** The conversation a chat found (its first line says which). */
+  const setConversation = useCallback((path: string, conversation: string) => {
+    setLayout((l) =>
+      l.tabs.some((t) => t.path === path && t.conversation !== conversation)
+        ? { ...l, tabs: l.tabs.map((t) => (t.path === path ? { ...t, conversation } : t)) }
+        : l,
+    );
+  }, []);
+
+  /**
+   * An agent's tab becomes a chat or a terminal on the same conversation, in the same place. `command` is the
+   * terminal's arguments (resuming `conversation`); a chat resumes it by itself.
+   */
+  const setInterface = useCallback(
+    (path: string, kind: 'chat' | 'terminal', conversation: string, command: string[]) => {
+      const next = `${kind}:${crypto.randomUUID()}`;
+      setLayout((l) => {
+        const tab = l.tabs.find((t) => t.path === path);
+        if (!tab) return l;
+        const changed: EditorTab =
+          kind === 'terminal'
+            ? { ...tab, path: next, kind, command, conversation, resume: undefined, prompt: null, notice: null }
+            : {
+                ...tab,
+                path: next,
+                kind,
+                command: null,
+                conversation,
+                resume: true,
+                prompt: null,
+                notice: 'Continued from the terminal; earlier messages are in the conversation.',
+              };
+        return {
+          ...l,
+          tabs: l.tabs.map((t) => (t.path === path ? changed : t)),
+          groups: l.groups.map((g) => ({
+            ...g,
+            paths: g.paths.map((p) => (p === path ? next : p)),
+            active: g.active === path ? next : g.active,
+          })),
+        };
+      });
+      return next;
+    },
+    [],
   );
 
   const openBrowser = useCallback(
@@ -314,6 +431,16 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     },
     [add],
   );
+
+  /** A new simulator tab: its own device and view. */
+  const openSimulator = useCallback(() => {
+    add({
+      path: `simulator-${crypto.randomUUID().slice(0, 8)}`,
+      preview: false,
+      kind: 'simulator',
+      title: 'Simulator',
+    });
+  }, [add]);
 
   /** A file's git changes, staged or not, in a tab of the focused group; shown again if already open. */
   const openChanges = useCallback((file: string, staged: boolean) => {
@@ -423,7 +550,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     setLayout((l) => {
       const g =
         at ?? (l.groups[l.focus]?.paths.includes(path) ? l.focus : l.groups.findIndex((x) => x.paths.includes(path)));
-      return g < 0 ? l : without(l, g, path);
+      // A tab of another session (its agent ended there) is in no group: it just goes.
+      if (g < 0) return l.tabs.some((t) => t.path === path) ? { ...l, tabs: l.tabs.filter((t) => t.path !== path) } : l;
+      return without(l, g, path);
     });
   }, []);
 
@@ -439,7 +568,13 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       let next = l;
       g.paths.forEach((p, index) => {
         const t = l.tabs.find((x) => x.path === p);
-        if (!which(p, index, g.paths) || t?.pinned || t?.kind === 'terminal' || dirty(buffersRef.current.get(p)))
+        if (
+          !which(p, index, g.paths) ||
+          t?.pinned ||
+          t?.kind === 'terminal' ||
+          t?.kind === 'chat' ||
+          dirty(buffersRef.current.get(p))
+        )
           return;
         next = without(
           next,
@@ -600,7 +735,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       if (!buffer || text === null || (text === buffer.saved && !buffer.reformatted)) return true;
       // Changed on disk meanwhile: never overwritten without being asked.
       if (buffer.conflict && !overwrite) {
-        setError(`${path} changed on disk: save it with ⌘S to choose which version to keep.`);
+        setError(`${path} changed on disk: save it with ${keyLabel('⌘S')} to choose which version to keep.`);
         return false;
       }
       try {
@@ -665,7 +800,11 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     focusGroup,
     open,
     openTerminal,
+    openChat,
+    setConversation,
+    setInterface,
     openBrowser,
+    openSimulator,
     openDocker,
     openDiff,
     openChanges,
@@ -806,6 +945,7 @@ function storedBrowsers(projectId: string): EditorTab[] {
               kind: 'browser' as const,
               url: t.url,
               title: 'title' in t && typeof t.title === 'string' ? t.title : t.url,
+              session: 'session' in t && typeof t.session === 'string' ? t.session : null,
             },
           ]
         : [],
@@ -821,6 +961,46 @@ type Stored = {
   groups?: { paths: string[]; active: string | null }[];
   direction?: SplitDirection;
 };
+
+/**
+ * Whether a tab shows in a session (null: the project's folder, `home`). Files always do: each session has its own
+ * list. A terminal goes with the folder it runs in, anything else with the session it was opened in.
+ */
+function belongs(tab: EditorTab, session: string | null, home: string | null): boolean {
+  if (isFile(tab)) return true;
+  const own = tab.kind === 'terminal' || tab.kind === 'chat' ? (tab.workspace ?? null) : (tab.session ?? null);
+  return (own === home ? null : own) === session;
+}
+
+/**
+ * A session's groups: as it was left in this run of AVA, else as remembered; tabs since closed go, and its tabs no
+ * group holds (an agent started for it meanwhile) join the first.
+ */
+function shownFor(
+  tabs: EditorTab[],
+  back: Pick<Layout, 'groups' | 'focus' | 'direction'> | undefined,
+  saved: Stored,
+): Pick<Layout, 'groups' | 'focus' | 'direction'> {
+  if (!back) return { ...arranged(tabs, saved), focus: 0 };
+  const open = new Set(tabs.map((t) => t.path));
+  // Each group keeps its tabs still open, files included: a split stays a split. Files opened since go to the first.
+  let groups = back.groups
+    .map((g) => {
+      const paths = g.paths.filter((p) => open.has(p));
+      return { ...g, paths, active: g.active && paths.includes(g.active) ? g.active : (paths[0] ?? null) };
+    })
+    .filter((g, i) => i === 0 || g.paths.length > 0);
+  if (groups.length === 0) groups = [group([], null)];
+  const placed = new Set(groups.flatMap((g) => g.paths));
+  const first = groups[0];
+  if (first) {
+    const missing = tabs.map((t) => t.path).filter((p) => !placed.has(p));
+    first.paths = [...first.paths, ...missing];
+    if (saved.active && first.paths.includes(saved.active)) first.active = saved.active;
+    first.active ??= first.paths[0] ?? null;
+  }
+  return { groups, focus: Math.min(back.focus, groups.length - 1), direction: back.direction };
+}
 
 /** The groups as last left: each keeps the tabs still open; a tab in none goes to the first. */
 function arranged(tabs: EditorTab[], saved: Stored): { groups: EditorGroup[]; direction: SplitDirection } {

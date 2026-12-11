@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ImageIcon } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 import type { Banner, Project } from '@/lib/api';
 
@@ -27,19 +27,37 @@ const DEFAULT: Banner = { kind: 'pattern', pattern: 'rings', color: 'auto' };
 
 /**
  * The cover above a project's overview: a pattern in a colour (by default rings in a hue drawn from the project id,
- * so each project keeps its own), or an image. With `onChange`, hovering shows "Change cover".
+ * so each project keeps its own), or an image, on a plate lit from the top left by the project's light. The art sits
+ * in its own clip so the overview can slide it for parallax (`--cover-shift`). With `onChange`, hovering shows
+ * "Change cover".
  */
-export function ProjectBanner({ project, onChange }: { project: Project; onChange?: (banner: Banner | null) => void }) {
+export function ProjectBanner({
+  project,
+  onChange,
+  pickerFooter,
+  className = '',
+}: {
+  project: Project;
+  className?: string;
+  onChange?: (banner: Banner | null) => void;
+  /** Under the cover picker's choices. */
+  pickerFooter?: ReactNode;
+}) {
   const [picking, setPicking] = useState(false);
   const banner = project.banner ?? DEFAULT;
 
   return (
-    <div className="group relative h-36 shrink-0">
-      {banner.kind === 'image' ? (
-        <img src={banner.url} alt="" className="block size-full object-cover" draggable={false} />
-      ) : (
-        <PatternArt pattern={banner.pattern} color={banner.color} seed={project.id} className="block size-full" />
-      )}
+    <div className={`group relative h-36 shrink-0 ${className}`}>
+      <div className="cover-art absolute inset-0 overflow-hidden rounded-[inherit]">
+        <div className="cover-shift absolute inset-x-0 -top-6 -bottom-6">
+          {banner.kind === 'image' ? (
+            <img src={banner.url} alt="" className="block size-full object-cover" draggable={false} />
+          ) : (
+            <PatternArt pattern={banner.pattern} color={banner.color} seed={project.id} className="block size-full" />
+          )}
+        </div>
+        <span aria-hidden className="cover-light pointer-events-none absolute inset-0" />
+      </div>
       {banner.kind === 'image' && banner.credit && (
         <button
           type="button"
@@ -56,7 +74,7 @@ export function ProjectBanner({ project, onChange }: { project: Project; onChang
             type="button"
             aria-expanded={picking}
             onClick={() => setPicking((p) => !p)}
-            className={`flex h-7 items-center gap-1.5 rounded-md bg-panel/85 px-2.5 text-[13px] text-muted shadow-sm backdrop-blur transition-opacity duration-150 hover:text-foreground ${picking ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}
+            className={`glass relative flex h-7 items-center gap-1.5 rounded-control px-2.5 text-[13px] text-muted transition-opacity duration-150 hover:text-foreground ${picking ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}
           >
             <ImageIcon className="size-3.5" /> Change cover
           </button>
@@ -66,6 +84,7 @@ export function ProjectBanner({ project, onChange }: { project: Project; onChang
               current={banner}
               onPick={(next) => onChange(next)}
               onClose={() => setPicking(false)}
+              footer={pickerFooter}
             />
           )}
         </div>
@@ -149,6 +168,17 @@ export function inkFor(color: string, seed: string): (share: number) => string {
   const hue = choice ?? Math.round(mulberry32(fnv1a(seed))() * 360);
   const chroma = choice === -1 ? 0 : 0.11;
   return (share) => `color-mix(in oklch, oklch(0.62 ${chroma} ${Math.max(hue, 0)}) ${share}%, var(--color-panel))`;
+}
+
+/**
+ * The project's own colour, for the window's light: its cover's hue (or the one drawn from its id), a little brighter
+ * than the cover's ink so the wash reads in light and dark. A gray cover gives a quiet slate.
+ */
+export function projectColor(project: Pick<Project, 'id' | 'banner'>): string {
+  const color = project.banner?.kind === 'pattern' ? project.banner.color : 'auto';
+  const choice = COLORS.find((c) => c.id === color)?.hue ?? null;
+  const hue = choice ?? Math.round(mulberry32(fnv1a(project.id))() * 360);
+  return choice === -1 ? 'oklch(0.6 0.02 260)' : `oklch(0.64 0.13 ${hue})`;
 }
 
 /** A sine across the banner. */

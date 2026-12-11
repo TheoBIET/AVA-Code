@@ -1,7 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-import type { Project } from './api';
+import type { ChatEvent, Project } from './api';
 
 /** Terminals, browser tabs and Docker need the app; in a plain browser (`pnpm dev:web`) they say so. */
 export const native = isTauri();
@@ -20,11 +20,19 @@ export async function terminalOpen(
   cols: number,
   rows: number,
   onData: (bytes: Uint8Array) => void,
+  /** A team member: it runs on its own runtime, as itself. */
+  member: string | null = null,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, dir, cols, rows, output });
+  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output });
+}
+
+/** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
+export async function terminalStageDrop(file: File): Promise<string> {
+  if (!native) needsApp();
+  return invoke('terminal_stage_drop', await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } });
 }
 
 export const terminalWrite = (id: number, data: string) => invoke<void>('terminal_write', { id, data });
@@ -37,6 +45,40 @@ export function onTerminalExit(handler: (id: number, code: number | null) => voi
   return listen<{ id: number; code: number | null }>('terminal-exit', (e) => handler(e.payload.id, e.payload.code));
 }
 
+// Chats with agents.
+
+export type ChatStart = {
+  projectId: string;
+  chatId: string;
+  agent: string;
+  workspace: string | null;
+  conversation: string | null;
+  /** The conversation already has messages (or began in a terminal): resume it instead of starting it. */
+  resume: boolean;
+  /** Claude Code's permission mode or Codex's approval setting. */
+  mode: string | null;
+  /** A note the chat starts with. */
+  notice: string | null;
+  /** The model and reasoning effort picked in the chat; null leaves the agent's own. */
+  model: string | null;
+  effort: string | null;
+};
+
+export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {
+  if (!native) needsApp();
+  const events = new Channel<ChatEvent>();
+  events.onmessage = onEvent;
+  return invoke('chat_open', { ...start, events });
+}
+export const chatSend = (id: number, text: string, attachments: string[] = []) =>
+  invoke<void>('chat_send', { id, text, attachments });
+export const chatAnswer = (id: number, request: string, allow: boolean, always: boolean) =>
+  invoke<void>('chat_answer', { id, request, allow, always });
+export const chatInterrupt = (id: number) => invoke<void>('chat_interrupt', { id });
+export const chatClose = (id: number) => invoke<void>('chat_close', { id });
+export const chatHistory = (chatId: string) =>
+  native ? invoke<ChatEvent[]>('chat_history', { chatId }) : Promise.resolve<ChatEvent[]>([]);
+
 // Browser tabs.
 
 export type BrowserEvent =
@@ -46,9 +88,10 @@ export type BrowserEvent =
 
 export type Bounds = { x: number; y: number; width: number; height: number };
 
-export async function browserOpen(label: string, url: string, bounds: Bounds): Promise<string> {
+/** `radius` rounds the view's corners: a native view ignores the page's CSS. */
+export async function browserOpen(label: string, url: string, bounds: Bounds, radius?: number): Promise<string> {
   if (!native) needsApp();
-  return invoke('browser_open', { label, url, ...bounds });
+  return invoke('browser_open', { label, url, ...bounds, radius: radius ?? null });
 }
 export const browserBounds = (label: string, bounds: Bounds, visible: boolean) =>
   invoke<void>('browser_bounds', { label, ...bounds, visible });
@@ -154,6 +197,106 @@ function sampleStats(): DockerStats[] {
 export async function dockerAction(kind: DockerKind, target: string, action: string): Promise<void> {
   if (!native) return;
   return invoke('docker_action', { kind, target, action });
+}
+
+// Simulators and emulators.
+
+/** settings.json: the device the Simulator tab opens on, the address it offers, and how often it reads the screen. */
+export const SIMULATOR_DEVICE_KEY = 'simulator.device';
+export const SIMULATOR_ADDRESS_KEY = 'simulator.address';
+export const SIMULATOR_REFRESH_KEY = 'simulator.refreshMs';
+export const DEFAULT_ADDRESS = 'localhost:3000';
+export const DEFAULT_REFRESH_MS = 300;
+
+export type SimulatorDevice = {
+  id: string;
+  name: string;
+  platform: 'ios' | 'android';
+  runtime: string;
+  form: 'phone' | 'tablet';
+  state: 'booted' | 'booting' | 'shutdown';
+};
+export type SimulatorOverview = {
+  devices: SimulatorDevice[];
+  missing: string[];
+  available: boolean;
+  /** Xcode's developer folder, when its simulators can be listed. */
+  xcode: string | null;
+  /** The Android SDK's folder, where adb was found. */
+  androidSdk: string | null;
+};
+
+const NO_ANDROID_SAMPLE =
+  'Android emulators need the Android SDK: install Android Studio, then create a device in its Device Manager.';
+
+/** The demo's two iPhones: the first starts shut down, and booting it in the demo only flips its state. */
+const sampleSimulators: SimulatorDevice[] = [
+  { id: 'demo-iphone', name: 'iPhone 16 Pro', platform: 'ios', runtime: 'iOS 18.6', form: 'phone', state: 'booted' },
+  { id: 'demo-iphone-se', name: 'iPhone 16e', platform: 'ios', runtime: 'iOS 18.6', form: 'phone', state: 'shutdown' },
+];
+
+export async function simulatorOverview(): Promise<SimulatorOverview> {
+  if (!native) {
+    return {
+      devices: sampleSimulators,
+      missing: [NO_ANDROID_SAMPLE],
+      available: true,
+      xcode: '/Applications/Xcode.app/Contents/Developer',
+      androidSdk: null,
+    };
+  }
+  return invoke('simulator_overview');
+}
+
+export async function simulatorAction(device: SimulatorDevice, action: 'boot' | 'shutdown'): Promise<void> {
+  if (!native) {
+    const sample = sampleSimulators.find((d) => d.id === device.id);
+    if (sample) sample.state = action === 'boot' ? 'booted' : 'shutdown';
+    return;
+  }
+  return invoke('simulator_action', { id: device.id, platform: device.platform, action });
+}
+
+export async function simulatorOpenUrl(device: SimulatorDevice, url: string): Promise<void> {
+  if (!native) return;
+  return invoke('simulator_open_url', { id: device.id, platform: device.platform, url });
+}
+
+/** The screen as a data URL. */
+export async function simulatorScreenshot(device: SimulatorDevice): Promise<string> {
+  if (!native) return sampleScreen(device);
+  return invoke('simulator_screenshot', { id: device.id, platform: device.platform });
+}
+
+export async function simulatorOpenApp(): Promise<void> {
+  if (!native) return;
+  return invoke('simulator_open_app');
+}
+
+/** A drawn stand-in for the demo: a storefront's home screen, in theme-neutral greys and one blue. */
+function sampleScreen(device: SimulatorDevice): string {
+  const [w, h] = device.form === 'tablet' ? [820, 1180] : [390, 844];
+  const cards = [0, 1, 2]
+    .map(
+      (i) =>
+        `<rect x="20" y="${300 + i * 150}" width="${w - 40}" height="130" rx="16" fill="#f1f3f5"/>` +
+        `<rect x="36" y="${316 + i * 150}" width="98" height="98" rx="12" fill="#d9dee3"/>` +
+        `<rect x="150" y="${330 + i * 150}" width="140" height="12" rx="6" fill="#adb5bd"/>` +
+        `<rect x="150" y="${356 + i * 150}" width="90" height="10" rx="5" fill="#ced4da"/>` +
+        `<rect x="150" y="${392 + i * 150}" width="60" height="16" rx="8" fill="#3b82f6"/>`,
+    )
+    .join('');
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
+    `<rect width="${w}" height="${h}" fill="#ffffff"/>` +
+    `<rect x="20" y="70" width="160" height="22" rx="8" fill="#212529"/>` +
+    `<rect x="20" y="110" width="${w - 40}" height="44" rx="12" fill="#f1f3f5"/>` +
+    `<rect x="20" y="176" width="${w - 40}" height="96" rx="16" fill="#3b82f6"/>` +
+    `<rect x="40" y="198" width="150" height="14" rx="7" fill="#ffffff" opacity="0.9"/>` +
+    `<rect x="40" y="226" width="100" height="10" rx="5" fill="#ffffff" opacity="0.6"/>` +
+    cards +
+    `<rect x="${w / 2 - 66}" y="${h - 14}" width="132" height="5" rx="3" fill="#212529"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 const SAMPLE_DOCKER: DockerOverview = {
@@ -302,8 +445,28 @@ export function ideWorkspace(folders: string[], editors: unknown[]): void {
 /** Claude Code proposes changes to a file: AVA shows the diff until the user answers. */
 export type IdeDiff = { tab: string; path: string; contents: string };
 
+function isIdeDiff(value: unknown): value is IdeDiff {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'tab' in value &&
+    typeof value.tab === 'string' &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'contents' in value &&
+    typeof value.contents === 'string'
+  );
+}
+
 export function onIdeDiff(open: (diff: IdeDiff) => void, close: (tab: string) => void): () => void {
-  if (!('__TAURI_INTERNALS__' in window)) return () => {};
+  if (!('__TAURI_INTERNALS__' in window)) {
+    // The in-browser demo has no Claude Code: a proposal comes as an `ava:demo-diff` event, to see the review.
+    const demo = (event: Event) => {
+      if (event instanceof CustomEvent && isIdeDiff(event.detail)) open(event.detail);
+    };
+    window.addEventListener('ava:demo-diff', demo);
+    return () => window.removeEventListener('ava:demo-diff', demo);
+  }
   const stops: UnlistenFn[] = [];
   let gone = false;
   const keep = (stop: UnlistenFn) => (gone ? stop() : stops.push(stop));
@@ -331,6 +494,36 @@ export function onIdeOpenFile(handler: (path: string) => void): () => void {
   return () => {
     gone = true;
     stop?.();
+  };
+}
+
+export type SharedEvent = { kind: 'changed' | 'removed' | 'joined'; projectId: string };
+
+/**
+ * A shared project's live state changed (`changed`), the user was removed from one (`removed`), or a request to join
+ * was approved (`joined`).
+ */
+export function onSharedEvent(handler: (event: SharedEvent) => void): () => void {
+  if (!('__TAURI_INTERNALS__' in window)) {
+    const listener = (event: Event) => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the sample backend sends a SharedEvent
+      if (event instanceof CustomEvent) handler(event.detail as SharedEvent);
+    };
+    window.addEventListener('ava-sample-shared', listener);
+    return () => window.removeEventListener('ava-sample-shared', listener);
+  }
+  const stops: UnlistenFn[] = [];
+  let gone = false;
+  const keep = (unlisten: UnlistenFn) => {
+    if (gone) unlisten();
+    else stops.push(unlisten);
+  };
+  void listen<string>('shared-changed', (e) => handler({ kind: 'changed', projectId: e.payload })).then(keep);
+  void listen<string>('shared-removed', (e) => handler({ kind: 'removed', projectId: e.payload })).then(keep);
+  void listen<string>('shared-joined', (e) => handler({ kind: 'joined', projectId: e.payload })).then(keep);
+  return () => {
+    gone = true;
+    for (const stop of stops) stop();
   };
 }
 

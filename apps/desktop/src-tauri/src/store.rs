@@ -24,6 +24,24 @@ pub struct Data {
     pub rail: Vec<crate::rail::RailEntry>,
     #[serde(default)]
     pub settings: Settings,
+    /// The global bots and every project's messages.
+    #[serde(default)]
+    pub workforce: crate::bots::Workforce,
+    /// The companion: its pet, the favourites agents draw theirs from, and the time spent together.
+    #[serde(default)]
+    pub companion: crate::pets::Companion,
+    /// The integrations connected for every project; each project has its own as well.
+    #[serde(default)]
+    pub integrations: Vec<crate::integrations::Integration>,
+    /// Hermes changes AVA could not make yet (it was stopped): made when AVA sees it running.
+    #[serde(default)]
+    pub hermes_pending: Vec<crate::integrations::hermes::Pending>,
+    /// The Hermes installs already cleared of what older versions wrote for integrations.
+    #[serde(default)]
+    pub hermes_migrated: Vec<String>,
+    /// Claude Code's user-scope servers that older versions wrote for global integrations are taken out.
+    #[serde(default)]
+    pub claude_servers_migrated: bool,
 }
 
 /// The user's settings. No secrets: GitHub tokens come from the GitHub CLI when needed.
@@ -44,9 +62,15 @@ pub struct Settings {
     /// The user's page: its layout and the words shown in place of GitHub's.
     #[serde(default)]
     pub profile: Profile,
+    /// Home's dashboard: its widgets and who arranged them.
+    #[serde(default)]
+    pub home: crate::profile::HomeLayout,
     /// Which boards agents may write to through the boards MCP server.
     #[serde(default)]
     pub board_access: crate::board::BoardAccess,
+    /// Requests to join shared projects that their owners have not answered yet.
+    #[serde(default)]
+    pub pending_joins: Vec<crate::sync::PendingJoin>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,9 +89,12 @@ pub struct Project {
     /// The project's website.
     #[serde(default)]
     pub website: Option<String>,
-    /// The website's favicon, as a `data:` URL: the project's logo.
+    /// The website's favicon, as a `data:` URL: the project's logo unless one is picked.
     #[serde(default)]
     pub icon: Option<String>,
+    /// The logo picked for it (an emoji, a symbol in a colour, a picture); `None` shows the favicon.
+    #[serde(default)]
+    pub logo: Option<ServiceIcon>,
     /// The project's folder on this Mac, where its agents run and its skills are installed.
     #[serde(default)]
     pub path: Option<String>,
@@ -92,6 +119,55 @@ pub struct Project {
     /// Saved views of the board.
     #[serde(default)]
     pub views: Vec<crate::tasks::TaskView>,
+    /// What changed on the project itself, oldest first: its name, services and settings. The tasks keep their own.
+    #[serde(default)]
+    pub history: Vec<crate::tasks::Activity>,
+    /// Its team: the bots working on it (global ones by reference, and its private ones).
+    #[serde(default)]
+    pub team: crate::bots::Team,
+    /// The Railway project linked in Settings: its tab shows the environments, services and usage.
+    #[serde(default)]
+    pub railway_project_id: Option<String>,
+    /// Its integrations: which services it has and the names of their keys, which live in the keychain.
+    #[serde(default)]
+    pub integrations: Vec<crate::integrations::Integration>,
+    /// Services of its `.mcp.json` it was told to connect in AVA, and said no.
+    #[serde(default)]
+    pub dismissed_integrations: Vec<String>,
+    /// The prefix of its task keys (`STO` in `STO-12`).
+    #[serde(default)]
+    pub key: String,
+    /// The last task number given; numbers are never reused.
+    #[serde(default)]
+    pub task_seq: u32,
+    /// Set for a shared project: its board lives on this sync server, with the team's.
+    #[serde(default)]
+    pub shared: Option<crate::sync::SharedLink>,
+    /// The GitHub organization (or account) it follows: its repositories can be brought in as services.
+    #[serde(default)]
+    pub org: Option<OrgLink>,
+    /// The service whose repository the one-repo views follow (Source control, the branch, Releases) in a project of
+    /// several; `None` is the project's folder when it is a repository, else the first clone.
+    #[serde(default)]
+    pub repo_focus: Option<String>,
+    /// Its folder holds the clones of its repositories (a project of several), rather than being one of them.
+    #[serde(default)]
+    pub parent_folder: bool,
+}
+
+/// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgLink {
+    /// `github`, the only one for now.
+    pub provider: String,
+    pub login: String,
+    /// When it was followed, in milliseconds since the Unix epoch: repositories created after are suggested.
+    #[serde(default)]
+    pub linked_at: u64,
+    /// Repositories (`owner/name`) the user chose not to add: never suggested again.
+    #[serde(default)]
+    pub dismissed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,13 +196,18 @@ pub struct Service {
     /// The icon chosen for it; `None` shows the one of its stack.
     #[serde(default)]
     pub icon: Option<ServiceIcon>,
+    /// Its repository's clone on this Mac, found under the project's folder or cloned there.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
-/// A service's icon, picked like in Notion: a technology's logo, an emoji, or a plain symbol.
+/// An icon picked like in Notion, for a service or a project: a technology's logo, an emoji, a plain symbol, or an
+/// uploaded picture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceIcon {
-    /// `tech` (a Simple Icons slug), `emoji`, or `symbol` (a Lucide icon name).
+    /// `tech` (a Simple Icons slug), `emoji`, `symbol` (a Lucide icon name), or `image` (a `data:image/…` URL, a
+    /// small square the UI made from the picked file).
     pub kind: String,
     pub value: String,
     /// `#rrggbb`; `None` keeps the logo's own colour, or the text colour for a symbol.
@@ -148,6 +229,10 @@ impl Store {
             Err(err) => return Err(err),
         };
         crate::tasks::migrate(&mut data);
+        // Global bots are on in every project; older files had them join one by one.
+        crate::bots::join_globals(&mut data);
+        // Face is a bot's default avatar: older bots without one get theirs, drawn from their id.
+        crate::bots::backfill_avatars(&mut data);
         Ok(Self {
             path,
             data: Mutex::new(data),
@@ -203,14 +288,26 @@ mod tests {
                     tasks: vec![],
                     website: None,
                     icon: None,
+                    logo: None,
                     path: None,
                     banner: None,
                     sessions: vec![],
                     workspace: None,
                     time: Default::default(),
                     time_detail: Default::default(),
+                    shared: None,
                     settings: Default::default(),
                     views: vec![],
+                    history: vec![],
+                    team: Default::default(),
+                    railway_project_id: None,
+                    integrations: Vec::new(),
+                    dismissed_integrations: Vec::new(),
+                    key: String::new(),
+                    task_seq: 0,
+                    org: None,
+                    repo_focus: None,
+                    parent_folder: false,
                 });
                 Ok(())
             })
@@ -224,5 +321,35 @@ mod tests {
     fn loads_files_missing_new_fields() {
         let data: Data = serde_json::from_str(r#"{"projects":[{"id":"p","name":"A","createdAt":1}]}"#).unwrap();
         assert!(data.projects[0].services.is_empty());
+    }
+
+    #[test]
+    fn old_files_load_without_shared() {
+        let data: Data =
+            serde_json::from_str(r#"{"projects":[{"id":"p","name":"A","createdAt":1}],"settings":{}}"#).unwrap();
+        assert!(data.projects[0].shared.is_none());
+        assert!(data.settings.pending_joins.is_empty());
+    }
+
+    #[test]
+    fn old_files_load_as_projects_of_one_repository() {
+        let data: Data = serde_json::from_str(
+            r#"{"projects":[{"id":"p","name":"A","createdAt":1,"path":"/dev/a",
+                "services":[{"id":"s","name":"web","createdAt":1,"repo":{"provider":"github","url":"https://github.com/a/web","host":"github.com","path":"a/web"}}],
+                "sessions":[{"id":"x","name":"Fix","path":"/s/fix","branch":"fix","base":"main","createdAt":1}]}]}"#,
+        )
+        .unwrap();
+        let p = &data.projects[0];
+        assert!(p.org.is_none() && p.repo_focus.is_none());
+        assert!(p.services[0].folder.is_none());
+        assert!(p.sessions[0].service_id.is_none());
+        let org: Project = serde_json::from_str(
+            r#"{"id":"p","name":"A","createdAt":1,"org":{"provider":"github","login":"halden"},"repoFocus":"s"}"#,
+        )
+        .unwrap();
+        let link = org.org.unwrap();
+        assert_eq!((link.login.as_str(), link.linked_at), ("halden", 0));
+        assert!(link.dismissed.is_empty());
+        assert_eq!(org.repo_focus.as_deref(), Some("s"));
     }
 }

@@ -3,7 +3,7 @@
 import React from 'react';
 import { AbsoluteFill, interpolate, OffthreadVideo, Sequence, staticFile, useCurrentFrame } from 'remotion';
 
-import { Backdrop, C, clamp, ease, Fonts, FONT, Logo, Scene, Shot, useEnter, Window } from './ui';
+import { Backdrop, C, clamp, ease, Fonts, FONT, glass, Logo, Scene, Shot, useEnter, Window } from './ui';
 
 export const FPS = 30;
 
@@ -14,11 +14,11 @@ const TOUR = [
     title: 'Every agent, across every project',
     frames: 120,
     body: <Shot name="home" />,
-    from: { scale: 1.02, x: 50, y: 30 },
-    to: { scale: 1.18, x: 50, y: 20 },
+    from: { scale: 1.02, x: 30, y: 20 },
+    to: { scale: 1.16, x: 30, y: 15 },
   },
   {
-    kicker: 'Task boards',
+    kicker: 'Board',
     title: 'A board your agents read and move',
     frames: 120,
     body: <Shot name="board" />,
@@ -27,7 +27,7 @@ const TOUR = [
   },
   {
     kicker: 'Tasks',
-    title: 'Sub-tasks, pull requests, assignees',
+    title: 'Sub-tasks, blockers, people and bots',
     frames: 105,
     body: <Shot name="task" />,
     from: { scale: 1, x: 50, y: 40 },
@@ -38,8 +38,17 @@ const TOUR = [
     title: 'A worktree per task, an agent in each',
     frames: 300,
     body: <OffthreadVideo src={staticFile('clips/terminal.mp4')} startFrom={20} muted />,
-    from: { scale: 1, x: 50, y: 50 },
-    to: { scale: 1.32, x: 55, y: 45 },
+    // The terminal fills the left of the window: close in from there, so no line loses its start.
+    from: { scale: 1, x: 20, y: 30 },
+    to: { scale: 1.22, x: 20, y: 30 },
+  },
+  {
+    kicker: 'Chat',
+    title: 'The agent as a chat, its tools folded',
+    frames: 105,
+    body: <Shot name="chat" />,
+    from: { scale: 1.02, x: 50, y: 30 },
+    to: { scale: 1.2, x: 55, y: 30 },
   },
   {
     kicker: 'Code',
@@ -50,12 +59,12 @@ const TOUR = [
     to: { scale: 1.02, x: 50, y: 40 },
   },
   {
-    kicker: 'Usage',
-    title: 'What your agents cost, day by day',
+    kicker: 'Team',
+    title: 'A team of bots for every project',
     frames: 105,
-    body: <Shot name="usage" />,
-    from: { scale: 1, x: 50, y: 50 },
-    to: { scale: 1.18, x: 45, y: 55 },
+    body: <Shot name="team" />,
+    from: { scale: 1, x: 50, y: 40 },
+    to: { scale: 1.15, x: 40, y: 30 },
   },
 ] as const;
 
@@ -78,7 +87,7 @@ function Title({ line, outAt }: { line: string; outAt?: number }) {
           transform: `translateY(${name.y}px)`,
           fontSize: 92,
           fontWeight: 600,
-          letterSpacing: '-0.04em',
+          letterSpacing: '-0.035em',
         }}
       >
         AVA Code
@@ -121,7 +130,7 @@ export function Clip({ src, frames, startFrom = 0 }: { src: string; frames: numb
   return (
     <Backdrop>
       <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <Window width={1480} frames={frames} from={{ scale: 1, x: 50, y: 40 }} to={{ scale: 1.22, x: 55, y: 35 }}>
+        <Window width={1480} frames={frames} from={{ scale: 1, x: 20, y: 30 }} to={{ scale: 1.2, x: 20, y: 30 }}>
           <OffthreadVideo src={staticFile(src)} startFrom={startFrom} muted />
         </Window>
       </AbsoluteFill>
@@ -152,7 +161,8 @@ export function Card() {
           <div style={{ fontSize: 52, fontWeight: 600, letterSpacing: '-0.035em' }}>AVA Code</div>
           <div style={{ fontSize: 30, color: C.muted, marginLeft: 8 }}>Run your projects with coding agents.</div>
         </div>
-        <Window width={1000} frames={1}>
+        {/* Overflows the card's foot rather than shrinking into it: the app shows from its top. */}
+        <Window width={1000} frames={1} style={{ flexShrink: 0 }}>
           <Shot name="home" />
         </Window>
       </AbsoluteFill>
@@ -198,10 +208,8 @@ function Chip({ kicker, title, frames }: { kicker: string; title: string; frames
           alignItems: 'center',
           gap: 14,
           padding: '14px 24px',
-          borderRadius: 14,
-          border: `1px solid ${C.borderStrong}`,
-          background: `${C.window}e6`,
-          boxShadow: '0 20px 60px -10px #000000c0',
+          borderRadius: 16,
+          ...glass,
           fontFamily: FONT,
           fontSize: 28,
         }}
@@ -222,7 +230,7 @@ export const SCREEN_TOUR_FRAMES = TOUR.reduce((n, s) => n + s.frames, 0);
 export function ScreenTour() {
   let at = 0;
   return (
-    <AbsoluteFill style={{ background: C.panel }}>
+    <AbsoluteFill style={{ background: C.plate }}>
       <Fonts />
       {TOUR.map((scene) => {
         const from = at;
@@ -243,8 +251,8 @@ export function ScreenTour() {
 /** One clip filling the frame, slowly closing in: for the website. 1440×900. */
 export function ScreenClip({ src, frames, startFrom = 0 }: { src: string; frames: number; startFrom?: number }) {
   return (
-    <AbsoluteFill style={{ background: C.panel }}>
-      <Bare frames={frames + 8} from={{ scale: 1, x: 50, y: 40 }} to={{ scale: 1.25, x: 55, y: 35 }}>
+    <AbsoluteFill style={{ background: C.plate }}>
+      <Bare frames={frames + 8} from={{ scale: 1, x: 20, y: 30 }} to={{ scale: 1.2, x: 20, y: 30 }}>
         <OffthreadVideo src={staticFile(src)} startFrom={startFrom} muted />
       </Bare>
     </AbsoluteFill>

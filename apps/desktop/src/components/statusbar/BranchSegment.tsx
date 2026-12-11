@@ -7,16 +7,17 @@ import { runCommand } from '@/lib/commands';
 export function BranchSegment() {
   const status = useBranchStatus();
   if (!status) return null;
-  const { branch, upstream, ahead, behind } = status;
+  const { branch, upstream, ahead, behind, repo } = status;
   return (
     <div className="flex h-6 items-center">
       <button
         type="button"
-        title="Switch or create a branch"
+        title={repo ? `${repo}: switch or create a branch` : 'Switch or create a branch'}
         onClick={() => runCommand('gitSwitchBranch')}
-        className="flex h-6 max-w-48 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-foreground"
+        className={`flex h-6 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-foreground ${repo ? 'max-w-72' : 'max-w-48'}`}
       >
         <GitBranch className="size-3.5 shrink-0" />
+        {repo && <span className="shrink-0 truncate text-faint">{repo} ·</span>}
         <span className="truncate">{branch ?? 'Detached HEAD'}</span>
       </button>
       {branch && (

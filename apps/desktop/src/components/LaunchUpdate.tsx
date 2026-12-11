@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { canUpdate, check, install, takeWhatsNew, updateOnLaunch, type WhatsNew } from '@/lib/updates';
 
-import { Logo } from './Logo';
+import { SelectedAppIcon } from './AppIconImage';
 import { Button } from './ui';
 
 /** A slow network does not hold the app: past this, it opens and the status bar offers the update later. */
@@ -58,7 +58,7 @@ export function LaunchUpdate() {
     return (
       <div className="fixed inset-0 z-50 grid animate-enter place-items-center bg-window" data-tauri-drag-region>
         <div className="flex w-64 flex-col items-center gap-5" data-tauri-drag-region>
-          <Logo className="size-16" />
+          <SelectedAppIcon className="size-16" />
           <div className="flex w-full flex-col items-center gap-2.5">
             <span className="text-[13px] text-muted">
               {step.step === 'checking' ? 'Checking for updates…' : `Updating to ${step.version}…`}
@@ -86,7 +86,7 @@ export function LaunchUpdate() {
         className="flex max-h-[80vh] w-full max-w-lg animate-pop flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_16px_48px_rgb(0_0_0/0.3)]"
       >
         <header className="flex items-center gap-3 border-b border-border px-5 py-4">
-          <Logo className="size-8" />
+          <SelectedAppIcon className="size-8" />
           <div className="flex flex-col">
             <h2 className="font-medium">What’s new</h2>
             <span className="text-xs text-muted">AVA Code {whatsNew.version}</span>

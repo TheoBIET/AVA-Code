@@ -20,7 +20,7 @@ import {
 } from '@codemirror/lint';
 import { unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorSelection, EditorState, Text, Transaction } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, type Extension, Text, Transaction } from '@codemirror/state';
 import {
   crosshairCursor,
   dropCursor,
@@ -42,7 +42,7 @@ import {
   indentationOf,
   optionExtensions,
 } from '@/lib/editorOptions';
-import { ghostText } from '@/lib/ghostText';
+import { type GhostSource, ghostText } from '@/lib/ghostText';
 import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
 import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
@@ -167,6 +167,32 @@ const chrome = EditorView.theme({
   '.cm-panel.cm-panel-lint ul': { maxHeight: '180px' },
   '.cm-panel.cm-panel-lint [aria-selected]': { backgroundColor: 'var(--ava-active)', color: 'var(--ava-fg)' },
   '.cm-panel.cm-panel-lint ul:focus [aria-selected]': { backgroundColor: 'var(--ava-active)' },
+  // Diffs (an agent's proposal, git's changes): mint for what comes, coral for what goes, from the theme.
+  '&.cm-merge-b .cm-changedLine, .cm-inlineChangedLine': {
+    backgroundColor: 'color-mix(in oklab, var(--ava-success) 10%, transparent)',
+  },
+  '&.cm-merge-b .cm-changedText': { background: 'none' },
+  '.cm-deletedChunk': { backgroundColor: 'color-mix(in oklab, var(--ava-danger) 9%, transparent)' },
+  '&.cm-merge-b .cm-deletedText': { background: 'color-mix(in oklab, var(--ava-danger) 22%, transparent)' },
+  '&.cm-merge-b .cm-changedLineGutter': { background: 'var(--ava-success)' },
+  '.cm-deletedLineGutter': { background: 'var(--ava-danger)' },
+  '.cm-deletedChunk .cm-chunkButtons button': {
+    fontFamily: 'var(--font-sans)',
+    fontSize: '11.5px',
+    fontWeight: '500',
+    borderRadius: '6px',
+    padding: '1px 8px',
+    margin: '0 0 0 4px',
+  },
+  '.cm-deletedChunk .cm-chunkButtons button[name=accept]': {
+    background: 'var(--ava-accent)',
+    color: 'var(--ava-on-accent)',
+  },
+  '.cm-deletedChunk .cm-chunkButtons button[name=reject]': {
+    background: 'var(--ava-panel)',
+    color: 'var(--ava-muted)',
+    boxShadow: 'inset 0 0 0 1px var(--ava-border-strong)',
+  },
 });
 
 /** The language of a file, from its name: loaded on demand. */
@@ -201,7 +227,10 @@ export function CodeEditor({
   options,
   editorConfig = null,
   git,
+  extensions = [],
 }: {
+  /** More of CodeMirror, given when the view is made (an agent's proposal to review, say). */
+  extensions?: Extension[];
   path: string;
   text: string;
   /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
@@ -230,8 +259,8 @@ export function CodeEditor({
   onInlineEdit?: (view: EditorView) => void;
   /** The selection or the cursor moved. */
   onSelect?: (view: EditorView) => void;
-  /** Autocomplete: what goes at the cursor, from the code around it; empty for nothing. */
-  complete?: (before: string, after: string) => Promise<string>;
+  /** Ghost text: where suggestions come from, none for no ghost text. */
+  complete?: GhostSource;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -283,9 +312,7 @@ export function CodeEditor({
         search({ top: true }),
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
-        ...(readOnly
-          ? []
-          : [ghostText((before, after) => callbacks.current.complete?.(before, after) ?? Promise.resolve(''))]),
+        ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
         keymap.of([
           {
             key: 'Ctrl-k',
@@ -311,6 +338,7 @@ export function CodeEditor({
                 highlightChanges: true,
               }),
             ]),
+        ...extensions,
         chrome,
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {

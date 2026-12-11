@@ -23,6 +23,8 @@ agents AVA starts in a project (Claude Code, Codex) read and write it on the Mac
 | --- | --- | --- | --- |
 | **Core memory of Hermes** (native) | `agents/hermes/MEMORY.md`, `agents/hermes/USER.md` | Hermes's `memory` tool only | In Hermes's system prompt every turn (2,200 + 1,375 chars max) |
 | **Private extended memory per agent** | `agents/<role>/journal/`, `agents/<role>/notes/` | That agent only | On demand (the agent reads its recent journal at task start) |
+| **A bot, every project** | `agents/<bot>/` (index `MEMORY.md`) | That bot only, from any project | Index read at task start by a member of a team (global bots only) |
+| **A bot in one project** | `projects/<slug>/agents/<bot>/` (index `MEMORY.md`) | That member only | Index read at task start; the only folder a member of that team writes besides the project's notes and log |
 | **Shared** | `shared/` (index `shared/MEMORY.md`) | `hermes` and the nightly consolidation | Index read at the start of every task |
 | **Project** | `projects/<slug>/` (index `projects/<slug>/MEMORY.md`) | `hermes` for the index; everyone for `notes/` and `log/` | Index read at the start of every task on that project |
 | **Procedural** | `skills/<name>/SKILL.md` | `hermes`, reviewed by the person | Skill list always in Hermes's prompt, body on demand (`skills.external_dirs`) |
@@ -41,8 +43,9 @@ vault/
 ├── projects/<slug>/           one folder per project of AVA Code, made when the project is added
 │   ├── MEMORY.md              project INDEX
 │   ├── notes/                 designs, specs, analyses, decisions
-│   └── log/YYYY-MM-DD.md      project log, append only
-├── agents/<role>/             hermes, claude-code, codex
+│   ├── log/YYYY-MM-DD.md      project log, append only
+│   └── agents/<bot>/          a team member's own memory in this project (MEMORY.md, notes/, journal/)
+├── agents/<role>/             hermes, claude-code, codex, and the global bots of AVA's teams
 │   ├── MEMORY.md, USER.md     Hermes core memory (§ format, NEVER hand-edit), in agents/hermes/ only
 │   ├── journal/YYYY-MM-DD.md  private journal, append only
 │   └── notes/                 private notes

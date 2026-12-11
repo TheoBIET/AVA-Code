@@ -2,15 +2,19 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes } 
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'destructive';
 
-/** Colour only, as DESIGN.md asks: no shadow at rest; pressed is one step darker. */
+/**
+ * DESIGN.md › Controls: primary is the accent with a faint top light (once per view at most), secondary a raised
+ * chip with a hairline, ghost a tint on hover. Every one scales to .97 when pressed.
+ */
 const variants: Record<Variant, string> = {
-  primary: 'bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-hover/90',
+  primary:
+    'bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_40%,transparent)] hover:bg-accent-hover',
   secondary:
-    'border border-border-strong bg-panel text-foreground hover:border-faint/50 hover:bg-hover active:bg-active',
+    'bg-raised text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong),0_1px_2px_var(--ava-sel-drop)] hover:bg-raised-hover',
   ghost: 'text-muted hover:bg-hover hover:text-foreground active:bg-active',
   danger: 'text-danger hover:bg-danger/10 active:bg-danger/15',
   /** The confirming button of a destructive action. */
-  destructive: 'bg-danger text-white hover:bg-danger/90 active:bg-danger/80',
+  destructive: 'bg-danger text-on-danger hover:bg-danger/90',
 };
 
 /**
@@ -18,7 +22,7 @@ const variants: Record<Variant, string> = {
  * outline, off the button so it never hides its edge.
  */
 const base =
-  'inline-flex shrink-0 cursor-default items-center rounded-md text-[13px] font-medium select-none transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0';
+  'press inline-flex shrink-0 cursor-default items-center rounded-control text-[13px] font-medium select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0';
 
 export function Button({
   variant = 'secondary',
@@ -49,14 +53,14 @@ export function IconButton({
   );
 }
 
-/** Fields: a stronger edge on hover, the accent on focus, the danger colour when `aria-invalid`. */
+/** Fields: opaque, a hairline that firms on hover, the accent and a soft ring on focus, danger when `aria-invalid`. */
 const field =
-  'min-w-0 rounded-md border text-[13px] text-foreground transition-colors duration-100 placeholder:text-muted focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger';
+  'min-w-0 rounded-control border text-[13px] text-foreground transition-[color,background-color,border-color,box-shadow] duration-[120ms] placeholder:text-faint focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger';
 
 export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
-      className={`${field} h-8 border-border-strong bg-panel px-2.5 hover:border-faint/60 focus:border-accent focus:ring-1 focus:ring-accent ${className}`}
+      className={`${field} h-8 border-border-strong bg-panel px-2.5 hover:border-faint/60 focus:border-accent focus:ring-3 focus:ring-accent/20 ${className}`}
       {...props}
     />
   );

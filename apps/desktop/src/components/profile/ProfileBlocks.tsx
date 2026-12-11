@@ -1,7 +1,4 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
-import DOMPurify from 'dompurify';
 import { ExternalLink, GitFork, Globe, Lock, Mail, MapPin, Star } from 'lucide-react';
-import { Marked } from 'marked';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 import { encode } from 'uqr';
@@ -17,13 +14,20 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
-import { brandOf, githubSocials, shortUrl, streaks } from '@/lib/profile';
+import { BLOCKS, brandOf, callOf, githubSocials, shortUrl, streaks } from '@/lib/profile';
 import { isStarted } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 
+import { ErrorBoundary } from '../ErrorBoundary';
+import { HomeBlock } from '../home/HomeWidgets';
 import { ProjectLogo } from '../ProjectLogo';
 import { Skeleton } from '../Skeleton';
 import { useInterval } from '../statusbar/Segment';
+import { Markdown, Title, useOpen } from './ProfileKit';
+import { BookingTile, MapTile, MusicTile, PostTile, StackTile, VideoTile } from './ProfileSocial';
+import { Carousel, Level, Now, Quote, Rings } from './ProfileWidgets';
+
+export { Markdown };
 
 export type BlockProps = {
   block: ProfileBlock;
@@ -37,16 +41,24 @@ export type BlockProps = {
   onConnect: () => void;
   /** Links do not open while the page is being arranged. */
   editing: boolean;
+  /** The block picked in edit mode: a quote then turns to an editor. */
+  selected: boolean;
+  onUpdate: (patch: Partial<ProfileBlock>) => void;
 };
 
-/** Opens a link, unless the page is being arranged. */
-function useOpen(editing: boolean) {
-  return (url: string) => {
-    if (!editing) void openUrl(url);
-  };
+/** A kind saved by another version may be unknown here. */
+const labelOf = (kind: string) => (BLOCKS as Partial<Record<string, { label: string }>>)[kind]?.label ?? 'This widget';
+
+/** A block's content; one that fails to render says so in its tile, the page around it stays. */
+export function BlockBody(props: BlockProps) {
+  return (
+    <ErrorBoundary label={labelOf(props.block.kind)} compact>
+      <BlockContent {...props} />
+    </ErrorBoundary>
+  );
 }
 
-export function BlockBody(props: BlockProps) {
+function BlockContent(props: BlockProps) {
   switch (props.block.kind) {
     case 'stats':
       return <GitHubOnly {...props}>{(gh) => <Stats gh={gh} block={props.block} />}</GitHubOnly>;
@@ -82,17 +94,31 @@ export function BlockBody(props: BlockProps) {
       return <Projects {...props} />;
     case 'time':
       return <Time {...props} />;
+    case 'carousel':
+      return <Carousel {...props} />;
+    case 'level':
+      return <Level {...props} />;
+    case 'now':
+      return <Now {...props} />;
+    case 'ring':
+      return <Rings {...props} />;
+    case 'quote':
+      return <Quote {...props} />;
+    case 'map':
+      return <MapTile {...props} />;
+    case 'music':
+      return <MusicTile {...props} />;
+    case 'video':
+      return <VideoTile {...props} />;
+    case 'post':
+      return <PostTile {...props} />;
+    case 'booking':
+      return <BookingTile {...props} />;
+    case 'stack':
+      return <StackTile {...props} />;
+    default:
+      return <HomeBlock {...props} />;
   }
-}
-
-/** The small title at the top of a block. */
-function Title({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <h3 className="flex shrink-0 items-baseline gap-2 text-xs font-medium text-muted">
-      <span className="truncate">{children}</span>
-      {aside && <span className="ml-auto shrink-0 font-normal text-faint tabular-nums">{aside}</span>}
-    </h3>
-  );
 }
 
 function GitHubOnly({
@@ -168,6 +194,19 @@ function Contributions({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }
   const { current } = streaks(days);
   const cell = 11;
   const gap = 3;
+  // Month names over the first week of each month, as on GitHub, once the block is tall enough to read them.
+  const roomy = block.h > 1;
+  const head = roomy ? 16 : 0;
+  const months: { x: number; label: string }[] = [];
+  shownWeeks.forEach((week, x) => {
+    const first = week[0];
+    if (!first) return;
+    const date = new Date(`${first.date}T00:00:00`);
+    const prev = shownWeeks[x - 1]?.[0];
+    if (prev && new Date(`${prev.date}T00:00:00`).getMonth() === date.getMonth()) return;
+    if (x > shownWeeks.length - 3) return;
+    months.push({ x: x * (cell + gap), label: date.toLocaleDateString(undefined, { month: 'short' }) });
+  });
   return (
     <div className="flex h-full flex-col gap-2">
       <Title
@@ -182,11 +221,17 @@ function Contributions({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }
       <svg
         role="img"
         aria-label={`${gh.contributions.total} contributions in the last year`}
-        viewBox={`0 0 ${shownWeeks.length * (cell + gap) - gap} ${7 * (cell + gap) - gap}`}
+        viewBox={`0 -${head} ${shownWeeks.length * (cell + gap) - gap} ${7 * (cell + gap) - gap + head}`}
         preserveAspectRatio="xMidYMid meet"
         className="min-h-0 w-full flex-1"
         onMouseLeave={() => setHover(null)}
       >
+        {roomy &&
+          months.map((m) => (
+            <text key={m.x} x={m.x} y={-5} className="fill-muted text-[10px]">
+              {m.label}
+            </text>
+          ))}
         {shownWeeks.map((week, x) =>
           week.map((d) => {
             const y = new Date(`${d.date}T00:00:00`).getDay();
@@ -199,12 +244,23 @@ function Contributions({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }
                 height={cell}
                 rx={2.5}
                 fill={fills[level(d.count)]}
+                className={hover?.date === d.date ? 'stroke-foreground/60' : ''}
+                strokeWidth={1}
                 onMouseEnter={() => setHover(d)}
               />
             );
           }),
         )}
       </svg>
+      {roomy && (
+        <span className="flex shrink-0 items-center justify-end gap-1 text-[11px] text-muted">
+          Less
+          {fills.map((f) => (
+            <span key={f} className="size-2.5 rounded-[3px]" style={{ background: f }} />
+          ))}
+          More
+        </span>
+      )}
     </div>
   );
 }
@@ -507,26 +563,122 @@ export function BrandMark({ url, icon, className = '' }: { url: string; icon?: s
   );
 }
 
+/** What a brand's card offers (Follow, Listen, Book), as a small pill. */
+function Call({ label }: { label: string }) {
+  return (
+    <span className="shrink-0 rounded-full border border-border-strong px-2.5 py-0.5 text-xs font-medium transition-colors duration-100 group-hover:bg-hover">
+      {label}
+    </span>
+  );
+}
+
+/**
+ * One link as a card, as on Bento: the site's mark, its title and address, what it offers (Follow, Listen), and the
+ * page's own picture once the tile has room for it.
+ */
 function LinkTile({ block, editing }: BlockProps) {
   const open = useOpen(editing);
   if (!block.url)
-    return <p className="grid h-full place-items-center text-xs text-muted">Add the link’s address in the panel.</p>;
+    return (
+      <div className="flex h-full flex-col justify-between">
+        <span className="grid size-10 place-items-center bg-hover squircle text-muted">
+          <Globe className="size-[18px]" />
+        </span>
+        <p className="text-xs text-muted">Add the link’s address in the panel.</p>
+      </div>
+    );
   const url = block.url;
-  const wide = block.w > 1 && block.h === 1;
-  return (
-    <button
-      type="button"
-      onClick={() => open(url)}
-      className={`group flex h-full w-full text-left ${wide ? 'items-center gap-4' : 'flex-col gap-2'}`}
-    >
-      <BrandMark url={url} icon={block.icon} className={block.h > 1 ? 'size-12' : 'size-10'} />
-      <span className={`flex min-w-0 flex-col ${wide ? '' : 'mt-auto'}`}>
-        <span className="truncate font-medium">{block.title ?? shortUrl(url)}</span>
-        <span className="flex items-center gap-1 truncate text-xs text-muted">
-          <span className="truncate">{shortUrl(url)}</span>
-          <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100" />
+  const host = shortUrl(url).split('/')[0] ?? shortUrl(url);
+  const title = block.title ?? host;
+  const call = callOf(url);
+  const image = block.image;
+  const tall = block.h > 1;
+  const wide = block.w > 1;
+  const mark = <BrandMark url={url} icon={block.icon} className={tall && wide ? 'size-11' : 'size-10'} />;
+  const address = (
+    <span className="flex min-w-0 items-center gap-1 text-xs text-muted">
+      <span className="truncate">{shortUrl(url)}</span>
+      <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100" />
+    </span>
+  );
+
+  let body;
+  if (!tall && wide)
+    body = (
+      <span className="flex h-full gap-4">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex items-start justify-between gap-2">
+            {mark}
+            {!image && call && <Call label={call} />}
+          </span>
+          <span className="mt-auto flex min-w-0 flex-col gap-0.5">
+            <span className="line-clamp-1 font-medium">{title}</span>
+            {!image && block.text ? <span className="line-clamp-1 text-xs text-muted">{block.text}</span> : address}
+          </span>
+        </span>
+        {image && (
+          <img
+            src={image}
+            alt=""
+            draggable={false}
+            onError={(e) => e.currentTarget.classList.add('invisible')}
+            className="-my-1 -mr-1 aspect-[4/3] h-[calc(100%+0.5rem)] shrink-0 rounded-xl border border-border object-cover"
+          />
+        )}
+      </span>
+    );
+  else if (tall && image)
+    body = (
+      <span className="flex h-full flex-col gap-3">
+        <span className="flex items-start justify-between gap-2">
+          {mark}
+          {call && <Call label={call} />}
+        </span>
+        <span className="flex min-w-0 flex-col gap-1">
+          <span className="line-clamp-2 text-[15px] leading-snug font-semibold tracking-[-0.01em]">{title}</span>
+          {block.text && <span className="line-clamp-2 text-xs leading-relaxed text-muted">{block.text}</span>}
+        </span>
+        <img
+          src={image}
+          alt=""
+          draggable={false}
+          onError={(e) => e.currentTarget.classList.add('invisible')}
+          className="min-h-0 w-full flex-1 rounded-xl border border-border object-cover"
+        />
+        {address}
+      </span>
+    );
+  else if (tall)
+    // No picture: the mark grows, and the words sit at the bottom, as a poster.
+    body = (
+      <span className="flex h-full flex-col">
+        <span className="flex items-start justify-between gap-2">
+          <BrandMark url={url} icon={block.icon} className="size-14" />
+          {call && <Call label={call} />}
+        </span>
+        <span className="mt-auto flex min-w-0 flex-col gap-1">
+          <span className="line-clamp-2 text-[18px] leading-snug font-semibold tracking-[-0.015em]">{title}</span>
+          {block.text && <span className="line-clamp-3 text-[13px] leading-relaxed text-muted">{block.text}</span>}
+          {address}
         </span>
       </span>
+    );
+  else
+    body = (
+      <span className="flex h-full flex-col">
+        <span className="flex items-start justify-between gap-2">
+          {mark}
+          {call && <Call label={call} />}
+        </span>
+        <span className="mt-auto flex min-w-0 flex-col gap-0.5">
+          <span className="line-clamp-2 leading-snug font-medium">{title}</span>
+          <span className="truncate text-xs text-muted">{host}</span>
+        </span>
+      </span>
+    );
+  return (
+    <button type="button" onClick={() => open(url)} className="group block size-full text-left">
+      {body}
     </button>
   );
 }
@@ -556,48 +708,84 @@ function LinkList({ block, editing }: BlockProps) {
   );
 }
 
+/** The accounts as brand marks: a cluster on a small tile, a row on a wide one, a list with names on a large one. */
 function Socials({ block, gh, editing }: BlockProps) {
   const open = useOpen(editing);
-  const links = [...(gh ? githubSocials(gh) : []), ...block.links.map((l) => ({ label: l.label, url: l.url }))];
+  const links = [
+    ...(gh ? githubSocials(gh) : []),
+    ...block.links.map((l) => ({ label: l.label || shortUrl(l.url), url: l.url })),
+  ];
   const seen = new Set<string>();
   const unique = links.filter((l) => !seen.has(l.url) && seen.add(l.url));
+  const iconOf = (url: string) => block.links.find((b) => b.url === url)?.icon;
+  if (unique.length === 0)
+    return (
+      <div className="flex h-full flex-col justify-between">
+        <Title>{block.title ?? 'Elsewhere'}</Title>
+        <p className="text-xs text-muted">Add your accounts in the panel.</p>
+      </div>
+    );
+  if (block.h > 1 && block.w > 1)
+    return (
+      <div className="flex h-full flex-col gap-2">
+        <Title aside={unique.length}>{block.title ?? 'Elsewhere'}</Title>
+        <ul className="-mx-2 flex min-h-0 flex-col overflow-y-auto">
+          {unique.map((l) => {
+            const call = callOf(l.url);
+            return (
+              <li key={l.url}>
+                <button
+                  type="button"
+                  onClick={() => open(l.url)}
+                  className="group flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors duration-100 hover:bg-hover"
+                >
+                  <BrandMark url={l.url} icon={iconOf(l.url)} className="size-8" />
+                  <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                    <span className="truncate text-[13px] font-medium">{l.label}</span>
+                    <span className="truncate text-[11px] text-muted">{shortUrl(l.url).split('/')[0]}</span>
+                  </span>
+                  {call && <span className="shrink-0 text-xs text-muted group-hover:text-foreground">{call}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  const small = block.w === 1;
+  const max = small ? 4 : block.w * 3;
+  const shown = unique.slice(0, unique.length > max ? max - 1 : max);
+  const more = unique.length - shown.length;
   return (
-    <div className="flex h-full flex-col gap-2.5">
-      <Title>{block.title ?? 'Elsewhere'}</Title>
-      <div className="flex min-h-0 flex-wrap content-start gap-2 overflow-hidden">
-        {unique.map((l) => (
-          <button key={l.url} type="button" title={l.label} aria-label={l.label} onClick={() => open(l.url)}>
-            <BrandMark
-              url={l.url}
-              icon={block.links.find((b) => b.url === l.url)?.icon}
-              className="size-9 transition-transform duration-100 hover:-translate-y-0.5"
-            />
+    <div className="flex h-full flex-col gap-3">
+      {!small && <Title>{block.title ?? 'Elsewhere'}</Title>}
+      <div
+        className={`grid min-h-0 flex-1 place-content-center gap-2.5 ${small ? 'grid-cols-2' : ''}`}
+        style={
+          small ? undefined : { gridTemplateColumns: `repeat(${Math.min(shown.length + (more ? 1 : 0), max)}, auto)` }
+        }
+      >
+        {shown.map((l) => (
+          <button
+            key={l.url}
+            type="button"
+            title={l.label}
+            aria-label={l.label}
+            onClick={() => open(l.url)}
+            className="rounded-[14px] transition-transform duration-150 ease-[var(--ease-out-soft)] hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <BrandMark url={l.url} icon={iconOf(l.url)} className={small ? 'size-12' : 'size-11'} />
           </button>
         ))}
-        {unique.length === 0 && <p className="text-xs text-muted">Add your accounts in the panel.</p>}
+        {more > 0 && (
+          <span
+            className={`grid place-items-center bg-hover squircle text-xs font-medium text-muted tabular-nums ${small ? 'size-12' : 'size-11'}`}
+          >
+            +{more}
+          </span>
+        )}
       </div>
     </div>
-  );
-}
-
-const marked = new Marked({ gfm: true, breaks: true });
-
-/** Markdown as the README shows it: sanitised, links opened in the browser. */
-export function Markdown({ text, className = '' }: { text: string; className?: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { async: false })), [text]);
-  return (
-    <div
-      className={`readme ${className}`}
-      onClick={(e) => {
-        const link = e.target instanceof Element ? e.target.closest('a') : null;
-        if (!link) return;
-        e.preventDefault();
-        const href = link.getAttribute('href');
-        if (href && /^(https?:|mailto:)/.test(href)) void openUrl(href);
-      }}
-      // Sanitised by DOMPurify.
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
   );
 }
 

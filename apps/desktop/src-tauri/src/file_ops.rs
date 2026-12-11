@@ -200,6 +200,24 @@ pub fn import_file(store: State<'_, Store>, request: tauri::ipc::Request<'_>) ->
     Ok(relative(&root, &target))
 }
 
+/// A folder dropped from Finder: makes its empty top folder in `dir` (a name already taken gets ` copy`) and resolves
+/// to its path. The webview has no path to copy from, so the UI then sends each file inside with `import_file`.
+#[tauri::command]
+pub fn import_folder(store: State<'_, Store>, project_id: String, dir: String, name: String) -> Result<String> {
+    let root = root(&store, &project_id)?;
+    let target = free_dir(&inside(&root, &dir)?, checked_name(&name)?)?;
+    Ok(relative(&root, &target))
+}
+
+fn free_dir(dir: &Path, name: &str) -> Result<PathBuf> {
+    let mut target = dir.join(name);
+    if target.exists() {
+        target = free_copy(dir, name);
+    }
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
 /// `encodeURIComponent`, undone.
 fn decode_uri(text: &str) -> Result<String> {
     let bytes = text.as_bytes();
@@ -226,14 +244,22 @@ pub fn trash_entries(store: State<'_, Store>, project_id: String, paths: Vec<Str
     if targets.iter().any(|t| t == &root) {
         return Err("The project's folder itself cannot be deleted here.".into());
     }
-    let output = Command::new("/usr/bin/trash")
-        .args(&targets)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let output = trash().args(&targets).output().map_err(|e| e.to_string())?;
     if output.status.success() {
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// macOS's own `trash`; on Linux GLib's `gio trash`, the desktop's Trash too.
+pub(crate) fn trash() -> Command {
+    if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/trash")
+    } else {
+        let mut command = Command::new("gio");
+        command.arg("trash");
+        command
     }
 }
 
@@ -249,6 +275,16 @@ mod tests {
         fs::write(dir.join("a copy.ts"), "").unwrap();
         assert_eq!(free_copy(&dir, "a.ts").file_name().unwrap(), "a copy 2.ts");
         assert_eq!(free_copy(&dir, ".env").file_name().unwrap(), ".env copy");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dropped_folders_keep_free_names() {
+        let dir = std::env::temp_dir().join(format!("ava-drop-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(free_dir(&dir, "assets").unwrap().file_name().unwrap(), "assets");
+        assert_eq!(free_dir(&dir, "assets").unwrap().file_name().unwrap(), "assets copy");
+        assert_eq!(free_dir(&dir, "assets").unwrap().file_name().unwrap(), "assets copy 2");
         fs::remove_dir_all(&dir).unwrap();
     }
 

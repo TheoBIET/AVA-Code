@@ -16,7 +16,8 @@ they say more than this. Your role id is `claude-code` (or `codex`). Everything 
 
 Before large work, read `shared/MEMORY.md` (what holds for every project), then the project's index
 `projects/<slug>/MEMORY.md`, and today's team journal `journal/YYYY-MM-DD.md` if it exists. Follow the links that
-touch your work. What is not in an index is invisible: do not skip this.
+touch your work. What is not in an index is invisible, and these reads are what keep you from redoing finished work
+or contradicting a decision.
 
 ## Write
 

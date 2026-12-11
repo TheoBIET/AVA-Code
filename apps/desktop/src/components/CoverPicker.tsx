@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Search } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type Banner, type Cover, api, errorMessage } from '@/lib/api';
 
@@ -24,12 +24,15 @@ export function CoverPicker({
   current,
   onPick,
   onClose,
+  footer,
 }: {
   /** What the automatic colour is drawn from: the project id, the GitHub login. */
   seed: string;
   current: Banner;
   onPick: (banner: Banner | null) => void;
   onClose: () => void;
+  /** A line under the choices, such as where the cover shows. */
+  footer?: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>(current.kind === 'image' ? 'images' : 'patterns');
   const ref = useRef<HTMLDivElement>(null);
@@ -53,7 +56,7 @@ export function CoverPicker({
       ref={ref}
       role="dialog"
       aria-label="Change cover"
-      className="absolute top-9 right-0 z-30 flex w-[440px] origin-top-right animate-pop flex-col rounded-lg border border-border-strong bg-panel shadow-[0_8px_28px_rgb(0_0_0/0.25)]"
+      className="glass absolute top-9 right-0 z-30 flex w-[440px] origin-top-right animate-lift flex-col rounded-plate glass-strong"
     >
       <div className="flex h-10 items-center gap-1 border-b border-border px-2">
         <Tabs label="Cover" value={tab} options={TABS} onChange={setTab} />
@@ -64,6 +67,7 @@ export function CoverPicker({
       {tab === 'patterns' && <Patterns seed={seed} current={current} onPick={onPick} />}
       {tab === 'images' && <Images onPick={onPick} />}
       {tab === 'link' && <Link current={current} onPick={onPick} />}
+      {footer && <div className="border-t border-border px-3 py-2.5">{footer}</div>}
     </div>
   );
 }

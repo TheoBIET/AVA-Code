@@ -15,6 +15,9 @@ this skill.
 project). `list_tasks` for that project; the task you work on is the one the user named, or the one whose title matches
 the work. If none does and the work is more than a quick fix, ask whether to create one.
 
+A task with `waitingOn` waits on unfinished tasks (`blockedBy`): do not start it before them unless the user asks. When
+a task you create needs another done first, say so with `update_task` and `blocked_by` (all the ids it waits on).
+
 ## Move it as the work goes
 
 | When                                  | `update_task`                                 |
@@ -24,6 +27,32 @@ the work. If none does and the work is more than a quick fix, ask whether to cre
 | A pull request is open                | `status: "inReview"`, `pull_request: "<url>"` |
 | It is approved and waits to be merged | `status: "waitingForMerge"`                   |
 | It is merged or delivered             | `status: "done"`                              |
+
+Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
+the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
+(`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `estimate` is time in hours (`2`, `1.5`,
+`"1h30"`, `"45m"`); a parent's sub-tasks add theirs on top (`estimateTotal` in `list_tasks`). A column can have a WIP
+limit (`wipLimits` in `list_projects`): when a reply says a column is over it, finish work in it before starting more.
+
+## People, bots and types
+
+- `assignees` is everyone on a task, people and bots alike, the whole list: `you` for the user, a teammate by name
+  (`"Lucas"`, added to the project when new), a team bot by its name, someone's bot as `"Bot (Owner)"`. `list_projects`
+  gives each project's `people`; `list_tasks` shows each task's assignees by name. Team bots given a task are told.
+- A task in progress always has someone on it. Moved there (or created there) with no one, it gets you when you run as
+  a team bot, else the user (`you`); whoever is already on it stays. Set `assignees` in the same call to give it to
+  someone else, and never empty the list of a task in progress: someone is put back.
+- Never put people in `tags`: tags are free labels (`design`, `payments`). If a board has tags naming people, move them
+  to `assignees` and drop the tags.
+- `type` says what kind of work a task is: `feature` (the default), `bug`, `improvement`, `chore`, or `epic` for a large
+  task split into sub-tasks. Never use a tag for it.
+
+## Shared projects
+
+A team's shared board (its project is shared in AVA) is worked on by several people's agents at once. Call
+`claim_task` before starting a task: it moves the task in progress and makes it yours. If someone already holds it, the
+tool says who: pick another task, or ask in its comments (`add_comment`). Call `release_task` when you are done or stop.
+Offline, a shared board is read-only: say so and go on with the code.
 
 Add what you learned that the next person needs to the description (keep what is there). Create sub-tasks
 (`create_task` with `parent_id`) for real pieces of a large task, not for every step.

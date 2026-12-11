@@ -55,6 +55,155 @@ fn quote(arg: &str) -> String {
     }
 }
 
+/// What starts an agent: its program, its arguments and the environment it needs. Shared by the terminal (through a
+/// login shell) and the chat (spawned directly).
+pub(crate) struct AgentCommand {
+    pub kind: crate::agents::AgentKind,
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<crate::agents::EnvChange>,
+    /// The team member it runs as, if any.
+    pub launch: Option<crate::launch::Launch>,
+}
+
+impl AgentCommand {
+    /// The program and its arguments, as one command line.
+    pub fn line(&self) -> Vec<String> {
+        let mut line = vec![self.program.clone()];
+        line.extend(self.args.iter().cloned());
+        line
+    }
+}
+
+/// The variables every AVA process gets: the boards know which project an agent works in, which agent it is, which
+/// team member, and Claude Code connects to AVA as its IDE.
+fn ambient_env(
+    app: &AppHandle,
+    project_id: &str,
+    kind: Option<crate::agents::AgentKind>,
+    member: Option<&str>,
+) -> Vec<crate::agents::EnvChange> {
+    let mut env = vec![(crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned()))];
+    if let Some(kind) = kind {
+        env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
+    }
+    env.push((crate::board::MEMBER_VARIABLE.to_owned(), member.map(str::to_owned)));
+    // The project's integrations: their keys, for its agents' MCP servers and CLIs.
+    if let Some(store) = app.try_state::<Store>() {
+        env.extend(crate::integrations::env(&store, project_id));
+    }
+    if let Some(ide) = app
+        .try_state::<Option<crate::ide::Ide>>()
+        .and_then(|s| s.inner().clone())
+    {
+        for (key, value) in ide.env() {
+            env.push((key.to_string(), Some(value.to_string())));
+        }
+    }
+    env
+}
+
+/// The arguments of an agent's command line, in the order they have always had.
+fn assemble_args(
+    kind: crate::agents::AgentKind,
+    codex: Vec<String>,
+    settings: String,
+    launch: Vec<String>,
+    command: Vec<String>,
+    memory: Vec<String>,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    if kind == crate::agents::AgentKind::Codex {
+        args.extend(codex);
+    }
+    // Claude Code tells AVA what it does through hooks (events.rs).
+    if kind == crate::agents::AgentKind::Claude {
+        args.push("--settings".into());
+        args.push(settings);
+    }
+    args.extend(launch);
+    args.extend(command);
+    args.extend(memory);
+    args
+}
+
+/// An agent's program, arguments (`command` being the ones after AVA's own) and environment, for the project (a team
+/// `member` runs on its own runtime, as itself).
+pub(crate) fn agent_command(
+    app: &AppHandle,
+    store: &Store,
+    project_id: &str,
+    kind: crate::agents::AgentKind,
+    member: Option<&str>,
+    command: Vec<String>,
+) -> Result<AgentCommand> {
+    let launch = match member {
+        Some(member) => Some(crate::launch::member(app, store, project_id, member)?),
+        None => None,
+    };
+    let kind = launch.as_ref().map_or(kind, |l| l.runtime);
+    let (program, mut env) = crate::agents::launch_for(store, kind, Some(project_id))?;
+    let home = env
+        .iter()
+        .find(|(variable, _)| variable.as_str() == "CODEX_HOME")
+        .and_then(|(_, value)| value.as_deref().map(std::path::PathBuf::from));
+    let claude_json = env
+        .iter()
+        .find(|(variable, _)| variable.as_str() == "CLAUDE_CONFIG_DIR")
+        .and_then(|(_, value)| value.as_deref())
+        .map_or_else(
+            || crate::agents::home().join(".claude.json"),
+            |dir| std::path::Path::new(dir).join(".claude.json"),
+        );
+    let mut command = command;
+    let launch_args = match &launch {
+        Some(launch) => {
+            let args = launch.args(&claude_json);
+            launch.prompt_first(&mut command);
+            args
+        }
+        None => Vec::new(),
+    };
+    // Claude Code knows the project's memory, and may read and write it (a member gets its own folders instead). Its
+    // settings file is in the account's folder, or next to `~/.claude` for the default account.
+    let memory = if kind == crate::agents::AgentKind::Claude
+        && launch.is_none()
+        && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
+    {
+        crate::memory::agent_args(store, &settings.0, project_id, &claude_json).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    // Codex reads no `.mcp.json`: it gets the integrations' servers the project added on its command line.
+    let mut codex = crate::board::codex_args(home.as_deref());
+    if kind == crate::agents::AgentKind::Codex
+        && let Some(project) = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned())
+    {
+        codex.extend(crate::integrations::servers::codex_args(&project));
+    }
+    let args = assemble_args(
+        kind,
+        codex,
+        crate::events::claude_settings(),
+        launch_args,
+        command,
+        memory,
+    );
+    env.extend(ambient_env(
+        app,
+        project_id,
+        Some(kind),
+        launch.as_ref().map(|l| l.member.as_str()),
+    ));
+    Ok(AgentCommand {
+        kind,
+        program: program.to_string_lossy().into_owned(),
+        args,
+        env,
+        launch,
+    })
+}
+
 /// Opens a terminal in the project's current folder: the user's shell, or `command` run by it (a login shell, so the
 /// PATH is the one of a terminal, not of an app). Bytes arrive on `output`; `terminal-exit` says when it ends.
 #[tauri::command]
@@ -66,57 +215,47 @@ pub fn terminal_open(
     project_id: String,
     command: Option<Vec<String>>,
     agent: Option<crate::agents::AgentKind>,
+    member: Option<String>,
     dir: Option<String>,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
 ) -> Result<u32> {
-    let root = crate::files::root(&store, &project_id)?;
+    // No project: a terminal of the Home (Hermes's console), in the home folder.
+    let root = if project_id.is_empty() {
+        crate::agents::home()
+    } else {
+        crate::files::root(&store, &project_id)?
+    };
     // A folder of the project, or the project's (or session's) folder itself.
     let cwd = match dir.as_deref().filter(|d| !d.is_empty()) {
         Some(dir) => crate::files::inside(&root, dir)?,
         None => root,
     };
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    // `terminal.shell` when set, else the login shell.
+    let shell = app
+        .try_state::<crate::user_settings::SettingsPath>()
+        .and_then(|path| crate::user_settings::value(&path.0, "terminal.shell"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| crate::agents::DEFAULT_SHELL.into()));
     let mut cmd = CommandBuilder::new(&shell);
-    // An agent: its program and its account's environment, `command` being its arguments.
-    let command = match agent {
-        Some(kind) => {
-            let (program, env) = crate::agents::launch_for(&store, kind, Some(&project_id))?;
-            for (variable, value) in &env {
-                match value {
-                    Some(value) => cmd.env(variable, value),
-                    None => cmd.env_remove(variable),
-                }
-            }
-            let mut line = vec![program.to_string_lossy().into_owned()];
-            if kind == crate::agents::AgentKind::Codex {
-                let home = env
-                    .iter()
-                    .find(|(variable, _)| variable.as_str() == "CODEX_HOME")
-                    .and_then(|(_, value)| value.as_deref().map(std::path::PathBuf::from));
-                line.extend(crate::board::codex_args(home.as_deref()));
-            }
-            line.extend(command.unwrap_or_default());
-            // Claude Code knows the project's memory, and may read and write it. Its settings file is in the account's
-            // folder, or next to `~/.claude` for the default account.
-            if kind == crate::agents::AgentKind::Claude
-                && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
-            {
-                let claude_json = env
-                    .iter()
-                    .find(|(variable, _)| variable.as_str() == "CLAUDE_CONFIG_DIR")
-                    .and_then(|(_, value)| value.as_deref())
-                    .map_or_else(
-                        || crate::agents::home().join(".claude.json"),
-                        |dir| std::path::Path::new(dir).join(".claude.json"),
-                    );
-                if let Some(args) = crate::memory::agent_args(&store, &settings.0, &project_id, &claude_json) {
-                    line.extend(args);
-                }
-            }
-            Some(line)
-        }
+    // An agent: its program and arguments, and its account's environment (a team member runs on its own runtime).
+    let agent_cmd = match (agent, member.as_deref().filter(|m| !m.is_empty())) {
+        (None, None) => None,
+        (kind, member) => Some(agent_command(
+            &app,
+            &store,
+            &project_id,
+            kind.unwrap_or(crate::agents::AgentKind::Claude),
+            member,
+            command.clone().unwrap_or_default(),
+        )?),
+    };
+    let agent = agent_cmd.as_ref().map(|c| c.kind);
+    let launch = agent_cmd.as_ref().and_then(|c| c.launch.as_ref());
+    let command = match &agent_cmd {
+        Some(c) => Some(c.line()),
         None => command,
     };
     match command.filter(|c| !c.is_empty()) {
@@ -130,15 +269,18 @@ pub fn terminal_open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "AVA");
-    // The boards know which project an agent started here works in.
-    cmd.env(crate::board::PROJECT_VARIABLE, &project_id);
-    // Claude Code connects to AVA as its IDE: it sees the open file and the selection.
-    if let Some(ide) = app
-        .try_state::<Option<crate::ide::Ide>>()
-        .and_then(|s| s.inner().clone())
+    // The boards know the branch an agent started on: claims on a shared board are by branch.
+    let branch = agent.and_then(|_| crate::sync::branch_of(&cwd.to_string_lossy()));
+    if let Some(branch) = &branch {
+        cmd.env(crate::board::BRANCH_VARIABLE, branch);
+    }
+    for (variable, value) in agent_cmd
+        .as_ref()
+        .map_or_else(|| ambient_env(&app, &project_id, None, None), |c| c.env.clone())
     {
-        for (key, value) in ide.env() {
-            cmd.env(key, value);
+        match value {
+            Some(value) => cmd.env(variable, value),
+            None => cmd.env_remove(variable),
         }
     }
     cmd.env_remove("NO_COLOR");
@@ -160,6 +302,19 @@ pub fn terminal_open(
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
+    // An agent's start and end are events (events.rs).
+    let started = agent.map(|kind| crate::events::NewEvent {
+        project_id: Some(project_id.clone()),
+        member_id: launch.map(|l| l.member.clone()),
+        cwd: Some(cwd.to_string_lossy().into_owned()),
+        runtime: Some(kind),
+        kind: "started".into(),
+        detail: launch.map(|l| l.name.clone()),
+        ..Default::default()
+    });
+    if let Some(event) = &started {
+        crate::events::record(&app, event.clone());
+    }
     terminals.open.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Terminal {
@@ -171,11 +326,14 @@ pub fn terminal_open(
 
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
+        // The page is gone (closed, reloaded): nobody reads this terminal any more.
+        let mut abandoned = false;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                        abandoned = true;
                         break;
                     }
                 }
@@ -183,8 +341,30 @@ pub fn terminal_open(
         }
         let terminals = tauri::Manager::state::<Terminals>(&app);
         let ended = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        let code = ended.and_then(|mut t| t.child.wait().ok()).map(|s| s.exit_code());
+        let code = ended
+            .and_then(|mut t| {
+                // Waiting on a live process would keep this thread, the PTY and the process for good.
+                if abandoned {
+                    let _ = t.child.kill();
+                }
+                t.child.wait().ok()
+            })
+            .map(|s| s.exit_code());
         let _ = app.emit("terminal-exit", Exit { id, code });
+        if let Some(event) = started {
+            crate::events::record(
+                &app,
+                crate::events::NewEvent {
+                    kind: "ended".into(),
+                    detail: code.map(|c| format!("exit code {c}")),
+                    ..event
+                },
+            );
+        }
+        // An agent that ends frees its claims on the shared board, unless another of the user's agents runs there.
+        if let Some(branch) = branch {
+            crate::sync::agent_exited(&app, &project_id, &branch);
+        }
     });
     Ok(id)
 }
@@ -195,6 +375,61 @@ pub fn terminal_write(terminals: State<'_, Terminals>, id: u32, data: String) ->
         t.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
         t.writer.flush().map_err(|e| e.to_string())
     })
+}
+
+/// A file dropped on a terminal, kept in a temporary folder: the webview hands over the bytes, not the path (native
+/// drag and drop is off so the explorer's own drops work). Answers the shell-quoted path to type at the prompt.
+#[tauri::command]
+pub fn terminal_stage_drop(request: tauri::ipc::Request<'_>) -> Result<String> {
+    stage_file(&request).map(|path| quote(&path.to_string_lossy()))
+}
+
+/// The bytes of a request (a dropped or pasted file), written under its name to a temporary folder of its own.
+pub(crate) fn stage_file(request: &tauri::ipc::Request<'_>) -> Result<std::path::PathBuf> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the file's bytes.".into());
+    };
+    let name = request
+        .headers()
+        .get("name")
+        .and_then(|v| v.to_str().ok())
+        .map(urlencoding_decode)
+        .unwrap_or_default();
+    // Only the last component: a name never points out of the folder.
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    let name = if name.is_empty() || name == ".." { "file" } else { name };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join("ava-drops").join(stamp.to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Decodes the `%xx` escapes of a header value (the UI sends the name through `encodeURIComponent`).
+fn urlencoding_decode(value: &str) -> String {
+    let raw = value.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        let hex = raw
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (raw[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[tauri::command]
@@ -211,19 +446,61 @@ pub fn terminal_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows
     })
 }
 
-/// Ends the terminal's process; its reader then reports the exit.
+/// Ends the terminal's process and closes its PTY. Killing the shell alone is not enough: a background process it
+/// started (a dev server) keeps the PTY open, so its reader thread would never see the end and the terminal would
+/// stay in the table. The reader then reports the exit.
 #[tauri::command]
 pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
-    let mut open = terminals.open.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = open.get_mut(&id) {
+    let closed = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    if let Some(mut t) = closed {
         let _ = t.child.kill();
+        // Reaped off the command's thread, so the process does not stay a zombie.
+        std::thread::spawn(move || {
+            let _ = t.child.wait();
+            drop(t.master);
+        });
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use super::{assemble_args, quote, urlencoding_decode};
+
+    #[test]
+    fn decodes_dropped_names() {
+        assert_eq!(
+            urlencoding_decode("Screen%20Shot%20at%2010.png"),
+            "Screen Shot at 10.png"
+        );
+        assert_eq!(urlencoding_decode("100%.png"), "100%.png");
+        assert_eq!(urlencoding_decode("caf%C3%A9.png"), "café.png");
+    }
+
+    #[test]
+    fn agent_arguments_keep_their_order() {
+        use crate::agents::AgentKind::{Claude, Codex, Cursor};
+        let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            assemble_args(
+                Claude,
+                v(&["-c", "x"]),
+                "{}".into(),
+                v(&["--model", "m"]),
+                v(&["--resume", "1"]),
+                v(&["--add-dir", "d"])
+            ),
+            v(&["--settings", "{}", "--model", "m", "--resume", "1", "--add-dir", "d"])
+        );
+        assert_eq!(
+            assemble_args(Codex, v(&["-c", "x"]), "{}".into(), v(&[]), v(&["resume"]), v(&[])),
+            v(&["-c", "x", "resume"])
+        );
+        assert_eq!(
+            assemble_args(Cursor, v(&["-c"]), "{}".into(), v(&[]), v(&["p"]), v(&[])),
+            v(&["p"])
+        );
+    }
 
     #[test]
     fn quotes_for_the_shell() {

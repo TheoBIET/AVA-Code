@@ -2,6 +2,7 @@ import { Mic } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { useDictation } from '@/lib/dictation';
+import { keyLabel } from '@/lib/platform';
 
 /** A pill at the bottom while dictating: listening, then transcribing; an error shows a moment. */
 export function DictationIndicator() {
@@ -23,7 +24,7 @@ export function DictationIndicator() {
             <span className="absolute inset-0 animate-ping rounded-full bg-danger/60" />
             <span className="relative size-2 rounded-full bg-danger" />
           </span>
-          Listening… <kbd className="text-faint">⌘⇧D</kbd> to stop
+          Listening… <kbd className="text-faint">{keyLabel('⌘⇧D')}</kbd> to stop
         </>
       )}
       {dictation.phase === 'transcribing' && (

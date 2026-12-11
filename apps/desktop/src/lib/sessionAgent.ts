@@ -11,25 +11,33 @@ export const CODEX_APPROVAL_KEY = 'sessions.codex.approval';
 export type SessionAgent = 'claude' | 'codex' | 'none';
 
 export const CLAUDE_MODES = [
-  { id: 'default', label: 'Ask each time', detail: 'Claude Code asks before editing files or running commands.' },
-  { id: 'acceptEdits', label: 'Accept edits', detail: 'Edits go through; commands still ask.' },
-  { id: 'plan', label: 'Plan first', detail: 'Claude Code plans and waits before changing anything.' },
+  { id: 'default', label: 'Ask each time', detail: 'Claude Code asks before it edits a file or runs a command.' },
+  { id: 'acceptEdits', label: 'Accept edits', detail: 'File edits go through without asking. Commands still ask.' },
+  { id: 'plan', label: 'Plan first', detail: 'Claude Code writes a plan and waits for your go-ahead.' },
   {
     id: 'bypassPermissions',
     label: 'Never ask',
-    detail: 'Everything runs without asking. Only in a session you trust.',
+    detail: 'Everything runs without asking. Only for sessions you trust.',
   },
 ] as const;
 
 export const CODEX_MODES = [
-  { id: 'untrusted', label: 'Ask each time', detail: 'Codex asks before running anything not known to be safe.' },
-  { id: 'on-request', label: 'Ask when needed', detail: 'Codex works in the session’s folder and asks to go further.' },
+  {
+    id: 'untrusted',
+    label: 'Ask each time',
+    detail: "Codex asks before running anything that isn't known to be safe.",
+  },
+  {
+    id: 'on-request',
+    label: 'Ask when needed',
+    detail: "Codex works in the session's folder and asks to go outside it.",
+  },
   {
     id: 'full-auto',
     label: 'Work on its own',
-    detail: 'Edits and commands inside the session’s folder without asking.',
+    detail: "Codex edits and runs commands in the session's folder without asking.",
   },
-  { id: 'never', label: 'Never ask', detail: 'No approvals and no sandbox. Only in a session you trust.' },
+  { id: 'never', label: 'Never ask', detail: 'No approvals and no sandbox. Only for sessions you trust.' },
 ] as const;
 
 export function sessionAgent(value: unknown): SessionAgent {

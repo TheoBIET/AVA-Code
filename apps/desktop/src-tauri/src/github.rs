@@ -47,6 +47,27 @@ pub struct GitHubRepo {
     pub private: bool,
     /// ISO 8601.
     pub pushed_at: Option<String>,
+    /// ISO 8601: an organization's repositories made after it was followed are suggested.
+    pub created_at: Option<String>,
+    pub archived: bool,
+    pub fork: bool,
+}
+
+/// An account repositories can be listed from: the user's own, or one of their organizations.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubOwner {
+    pub login: String,
+    pub name: Option<String>,
+    pub avatar_url: String,
+    /// `user` for the user's own account, `org` for an organization.
+    pub kind: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiOrg {
+    login: String,
+    avatar_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +85,28 @@ struct ApiRepo {
     description: Option<String>,
     private: bool,
     pushed_at: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    fork: bool,
+}
+
+impl From<ApiRepo> for GitHubRepo {
+    fn from(r: ApiRepo) -> Self {
+        GitHubRepo {
+            name: r.name,
+            full_name: r.full_name,
+            url: r.html_url,
+            description: r.description,
+            private: r.private,
+            pushed_at: r.pushed_at,
+            created_at: r.created_at,
+            archived: r.archived,
+            fork: r.fork,
+        }
+    }
 }
 
 #[tauri::command]
@@ -119,12 +162,21 @@ pub async fn github_repos(store: State<'_, Store>) -> Result<Vec<GitHubRepo>> {
 
 /// The first page, then the others at once: GitHub's `Link` header names the last page.
 async fn fetch_repos(token: &str) -> Result<Vec<GitHubRepo>> {
+    fetch_pages(
+        token,
+        "/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
+    )
+    .await
+}
+
+/// Every page of a repository list (`path` without its `page`), the first then the others at once.
+async fn fetch_pages(token: &str, path: &str) -> Result<Vec<GitHubRepo>> {
     let client = client()?;
-    let (mut repos, last) = repos_page(&client, token, 1).await?;
+    let (mut repos, last) = repos_page(&client, token, path, 1).await?;
     let pages = (2..=last.min(MAX_PAGES))
         .map(|page| {
-            let (client, token) = (client.clone(), token.to_owned());
-            tauri::async_runtime::spawn(async move { repos_page(&client, &token, page).await })
+            let (client, token, path) = (client.clone(), token.to_owned(), path.to_owned());
+            tauri::async_runtime::spawn(async move { repos_page(&client, &token, &path, page).await })
         })
         .collect::<Vec<_>>();
     for page in pages {
@@ -133,11 +185,14 @@ async fn fetch_repos(token: &str) -> Result<Vec<GitHubRepo>> {
     Ok(repos)
 }
 
-/// One page of the user's repositories, and the number of the last page.
-async fn repos_page(client: &reqwest::Client, token: &str, page: usize) -> Result<(Vec<GitHubRepo>, usize)> {
-    let path =
-        format!("/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page={page}");
-    let response = send(client, token, &path).await?;
+/// One page of a repository list, and the number of the last page.
+async fn repos_page(
+    client: &reqwest::Client,
+    token: &str,
+    path: &str,
+    page: usize,
+) -> Result<(Vec<GitHubRepo>, usize)> {
+    let response = send(client, token, &format!("{path}&page={page}")).await?;
     let last = response
         .headers()
         .get("link")
@@ -145,18 +200,62 @@ async fn repos_page(client: &reqwest::Client, token: &str, page: usize) -> Resul
         .and_then(last_page)
         .unwrap_or(page);
     let batch: Vec<ApiRepo> = read(response).await?;
-    let repos = batch
-        .into_iter()
-        .map(|r| GitHubRepo {
-            name: r.name,
-            full_name: r.full_name,
-            url: r.html_url,
-            description: r.description,
-            private: r.private,
-            pushed_at: r.pushed_at,
-        })
-        .collect();
-    Ok((repos, last))
+    Ok((batch.into_iter().map(GitHubRepo::from).collect(), last))
+}
+
+/// The accounts the user can list repositories from: their own first, then their organizations.
+#[tauri::command]
+pub async fn github_owners(store: State<'_, Store>) -> Result<Vec<GitHubOwner>> {
+    let Some(account) = store.read(|d| d.settings.github.clone()) else {
+        return Err("Connect your GitHub account in Settings first.".into());
+    };
+    let token = blocking(gh_token).await?;
+    let orgs: Vec<ApiOrg> = get(&client()?, &token, "/user/orgs?per_page=100").await?;
+    let mut owners = vec![GitHubOwner {
+        login: account.login,
+        name: account.name,
+        avatar_url: account.avatar_url,
+        kind: "user".into(),
+    }];
+    owners.extend(orgs.into_iter().map(|o| GitHubOwner {
+        login: o.login,
+        name: None,
+        avatar_url: o.avatar_url,
+        kind: "org".into(),
+    }));
+    Ok(owners)
+}
+
+/// The repositories of an organization or account, most recently pushed first. The user's own account lists its
+/// private repositories too; another user's, its public ones.
+#[tauri::command]
+pub async fn github_owner_repos(store: State<'_, Store>, login: String) -> Result<Vec<GitHubRepo>> {
+    let Some(account) = store.read(|d| d.settings.github.clone()) else {
+        return Err("Connect your GitHub account in Settings first.".into());
+    };
+    let login = login.trim().to_owned();
+    if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("This is not a GitHub account name.".into());
+    }
+    let token = blocking(gh_token).await?;
+    if login.eq_ignore_ascii_case(&account.login) {
+        return fetch_pages(&token, "/user/repos?per_page=100&sort=pushed&affiliation=owner").await;
+    }
+    match fetch_pages(
+        &token,
+        &format!("/orgs/{login}/repos?per_page=100&sort=pushed&type=all"),
+    )
+    .await
+    {
+        Err(e) if e.contains("(404)") => {
+            fetch_pages(
+                &token,
+                &format!("/users/{login}/repos?per_page=100&sort=pushed&type=owner"),
+            )
+            .await
+        }
+        other => other,
+    }
 }
 
 /// `<…&page=3>; rel="last"` in a `Link` header gives 3.
@@ -332,6 +431,28 @@ fn chain(error: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_an_organizations_repositories() {
+        let page = r#"[
+            {"name":"tidewater-app","full_name":"halden/tidewater-app","html_url":"https://github.com/halden/tidewater-app",
+             "description":"The app","private":true,"pushed_at":"2026-12-01T10:00:00Z","created_at":"2026-03-01T10:00:00Z",
+             "archived":false,"fork":false,"stargazers_count":3},
+            {"name":"old-site","full_name":"halden/old-site","html_url":"https://github.com/halden/old-site",
+             "description":null,"private":false,"pushed_at":null,"archived":true,"fork":true}
+        ]"#;
+        let repos: Vec<GitHubRepo> = serde_json::from_str::<Vec<ApiRepo>>(page)
+            .unwrap()
+            .into_iter()
+            .map(GitHubRepo::from)
+            .collect();
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].full_name, "halden/tidewater-app");
+        assert_eq!(repos[0].created_at.as_deref(), Some("2026-03-01T10:00:00Z"));
+        assert!(!repos[0].archived && !repos[0].fork && repos[0].private);
+        assert!(repos[1].archived && repos[1].fork);
+        assert_eq!(repos[1].created_at, None);
+    }
 
     #[test]
     fn reads_the_last_page_from_the_link_header() {

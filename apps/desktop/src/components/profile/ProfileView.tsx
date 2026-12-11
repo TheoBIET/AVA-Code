@@ -4,34 +4,60 @@ import {
   CalendarDays,
   Check,
   Copy,
-  EyeOff,
   Globe,
-  GripVertical,
   ImageIcon,
   MapPin,
-  Paintbrush,
+  Palette,
+  Pencil,
   RefreshCw,
   Settings,
-  Trash2,
   Users,
 } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useState } from 'react';
 
-import { type GitHubProfile, type Profile, type ProfileBlock, type Project, api, errorMessage } from '@/lib/api';
+import {
+  type GitHubProfile,
+  type Profile,
+  type ProfileBlock,
+  type ProfileBlockKind,
+  type Project,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
-import { BLOCKS, SIZES, blocksOf, shortUrl, toUrl } from '@/lib/profile';
+import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
+import {
+  BLOCKS,
+  EMPTY_PROFILE,
+  blocksOf,
+  filledProfile,
+  findBlock,
+  githubSocials,
+  newBlock,
+  patchBlock,
+  shortUrl,
+  stackOnto,
+  toUrl,
+  unstack,
+  withoutBlock,
+} from '@/lib/profile';
 import type { GitHub } from '@/lib/useGitHub';
 
 import { CoverPicker } from '../CoverPicker';
 import { GitHubMark } from '../GitHubMark';
 import { useOverlay } from '../Overlay';
 import { COLORS, PatternArt } from '../ProjectBanner';
+import { SideLayout } from '../SideLayout';
 import { Skeleton } from '../Skeleton';
 import { TitleBarSlot } from '../TitleBar';
 import { Button, IconButton } from '../ui';
-import { BlockBody, Markdown } from './ProfileBlocks';
+import { EditBar, useLayoutEditor } from './LayoutEditor';
+import { BlockBody, BrandMark, Markdown } from './ProfileBlocks';
+import { ProfileGrid } from './ProfileGrid';
 import { ProfileInspector } from './ProfileInspector';
+import { WidgetGallery } from './WidgetGallery';
 
 type Props = {
   github: GitHub;
@@ -44,18 +70,7 @@ type Props = {
 const STALE_MS = 10 * 60_000;
 let fetchedAt = 0;
 
-const EMPTY: Profile = {
-  name: null,
-  headline: null,
-  bio: null,
-  location: null,
-  cover: null,
-  accent: null,
-  layout: 'split',
-  columns: 4,
-  cards: 'outline',
-  blocks: null,
-};
+const EMPTY = EMPTY_PROFILE;
 
 declare module 'react' {
   interface CSSProperties {
@@ -91,34 +106,44 @@ function accentStyle(accent: string | null, seed: string): CSSProperties | undef
 
 /**
  * The user's page, opened from the avatar: a header from GitHub (or the user's own words) and a grid of blocks, as
- * Bento's, that "Customize" lets them arrange: drag to move, pick a size, hide, add, and change the page's look.
+ * Bento's. "Edit" (or ⌘E, or a long press) edits it in place, as an iPhone's home screen: the grid shows, blocks are
+ * dragged and resized, widgets come from a gallery sheet, and "Done" saves.
  */
 export function ProfileView({ github, projects, onOpenProject, onOpenSettings }: Props) {
   const account = github.account;
-  const [profile, setProfile] = useState<Profile | null>(() => peek('profile'));
-  // The profile as last changed, for changes that land after an await (a link's icon).
-  const latest = useRef<Profile | null>(profile);
   const [gh, setGh] = useState<GitHubProfile | null>(() => peek('profile.github'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const { confirm } = useOverlay();
+  const { confirm, openMenu } = useOverlay();
+
+  // The page is already shown as changed; a failure puts back what is saved, and Retry saves this one again.
+  const editor = useLayoutEditor<Profile>(
+    (next, load) =>
+      void optimistic({
+        call: () => api.saveProfile(next),
+        commit: (done) => keep('profile', done),
+        rollback: () => void api.profile().then((answer) => load(keep('profile', filledProfile(answer)))),
+        error: 'Couldn’t save your page',
+        id: 'profile',
+      }),
+    (() => {
+      const cached = peek<Profile>('profile');
+      return cached && filledProfile(cached);
+    })(),
+  );
+  const { doc: profile, latest, load, change, undo, editing, startEditing, finish, selected, setSelected } = editor;
+  const { sheet, setSheet } = editor;
 
   useEffect(() => {
     api.profile().then(
-      (p) => {
-        latest.current = keep('profile', p);
-        setProfile(p);
-      },
+      (answer) => load(keep('profile', filledProfile(answer))),
       (e) => {
         setError(errorMessage(e));
-        latest.current ??= EMPTY;
-        setProfile(latest.current);
+        load(latest.current ?? EMPTY);
       },
     );
-  }, []);
+  }, [latest, load]);
 
   const loadGitHub = useCallback((force: boolean) => {
     if (!force && Date.now() - fetchedAt < STALE_MS) return;
@@ -140,26 +165,6 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     if (account) loadGitHub(gh === null);
   }, [account, gh, loadGitHub]);
 
-  // Changes show at once; the saved profile replaces them, and a refusal puts the stored one back.
-  const save = useCallback((next: Profile) => {
-    latest.current = next;
-    setProfile(next);
-    api.saveProfile(next).then(
-      (saved) => {
-        keep('profile', saved);
-        setError(null);
-      },
-      (e) => {
-        setError(errorMessage(e));
-        void api.profile().then((p) => {
-          latest.current = keep('profile', p);
-          setProfile(p);
-        });
-      },
-    );
-  }, []);
-  const change = useCallback((update: (profile: Profile) => Profile) => save(update(latest.current ?? EMPTY)), [save]);
-
   if (!profile) return <ProfileSkeleton />;
 
   const blocks = blocksOf(profile);
@@ -168,23 +173,41 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
   const linked = Boolean(account);
   const setBlocks = (next: ProfileBlock[]) => change((p) => ({ ...p, blocks: next }));
   const updateBlock = (id: string, patch: Partial<ProfileBlock>) =>
-    change((p) => ({ ...p, blocks: blocksOf(p).map((b) => (b.id === id ? { ...b, ...patch } : b)) }));
+    change((p) => ({ ...p, blocks: patchBlock(blocksOf(p), id, patch) }));
   const connect = () => (github.cli === 'ready' ? void github.connect() : onOpenSettings());
 
-  async function removeBlock(block: ProfileBlock) {
-    const spec = BLOCKS[block.kind];
-    const ok = await confirm({
-      title: `Remove ${block.title ?? spec.label}?`,
-      body: spec.single ? 'You can add it back from the panel.' : 'Its settings go with it.',
-      confirmLabel: 'Remove block',
-      danger: true,
-    });
-    if (!ok) return;
+  // A removal can be undone: the notice offers it, and so do the toolbar and ⌘Z.
+  function removeBlock(block: ProfileBlock) {
     if (selected === block.id) setSelected(null);
-    change((p) => ({ ...p, blocks: blocksOf(p).filter((b) => b.id !== block.id) }));
+    change((p) => ({ ...p, blocks: withoutBlock(blocksOf(p), block.id) }));
+    editor.setRemoved({ label: block.title ?? BLOCKS[block.kind].label, key: Date.now() });
+  }
+
+  const selectedBlock = selected && !sheet ? findBlock(blocks, selected) : null;
+  editor.removeSelected.current = selectedBlock ? () => removeBlock(selectedBlock) : null;
+
+  function stack(draggedId: string, targetId: string, order: ProfileBlock[]) {
+    change((p) => {
+      const next = stackOnto(order, draggedId, targetId);
+      return next ? { ...p, blocks: next } : p;
+    });
+    setSelected(null);
+  }
+
+  function addBlock(kind: ProfileBlockKind, w: number, h: number) {
+    const block = newBlock(kind, { w, h });
+    change((p) => ({ ...p, blocks: [...blocksOf(p), block] }));
+    setSheet(null);
+    setSelected(block.id);
+    setTimeout(
+      () =>
+        document.querySelector(`[data-block="${block.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+      80,
+    );
   }
 
   const githubUrl = shown?.url ?? (account ? `https://github.com/${account.login}` : null);
+  const settingsBlock = typeof sheet === 'object' && sheet ? findBlock(blocks, sheet.block) : null;
 
   return (
     <div className="flex min-h-0 flex-1" style={accentStyle(profile.accent, login)}>
@@ -214,114 +237,182 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
             </>
           )}
           <span className="mx-1 h-4 w-px bg-border" />
-          <Button
-            variant={editing ? 'primary' : 'secondary'}
-            onClick={() => {
-              setEditing((e) => !e);
-              setSelected(null);
-            }}
-          >
-            {editing ? (
-              <>
-                <Check /> Done
-              </>
-            ) : (
-              <>
-                <Paintbrush /> Customize
-              </>
-            )}
-          </Button>
+          {!editing && (
+            <Button variant="secondary" onClick={startEditing} title={keyLabel('Edit the page (⌘E)')}>
+              <Pencil /> Edit
+            </Button>
+          )}
           <IconButton label="Settings" onClick={onOpenSettings}>
             <Settings className="size-4" />
           </IconButton>
         </div>
       </TitleBarSlot>
 
-      <div
-        className="min-w-0 flex-1 overflow-y-auto"
-        onClick={(e) => {
-          if (editing && e.target === e.currentTarget) setSelected(null);
-        }}
-      >
-        <Cover
-          profile={profile}
-          seed={login}
-          editing={editing}
-          onChange={(cover) => change((p) => ({ ...p, cover }))}
-        />
-
-        {error && (
-          <p
-            role="alert"
-            className="mx-auto mt-3 max-w-[1200px] px-8 text-xs text-danger"
-            onClick={() => setError(null)}
-          >
-            {error}
-          </p>
-        )}
-        {!linked && account !== undefined && (
-          <div className="mx-auto mt-4 flex max-w-[1200px] items-center gap-3 px-8">
-            <div className="flex flex-1 items-center gap-3 rounded-lg border border-border px-4 py-3">
-              <GitHubMark className="size-5 shrink-0" />
-              <p className="flex-1 text-muted">
-                Link your GitHub account and this page fills itself: bio, contributions, pinned repositories, languages.
-              </p>
-              <Button variant="primary" onClick={connect} disabled={github.busy}>
-                Link GitHub
-              </Button>
-            </div>
-          </div>
-        )}
-
+      <div className="relative min-w-0 flex-1">
         <div
-          className={`mx-auto max-w-[1200px] px-8 pb-16 ${
-            profile.layout === 'split' ? 'grid grid-cols-[260px_minmax(0,1fr)] gap-10' : 'flex flex-col gap-8'
-          }`}
+          data-scroll
+          className="absolute inset-0 overflow-y-auto"
+          onClick={(e) => {
+            if (editing && e.target === e.currentTarget) setSelected(null);
+          }}
         >
-          <Header
+          <Cover
             profile={profile}
-            gh={shown}
-            avatar={account?.avatarUrl ?? null}
-            login={account?.login ?? null}
-            centered={profile.layout === 'centered'}
+            seed={login}
             editing={editing}
-            onEdit={() => setSelected(null)}
+            onChange={(cover) => change((p) => ({ ...p, cover }))}
           />
-          <Grid
-            profile={profile}
-            blocks={blocks}
-            editing={editing}
-            selected={selected}
-            onSelect={setSelected}
-            onReorder={setBlocks}
-            onUpdate={updateBlock}
-            onRemove={(b) => void removeBlock(b)}
-            render={(block) => (
-              <BlockBody
-                block={block}
-                gh={shown}
-                linked={linked}
+
+          {error && (
+            <p
+              role="alert"
+              className="mx-auto mt-3 max-w-[1200px] px-8 text-xs text-danger"
+              onClick={() => setError(null)}
+            >
+              {error}
+            </p>
+          )}
+          {!linked && account !== undefined && (
+            <div className="mx-auto mt-4 flex max-w-[1200px] items-center gap-3 px-8">
+              <div className="flex flex-1 items-center gap-3 rounded-lg border border-border px-4 py-3">
+                <GitHubMark className="size-5 shrink-0" />
+                <p className="flex-1 text-muted">
+                  Link your GitHub account and this page fills itself: bio, contributions, pinned repositories,
+                  languages.
+                </p>
+                <Button variant="primary" onClick={connect} disabled={github.busy}>
+                  Link GitHub
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <PageBody
+            split={profile.layout !== 'centered'}
+            className={`mx-auto max-w-[1240px] px-8 ${editing ? 'pb-40' : 'pb-16'}`}
+            identity={
+              <Header
                 profile={profile}
-                projects={projects}
-                onOpenProject={onOpenProject}
-                onConnect={connect}
+                gh={shown}
+                avatar={account?.avatarUrl ?? null}
+                login={account?.login ?? null}
+                centered={profile.layout === 'centered'}
                 editing={editing}
+                onEdit={() => {
+                  setSelected(null);
+                  setSheet('page');
+                }}
               />
-            )}
-          />
+            }
+          >
+            <ProfileGrid
+              columns={profile.columns}
+              cards={profile.cards}
+              className={profile.layout === 'split' ? 'mt-6' : ''}
+              blocks={blocks}
+              editing={editing}
+              selected={selected}
+              onSelect={setSelected}
+              onReorder={setBlocks}
+              onUpdate={updateBlock}
+              onRemove={removeBlock}
+              onStack={stack}
+              onSettings={(b) => setSheet({ block: b.id })}
+              onLongPress={startEditing}
+              onMenu={(e, block) =>
+                openMenu(e, [
+                  ...(editing ? [] : [{ label: 'Edit the page', onSelect: startEditing }, 'separator' as const]),
+                  {
+                    label: 'Settings…',
+                    onSelect: () => {
+                      setSelected(null);
+                      setSheet({ block: block.id });
+                    },
+                  },
+                  {
+                    label: block.hidden ? 'Show on the page' : 'Hide from the page',
+                    onSelect: () => updateBlock(block.id, { hidden: !block.hidden }),
+                  },
+                  // A removal is undone from edit mode's notice, toolbar or ⌘Z.
+                  ...(editing
+                    ? ['separator' as const, { label: 'Remove', danger: true, onSelect: () => removeBlock(block) }]
+                    : []),
+                ])
+              }
+              render={(block, isSelected) => (
+                <BlockBody
+                  block={block}
+                  gh={shown}
+                  linked={linked}
+                  profile={profile}
+                  projects={projects}
+                  onOpenProject={onOpenProject}
+                  onConnect={connect}
+                  editing={editing}
+                  selected={isSelected}
+                  onUpdate={(patch) => updateBlock(block.id, patch)}
+                />
+              )}
+            />
+          </PageBody>
         </div>
+
+        {editing && (
+          <EditBar
+            label="Edit the page"
+            removed={editor.removed}
+            canUndo={editor.canUndo}
+            onUndo={undo}
+            onAdd={() => setSheet('gallery')}
+            onDone={finish}
+          >
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSelected(null);
+                setSheet('page');
+              }}
+            >
+              <Palette /> Page
+            </Button>
+          </EditBar>
+        )}
       </div>
 
-      {editing && (
+      {sheet === 'gallery' && (
+        <WidgetGallery
+          columns={profile.columns}
+          blocks={blocks}
+          cards={profile.cards}
+          preview={{
+            gh: shown,
+            linked,
+            profile,
+            projects,
+            onOpenProject,
+            onConnect: connect,
+          }}
+          onAdd={addBlock}
+          onShow={(id) => {
+            updateBlock(id, { hidden: false });
+            setSheet(null);
+            setSelected(id);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {(sheet === 'page' || settingsBlock) && (
         <ProfileInspector
           profile={profile}
           gh={shown}
           blocks={blocks}
-          selected={blocks.find((b) => b.id === selected) ?? null}
-          onSelect={setSelected}
+          selected={settingsBlock}
           onChange={change}
           onUpdate={updateBlock}
-          onRemove={(b) => void removeBlock(b)}
+          onRemove={removeBlock}
+          onOpen={(id) => setSheet({ block: id })}
+          onUnstack={(id) => change((p) => ({ ...p, blocks: unstack(blocksOf(p), id) }))}
+          onClose={() => setSheet(null)}
           onReset={async () => {
             const ok = await confirm({
               title: 'Reset the page?',
@@ -331,6 +422,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
             });
             if (ok) {
               setSelected(null);
+              setSheet(null);
               change((p) => ({ ...p, blocks: null }));
             }
           }}
@@ -398,6 +490,10 @@ function Cover({
   );
 }
 
+/**
+ * The identity column: who the user is at the top, where to find them at the bottom. Beside the grid it fills the
+ * height and stays while the blocks scroll; centred, it sits above them.
+ */
 function Header({
   profile,
   gh,
@@ -421,53 +517,98 @@ function Header({
   const website = gh?.website ?? null;
   const status = gh?.status ?? null;
   const align = centered ? 'items-center text-center' : 'items-start';
+  // The accounts GitHub knows, then the ones added to a socials widget.
+  const socials = (() => {
+    const all = [
+      ...(gh ? githubSocials(gh) : []).map((l) => ({ ...l, icon: null as string | null })),
+      ...blocksOf(profile)
+        .flatMap((b) => [b, ...b.items])
+        .filter((b) => b.kind === 'socials')
+        .flatMap((b) => b.links.map((l) => ({ label: l.label || shortUrl(l.url), url: l.url, icon: l.icon }))),
+    ];
+    const seen = new Set<string>();
+    return all.filter((l) => !seen.has(l.url) && seen.add(l.url)).slice(0, 12);
+  })();
   return (
     <header
-      className={`flex flex-col gap-3 ${align} ${centered ? 'mx-auto max-w-xl' : 'sticky top-0 self-start pt-0'} ${
-        editing ? 'cursor-pointer rounded-xl' : ''
+      className={`group/aside relative flex flex-col ${align} ${centered ? 'mx-auto max-w-xl gap-4' : ''} ${
+        editing ? 'cursor-pointer' : ''
       }`}
       onClick={editing ? onEdit : undefined}
     >
-      <div className="-mt-14 bg-panel squircle p-1">
-        {avatar ? (
-          <img src={avatar} alt="" className="size-28 squircle object-cover" draggable={false} />
-        ) : (
-          <span className="grid size-28 place-items-center bg-active squircle text-3xl font-semibold uppercase">
-            {name[0]}
-          </span>
-        )}
-      </div>
-      <div className={`flex flex-col gap-0.5 ${align}`}>
-        <h1 className="text-2xl font-semibold tracking-[-0.02em]">{name}</h1>
-        {login && <span className="text-muted">@{login}</span>}
-        {profile.headline && <p className="mt-1 text-[15px]">{profile.headline}</p>}
-      </div>
-      {(status?.message || status?.emoji || status?.emojiUrl || gh?.hireable) && (
-        <div className={`flex flex-wrap gap-1.5 ${centered ? 'justify-center' : ''}`}>
-          {(status?.message || status?.emoji || status?.emojiUrl) && (
-            <span className="flex max-w-full items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
-              {status.emojiUrl ? (
-                <img src={status.emojiUrl} alt="" className="size-4" />
-              ) : (
-                status.emoji && <span>{status.emoji}</span>
-              )}
-              {status.message && <span className="truncate">{status.message}</span>}
-            </span>
-          )}
-          {gh?.hireable && (
-            <span className="flex items-center gap-1.5 rounded-full bg-accent/12 px-2.5 py-1 text-xs font-medium text-accent">
-              <span className="size-1.5 rounded-full bg-accent" />
-              Open to work
+      {editing && (
+        <span className="pointer-events-none absolute -inset-3 top-10 rounded-2xl border border-dashed border-border-strong opacity-0 transition-opacity duration-100 group-hover/aside:opacity-100" />
+      )}
+      <div className={`flex w-full flex-col gap-4 ${align}`}>
+        <div className={`relative bg-panel squircle p-1 ${centered ? '-mt-14' : ''}`}>
+          {avatar ? (
+            <img src={avatar} alt="" className="size-[120px] squircle object-cover" draggable={false} />
+          ) : (
+            <span className="grid size-[120px] place-items-center bg-active squircle text-4xl font-semibold uppercase">
+              {name[0]}
             </span>
           )}
         </div>
-      )}
-      {bio ? (
-        <Markdown text={bio} className="profile-bio text-[14px]" />
-      ) : (
-        editing && <p className="text-muted">Click here, then write a bio in the panel.</p>
-      )}
-      <ul className={`flex flex-col gap-1.5 text-[13px] text-muted ${centered ? 'items-center' : ''}`}>
+        <div className={`flex flex-col gap-1 ${align}`}>
+          <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.025em] text-balance">{name}</h1>
+          {login && <span className="text-[14px] text-muted">@{login}</span>}
+          {profile.headline && <p className="mt-1 text-[15px] leading-snug text-pretty">{profile.headline}</p>}
+        </div>
+        {(status?.message || status?.emoji || status?.emojiUrl || gh?.hireable) && (
+          <div className={`flex flex-wrap gap-1.5 ${centered ? 'justify-center' : ''}`}>
+            {(status?.message || status?.emoji || status?.emojiUrl) && (
+              <span className="flex max-w-full items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
+                {status.emojiUrl ? (
+                  <img src={status.emojiUrl} alt="" className="size-4" />
+                ) : (
+                  status.emoji && <span>{status.emoji}</span>
+                )}
+                {status.message && <span className="truncate">{status.message}</span>}
+              </span>
+            )}
+            {gh?.hireable && (
+              <span className="flex items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-xs font-medium text-success">
+                <span className="relative flex size-1.5">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-50" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-success" />
+                </span>
+                Open to work
+              </span>
+            )}
+          </div>
+        )}
+        {bio ? (
+          <Markdown text={bio} className="profile-bio max-w-[65ch] text-[14px] text-muted" />
+        ) : (
+          editing && <p className="text-muted">Click here, then write a bio.</p>
+        )}
+        {socials.length > 0 && (
+          <ul className={`flex flex-wrap gap-1.5 ${centered ? 'justify-center' : ''}`} aria-label="Elsewhere">
+            {socials.map((l) => (
+              <li key={l.url}>
+                <button
+                  type="button"
+                  title={l.label}
+                  aria-label={l.label}
+                  onClick={(e) => {
+                    if (editing) return;
+                    e.stopPropagation();
+                    void openUrl(l.url);
+                  }}
+                  className="block rounded-[10px] transition-transform duration-150 ease-[var(--ease-out-soft)] hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <BrandMark url={l.url} icon={l.icon} className="size-9" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <ul
+        className={`flex w-full shrink-0 flex-col gap-2 text-[13px] text-muted ${
+          centered ? 'items-center' : 'mt-auto border-t border-border pt-4'
+        }`}
+      >
         {gh?.company && <Meta icon={<Building2 />}>{gh.company}</Meta>}
         {location && <Meta icon={<MapPin />}>{location}</Meta>}
         {website && (
@@ -508,196 +649,43 @@ function Meta({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-/** How many columns fit: the chosen number, fewer when the page is narrow. */
-function useColumns(wanted: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = useState(wanted);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry?.contentRect.width ?? 0;
-      setColumns(Math.max(1, Math.min(wanted, Math.floor((width + 12) / 172))));
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [wanted]);
-  return { ref, columns };
-}
-
-const CARD: Record<Profile['cards'], string> = {
-  outline: 'border border-border bg-panel',
-  filled: 'border border-transparent bg-hover/70',
-  plain: 'border border-transparent',
-};
-
-function Grid({
-  profile,
-  blocks,
-  editing,
-  selected,
-  onSelect,
-  onReorder,
-  onUpdate,
-  onRemove,
-  render,
+/**
+ * The page under the cover: the identity column beside the blocks, sticking while they scroll (its avatar over the
+ * cover), or above them, centred.
+ */
+function PageBody({
+  split,
+  identity,
+  children,
+  className,
 }: {
-  profile: Profile;
-  blocks: ProfileBlock[];
-  editing: boolean;
-  selected: string | null;
-  onSelect: (id: string | null) => void;
-  onReorder: (blocks: ProfileBlock[]) => void;
-  onUpdate: (id: string, patch: Partial<ProfileBlock>) => void;
-  onRemove: (block: ProfileBlock) => void;
-  render: (block: ProfileBlock) => ReactNode;
+  split: boolean;
+  identity: ReactNode;
+  children: ReactNode;
+  className: string;
 }) {
-  const { ref, columns } = useColumns(profile.columns);
-  // While a block is dragged, the order shown follows the pointer; it is saved on drop.
-  const [order, setOrder] = useState<ProfileBlock[] | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
-  const list = (order ?? blocks).filter((b) => editing || !b.hidden);
-
-  function moveOver(targetId: string) {
-    if (!dragging || dragging === targetId) return;
-    const current = order ?? blocks;
-    const from = current.findIndex((b) => b.id === dragging);
-    const to = current.findIndex((b) => b.id === targetId);
-    if (from < 0 || to < 0) return;
-    const next = [...current];
-    const [moved] = next.splice(from, 1);
-    if (moved) next.splice(to, 0, moved);
-    setOrder(next);
-  }
-
+  if (!split)
+    return (
+      <div className={`flex flex-col gap-8 ${className}`}>
+        {identity}
+        {children}
+      </div>
+    );
   return (
-    <div
-      ref={ref}
-      className={`grid min-w-0 grid-flow-row-dense gap-3 ${profile.layout === 'split' ? 'mt-6' : ''}`}
-      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: '68px' }}
+    <SideLayout
+      sidePosition="left"
+      sideWidth={280}
+      minWidth={0}
+      gap={48}
+      top={24}
+      bottom={24}
+      bleed={16}
+      lift={56}
+      sideLabel="About you"
+      className={className}
+      side={identity}
     >
-      {list.map((block) => {
-        const w = Math.min(block.w, columns);
-        const rows = block.kind === 'heading' ? 1 : block.h * 2;
-        const isSelected = editing && selected === block.id;
-        const spec = BLOCKS[block.kind];
-        const bare = block.kind === 'heading' || block.kind === 'image';
-        let ring = '';
-        if (isSelected) ring = 'ring-2 ring-accent';
-        else if (editing) ring = 'hover:ring-1 hover:ring-border-strong';
-        return (
-          <div
-            key={block.id}
-            draggable={editing}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain', block.id);
-              setDragging(block.id);
-            }}
-            onDragOver={(e) => {
-              if (!dragging) return;
-              e.preventDefault();
-              moveOver(block.id);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (order) onReorder(order);
-              setOrder(null);
-              setDragging(null);
-            }}
-            onDragEnd={() => {
-              setOrder(null);
-              setDragging(null);
-            }}
-            onClick={editing ? () => onSelect(block.id) : undefined}
-            style={{ gridColumn: `span ${w}`, gridRow: `span ${rows}` }}
-            className={`group/block relative min-w-0 animate-enter rounded-xl transition-[box-shadow,opacity] duration-150 ${
-              block.kind === 'heading' ? '' : CARD[profile.cards]
-            } ${editing ? 'cursor-grab active:cursor-grabbing' : ''} ${ring} ${
-              dragging === block.id ? 'opacity-40' : ''
-            } ${block.hidden ? 'opacity-45' : ''}`}
-          >
-            <div
-              className={`h-full overflow-hidden rounded-xl ${bare ? '' : 'p-4'} ${block.kind === 'heading' ? 'px-1' : ''} ${
-                editing ? 'pointer-events-none select-none' : ''
-              }`}
-            >
-              {render(block)}
-            </div>
-            {editing && (
-              <div
-                className={`absolute -top-3.5 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border-strong bg-panel p-0.5 shadow-sm transition-opacity duration-100 ${
-                  isSelected
-                    ? 'opacity-100'
-                    : 'pointer-events-none opacity-0 group-hover/block:pointer-events-auto group-hover/block:opacity-100'
-                }`}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <GripVertical className="mx-0.5 size-3.5 text-faint" aria-hidden="true" />
-                {block.kind !== 'heading' &&
-                  SIZES.map((s) => (
-                    <SizeButton
-                      key={s.label}
-                      label={s.label}
-                      w={s.w}
-                      h={s.h}
-                      active={block.w === Math.min(s.w, profile.columns) && block.h === s.h}
-                      onClick={() => onUpdate(block.id, { w: Math.min(s.w, profile.columns), h: s.h })}
-                    />
-                  ))}
-                <IconButton
-                  size="sm"
-                  label={block.hidden ? 'Show' : 'Hide'}
-                  onClick={() => onUpdate(block.id, { hidden: !block.hidden })}
-                >
-                  <EyeOff className="size-3.5" />
-                </IconButton>
-                <IconButton size="sm" variant="danger" label={`Remove ${spec.label}`} onClick={() => onRemove(block)}>
-                  <Trash2 className="size-3.5" />
-                </IconButton>
-              </div>
-            )}
-            {editing && block.hidden && (
-              <span className="absolute bottom-1.5 left-1.5 rounded bg-panel px-1.5 py-0.5 text-[11px] text-muted">
-                Hidden
-              </span>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/** A size drawn as its shape: a square, a wide or tall bar, a large square, a full line. */
-function SizeButton({
-  label,
-  w,
-  h,
-  active,
-  onClick,
-}: {
-  label: string;
-  w: number;
-  h: number;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      onClick={onClick}
-      className={`grid size-6 place-items-center rounded-md transition-colors duration-100 ${
-        active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
-      }`}
-    >
-      <span
-        className="rounded-[2px] border-[1.5px] border-current"
-        style={{ width: w === 4 ? 14 : w * 6, height: h * 6 }}
-      />
-    </button>
+      {children}
+    </SideLayout>
   );
 }

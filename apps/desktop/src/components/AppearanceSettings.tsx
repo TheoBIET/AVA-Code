@@ -1,97 +1,147 @@
-import { Check, FileJson, Loader2, Minus, Plus, Sparkles, X } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { Check, FileJson, Loader2, type LucideIcon, Minus, Monitor, Moon, Plus, Sparkles, Sun, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
-import { type IconBackground, api, errorMessage } from '@/lib/api';
+import { type IconBackground, api } from '@/lib/api';
 import {
+  ACCENTS,
+  type Density,
   THEMES,
   type ThemeId,
+  type Translucency,
   resetAppearance,
+  shownTheme,
   themesOf,
   useAppearance,
-  useSettingsFile,
   zoom,
 } from '@/lib/appearance';
-import { APP_ICONS, type AppIconId, appIconUrl, backgroundIcon, rememberBackgrounds } from '@/lib/appIcon';
+import {
+  CLASSIC_ICONS,
+  GALLERY_ICONS,
+  type AppIcon,
+  type AppIconId,
+  backgroundIcon,
+  rememberBackgrounds,
+} from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
+import { optimistic } from '@/lib/optimistic';
+import { isMac } from '@/lib/platform';
 
+import { AppIconImage } from './AppIconImage';
 import { FontPicker } from './FontPicker';
+import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
+import { type TabOption, Tabs } from './Tabs';
 import { Button, IconButton, Input } from './ui';
 
-/** Settings › Appearance: the theme, the fonts, the text sizes, the zoom. Kept in settings.json, applied at once. */
+// Kept here too: other components import them from this file.
+export { Row, Stepper, Toggle } from './SettingsParts';
+
+/**
+ * Settings › Appearance: light, dark or both; the accent, the project's light, the glass and the density; the fonts and
+ * sizes; the editor themes; the app icon. Applied at once.
+ */
 export function AppearanceSettings() {
   const [appearance, set] = useAppearance();
-  const file = useSettingsFile();
+  // The first swatch is the theme's own accent: iris in AVA's themes, the editor theme's otherwise.
+  const themeAccent = THEMES.find((t) => t.id === shownTheme(appearance))?.swatch[2] ?? ACCENTS[0].color;
 
   return (
     <>
-      <SettingsFileBanner path={file?.path ?? null} error={file?.error ?? null} />
-
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">Theme</h3>
-          <p className="max-w-[65ch] text-muted">
-            AVA’s own light and dark, or the colours of a popular editor theme, code included. System follows macOS
-            between the light and dark themes you prefer.
-          </p>
-        </div>
-        {appearance.theme === 'system' && (
-          <div className="grid grid-cols-2 gap-2.5">
-            <PreferredTheme
-              label="When macOS is light"
-              scheme="light"
-              value={appearance.lightTheme}
-              onChange={(lightTheme) => set({ lightTheme })}
-            />
-            <PreferredTheme
-              label="When macOS is dark"
-              scheme="dark"
-              value={appearance.darkTheme}
-              onChange={(darkTheme) => set({ darkTheme })}
-            />
-          </div>
-        )}
-        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2.5">
-          {THEMES.map((theme) => (
-            <ThemeCard
-              key={theme.id}
-              id={theme.id}
-              name={theme.name}
-              swatch={theme.swatch}
-              selected={appearance.theme === theme.id}
-              onSelect={() => set({ theme: theme.id })}
+      <div className="flex flex-col gap-3.5">
+        <div role="radiogroup" aria-label="Theme" data-setting="Theme" className="grid grid-cols-3 gap-3">
+          {MODES.map((mode) => (
+            <ModeCard
+              key={mode.id}
+              mode={mode}
+              selected={appearance.theme === mode.id}
+              onSelect={() => set({ theme: mode.id })}
             />
           ))}
         </div>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-[15px] font-semibold">App icon</h3>
-          <p className="max-w-[65ch] text-muted">
-            The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one.
-          </p>
-        </div>
-        <div role="radiogroup" aria-label="App icon" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
-          {APP_ICONS.map((icon) => (
-            <IconChoice
-              key={icon.id}
-              name={icon.name}
-              url={appIconUrl(icon)}
-              selected={appearance.appIcon === icon.id}
-              onSelect={() => set({ appIcon: icon.id })}
+        <Card>
+          {appearance.theme === 'system' && (
+            <>
+              <Row label="When macOS is light" detail="The theme System shows in the day.">
+                <PreferredTheme
+                  label="When macOS is light"
+                  scheme="light"
+                  value={appearance.lightTheme}
+                  onChange={(lightTheme) => set({ lightTheme })}
+                />
+              </Row>
+              <Row label="When macOS is dark" detail="And the one it shows at night.">
+                <PreferredTheme
+                  label="When macOS is dark"
+                  scheme="dark"
+                  value={appearance.darkTheme}
+                  onChange={(darkTheme) => set({ darkTheme })}
+                />
+              </Row>
+            </>
+          )}
+          <Row label="Accent" detail="Primary actions, focus and selection. The first is the theme's own.">
+            <div role="radiogroup" aria-label="Accent" className="flex items-center gap-2">
+              {ACCENTS.map((accent) => {
+                const on = appearance.accent === accent.id;
+                return (
+                  <button
+                    key={accent.id || 'theme'}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    aria-label={accent.id ? accent.name : 'The theme’s own'}
+                    title={accent.id ? accent.name : 'The theme’s own'}
+                    onClick={() => set({ accent: accent.id })}
+                    style={{
+                      background: accent.id ? accent.color : themeAccent,
+                      color: accent.id ? accent.color : themeAccent,
+                    }}
+                    className={`size-5 rounded-full transition-transform duration-[160ms] ease-spring hover:scale-110 ${
+                      on
+                        ? 'shadow-[0_0_0_2px_var(--color-panel),0_0_0_3.5px_currentColor]'
+                        : 'shadow-[inset_0_0_0_1px_rgb(0_0_0/0.1)]'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </Row>
+          <Row label="Project light" detail="The window takes a soft wash of the current project's colour.">
+            <Toggle
+              label="Project light"
+              on={appearance.projectLight}
+              onChange={(projectLight) => set({ projectLight })}
             />
-          ))}
-        </div>
-        <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <h3 className="text-[15px] font-semibold">Text</h3>
-        <div className="flex flex-col">
-          <Row label="Interface font" detail="Hover a font in the menu to see it everywhere.">
+          </Row>
+          {isMac && (
+            <Row
+              label="Translucency"
+              detail="Glass behind the sidebar, menus and this sheet. Solid when macOS reduces transparency."
+            >
+              <Tabs
+                label="Translucency"
+                value={appearance.translucency}
+                options={TRANSLUCENCY}
+                onChange={(translucency) => set({ translucency })}
+              />
+            </Row>
+          )}
+          <Row label="Density" detail="Compact fits more rows in the explorer and in settings.">
+            <Tabs
+              label="Density"
+              value={appearance.density}
+              options={DENSITY}
+              onChange={(density) => set({ density })}
+            />
+          </Row>
+        </Card>
+        <Card>
+          <Row label="Interface font" detail="Hover a font in the list to preview it.">
             <FontPicker kind="ui" value={appearance.uiFont} onChange={(uiFont) => set({ uiFont })} />
           </Row>
-          <Row label="Text size" detail="The whole interface grows or shrinks with it. AVA’s own is 13 px.">
+          <Row label="Code font" detail="The Code tab, terminals and wherever code shows.">
+            <FontPicker kind="code" value={appearance.codeFont} onChange={(codeFont) => set({ codeFont })} />
+          </Row>
+          <Row label="Text size" detail="Everything grows or shrinks with it. The default is 13 px.">
             <Stepper
               label="text size"
               value={appearance.textSize}
@@ -100,27 +150,6 @@ export function AppearanceSettings() {
               step={1}
               onChange={(textSize) => set({ textSize })}
             />
-          </Row>
-          <Row
-            label="Zoom"
-            detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} goes back to 100%.`}
-          >
-            <IconButton label="Zoom out" onClick={() => zoom(-1)}>
-              <Minus />
-            </IconButton>
-            <span className="w-14 text-center tabular-nums">{Math.round(appearance.zoom * 100)}%</span>
-            <IconButton label="Zoom in" onClick={() => zoom(1)}>
-              <Plus />
-            </IconButton>
-          </Row>
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <h3 className="text-[15px] font-semibold">Code</h3>
-        <div className="flex flex-col">
-          <Row label="Code font" detail="In the Code tab and wherever code shows.">
-            <FontPicker kind="code" value={appearance.codeFont} onChange={(codeFont) => set({ codeFont })} />
           </Row>
           <Row label="Code size">
             <Stepper
@@ -132,22 +161,160 @@ export function AppearanceSettings() {
               onChange={(codeSize) => set({ codeSize })}
             />
           </Row>
-          <Row label="Ligatures" detail="Joins => != and the like into one sign, in fonts that have them.">
+          <Row label="Ligatures" detail="Draws => and != as single symbols, in fonts that have them.">
             <Toggle label="Ligatures" on={appearance.ligatures} onChange={(ligatures) => set({ ligatures })} />
           </Row>
+          <Row
+            label="Zoom"
+            detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} resets to 100%.`}
+          >
+            <span className="inline-flex items-center rounded-control shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+              <IconButton label="Zoom out" className="[&_svg]:size-3.5!" onClick={() => zoom(-1)}>
+                <Minus />
+              </IconButton>
+              <span className="min-w-12 text-center tabular-nums">{Math.round(appearance.zoom * 100)}%</span>
+              <IconButton label="Zoom in" className="[&_svg]:size-3.5!" onClick={() => zoom(1)}>
+                <Plus />
+              </IconButton>
+            </span>
+          </Row>
+        </Card>
+        <div className="flex items-center gap-3">
+          <p className="min-w-0 flex-1 truncate rounded-control bg-plate-2 px-3.5 py-2.5 font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
+            {'const done = tasks.filter((t) => t.status !== "todo"); // => 0x1F'}
+          </p>
+          <Button onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}>
+            Reset fonts and sizes
+          </Button>
         </div>
-        <p className="font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
-          {'const done = tasks.filter((t) => t.status !== "todo"); // => 0x1F'}
-        </p>
-      </section>
+      </div>
 
-      <Button
-        className="self-start"
-        onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}
+      <Section
+        title="Editor themes"
+        detail="The colours of a popular editor theme, code included, in place of AVA's light or dark."
       >
-        Reset fonts and sizes
-      </Button>
+        <div role="radiogroup" aria-label="Editor themes" className="grid grid-cols-3 gap-2.5 lg:grid-cols-4">
+          {THEMES.filter((theme) => !MODES.some((mode) => mode.id === theme.id)).map((theme) => (
+            <ThemeCard
+              key={theme.id}
+              name={theme.name}
+              swatch={theme.swatch}
+              selected={appearance.theme === theme.id}
+              onSelect={() => set({ theme: theme.id })}
+            />
+          ))}
+        </div>
+      </Section>
+
+      {isMac && (
+        <Section
+          title="App icon"
+          detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
+        >
+          {(
+            [
+              ['Classic', CLASSIC_ICONS],
+              ['Gallery', GALLERY_ICONS],
+            ] as const
+          ).map(([label, icons]) => (
+            <div key={label} className="flex flex-col gap-3">
+              <h3 className="text-[13px] font-medium">{label}</h3>
+              <div
+                role="radiogroup"
+                aria-label={`${label} app icons`}
+                className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+              >
+                {icons.map((icon) => (
+                  <IconChoice
+                    key={icon.id}
+                    name={icon.name}
+                    icon={icon}
+                    selected={appearance.appIcon === icon.id}
+                    onSelect={() => set({ appIcon: icon.id })}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+          <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
+        </Section>
+      )}
     </>
+  );
+}
+
+const TRANSLUCENCY: TabOption<Translucency>[] = [
+  { id: 'glass', label: 'Glass' },
+  { id: 'subtle', label: 'Subtle' },
+  { id: 'solid', label: 'Solid' },
+];
+
+const DENSITY: TabOption<Density>[] = [
+  { id: 'comfortable', label: 'Comfortable' },
+  { id: 'compact', label: 'Compact' },
+];
+
+type Mode = { id: ThemeId; label: string; icon: LucideIcon; ground: 'light' | 'dark' | 'both' };
+
+/** AVA's own looks, first: following macOS, light, dark. */
+const MODES: Mode[] = [
+  { id: 'system', label: 'System', icon: Monitor, ground: 'both' },
+  { id: 'light', label: 'Light', icon: Sun, ground: 'light' },
+  { id: 'dark', label: 'Dark', icon: Moon, ground: 'dark' },
+];
+
+/**
+ * One of AVA's looks as a small window: its ground lit by the current project, the glass sidebar, a plate. The colours
+ * are AVA's own themes' (their swatches), so the card shows them whatever theme is on.
+ */
+function ModeCard({ mode, selected, onSelect }: { mode: Mode; selected: boolean; onSelect: () => void }) {
+  const [darkGround] = THEMES.find((t) => t.id === 'dark')?.swatch ?? [];
+  const [lightPlate] = THEMES.find((t) => t.id === 'light')?.swatch ?? [];
+  const ink = (dark: boolean) =>
+    dark ? 'color-mix(in srgb, white 10%, transparent)' : 'color-mix(in srgb, black 9%, transparent)';
+  const light =
+    'radial-gradient(160px 90px at 0 0, color-mix(in oklab, var(--ava-project) 30%, transparent), transparent 70%)';
+  const grounds = {
+    light: `${light}, color-mix(in srgb, ${lightPlate} 94%, black)`,
+    dark: `${light}, ${darkGround}`,
+    both: `${light}, linear-gradient(115deg, color-mix(in srgb, ${lightPlate} 94%, black) 50%, ${darkGround} 50%)`,
+  };
+  const dark = mode.ground === 'dark';
+  const Icon = mode.icon;
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onSelect}
+      className={`group flex flex-col items-center gap-2 text-[12.5px] ${selected ? 'font-medium text-foreground' : 'text-muted hover:text-foreground'}`}
+    >
+      <span
+        aria-hidden="true"
+        style={{ background: grounds[mode.ground] }}
+        className={`flex h-28 w-full gap-1.5 rounded-plate p-[7px] transition-shadow duration-[120ms] ${
+          selected
+            ? 'shadow-[0_0_0_2px_var(--color-panel),0_0_0_4px_var(--color-accent)]'
+            : 'shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:shadow-[inset_0_0_0_1px_var(--color-faint)]'
+        }`}
+      >
+        <span
+          className={`w-[30%] rounded-[7px] ${dark ? 'bg-white/10 shadow-[inset_0_0.5px_0_rgb(255_255_255/0.2),0_4px_10px_-4px_rgb(0_0_0/0.5)]' : 'bg-white/60 shadow-[0_4px_10px_-4px_rgb(0_0_0/0.25)]'}`}
+        />
+        <span className="flex flex-1 flex-col gap-[5px] px-1 py-2">
+          <span className="h-2 w-[55%] rounded-full" style={{ background: ink(dark) }} />
+          <span
+            className="h-[26px] w-[90%] rounded-[5px]"
+            style={{ background: dark ? 'color-mix(in srgb, white 6%, transparent)' : lightPlate }}
+          />
+          <span className="h-1.5 w-full rounded-full" style={{ background: ink(dark) }} />
+        </span>
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <Icon className="size-3.5" />
+        {mode.label}
+      </span>
+    </button>
   );
 }
 
@@ -162,10 +329,10 @@ export function SettingsFileBanner({ path, error }: { path: string | null; error
       <FileJson className={`size-5 shrink-0 ${error ? 'text-danger' : 'text-muted'}`} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium">
-          {error ? 'settings.json has a mistake' : 'Every setting is in settings.json'}
+          {error ? 'settings.json has an error' : 'All settings live in settings.json'}
         </span>
-        <span className={`truncate text-xs ${error ? 'text-danger' : 'text-muted'}`} title={path ?? undefined}>
-          {error ?? 'Edit it by hand: AVA follows the changes as you save.'}
+        <span className={`text-xs ${error ? 'text-danger' : 'text-muted'}`} title={path ?? undefined}>
+          {error ?? 'You can edit it by hand. AVA picks up your changes when you save.'}
         </span>
       </div>
       <div className="flex shrink-0 gap-1.5">
@@ -180,13 +347,11 @@ export function SettingsFileBanner({ path, error }: { path: string | null; error
 
 /** A theme as a miniature window: its sidebar, a line of text, its accent. */
 function ThemeCard({
-  id,
   name,
   swatch,
   selected,
   onSelect,
 }: {
-  id: ThemeId;
   name: string;
   swatch: readonly [string, string, string];
   selected: boolean;
@@ -199,14 +364,14 @@ function ThemeCard({
       role="radio"
       aria-checked={selected}
       onClick={onSelect}
-      className={`flex flex-col gap-2 rounded-lg border p-1.5 text-left transition-colors duration-150 ${
+      className={`flex flex-col gap-2 rounded-plate border p-1.5 text-left transition-colors duration-[120ms] ${
         selected ? 'border-accent ring-1 ring-accent' : 'border-border hover:border-border-strong'
       }`}
     >
       <span
         aria-hidden="true"
-        className="relative flex h-14 overflow-hidden rounded-md border border-black/10"
-        style={{ background: id === 'system' ? `linear-gradient(135deg, ${background} 50%, #ffffff 50%)` : background }}
+        className="relative flex h-14 overflow-hidden rounded-[7px] border border-black/10"
+        style={{ background }}
       >
         <span
           className="w-1/4 border-r border-black/10"
@@ -226,74 +391,7 @@ function ThemeCard({
   );
 }
 
-function Stepper({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <>
-      <IconButton
-        label={`Smaller ${label}`}
-        disabled={value <= min}
-        onClick={() => onChange(Math.max(min, value - step))}
-      >
-        <Minus />
-      </IconButton>
-      <span className="w-14 text-center tabular-nums">{value} px</span>
-      <IconButton
-        label={`Larger ${label}`}
-        disabled={value >= max}
-        onClick={() => onChange(Math.min(max, value + step))}
-      >
-        <Plus />
-      </IconButton>
-    </>
-  );
-}
-
-export function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 rounded-full transition-colors duration-150 ${on ? 'bg-accent' : 'bg-border-strong'}`}
-    >
-      <span
-        className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-          on ? 'translate-x-4' : ''
-        }`}
-      />
-    </button>
-  );
-}
-
-export function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-6 border-b border-border py-3.5 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-medium">{label}</span>
-        {detail && <span className="text-xs text-muted">{detail}</span>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
-  );
-}
-
-/** The theme `System` shows in one of macOS's schemes. */
+/** The theme `System` shows in one of macOS's schemes: its colours, then its name in a select. */
 function PreferredTheme({
   label,
   scheme,
@@ -308,45 +406,43 @@ function PreferredTheme({
   const themes = themesOf(scheme);
   const current = themes.find((t) => t.id === value);
   return (
-    <label className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2.5">
-      <span className="text-xs text-muted">{label}</span>
-      <span className="flex items-center gap-2">
-        {current && (
-          <span className="flex shrink-0 overflow-hidden rounded ring-1 ring-border">
-            {current.swatch.map((color) => (
-              <span key={color} className="size-3.5" style={{ background: color }} />
-            ))}
-          </span>
-        )}
-        <select
-          value={value}
-          onChange={(e) => {
-            const picked = themes.find((t) => t.id === e.target.value);
-            if (picked) onChange(picked.id);
-          }}
-          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
-        >
-          {themes.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
+    <span className="flex h-7 items-center gap-2 rounded-control pl-2 shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+      {current && (
+        <span aria-hidden="true" className="flex shrink-0 overflow-hidden rounded-chip ring-1 ring-border">
+          {current.swatch.map((color) => (
+            <span key={color} className="size-3" style={{ background: color }} />
           ))}
-        </select>
-      </span>
-    </label>
+        </span>
+      )}
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => {
+          const picked = themes.find((t) => t.id === e.target.value);
+          if (picked) onChange(picked.id);
+        }}
+        className="h-full w-40 min-w-0 bg-transparent pr-2 text-[13px] outline-none"
+      >
+        {themes.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+    </span>
   );
 }
 
 /** One icon to pick: its picture, its name, a tick when chosen; `onRemove` adds a cross on hover. */
 function IconChoice({
   name,
-  url,
+  icon,
   selected,
   onSelect,
   onRemove,
 }: {
   name: string;
-  url: string;
+  icon: AppIcon;
   selected: boolean;
   onSelect: () => void;
   onRemove?: () => void;
@@ -357,7 +453,7 @@ function IconChoice({
         type="button"
         role="radio"
         aria-checked={selected}
-        title={onRemove ? name : undefined}
+        title={name}
         onClick={onSelect}
         className="flex w-full flex-col items-center gap-1.5 rounded-lg text-xs"
       >
@@ -366,7 +462,7 @@ function IconChoice({
             selected ? 'ring-2 ring-accent' : 'group-hover:ring-1 group-hover:ring-border-strong'
           }`}
         >
-          <img src={url} alt="" draggable={false} className="size-20 max-w-none" />
+          <AppIconImage icon={icon} className="size-20" />
           {selected && (
             <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
               <Check className="size-3" strokeWidth={3} />
@@ -398,7 +494,6 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
   const [list, setList] = useState<IconBackground[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const keep = (next: IconBackground[]) => {
     rememberBackgrounds(next);
     setList(next);
@@ -410,43 +505,58 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
   async function generate() {
     if (!prompt.trim() || busy) return;
     setBusy(true);
-    setError(null);
-    try {
-      const made = await api.generateIconBackground(prompt.trim());
-      keep([made, ...list]);
-      setPrompt('');
-      onSelect(`bg:${made.id}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const description = prompt.trim();
+    await optimistic({
+      call: () => api.generateIconBackground(description),
+      commit: (made) => {
+        keep([made, ...list]);
+        setPrompt('');
+        onSelect(`bg:${made.id}`);
+      },
+      error: 'Couldn’t make the icon',
+    });
+    setBusy(false);
   }
 
-  async function remove(id: string) {
-    await api.deleteIconBackground(id).catch(() => {});
-    keep(list.filter((b) => b.id !== id));
-    if (selected === `bg:${id}`) onSelect('default');
+  function remove(id: string) {
+    const before = list;
+    const wasSelected = selected === `bg:${id}`;
+    void optimistic({
+      apply: () => {
+        keep(list.filter((b) => b.id !== id));
+        if (wasSelected) onSelect('default');
+      },
+      call: () => api.deleteIconBackground(id),
+      rollback: () => {
+        keep(before);
+        if (wasSelected) onSelect(`bg:${id}`);
+      },
+      error: 'Couldn’t delete the icon',
+    });
   }
 
   return (
-    <div className="flex max-w-xl flex-col gap-3 border-t border-border pt-4">
+    <div className="flex w-full flex-col gap-3 border-t border-border pt-4">
       <div className="flex flex-col gap-1">
         <span className="text-[13px] font-medium">Your own background</span>
         <span className="text-[13px] text-muted">
-          Describe one and Codex draws it with its image generation, on your Codex account; AVA’s mark goes on top.
-          About a minute.
+          Describe a background and Codex draws it on your Codex account, with AVA's logo on top. It takes about a
+          minute.
         </span>
       </div>
       {list.length > 0 && (
-        <div role="radiogroup" aria-label="Generated app icons" className="grid w-fit grid-cols-4 gap-x-6 gap-y-4">
+        <div
+          role="radiogroup"
+          aria-label="Generated app icons"
+          className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+        >
           {list.map((b) => {
             const icon = backgroundIcon(b.id, b.url);
             return (
               <IconChoice
                 key={b.id}
                 name={b.prompt || 'Generated'}
-                url={appIconUrl(icon)}
+                icon={icon}
                 selected={selected === icon.id}
                 onSelect={() => onSelect(`bg:${b.id}`)}
                 onRemove={() => void remove(b.id)}
@@ -475,7 +585,6 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
           {busy ? 'Generating…' : 'Generate'}
         </Button>
       </form>
-      {error && <p className="text-[13px] text-warning">{error}</p>}
     </div>
   );
 }

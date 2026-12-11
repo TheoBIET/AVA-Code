@@ -1,38 +1,137 @@
+import catalogJson from '../../src-tauri/src/integrations/catalog.json';
 /*
  * In-memory backend for `pnpm dev:web`: lets the UI run in a browser without Tauri, for fast UI iteration and
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
  */
 import {
+  type AiProvider,
   type BoardAccess,
   type McpHit,
+  type VaultGraph,
+  type VaultHit,
   type McpServer,
   type AgentsOverview,
   type RepoOverview,
+  type RepoSummary,
+  type ProfileReadme,
   type Audit,
   type LockedSkill,
   type SkillHit,
   type Manifest,
   type Service,
   type KeepAwakeStatus,
+  type MacosPermission,
   type Port,
   type Backend,
   type GitHubAccount,
   type GitHubProfile,
+  type HomeLayout,
+  type GitHubOwner,
   type GitHubRepo,
   type GitHubRepoCard,
+  type LinkPreview,
   type Profile,
   MAX_TASK_DEPTH,
   type IconBackground,
   type Project,
+  type ProjectIntegration,
+  type HermesIntegration,
+  type IntegrationServer,
+  type ResolvedIntegration,
   type Repo,
+  type ServiceRelease,
   type Session,
   type SettingsFile,
   type Task,
   type RailEntry,
   type Scm,
   type HermesConnector,
+  type Bot,
+  type BotInput,
+  type FoundBot,
+  type TeamMessage,
+  type Companion,
+  type PendingJoin,
+  type SharedState,
+  type ChatEvent,
+  type HermesSession,
 } from './api';
-import { ICONS, SESSIONS, sampleAgents, sampleFiles, sampleProjects, sampleSessions, sampleTexts } from './sampleData';
+import { CATEGORIES, type CatalogIntegration } from './integrations';
+import { newBlock } from './profile';
+import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
+import {
+  ICONS,
+  SESSIONS,
+  sampleAgents,
+  sampleRailway,
+  sampleRailwayUsage,
+  sampleFiles,
+  sampleProjects,
+  sampleSessions,
+  sampleTexts,
+} from './sampleData';
+import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
+import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
+import { staffed } from './tasks';
+import { deriveStates } from './workforce';
+
+const none = {
+  inlineCompletion: false,
+  fillInMiddle: false,
+  cycling: false,
+  inlineEditing: false,
+  streaming: false,
+  multiFileEditing: false,
+  chat: false,
+  codeActions: false,
+};
+
+/** The providers as `ai.rs` lists them. */
+const sampleAiProviders: AiProvider[] = [
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    capabilities: { ...none, inlineEditing: true, streaming: true },
+    detail:
+      "Inline edit through Cursor's official CLI, on your Cursor plan. Cursor has no public API for its Tab completion, so AVA can't offer it.",
+    sends: 'Inline edit sends your instruction and the code around the cursor to Cursor.',
+  },
+  {
+    id: 'github-copilot',
+    name: 'GitHub Copilot',
+    capabilities: {
+      ...none,
+      inlineCompletion: true,
+      fillInMiddle: true,
+      cycling: true,
+      inlineEditing: true,
+      streaming: true,
+    },
+    detail: "Tab completion and inline edit through GitHub's official Copilot language server.",
+    sends: 'Tab completion sends the open file to GitHub. Inline edit sends the code around the cursor.',
+  },
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    capabilities: { ...none, inlineEditing: true },
+    detail: 'Inline edit through Claude Code, with the account chosen in Agents.',
+    sends: 'Inline edit sends the code around the cursor to Anthropic.',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    capabilities: { ...none, inlineEditing: true },
+    detail: 'Inline edit through Codex, with the account chosen in Agents.',
+    sends: 'Inline edit sends the code around the cursor to OpenAI.',
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    capabilities: { ...none, inlineCompletion: true, fillInMiddle: true },
+    detail: 'A model running on your Mac with Ollama. Tab completion only, free and private.',
+    sends: 'Nothing leaves the Mac.',
+  },
+];
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -43,17 +142,76 @@ const sampleIcon = ICONS.store;
 let rail: RailEntry[] = [];
 
 /** As the backend keeps it: each project once, folders of two or more. */
-/** Sample notes of the memory vault, by path. */
+/** Sample notes of the memory vault, by path: a small linked vault for Halden. */
+const sampleNotes: Record<string, string> = {
+  'shared/MEMORY.md':
+    '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals\n- [[language-and-tone]] — English, plain, no emojis\n\n## Decisions\n\n- [[ADR-0001-obsidian-vault-as-shared-memory]] — why the vault\n\n## References\n\n- [[ava-environment]] — where agents run #infra',
+  'shared/conventions/writing-in-the-vault.md':
+    '# Writing in the vault\n\nOne fact per file. Link with [[shared/MEMORY]] so Hermes finds it. Journals are append-only. #convention',
+  'shared/conventions/language-and-tone.md':
+    '# Language and tone\n\nEnglish, plain sentences. See [[writing-in-the-vault]]. #convention',
+  'shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md':
+    '# ADR-0001: an Obsidian vault as shared memory\n\nEvery agent reads and writes the same Markdown files, linked with [[shared/MEMORY]]. Hermes consolidates the [[inbox/2026-12-09-claude-code-release-day]] every night. #decision',
+  'shared/references/ava-environment.md':
+    '# AVA environment\n\nAgents run in AVA terminals with `AVA_PROJECT_ID` set; the boards are an MCP server. See [[agents/hermes/MEMORY]]. #infra',
+  'projects/halden-store/MEMORY.md':
+    '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout\n- [[checkout-flow]] — the three steps\n- [[inventory-sync]] — nightly stock from the warehouse\n- [[shipping-rates]] — carrier tables\n- [[launch-checklist]] — what blocks the Friday release\n\nConventions: [[shared/MEMORY]].',
+  'projects/halden-store/notes/stripe-elements.md':
+    '# Stripe Elements\n\nWe pay with Stripe Elements, not hosted Checkout: the form stays on our page so [[checkout-flow]] keeps its layout. Cards only for now. #payments #decision',
+  'projects/halden-store/notes/checkout-flow.md':
+    '# Checkout flow\n\nCart, address, payment ([[stripe-elements]]). Shipping prices come from [[shipping-rates]]. Stock is checked against [[inventory-sync]] before the last step. #payments',
+  'projects/halden-store/notes/inventory-sync.md':
+    '# Inventory sync\n\nThe warehouse exports stock at 02:00; a job imports it. A sold-out item hides its button. Related: [[checkout-flow]]. #ops',
+  'projects/halden-store/notes/shipping-rates.md':
+    '# Shipping rates\n\nThree carriers, tables by weight. Free above 80 EUR. Used by [[checkout-flow]]. #ops',
+  'projects/halden-store/notes/launch-checklist.md':
+    '# Launch checklist\n\n- [ ] [[stripe-elements]] live keys\n- [ ] [[inventory-sync]] first run\n- [ ] [[shipping-rates]] reviewed\n\nReleases go out on Fridays, see [[release-process]]. #release',
+  'projects/halden-store/log/2026-12-09.md':
+    '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to [[stripe-elements]].\n- 10:40 [hermes] index: Stripe Elements decision',
+  'projects/tidewater/MEMORY.md':
+    '# Tidewater — project index\n\n- [[tidewater-booking]] — the booking engine\n\nConventions: [[shared/MEMORY]].',
+  'projects/tidewater/notes/tidewater-booking.md':
+    '# Booking engine\n\nSlots are held for ten minutes. Payments reuse the pattern of [[stripe-elements]]. #payments',
+  'journal/2026-12-09.md':
+    '# 2026-12-09\n\nHermes: consolidated [[inbox/2026-12-09-claude-code-release-day]] into [[projects/halden-store/MEMORY]].',
+  'inbox/2026-12-09-claude-code-release-day.md':
+    '# Release day\n\nProposal: ship [[launch-checklist]] items before Friday. #release',
+  'agents/hermes/MEMORY.md': 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.',
+  'agents/hermes/USER.md': 'Jules prefers short answers.\n§\nWorks from Lyon.',
+  'research/multi-agent-memory-hermes-obsidian.md':
+    '# Multi-agent memory\n\nNotes on Hermes and Obsidian. Leads to [[ADR-0001-obsidian-vault-as-shared-memory]]. #research',
+  'Home.md': '# Halden vault\n\n[[shared/MEMORY]] · [[projects/halden-store/MEMORY]] · [[projects/tidewater/MEMORY]]',
+  'AGENTS.md': '# How agents use this vault\n\nStart from [[shared/MEMORY]], then your project index.',
+};
+
 function sampleNote(path: string): string {
-  if (path.endsWith('MEMORY.md') && path.startsWith('agents/'))
-    return 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.';
-  if (path === 'shared/MEMORY.md')
-    return '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals';
-  if (path.endsWith('MEMORY.md'))
-    return '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout';
-  if (path.includes('log/') || path.startsWith('journal/'))
-    return '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to Stripe Elements.\n- 10:40 [hermes] index: Stripe Elements decision';
-  return `# ${path.split('/').pop()?.replace(/\.md$/, '')}\n\nOne fact, decision or lesson.`;
+  return sampleNotes[path] ?? `# ${path.split('/').pop()?.replace(/\.md$/, '')}\n\nOne fact, decision or lesson.`;
+}
+
+/** The demo vault's links, read as the Rust backend does: path or name, `|alias` and `#heading` taken off. */
+function sampleGraph(): VaultGraph {
+  const paths = Object.keys(sampleNotes).sort();
+  const stem = (p: string) => p.split('/').pop()?.replace(/\.md$/, '').toLowerCase() ?? p;
+  const find = (target: string) => {
+    const wanted = `${target.replace(/\.md$/, '')}.md`;
+    if (paths.includes(wanted)) return wanted;
+    return paths.filter((p) => stem(p) === stem(wanted)).sort((a, b) => a.length - b.length)[0];
+  };
+  const edges: VaultGraph['edges'] = [];
+  const nodes = paths.map((path) => {
+    const text = sampleNote(path);
+    for (const m of text.matchAll(/\[\[([^\]|#]+)/g)) {
+      const to = find((m[1] ?? '').trim());
+      if (to && to !== path && !edges.some((e) => e.from === path && e.to === to)) edges.push({ from: path, to });
+    }
+    return {
+      path,
+      title: path.split('/').pop()?.replace(/\.md$/, '') ?? path,
+      project: /^projects\/([^/]+)\//.exec(path)?.[1] ?? null,
+      tags: [...new Set([...text.matchAll(/(?:^|\s)#([a-z][\w/-]*)/g)].map((m) => m[1] ?? ''))],
+    };
+  });
+  return { nodes, edges };
 }
 
 function railOf(entries: RailEntry[]): RailEntry[] {
@@ -75,7 +233,97 @@ function railOf(entries: RailEntry[]): RailEntry[] {
 
 let sampleBackgrounds: IconBackground[] = [];
 
-let projects: Project[] = sampleProjects();
+let projects: Project[] = withTeams(sampleProjects());
+let bots: Bot[] = sampleBots();
+let messages: TeamMessage[] = sampleMessages();
+const events = sampleEvents();
+
+// The demo's Developer works through a loop (editing, testing, shipping, a rest), so the project's room shows it
+// walking from its desk to the lab, the launch pad and the dormitory.
+const DEV_STEPS: [kind: string, detail: string][] = [
+  ['editing', 'src/checkout/ApplePayButton.tsx'],
+  ['testing', 'pnpm test checkout'],
+  ['deploying', 'git push origin apple-pay'],
+  ['idle', 'Waiting for review'],
+];
+let devStep = 0;
+window.setInterval(() => {
+  const [kind, detail] = DEV_STEPS[devStep++ % DEV_STEPS.length] ?? DEV_STEPS[0] ?? ['idle', ''];
+  const last = events[events.length - 1];
+  events.push({
+    id: (last?.id ?? 0) + 1,
+    at: Date.now(),
+    projectId: 'sample-checkout',
+    memberId: 'm-dev',
+    cwd: '/Users/jules/ava/sessions/halden-store/apple-pay',
+    runtime: 'claude',
+    kind,
+    detail,
+    taskId: null,
+    to: null,
+  });
+  if (events.length > 300) events.splice(0, events.length - 300);
+}, 10_000);
+
+/** A bot from what the UI sends: new when it has no id. */
+function botFrom(input: BotInput, existing: Bot | undefined): Bot {
+  const name = required(input.name, 'bot name');
+  const id = existing?.id ?? crypto.randomUUID();
+  // As `bots::save`: a new bot without an avatar gets a face, an edit without one keeps its own.
+  const avatar = input.avatar || existing?.avatar || `bot:${id.slice(0, 6)}`;
+  return {
+    ...input,
+    id,
+    avatar,
+    slug: existing?.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    createdAt: existing?.createdAt ?? Date.now(),
+    name,
+    runtimes: input.runtimes.length ? [...new Set(input.runtimes)] : ['claude'],
+  };
+}
+
+/** A bot leaves every team it is in: its members go, their tasks back to nobody. */
+function dropMembers(botId: string): void {
+  for (const project of projects) {
+    const gone = (project.team?.members ?? []).filter((m) => m.botId === botId).map((m) => m.id);
+    if (!gone.length || !project.team) continue;
+    const next = save({
+      ...project,
+      team: { ...project.team, members: project.team.members.filter((m) => !gone.includes(m.id)) },
+      tasks: project.tasks.map((t) => ({ ...t, assignees: (t.assignees ?? []).filter((a) => !gone.includes(a)) })),
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  }
+}
+
+/** Every global bot joins every project, as AVA does when one is made. */
+function joinEveryProject(): void {
+  for (const project of projects) {
+    const next = save({ ...project, team: joinGlobals(project.team ?? { bots: [], members: [] }, bots) });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  }
+}
+
+/** What Hermes's profiles look like in the demo: Halden's agents from its old Hermes setup. */
+function hermesProfile(name: string, role: string, description: string, color: string, folder: string): FoundBot {
+  return {
+    bot: {
+      id: null,
+      name,
+      role,
+      emoji: '',
+      avatar: `face:${name.toLowerCase()}`,
+      color,
+      description,
+      instructions: `## Identity\n\nYou are ${name}, ${role.toLowerCase()} at Halden.`,
+      skills: [],
+      runtimes: ['claude', 'codex'],
+      model: null,
+    },
+    source: `ava-hermes · profiles/${folder}`,
+    note: null,
+  };
+}
 
 /** A stand-in avatar: initials on a colour, as no real person's picture belongs in the demo. */
 function initials(name: string, color: string): string {
@@ -90,6 +338,80 @@ function initials(name: string, color: string): string {
 const PALETTE = ['#5e6ad2', '#10a37f', '#d97757', '#e2a336', '#2563eb', '#b45309', '#7c3aed', '#0f766e', '#db2777'];
 const avatarOf = (login: string) =>
   initials(login, PALETTE[[...login].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length] ?? '#5e6ad2');
+
+// People met on GitHub show their picture: stand-ins here, as for the account.
+projects = projects.map((p) => ({
+  ...p,
+  team: p.team && {
+    ...p.team,
+    people: p.team.people?.map((person) => ({
+      ...person,
+      avatarUrl: person.avatarUrl ?? (person.login ? avatarOf(person.login) : null),
+    })),
+  },
+}));
+
+/** The services AVA can connect: the backend's own catalog. */
+const sampleCatalog: CatalogIntegration[] = catalogJson.map((e) => ({
+  ...e,
+  category: CATEGORIES.find((c) => c.id === e.category)?.id ?? 'web',
+  matches: ('matches' in e && e.matches) || [],
+}));
+
+/** The integrations connected for every project: Linear and Sentry, as a believable start. */
+let globalIntegrations: ProjectIntegration[] = [
+  { id: 'linear', keys: ['LINEAR_API_KEY'] },
+  { id: 'sentry', keys: ['SENTRY_AUTH_TOKEN'] },
+];
+
+/** What a sample Hermes has of the global integrations. */
+let sampleHermes: HermesIntegration[] = [{ id: 'linear', server: true, terminal: false, own: false }];
+
+/** Services of the sample `.mcp.json` the user said not to suggest connecting. */
+const dismissedSamples = new Set<string>();
+
+function resolveSample(projectId: string): ResolvedIntegration[] {
+  const own = find(projectId).integrations ?? [];
+  const globals = globalIntegrations.map((g) => {
+    const mine = own.find((o) => o.id === g.id);
+    return mine ? { ...mine, source: 'override' as const } : { ...g, source: 'inherited' as const };
+  });
+  const only = own.filter((o) => !globalIntegrations.some((g) => g.id === o.id));
+  return [...globals, ...only.map((o) => ({ ...o, source: 'project' as const }))];
+}
+
+/** Whether a sample server runs a catalog service (a URL's host, or a package on its command line). */
+function runs(entry: CatalogIntegration, server: McpServer): boolean {
+  const host = server.url?.split('://')[1]?.split(/[/:]/)[0];
+  const words = [server.command ?? '', ...server.args];
+  return entry.matches.some((m) => host === m || words.some((w) => w === m || w.startsWith(`${m}@`)));
+}
+
+function isOurs(entry: CatalogIntegration, server: McpServer): boolean {
+  const spec = entry.server;
+  if (!spec) return false;
+  if ('url' in spec) return server.url === spec.url;
+  return server.command === spec.command && server.args.join(' ') === spec.args.join(' ');
+}
+
+function sampleServers(projectId: string): IntegrationServer[] {
+  const resolved = resolveSample(projectId);
+  const out: IntegrationServer[] = [];
+  for (const entry of sampleCatalog.filter((e) => e.server)) {
+    const applied = resolved.find((r) => r.id === entry.id);
+    const own = sampleMcp.some((s) => s.name === entry.id && isOurs(entry, s));
+    const other = sampleMcp.find((s) => !(s.name === entry.id && isOurs(entry, s)) && runs(entry, s));
+    const source = applied?.source ?? null;
+    if (applied) {
+      if (own) out.push({ id: entry.id, source, state: { kind: 'added' } });
+      else if (other) out.push({ id: entry.id, source, state: { kind: 'foreign', name: other.name } });
+      else out.push({ id: entry.id, source, state: { kind: 'available' } });
+    } else if ((own || other) && !dismissedSamples.has(entry.id)) {
+      out.push({ id: entry.id, source, state: { kind: 'unconnected', name: other?.name ?? entry.id } });
+    }
+  }
+  return out;
+}
 
 let account: GitHubAccount | null = {
   login: 'jules-moreau',
@@ -180,6 +502,36 @@ let agents: AgentsOverview = {
           isDefault: true,
           active: true,
           signedIn: true,
+          email: 'jules@halden.dev',
+          plan: 'Pro',
+          organization: null,
+          quota: {
+            updatedAt: Date.now() - 40_000,
+            windows: [
+              { label: 'Cursor Models', usedPercent: 47, resetsAt: inHours(125) },
+              { label: 'Other Models', usedPercent: 18, resetsAt: inHours(125) },
+              { label: 'Plan', usedPercent: 34, resetsAt: inHours(125) },
+            ],
+          },
+        },
+      ],
+    },
+    { kind: 'antigravity', name: 'Antigravity', path: null, version: null, accounts: [] },
+    {
+      kind: 'kilo',
+      name: 'Kilo',
+      balance: 12.48,
+      path: '/Users/jules/.nvm/versions/node/v24.13.0/bin/kilo',
+      version: '7.0.46',
+      accounts: [
+        {
+          id: 'kilo-default',
+          kind: 'kilo',
+          label: 'Default',
+          home: '/Users/jules/.config/kilo',
+          isDefault: true,
+          active: true,
+          signedIn: true,
           email: null,
           plan: null,
           organization: null,
@@ -187,7 +539,6 @@ let agents: AgentsOverview = {
         },
       ],
     },
-    { kind: 'antigravity', name: 'Antigravity', path: null, version: null, accounts: [] },
   ],
 };
 
@@ -253,6 +604,67 @@ function descendants(tasks: Task[], id: string): string[] {
   return tasks.filter((t) => t.parentId === id).flatMap((t) => [t.id, ...descendants(tasks, t.id)]);
 }
 
+/** The demo user's account and organizations, as GitHub lists them. */
+const sampleOwners: GitHubOwner[] = [
+  { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2'), kind: 'user' },
+  { login: 'halden', name: null, avatarUrl: initials('Halden', '#0f766e'), kind: 'org' },
+  { login: 'halden-labs', name: null, avatarUrl: initials('Halden Labs', '#b45309'), kind: 'org' },
+  { login: 'tidewater-surf', name: null, avatarUrl: initials('Tidewater', '#2563eb'), kind: 'org' },
+];
+
+/** An organization's repositories: name, description, private, pushed and created (hours ago), archived, fork. */
+type OrgRepo = [string, string | null, boolean, number, number, boolean?, boolean?];
+const ORG_REPOS: Record<string, OrgRepo[]> = {
+  'tidewater-surf': [
+    ['tidewater-app', 'The booking app, React Native', true, 1, 24 * 300],
+    ['bookings-api', 'Lessons, rentals and payments', true, 3, 24 * 290],
+    ['tide-charts', 'Tide and swell forecasts from the NOAA feed', false, 20, 24 * 5],
+    ['instructor-portal', 'Schedules and payouts for the instructors', true, 30, 24 * 11],
+    ['tidewater-push', 'Push notifications worker', true, 24 * 4, 24 * 200],
+    ['tidewater-web-legacy', 'The old booking site, before the app', false, 24 * 400, 24 * 900, true],
+    ['react-native-calendars', 'Fork with the lesson-slot fixes', false, 24 * 60, 24 * 120, false, true],
+  ],
+  halden: [
+    ['store-web', 'Storefront, Next.js', false, 2, 24 * 500],
+    ['payments-api', 'Stripe and PayPal adapters', true, 5, 24 * 480],
+    ['atlas', 'The developer portal', false, 24, 24 * 600],
+    ['atlas-search', 'Search indexer for the portal', false, 48, 24 * 300],
+    ['release-bot', 'Writes the release notes', true, 24 * 3, 24 * 200],
+    ['design-tokens', null, false, 24 * 9, 24 * 700],
+  ],
+  'halden-labs': [
+    ['voice-orders', 'Ordering by voice, an experiment', true, 24 * 12, 24 * 40],
+    ['edge-cache', 'Image cache at the edge', false, 24 * 30, 24 * 90, true],
+  ],
+};
+
+function orgRepos(login: string): GitHubRepo[] {
+  if (login === 'jules-moreau') return structuredClone(sampleRepos);
+  return (ORG_REPOS[login] ?? []).map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
+    name,
+    fullName: `${login}/${name}`,
+    url: `https://github.com/${login}/${name}`,
+    description,
+    private: isPrivate,
+    pushedAt: new Date(Date.now() - pushed * hour).toISOString(),
+    createdAt: new Date(Date.now() - created * hour).toISOString(),
+    archived: archived ?? false,
+    fork: fork ?? false,
+  }));
+}
+
+/** The repositories on this Mac in the demo: the services' clones, each folder once. */
+function clones(project: Project): Service[] {
+  const seen = new Set<string>();
+  return project.services.filter((s) => {
+    if (s.parentId !== null || !s.folder || seen.has(s.folder)) return false;
+    seen.add(s.folder);
+    return true;
+  });
+}
+
+const lastFolder = (path: string) => path.replace(/\/+$/, '').split('/').pop() ?? path;
+
 function repo(url: string): Repo | null {
   const match = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url.trim());
   if (!match?.[1] || !match[2]?.includes('/')) return null;
@@ -263,6 +675,69 @@ function repo(url: string): Repo | null {
     host,
     path: match[2],
   };
+}
+
+/** The demo projects' GitHub releases: what their services shipped before the version on the board. */
+function sampleReleases(project: Project): ServiceRelease[] {
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const release = (service: Service, tag: string, days: number, body: string): ServiceRelease => ({
+    serviceId: service.id,
+    tag,
+    name: tag,
+    body,
+    publishedAt: at(days),
+    prerelease: false,
+    url: `https://github.com/${service.repo?.path ?? ''}/releases/tag/${tag}`,
+  });
+  const app = project.services.find((s) => s.repo?.path === 'tidewater-surf/tidewater-app');
+  const bookings = project.services.find((s) => s.repo?.path === 'tidewater-surf/bookings-api');
+  const push = project.services.find((s) => s.repo?.path === 'tidewater-surf/tidewater-push');
+  if (app && bookings) {
+    return [
+      release(
+        app,
+        'v0.9.0',
+        6,
+        '### Features\n\n- Sign in with Apple.\n- The tide chart on the lesson page.\n\n### Fixes\n\n- Android keeps the booking after the app is closed.',
+      ),
+      release(app, 'v0.8.2', 20, '### Fixes\n\n- Times show in the surf school’s time zone.'),
+      release(
+        bookings,
+        'v1.4.0',
+        4,
+        '### Features\n\n- `POST /bookings/sync` takes a batch of offline bookings.\n\n### Changes\n\n- Deposits are held, not charged, until the lesson.',
+      ),
+      release(bookings, 'v1.3.0', 27, '### Features\n\n- Board rentals have their own stock.'),
+      ...(push
+        ? [
+            release(
+              push,
+              'v0.3.0',
+              12,
+              '### Features\n\n- A reminder the evening before a lesson, with the tide and the wind.',
+            ),
+          ]
+        : []),
+    ];
+  }
+  const web = project.services.find((s) => s.repo?.path === 'halden/store-web');
+  const api = project.services.find((s) => s.repo?.path === 'halden/payments-api');
+  if (!web || !api) return [];
+  return [
+    release(
+      web,
+      'v2.4.0',
+      9,
+      '### Features\n\n- Order history shows refunds.\n- Gift messages at checkout.\n\n### Fixes\n\n- The basket keeps its coupon after sign-in.',
+    ),
+    release(
+      api,
+      'v2.4.0',
+      9,
+      '### Features\n\n- Refund webhooks are retried for 72 hours.\n\n### Changes\n\n- Amounts are integers in minor units everywhere.',
+    ),
+    release(web, 'v2.3.1', 31, '### Fixes\n\n- Safari no longer loses the shipping address on back.'),
+  ];
 }
 
 function find(id: string): Project {
@@ -328,17 +803,90 @@ function port(number: number, name: string, address: string, folder: string | nu
   return { port: number, pid: number * 7, name, address, cwd: folder, folder, external: folder === null };
 }
 
+/** The demo projects' sessions by their first folder, so a project given a parent folder keeps them. */
+const SESSION_FOLDERS: Record<string, string> = { 'sample-checkout': 'halden-store', 'sample-tidewater': 'tidewater' };
+
 /** The sessions of a project, kept by its folder's name. */
 function sessionsOf(project: Project): Session[] {
-  const folder = project.path?.split('/').pop();
+  const folder = SESSION_FOLDERS[project.id] ?? project.path?.split('/').pop();
   if (!folder) return [];
   sampleSessions[folder] ??= [];
   return sampleSessions[folder];
 }
 
-const delay = () => new Promise((resolve) => setTimeout(resolve, 400));
+const delay = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let boardAccess: BoardAccess = { links: [], outside: true };
+
+/** Halden Store's team on the sample sync server. */
+let sampleShared: SharedState = {
+  synced: true,
+  online: true,
+  error: null,
+  login: 'jules',
+  role: 'owner',
+  autoAccept: false,
+  members: [
+    { login: 'jules', role: 'owner' },
+    { login: 'marc', role: 'member' },
+    { login: 'ines', role: 'member' },
+  ],
+  requests: [{ login: 'sofia', canPush: true, at: Date.now() - 40 * 60_000 }],
+  claims: [
+    {
+      taskId: 't1b',
+      login: 'ines',
+      agent: 'codex',
+      session: 'apple-pay',
+      at: Date.now() - 25 * 60_000,
+      heartbeat: Date.now() - 60_000,
+    },
+    {
+      taskId: 't3',
+      login: 'marc',
+      agent: 'claude',
+      session: 'partial-refunds',
+      at: Date.now() - 50 * 60_000,
+      heartbeat: Date.now() - 2 * 60_000,
+    },
+  ],
+  link: 'https://sync.halden.dev/join/halden-store',
+  warning: null,
+  refused: [],
+};
+
+/** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
+let samplePending: PendingJoin[] = [];
+const sampleJoined = new Set<string>();
+
+/** A shared project other than Halden Store's: the user alone on it, so the sample team shows only there. */
+function soloShared(project: Project): SharedState {
+  const link = project.shared;
+  return {
+    synced: true,
+    online: true,
+    error: null,
+    login: 'jules',
+    role: sampleJoined.has(link?.id ?? '') ? 'member' : 'owner',
+    autoAccept: false,
+    members: [{ login: 'jules', role: sampleJoined.has(link?.id ?? '') ? 'member' : 'owner' }],
+    requests: [],
+    claims: [],
+    link: link ? `${link.server}/join/${link.id}` : '',
+    warning: null,
+    refused: [],
+  };
+}
+
+/** The user's access to a sample shared project: joined in this session, asked, or none. */
+function sharedAccess(id: string): 'member' | 'requested' | 'none' {
+  if (sampleJoined.has(id)) return 'member';
+  return samplePending.some((j) => j.id === id) ? 'requested' : 'none';
+}
+
+function sharedChanged(projectId: string) {
+  window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'changed', projectId } }));
+}
 let hermesBoards = false;
 let hermesVault: string | null = null;
 const sampleConnectors: HermesConnector[] = [
@@ -351,6 +899,12 @@ const vaultHours: [string, number][] = [
   ['projects/halden-store/log/2026-12-09.md', 2],
   ['projects/halden-store/MEMORY.md', 3],
   ['projects/halden-store/notes/stripe-elements.md', 30],
+  ['projects/halden-store/notes/checkout-flow.md', 32],
+  ['projects/halden-store/notes/inventory-sync.md', 60],
+  ['projects/halden-store/notes/shipping-rates.md', 90],
+  ['projects/halden-store/notes/launch-checklist.md', 5],
+  ['projects/tidewater/MEMORY.md', 200],
+  ['projects/tidewater/notes/tidewater-booking.md', 220],
   ['inbox/2026-12-09-claude-code-release-day.md', 4],
   ['shared/MEMORY.md', 50],
   ['shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md', 300],
@@ -383,7 +937,7 @@ const sampleScm: Scm = {
   conflicts: [],
 };
 
-export const browserBackend: Backend = {
+const sampleBackend: Backend = {
   listProjects: async () => structuredClone(projects),
   projectRail: async () => railOf(rail),
   setProjectRail: async (next) => {
@@ -392,7 +946,7 @@ export const browserBackend: Backend = {
     projects.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     return structuredClone(rail);
   },
-  createProject: async (name, description) => {
+  createProject: async (name, description, several) => {
     const project = {
       id: crypto.randomUUID(),
       name: required(name, 'project name'),
@@ -402,9 +956,11 @@ export const browserBackend: Backend = {
       tasks: [],
       website: null,
       icon: null,
+      parentFolder: several ?? false,
       path: `/Users/jules/Development/${folderSlug(name)}`,
       banner: null,
       workspace: null,
+      team: joinGlobals({ bots: [], members: [] }, bots),
     };
     projects = [...projects, project];
     return structuredClone(project);
@@ -430,6 +986,7 @@ export const browserBackend: Backend = {
   },
   pickProjectPath: async (projectId) => save({ ...find(projectId), path: '/Users/jules/dev/halden-store' }),
   setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
+  setProjectLogo: async (projectId, logo) => save({ ...find(projectId), logo }),
   searchCovers: async (query) => {
     await delay();
     return Array.from({ length: query.trim() ? 12 : 0 }, (_, i) => ({
@@ -445,6 +1002,14 @@ export const browserBackend: Backend = {
   repoOverview: async (path) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     return sampleOverview(path);
+  },
+  profileReadme: async (login) => {
+    await delay();
+    return sampleProfileReadme(login);
+  },
+  reposSummary: async (paths) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return paths.map(sampleSummary);
   },
   readImage: async () =>
     'data:image/svg+xml;utf8,' +
@@ -467,6 +1032,41 @@ export const browserBackend: Backend = {
     sampleText.set(path, text);
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
+  chatConfigure: async () => {},
+  chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
+  machineName: async () => 'Jules’s MacBook Pro',
+  // The demo chat's agent while it runs the billing tests; the numbers move a little, as they do live.
+  chatProcesses: async () => {
+    const jitter = (value: number) => Math.max(0, value * (0.8 + Math.random() * 0.4));
+    return [
+      { pid: 48213, command: 'claude -p --input-format stream-json', cpu: 4.2, memory: 312e6, elapsed: 754, depth: 0 },
+      {
+        pid: 48390,
+        command: '/bin/zsh -c pnpm test --filter @halden/billing',
+        cpu: 0,
+        memory: 3.1e6,
+        elapsed: 9,
+        depth: 1,
+      },
+      {
+        pid: 48391,
+        command: 'node /Users/jules/dev/halden-store/node_modules/.bin/vitest run',
+        cpu: 62,
+        memory: 184e6,
+        elapsed: 9,
+        depth: 2,
+      },
+      { pid: 48402, command: 'node vitest/dist/workers/forks.js', cpu: 38, memory: 96e6, elapsed: 7, depth: 3 },
+      {
+        pid: 48271,
+        command: 'npx -y @modelcontextprotocol/server-github',
+        cpu: 0.1,
+        memory: 41e6,
+        elapsed: 750,
+        depth: 1,
+      },
+    ].map((p) => ({ ...p, cpu: jitter(p.cpu), memory: Math.round(jitter(p.memory)) }));
+  },
   createEntry: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   renameEntry: async (_projectId, path, name) => [...path.split('/').slice(0, -1), name].join('/'),
   duplicateEntry: async (_projectId, path) => `${path} copy`,
@@ -480,6 +1080,7 @@ export const browserBackend: Backend = {
     { source: 'apps/web/package.json', name: 'dev', command: 'pnpm run dev', dir: 'apps/web', detail: 'vite' },
     { source: 'Makefile', name: 'deploy', command: 'make deploy', dir: '', detail: 'make deploy' },
   ],
+  importFolder: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   importFile: async (_projectId, dir, name) => (dir ? `${dir}/${name}` : name),
   lintFile: async (_projectId, path) => {
     await delay();
@@ -541,6 +1142,7 @@ export const browserBackend: Backend = {
       name,
       mono: name === 'Menlo' || name === 'Monaco',
     })),
+  reduceTransparency: async () => window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
   searchText: async (_projectId, options) => {
     await delay();
     if (!options.query) return { hits: [], truncated: false };
@@ -576,17 +1178,20 @@ export const browserBackend: Backend = {
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;
+    const folder = 'projects/halden-store/';
     return {
       folder: `${VAULT}/projects/halden-store`,
       relative: 'projects/halden-store',
-      notes: [
-        { path: 'log/2026-12-09.md', title: '2026-12-09', modified: now - 3600 },
-        { path: 'MEMORY.md', title: 'MEMORY', modified: now - 86400 },
-        { path: 'notes/stripe-elements.md', title: 'stripe-elements', modified: now - 7 * 86400 },
-      ],
+      notes: vaultHours
+        .filter(([path]) => path.startsWith(folder))
+        .map(([path, hours]) => ({
+          path: path.slice(folder.length),
+          title: path.split('/').pop()?.replace(/\.md$/, '') ?? path,
+          modified: now - hours * 3600,
+        })),
     };
   },
-  readNote: async (_projectId, _vault, path) => sampleNote(path),
+  readNote: async (_projectId, _vault, path) => sampleNote(`projects/halden-store/${path}`),
   vaultNotes: async () => {
     await delay();
     const now = Date.now() / 1000;
@@ -597,6 +1202,25 @@ export const browserBackend: Backend = {
     }));
   },
   readVaultNote: async (_vault, path) => sampleNote(path),
+  vaultGraph: async () => {
+    await delay();
+    return sampleGraph();
+  },
+  vaultSearch: async (_vault, query) => {
+    await delay();
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits: VaultHit[] = [];
+    for (const path of Object.keys(sampleNotes)) {
+      const title = path.split('/').pop()?.replace(/\.md$/, '') ?? path;
+      const line = sampleNote(path)
+        .split('\n')
+        .find((l) => l.toLowerCase().includes(q));
+      if (title.toLowerCase().includes(q)) hits.push({ path, title, snippet: null });
+      else if (line) hits.push({ path, title, snippet: line.trim() });
+    }
+    return hits.slice(0, 40);
+  },
   writeVaultNote: async () => {
     await delay();
   },
@@ -634,35 +1258,71 @@ export const browserBackend: Backend = {
   hermesUseModel: async () => {
     await delay();
   },
-  hermesSessions: async () => [
+  hermesProviders: async () => [
+    { id: 'anthropic', credentials: ['anthropic-oauth-1 (oauth)'] },
+    { id: 'openrouter', credentials: ['ava (api_key)'] },
+  ],
+  hermesAddKey: async () => {
+    await delay();
+  },
+  hermesCron: async () => [
     {
-      id: 's1',
-      title: 'Weekly status of every project',
-      source: 'cron',
-      model: 'claude-sonnet-5-5',
-      lastActivity: Date.now() / 1000 - 3600,
-      messages: 14,
-      cost: 0.42,
+      id: 'e858be942cd6',
+      name: 'Memory consolidation',
+      prompt: 'Run the nightly memory consolidation described in the vault-memory skill.',
+      schedule: '0 3 * * *',
+      enabled: true,
+      state: 'scheduled',
+      deliver: 'local',
+      skills: ['vault-memory', 'obsidian'],
+      nextRun: '2026-12-10T03:00:00+00:00',
+      lastRun: '2026-12-09T03:00:12+00:00',
+      lastStatus: 'ok',
+      lastError: null,
     },
     {
-      id: 's2',
-      title: 'Triage new GitHub issues',
-      source: 'discord',
-      model: 'claude-haiku-5-5',
-      lastActivity: Date.now() / 1000 - 86400,
-      messages: 31,
-      cost: 0.08,
-    },
-    {
-      id: 's3',
-      title: '',
-      source: 'cli',
-      model: 'qwen2.5-coder',
-      lastActivity: Date.now() / 1000 - 3 * 86400,
-      messages: 6,
-      cost: 0,
+      id: 'a1b2c3d4e5f6',
+      name: 'Morning brief',
+      prompt: 'Every project: what moved yesterday, what is blocked, what needs me today.',
+      schedule: '0 8 * * 1-5',
+      enabled: true,
+      state: 'scheduled',
+      deliver: 'telegram',
+      skills: [],
+      nextRun: '2026-12-10T08:00:00+00:00',
+      lastRun: null,
+      lastStatus: null,
+      lastError: null,
     },
   ],
+  hermesCronAction: async () => {
+    await delay();
+  },
+  hermesCronCreate: async () => {
+    await delay();
+  },
+  hermesSessions: async () => hermesSessions.map((h) => ({ ...h })),
+  hermesChatHistory: async (_install, session) => {
+    await delay(250);
+    return sampleHermesChat(session);
+  },
+  hermesChatSend: async (_install, session, text, attachments, onEvent) => {
+    void playHermesTurn(session, text, attachments, onEvent);
+    return 'demo-run';
+  },
+  hermesChatStop: async () => {
+    hermesTurn.stopped = true;
+  },
+  hermesSetUp: async () => {
+    await delay();
+  },
+  hermesSignIn: async () => ({ username: 'ava', password: 'sample-password' }),
+  hermesState: async () => {
+    // Hermes takes a moment to start, as the real one does.
+    await delay(1200);
+    return 'ready';
+  },
+  hermesDashboardSignIn: async () => {},
   hermesWriteSoul: async () => {
     await delay();
   },
@@ -689,7 +1349,8 @@ export const browserBackend: Backend = {
       name: 'ava-hermes',
       running: true,
       version: 'v0.23.6',
-      dashboard: 'http://127.0.0.1:9129',
+      webapp: 'http://127.0.0.1:9129',
+      oldDashboard: false,
     },
   ],
   hermesVersions: async () => ['v1.0.0', 'v0.23.6'],
@@ -719,10 +1380,48 @@ export const browserBackend: Backend = {
     await delay();
     return '✨ add saved cards for returning buyers\n\nCards are kept by Stripe; only the last four digits are stored.';
   },
-  inlineEdit: async (_p, _a, _m, _path, _before, selection) => {
-    await delay();
-    return selection ? selection.toUpperCase() : '// written by the agent\n';
+  inlineEdit: async (_p, _provider, _m, _path, _before, selection, _after, _instruction, onChunk) => {
+    const code = selection ? selection.toUpperCase() : '// written by the provider\n';
+    for (const part of code.match(/[\s\S]{1,12}/g) ?? []) {
+      await new Promise((r) => setTimeout(r, 60));
+      onChunk(part);
+    }
+    return code;
   },
+  aiProviders: async () => sampleAiProviders,
+  aiProviderStatus: async (id) => {
+    await delay();
+    if (id === 'cursor') return { installed: true, signedIn: true, account: 'you@halden.dev', error: null };
+    if (id === 'github-copilot') return { installed: true, signedIn: true, account: 'halden-dev', error: null };
+    if (id === 'ollama') return { installed: false, signedIn: null, account: null, error: 'Ollama is not running.' };
+    return { installed: true, signedIn: null, account: null, error: null };
+  },
+  aiSignIn: async (id) =>
+    id === 'github-copilot'
+      ? { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', command: {} }
+      : null,
+  aiSignOut: async () => {},
+  aiWarmUp: async () => {},
+  copilotInstall: async () => {
+    await delay();
+  },
+  copilotFinishSignIn: async () => {
+    await delay();
+    return { status: 'OK', user: 'halden-dev' };
+  },
+  copilotComplete: async (_p, _path, text, line, character) => {
+    await delay();
+    const current = text.split('\n')[line] ?? '';
+    if (current.slice(0, character).trim() === '') return [];
+    return [
+      { insertText: `${current.slice(0, character)} // suggested by Copilot` },
+      { insertText: `${current.slice(0, character)} // another suggestion` },
+    ].map((item) => ({
+      ...item,
+      range: { start: { line, character: 0 }, end: { line, character } },
+    }));
+  },
+  copilotFeedback: async () => {},
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
@@ -759,21 +1458,38 @@ export const browserBackend: Backend = {
   removeAvaSkills: async () => {
     await delay();
   },
-  pullRequestPeople: async (urls) => {
-    await delay();
-    const team = [
-      ['mara', '#5e6ad2'],
-      ['kai', '#10a37f'],
-      ['tomasz', '#d97757'],
-      ['ines', '#e2a336'],
-    ] as const;
-    const avatar = (name: string, color: string) => initials(name, color);
-    return Object.fromEntries(
-      urls.map((url, i) => [
-        url,
-        team.slice(i % 3, (i % 3) + 1 + (i % 2)).map(([login, color]) => ({ login, avatarUrl: avatar(login, color) })),
-      ]),
+  assignPerson: async (projectId, taskId, person) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const people = team.people ?? [];
+    const name = required(person.name, 'name');
+    const login = person.login?.toLowerCase();
+    let found = people.find(
+      (p) => (login && p.login?.toLowerCase() === login) || p.name.toLowerCase() === name.toLowerCase(),
     );
+    const added = found
+      ? []
+      : [(found = { id: crypto.randomUUID(), name, login: person.login ?? null, avatarUrl: person.avatarUrl ?? null })];
+    const id = found.id;
+    return save({
+      ...project,
+      team: { ...team, people: [...people, ...added] },
+      tasks: project.tasks.map((t) =>
+        t.id === taskId && !t.assignees?.includes(id) ? { ...t, assignees: [...(t.assignees ?? []), id] } : t,
+      ),
+    });
+  },
+  // The demo's tasks already have their people.
+  syncTaskPeople: async () => {},
+  repoPeople: async () => {
+    await delay();
+    return [
+      { login: 'mara-lindqvist', name: 'Mara Lindqvist', avatarUrl: avatarOf('mara-lindqvist') },
+      { login: 'twrobel', name: 'Tomasz Wróbel', avatarUrl: avatarOf('twrobel') },
+      { login: 'kai-okafor', name: 'Kai Okafor', avatarUrl: avatarOf('kai-okafor') },
+      { login: 'noor-haddad', name: 'Noor Haddad', avatarUrl: avatarOf('noor-haddad') },
+      { login: 'sven-aalto', name: null, avatarUrl: avatarOf('sven-aalto') },
+    ];
   },
   boardMcpInstall: async () => {
     await delay();
@@ -802,7 +1518,162 @@ export const browserBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
+  petsInstalled: async () => samplePetState().installed.map((r) => toPet(r, 'codex')),
+  petSprite: async (slug) => {
+    const row = [...INSTALLED_PETS, ...CATALOG_PETS].find((r) => r.slug === slug);
+    if (!row) throw new Error('That pet is not installed.');
+    const res = await fetch(spriteUrl(row));
+    if (!res.ok) throw new Error(`petdex.dev answered ${res.status}.`);
+    return res.arrayBuffer();
+  },
+  petReveal: async () => {},
+  petdexCatalog: async (query, offset) => {
+    await delay();
+    const q = query.trim().toLowerCase();
+    const hits = [...INSTALLED_PETS, ...CATALOG_PETS].filter(
+      (r) => !q || r.slug.includes(q) || r.name.toLowerCase().includes(q),
+    );
+    return { total: hits.length, pets: hits.slice(offset, offset + 60).map((r) => toPet(r, 'petdex')) };
+  },
+  petdexInstall: async (slug) => {
+    await delay();
+    const row = CATALOG_PETS.find((r) => r.slug === slug) ?? INSTALLED_PETS.find((r) => r.slug === slug);
+    if (!row) throw new Error('petdex.dev has no such pet.');
+    const state = samplePetState();
+    if (!state.installed.some((r) => r.slug === slug)) state.installed.push(row);
+    return saveCompanion(state, (c) => ({
+      ...c,
+      favourites: [...c.favourites.filter((f) => f !== slug), slug],
+      pet: c.pet ?? slug,
+    }));
+  },
+  companionState: async () => samplePetState().companion,
+  setCompanionPet: async (slug) => saveCompanion(samplePetState(), (c) => ({ ...c, pet: slug })),
+  setFavourite: async (slug, on) =>
+    saveCompanion(samplePetState(), (c) => ({
+      ...c,
+      favourites: on ? [...c.favourites.filter((f) => f !== slug), slug] : c.favourites.filter((f) => f !== slug),
+    })),
+  petFor: async (projectId, key) => {
+    const state = samplePetState();
+    const { favourites, assigned } = state.companion;
+    const id = `${projectId}|${key}`;
+    const own = assigned[id];
+    if (own && favourites.includes(own)) return own;
+    if (favourites.length === 0) return null;
+    // Deterministic, so the demo looks the same each time: a favourite not used in the project yet, in order.
+    const used = Object.entries(assigned)
+      .filter(([k]) => k.startsWith(`${projectId}|`))
+      .map(([, v]) => v);
+    const free = favourites.filter((f) => !used.includes(f));
+    const pool = free.length > 0 ? free : favourites;
+    const slug = pool[0] ?? favourites[0] ?? null;
+    if (slug) saveCompanion(state, (c) => ({ ...c, assigned: { ...c.assigned, [id]: slug } }));
+    return slug;
+  },
+  trackCompanionTime: async (day, slug, seconds) => {
+    saveCompanion(samplePetState(), (c) => ({
+      ...c,
+      time: { ...c.time, [day]: { ...c.time[day], [slug]: (c.time[day]?.[slug] ?? 0) + Math.min(seconds, 900) } },
+    }));
+  },
+  sharedState: async (projectId) => {
+    const project = find(projectId);
+    if (!project.shared) return null;
+    return projectId === 'sample-checkout' ? structuredClone(sampleShared) : soloShared(project);
+  },
+  sharingServer: async () => 'https://sync.halden.dev',
+  shareProject: async (projectId, server = 'https://sync.halden.dev') => {
+    const next = save({ ...find(projectId), shared: { server: server.replace(/\/+$/, ''), id: projectId } });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  // Tidewater's team board lets the user in at once and offers to copy the local board's open tasks; any other link
+  // waits for an owner.
+  joinShared: async (link) => {
+    await delay();
+    const [server = '', id = ''] = link.trim().split('/join/');
+    if (!/^https?:\/\//.test(server) || !id) throw new Error('This is not a shared project’s link.');
+    const sharedId = id.replace(/\/+$/, '');
+    if (sharedId !== 'tidewater-team') {
+      if (!samplePending.some((j) => j.server === server && j.id === sharedId))
+        samplePending = [...samplePending, { server, id: sharedId, at: Date.now() }];
+      return { access: 'requested', project: null, localCopy: null, warning: null };
+    }
+    const local = find('sample-tidewater');
+    sampleJoined.add(sharedId);
+    samplePending = samplePending.filter((j) => j.id !== sharedId);
+    const joined: Project = {
+      ...structuredClone(local),
+      id: 'sample-tidewater-team',
+      shared: { server, id: sharedId },
+      createdAt: Date.now(),
+      tasks: [],
+      views: [],
+    };
+    projects = [...projects.filter((p) => p.id !== joined.id), joined];
+    const openTasks = local.tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null).length;
+    return {
+      access: 'joined',
+      project: structuredClone(joined),
+      localCopy: { projectId: local.id, name: local.name, openTasks },
+      warning: null,
+    };
+  },
+  copyOpenTasks: async (from, to) => {
+    const open = find(from).tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null);
+    const copies = open.map((t) => ({ ...structuredClone(t), id: crypto.randomUUID() }));
+    return save({ ...find(to), tasks: [...find(to).tasks, ...copies] });
+  },
+  pendingJoins: async () => structuredClone(samplePending),
+  cancelJoin: async (server, id) => {
+    samplePending = samplePending.filter((j) => !(j.server === server && j.id === id));
+  },
+  // Tidewater's repository has a shared project the user is not in yet: the discovery banner.
+  sharedForRepo: async (projectId) =>
+    projectId === 'sample-tidewater'
+      ? [
+          {
+            id: 'tidewater-team',
+            name: 'Tidewater',
+            repo: 'halden/tidewater',
+            access: sharedAccess('tidewater-team'),
+            link: 'https://sync.halden.dev/join/tidewater-team',
+          },
+        ]
+      : [],
+  setSharedMember: async (projectId, login, role) => {
+    const members = sampleShared.members.filter((m) => m.login !== login);
+    sampleShared = {
+      ...sampleShared,
+      members: role ? [...members, { login, role }].sort((a, b) => a.login.localeCompare(b.login)) : members,
+      requests: sampleShared.requests.filter((r) => r.login !== login),
+    };
+    sharedChanged(projectId);
+  },
+  declineSharedRequest: async (projectId, login) => {
+    sampleShared = { ...sampleShared, requests: sampleShared.requests.filter((r) => r.login !== login) };
+    sharedChanged(projectId);
+  },
+  setSharedAutoAccept: async (projectId, on) => {
+    sampleShared = { ...sampleShared, autoAccept: on };
+    sharedChanged(projectId);
+  },
+  forceRelease: async (projectId, taskId) => {
+    sampleShared = { ...sampleShared, claims: sampleShared.claims.filter((c) => c.taskId !== taskId) };
+    sharedChanged(projectId);
+  },
+  leaveShared: async (projectId) => {
+    projects = projects.filter((p) => p.id !== projectId);
+    window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'removed', projectId } }));
+  },
+  // In a browser there is no desktop: the companion stays in the page.
+  companionWindow: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
+  projectReleases: async (projectId) => {
+    await delay();
+    return sampleReleases(find(projectId));
+  },
   appBranchBuilds: async () => [
     {
       branch: 'feat/dark-board',
@@ -865,9 +1736,34 @@ export const browserBackend: Backend = {
     insertFinalNewline: null,
     trimTrailingWhitespace: null,
   }),
-  scmStatus: async () => {
+  scmStatus: async (projectId) => {
     await delay();
-    return structuredClone(sampleScm);
+    const project = find(projectId);
+    const cloned = clones(project);
+    // A parent folder with no clone yet is no repository.
+    if (project.parentFolder && cloned.length === 0) return null;
+    if (cloned.length < 2 || project.workspace) return structuredClone(sampleScm);
+    // A project of several repositories: the focused clone's changes, below its folder.
+    const focused = cloned.find((s) => s.id === project.repoFocus) ?? cloned[0];
+    const dir = lastFolder(focused?.folder ?? '');
+    const changes: Record<string, [string, string][]> = {
+      'tidewater-app': [
+        ['src/screens/Booking.tsx', 'M'],
+        ['src/sync/queue.ts', 'U'],
+      ],
+      'bookings-api': [['src/routes/sync.ts', 'M']],
+    };
+    return {
+      branch: 'main',
+      upstream: 'origin/main',
+      ahead: 0,
+      behind: dir === 'bookings-api' ? 1 : 0,
+      hasCommits: true,
+      staged: [],
+      changes: (changes[dir] ?? []).map(([path, letter]) => ({ path: `${dir}/${path}`, letter, from: null })),
+      conflicts: [],
+      repo: focused?.name ?? null,
+    };
   },
   scmStage: async (_projectId, paths) => {
     const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
@@ -1011,13 +1907,198 @@ export const browserBackend: Backend = {
     const at = sampleMcp.findIndex((s) => s.name === key);
     if (at >= 0) sampleMcp.splice(at, 1);
   },
+  listBots: async () => structuredClone(bots),
+  canDrawBotAvatar: async () => agents.agents.some((a) => a.kind === 'codex' && a.path !== null),
+  drawBotAvatar: async (name) => {
+    required(name, 'bot name');
+    // Codex takes about a minute; the demo, a few seconds.
+    await delay(4000);
+    return SAMPLE_DRAWN_AVATAR;
+  },
+  findHermesBots: async (pick) => {
+    await delay();
+    const found = pick
+      ? [
+          hermesProfile('Tove', 'Copywriter', 'Writes product copy and the newsletter.', 'pink', 'copywriter'),
+          hermesProfile(
+            'Elio',
+            'Designer',
+            'Writes screen specs: components, tokens, the four states.',
+            'purple',
+            'designer',
+          ),
+        ]
+      : [
+          hermesProfile(
+            'Mira',
+            'Product owner',
+            'Frames the need and the acceptance criteria.',
+            'orange',
+            'product-owner',
+          ),
+          hermesProfile(
+            'Sander',
+            'Backend developer',
+            'API, data and infra, from the lead’s cards.',
+            'teal',
+            'backend',
+          ),
+          hermesProfile('Hermes', 'Orchestrator', 'Routes the work and reports back.', 'gray', 'orchestrator'),
+        ];
+    return found.map((f) => {
+      if (bots.some((b) => b.name === f.bot.name)) return { ...f, note: 'Already in AVA' };
+      if (f.source.endsWith('orchestrator')) return { ...f, note: 'Hermes’s own role: Hermes leads the bots' };
+      return f;
+    });
+  },
+  importBots: async (inputs) => {
+    bots = [...bots, ...inputs.map((input) => botFrom({ ...input, id: null }, undefined))];
+    joinEveryProject();
+    return structuredClone(bots);
+  },
+  saveBot: async (input) => {
+    const existing = bots.find((b) => b.id === input.id);
+    const bot = botFrom(input, existing);
+    bots = existing ? bots.map((b) => (b.id === bot.id ? bot : b)) : [...bots, bot];
+    if (!existing) joinEveryProject();
+    return structuredClone(bots);
+  },
+  deleteBot: async (botId) => {
+    dropMembers(botId);
+    bots = bots.filter((b) => b.id !== botId);
+    return structuredClone(bots);
+  },
+  saveProjectBot: async (projectId, input) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const existing = team.bots.find((b) => b.id === input.id);
+    const bot = botFrom(input, existing);
+    const list = existing ? team.bots.map((b) => (b.id === bot.id ? bot : b)) : [...team.bots, bot];
+    return save({ ...project, team: { ...team, bots: list } });
+  },
+  deleteProjectBot: async (projectId, botId) => {
+    dropMembers(botId);
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    return save({ ...project, team: { ...team, bots: team.bots.filter((b) => b.id !== botId) } });
+  },
+  addMember: async (projectId, botId, runtime) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const bot = [...team.bots, ...bots].find((b) => b.id === botId);
+    if (!bot) throw new Error('This bot is not available to this project.');
+    const off = team.members.find((m) => m.botId === botId && !m.enabled);
+    if (off) {
+      const members = team.members.map((m) => (m.id === off.id ? { ...m, enabled: true } : m));
+      return save({ ...project, team: { ...team, members } });
+    }
+    if (team.members.some((m) => m.botId === botId)) throw new Error(`${bot.name} is already in the team.`);
+    const member = {
+      id: crypto.randomUUID(),
+      botId,
+      runtime,
+      model: null,
+      instructions: '',
+      autonomy: 'ask' as const,
+      enabled: true,
+      createdAt: Date.now(),
+    };
+    return save({ ...project, team: { ...team, members: [...team.members, member] } });
+  },
+  saveMember: async (projectId, fields) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    const members = team.members.map((m) => (m.id === fields.id ? { ...m, ...fields } : m));
+    return save({ ...project, team: { ...team, members } });
+  },
+  deleteMember: async (projectId, memberId) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    // A global bot is turned off, not taken out.
+    const global = team.members.find((m) => m.id === memberId && bots.some((b) => b.id === m.botId));
+    if (global) {
+      const members = team.members.map((m) => (m.id === memberId ? { ...m, enabled: false } : m));
+      return save({ ...project, team: { ...team, members } });
+    }
+    return save({
+      ...project,
+      team: { ...team, members: team.members.filter((m) => m.id !== memberId) },
+      tasks: project.tasks.map((t) => ({ ...t, assignees: t.assignees?.filter((a) => a !== memberId) })),
+    });
+  },
+  projectMessages: async (projectId) => structuredClone(messages.filter((m) => m.projectId === projectId)),
+  sendMessage: async (projectId, to, body, taskId) => {
+    messages = [
+      ...messages,
+      {
+        id: crypto.randomUUID(),
+        projectId,
+        at: Date.now(),
+        from: 'you',
+        to,
+        kind: 'message',
+        taskId,
+        body: required(body, 'message'),
+        readBy: ['you'],
+      },
+    ];
+    return structuredClone(messages.filter((m) => m.projectId === projectId));
+  },
+  readMessages: async (projectId) => {
+    messages = messages.map((m) =>
+      m.projectId === projectId && !m.readBy.includes('you') ? { ...m, readBy: [...m.readBy, 'you'] } : m,
+    );
+  },
+  memberMemory: async (projectId, memberId) => {
+    const project = find(projectId);
+    const member = project.team?.members.find((m) => m.id === memberId);
+    const bot = member && [...(project.team?.bots ?? []), ...bots].find((b) => b.id === member.botId);
+    if (!bot) return null;
+    const vault = '/Users/jules/Documents/Halden vault';
+    const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const global = bots.some((b) => b.id === bot.id);
+    return {
+      vault,
+      bot: global ? `${vault}/agents/${bot.slug}` : null,
+      project: `${vault}/projects/${slug}`,
+      member: `${vault}/projects/${slug}/agents/${bot.slug}`,
+    };
+  },
+  agentEvents: async (projectId, memberId, limit = 200) =>
+    events
+      .filter((e) => (!projectId || e.projectId === projectId) && (!memberId || e.memberId === memberId))
+      .slice(-limit),
+  memberStates: async () => deriveStates(events),
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);
+    const cloned = clones(project);
+    if (cloned.length > 1) {
+      const repos = cloned.map((s) => ({
+        serviceId: s.id,
+        name: s.name,
+        path: s.folder ?? '',
+        hasCommits: true,
+        branch: 'main',
+        branches: ['main', 'develop'],
+        root: `${SESSIONS}/${lastFolder(s.folder ?? '')}`,
+      }));
+      return {
+        repository: true,
+        hasCommits: true,
+        branch: 'main',
+        defaultBranch: 'main',
+        branches: repos[0]?.branches ?? [],
+        root: repos[0]?.root ?? SESSIONS,
+        sessions: sessionsOf(project),
+        repos,
+      };
+    }
     return {
       repository: project.path !== null,
       hasCommits: true,
       branch: 'main',
+      defaultBranch: 'main',
       branches: ['main', 'release/2.5', ...sessionsOf(project).flatMap((s) => (s.branch ? [s.branch] : []))],
       root: `${SESSIONS}/${project.path?.split('/').pop() ?? 'project'}`,
       sessions: sessionsOf(project),
@@ -1025,8 +2106,15 @@ export const browserBackend: Backend = {
   },
   createSession: async (projectId, session) => {
     await delay();
-    const folder = find(projectId).path?.split('/').pop() ?? 'project';
-    const task = find(projectId).tasks.find((t) => t.id === session.taskId);
+    const project = find(projectId);
+    const task = project.tasks.find((t) => t.id === session.taskId);
+    // The repository asked for, else the task's service's, else the first: its sessions folder.
+    const cloned = clones(project);
+    const target =
+      cloned.find((s) => s.id === session.serviceId) ??
+      cloned.find((s) => task?.serviceIds.includes(s.id)) ??
+      (cloned.length > 1 ? cloned[0] : undefined);
+    const folder = target?.folder ? lastFolder(target.folder) : (project.path?.split('/').pop() ?? 'project');
     const name = session.name.trim() || task?.title || 'session';
     const branch = folderSlug(name) || 'session';
     const id = crypto.randomUUID();
@@ -1039,10 +2127,13 @@ export const browserBackend: Backend = {
       createdAt: Date.now(),
       taskId: session.taskId,
       agent: session.agent,
+      memberId: session.memberId ?? null,
+      serviceId: target?.id ?? null,
       changes: 0,
       ahead: 0,
       behind: 0,
       lastCommit: { subject: 'Saved carts', time: Date.now() - 2 * 3600_000 },
+      state: 'active',
       missing: false,
     });
     return id;
@@ -1054,6 +2145,10 @@ export const browserBackend: Backend = {
   importSessions: async (projectId, paths) => {
     await delay();
     for (const s of sessionsOf(find(projectId))) if (paths.includes(s.path)) s.id = crypto.randomUUID();
+  },
+  renameSession: async (projectId, path, name) => {
+    const session = sessionsOf(find(projectId)).find((s) => s.path === path);
+    if (session) session.name = name.trim();
   },
   removeSession: async (projectId, path) => {
     const sessions = sessionsOf(find(projectId));
@@ -1123,7 +2218,7 @@ export const browserBackend: Backend = {
     services.splice(last + 1, 0, ...added);
     return save({ ...project, services });
   },
-  createTask: async (projectId, { title, parentId, status, serviceId, priority, version }) => {
+  createTask: async (projectId, { title, parentId, status, serviceId, priority, version, type }) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
     if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
@@ -1136,23 +2231,25 @@ export const browserBackend: Backend = {
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
+      number: Math.max(0, ...project.tasks.map((t) => t.number ?? 0)) + 1,
       priority: priority ?? null,
       version: version ?? null,
+      type: type ?? 'feature',
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
     };
-    return save({ ...project, tasks: [...project.tasks, created] });
+    return save({ ...project, tasks: [...project.tasks, staffed(created)] });
   },
   updateTask: async (projectId, taskId, fields) => {
     const project = find(projectId);
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? {
+        ? staffed({
             ...t,
             ...fields,
             serviceId: fields.serviceIds[0] ?? null,
             title: required(fields.title, 'task title'),
             description: fields.description.trim(),
-          }
+          })
         : t,
     );
     return save({ ...project, tasks });
@@ -1184,7 +2281,7 @@ export const browserBackend: Backend = {
     if (!moved) throw new Error('Not found: it may have been deleted.');
     const tasks = project.tasks.filter((t) => t.id !== taskId);
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
-    tasks.splice(at, 0, { ...moved, status });
+    tasks.splice(at, 0, staffed({ ...moved, status }));
     return save({ ...project, tasks });
   },
   saveTaskView: async (projectId, view) => {
@@ -1202,7 +2299,12 @@ export const browserBackend: Backend = {
   deleteTask: async (projectId, taskId) => {
     const project = find(projectId);
     const doomed = new Set([taskId, ...descendants(project.tasks, taskId)]);
-    return save({ ...project, tasks: project.tasks.filter((t) => !doomed.has(t.id)) });
+    const tasks = project.tasks
+      .filter((t) => !doomed.has(t.id))
+      .map((t) =>
+        t.blockedBy?.some((b) => doomed.has(b)) ? { ...t, blockedBy: t.blockedBy.filter((b) => !doomed.has(b)) } : t,
+      );
+    return save({ ...project, tasks });
   },
   agentsOverview: async () => {
     await delay();
@@ -1248,21 +2350,38 @@ export const browserBackend: Backend = {
     keepAwake = { mode, active: mode === 'on' };
     return keepAwake;
   },
+  // Halden's Mac: agents and dictation work; Full Disk Access still off (Safari bookmarks stay locked).
+  macosPermissions: async (): Promise<MacosPermission[]> => [
+    { id: 'accessibility', status: 'granted' },
+    { id: 'screenRecording', status: 'granted' },
+    { id: 'microphone', status: 'granted' },
+    { id: 'fullDiskAccess', status: 'notGranted' },
+    { id: 'automation', status: 'unknown' },
+  ],
+  openMacosPermission: async () => {},
   cliUpdates: async () => [
     { kind: 'codex', name: 'Codex', current: '0.169.0', latest: '0.174.0' },
+    { kind: 'kilo', name: 'Kilo', current: '7.0.46', latest: '7.0.52' },
     { kind: 'claude', name: 'Claude Code', current: '2.1.339', latest: '2.1.352' },
   ],
   cliUpdate: async () => {},
   resources: async () => {
-    const wobble = () => 1 + (Math.random() - 0.5) * 0.08;
+    // A slow drift plus a little noise, so the task manager's charts move believably.
+    const t = Date.now() / 1000;
+    const wobble = (phase = 0) =>
+      1 + Math.sin(t / 23 + phase) * 0.06 + Math.sin(t / 5 + phase * 3) * 0.015 + (Math.random() - 0.5) * 0.02;
     return {
-      app: { cpu: 0.4, memory: 182e6 * wobble() },
+      totalMemory: 24 * 2 ** 30,
+      app: { cpu: 1.2 * wobble(9) + Math.max(0, Math.sin(t / 7)) * 2, memory: 182e6 * wobble(9) },
       agents: sampleAgents.map((agent, i) => ({
         pid: 66_792 + i * 311,
         kind: agent.kind,
         cwd: agent.cwd,
         folder: agent.cwd,
-        load: { cpu: agent.cpu * wobble(), memory: agent.memory * wobble() },
+        load: {
+          cpu: agent.cpu * wobble(i) * (1 + Math.max(0, Math.sin(t / 5 + i * 2)) * 0.8),
+          memory: agent.memory * wobble(i),
+        },
         processes: 6 + i * 5,
         elapsed: agent.elapsed,
       })),
@@ -1286,6 +2405,8 @@ export const browserBackend: Backend = {
         const weekend = d.getDay() === 0 || d.getDay() === 6;
         // Scaled so the days add up to about the totals below.
         const wave = (Math.sin(i / 2.3) + 1.4) * (weekend ? 5 : 23);
+        // Today alone reads as a plausible day, not a scaled average.
+        if (days === 1) return { date: d.toISOString().slice(0, 10), claude: 14.27, codex: 3.42 };
         return { date: d.toISOString().slice(0, 10), claude: wave, codex: weekend ? 0 : wave * 0.18 };
       }),
       totals: usageGroup('total', null, days / 4),
@@ -1309,6 +2430,118 @@ export const browserBackend: Backend = {
     await delay();
     return 'ready';
   },
+  railwayStatus: async () => {
+    await delay();
+    return 'ready';
+  },
+  railwayProjects: async () => {
+    await delay();
+    return [
+      { id: 'rw-halden-store', name: 'halden-store' },
+      { id: 'rw-halden-docs', name: 'halden-docs' },
+      { id: 'rw-tidewater', name: 'tidewater-api' },
+    ];
+  },
+  railwayOverview: async () => {
+    await delay();
+    return sampleRailway();
+  },
+  railwayUsage: async (_id, environmentId) => {
+    await delay();
+    return sampleRailwayUsage(environmentId === 'rw-env-staging');
+  },
+  setRailwayProject: async (projectId, railwayProjectId) => {
+    const next = save({ ...find(projectId), railwayProjectId });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
+  integrationsGlobal: async () => {
+    await delay();
+    return globalIntegrations;
+  },
+  integrationConnect: async (projectId, id, keys) => {
+    await delay(700);
+    const integration = { id, keys: Object.keys(keys) };
+    if (projectId === null) {
+      globalIntegrations = [...globalIntegrations.filter((i) => i.id !== id), integration];
+      return globalIntegrations;
+    }
+    const project = find(projectId);
+    const next = save({
+      ...project,
+      integrations: [...(project.integrations ?? []).filter((i) => i.id !== id), integration],
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next.integrations ?? [];
+  },
+  integrationDisconnect: async (projectId, id) => {
+    await delay();
+    if (projectId === null) {
+      globalIntegrations = globalIntegrations.filter((i) => i.id !== id);
+      sampleHermes = sampleHermes.filter((h) => h.id !== id);
+      return globalIntegrations;
+    }
+    const project = find(projectId);
+    const next = save({ ...project, integrations: (project.integrations ?? []).filter((i) => i.id !== id) });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next.integrations ?? [];
+  },
+  integrationsCatalog: async () => sampleCatalog,
+  integrationsResolved: async (projectId) => {
+    await delay();
+    return resolveSample(projectId);
+  },
+  integrationReveal: async (_projectId, id, key) => {
+    // Touch ID's prompt, then a made-up key.
+    await delay(900);
+    return `${id.slice(0, 3)}_${key.length.toString(16)}9f2c7ae41b08d6e35c`;
+  },
+  integrationServers: async (projectId) => {
+    await delay();
+    if (!find(projectId).path) return { servers: [], tracked: false };
+    return { servers: sampleServers(projectId), tracked: true };
+  },
+  integrationServerAdd: async (_projectId, id, replace) => {
+    await delay();
+    const entry = sampleCatalog.find((e) => e.id === id);
+    if (!entry?.server) return;
+    if (replace) sampleMcp.splice(0, sampleMcp.length, ...sampleMcp.filter((s) => s.name !== replace));
+    const spec = entry.server;
+    const remote = 'url' in spec;
+    sampleMcp.push({
+      name: id,
+      transport: remote ? 'http' : 'stdio',
+      command: remote ? null : spec.command,
+      args: remote ? [] : spec.args,
+      url: remote ? spec.url : null,
+      env: remote ? [] : spec.env,
+      headers: remote && spec.header ? [spec.header] : [],
+      findings: [],
+      config: remote
+        ? { type: 'http', url: spec.url, headers: { Authorization: `Bearer \${${entry.keys[0]?.name}}` } }
+        : { command: spec.command, args: spec.args, env: Object.fromEntries(spec.env.map((k) => [k, `\${${k}}`])) },
+    });
+  },
+  integrationServerRemove: async (_projectId, id) => {
+    await delay();
+    const at = sampleMcp.findIndex((s) => s.name === id);
+    if (at >= 0) sampleMcp.splice(at, 1);
+  },
+  integrationDismiss: async (_projectId, id) => {
+    dismissedSamples.add(id);
+  },
+  hermesIntegrations: async () => {
+    await delay();
+    return globalIntegrations.map(
+      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
+    );
+  },
+  hermesIntegrationSet: async (_install, id, server, terminal) => {
+    await delay(800);
+    sampleHermes = [...sampleHermes.filter((h) => h.id !== id), { id, server, terminal, own: false }];
+    return globalIntegrations.map(
+      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
+    );
+  },
   connectGitHub: async () => {
     await delay();
     account = { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2') };
@@ -1323,6 +2556,77 @@ export const browserBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return structuredClone(sampleRepos);
   },
+  gitHubOwners: async () => {
+    await delay();
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return structuredClone(sampleOwners);
+  },
+  gitHubOwnerRepos: async (login) => {
+    await delay(600);
+    if (!account) throw new Error('Connect your GitHub account in Settings first.');
+    return orgRepos(login);
+  },
+  linkProjectOrg: async (projectId, login) => {
+    const project = find(projectId);
+    if (login && project.org?.login === login) return structuredClone(project);
+    return save({
+      ...project,
+      org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null,
+    });
+  },
+  dismissOrgRepos: async (projectId, names) => {
+    const project = find(projectId);
+    if (!project.org) throw new Error('This project follows no organization.');
+    return save({ ...project, org: { ...project.org, dismissed: [...project.org.dismissed, ...names] } });
+  },
+  setRepoFocus: async (projectId, serviceId) => save({ ...find(projectId), repoFocus: serviceId }),
+  locateServiceFolders: async (projectId) => structuredClone(find(projectId)),
+  cloneService: async (projectId, serviceId) => {
+    await delay(1800);
+    const project = find(projectId);
+    if (!project.path) throw new Error('Choose the project’s folder first.');
+    if (!project.parentFolder)
+      throw new Error('The project’s folder is a repository itself: use a parent folder first.');
+    const base = project.path;
+    return save({
+      ...project,
+      services: project.services.map((s) =>
+        s.id === serviceId && s.repo ? { ...s, folder: `${base}/${lastFolder(s.repo.path)}` } : s,
+      ),
+    });
+  },
+  folderPlan: async (projectId) => {
+    await delay(200);
+    const project = find(projectId);
+    const current = project.path;
+    const owner = project.services.find((s) => s.repo)?.repo?.path.split('/')[0];
+    const name = project.org?.login ?? owner ?? folderSlug(project.name);
+    let proposed = current ?? `/Users/jules/Development/${name}`;
+    if (current && !project.parentFolder) {
+      const parent = current.slice(0, current.lastIndexOf('/'));
+      proposed = ['/Users/jules', '/Users/jules/dev', '/Users/jules/Development'].includes(parent)
+        ? `${parent}/${name}`
+        : parent;
+    }
+    return {
+      current,
+      proposed,
+      create: proposed !== current,
+      repos: project.services
+        .filter((s) => s.parentId === null && s.repo)
+        .map((s) => ({
+          serviceId: s.id,
+          name: s.name,
+          folder: s.folder ?? null,
+          inside: Boolean(s.folder?.startsWith(`${proposed}/`)),
+        })),
+    };
+  },
+  setProjectFolder: async (projectId, path) => {
+    await delay();
+    return save({ ...find(projectId), path, workspace: null, parentFolder: true });
+  },
+  pickFolder: async () => '/Users/jules/dev/halden',
   gitHubProfile: async () => {
     await new Promise((resolve) => setTimeout(resolve, 700));
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
@@ -1333,15 +2637,95 @@ export const browserBackend: Backend = {
     profile = structuredClone(next);
     return structuredClone(profile);
   },
+  homeLayout: async () => structuredClone(homeLayout),
+  saveHomeLayout: async (next) => {
+    homeLayout = structuredClone(next);
+    return structuredClone(homeLayout);
+  },
   linkIcon: async () => {
     await delay();
     return sampleIcon;
   },
+  linkPreview: async (url) => {
+    await delay();
+    return samplePreview(url);
+  },
+  geocode: async (place) => {
+    await delay();
+    const found = Object.entries(PLACES).find(([k]) => place.toLowerCase().includes(k))?.[1];
+    return found ? { ...found } : { lat: 48.8566, lon: 2.3522, label: `${place.trim()}, France` };
+  },
 };
 
+/** The demo's saves: what `?fail` makes fail. */
+const WRITES =
+  /^(set|update|delete|create|add|remove|move|save|rename|trash|paste|duplicate|import|scm(Stage|Unstage|Discard|Commit|Checkout))/;
+
+/**
+ * With `?fail` in the address, every save fails after a short wait, as on a full disk: to see the optimistic changes
+ * go back and the error toasts (`pnpm dev:web`, then http://localhost:1430/?fail).
+ */
+export const browserBackend: Backend = new URLSearchParams(location.search).has('fail')
+  ? new Proxy(sampleBackend, {
+      get(target, name, receiver) {
+        const value: unknown = Reflect.get(target, name, receiver);
+        if (typeof name !== 'string' || typeof value !== 'function' || !WRITES.test(name)) return value;
+        return async () => {
+          await delay(700);
+          throw new Error('No space left on device (os error 28)');
+        };
+      },
+    })
+  : sampleBackend;
+
+const PLACES: Record<string, { lat: number; lon: number; label: string }> = {
+  paris: { lat: 48.8566, lon: 2.3522, label: 'Paris, France' },
+  lyon: { lat: 45.764, lon: 4.8357, label: 'Lyon, France' },
+  lisbon: { lat: 38.7223, lon: -9.1393, label: 'Lisbon, Portugal' },
+  berlin: { lat: 52.52, lon: 13.405, label: 'Berlin, Germany' },
+};
+
+/** What the demo's links show: a playlist, a video, a post, or a page with its picture. */
+function samplePreview(url: string): LinkPreview {
+  const seed = url
+    .replace(/^https?:\/\//, '')
+    .replace(/[^a-z0-9]+/gi, '-')
+    .slice(0, 40);
+  const image = `https://picsum.photos/seed/${seed}/640/480`;
+  if (url.includes('spotify.com'))
+    return {
+      title: 'Deep Work, Halden Edition',
+      description: 'Playlist · Jules Moreau · 64 songs',
+      image,
+      author: null,
+      site: 'Spotify',
+    };
+  if (url.includes('youtube.com') || url.includes('youtu.be'))
+    return { title: 'How Halden ships a release a day', description: null, image, author: 'Halden', site: 'YouTube' };
+  if (url.includes('x.com') || url.includes('bsky.app'))
+    return {
+      title: null,
+      description: 'The new checkout is live: one page, three fields, and the payment form our users asked for.',
+      image: null,
+      author: 'Jules Moreau',
+      site: url.includes('bsky.app') ? 'Bluesky Social' : 'X',
+    };
+  return {
+    title: 'Halden: the store, the blog and the team',
+    description: 'Notes from the team that builds the Halden store.',
+    image,
+    author: null,
+    site: 'Halden',
+  };
+}
+
+/** Home as Jules first sees it: the default dashboard. */
+let homeLayout: HomeLayout = { origin: 'user', columns: 6, blocks: null };
+
+/** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {
   name: null,
-  headline: null,
+  headline: 'Product manager at Halden',
   bio: null,
   location: null,
   cover: null,
@@ -1349,7 +2733,98 @@ let profile: Profile = {
   layout: 'split',
   columns: 4,
   cards: 'outline',
-  blocks: null,
+  blocks: [
+    newBlock('music', {
+      id: 'music',
+      w: 2,
+      h: 1,
+      url: 'https://open.spotify.com/playlist/4hLdN0deepw0rk',
+      title: 'Deep Work, Halden Edition',
+      text: 'Playlist · Jules Moreau · 64 songs',
+      image: 'https://picsum.photos/seed/halden-deep-work/400/400',
+    }),
+    newBlock('map', {
+      id: 'map',
+      w: 2,
+      h: 2,
+      text: 'Paris, France',
+      url: 'https://www.openstreetmap.org/?mlat=48.86460&mlon=2.37640#map=12/48.86460/2.37640',
+    }),
+    newBlock('link', {
+      id: 'x',
+      w: 1,
+      h: 1,
+      url: 'https://x.com/julesships',
+      title: '@julesships',
+    }),
+    newBlock('socials', { id: 'socials', w: 1, h: 1 }),
+    newBlock('stack', {
+      id: 'stack',
+      w: 2,
+      h: 1,
+      items: [newBlock('now', { id: 'now', w: 2, h: 1 }), newBlock('level', { id: 'level', w: 2, h: 1 })],
+    }),
+    newBlock('contributions', { id: 'contributions', w: 4, h: 1 }),
+    newBlock('link', {
+      id: 'blog',
+      w: 2,
+      h: 2,
+      url: 'https://halden.dev/blog',
+      title: 'Halden engineering blog',
+      text: 'How a team of six and their agents ship the store every day.',
+      image: 'https://picsum.photos/seed/halden-blog/800/500',
+    }),
+    newBlock('video', {
+      id: 'video',
+      w: 2,
+      h: 2,
+      url: 'https://www.youtube.com/watch?v=h4ldenSh1p',
+      title: 'How Halden ships a release a day',
+      image: 'https://picsum.photos/seed/halden-talk/800/450',
+    }),
+    newBlock('post', {
+      id: 'post',
+      w: 2,
+      h: 1,
+      url: 'https://bsky.app/profile/jules.halden.dev/post/3kq2halden',
+      title: 'Jules Moreau',
+      text: 'The new checkout is live: one page, three fields, and the payment form our users asked for.',
+    }),
+    newBlock('booking', {
+      id: 'booking',
+      w: 2,
+      h: 1,
+      url: 'https://cal.com/jules-halden/intro',
+      title: 'Book a call with Jules',
+      text: '30 min · video call',
+    }),
+    newBlock('stats', { id: 'stats', w: 2, h: 1 }),
+    newBlock('carousel', { id: 'carousel', w: 2, h: 2 }),
+    newBlock('quote', {
+      id: 'quote',
+      w: 2,
+      h: 1,
+      text: 'Ship the smallest thing that teaches you something.',
+      title: 'Jules, on every kickoff',
+    }),
+    newBlock('ring', { id: 'ring', w: 1, h: 1 }),
+    newBlock('location', { id: 'location', w: 1, h: 1 }),
+    newBlock('links', {
+      id: 'links',
+      w: 2,
+      h: 2,
+      title: 'Find me',
+      links: [
+        { id: 'l1', label: 'The Halden store', url: 'https://halden.dev/store', icon: null },
+        { id: 'l2', label: 'Engineering blog', url: 'https://halden.dev/blog', icon: null },
+        { id: 'l3', label: 'Book a call', url: 'https://calendly.com/jules-halden', icon: null },
+      ],
+    }),
+    newBlock('languages', { id: 'languages', w: 2, h: 1 }),
+    newBlock('activeRepos', { id: 'activeRepos', w: 2, h: 1 }),
+    newBlock('projects', { id: 'projects', w: 2, h: 1 }),
+    newBlock('time', { id: 'time', w: 2, h: 1 }),
+  ],
 };
 
 const REPO_DESCRIPTIONS: Record<string, string> = {
@@ -1548,7 +3023,150 @@ function sampleSource(path: string): string {
   return `${name}\n`;
 }
 
+/** What GitHub says of a demo repository: Tidewater's are the surf school's, the others read as Halden's store. */
 function sampleOverview(path: string): RepoOverview {
+  const store = storeOverview(path);
+  const [owner, name] = path.split('/');
+  if (owner !== 'tidewater-surf') return store;
+  const repo = TIDEWATER_REPOS[name ?? ''] ?? TIDEWATER_REPOS['tidewater-app'];
+  if (!repo) return store;
+  return {
+    ...store,
+    description: repo.description,
+    homepage: 'https://tidewater.surf',
+    pages: null,
+    topics: repo.topics,
+    stars: repo.stars,
+    forks: 1,
+    watchers: 5,
+    openIssues: repo.issues + repo.pulls,
+    license: null,
+    private: true,
+    pushedAt: new Date(Date.now() - repo.pushedHoursAgo * hour).toISOString(),
+    languages: repo.languages.map(([lang, bytes]) => ({ name: lang, bytes })),
+    readmeHtml: `<div id="readme" class="md" data-path="README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">${name}</h1></div>
+<p>${repo.readme}</p>
+<div class="markdown-heading"><h2 class="heading-element">Getting started</h2></div>
+<div class="highlight"><pre>pnpm install
+pnpm ${name === 'tidewater-app' ? 'start' : 'dev'}</pre></div></article></div>`,
+  };
+}
+
+/** The surf school's repositories, as their overviews and summaries tell them. */
+type DemoRepo = {
+  description: string;
+  readme: string;
+  topics: string[];
+  stars: number;
+  issues: number;
+  pulls: number;
+  pushedHoursAgo: number;
+  languages: [string, number][];
+  /** Its latest release: tag, and how many days ago. */
+  release: [string, number] | null;
+};
+
+const TIDEWATER_REPOS: Record<string, DemoRepo> = {
+  'tidewater-app': {
+    description: 'The surf school booking app, React Native.',
+    readme:
+      'Tidewater on iOS and Android: book a lesson, rent a board, read the tides. <strong>Expo</strong> and React Native.',
+    topics: ['expo', 'react-native', 'surf', 'typescript'],
+    stars: 12,
+    issues: 6,
+    pulls: 3,
+    pushedHoursAgo: 1,
+    languages: [
+      ['TypeScript', 512_000],
+      ['Swift', 18_000],
+      ['Kotlin', 9_000],
+    ],
+    release: ['v0.9.0', 6],
+  },
+  'bookings-api': {
+    description: 'Lessons, rentals and payments for the surf school.',
+    readme: 'The bookings API behind the Tidewater app: lessons, board rentals, deposits and the offline sync.',
+    topics: ['bookings', 'fastify', 'postgres', 'typescript'],
+    stars: 4,
+    issues: 2,
+    pulls: 1,
+    pushedHoursAgo: 5,
+    languages: [
+      ['TypeScript', 284_000],
+      ['PLpgSQL', 22_000],
+      ['Dockerfile', 1_000],
+    ],
+    release: ['v1.4.0', 4],
+  },
+  'tidewater-push': {
+    description: 'Lesson reminders and tide alerts, sent through APNs and FCM.',
+    readme: 'The worker that sends Tidewater’s push notifications: lesson reminders and tide alerts.',
+    topics: ['apns', 'fcm', 'worker'],
+    stars: 2,
+    issues: 1,
+    pulls: 0,
+    pushedHoursAgo: 3 * 24,
+    languages: [
+      ['TypeScript', 48_000],
+      ['Dockerfile', 800],
+    ],
+    release: ['v0.3.0', 12],
+  },
+};
+
+/** A demo repository in a few numbers: the surf school's from their table, the others from the store's overview. */
+function sampleSummary(path: string): RepoSummary {
+  const repo = TIDEWATER_REPOS[path.split('/')[1] ?? ''];
+  const overview = sampleOverview(path);
+  const released = repo?.release;
+  return {
+    path,
+    url: overview.url,
+    private: overview.private,
+    archived: false,
+    pushedAt: overview.pushedAt,
+    stars: overview.stars,
+    forks: overview.forks,
+    watchers: overview.watchers,
+    openIssues: repo ? repo.issues : overview.openIssues,
+    openPullRequests: repo ? repo.pulls : 4,
+    languages: overview.languages,
+    latestRelease: released
+      ? {
+          tag: released[0],
+          name: null,
+          publishedAt: new Date(Date.now() - released[1] * day).toISOString(),
+          url: `${overview.url}/releases/tag/${released[0]}`,
+          prerelease: false,
+        }
+      : (overview.releases[0] ?? null),
+  };
+}
+
+/** The surf school's organization profile: what it shows above its repositories on GitHub. */
+function sampleProfileReadme(login: string): ProfileReadme | null {
+  if (login !== 'tidewater-surf') return null;
+  return {
+    login,
+    organization: true,
+    path: 'tidewater-surf/.github',
+    url: 'https://github.com/tidewater-surf/.github',
+    defaultBranch: 'main',
+    readmePath: 'profile/README.md',
+    readmeHtml: `<div id="file" class="md" data-path="profile/README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">Tidewater Surf School</h1></div>
+<p>Lessons, board rentals and the tides of the Basque coast, booked from your phone. We are a team of four surfers and two developers in Biarritz.</p>
+<div class="markdown-heading"><h2 class="heading-element">Our repositories</h2></div>
+<ul>
+<li><a href="https://github.com/tidewater-surf/tidewater-app"><code>tidewater-app</code></a>: the app on iOS and Android (Expo)</li>
+<li><a href="https://github.com/tidewater-surf/bookings-api"><code>bookings-api</code></a>: lessons, rentals and payments</li>
+<li><a href="https://github.com/tidewater-surf/tidewater-push"><code>tidewater-push</code></a>: reminders and tide alerts</li>
+</ul>
+<div class="markdown-heading"><h2 class="heading-element">Working with us</h2></div>
+<p>Every change goes through a pull request and a review. Releases are cut from <code>main</code> on Thursdays, after the evening lessons.</p></article></div>`,
+  };
+}
+
+function storeOverview(path: string): RepoOverview {
   const now = Date.now();
   const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
   const sunday = (() => {
@@ -1701,6 +3319,17 @@ const sampleMcp: McpServer[] = [
     ],
     config: { type: 'http', url: 'https://mcp.linear.app/mcp' },
   },
+  {
+    name: 'stripe',
+    transport: 'http',
+    command: null,
+    args: [],
+    url: 'https://mcp.stripe.com',
+    env: [],
+    headers: ['Authorization'],
+    findings: [],
+    config: { type: 'http', url: 'https://mcp.stripe.com', headers: { Authorization: 'Bearer ${STRIPE_SECRET_KEY}' } },
+  },
 ];
 
 const sampleMcpHits: McpHit[] = [
@@ -1806,6 +3435,49 @@ function folderSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
+type PetRow = (typeof INSTALLED_PETS)[number];
+type SamplePets = { installed: PetRow[]; companion: Companion };
+
+/** The demo companion: boba and cache-capy have a month of time behind them. Kept in localStorage. */
+function samplePetState(): SamplePets {
+  try {
+    const text = localStorage.getItem('ava.sample.companion');
+    if (text) {
+      // Written by saveCompanion below.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      return JSON.parse(text) as SamplePets;
+    }
+  } catch {
+    // Starts again from the demo.
+  }
+  const time: Companion['time'] = {};
+  const pad = (n: number) => String(n).padStart(2, '0');
+  for (let ago = 29; ago >= 0; ago--) {
+    const date = new Date(Date.now() - ago * 86_400_000);
+    const weekend = date.getDay() === 0 || date.getDay() === 6;
+    const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const boba = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
+    const capy = weekend ? 0 : 1200 + ((ago * 53) % 5) * 600;
+    time[day] = { ...(boba > 0 ? { boba } : {}), ...(capy > 0 && ago > 6 ? { 'cache-capy': capy } : {}) };
+  }
+  return {
+    installed: [...INSTALLED_PETS],
+    companion: {
+      favourites: INSTALLED_PETS.map((r) => r.slug),
+      pet: 'boba',
+      assigned: {},
+      time,
+      seeded: true,
+    },
+  };
+}
+
+function saveCompanion(state: SamplePets, change: (c: Companion) => Companion): Companion {
+  const next = { ...state, companion: change(state.companion) };
+  localStorage.setItem('ava.sample.companion', JSON.stringify(next));
+  return next.companion;
+}
+
 function sampleSettings(): SettingsFile {
   let values: Record<string, unknown> = {};
   try {
@@ -1820,4 +3492,153 @@ function sampleSettings(): SettingsFile {
     error: null,
     modified: Number(localStorage.getItem('ava.sample.settings.modified') ?? 0),
   };
+}
+
+/** Hermes's conversations in the demo; one started in the chat joins them. */
+const hermesSessions: HermesSession[] = [
+  {
+    id: 's1',
+    title: 'Weekly status of every project',
+    source: 'cron',
+    model: 'claude-sonnet-5-5',
+    lastActivity: Date.now() / 1000 - 3600,
+    messages: 14,
+    cost: 0.42,
+  },
+  {
+    id: 's2',
+    title: 'Triage new GitHub issues',
+    source: 'discord',
+    model: 'claude-haiku-5-5',
+    lastActivity: Date.now() / 1000 - 86400,
+    messages: 31,
+    cost: 0.08,
+  },
+  {
+    id: 's3',
+    title: '',
+    source: 'cli',
+    model: 'qwen2.5-coder',
+    lastActivity: Date.now() / 1000 - 3 * 86400,
+    messages: 6,
+    cost: 0,
+  },
+];
+
+/** A Hermes conversation of the demo, as chat events: the weekly status reads the boards and the vault. */
+function sampleHermesChat(session: string): ChatEvent[] {
+  const at = Date.now() - 3_600_000;
+  if (session !== 's1') {
+    return [
+      { type: 'user', text: 'Anything new on GitHub for Halden Store?', at },
+      {
+        type: 'tool',
+        id: 'h1',
+        name: 'terminal',
+        summary: 'gh issue list --repo halden/store --state open --limit 20',
+        status: 'running',
+        at: at + 2000,
+      },
+      { type: 'tool', id: 'h1', name: '', summary: '', status: 'done', output: '7 open issues', at: at + 3500 },
+      {
+        type: 'message',
+        text: 'Seven issues are open. Two are new since Monday: **#212** (checkout fails with an expired coupon) and **#214** (a typo on the returns page). I put #212 on the board as a bug.',
+        at: at + 9000,
+      },
+    ];
+  }
+  return [
+    {
+      type: 'user',
+      text: 'Give me the weekly status of every project: what moved, what is blocked, what needs me.',
+      at,
+    },
+    {
+      type: 'tool',
+      id: 'w1',
+      name: 'mcp_ava_boards_list_tasks',
+      summary: 'Halden Store',
+      status: 'running',
+      input: '{\n  "project": "Halden Store"\n}',
+      at: at + 1500,
+    },
+    { type: 'tool', id: 'w1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress', at: at + 2600 },
+    {
+      type: 'tool',
+      id: 'w2',
+      name: 'mcp_ava_boards_list_tasks',
+      summary: 'Halden Website',
+      status: 'running',
+      at: at + 2700,
+    },
+    { type: 'tool', id: 'w2', name: '', summary: '', status: 'done', output: '11 tasks, 2 in progress', at: at + 3400 },
+    {
+      type: 'tool',
+      id: 'w3',
+      name: 'read_file',
+      summary: '/vault/projects/halden-store/MEMORY.md',
+      status: 'running',
+      at: at + 3500,
+    },
+    { type: 'tool', id: 'w3', name: '', summary: '', status: 'done', output: '48 lines', at: at + 3900 },
+    {
+      type: 'message',
+      text: `## This week
+
+**Halden Store** moved the most: the coupon rounding fix is merged and the PDF invoice shows the coupon line. Checkout's address autocomplete is in review.
+
+| Project | Done | In progress | Blocked |
+| --- | ---: | ---: | ---: |
+| Halden Store | 9 | 6 | 1 |
+| Halden Website | 4 | 2 | 0 |
+
+### Needs you
+
+- [ ] Approve the Stripe tax settings for the EU launch (blocks *Checkout: VAT by country*)
+- [ ] Pick a date for the spring catalogue shoot`,
+      at: at + 12_000,
+    },
+  ];
+}
+
+/** Whether the demo's Hermes turn was stopped: read through a call, as it changes while the turn plays. */
+const hermesTurn = { stopped: false };
+const hermesStopped = () => hermesTurn.stopped;
+
+/** A turn with Hermes in the demo: a look at the boards, then a short answer, streamed. */
+async function playHermesTurn(
+  session: string | null,
+  text: string,
+  attachments: string[],
+  emit: (event: ChatEvent) => void,
+) {
+  hermesTurn.stopped = false;
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  emit({ type: 'user', text, attachments });
+  await pause(500);
+  const id = session ?? `s${hermesSessions.length + 1}`;
+  if (!session) {
+    hermesSessions.unshift({
+      id,
+      title: text.length > 48 ? `${text.slice(0, 47)}…` : text,
+      source: 'cli',
+      model: 'claude-opus-5-5',
+      lastActivity: Date.now() / 1000,
+      messages: 4,
+      cost: 0.03,
+    });
+  }
+  emit({ type: 'ready', conversation: id, model: 'claude-opus-5-5' });
+  emit({ type: 'tool', id: 'd1', name: 'mcp_ava_boards_list_tasks', summary: 'Halden Store', status: 'running' });
+  await pause(900);
+  emit({ type: 'tool', id: 'd1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress' });
+  const reply =
+    'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.';
+  for (const word of reply.split(/(?<= )/)) {
+    if (hermesStopped()) break;
+    emit({ type: 'delta', text: word });
+    await pause(45);
+  }
+  if (!hermesStopped()) emit({ type: 'message', text: reply });
+  emit({ type: 'turnEnd' });
 }

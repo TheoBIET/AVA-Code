@@ -38,25 +38,56 @@ body {
   font-feature-settings: 'cv11', 'ss01';
 }
 
+/* Numbers that line up: counts, times, percentages. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
 input,
 textarea {
   user-select: text;
+  caret-color: var(--color-accent);
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  background: color-mix(in oklab, var(--color-accent) 32%, transparent);
 }
 
 @layer base {
   /* In the base layer so a component's own focus style (an input's accent border) can replace it. */
   :focus-visible {
     outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+  /* Scrollbars: a thin rounded thumb on no track, quiet until hovered. WebKit (the app's webview) draws its own bar
+     from the -webkit- pseudo-elements; engines with the standard properties use those. */
+  @supports (scrollbar-color: auto) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--color-foreground) 16%, transparent) transparent;
+    }
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--color-foreground) 14%, transparent) padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--color-foreground) 26%, transparent) padding-box;
   }
 
   input::placeholder {
@@ -80,7 +111,7 @@ textarea {
   .markdown {
     max-width: 65ch;
     font-size: 14px;
-    line-height: 1.6;
+    line-height: 22px;
     color: var(--color-foreground);
     user-select: text;
     cursor: text;
@@ -123,9 +154,23 @@ textarea {
       margin-top: 0.2em;
     }
     & a {
-      color: var(--color-accent);
+      color: var(--color-accent-text);
       text-decoration: underline;
       text-underline-offset: 2px;
+    }
+    /* A [[wikilink]] to a note of the vault: clickable, unlike the plain text around it. */
+    & .wikilink {
+      color: var(--color-accent-text);
+      cursor: pointer;
+      border-radius: 2px;
+
+      &:hover {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      }
+      /* No note has this name yet: a click offers to make it, as in Obsidian. */
+      &.wikilink-missing {
+        opacity: 0.55;
+      }
     }
     & code {
       font-family: var(--font-mono);
@@ -201,15 +246,23 @@ textarea {
 }
 
 /*
- * Motion: short and quiet, never in the way. Views rise in, menus and popovers pop from where they open, side
- * panels slide in. One easing for all of it; nothing longer than 220ms.
+ * Motion: short and small, never in the way (DESIGN.md › Motion). Hover 120 ms, a press scales to .97 on a small
+ * spring, menus lift in 260 ms, the Settings sheet rises in 340 ms and leaves in 150 ms, the project's light
+ * cross-fades in 700 ms. All of it off under reduced motion.
  */
 @theme {
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-enter: ava-enter 200ms var(--ease-out-soft) both;
-  --animate-pop: ava-pop 140ms var(--ease-out-soft) both;
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --ease-in-quick: cubic-bezier(0.5, 0, 0.75, 0);
+  /* Backwards only: a fill that outlives the entrance keeps the view composited, and glass inside it stops blurring. */
+  --animate-enter: ava-enter 200ms var(--ease-out-soft) backwards;
+  --animate-pop: ava-lift 260ms var(--ease-out-soft) both;
+  --animate-lift: ava-lift 260ms var(--ease-out-soft) both;
   --animate-fade: ava-fade 160ms ease-out both;
   --animate-slide-in: ava-slide-in 220ms var(--ease-out-soft) both;
+  --animate-sheet: ava-sheet 340ms var(--ease-out-soft) both;
+  --animate-sheet-out: ava-sheet-out 150ms var(--ease-in-quick) both;
+  --animate-fade-out: ava-fade-out 150ms var(--ease-in-quick) both;
 
   @keyframes ava-enter {
     from {
@@ -217,10 +270,11 @@ textarea {
       transform: translateY(4px);
     }
   }
-  @keyframes ava-pop {
+  @keyframes ava-lift {
     from {
       opacity: 0;
-      transform: scale(0.96);
+      transform: translateY(4px) scale(0.97);
+      filter: blur(4px);
     }
   }
   @keyframes ava-fade {
@@ -228,10 +282,31 @@ textarea {
       opacity: 0;
     }
   }
+  @keyframes ava-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
   @keyframes ava-slide-in {
     from {
       opacity: 0;
       transform: translateX(10px);
+    }
+  }
+  @keyframes ava-sheet {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.965);
+      filter: blur(8px);
+    }
+    70% {
+      transform: translateY(-1px) scale(1.004);
+    }
+  }
+  @keyframes ava-sheet-out {
+    to {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
     }
   }
   /* An indefinite progress bar's moving third. */
@@ -243,6 +318,142 @@ textarea {
       transform: translateX(300%);
     }
   }
+}
+
+/* A control that answers a press: colours in 120 ms, a scale to .97 on a small spring. */
+@utility press {
+  transition:
+    background-color 120ms var(--ease-out-soft),
+    color 120ms var(--ease-out-soft),
+    border-color 120ms var(--ease-out-soft),
+    box-shadow 120ms var(--ease-out-soft),
+    opacity 120ms var(--ease-out-soft),
+    transform 160ms var(--ease-spring);
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+/*
+ * Glass, only for what floats: the sidebar, menus, the Settings sheet. A tint with a faint sheen from the light's
+ * side, frosted, a specular rim bright at the top left (dark) and a deeper shadow (light). The element must be
+ * positioned (relative, absolute or fixed): the rim is drawn over it. Solid when macOS reduces transparency or the
+ * user turns translucency off (`data-translucency` on <html>).
+ */
+@utility glass {
+  background: linear-gradient(180deg, var(--ava-sheen), transparent 120px), var(--ava-glass);
+  backdrop-filter: blur(28px) saturate(170%);
+  box-shadow:
+    0 1px 1px var(--ava-glass-contact),
+    0 18px 40px -14px var(--ava-glass-depth),
+    0 3px 8px -3px var(--ava-glass-depth);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      155deg,
+      var(--ava-rim) 0%,
+      var(--ava-rim-fade) 28%,
+      var(--ava-rim-fade) 72%,
+      color-mix(in oklab, var(--ava-rim) 40%, transparent) 100%
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+}
+/* The same frost, denser: menus and popovers, where text must read over anything. */
+@utility glass-strong {
+  background: var(--ava-glass-strong);
+}
+/* Subtle: the same frost, denser, so less of what lies under it shows through. */
+:root[data-translucency='subtle'] .glass {
+  background: linear-gradient(180deg, var(--ava-sheen), transparent 120px), var(--ava-glass-strong);
+}
+:root[data-translucency='solid'] .glass {
+  background: var(--color-panel);
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--color-panel);
+    backdrop-filter: none;
+  }
+}
+
+/*
+ * Project light: the window takes a soft wash of the current project's colour (`--ava-project`, set by App), one
+ * source at the top left where the glass rims catch it. Registered as a colour, it cross-fades on a project switch.
+ */
+.project-light {
+  isolation: isolate;
+  transition: --ava-project 700ms var(--ease-out-soft);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        900px 620px at -4% -8%,
+        light-dark(
+          color-mix(in oklab, var(--ava-project) 44%, transparent),
+          color-mix(in oklab, var(--ava-project) 40%, transparent)
+        ),
+        transparent 70%
+      ),
+      radial-gradient(
+        700px 380px at 38% -18%,
+        light-dark(
+          color-mix(in oklab, var(--ava-project) 20%, transparent),
+          color-mix(in oklab, var(--ava-project) 18%, transparent)
+        ),
+        transparent 72%
+      );
+    transition: opacity 700ms var(--ease-out-soft);
+  }
+}
+:root[data-project-light='off'] .project-light::before {
+  opacity: 0;
+}
+
+/*
+ * Density (Settings › Appearance): comfortable or compact, `data-density` on <html>. Rows take their height from these
+ * tokens (`h-row` for list rows, `h-row-tree` for the explorer's, `min-h-row-setting` for settings), so one switch
+ * tightens the whole app.
+ */
+:root {
+  --ava-row: 44px;
+  --ava-row-tree: 26px;
+  --ava-row-setting: 56px;
+}
+:root[data-density='compact'] {
+  --ava-row: 36px;
+  --ava-row-tree: 22px;
+  --ava-row-setting: 46px;
+}
+/*
+ * The sidebar's one size scale (DESIGN.md › The shell): every mark in it (Home, the projects' logos, the sessions'
+ * agent marks, the usage rings, the + and ⌘K, you) is `mark-sm` on a `target-sm` place in the full sidebar, and
+ * `mark-md` on a `target-md` place in the rail, so each column lines up. `MARK` in `SidebarSlot.tsx` says the same
+ * in numbers, for what draws itself at a size in pixels.
+ */
+@theme {
+  --spacing-mark-sm: 28px;
+  --spacing-target-sm: 34px;
+  --spacing-mark-md: 28px;
+  --spacing-target-md: 40px;
+}
+@theme inline {
+  --spacing-row: var(--ava-row);
+  --spacing-row-tree: var(--ava-row-tree);
+  --spacing-row-setting: var(--ava-row-setting);
 }
 
 /*
@@ -298,6 +509,223 @@ textarea {
   animation-delay: 210ms;
 }
 
+/*
+ * The project's cover (ProjectBanner): its art on a plate, a hairline inside, lit from the top left by the project's
+ * own light and shaded a touch toward the bottom, so it reads as part of the window rather than a pasted picture. It
+ * arrives once, out of a soft blur; the overview slides the art for parallax through `--cover-shift`.
+ */
+.cover-shift {
+  transform: translateY(var(--cover-shift, 0px));
+}
+.cover-light {
+  border-radius: inherit;
+  background:
+    radial-gradient(
+      120% 140% at 0% 0%,
+      color-mix(in oklab, var(--ava-project, transparent) 26%, transparent),
+      transparent 55%
+    ),
+    linear-gradient(to bottom, transparent 55%, light-dark(rgb(0 0 0 / 0.03), rgb(0 0 0 / 0.18)));
+  box-shadow:
+    inset 0 0 0 1px var(--color-border),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.06));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cover-art {
+    animation: ava-cover-in 900ms var(--ease-out-soft) backwards;
+  }
+  .logo-in {
+    animation: ava-logo-in 620ms var(--ease-spring) 140ms backwards;
+  }
+}
+@keyframes ava-cover-in {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(1.025);
+  }
+}
+@keyframes ava-logo-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.9);
+  }
+}
+
+/*
+ * A plate that opens something lifts a pixel toward you on hover: its hairline firms and a soft shadow falls under it.
+ * It settles back as it is pressed.
+ */
+.plate-lift {
+  transition:
+    transform 240ms var(--ease-out-soft),
+    box-shadow 240ms var(--ease-out-soft),
+    background-color 120ms var(--ease-out-soft);
+}
+.plate-lift:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px var(--color-border-strong),
+    0 1px 2px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.25)),
+    0 12px 24px -14px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.7));
+}
+.plate-lift:active {
+  transform: scale(0.99);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plate-lift:hover,
+  .plate-lift:active {
+    transform: none;
+  }
+}
+
+/*
+ * The rail's project switcher (components/Sidebar.tsx): the other projects unfold under the current one like a
+ * shutter, the column growing from nothing while each item drops in a beat after the one above (`--shutter-i`);
+ * folding back is quicker and all at once. Instant under reduced motion.
+ */
+.shutter {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms var(--ease-in-quick);
+}
+.shutter[data-open] {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 240ms var(--ease-out-soft);
+}
+.shutter > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.shutter-item {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.92);
+  transition:
+    opacity 120ms ease-in,
+    transform 160ms var(--ease-in-quick);
+}
+.shutter[data-open] .shutter-item {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 200ms var(--ease-out-soft) calc(var(--shutter-i, 0) * 28ms),
+    transform 260ms var(--ease-spring) calc(var(--shutter-i, 0) * 28ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shutter,
+  .shutter[data-open],
+  .shutter-item,
+  .shutter[data-open] .shutter-item {
+    transition: none;
+  }
+}
+
+/*
+ * Arrival (components/Motion.tsx): a block settles in out of a soft blur when first scrolled into view, its charts draw
+ * in with it, and numbers roll like an odometer. Each plays once; at rest nothing moves. Transitions only, no fill:
+ * once settled the block is not composited, so glass inside it keeps its blur.
+ */
+.reveal {
+  opacity: 0;
+  transform: translateY(10px);
+  filter: blur(3px);
+}
+.reveal:empty {
+  display: none;
+}
+.reveal[data-seen] {
+  opacity: 1;
+  transform: none;
+  filter: none;
+  transition:
+    opacity 480ms var(--ease-out-soft) var(--reveal-delay, 0ms),
+    transform 620ms var(--ease-out-soft) var(--reveal-delay, 0ms),
+    filter 480ms var(--ease-out-soft) var(--reveal-delay, 0ms);
+}
+.draw-y,
+.draw-x {
+  /* The bars' own hover (dimming the others) and value changes keep their quick transitions. */
+  transition:
+    transform 760ms var(--ease-out-soft) calc(var(--reveal-delay, 0ms) + 120ms + var(--draw-i, 0) * 32ms),
+    opacity 200ms var(--ease-out-soft),
+    filter 200ms var(--ease-out-soft),
+    width 500ms var(--ease-out-soft),
+    height 300ms var(--ease-out-soft);
+}
+.draw-y {
+  transform: scaleY(0);
+  transform-origin: bottom;
+}
+.draw-x {
+  transform: scaleX(0);
+  transform-origin: left;
+}
+[data-seen] .draw-y,
+[data-seen] .draw-x,
+.draw-y[data-seen],
+.draw-x[data-seen] {
+  transform: none;
+}
+.roll-digit {
+  display: inline-block;
+  height: 1lh;
+  overflow: hidden;
+}
+.roll-strip {
+  /* Copying takes the number from its hidden text, not the ten digits of every column. */
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(calc(var(--roll-to, 0) * -1lh));
+  transition: transform 1100ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--roll-i, 1) * 45ms);
+}
+.roll-strip > span {
+  height: 1lh;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .draw-y,
+  .draw-x {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Edit mode of the profile: blocks jiggle a little, as icons on a home screen. Off for those who ask for less motion. */
+@keyframes ava-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes ava-jiggle-a {
+  from {
+    transform: rotate(-0.35deg);
+  }
+  to {
+    transform: rotate(0.35deg);
+  }
+}
+@keyframes ava-jiggle-b {
+  from {
+    transform: rotate(0.3deg);
+  }
+  to {
+    transform: rotate(-0.3deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .jiggle-a {
+    animation: ava-jiggle-a 0.26s ease-in-out infinite alternate;
+  }
+  .jiggle-b {
+    animation: ava-jiggle-b 0.3s ease-in-out infinite alternate;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -305,12 +733,41 @@ textarea {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
   }
+  /* No scale on press, no pulse: only colour changes stay. */
+  .press:active {
+    transform: none !important;
+  }
+  .creature-pulse::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+/* An agent that waits for you: a ring breathes out of its badge, the one call for attention on screen. */
+.creature-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-warning);
+  opacity: 0;
+  animation: ava-breathe 2.4s var(--ease-out-soft) infinite;
+}
+@keyframes ava-breathe {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
 }
 
 /* A README as GitHub renders it, in AVA's type and colours. */
 .readme {
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 22px;
   overflow-wrap: anywhere;
   user-select: text;
 
@@ -366,7 +823,7 @@ textarea {
     list-style: none;
   }
   & a {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     text-underline-offset: 2px;
     &:hover {
       text-decoration: underline;
@@ -410,6 +867,8 @@ textarea {
   }
   & table {
     display: block;
+    /* As wide as its content, at most the column: then it scrolls sideways. */
+    width: max-content;
     max-width: 100%;
     overflow-x: auto;
     border-collapse: collapse;
@@ -420,10 +879,21 @@ textarea {
     padding: 6px 12px;
     border: 1px solid var(--color-border);
     text-align: left;
+    /* `anywhere` would let a column shrink to one letter: cells break long words only when they must. */
+    overflow-wrap: break-word;
   }
   & th {
     background: var(--color-window);
     font-weight: 600;
+    white-space: nowrap;
+  }
+  & th[align='right'],
+  & td[align='right'] {
+    text-align: right;
+  }
+  & th[align='center'],
+  & td[align='center'] {
+    text-align: center;
   }
   & img {
     display: inline;
@@ -518,9 +988,134 @@ textarea {
   }
 }
 
+/* Markdown in a chat reply: the reading size, tighter than a README, made for answers (headings, tables, code blocks). */
+.chat-markdown .readme {
+  font-size: 14px;
+  line-height: 22px;
+
+  & > :last-child {
+    margin-bottom: 0;
+  }
+  & h1,
+  & h2,
+  & h3,
+  & h4,
+  & h5,
+  & h6 {
+    margin: 1.3em 0 0.5em;
+  }
+  & h1 {
+    font-size: 1.3em;
+  }
+  & h2 {
+    font-size: 1.15em;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  & h3,
+  & h4,
+  & h5,
+  & h6 {
+    font-size: 1em;
+  }
+  & ul ul,
+  & ol ul {
+    list-style: circle;
+  }
+  & ul ul ul {
+    list-style: square;
+  }
+  & li > ul,
+  & li > ol {
+    margin: 0.25em 0 0;
+  }
+  & li:has(> input[type='checkbox']) {
+    list-style: none;
+    margin-left: -1.3em;
+  }
+  & li > input[type='checkbox'] {
+    margin: 0 0.45em 0 0;
+    vertical-align: -0.1em;
+    accent-color: var(--color-accent);
+    pointer-events: none;
+  }
+  & li::marker {
+    font-variant-numeric: normal;
+  }
+  & table {
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  & th,
+  & td {
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+    padding: 5px 12px;
+  }
+  & tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  & td code {
+    white-space: nowrap;
+  }
+  & th {
+    color: var(--color-muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  & img {
+    max-height: 360px;
+  }
+  & .code-block {
+    margin: 0 0 1em;
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-window);
+    & pre {
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+    }
+  }
+  & .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 28px;
+    padding: 0 4px 0 12px;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-muted);
+    font-size: 11px;
+  }
+  & .code-copy {
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    color: var(--color-muted);
+    transition:
+      background-color 100ms,
+      color 100ms;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-foreground);
+    }
+  }
+}
+
 /* Autocomplete: the suggestion, in grey after the cursor. */
 .cm-ghost {
   color: var(--color-faint);
+  white-space: pre;
+}
+/* Which of several suggestions shows (⌥] and ⌥[ go through them). */
+.cm-ghost-count {
+  margin-left: 0.75em;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  opacity: 0.8;
 }
 
 /* A check mark drawn in one stroke (path with pathLength 1). */
@@ -543,7 +1138,8 @@ textarea {
 
 /* Markdown on the user's page: a bio and notes, tighter than a README. */
 .profile-bio,
-.profile-note {
+.profile-note,
+.profile-quote {
   line-height: 1.55;
 
   & p {
@@ -563,4 +1159,150 @@ textarea {
 }
 .profile-note {
   font-size: 13px;
+}
+
+/* The music widget's now-playing bars, dancing while the pointer is on the card. */
+@keyframes ava-eq {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .group\/music:hover .profile-eq {
+    animation: ava-eq 0.42s ease-in-out infinite alternate;
+  }
+}
+
+/* Pets: a Codex spritesheet has 8 columns of frames and a row per animation (11 rows in v2 sheets); each animation
+   steps along its row. --w and --h are the frame's size on screen (components/pets/PetSprite.tsx). */
+@keyframes pet-idle {
+  from {
+    background-position: 0 calc(var(--h) * -0);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -0);
+  }
+}
+@keyframes pet-running-right {
+  from {
+    background-position: 0 calc(var(--h) * -1);
+  }
+  to {
+    background-position: calc(var(--w) * -8) calc(var(--h) * -1);
+  }
+}
+@keyframes pet-running-left {
+  from {
+    background-position: 0 calc(var(--h) * -2);
+  }
+  to {
+    background-position: calc(var(--w) * -8) calc(var(--h) * -2);
+  }
+}
+@keyframes pet-waving {
+  from {
+    background-position: 0 calc(var(--h) * -3);
+  }
+  to {
+    background-position: calc(var(--w) * -4) calc(var(--h) * -3);
+  }
+}
+@keyframes pet-jumping {
+  from {
+    background-position: 0 calc(var(--h) * -4);
+  }
+  to {
+    background-position: calc(var(--w) * -5) calc(var(--h) * -4);
+  }
+}
+@keyframes pet-failed {
+  from {
+    background-position: 0 calc(var(--h) * -5);
+  }
+  to {
+    background-position: calc(var(--w) * -8) calc(var(--h) * -5);
+  }
+}
+@keyframes pet-waiting {
+  from {
+    background-position: 0 calc(var(--h) * -6);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -6);
+  }
+}
+@keyframes pet-running {
+  from {
+    background-position: 0 calc(var(--h) * -7);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -7);
+  }
+}
+@keyframes pet-review {
+  from {
+    background-position: 0 calc(var(--h) * -8);
+  }
+  to {
+    background-position: calc(var(--w) * -6) calc(var(--h) * -8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-sprite {
+    animation: none !important;
+  }
+}
+
+/* The room's sleeping pets dream: a "z" that rises and fades. */
+@keyframes room-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px);
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -12px);
+  }
+}
+.profile-quote {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Hermes starting: its portrait breathes and two rings spread from it, one after the other. */
+@keyframes hermes-breathe {
+  50% {
+    transform: scale(1.035);
+  }
+}
+@keyframes hermes-ring {
+  from {
+    transform: scale(0.92);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+.hermes-breathe {
+  animation: hermes-breathe 2.4s ease-in-out infinite;
+}
+.hermes-ring {
+  animation: hermes-ring 2.4s var(--ease-out-soft) infinite;
+}
+.hermes-ring.late {
+  animation-delay: 1.2s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hermes-breathe,
+  .hermes-ring {
+    animation: none;
+  }
 }

@@ -35,10 +35,23 @@ pub enum AgentKind {
     Cursor,
     /// Google Antigravity's CLI, `agy`.
     Antigravity,
+    /// Kilo Code's CLI, `kilo`.
+    Kilo,
 }
 
 impl AgentKind {
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity];
+    pub const ALL: [Self; 5] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity, Self::Kilo];
+
+    /// Its id as the rest of AVA writes it (`claude`, `codex`…): the `AVA_AGENT` variable, authors of board changes.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
+            Self::Kilo => "kilo",
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -46,6 +59,7 @@ impl AgentKind {
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
             Self::Antigravity => "Antigravity",
+            Self::Kilo => "Kilo",
         }
     }
 
@@ -55,6 +69,7 @@ impl AgentKind {
             Self::Codex => "codex",
             Self::Cursor => "cursor-agent",
             Self::Antigravity => "agy",
+            Self::Kilo => "kilo",
         }
     }
 
@@ -63,7 +78,7 @@ impl AgentKind {
         match self {
             Self::Claude => Some("CLAUDE_CONFIG_DIR"),
             Self::Codex => Some("CODEX_HOME"),
-            Self::Cursor => None,
+            Self::Cursor | Self::Kilo => None,
             Self::Antigravity => Some("ANTIGRAVITY_APP_DATA_DIR"),
         }
     }
@@ -80,6 +95,7 @@ impl AgentKind {
             Self::Codex => ".codex",
             Self::Cursor => ".cursor",
             Self::Antigravity => ".gemini/antigravity-cli",
+            Self::Kilo => ".config/kilo",
         })
     }
 
@@ -89,6 +105,7 @@ impl AgentKind {
             Self::Codex => "codex-default",
             Self::Cursor => "cursor-default",
             Self::Antigravity => "antigravity-default",
+            Self::Kilo => "kilo-default",
         }
     }
 
@@ -98,6 +115,7 @@ impl AgentKind {
             Self::Codex | Self::Cursor => &["login"],
             // `agy` signs in on its first run.
             Self::Antigravity => &[],
+            Self::Kilo => &["auth", "login"],
         }
     }
 
@@ -123,7 +141,7 @@ impl AgentKind {
                 "plugins",
                 "hooks.json",
             ],
-            Self::Cursor => &[],
+            Self::Cursor | Self::Kilo => &[],
             Self::Antigravity => &["builtin"],
         }
     }
@@ -159,7 +177,7 @@ impl ActiveAccounts {
             AgentKind::Codex => self.codex.as_ref(),
             AgentKind::Antigravity => self.antigravity.as_ref(),
             // A single account.
-            AgentKind::Cursor => None,
+            AgentKind::Cursor | AgentKind::Kilo => None,
         }
     }
 
@@ -168,7 +186,7 @@ impl ActiveAccounts {
             AgentKind::Claude => self.claude = id,
             AgentKind::Codex => self.codex = id,
             AgentKind::Antigravity => self.antigravity = id,
-            AgentKind::Cursor => {}
+            AgentKind::Cursor | AgentKind::Kilo => {}
         }
     }
 }
@@ -189,6 +207,8 @@ pub struct AgentInfo {
     pub path: Option<String>,
     pub version: Option<String>,
     pub accounts: Vec<AccountView>,
+    #[serde(default)]
+    pub balance: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -206,6 +226,8 @@ pub struct AccountView {
     pub plan: Option<String>,
     pub organization: Option<String>,
     pub quota: Option<Quota>,
+    /// Why there are no figures, when the provider says (Cursor).
+    pub quota_note: Option<String>,
 }
 
 /// One account to show: the default one or an added one.
@@ -222,9 +244,30 @@ pub async fn agents_overview(store: State<'_, Store>, usage: State<'_, UsageStat
     let (accounts, active) = store.read(|d| (d.settings.agent_accounts.clone(), d.settings.active_agents.clone()));
     let data_dir = store.dir();
     let usage = usage.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || overview(&accounts, &active, &data_dir, &usage))
+    let mut result = tauri::async_runtime::spawn_blocking(move || overview(&accounts, &active, &data_dir, &usage))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(kilo) = result
+        .agents
+        .iter_mut()
+        .find(|a| a.kind == AgentKind::Kilo && a.path.is_some())
+    {
+        kilo.balance = kilo_balance().await;
+    }
+    if let Some(account) = result
+        .agents
+        .iter_mut()
+        .find(|a| a.kind == AgentKind::Cursor && a.path.is_some())
+        .and_then(|cursor| cursor.accounts.first_mut())
+    {
+        let usage = crate::cursor_usage::cursor_usage().await;
+        account.signed_in |= usage.signed_in;
+        account.email = account.email.take().or(usage.email);
+        account.plan = usage.plan;
+        account.quota = usage.quota;
+        account.quota_note = usage.note;
+    }
+    Ok(result)
 }
 
 /// Adds an account and opens Terminal on its sign-in.
@@ -368,7 +411,7 @@ fn overview(accounts: &[AgentAccount], active: &ActiveAccounts, data_dir: &Path,
                     let quota = match kind {
                         AgentKind::Claude => quota::claude(data_dir, account.is_default, &account.home),
                         AgentKind::Codex => usage.codex_quota(&account.home),
-                        AgentKind::Cursor | AgentKind::Antigravity => None,
+                        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
                     };
                     view(account, active_id, quota)
                 })
@@ -379,6 +422,7 @@ fn overview(accounts: &[AgentAccount], active: &ActiveAccounts, data_dir: &Path,
                 path: path.map(|p| p.display().to_string()),
                 version,
                 accounts,
+                balance: None,
             }
         })
         .collect();
@@ -426,12 +470,68 @@ fn find_account(store: &Store, id: &str) -> Result<Account> {
         .ok_or_else(not_found)
 }
 
+/// Read the CLI's credential at request time; never return it to the frontend.
+fn kilo_token(text: &str) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(text).ok()?;
+    let login = data.get("kilo")?;
+    let token = match login.get("type")?.as_str()? {
+        "oauth" => login.get("access")?,
+        "api" => login.get("key")?,
+        _ => return None,
+    }
+    .as_str()?;
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
+async fn kilo_balance() -> Option<f64> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/share"));
+    let token = kilo_token(&fs::read_to_string(data.join("kilo/auth.json")).ok()?)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let response: serde_json::Value = client
+        .get("https://api.kilo.ai/api/profile/balance")
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    response.get("balance")?.as_f64().filter(|n| n.is_finite())
+}
+
+/// Kilo keeps its logins in `$XDG_DATA_HOME/kilo/auth.json` (`~/.local/share/kilo`), one entry per provider: signed in
+/// when there is one. Only the provider names are read, never the tokens.
+fn kilo_identity() -> Identity {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/share"));
+    let providers: Vec<String> = fs::read_to_string(data.join("kilo/auth.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok())
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    Identity {
+        signed_in: !providers.is_empty(),
+        plan: (!providers.is_empty()).then(|| providers.join(", ")),
+        ..Identity::default()
+    }
+}
+
 fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView {
     let identity = match account.kind {
         AgentKind::Claude => claude_identity(&account.home, account.is_default),
         AgentKind::Codex => codex_identity(&account.home),
         AgentKind::Cursor => cursor_identity(),
         AgentKind::Antigravity => antigravity_identity(&account.home),
+        AgentKind::Kilo => kilo_identity(),
     };
     AccountView {
         active: account.id == active_id,
@@ -445,6 +545,7 @@ fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView 
         plan: identity.plan,
         organization: identity.organization,
         quota,
+        quota_note: None,
     }
 }
 
@@ -706,8 +807,14 @@ fn exec_line(program: &Path, args: &[&str]) -> String {
 
 /// Runs a shell command in a new Terminal window, in the login shell (Homebrew on its PATH).
 pub(crate) fn run_script_in_terminal(data_dir: &Path, command: &str) -> Result<()> {
-    launch(data_dir, &format!("#!/bin/zsh -l\nrm -f \"$0\"\n{command}\n"))
+    launch(data_dir, &format!("#!{LOGIN_SHELL}\nrm -f \"$0\"\n{command}\n"))
 }
+
+/// A login shell every copy of the system has: zsh on a Mac, bash on Linux.
+#[cfg(target_os = "macos")]
+const LOGIN_SHELL: &str = "/bin/zsh -l";
+#[cfg(not(target_os = "macos"))]
+const LOGIN_SHELL: &str = "/bin/bash -l";
 
 /// Writes the script as a `.command` file, which deletes itself, and opens it in Terminal.
 fn launch(data_dir: &Path, script: &str) -> Result<()> {
@@ -724,9 +831,14 @@ fn launch(data_dir: &Path, script: &str) -> Result<()> {
         Ok(())
     };
     write().map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    open_script(&file)
+}
+
+#[cfg(target_os = "macos")]
+fn open_script(file: &Path) -> Result<()> {
     let status = Command::new("/usr/bin/open")
         .args(["-a", "Terminal"])
-        .arg(&file)
+        .arg(file)
         .status()
         .map_err(|e| format!("could not open Terminal: {e}"))?;
     if status.success() {
@@ -734,6 +846,11 @@ fn launch(data_dir: &Path, script: &str) -> Result<()> {
     } else {
         Err("Terminal did not open.".to_owned())
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_script(file: &Path) -> Result<()> {
+    crate::files::open_terminal(file)
 }
 
 /// Single-quotes a word for `sh`.
@@ -807,12 +924,18 @@ fn is_executable(path: &Path) -> bool {
     meta.is_file()
 }
 
+/// The shell when `SHELL` is not set: each system's default.
+#[cfg(target_os = "macos")]
+pub(crate) const DEFAULT_SHELL: &str = "/bin/zsh";
+#[cfg(not(target_os = "macos"))]
+pub(crate) const DEFAULT_SHELL: &str = "/bin/bash";
+
 /// The PATH the user's login shell sets up, read once.
 fn login_path() -> &'static [PathBuf] {
     static PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
         const MARK: &str = "__AVA_PATH__";
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| DEFAULT_SHELL.to_owned());
         let output = run(
             Command::new(shell).args(["-ilc", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")]),
             Duration::from_secs(5),
@@ -827,9 +950,10 @@ fn login_path() -> &'static [PathBuf] {
     })
 }
 
-/// `2.1.339 (Claude Code)` or `codex-cli 0.169.0`: the first word that starts with a digit.
+/// `2.1.339 (Claude Code)` or `codex-cli 0.169.0`: the first word that starts with a digit. Kilo's launcher takes
+/// five seconds or more to answer, hence the long timeout.
 pub fn version_of(program: &Path) -> Option<String> {
-    let output = run(Command::new(program).arg("--version"), Duration::from_secs(5))?;
+    let output = run(Command::new(program).arg("--version"), Duration::from_secs(15))?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.split_whitespace()
         .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
@@ -912,5 +1036,20 @@ mod tests {
             let path = find_command(kind).expect("installed");
             assert!(version_of(&path).is_some(), "{}", path.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod kilo_balance_tests {
+    use super::*;
+
+    #[test]
+    fn kilo_login_uses_only_kilo_credentials() {
+        assert_eq!(
+            kilo_token(r#"{"kilo":{"type":"oauth","access":"test-token"}}"#).as_deref(),
+            Some("test-token")
+        );
+        assert_eq!(kilo_token(r#"{"other":{"type":"api","key":"secret"}}"#), None);
+        assert_eq!(kilo_token(r#"{"kilo":{"type":"oauth","access":""}}"#), None);
     }
 }

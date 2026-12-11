@@ -19,6 +19,7 @@ import { type MouseEvent, useCallback, useEffect, useState } from 'react';
 
 import { formatMemory, formatRate, type Sample, useDockerStats } from '@/lib/dockerStats';
 import { type DockerContainer, type DockerKind, type DockerOverview, dockerAction, dockerOverview } from '@/lib/native';
+import { optimistic } from '@/lib/optimistic';
 
 import { type MenuItem, useOverlay } from './Overlay';
 import { Skeleton } from './Skeleton';
@@ -33,7 +34,40 @@ export function useDockerOverview(projectId: string | null) {
     const timer = window.setInterval(() => document.hasFocus() && void load(), 5000);
     return () => window.clearInterval(timer);
   }, [load]);
-  return { data, load };
+  return { data, load, setData };
+}
+
+type Overview = ReturnType<typeof useDockerOverview>;
+
+/** How a failed action's toast says it: "Couldn’t take down the Compose project". */
+const VERBS: Record<string, string> = { unpause: 'resume', up: 'start', down: 'take down' };
+const NOUNS: Record<DockerKind, string> = {
+  container: 'the container',
+  compose: 'the Compose project',
+  composefile: 'the Compose file',
+  image: 'the image',
+  volume: 'the volume',
+  network: 'the network',
+  system: 'Docker',
+};
+
+/** The state Docker will report once `action` is done, to show at once; null when there is nothing to guess. */
+function guess(kind: DockerKind, target: string, action: string): ((data: DockerOverview) => DockerOverview) | null {
+  const states: Record<string, string> = { start: 'running', unpause: 'running', stop: 'exited', pause: 'paused' };
+  if (kind === 'container' && action === 'remove') {
+    return (d) => ({ ...d, containers: d.containers.filter((c) => c.id !== target) });
+  }
+  const state = states[action];
+  if (kind === 'container' && state) {
+    return (d) => ({ ...d, containers: d.containers.map((c) => (c.id === target ? { ...c, state } : c)) });
+  }
+  if (action !== 'remove') return null;
+  if (kind === 'image') {
+    return (d) => ({ ...d, images: d.images.filter((i) => `${i.repository}:${i.tag}` !== target && i.id !== target) });
+  }
+  if (kind === 'volume') return (d) => ({ ...d, volumes: d.volumes.filter((v) => v.name !== target) });
+  if (kind === 'network') return (d) => ({ ...d, networks: d.networks.filter((n) => n.name !== target) });
+  return null;
 }
 
 export type Opener = {
@@ -41,10 +75,12 @@ export type Opener = {
   onBrowser: (url: string) => void;
 };
 
-/** The actions on Docker's things, their menus, and which one is busy. */
-export function useDockerActions(load: () => Promise<void>, { onTerminal, onBrowser }: Opener) {
+/**
+ * The actions on Docker's things, their menus, and which one is busy. Starting, stopping and removing show at once;
+ * a failure says why in a toast, with Retry, and Docker, read again, puts things back.
+ */
+export function useDockerActions({ load, setData }: Overview, { onTerminal, onBrowser }: Opener) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const { openMenu, confirm } = useOverlay();
 
   async function act(kind: DockerKind, target: string, action: string, ask?: string) {
@@ -52,16 +88,17 @@ export function useDockerActions(load: () => Promise<void>, { onTerminal, onBrow
       const ok = await confirm({ title: ask, body: 'This cannot be undone.', confirmLabel: 'Remove', danger: true });
       if (!ok) return;
     }
+    const change = guess(kind, target, action);
     setBusy(`${kind}:${target}`);
-    setError(null);
-    try {
-      await dockerAction(kind, target, action);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-      void load();
-    }
+    await optimistic({
+      apply: () => {
+        if (change) setData((d) => d && change(d));
+      },
+      call: () => dockerAction(kind, target, action),
+      error: `Couldn’t ${VERBS[action] ?? action} ${NOUNS[kind]}`,
+    });
+    setBusy(null);
+    void load();
   }
 
   const logs = (c: DockerContainer) =>
@@ -135,7 +172,7 @@ export function useDockerActions(load: () => Promise<void>, { onTerminal, onBrow
     ]);
   }
 
-  return { busy, error, act, logs, containerMenu, composeMenu, openMenu };
+  return { busy, act, logs, containerMenu, composeMenu, openMenu };
 }
 
 export type DockerActions = ReturnType<typeof useDockerActions>;
@@ -147,6 +184,7 @@ export type DockerActions = ReturnType<typeof useDockerActions>;
 export function Sparkline({
   series,
   max,
+  fit = false,
   height = 36,
   hover,
   onHover,
@@ -154,15 +192,20 @@ export function Sparkline({
   series: number[][];
   /** The top of the scale; the largest value when not given. */
   max?: number;
+  /** Scale to the range of the values rather than from zero: for figures that move little, like memory. */
+  fit?: boolean;
   height?: number;
   hover: number | null;
   onHover: (index: number | null) => void;
 }) {
   const width = 200;
   const count = Math.max(2, ...series.map((s) => s.length));
-  const top = Math.max(max ?? 0, ...series.flat(), 1e-9) * (max ? 1 : 1.15);
+  const all = series.flat();
+  const low = fit && all.length ? Math.min(...all) : 0;
+  const high = Math.max(max ?? 0, ...all, 1e-9);
+  const top = low + (high - low || high) * (max ? 1 : 1.15);
   const x = (i: number, length: number) => ((i + count - length) / (count - 1)) * width;
-  const y = (v: number) => height - 1 - (v / top) * (height - 3);
+  const y = (v: number) => height - 1 - ((v - low) / (top - low)) * (height - 3);
   const path = (values: number[]) => values.map((v, i) => `${i ? 'L' : 'M'}${x(i, values.length)},${y(v)}`).join('');
   const first = series[0] ?? [];
   return (
@@ -216,7 +259,7 @@ export function Sparkline({
 }
 
 /** A metric: its name, its value now (or at the hovered sample), and its chart. */
-function Metric({
+export function Metric({
   icon: Icon,
   label,
   value,
@@ -408,8 +451,9 @@ export function DockerSummary({ containers, stats }: { containers: DockerContain
 
 /** The project's containers in a full tab: the figures, then a card each. */
 export function DockerDashboard({ projectId, opener }: { projectId: string; opener: Opener }) {
-  const { data, load } = useDockerOverview(projectId);
-  const actions = useDockerActions(load, opener);
+  const overview = useDockerOverview(projectId);
+  const { data } = overview;
+  const actions = useDockerActions(overview, opener);
   const stats = useDockerStats();
   const [everything, setEverything] = useState(false);
 
@@ -441,7 +485,6 @@ export function DockerDashboard({ projectId, opener }: { projectId: string; open
             {everything ? 'Only this project' : 'Show all containers'}
           </button>
         </div>
-        {actions.error && <p className="rounded-md bg-danger/10 px-3 py-2 text-[13px] text-danger">{actions.error}</p>}
         <DockerSummary containers={containers} stats={stats} />
         {ordered.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border p-8 text-center text-[13px] text-muted">

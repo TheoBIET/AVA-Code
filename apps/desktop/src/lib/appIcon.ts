@@ -1,10 +1,12 @@
+import { useEffect, useSyncExternalStore } from 'react';
+
 import { api } from './api';
 
 /**
  * The app icons to pick from in Settings › Appearance: AVA's mark (`public/logo.svg`) on other grounds. `ground` is a
  * top-to-bottom gradient; `mark` the caret's colour, `bar` the cursor's.
  */
-export const APP_ICONS = [
+export const CLASSIC_ICONS = [
   { id: 'default', name: 'AVA', ground: ['#1c1d22', '#16171b'], mark: '#f4f4f5', bar: '#5e6ad2' },
   { id: 'light', name: 'Paper', ground: ['#ffffff', '#ececef'], mark: '#16171b', bar: '#5e6ad2' },
   { id: 'indigo', name: 'Indigo', ground: ['#7681e4', '#4c56bd'], mark: '#ffffff', bar: '#ffffff' },
@@ -15,10 +17,48 @@ export const APP_ICONS = [
   { id: 'graphite', name: 'Graphite', ground: ['#45464c', '#232428'], mark: '#e4e4e7', bar: '#a1a1aa' },
 ] as const;
 
+const GALLERY = [
+  ['aurora', 'Aurora'],
+  ['liquid-glass', 'Liquid glass'],
+  ['frosted-iris', 'Frosted iris'],
+  ['holographic', 'Holographic'],
+  ['aluminium', 'Aluminium'],
+  ['carbon', 'Carbon'],
+  ['marble', 'Marble'],
+  ['paper-grain', 'Paper grain'],
+  ['blueprint', 'Blueprint'],
+  ['phosphor', 'Phosphor'],
+  ['synthwave', 'Synthwave'],
+  ['vice-city', 'Vice City'],
+  ['deep-ocean', 'Deep ocean'],
+  ['forest', 'Forest'],
+  ['desert', 'Desert dune'],
+  ['nebula', 'Nebula'],
+  ['lava', 'Lava'],
+  ['ice', 'Ice'],
+  ['sakura', 'Sakura'],
+  ['matcha', 'Matcha'],
+  ['retro-mac', 'Retro Mac'],
+  ['pixel', 'Pixel art'],
+  ['origami', 'Origami'],
+  ['chrome', 'Chrome'],
+] as const;
+
+export const GALLERY_ICONS = GALLERY.map(([id, name]) => ({
+  id,
+  name,
+  ground: ['#000000', '#000000'],
+  mark: '#ffffff',
+  bar: '#ffffff',
+  image: `/app-icons/${id}.webp`,
+}));
+
+export const APP_ICONS = [...CLASSIC_ICONS, ...GALLERY_ICONS] as const;
+
 /** One of the icons above, or `bg:<id>`: a ground generated with Codex, AVA's mark in white over it. */
 export type AppIconId = (typeof APP_ICONS)[number]['id'] | `bg:${string}`;
 
-type AppIcon = { id: string; ground: readonly string[]; mark: string; bar: string; image?: string };
+export type AppIcon = { id: string; ground: readonly string[]; mark: string; bar: string; image?: string };
 
 export const BACKGROUND_PREFIX = 'bg:';
 
@@ -33,27 +73,60 @@ export function backgroundIcon(id: string, url: string): AppIcon {
   };
 }
 
-/** The generated grounds, as last listed: what `applyAppIcon` draws a `bg:` icon from. */
+/** The generated grounds, as last listed: what `applyAppIcon` and the Home button draw a `bg:` icon from. */
 let backgrounds = new Map<string, string>();
+const listeners = new Set<() => void>();
+/** Whether the grounds were asked for once, so the Home button can show a `bg:` icon at launch. */
+let listed = false;
 
 export function rememberBackgrounds(list: { id: string; url: string }[]) {
+  listed = true;
   backgrounds = new Map(list.map((b) => [`${BACKGROUND_PREFIX}${b.id}`, b.url]));
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The icon an id names: one of `APP_ICONS` (some carry an image ground) or a generated ground; the default else. */
+export function resolveAppIcon(id: string): AppIcon {
+  const image = backgrounds.get(id);
+  if (image) return backgroundIcon(id.slice(BACKGROUND_PREFIX.length), image);
+  return APP_ICONS.find((i) => i.id === id) ?? APP_ICONS[0];
+}
+
+/** The icon an id names, drawn again once the generated grounds are known (read once, at first use). */
+export function useResolvedAppIcon(id: string): AppIcon {
+  useSyncExternalStore(subscribe, () => backgrounds);
+  useEffect(() => {
+    if (listed || !id.startsWith(BACKGROUND_PREFIX)) return;
+    listed = true;
+    void api.iconBackgrounds().then(rememberBackgrounds, () => {});
+  }, [id]);
+  return resolveAppIcon(id);
 }
 
 /**
  * The icon as an SVG on the macOS icon grid: an 824 rounded square with a 100 margin, as `public/logo.svg`. A plain
  * macOS app icon, not a squircle: squircles are AVA's own shape inside the app.
  */
-export function appIconSvg(icon: AppIcon): string {
+export function appIconSvg(icon: AppIcon, markOnly = false): string {
   const [top, bottom] = icon.ground;
   // A light ground needs a dark edge to stand out on a light Dock or settings page.
   const edge = icon.id === 'light' ? '#000000' : '#ffffff';
   // A generated ground: the image, cut to the shape, with a soft shadow under the mark so it reads on any picture.
-  const ground = icon.image
-    ? `<clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  let ground = '';
+  if (!markOnly) {
+    ground = icon.image
+      ? `<clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
 <image href="${icon.image}" x="100" y="100" width="824" height="824" preserveAspectRatio="xMidYMid slice" clip-path="url(#c)"/>`
-    : `<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>`;
-  const shadow = icon.id.startsWith(BACKGROUND_PREFIX) ? ' filter="url(#s)"' : '';
+      : `<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>`;
+  }
+  const shadow = icon.image ? ' filter="url(#s)"' : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>
 <filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000" flood-opacity="0.35"/></filter></defs>
@@ -64,8 +137,8 @@ ${ground}
 </svg>`;
 }
 
-export function appIconUrl(icon: AppIcon): string {
-  return `data:image/svg+xml,${encodeURIComponent(appIconSvg(icon))}`;
+export function appIconUrl(icon: AppIcon, markOnly = false): string {
+  return `data:image/svg+xml,${encodeURIComponent(appIconSvg(icon, markOnly))}`;
 }
 
 /** The icon drawn at 1024 px, as base64 PNG: what the Dock takes. */
@@ -98,18 +171,19 @@ async function png(icon: AppIcon): Promise<string> {
     context.restore();
   }
   const mark = new Image();
-  mark.src = appIconUrl(icon.image ? { ...icon, image: undefined, ground: ['transparent', 'transparent'] } : icon);
+  mark.src = appIconUrl(icon, !!icon.image);
   await mark.decode();
   context.drawImage(mark, 0, 0, 1024, 1024);
   return canvas.toDataURL('image/png').split(',')[1] ?? '';
 }
 
 let applied: string = 'default';
+let requested = 0;
 
 /** Shows the icon in the Dock; the default is the app bundle's own icon. */
 export async function applyAppIcon(id: string) {
+  const request = ++requested;
   if (id === applied) return;
-  applied = id;
   if (id.startsWith(BACKGROUND_PREFIX) && !backgrounds.has(id)) {
     try {
       rememberBackgrounds(await api.iconBackgrounds());
@@ -117,12 +191,13 @@ export async function applyAppIcon(id: string) {
       // The default icon, below.
     }
   }
-  const image = backgrounds.get(id);
-  const icon: AppIcon | undefined = image
-    ? backgroundIcon(id.slice(BACKGROUND_PREFIX.length), image)
-    : APP_ICONS.find((i) => i.id === id);
+  const icon = resolveAppIcon(id);
   try {
-    await api.setAppIcon(!icon || icon.id === 'default' ? null : await png(icon));
+    const data = icon.id === 'default' ? null : await png(icon);
+    // A slower image decode must not replace a more recently picked icon.
+    if (request !== requested) return;
+    await api.setAppIcon(data);
+    applied = id;
   } catch (e) {
     console.warn('app icon', e);
   }

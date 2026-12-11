@@ -1,42 +1,95 @@
-import { Bot, Brain, ChevronRight, LayoutGrid, MessagesSquare, Plus } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import {
+  Brain,
+  CalendarClock,
+  ChevronRight,
+  Gauge,
+  GitPullRequest,
+  LayoutGrid,
+  type LucideIcon,
+  MessagesSquare,
+  Plus,
+  ScrollText,
+  SlidersHorizontal,
+  Users,
+  Workflow,
+} from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AGENT_NAMES, type AgentProcess, type Project, api } from '@/lib/api';
+import { END_EVENTS, WAIT_EVENTS, type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
+import {
+  AGENT_NAMES,
+  type AgentEvent,
+  type AgentProcess,
+  type Bot,
+  type Project,
+  type Session,
+  type UsageReport,
+  api,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
-import { baseName, formatDuration } from '@/lib/format';
-import { isStarted, shownServices } from '@/lib/tasks';
+import { commandShortcut, useCommand } from '@/lib/commands';
+import { baseName } from '@/lib/format';
+import { useSessionStates } from '@/lib/sessionActivity';
+import { hoursLabel } from '@/lib/stats';
+import { keyOf } from '@/lib/tasks';
+import { localDay } from '@/lib/timeTracking';
+import { botOf, useBots } from '@/lib/workforce';
 
-import { HermesConversations, HermesView } from './HermesView';
+import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
+import {
+  HermesAutomations,
+  HermesChat,
+  HermesDashboard,
+  HermesLogs,
+  HermesStarting,
+  useHermesState,
+} from './HermesTabs';
+import { HermesConfiguration } from './HermesView';
+import { HomeDashboard } from './home/HomeDashboard';
+import { HomeContext, type HomeData } from './home/homeData';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
-import { ProviderIcon } from './ProviderIcon';
-import { SkeletonList } from './Skeleton';
+import { SidebarNav } from './Sidebar';
+import { SidebarSlot } from './SidebarSlot';
 import { useInterval } from './statusbar/Segment';
-import { StatusIcon, statusColor } from './StatusIcon';
-import { type TabOption, Tabs } from './Tabs';
+import { WorkforceView } from './team/WorkforceView';
 import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
 import { VaultView } from './VaultView';
 
 /**
- * AVA's home, like Discord's: what is happening across every project. The agents working right now and where, the
- * tasks in progress, then the projects themselves.
+ * AVA's home: what is happening across every project, as a dashboard of widgets the user arranges (the same widgets as
+ * their page): the day against its goal, the agents at work and what waits for you, the projects, where the time went.
  */
 type HomeProps = {
+  /** The project open before the home: its notes come first in the memory. */
+  currentProject?: string;
+  /** The user's name, for the greeting. */
+  user?: string | null;
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'conversations' | 'memory' | 'hermes';
-const HOME_TABS: TabOption<HomeTab>[] = [
+type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
+type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
+const HOME_TABS: HomeTabOption[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'conversations', label: 'Conversations', icon: MessagesSquare },
+  { id: 'team', label: 'Team', icon: Users },
+  { id: 'chat', label: 'Chat', icon: MessagesSquare },
+  { id: 'dashboard', label: 'Dashboard', icon: Gauge },
+  { id: 'automations', label: 'Automations', icon: Workflow },
+  { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'hermes', label: 'Hermes', icon: Bot },
+  { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
 ];
+/** Tabs saved before Hermes's tabs were split. */
+const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
 const HOME_TAB_KEY = 'ava.home.tab';
+/** The tabs that show a running Hermes: hidden without one, closed while it starts. */
+const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'logs']);
 
 /**
  * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
@@ -44,46 +97,170 @@ const HOME_TAB_KEY = 'ava.home.tab';
  */
 export function HomeView(props: HomeProps) {
   const [tab, setTab] = useState<HomeTab>(() => {
-    const saved = localStorage.getItem(HOME_TAB_KEY);
-    return HOME_TABS.find((t) => t.id === saved)?.id ?? 'overview';
+    const saved = localStorage.getItem(HOME_TAB_KEY) ?? '';
+    return HOME_TABS.find((t) => t.id === (RENAMED[saved] ?? saved))?.id ?? 'overview';
   });
   const choose = (next: HomeTab) => {
     localStorage.setItem(HOME_TAB_KEY, next);
     setTab(next);
   };
+  const hermes = useHermesState();
+  const options = HOME_TABS.filter((t) => hermes.present || !HERMES_TABS.has(t.id)).map((t) =>
+    HERMES_TABS.has(t.id) && hermes.state !== 'ready' ? { ...t, disabled: true } : t,
+  );
+  // A Hermes tab saved while Hermes was there, now gone: the overview.
+  const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
+  const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
+  const newProject = commandShortcut('newProject');
+  // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's.
+  useCommand(['nextView', 'previousView'], (id) => {
+    const open = options.filter((o) => !o.disabled);
+    const at = open.findIndex((o) => o.id === shown);
+    const next = open[(at + (id === 'nextView' ? 1 : -1) + open.length) % open.length];
+    if (next) choose(next.id);
+  });
   return (
     <>
+      {/* Home's views are listed in the sidebar, as a project's are. */}
+      <SidebarSlot place="views">
+        <SidebarNav
+          entries={options.map((o) => ({
+            id: o.id,
+            label: o.label,
+            icon: o.icon,
+            current: o.id === shown,
+            disabled: o.disabled,
+            onClick: () => choose(o.id),
+          }))}
+        />
+      </SidebarSlot>
       <TitleBarSlot>
-        <Tabs label="Home views" value={tab} options={HOME_TABS} onChange={choose} compact className="ml-1" />
+        <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 pl-1 font-medium text-muted">
+          <span className="shrink-0 font-semibold text-foreground">Home</span>
+          <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+          <span className="truncate">{options.find((o) => o.id === shown)?.label}</span>
+        </nav>
+        <Button
+          className="ml-auto"
+          title={newProject ? `New project (${newProject})` : 'New project'}
+          onClick={props.onCreate}
+        >
+          <Plus /> New project
+        </Button>
       </TitleBarSlot>
-      {tab === 'overview' && <HomeOverview {...props} />}
-      {tab === 'conversations' && <HermesConversations />}
-      {tab === 'memory' && <VaultView />}
-      {tab === 'hermes' && <HermesView />}
+      {shown === 'overview' && <HomeOverview {...props} />}
+      {shown === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
+      {waiting && <HermesStarting state={hermes.state} onStarted={hermes.reload} />}
+      {!waiting && shown === 'chat' && <HermesChat />}
+      {!waiting && shown === 'dashboard' && <HermesDashboard />}
+      {!waiting && shown === 'automations' && <HermesAutomations />}
+      {!waiting && shown === 'logs' && <HermesLogs />}
+      {shown === 'memory' && <VaultView project={props.currentProject} />}
+      {shown === 'configuration' && <HermesConfiguration />}
     </>
   );
 }
 
-function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
+/** An agent running on this Mac, where it works and what it does. */
+export type AtWork = {
+  agent: AgentProcess;
+  project: Project | null;
+  session: Session | null;
+  /** The bot the session's member runs as. */
+  bot: Bot | null;
+  /** Its folder's name, when it works outside a session: the project's own folder. */
+  folder: string | null;
+  /** The branch it works on: its session's, or the project folder's. */
+  branch: string | null;
+  state: AgentState;
+  doing: Doing | null;
+  /** Since when it waits for you, in milliseconds. */
+  waitingSince: number | null;
+};
+
+/** Something only you can move: an agent's question, a review, a task past its date. */
+export type Need = {
+  key: string;
+  project: Project;
+  lead: ReactNode;
+  title: ReactNode;
+  meta: ReactNode;
+  action: string;
+  run: () => void;
+};
+
+function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomeProps) {
   const [running, setRunning] = useState<AgentProcess[] | null>(() => peek('home.agents'));
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [usage, setUsage] = useState<UsageReport | null>(() => peek('home.usage'));
+  const [sessions, setSessions] = useState<Record<string, Session[]>>(() =>
+    Object.fromEntries(projects.map((p) => [p.id, peek<{ sessions: Session[] }>(`sessions:${p.id}`)?.sessions ?? []])),
+  );
+  // Each project folder's own branch, for an agent at work there rather than in a session.
+  const [branches, setBranches] = useState<Record<string, string | null>>(() =>
+    Object.fromEntries(
+      projects.map((p) => [p.id, peek<{ branch: string | null }>(`sessions:${p.id}`)?.branch ?? null]),
+    ),
+  );
+  const { bots } = useBots();
+  const withFolder = projects
+    .filter((p) => p.path)
+    .map((p) => p.id)
+    .join(' ');
   const load = useCallback(() => {
     api.resources().then(
       (r) => setRunning(keep('home.agents', r.agents)),
       () => setRunning([]),
     );
+    api.agentEvents(null, null, 300).then(
+      (list) => setEvents([...list].sort((a, b) => b.at - a.at)),
+      () => {},
+    );
   }, []);
+  const loadSessions = useCallback(() => {
+    for (const id of withFolder.split(' ').filter(Boolean)) {
+      api.projectSessions(id).then(
+        (data) => {
+          setSessions((all) => ({ ...all, [id]: keep(`sessions:${id}`, data).sessions }));
+          setBranches((all) => ({ ...all, [id]: data.branch }));
+        },
+        () => {},
+      );
+    }
+  }, [withFolder]);
   useEffect(() => {
     load();
-    window.addEventListener('focus', load);
-    return () => window.removeEventListener('focus', load);
-  }, [load]);
+    loadSessions();
+    const both = () => {
+      load();
+      loadSessions();
+    };
+    window.addEventListener('focus', both);
+    return () => window.removeEventListener('focus', both);
+  }, [load, loadSessions]);
+  useEffect(() => {
+    void api.usageReport(30).then(
+      (report) => setUsage(keep('home.usage', report)),
+      () => {},
+    );
+  }, []);
   useInterval(load, 15_000);
+  useInterval(loadSessions, 30_000);
+  const terminals = useSessionStates();
+
+  const atWork = useMemo(
+    () =>
+      atWorkOf(
+        (running ?? []).map((agent) => describe(agent, projects, sessions, branches, bots ?? [], events, terminals)),
+      ),
+    [running, projects, sessions, branches, bots, events, terminals],
+  );
 
   if (projects.length === 0) {
     return (
       <div className="grid flex-1 place-items-center">
         <div className="flex max-w-xs flex-col items-center gap-3 text-center">
-          <h1 className="font-medium">No projects yet</h1>
+          <h1 className="text-title font-semibold">No projects yet</h1>
           <p className="text-muted">A project gathers the services it is made of and the repositories behind them.</p>
           <Button variant="primary" onClick={onCreate}>
             <Plus /> New project
@@ -93,153 +270,218 @@ function HomeOverview({ projects, loadingIcons, onOpen, onCreate }: HomeProps) {
     );
   }
 
-  const openSessions = (project: Project | null) => (project ? () => onOpen(project.id, 'code') : undefined);
-  const working = (running ?? []).map((agent) => ({ agent, place: placeOf(agent, projects) }));
-  const inProgress = projects.flatMap((project) =>
-    project.tasks.filter((t) => isStarted(t.status) && !t.archived).map((task) => ({ project, task })),
-  );
-
+  const data: HomeData = {
+    user: user ?? null,
+    atWork: running === null ? null : atWork,
+    needs: needsOf(projects, atWork, onOpen),
+    usage,
+    loadingIcons,
+    onOpen,
+  };
   return (
-    <div className="min-h-0 flex-1 animate-enter overflow-y-auto">
-      <div className="mx-auto flex max-w-4xl flex-col gap-10 px-10 py-10">
-        <header className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-[-0.015em]">{greeting()}</h1>
-          <p className="text-muted">{summary(working.length, inProgress.length, projects.length)}</p>
-        </header>
-
-        <Section title="Agents at work" count={running === null ? null : working.length}>
-          {running === null && <SkeletonList rows={2} label="Looking for running agents" />}
-          {running !== null && working.length === 0 && (
-            <p className="px-4 py-3 text-muted">
-              No agent is running. Start one from a project’s Sessions tab: each works on a branch of its own.
-            </p>
-          )}
-          {working.map(({ agent, place }) => (
-            <Row key={agent.pid} onClick={openSessions(place.project)} title={agent.cwd ?? undefined}>
-              <ProviderIcon kind={agent.kind} className="size-4" />
-              <span className="shrink-0 font-medium">{AGENT_NAMES[agent.kind]}</span>
-              <span className="min-w-0 truncate text-muted">
-                {place.project ? place.project.name : (place.folder ?? 'Outside a project')}
-                {place.session && <span className="font-mono text-xs"> · {place.session}</span>}
-              </span>
-              <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted tabular-nums">
-                <span className="size-1.5 animate-pulse rounded-full bg-success" />
-                {formatDuration(agent.elapsed)}
-              </span>
-            </Row>
-          ))}
-        </Section>
-
-        <Section title="In progress" count={inProgress.length}>
-          {inProgress.length === 0 && <p className="px-4 py-3 text-muted">No task in progress.</p>}
-          {inProgress.map(({ project, task }) => (
-            <Row key={task.id} onClick={() => onOpen(project.id, 'tasks')}>
-              <StatusIcon status={task.status} className={statusColor(task.status)} />
-              <span className="min-w-0 truncate">{task.title}</span>
-              <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
-                <ProjectLogo project={project} loading={false} className="size-4 bg-active text-[9px]" />
-                {project.name}
-              </span>
-            </Row>
-          ))}
-        </Section>
-
-        <section className="flex flex-col gap-3">
-          <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
-            Projects <span className="font-normal text-muted tabular-nums">{projects.length}</span>
-          </h2>
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
-            {projects.map((project) => {
-              const open = project.tasks.filter(
-                (t) => t.status !== 'done' && t.parentId === null && !t.archived,
-              ).length;
-              const services = shownServices(project.services).length;
-              return (
-                <li key={project.id}>
-                  <button
-                    type="button"
-                    onClick={() => onOpen(project.id, 'overview')}
-                    className="group flex w-full items-center gap-3 rounded-lg border border-border bg-panel px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover/40"
-                  >
-                    <ProjectLogo
-                      project={project}
-                      loading={loadingIcons.has(project.id)}
-                      className="size-9 bg-active text-sm"
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium">{project.name}</span>
-                      <span className="truncate text-xs text-muted">
-                        {[plural(open, 'open task'), plural(services, 'service')].join(' · ')}
-                      </span>
-                    </span>
-                    <ChevronRight className="size-4 shrink-0 text-faint transition-transform duration-100 group-hover:translate-x-0.5" />
-                  </button>
-                </li>
-              );
-            })}
-            <li>
-              <button
-                type="button"
-                onClick={onCreate}
-                className="flex h-full min-h-[62px] w-full items-center justify-center gap-2 rounded-lg border border-dashed border-border text-muted transition-colors duration-100 hover:border-border-strong hover:text-foreground"
-              >
-                <Plus className="size-4" /> New project
-              </button>
-            </li>
-          </ul>
-        </section>
-      </div>
-    </div>
+    <HomeContext value={data}>
+      <HomeDashboard projects={projects} onOpen={onOpen} />
+    </HomeContext>
   );
 }
 
-function Section({ title, count, children }: { title: string; count: number | null; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
-        {title}
-        {count !== null && <span className="font-normal text-muted tabular-nums">{count}</span>}
-      </h2>
-      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">{children}</div>
-    </section>
-  );
-}
+export const STATE_NAMES: Record<AgentState, string> = { ...AGENT_STATE_NAMES, done: 'done with its turn' };
 
-function Row({ onClick, title, children }: { onClick?: () => void; title?: string; children: ReactNode }) {
-  const className = 'flex h-11 w-full items-center gap-2.5 px-4 text-left';
-  if (!onClick) {
-    return (
-      <div className={className} title={title}>
-        {children}
-      </div>
-    );
-  }
+/** An agent at work: its mark, its session and how long it has run, where, and what it does now. */
+export function AgentTile({ work, onOpen }: { work: AtWork; onOpen?: () => void }) {
+  const { agent, project, session, bot, folder, branch, state, doing } = work;
+  const name = session?.name ?? folder ?? project?.name ?? AGENT_NAMES[agent.kind];
+  const where = project ? project.name : 'Outside a project';
+  const who = bot ? `${bot.name}, on ${AGENT_NAMES[agent.kind]}` : AGENT_NAMES[agent.kind];
   return (
     <button
       type="button"
-      onClick={onClick}
-      title={title}
-      className={`${className} transition-colors duration-100 hover:bg-hover/40`}
+      disabled={!onOpen}
+      onClick={onOpen}
+      title={agent.cwd ?? undefined}
+      className="flex min-w-0 gap-3 p-4 text-left shadow-[-1px_0_0_var(--color-border),0_-1px_0_var(--color-border)] transition-colors duration-[120ms] enabled:hover:bg-hover"
     >
-      {children}
+      <AgentMark kind={agent.kind} bot={bot} state={state} size={40} title={`${who}, ${STATE_NAMES[state]}`} />
+      <span className="flex min-w-0 flex-col gap-[3px]">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate font-semibold">{name}</span>
+          <span className="num shrink-0 text-xs text-faint">{hoursLabel(agent.elapsed)}</span>
+        </span>
+        <span className="flex min-w-0 items-center gap-[5px] text-xs whitespace-nowrap text-muted">
+          {project && <ProjectLogo project={project} className="size-3.5 text-[8px]" />}
+          <span className="truncate">
+            {where}
+            {branch && (
+              <>
+                {' · '}
+                <span className="font-mono text-[11.5px]">{branch}</span>
+              </>
+            )}
+          </span>
+        </span>
+        <span className={`truncate text-xs ${state === 'waiting' ? 'text-warning' : 'text-foreground'}`}>
+          {state === 'waiting' ? (doing?.object ?? 'Waits for you') : <DoingLine doing={doing} state={state} />}
+        </span>
+      </span>
     </button>
   );
 }
 
-/** The project an agent works for: in its folder, or in one of its sessions (`~/ava/sessions/<folder>/<name>`). */
-function placeOf(agent: AgentProcess, projects: Project[]) {
-  const cwd = agent.cwd ?? '';
-  const inside = (root: string) => cwd === root || cwd.startsWith(`${root}/`);
-  for (const project of projects) {
-    if (!project.path) continue;
-    if (inside(project.path)) return { project, session: null, folder: null };
-    const match = /\/ava\/sessions\/([^/]+)\/([^/]+)/.exec(cwd);
-    if (match && match[1] === baseName(project.path)) return { project, session: match[2] ?? null, folder: null };
-  }
-  return { project: null, session: null, folder: agent.folder ? baseName(agent.folder) : null };
+function DoingLine({ doing, state }: { doing: Doing | null; state: AgentState }) {
+  if (!doing) return <span className="text-muted">{state === 'working' ? 'Working' : 'Between two turns'}</span>;
+  return (
+    <>
+      {doing.verb}
+      {doing.object && (
+        <> {doing.code ? <span className="font-mono text-[11.5px]">{doing.object}</span> : doing.object}</>
+      )}
+    </>
+  );
 }
 
-function greeting(now = new Date()): string {
+const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+/**
+ * Where an agent works (its project, its session) and what it does: its newest event says it, or its terminal (news
+ * waiting for you, output flowing), or its processor.
+ */
+function describe(
+  agent: AgentProcess,
+  projects: Project[],
+  sessions: Record<string, Session[]>,
+  branches: Record<string, string | null>,
+  bots: Bot[],
+  events: AgentEvent[],
+  terminals: ReadonlyMap<string, { working: boolean; news: boolean }>,
+): AtWork {
+  const cwd = agent.cwd ?? '';
+  let project: Project | null = null;
+  let session: Session | null = null;
+  for (const candidate of projects) {
+    const found = (sessions[candidate.id] ?? []).find((s) => inside(cwd, s.path));
+    if (found) {
+      project = candidate;
+      session = found;
+      break;
+    }
+    if (candidate.path && inside(cwd, candidate.path)) project = candidate;
+    // A session AVA has not listed yet: `~/ava/sessions/<folder>/<name>`.
+    const match = /\/ava\/sessions\/([^/]+)\//.exec(`${cwd}/`);
+    if (!project && match && candidate.path && match[1] === baseName(candidate.path)) project = candidate;
+    if (project) break;
+  }
+  const folder = project && !session ? baseName(agent.folder ?? project.path ?? cwd) : null;
+  let branch = session?.branch ?? null;
+  if (project && !session) branch = branches[project.id] ?? null;
+  const member = project && session?.memberId ? project.team?.members.find((m) => m.id === session.memberId) : null;
+  const bot = project && member ? botOf(project, bots, member) : null;
+  const home = session?.path ?? cwd;
+  // A question stays open until the agent moves on, however long you take.
+  const newest = cwd ? events.find((e) => e.cwd !== null && inside(e.cwd, home)) : undefined;
+  const recent = cwd ? lastEventIn(events, home) : null;
+  const terminal = terminals.get(home);
+  let state: AgentState = 'idle';
+  let doing: Doing | null = null;
+  let waitingSince: number | null = null;
+  if (newest && WAIT_EVENTS.includes(newest.kind)) {
+    state = 'waiting';
+    doing = { verb: '', object: newest.detail, code: false };
+    waitingSince = newest.at;
+  } else if (terminal?.news) {
+    state = 'waiting';
+    doing = { verb: '', object: 'Done, with news for you', code: false };
+  } else if (recent && !END_EVENTS.includes(recent.kind)) {
+    state = 'working';
+    doing = doingOf(recent);
+  } else if (terminal?.working || agent.load.cpu >= 5) {
+    state = 'working';
+  } else if (recent) {
+    state = 'done';
+  }
+  return { agent, project, session, bot, folder, branch, state, doing, waitingSince };
+}
+
+const URGENCY: Record<AgentState, number> = { waiting: 0, working: 1, done: 2, idle: 3 };
+
+/**
+ * The agents worth a tile: those in a project (an agent at the root of the Mac or in a folder AVA does not know is a
+ * helper, such as an editor's completion process), one per session and provider (a second process of the same agent
+ * in the same folder adds nothing), the ones waiting for you first, then the working ones, the longest-running first.
+ */
+function atWorkOf(all: AtWork[]): AtWork[] {
+  const kept = new Map<string, AtWork>();
+  for (const work of all) {
+    if (!work.project) continue;
+    const key = `${work.agent.kind}|${work.session?.path ?? work.project.path ?? work.project.id}`;
+    const before = kept.get(key);
+    if (!before || URGENCY[work.state] < URGENCY[before.state]) kept.set(key, work);
+  }
+  return [...kept.values()].sort((a, b) => URGENCY[a.state] - URGENCY[b.state] || b.agent.elapsed - a.agent.elapsed);
+}
+
+/** What waits on you, the agents first, then the reviews, then what is late. */
+function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: string, tab: ProjectTab) => void): Need[] {
+  const needs: Need[] = [];
+  for (const work of atWork) {
+    const { project } = work;
+    if (work.state !== 'waiting' || !project) continue;
+    const since = work.waitingSince ?? null;
+    needs.push({
+      key: `agent:${work.agent.pid}`,
+      project,
+      lead: <AgentMark kind={work.agent.kind} bot={work.bot} state="waiting" size={30} />,
+      title: work.doing?.object ?? `${work.bot?.name ?? AGENT_NAMES[work.agent.kind]} waits for you`,
+      meta: [project.name, work.session?.name, since ? `waiting ${hoursLabel((Date.now() - since) / 1000)}` : 'waiting']
+        .filter(Boolean)
+        .join(' · '),
+      action: 'Open',
+      run: () => onOpen(project.id, 'code'),
+    });
+  }
+  for (const project of projects) {
+    for (const task of project.tasks) {
+      if (task.archived || task.status !== 'inReview') continue;
+      const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
+      needs.push({
+        key: `review:${task.id}`,
+        project,
+        lead: <GitPullRequest className="size-4" />,
+        title: `Review ${pr ? `#${pr} · ` : ''}${task.title}`,
+        meta: [project.name, keyOf(project, task), 'in review'].filter(Boolean).join(' · '),
+        action: 'Review',
+        run: () => (task.pullRequest ? void openUrl(task.pullRequest) : onOpen(project.id, 'tasks')),
+      });
+    }
+  }
+  const today = localDay();
+  for (const project of projects) {
+    for (const task of project.tasks) {
+      if (task.archived || task.status === 'done' || !task.due || task.due >= today) continue;
+      needs.push({
+        key: `late:${task.id}`,
+        project,
+        lead: <CalendarClock className="size-4 text-danger" />,
+        title: task.title,
+        meta: (
+          <>
+            {project.name} · <span className="text-danger">{lateLabel(task.due, today)}</span>
+          </>
+        ),
+        action: 'Open',
+        run: () => onOpen(project.id, 'tasks'),
+      });
+    }
+  }
+  return needs.slice(0, 8);
+}
+
+function lateLabel(due: string, today: string): string {
+  const days = Math.round((Date.parse(`${today}T12:00:00`) - Date.parse(`${due}T12:00:00`)) / 86_400_000);
+  if (days <= 1) return 'due yesterday';
+  return `due ${days} days ago`;
+}
+
+export function greeting(now = new Date()): string {
   const hour = now.getHours();
   if (hour < 5) return 'Working late';
   if (hour < 12) return 'Good morning';
@@ -247,13 +489,13 @@ function greeting(now = new Date()): string {
   return 'Good evening';
 }
 
-function summary(agents: number, tasks: number, projects: number): string {
-  const parts = [
-    agents > 0 ? `${plural(agents, 'agent')} at work` : 'No agent running',
-    `${plural(tasks, 'task')} in progress`,
-    `across ${plural(projects, 'project')}`,
-  ];
-  return `${parts.join(', ')}.`;
+const WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
+
+export function summary(atWork: AtWork[], tasks: number, projects: number): string {
+  const waiting = atWork.filter((w) => w.state === 'waiting').length;
+  const agents = atWork.length > 0 ? `${plural(atWork.length, 'agent')} at work` : 'No agent running';
+  const asks = waiting > 0 ? `, ${WORDS[waiting] ?? waiting} waiting for you` : '';
+  return `${agents}${asks}. ${plural(tasks, 'task')} in progress across ${plural(projects, 'project')}.`;
 }
 
 function plural(count: number, word: string): string {

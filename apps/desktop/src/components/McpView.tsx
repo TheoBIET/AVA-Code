@@ -25,9 +25,11 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { BoardsMcpCard } from './BoardsMcpCard';
+import { IntegrationServersBlock } from './IntegrationServers';
 import { McpLogo, logoDomain } from './McpLogo';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
@@ -68,13 +70,18 @@ export function McpView({ project, actions }: Props) {
     return () => window.removeEventListener('focus', onFocus);
   }, [load, project.path, cacheKey]);
 
-  async function run(task: () => Promise<void>) {
-    try {
-      await task();
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+  /** Changes `.mcp.json`, then reads it again; a failure says why in a toast, with Retry. */
+  async function run(error: string, task: () => Promise<void>, guess?: (servers: McpServer[]) => McpServer[]) {
+    const before = mcp;
+    await optimistic({
+      apply: () => {
+        if (guess) setMcp((m) => m && { ...m, servers: guess(m.servers) });
+      },
+      call: task,
+      rollback: () => setMcp(before),
+      error,
+    });
+    await load();
   }
 
   async function remove(server: McpServer) {
@@ -84,7 +91,14 @@ export function McpView({ project, actions }: Props) {
       confirmLabel: 'Remove server',
       danger: true,
     });
-    if (ok) await run(() => backend.removeMcp(project.id, server.name));
+    // Optimistic: the server leaves the list at once.
+    if (ok) {
+      await run(
+        'Couldn’t remove the server',
+        () => backend.removeMcp(project.id, server.name),
+        (servers) => servers.filter((s) => s.name !== server.name),
+      );
+    }
   }
 
   const installed = new Set(mcp?.servers.map((s) => s.name) ?? []);
@@ -106,6 +120,7 @@ export function McpView({ project, actions }: Props) {
           ) : (
             <>
               <BoardsMcpCard />
+              <IntegrationServersBlock project={project} onChanged={() => void load()} />
               <header className="flex items-start gap-3 pt-2">
                 <div className="flex min-w-0 flex-col gap-1">
                   <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
@@ -192,7 +207,7 @@ export function McpView({ project, actions }: Props) {
         <BrowsePanel
           installed={installed}
           canAdd={canEdit}
-          onAdd={(key, config) => run(() => backend.addMcp(project.id, key, config))}
+          onAdd={(key, config) => run('Couldn’t add the server', () => backend.addMcp(project.id, key, config))}
           onPickFolder={() => void actions.pickProjectPath(project.id)}
           onClose={() => setBrowsing(false)}
         />

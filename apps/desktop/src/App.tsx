@@ -1,32 +1,41 @@
 import { listen } from '@tauri-apps/api/event';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { X } from 'lucide-react';
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useEffect, useState } from 'react';
+
+import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { DictationIndicator } from './components/DictationIndicator';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
-import { NewProjectDialog } from './components/NewProjectDialog';
+import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
+import { CompanionOverlay } from './components/pets/CompanionOverlay';
 import { ProfileView } from './components/profile/ProfileView';
+import { projectColor } from './components/ProjectBanner';
+import { toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { ResumeAgents } from './components/ResumeAgents';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
+import { JoinSharedDialog } from './components/SharedBanner';
 import { Sidebar } from './components/Sidebar';
+import { StarNudge } from './components/StarNudge';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
+import { Toaster } from './components/Toaster';
 import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
-import { type CommandId, requestOpenFile, useCommand, useShortcuts } from './lib/commands';
+import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
+import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
+import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
+import { requestProject } from './lib/projectRequest';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
-
-const TABS: ProjectTab[] = ['overview', 'tasks', 'code', 'skills', 'mcp'];
 
 function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {
@@ -34,13 +43,27 @@ function lastPage(): { projectId: string | null; home: boolean; profile: boolean
     if (typeof value !== 'object' || value === null) throw new Error('no page');
     const projectId = 'projectId' in value && typeof value.projectId === 'string' ? value.projectId : null;
     const home = 'home' in value && typeof value.home === 'boolean' ? value.home : projectId === null;
-    const tab = TABS.find((t) => 'tab' in value && t === value.tab) ?? 'overview';
+    // A view merged into another or taken out since (the Room, MCP, Sessions) leads to where it went.
+    const tab = ('tab' in value && toProjectTab(value.tab)) || 'overview';
     const profile = 'profile' in value && value.profile === true;
     return { projectId, home, profile, tab };
   } catch {
     return { projectId: null, home: true, profile: false, tab: 'overview' };
   }
 }
+
+const SIDEBAR_KEY = 'ava.sidebar';
+
+/** Whether the sidebar starts folded into its rail: as last left (`hidden` was the rail's old name), else `fallback`. */
+function foldedAtLaunch(key: string, fallback: boolean): boolean {
+  const saved = localStorage.getItem(key);
+  if (saved === 'rail' || saved === 'hidden') return true;
+  if (saved === 'full' || saved === 'shown') return false;
+  return fallback;
+}
+
+/** Home's light: iris, AVA's own. */
+const HOME_LIGHT = '#6e73f0';
 
 const PROJECT_COMMANDS: CommandId[] = [
   'project1',
@@ -71,6 +94,20 @@ export function App() {
   }, [selectedId, home, profile, projectTab]);
 
   const { confirm, choose } = useOverlay();
+
+  // The companion's overlay and status bar open its settings from anywhere.
+  useEffect(() => {
+    const open = () => setSettings('companion');
+    window.addEventListener(OPEN_COMPANION, open);
+    return () => window.removeEventListener(OPEN_COMPANION, open);
+  }, []);
+
+  // A project's MCP tab opens its integrations, to connect a service its `.mcp.json` uses.
+  useEffect(() => {
+    const open = () => setSettings('projectIntegrations');
+    window.addEventListener(OPEN_PROJECT_INTEGRATIONS, open);
+    return () => window.removeEventListener(OPEN_PROJECT_INTEGRATIONS, open);
+  }, []);
 
   // Quitting with unsaved files: save them, drop them, or stay.
   useEffect(() => {
@@ -119,6 +156,49 @@ export function App() {
     return [
       { label: 'Open', onSelect: () => openProject(project.id, 'overview') },
       { label: 'Open tasks', onSelect: () => openProject(project.id, 'tasks') },
+      {
+        // Inline in the overview, in a small dialog from any other view.
+        label: 'Rename…',
+        onSelect: () => {
+          openProject(project.id);
+          requestProject(project.id, 'rename');
+        },
+      },
+      {
+        label: 'Change icon',
+        onSelect: () => {
+          openProject(project.id, 'overview');
+          requestProject(project.id, 'logo');
+        },
+      },
+      {
+        label: 'Project settings',
+        onSelect: () => {
+          openProject(project.id);
+          setSettings('project');
+        },
+      },
+      'separator',
+      {
+        label: 'Add repositories…',
+        onSelect: () => {
+          openProject(project.id, 'overview');
+          requestProject(project.id, 'addRepos');
+        },
+      },
+      project.org
+        ? {
+            label: `Stop following ${project.org.login}`,
+            hint: 'Its services stay',
+            onSelect: () => void actions.linkOrg(project.id, null),
+          }
+        : {
+            label: 'Follow a GitHub organization…',
+            onSelect: () => {
+              openProject(project.id, 'overview');
+              requestProject(project.id, 'followOrg');
+            },
+          },
       ...(website
         ? ([
             'separator',
@@ -132,10 +212,22 @@ export function App() {
           ] satisfies MenuItem[])
         : []),
       'separator',
+      ...(project.path
+        ? ([
+            { label: `Show in ${FILE_MANAGER}`, onSelect: () => void revealItemInDir(project.path ?? '') },
+            { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(project.path ?? '') },
+          ] satisfies MenuItem[])
+        : []),
       { label: 'Copy project ID', onSelect: () => void navigator.clipboard.writeText(project.id) },
       'separator',
       { label: 'Delete project…', danger: true, onSelect: () => void deleteProject(project) },
     ];
+  }
+
+  function goHome() {
+    setHome(true);
+    setProfile(false);
+    setSettings(null);
   }
 
   function openProject(id: string, tab?: ProjectTab) {
@@ -162,13 +254,11 @@ export function App() {
       repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
     });
   }, [shownProject]);
-  // The projects' bar, hidden to keep to one project.
-  const [sidebar, setSidebar] = useState(() => localStorage.getItem('ava.sidebar') !== 'hidden');
+  // The sidebar, full or folded into its rail (⌥⌘B): one choice for every view, remembered.
+  const [rail, setRail] = useState(() => foldedAtLaunch(SIDEBAR_KEY, false));
   function toggleSidebar() {
-    setSidebar((shown) => {
-      localStorage.setItem('ava.sidebar', shown ? 'hidden' : 'shown');
-      return !shown;
-    });
+    localStorage.setItem(SIDEBAR_KEY, rail ? 'full' : 'rail');
+    setRail(!rail);
   }
   useCommand(['toggleProjects'], toggleSidebar);
   useCommand(['palette', 'quickOpen', 'commands', 'goToSymbol', 'goToWorkspaceSymbol'], (id) => {
@@ -188,6 +278,7 @@ export function App() {
       'openKeybindings',
       'profile',
       'newProject',
+      'joinShared',
       'nextProject',
       'previousProject',
       ...PROJECT_COMMANDS,
@@ -205,9 +296,10 @@ export function App() {
       } else if (id === 'profile') {
         setProfile(true);
         setSettings(null);
-      } else if (id === 'settings') setSettings((s) => (s ? null : 'appearance'));
+      } else if (id === 'settings') setSettings((s) => (s ? null : 'general'));
       else if (id === 'openKeybindings') void api.openKeybindingsFile();
       else if (id === 'newProject') setCreating(true);
+      else if (id === 'joinShared') setJoining('');
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
       else if (id === 'zoomReset') zoom(0);
@@ -226,11 +318,17 @@ export function App() {
   );
 
   const [creating, setCreating] = useState(false);
+  /** The join dialog, with the link it starts from. */
+  const [joining, setJoining] = useState<string | null>(null);
 
-  async function createProject(name: string) {
-    const project = await actions.createProject(name, '');
-    if (project) openProject(project.id);
-    return project !== null;
+  /** One repository opens the new project; several, or an organization's, opens it on the repository picker. */
+  async function createProject(name: string, kind: NewProjectKind, owner: string | null) {
+    const project = await actions.createProject(name, '', kind !== 'repo');
+    if (!project) return false;
+    if (owner) await actions.linkOrg(project.id, owner);
+    openProject(project.id, 'overview');
+    if (kind !== 'repo') requestProject(project.id, 'addRepos');
+    return true;
   }
 
   async function openFolder() {
@@ -240,47 +338,64 @@ export function App() {
     openProject(project.id);
   }
 
-  return (
-    <div className="flex h-full flex-col">
-      <TitleBar />
-      <div className="flex min-h-0 flex-1">
-        {projects && sidebar && (
-          <Sidebar
-            loadingIcons={actions.loadingIcons}
-            projectMenu={projectMenu}
-            projects={projects}
-            rail={actions.rail}
-            onRail={(next) => void actions.setRail(next)}
-            selectedId={selected?.id ?? null}
-            onSelect={openProject}
-            home={home || !selected}
-            onHome={() => {
-              setHome(true);
-              setProfile(false);
-              setSettings(null);
-            }}
-            onCreate={() => setCreating(true)}
-            settingsOpen={settings !== null}
-            onOpenSettings={() => setSettings('accounts')}
-            profileOpen={profile}
-            avatarUrl={github.account?.avatarUrl ?? null}
-            onOpenProfile={() => {
-              setProfile(true);
-              setSettings(null);
-            }}
-          />
-        )}
+  // The window's light: the project's colour, iris on Home and on the user's page.
+  const light: Record<string, string> = { '--ava-project': shownProject ? projectColor(shownProject) : HOME_LIGHT };
 
-        <main
-          className={`mr-2 ${sidebar ? '' : 'ml-2'} flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-panel`}
-        >
+  return (
+    <div className="project-light relative flex h-full" style={{ ...light }}>
+      {projects && (
+        <Sidebar
+          loadingIcons={actions.loadingIcons}
+          projectMenu={projectMenu}
+          projects={projects}
+          rail={actions.rail}
+          onRail={(next) => void actions.setRail(next)}
+          selectedId={selected?.id ?? null}
+          onSelect={openProject}
+          home={home || !selected}
+          onHome={goHome}
+          onCreate={() => setCreating(true)}
+          settingsOpen={settings !== null}
+          onOpenSettings={() => setSettings('general')}
+          onOpenAgents={() => setSettings('agents')}
+          profileOpen={profile}
+          account={github.account ?? null}
+          onOpenProfile={() => {
+            setProfile(true);
+            setSettings(null);
+          }}
+          project={shownProject}
+          tab={projectTab}
+          onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
+          agents={agents}
+          onNewSession={() => {
+            if (!selected) {
+              setCreating(true);
+              return;
+            }
+            // The project's view asks for the session, once it is on screen.
+            openProject(selected.id);
+            requestAnimationFrame(() => runCommand('newSession'));
+          }}
+          onSearch={() => setPalette('all')}
+          onToggle={toggleSidebar}
+          folded={rail}
+        />
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TitleBar sidebar={Boolean(projects)} />
+        {/* No panel: the views sit on the window's ground, their content on plates. */}
+        <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${projects ? 'mr-2' : 'mx-2'}`}>
           {profile && projects && (
-            <ProfileView
-              github={github}
-              projects={projects}
-              onOpenProject={(id) => openProject(id)}
-              onOpenSettings={() => setSettings('accounts')}
-            />
+            <ErrorBoundary label="The profile">
+              <ProfileView
+                github={github}
+                projects={projects}
+                onOpenProject={(id) => openProject(id)}
+                onOpenSettings={() => setSettings('accounts')}
+              />
+            </ErrorBoundary>
           )}
           {/* Every project opened since launch stays mounted, the others hidden: leaving one for another or for Home
               never closes its terminals, nor the agents running in them. */}
@@ -292,8 +407,6 @@ export function App() {
                 <div key={p.id} className={on ? 'contents' : 'hidden'}>
                   <ProjectView
                     active={on}
-                    projects={projects ?? []}
-                    onOpenProject={(id) => openProject(id)}
                     onDelete={() => void deleteProject(p)}
                     project={p}
                     actions={actions}
@@ -301,6 +414,7 @@ export function App() {
                     onOpenSettings={() => setSettings('accounts')}
                     tab={projectTab}
                     onTab={setProjectTab}
+                    onJoinShared={setJoining}
                   />
                 </div>
               );
@@ -308,16 +422,39 @@ export function App() {
           {!profile && (home || !selected) && projects && (
             <HomeView
               projects={projects}
+              currentProject={selected?.name}
+              user={github.account?.name ?? github.account?.login ?? null}
               loadingIcons={actions.loadingIcons}
               onOpen={openProject}
               onCreate={() => setCreating(true)}
             />
           )}
         </main>
+        <StatusBar projects={projects ?? []} />
       </div>
 
+      {joining !== null && (
+        <JoinSharedDialog
+          link={joining}
+          onJoined={(project) => {
+            actions.replaceProject(project);
+            openProject(project.id);
+          }}
+          onClose={() => setJoining(null)}
+        />
+      )}
+
       {creating && (
-        <NewProjectDialog onCreate={createProject} onOpenFolder={openFolder} onClose={() => setCreating(false)} />
+        <NewProjectDialog
+          connected={Boolean(github.account)}
+          onCreate={createProject}
+          onOpenFolder={openFolder}
+          onOpenSettings={() => {
+            setCreating(false);
+            setSettings('accounts');
+          }}
+          onClose={() => setCreating(false)}
+        />
       )}
 
       {palette && projects && (
@@ -333,6 +470,7 @@ export function App() {
             // After the project view is on screen.
             requestAnimationFrame(() => requestOpenFile(path, line));
           }}
+          onJoinShared={setJoining}
           onClose={() => setPalette(null)}
         />
       )}
@@ -345,41 +483,25 @@ export function App() {
           project={home || profile ? null : (selected ?? null)}
           initial={settings}
           onClose={() => setSettings(null)}
+          onRepos={(id, request) => {
+            if (request === 'unfollowOrg') {
+              void actions.linkOrg(id, null);
+              return;
+            }
+            openProject(id, 'overview');
+            requestProject(id, request);
+          }}
         />
       )}
 
       <LaunchUpdate />
       <DictationIndicator />
+      <CompanionOverlay onOpenSettings={() => setSettings('companion')} />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
-      <StatusBar
-        agents={agents}
-        projects={projects ?? []}
-        onOpenAgents={() => setSettings('agents')}
-        sidebar={sidebar}
-        onToggleSidebar={toggleSidebar}
-      />
+      <StarNudge projects={projects ?? []} />
 
-      {(actions.error ?? agents.error) && (
-        <div
-          role="alert"
-          className="fixed right-4 bottom-12 flex max-w-sm items-start gap-3 rounded-lg border border-border-strong bg-panel px-3 py-2.5 shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
-        >
-          <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger" />
-          <span className="flex-1">{actions.error ?? agents.error}</span>
-          <button
-            type="button"
-            aria-label="Dismiss"
-            onClick={() => {
-              actions.dismissError();
-              agents.dismissError();
-            }}
-            className="mt-0.5 text-muted hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
+      <Toaster />
     </div>
   );
 }

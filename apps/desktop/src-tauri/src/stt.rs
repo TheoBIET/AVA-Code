@@ -72,6 +72,13 @@ pub fn stt_status(store: State<'_, Store>) -> SpeechStatus {
 /// Installs whisper.cpp with Homebrew, in Terminal, where its progress shows.
 #[tauri::command]
 pub fn stt_install(store: State<'_, Store>) -> Result<()> {
+    if !cfg!(target_os = "macos") {
+        return Err(
+            "Installing whisper.cpp from AVA is not available on Linux yet: build it, and put \
+                    `whisper-cli` on your PATH."
+                .into(),
+        );
+    }
     crate::agents::run_script_in_terminal(
         &store.dir(),
         "brew install whisper-cpp && echo && echo 'whisper.cpp is installed: back to AVA Code.'",

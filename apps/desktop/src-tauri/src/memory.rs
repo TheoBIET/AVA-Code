@@ -78,6 +78,10 @@ const LAYOUT: &[(&str, &str)] = &[
         "skills/vault-memory/SKILL.md",
         include_str!("../vault/skills/vault-memory/SKILL.md"),
     ),
+    (
+        "skills/team-lead/SKILL.md",
+        include_str!("../vault/skills/team-lead/SKILL.md"),
+    ),
 ];
 
 /// Folders agents write into, made up front so Obsidian shows them.
@@ -292,6 +296,56 @@ pub(crate) fn vault(settings: &PathBuf) -> Option<PathBuf> {
     vault.is_dir().then_some(vault)
 }
 
+/// A team member's memory folders (WF-2), made when missing: the bot's global one (`agents/<bot>/`, global bots only),
+/// the project's, and the member's own (`projects/<project>/agents/<bot>/`). `None` without a vault.
+pub(crate) fn member_memory(
+    settings: &PathBuf,
+    project: &str,
+    bot_slug: &str,
+    global: bool,
+) -> Option<crate::bots::MemberMemory> {
+    let vault = vault(settings)?;
+    lay_out(&vault).ok()?;
+    let project_folder = ensure_project(&vault, project).ok()?;
+    let member = project_folder.join("agents").join(bot_slug);
+    ensure_agent(
+        &member,
+        &format!("{bot_slug} in {project}"),
+        &format!("agent:{bot_slug}@{}", slug(project)),
+    )
+    .ok()?;
+    let bot = if global {
+        let folder = vault.join("agents").join(bot_slug);
+        ensure_agent(&folder, bot_slug, &format!("agent:{bot_slug}")).ok()?;
+        Some(folder)
+    } else {
+        None
+    };
+    Some(crate::bots::MemberMemory {
+        vault,
+        bot,
+        project: project_folder,
+        member,
+    })
+}
+
+/// An agent's memory folder: an index, notes and a journal.
+fn ensure_agent(folder: &Path, title: &str, scope: &str) -> Result<()> {
+    write_new(
+        &folder.join("MEMORY.md"),
+        &format!(
+            "---\ntitle: Memory of {title}\ntype: reference\nscope: {scope}\ncreated: {date}\nupdated: {date}\n\
+             status: active\ntags: [memory, index]\n---\n\n# Memory of {title}\n\nOne line per note: \
+             `- [[notes/<file>]] — summary`. 200 lines at most.\n",
+            date = today()
+        ),
+    )?;
+    for sub in ["notes", "journal"] {
+        fs::create_dir_all(folder.join(sub)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// A project was added: its folder in the vault, when there is one.
 pub(crate) fn project_added(settings: &PathBuf, name: &str) {
     if let Some(vault) = vault(settings) {
@@ -324,6 +378,11 @@ pub(crate) fn agent_args(
          write there is in English."
     );
     Some(vec!["--add-dir".into(), root, "--append-system-prompt".into(), prompt])
+}
+
+/// Trusts the vault in Claude Code's `.claude.json`, so the memory folders a team member gets ask nothing.
+pub(crate) fn trust(claude_json: &Path, vault: &Path) {
+    trust_folder(claude_json, vault);
 }
 
 /// Marks a folder as trusted in Claude Code's `.claude.json`, as answering yes to its trust prompt there would: trust

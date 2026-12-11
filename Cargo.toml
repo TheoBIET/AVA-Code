@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/desktop/src-tauri"]
+members = ["apps/desktop/src-tauri", "apps/sync-server"]
 resolver = "3"
 
 # Scanning gigabytes of agent logs is unusable unoptimised: optimise dependencies, and Ava itself a little, in dev.

@@ -10,6 +10,9 @@ use crate::store::{Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
 
+/// The longest estimate a task can have, in minutes: 1000 hours.
+pub const MAX_ESTIMATE: u32 = 1000 * 60;
+
 /// How many levels of sub-tasks a board task can have: sub-tasks, and their own sub-tasks.
 pub const MAX_DEPTH: usize = 2;
 
@@ -29,6 +32,21 @@ pub enum Status {
     Done,
 }
 
+/// What kind of work a task is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskType {
+    /// A large piece of work, split into sub-tasks.
+    Epic,
+    #[default]
+    Feature,
+    Bug,
+    /// Upkeep: dependencies, tooling, clean-up.
+    Chore,
+    /// Something that exists, made better.
+    Improvement,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -39,6 +57,8 @@ pub struct Task {
     pub description: String,
     #[serde(default)]
     pub status: Status,
+    #[serde(default, rename = "type")]
+    pub kind: TaskType,
     /// The first of `service_ids`, kept for files and versions of AVA from before tasks had several services.
     #[serde(default)]
     pub service_id: Option<String>,
@@ -70,6 +90,28 @@ pub struct Task {
     /// Free labels, as written: `bug`, `design`…
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The tasks that must be done first: this one requires them, they block it.
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
+    /// Who works on it, people and bots alike: `you`, the project's people (`assignees::Person::id`) and its team
+    /// members (`bots::Member::id`).
+    #[serde(default)]
+    pub assignees: Vec<String>,
+    /// The one team member of files from before `assignees`: read into them at start, never written.
+    #[serde(default, skip_serializing)]
+    pub assignee: Option<String>,
+    /// The GitHub logins AVA has already assigned from the pull request: one removed since is not added back.
+    #[serde(default)]
+    pub github_people: Vec<String>,
+    /// How long it should take, in minutes; a parent's sub-tasks add theirs on top (`total_estimate`).
+    #[serde(default, rename = "estimateMinutes")]
+    pub estimate: Option<u32>,
+    /// The story points of files from before estimates were time: read into `estimate` at start, never written.
+    #[serde(default, rename = "estimate", skip_serializing)]
+    pub points: Option<u32>,
+    /// Its number in the project, for its key (`STO-12`); 0 until numbered.
+    #[serde(default)]
+    pub number: u32,
     #[serde(default)]
     pub comments: Vec<Comment>,
     /// What happened to the task, oldest first: who changed what, from what to what.
@@ -96,10 +138,10 @@ pub struct Comment {
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub at: u64,
-    /// `you` or `agent`.
+    /// `you`, `agent` or `agent/claude` here; on a shared board, the GitHub login: `theo`, `theo/claude`.
     pub actor: String,
-    /// `created`, `status`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `archived`,
-    /// `restored`, `commented`.
+    /// `created`, `status`, `type`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `assignees`
+    /// (ids, comma-separated), `timeEstimate` (minutes; `estimate` in story points before), `archived`, `restored`, `commented`.
     pub action: String,
     #[serde(default)]
     pub from: Option<String>,
@@ -110,7 +152,7 @@ pub struct Activity {
 /// A task keeps its last changes, not all of them.
 const ACTIVITY_KEPT: usize = 200;
 
-fn log(task: &mut Task, actor: &str, action: &str, from: Option<String>, to: Option<String>) {
+pub(crate) fn log(task: &mut Task, actor: &str, action: &str, from: Option<String>, to: Option<String>) {
     task.activity.push(Activity {
         at: now(),
         actor: actor.to_owned(),
@@ -154,7 +196,7 @@ pub enum Priority {
     Low,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTask {
     pub(crate) title: String,
@@ -162,6 +204,8 @@ pub struct NewTask {
     pub(crate) parent_id: Option<String>,
     #[serde(default)]
     pub(crate) status: Option<Status>,
+    #[serde(default, rename = "type")]
+    pub(crate) kind: Option<TaskType>,
     /// Defaults to the parent's service.
     #[serde(default)]
     pub(crate) service_id: Option<String>,
@@ -169,6 +213,9 @@ pub struct NewTask {
     pub(crate) priority: Option<Priority>,
     #[serde(default)]
     pub(crate) version: Option<String>,
+    /// Who takes it when it starts in progress: `you` when none (see `staff`).
+    #[serde(skip)]
+    pub(crate) starter: Option<String>,
 }
 
 /// The editable fields of a task, all of them: the UI sends the task as it now is.
@@ -178,6 +225,9 @@ pub struct TaskFields {
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) status: Status,
+    /// Left out, it stays.
+    #[serde(default, rename = "type")]
+    pub(crate) kind: Option<TaskType>,
     pub(crate) service_id: Option<String>,
     /// Every service; when left out, `service_id` alone.
     #[serde(default)]
@@ -197,6 +247,25 @@ pub struct TaskFields {
     /// When left out, the tags stay.
     #[serde(default)]
     pub(crate) tags: Option<Vec<String>>,
+    /// The tasks that block it; when left out, they stay.
+    #[serde(default)]
+    pub(crate) blocked_by: Option<Vec<String>>,
+    /// Everyone on it, in order: left out, they stay; ids no one in the project has are dropped.
+    #[serde(default)]
+    pub(crate) assignees: Option<Vec<String>>,
+    /// In minutes: left out, it stays; `null`, none.
+    #[serde(default, rename = "estimateMinutes", deserialize_with = "given")]
+    pub(crate) estimate: Option<Option<u32>>,
+    /// Who takes it when it goes in progress with no one on it: `you` when none (see `staff`).
+    #[serde(skip)]
+    pub(crate) starter: Option<String>,
+}
+
+/// A field that was given, even as `null`: `Some(None)`, where a missing one stays `None`.
+fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 impl TaskFields {
@@ -206,6 +275,7 @@ impl TaskFields {
             title: task.title.clone(),
             description: task.description.clone(),
             status: task.status,
+            kind: Some(task.kind),
             service_id: task.service_id.clone(),
             service_ids: Some(task.service_ids.clone()),
             priority: task.priority,
@@ -215,14 +285,25 @@ impl TaskFields {
             due: task.due.clone(),
             archived: task.archived,
             tags: Some(task.tags.clone()),
+            blocked_by: Some(task.blocked_by.clone()),
+            assignees: Some(task.assignees.clone()),
+            estimate: Some(task.estimate),
+            starter: None,
         }
     }
+}
+
+/// The project, when its board may be written to: a shared board is read-only offline and for viewers.
+fn find_board<'a>(data: &'a mut crate::store::Data, id: &str) -> Result<&'a mut Project> {
+    let project = find(data, id)?;
+    crate::sync::check_writable(project)?;
+    Ok(project)
 }
 
 #[tauri::command]
 pub fn create_task(store: State<'_, Store>, project_id: String, task: NewTask) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         create(project, task, now(), YOU)?;
         Ok(project.clone())
     })
@@ -236,7 +317,7 @@ pub fn update_task(
     fields: TaskFields,
 ) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         update(project, &task_id, fields, YOU)?;
         Ok(project.clone())
     })
@@ -252,7 +333,7 @@ pub fn move_task(
     before_id: Option<String>,
 ) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         move_to(project, &task_id, status, before_id.as_deref(), YOU)?;
         Ok(project.clone())
     })
@@ -262,7 +343,7 @@ pub fn move_task(
 #[tauri::command]
 pub fn add_task_comment(store: State<'_, Store>, project_id: String, task_id: String, body: String) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         comment(project, &task_id, &body, YOU)?;
         Ok(project.clone())
     })
@@ -277,7 +358,7 @@ pub fn delete_task_comment(
     comment_id: String,
 ) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         let task = project
             .tasks
             .iter_mut()
@@ -310,7 +391,7 @@ pub(crate) fn comment(project: &mut Project, task_id: &str, body: &str, author: 
 #[tauri::command]
 pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find_board(d, &project_id)?;
         delete(project, &task_id)?;
         Ok(project.clone())
     })
@@ -332,11 +413,15 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
             service_ids.clone_from(&parent.service_ids);
         }
     }
+    let status = task.status.unwrap_or_default();
+    let mut assignees = Vec::new();
+    staff(status, &mut assignees, &starter(project, task.starter));
     project.tasks.push(Task {
         id: Uuid::new_v4().to_string(),
         title,
         description: String::new(),
-        status: task.status.unwrap_or_default(),
+        status,
+        kind: task.kind.unwrap_or_default(),
         service_id: service_ids.first().cloned(),
         service_ids,
         parent_id: task.parent_id,
@@ -348,6 +433,16 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         due: None,
         archived: false,
         tags: Vec::new(),
+        blocked_by: Vec::new(),
+        assignees,
+        assignee: None,
+        github_people: Vec::new(),
+        estimate: None,
+        points: None,
+        number: {
+            project.task_seq += 1;
+            project.task_seq
+        },
         comments: Vec::new(),
         activity: vec![Activity {
             at: created_at,
@@ -376,10 +471,47 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     let archived = fields.archived;
     let pull_request = link(fields.pull_request)?;
     let issue = link(fields.issue)?;
-    let version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let mut version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    if fields.status == Status::Done {
+        version = version.map(|v| stable(&v));
+    }
     let due = day(fields.due)?;
+    let blocked_by = match fields.blocked_by {
+        Some(ids) => blockers(project, id, ids)?,
+        None => project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.blocked_by.clone())
+            .unwrap_or_default(),
+    };
+    let titles = |ids: &[String]| -> Option<String> {
+        let names: Vec<&str> = ids
+            .iter()
+            .filter_map(|b| project.tasks.iter().find(|t| &t.id == b).map(|t| t.title.as_str()))
+            .collect();
+        Some(names.join(", ")).filter(|n| !n.is_empty())
+    };
+    let blockers_before = titles(
+        &project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(not_found)?
+            .blocked_by,
+    );
+    let blockers_after = titles(&blocked_by);
+    let assignees = fields.assignees.map(|list| known_assignees(project, list));
+    let starter = starter(project, fields.starter);
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    let estimate = fields.estimate.unwrap_or(task.estimate);
+    if estimate.is_some_and(|e| e > MAX_ESTIMATE) {
+        return Err(format!("An estimate goes up to {} hours.", MAX_ESTIMATE / 60));
+    }
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
+    let mut assignees = assignees.unwrap_or_else(|| task.assignees.clone());
+    staff(fields.status, &mut assignees, &starter);
+    let kind = fields.kind.unwrap_or(task.kind);
     let archiving = task.archived != archived;
     // What changed, for the activity log; the description and services are left out.
     let mut changes: Vec<(&str, Option<String>, Option<String>)> = vec![];
@@ -390,6 +522,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     };
     differs("title", Some(task.title.clone()), Some(title.clone()));
     differs("status", named(&task.status), named(&fields.status));
+    differs("type", named(&task.kind), named(&kind));
     differs(
         "priority",
         task.priority.as_ref().and_then(named),
@@ -404,6 +537,17 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         Some(task.tags.join(", ")).filter(|t| !t.is_empty()),
         Some(tags.join(", ")).filter(|t| !t.is_empty()),
     );
+    differs("blockedBy", blockers_before, blockers_after);
+    differs(
+        "assignees",
+        Some(task.assignees.join(",")).filter(|a| !a.is_empty()),
+        Some(assignees.join(",")).filter(|a| !a.is_empty()),
+    );
+    differs(
+        "timeEstimate",
+        task.estimate.map(|e| e.to_string()),
+        estimate.map(|e| e.to_string()),
+    );
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
     }
@@ -414,6 +558,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.title = title;
     task.description = fields.description.trim().to_owned();
     task.status = fields.status;
+    task.kind = kind;
     task.service_id = service_ids.first().cloned();
     task.service_ids = service_ids;
     task.priority = fields.priority;
@@ -422,6 +567,9 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.version = version;
     task.due = due;
     task.tags = tags;
+    task.blocked_by = blocked_by;
+    task.assignees = assignees;
+    task.estimate = estimate;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
@@ -429,6 +577,38 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         }
     }
     Ok(())
+}
+
+/// The rule of the board: a task in progress always has someone on it. One with no one gets `who`; whoever is on it
+/// stays. Whether `who` was added.
+pub(crate) fn staff(status: Status, assignees: &mut Vec<String>, who: &str) -> bool {
+    let empty = status == Status::InProgress && assignees.is_empty();
+    if empty {
+        assignees.push(who.to_owned());
+    }
+    empty
+}
+
+/// Who takes a task that starts with no one on it: the one asked for when someone in the project is, else `you`.
+fn starter(project: &Project, asked: Option<String>) -> String {
+    known_assignees(project, asked.into_iter().collect())
+        .pop()
+        .unwrap_or_else(|| YOU.to_owned())
+}
+
+/// The assignees given that someone in the project is: `you`, a team member or one of its people; each once.
+fn known_assignees(project: &Project, list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in list {
+        let id = id.trim().to_owned();
+        let known = id == YOU
+            || project.team.members.iter().any(|m| m.id == id)
+            || project.team.people.iter().any(|p| p.id == id);
+        if known && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// A link of a task: a web address, or none when empty.
@@ -447,7 +627,23 @@ fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>
         let was = named(&task.status);
         log(&mut task, actor, "status", was, named(&status));
     }
+    if status == Status::Done
+        && let Some(version) = task.version.clone()
+        && stable(&version) != version
+    {
+        log(
+            &mut task,
+            actor,
+            "version",
+            Some(version.clone()),
+            Some(stable(&version)),
+        );
+        task.version = Some(stable(&version));
+    }
     task.status = status;
+    if staff(status, &mut task.assignees, YOU) {
+        log(&mut task, actor, "assignees", None, Some(YOU.to_owned()));
+    }
     let to = match before {
         Some(before) => project
             .tasks
@@ -467,7 +663,149 @@ pub(crate) fn delete(project: &mut Project, id: &str) -> Result<()> {
     let mut doomed = descendants(project, id);
     doomed.push(id.to_owned());
     project.tasks.retain(|t| !doomed.contains(&t.id));
+    // What they blocked is free of them.
+    for task in &mut project.tasks {
+        task.blocked_by.retain(|b| !doomed.contains(b));
+    }
     Ok(())
+}
+
+/// Moves a task under another (`Some`) or onto the board (`None`), with its sub-tasks: never under itself or one of
+/// its own, never deeper than `MAX_DEPTH`.
+pub(crate) fn reparent(project: &mut Project, id: &str, parent: Option<String>, actor: &str) -> Result<()> {
+    if !project.tasks.iter().any(|t| t.id == id) {
+        return Err(not_found());
+    }
+    let parent = parent.filter(|p| !p.trim().is_empty());
+    let family = descendants(project, id);
+    if let Some(parent) = &parent {
+        if parent == id || family.contains(parent) {
+            return Err("A task cannot go under itself or one of its sub-tasks.".into());
+        }
+        if !project.tasks.iter().any(|t| &t.id == parent) {
+            return Err("No task has this parent id.".into());
+        }
+        // How deep the moved task's own sub-tasks go below it.
+        let below = family
+            .iter()
+            .map(|f| depth(&project.tasks, f) - depth(&project.tasks, id))
+            .max()
+            .unwrap_or(0);
+        if depth(&project.tasks, parent) + 1 + below > MAX_DEPTH {
+            return Err(format!("Sub-tasks go {MAX_DEPTH} levels deep at most."));
+        }
+    }
+    let titles: Vec<Option<String>> = [
+        project
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.parent_id.clone()),
+        parent.clone(),
+    ]
+    .iter()
+    .map(|p| {
+        p.as_ref()
+            .and_then(|p| project.tasks.iter().find(|t| &t.id == p).map(|t| t.title.clone()))
+    })
+    .collect();
+    let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
+    if task.parent_id != parent {
+        task.parent_id = parent;
+        log(task, actor, "parent", titles[0].clone(), titles[1].clone());
+    }
+    Ok(())
+}
+
+/// The tasks that block `id`, checked: on the board, not itself, and no loop (a task waiting on itself through others).
+fn blockers(project: &Project, id: &str, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for blocker in ids {
+        if blocker == id {
+            return Err("A task cannot block itself.".into());
+        }
+        if !project.tasks.iter().any(|t| t.id == blocker) {
+            return Err(not_found());
+        }
+        if waits_on(project, &blocker, id) {
+            return Err("That task already waits on this one: they would block each other.".into());
+        }
+        if !out.contains(&blocker) {
+            out.push(blocker);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `task` waits on `other`, directly or through the tasks it waits on.
+fn waits_on(project: &Project, task: &str, other: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut todo = vec![task];
+    while let Some(next) = todo.pop() {
+        if seen.contains(&next) {
+            continue;
+        }
+        seen.push(next);
+        let Some(t) = project.tasks.iter().find(|t| t.id == next) else {
+            continue;
+        };
+        for b in &t.blocked_by {
+            if b == other {
+                return true;
+            }
+            todo.push(b);
+        }
+    }
+    false
+}
+
+/// A duration as people write it, in minutes: `2h`, `1h30`, `1h 30m`, `45m`, or hours alone (`1.5`, `1,5`).
+pub(crate) fn duration(text: &str) -> Option<u32> {
+    let text = text.trim().to_ascii_lowercase().replace(',', ".").replace(' ', "");
+    if text.is_empty() {
+        return None;
+    }
+    let minutes = if let Ok(hours) = text.parse::<f64>() {
+        (hours.is_finite() && hours >= 0.0).then(|| (hours * 60.0).round())?
+    } else if let Some((hours, rest)) = text.split_once('h') {
+        let hours: f64 = if hours.is_empty() { 0.0 } else { hours.parse().ok()? };
+        let rest = rest
+            .strip_suffix("min")
+            .or_else(|| rest.strip_suffix('m'))
+            .unwrap_or(rest);
+        let minutes: f64 = if rest.is_empty() { 0.0 } else { rest.parse().ok()? };
+        (hours >= 0.0 && minutes >= 0.0).then(|| (hours * 60.0 + minutes).round())?
+    } else {
+        let minutes: f64 = text
+            .strip_suffix("min")
+            .or_else(|| text.strip_suffix('m'))?
+            .parse()
+            .ok()?;
+        (minutes >= 0.0).then(|| minutes.round())?
+    };
+    (minutes <= f64::from(MAX_ESTIMATE)).then_some(minutes as u32)
+}
+
+/// A task's estimate with its sub-tasks', at every depth, done ones included (as ClickUp counts): in minutes, `None`
+/// when none has one. Archived sub-tasks are left out.
+pub(crate) fn total_estimate(project: &Project, id: &str) -> Option<u32> {
+    let mut ids = descendants(project, id);
+    ids.push(id.to_owned());
+    project
+        .tasks
+        .iter()
+        .filter(|t| ids.contains(&t.id) && (t.id == id || !t.archived))
+        .filter_map(|t| t.estimate)
+        .reduce(|a, b| a.saturating_add(b))
+}
+
+/// The tasks blocking `task` that are not done yet.
+pub(crate) fn open_blockers<'a>(project: &'a Project, task: &Task) -> Vec<&'a Task> {
+    task.blocked_by
+        .iter()
+        .filter_map(|b| project.tasks.iter().find(|t| &t.id == b))
+        .filter(|t| t.status != Status::Done && !t.archived)
+        .collect()
 }
 
 /// The ids of a task's sub-tasks, theirs, and so on.
@@ -502,14 +840,165 @@ fn depth(tasks: &[Task], id: &str) -> usize {
 
 /// An empty id means no service.
 /// Files from before tasks had several services: their one service becomes the list.
+/// A done task ships in a stable release: `0.4.0-exp.3` and `v1.2.0-rc.1` become `0.4.0` and `v1.2.0`, the versions
+/// that stay on GitHub once their pre-releases are removed.
+pub(crate) fn stable(version: &str) -> String {
+    match version.split_once('-') {
+        Some((core, _))
+            if core
+                .trim_start_matches('v')
+                .split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            core.to_owned()
+        }
+        _ => version.to_owned(),
+    }
+}
+
 pub(crate) fn migrate(data: &mut crate::store::Data) {
     for task in data.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
+        if task.status == Status::Done
+            && let Some(version) = &task.version
+        {
+            task.version = Some(stable(version));
+        }
         if task.service_ids.is_empty()
             && let Some(id) = &task.service_id
         {
             task.service_ids.push(id.clone());
         }
+        // Files from before estimates were time: a story point stands for an hour.
+        if let Some(points) = task.points.take()
+            && task.estimate.is_none()
+        {
+            task.estimate = Some(points.min(MAX_ESTIMATE / 60) * 60);
+        }
+        // Files from before a task had several assignees: its one member becomes the first.
+        if let Some(member) = task.assignee.take()
+            && !task.assignees.contains(&member)
+        {
+            task.assignees.insert(0, member);
+        }
     }
+    for project in &mut data.projects {
+        number_tasks(project);
+        // Files from before the rule: a task in progress with no one on it is the user's. A shared board's assignees
+        // are each member's own, and who started those tasks is not known here: they stay as they are.
+        if project.shared.is_none() {
+            for task in &mut project.tasks {
+                staff(task.status, &mut task.assignees, YOU);
+            }
+        }
+    }
+}
+
+/// The key a project gets from its name: the first three ASCII letters of its first word, upper-case.
+pub(crate) fn key_from(name: &str) -> String {
+    let key: String = name
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .take(3)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if key.is_empty() { "TSK".to_owned() } else { key }
+}
+
+/// Files from before task keys: gives the project a key and numbers its tasks in the order they were created.
+fn number_tasks(project: &mut Project) {
+    if project.key.is_empty() {
+        project.key = key_from(&project.name);
+    }
+    let mut seq = project
+        .task_seq
+        .max(project.tasks.iter().map(|t| t.number).max().unwrap_or(0));
+    let mut unnumbered: Vec<usize> = (0..project.tasks.len())
+        .filter(|&i| project.tasks[i].number == 0)
+        .collect();
+    unnumbered.sort_by_key(|&i| project.tasks[i].created_at);
+    for i in unnumbered {
+        seq += 1;
+        project.tasks[i].number = seq;
+    }
+    project.task_seq = seq;
+}
+
+/// A task from what an agent wrote: its id, its key (`STO-12`) or its number (`12`).
+pub(crate) fn task_id(project: &Project, given: &str) -> Option<String> {
+    let given = given.trim();
+    if let Some(task) = project.tasks.iter().find(|t| t.id == given) {
+        return Some(task.id.clone());
+    }
+    let number = match given.rsplit_once('-') {
+        Some((key, n)) if key.eq_ignore_ascii_case(&project.key) => n,
+        Some(_) => return None,
+        None => given,
+    };
+    let number: u32 = number.parse().ok()?;
+    project.tasks.iter().find(|t| t.number == number).map(|t| t.id.clone())
+}
+
+/// The task's key: `STO-12`.
+pub(crate) fn key_of(project: &Project, task: &Task) -> String {
+    format!("{}-{}", project.key, task.number)
+}
+
+/// The items of the description's Markdown task list, done and in all.
+pub(crate) fn checklist(description: &str) -> (u32, u32) {
+    let (mut done, mut total) = (0, 0);
+    for line in description.lines() {
+        let line = line.trim_start();
+        let Some(rest) = line.strip_prefix(['-', '*', '+']).and_then(|r| r.strip_prefix(' ')) else {
+            continue;
+        };
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 4 && bytes[0] == b'[' && bytes[2] == b']' && bytes[3] == b' ' {
+            match bytes[1] {
+                b' ' => total += 1,
+                b'x' | b'X' => {
+                    total += 1;
+                    done += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    (done, total)
+}
+
+/// The most tasks a column should hold, when the project sets one (`board.wipLimits` in its settings).
+pub(crate) fn wip_limit(project: &Project, status: Status) -> Option<u32> {
+    let key = serde_json::to_value(status).ok()?;
+    let limit = project.settings.get("board.wipLimits")?.get(key.as_str()?)?.as_u64()?;
+    u32::try_from(limit).ok().filter(|n| *n > 0)
+}
+
+impl Status {
+    /// The column's name.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Backlog => "Backlog",
+            Self::Draft => "Draft",
+            Self::Todo => "Todo",
+            Self::InProgress => "In progress",
+            Self::InTesting => "In testing",
+            Self::InReview => "In review",
+            Self::WaitingForMerge => "Waiting for merge",
+            Self::Done => "Done",
+        }
+    }
+}
+
+/// The board tasks in the column, archived ones and sub-tasks apart.
+pub(crate) fn in_column(project: &Project, status: Status) -> usize {
+    project
+        .tasks
+        .iter()
+        .filter(|t| !t.archived && t.status == status)
+        .count()
 }
 
 fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>> {
@@ -522,6 +1011,20 @@ fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_tasks_take_the_stable_version() {
+        assert_eq!(stable("0.4.0-exp.3"), "0.4.0");
+        assert_eq!(stable("v1.2.0-rc.1"), "v1.2.0");
+        assert_eq!(stable("0.4.0"), "0.4.0");
+        assert_eq!(stable("next-release"), "next-release");
+        let mut p = project();
+        let id = add(&mut p, "Ship it", None, None).unwrap();
+        p.tasks[0].version = Some("0.4.0-exp.3".into());
+        move_to(&mut p, &id, Status::Done, None, "user").unwrap();
+        let task = p.tasks.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(task.version.as_deref(), Some("0.4.0"));
+    }
 
     #[test]
     fn logs_who_changed_what_and_keeps_comments() {
@@ -548,10 +1051,318 @@ mod tests {
                 (YOU, "created", None),
                 (AGENT, "status", Some("inProgress")),
                 (AGENT, "tags", Some("bug, ui")),
+                (AGENT, "assignees", Some(YOU)),
                 (YOU, "commented", None),
             ]
         );
         assert_eq!(task.comments[0].body, "Looks done");
+    }
+
+    #[test]
+    fn estimates_are_kept_cleared_and_capped() {
+        let mut p = project();
+        let id = add(&mut p, "Size it", None, None).unwrap();
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = Some(Some(90));
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].estimate, Some(90));
+        // Left out, it stays.
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = None;
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].estimate, Some(90));
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = Some(Some(MAX_ESTIMATE + 1));
+        assert!(update(&mut p, &id, fields, YOU).is_err());
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.estimate = Some(None);
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].estimate, None);
+        let log: Vec<(&str, Option<&str>)> = p.tasks[0]
+            .activity
+            .iter()
+            .map(|a| (a.action.as_str(), a.to.as_deref()))
+            .collect();
+        assert_eq!(
+            log,
+            [("created", None), ("timeEstimate", Some("90")), ("timeEstimate", None)]
+        );
+    }
+
+    #[test]
+    fn parents_add_up_their_sub_tasks_estimates() {
+        let mut p = project();
+        let epic = add(&mut p, "Epic", None, None).unwrap();
+        let sub = add(&mut p, "Sub", Some(&epic), None).unwrap();
+        let deep = add(&mut p, "Deep", Some(&sub), None).unwrap();
+        let other = add(&mut p, "Other", None, None).unwrap();
+        assert_eq!(total_estimate(&p, &epic), None);
+        let set = |p: &mut Project, id: &str, minutes: u32| {
+            p.tasks.iter_mut().find(|t| t.id == id).unwrap().estimate = Some(minutes)
+        };
+        set(&mut p, &sub, 120);
+        set(&mut p, &deep, 30);
+        set(&mut p, &other, 600);
+        // No estimate of its own: the roll-up alone.
+        assert_eq!(total_estimate(&p, &epic), Some(150));
+        set(&mut p, &epic, 180);
+        // Done sub-tasks still count.
+        p.tasks.iter_mut().find(|t| t.id == deep).unwrap().status = Status::Done;
+        assert_eq!(total_estimate(&p, &epic), Some(330));
+        assert_eq!(total_estimate(&p, &sub), Some(150));
+    }
+
+    #[test]
+    fn reads_durations_as_people_write_them() {
+        assert_eq!(duration("2h"), Some(120));
+        assert_eq!(duration("1h30"), Some(90));
+        assert_eq!(duration("1h 30m"), Some(90));
+        assert_eq!(duration("45m"), Some(45));
+        assert_eq!(duration("1.5"), Some(90));
+        assert_eq!(duration("1,25"), Some(75));
+        assert_eq!(duration("0"), Some(0));
+        assert_eq!(duration("soon"), None);
+        assert_eq!(duration("-2h"), None);
+        assert_eq!(duration("5000h"), None);
+    }
+
+    #[test]
+    fn story_points_become_hours() {
+        let mut data: crate::store::Data = serde_json::from_str(
+            r#"{"projects":[{"id":"p","name":"P","createdAt":1,"tasks":[{"id":"t","title":"T","createdAt":1,"estimate":5}]}]}"#,
+        )
+        .unwrap();
+        migrate(&mut data);
+        let task = &data.projects[0].tasks[0];
+        assert_eq!(task.estimate, Some(300));
+        let saved = serde_json::to_value(task).unwrap();
+        assert_eq!(saved["estimateMinutes"], 300);
+        assert!(saved.get("estimate").is_none());
+    }
+
+    #[test]
+    fn numbers_tasks_and_finds_them_by_key() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"Halden store","createdAt":1,"tasks":[
+                {"id":"b","title":"B","createdAt":20,"serviceIds":[]},
+                {"id":"a","title":"A","createdAt":10,"serviceIds":[]}]}"#,
+        )
+        .unwrap();
+        number_tasks(&mut p);
+        assert_eq!(p.key, "HAL");
+        assert_eq!(p.task_seq, 2);
+        assert_eq!(key_of(&p, &p.tasks[1]), "HAL-1");
+        assert_eq!(task_id(&p, "hal-2").as_deref(), Some("b"));
+        assert_eq!(task_id(&p, "1").as_deref(), Some("a"));
+        assert_eq!(task_id(&p, "b").as_deref(), Some("b"));
+        assert_eq!(task_id(&p, "XYZ-1"), None);
+        // Deleting leaves a gap: numbers are never reused.
+        delete(&mut p, "b").unwrap();
+        let id = add(&mut p, "C", None, None).unwrap();
+        assert_eq!(p.tasks.iter().find(|t| t.id == id).unwrap().number, 3);
+        assert_eq!(key_from("42 !"), "TSK");
+    }
+
+    #[test]
+    fn reads_the_checklist_and_the_wip_limit() {
+        let text = "Intro\n- [x] one\n  * [ ] two\n+ [X] three\n- [] no\n- [y] no\n- [ ]no\n[ ] no";
+        assert_eq!(checklist(text), (2, 3));
+        assert_eq!(checklist("nothing"), (0, 0));
+        let mut p = project();
+        assert_eq!(wip_limit(&p, Status::InProgress), None);
+        p.settings
+            .insert("board.wipLimits".into(), serde_json::json!({ "inProgress": 3 }));
+        assert_eq!(wip_limit(&p, Status::InProgress), Some(3));
+        assert_eq!(wip_limit(&p, Status::Todo), None);
+    }
+
+    #[test]
+    fn moves_a_task_under_another_within_the_depth() {
+        let mut p = project();
+        let epic = add(&mut p, "Epic", None, None).unwrap();
+        let office = add(&mut p, "Office", None, None).unwrap();
+        let pet = add(&mut p, "Pet", Some(&office), None).unwrap();
+        reparent(&mut p, &office, Some(epic.clone()), "agent").unwrap();
+        let moved = p.tasks.iter().find(|t| t.id == office).unwrap();
+        assert_eq!(moved.parent_id.as_deref(), Some(epic.as_str()));
+        assert!(
+            moved
+                .activity
+                .iter()
+                .any(|a| a.action == "parent" && a.to.as_deref() == Some("Epic"))
+        );
+        assert_eq!(depth(&p.tasks, &pet), 2);
+        // Not under itself or its own, and never three levels deep.
+        assert!(reparent(&mut p, &epic, Some(pet.clone()), "agent").is_err());
+        assert!(reparent(&mut p, &office, Some(office.clone()), "agent").is_err());
+        let other = add(&mut p, "Other", None, None).unwrap();
+        assert!(reparent(&mut p, &other, Some(pet.clone()), "agent").is_err());
+        assert!(reparent(&mut p, &office, Some("nope".into()), "agent").is_err());
+        // Back on the board.
+        reparent(&mut p, &office, Some(String::new()), "agent").unwrap();
+        assert_eq!(p.tasks.iter().find(|t| t.id == office).unwrap().parent_id, None);
+    }
+
+    #[test]
+    fn assignees_are_people_and_bots_of_the_project() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"P","createdAt":1,"team":{"members":[{"id":"m1","botId":"b","createdAt":1}],
+               "people":[{"id":"lucas","name":"Lucas"}]}}"#,
+        )
+        .unwrap();
+        let id = add(&mut p, "Task", None, None).unwrap();
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.assignees = Some(vec![
+            "lucas".into(),
+            "ghost".into(),
+            YOU.into(),
+            "m1".into(),
+            "lucas".into(),
+        ]);
+        update(&mut p, &id, fields, YOU).unwrap();
+        assert_eq!(p.tasks[0].assignees, ["lucas", YOU, "m1"]);
+        assert!(p.tasks[0].activity.iter().any(|a| a.action == "assignees"));
+        // Fields from the UI without the key keep them.
+        let kept: TaskFields =
+            serde_json::from_str(r#"{"title":"T","description":"","status":"todo","serviceId":null}"#).unwrap();
+        assert!(kept.assignees.is_none() && kept.kind.is_none());
+        update(&mut p, &id, kept, YOU).unwrap();
+        assert_eq!(p.tasks[0].assignees.len(), 3);
+        assert_eq!(p.tasks[0].kind, TaskType::Feature);
+    }
+
+    #[test]
+    fn a_task_in_progress_always_has_someone_on_it() {
+        let mut p: Project = serde_json::from_str(
+            r#"{"id":"p","name":"P","createdAt":1,"team":{"members":[{"id":"m1","botId":"b","createdAt":1}],
+               "people":[{"id":"lucas","name":"Lucas"}]}}"#,
+        )
+        .unwrap();
+        let start = |p: &mut Project, id: &str, starter: Option<&str>| {
+            let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == id).unwrap());
+            fields.status = Status::InProgress;
+            fields.starter = starter.map(Into::into);
+            update(p, id, fields, YOU).unwrap();
+            p.tasks.iter().find(|t| t.id == id).unwrap().assignees.clone()
+        };
+        // Started with no one on it: the user takes it, and the log says so.
+        let a = add(&mut p, "A", None, None).unwrap();
+        assert_eq!(start(&mut p, &a, None), [YOU]);
+        assert!(
+            p.tasks[0]
+                .activity
+                .iter()
+                .any(|e| e.action == "assignees" && e.to.as_deref() == Some(YOU))
+        );
+        // Whoever is on it stays, alone.
+        let b = add(&mut p, "B", None, None).unwrap();
+        p.tasks[1].assignees = vec!["lucas".into()];
+        assert_eq!(start(&mut p, &b, Some("m1")), ["lucas"]);
+        // The last one taken off a task in progress: someone is put back.
+        let mut fields = TaskFields::of(&p.tasks[1]);
+        fields.assignees = Some(vec![]);
+        update(&mut p, &b, fields, YOU).unwrap();
+        assert_eq!(p.tasks[1].assignees, [YOU]);
+        // A bulk edit: each task gets someone.
+        let bulk: Vec<String> = ["C", "D"].iter().map(|t| add(&mut p, t, None, None).unwrap()).collect();
+        for id in &bulk {
+            assert_eq!(start(&mut p, id, None), [YOU]);
+        }
+        // Other columns need no one.
+        let e = add(&mut p, "E", None, None).unwrap();
+        let mut fields = TaskFields::of(p.tasks.last().unwrap());
+        fields.status = Status::InReview;
+        update(&mut p, &e, fields, YOU).unwrap();
+        assert!(p.tasks.last().unwrap().assignees.is_empty());
+        // Dragged to the column.
+        let f = add(&mut p, "F", None, None).unwrap();
+        move_to(&mut p, &f, Status::InProgress, None, YOU).unwrap();
+        assert_eq!(p.tasks.last().unwrap().assignees, [YOU]);
+        // Created in progress: the member that made it, or the user when the starter is no one of the project.
+        for (starter, expected) in [(Some("m1"), "m1"), (Some("ghost"), YOU), (None, YOU)] {
+            let task = NewTask {
+                title: "G".into(),
+                status: Some(Status::InProgress),
+                starter: starter.map(Into::into),
+                ..Default::default()
+            };
+            create(&mut p, task, 1, AGENT).unwrap();
+            assert_eq!(p.tasks.last().unwrap().assignees, [expected]);
+        }
+    }
+
+    #[test]
+    fn tasks_in_progress_from_before_the_rule_are_the_users() {
+        let mut data: crate::store::Data = serde_json::from_str(
+            r#"{"projects":[
+               {"id":"p","name":"P","createdAt":1,"tasks":[
+                 {"id":"a","title":"A","createdAt":1,"status":"inProgress"},
+                 {"id":"b","title":"B","createdAt":1,"status":"inProgress","assignees":["m1"]},
+                 {"id":"c","title":"C","createdAt":1,"status":"todo"}]},
+               {"id":"s","name":"S","createdAt":1,"shared":{"server":"https://sync.example","id":"x"},"tasks":[
+                 {"id":"d","title":"D","createdAt":1,"status":"inProgress"}]}]}"#,
+        )
+        .unwrap();
+        migrate(&mut data);
+        let assignees = |p: usize, t: usize| data.projects[p].tasks[t].assignees.clone();
+        assert_eq!(assignees(0, 0), [YOU]);
+        assert_eq!(assignees(0, 1), ["m1"]);
+        assert!(assignees(0, 2).is_empty());
+        assert!(assignees(1, 0).is_empty(), "a shared board's are left as they are");
+    }
+
+    #[test]
+    fn the_old_single_assignee_becomes_the_first_of_the_list() {
+        let mut data: crate::store::Data = serde_json::from_str(
+            r#"{"projects":[{"id":"p","name":"P","createdAt":1,"tasks":[
+               {"id":"t","title":"T","createdAt":1,"assignee":"m1","type":"bug"}]}]}"#,
+        )
+        .unwrap();
+        migrate(&mut data);
+        let task = &data.projects[0].tasks[0];
+        assert_eq!(task.assignees, ["m1"]);
+        assert_eq!(task.kind, TaskType::Bug);
+        let saved = serde_json::to_value(task).unwrap();
+        assert!(saved.get("assignee").is_none());
+        assert_eq!(saved["type"], "bug");
+    }
+
+    #[test]
+    fn tasks_block_others_without_loops() {
+        let mut p = project();
+        let api = add(&mut p, "API", None, None).unwrap();
+        let ui = add(&mut p, "UI", None, None).unwrap();
+        let docs = add(&mut p, "Docs", None, None).unwrap();
+        let block = |p: &mut Project, id: &str, by: &[&str]| {
+            let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == id).unwrap());
+            fields.blocked_by = Some(by.iter().map(|b| (*b).to_owned()).collect());
+            update(p, id, fields, YOU)
+        };
+        block(&mut p, &ui, &[&api]).unwrap();
+        block(&mut p, &docs, &[&ui]).unwrap();
+        assert!(
+            block(&mut p, &api, &[&docs]).is_err(),
+            "API would wait on itself through Docs and UI"
+        );
+        assert!(block(&mut p, &api, &[&api]).is_err());
+        let docs_task = p.tasks.iter().find(|t| t.id == docs).unwrap().clone();
+        assert_eq!(open_blockers(&p, &docs_task).len(), 1);
+        assert_eq!(
+            p.tasks
+                .iter()
+                .find(|t| t.id == ui)
+                .unwrap()
+                .activity
+                .last()
+                .unwrap()
+                .action,
+            "blockedBy"
+        );
+        delete(&mut p, &ui).unwrap();
+        assert!(
+            p.tasks.iter().find(|t| t.id == docs).unwrap().blocked_by.is_empty(),
+            "a deleted blocker goes"
+        );
     }
 
     fn project() -> Project {
@@ -569,6 +1380,8 @@ mod tests {
             service_id: service.map(Into::into),
             priority: None,
             version: None,
+            kind: None,
+            starter: None,
         };
         create(project, task, 1, YOU)?;
         Ok(project.tasks.last().unwrap().id.clone())
@@ -690,6 +1503,9 @@ pub struct TaskView {
     /// What the list groups by: `status`, `priority`, `version`, `service`.
     #[serde(default)]
     pub group_by: Option<String>,
+    /// What the board's cards show (`key`, `priority`, `agents`…); the defaults when none.
+    #[serde(default)]
+    pub card_fields: Option<Vec<String>>,
 }
 
 /// Adds or replaces a saved view of the board.

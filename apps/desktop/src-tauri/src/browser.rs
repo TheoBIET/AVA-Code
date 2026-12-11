@@ -25,7 +25,17 @@ enum BrowserEvent {
     NewTab { label: String, url: String },
 }
 
-fn parse_url(url: &str) -> Result<Url> {
+fn search_prefix(engine: &str) -> &'static str {
+    match engine {
+        "google" => "https://www.google.com/search?q=",
+        "brave" => "https://search.brave.com/search?q=",
+        "kagi" => "https://kagi.com/search?q=",
+        "bing" => "https://www.bing.com/search?q=",
+        _ => "https://duckduckgo.com/?q=",
+    }
+}
+
+fn parse_url(url: &str, search_engine: Option<&str>) -> Result<Url> {
     let url = url.trim();
     let full = if url.contains("://") || url.starts_with("about:") {
         url.to_owned()
@@ -34,13 +44,22 @@ fn parse_url(url: &str) -> Result<Url> {
     } else if url.contains('.') && !url.contains(' ') {
         format!("https://{url}")
     } else {
-        format!("https://duckduckgo.com/?q={}", encode(url))
+        format!(
+            "{}{}",
+            search_prefix(search_engine.unwrap_or("duckduckgo")),
+            encode(url)
+        )
     };
     let parsed = Url::parse(&full).map_err(|e| format!("{url} is not an address: {e}"))?;
     match parsed.scheme() {
         "http" | "https" | "about" => Ok(parsed),
         other => Err(format!("{other}: addresses do not open here.")),
     }
+}
+
+fn search_engine(app: &AppHandle) -> Option<String> {
+    let path = app.try_state::<crate::user_settings::SettingsPath>()?;
+    crate::user_settings::value(&path.0, "browser.searchEngine").and_then(|v| v.as_str().map(str::to_owned))
 }
 
 fn encode(text: &str) -> String {
@@ -58,7 +77,8 @@ fn webview(app: &AppHandle, label: &str) -> Result<tauri::Webview> {
         .ok_or_else(|| "This browser tab has closed.".into())
 }
 
-/// Opens a browser tab's webview at `x, y` (logical pixels in the window), `width` by `height`.
+/// Opens a browser tab's webview at `x, y` (logical pixels in the window), `width` by `height`; `radius` rounds its
+/// corners, for a page shown on a plate.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn browser_open(
@@ -69,6 +89,7 @@ pub async fn browser_open(
     y: f64,
     width: f64,
     height: f64,
+    radius: Option<f64>,
 ) -> Result<String> {
     if !label.starts_with("browser-") {
         return Err("A browser tab's label starts with browser-.".into());
@@ -76,7 +97,8 @@ pub async fn browser_open(
     if let Some(existing) = app.get_webview(&label) {
         return Ok(existing.url().map(|u| u.to_string()).unwrap_or_default());
     }
-    let url = parse_url(&url)?;
+    let engine = search_engine(&app);
+    let url = parse_url(&url, engine.as_deref())?;
     let window = app.get_window("main").ok_or("The window is gone.")?;
     let (load_app, title_app, new_app) = (app.clone(), app.clone(), app.clone());
     let (load_label, title_label, new_label) = (label.clone(), label.clone(), label.clone());
@@ -112,15 +134,42 @@ pub async fn browser_open(
             NewWindowResponse::Deny
         })
         .devtools(true);
-    window
+    let view = window
         .add_child(
             builder,
             LogicalPosition::new(x, y),
             LogicalSize::new(width.max(1.0), height.max(1.0)),
         )
         .map_err(|e| format!("Could not open the browser: {e}"))?;
+    if let Some(radius) = radius.filter(|r| *r > 0.0) {
+        round_corners(&view, radius);
+    }
     Ok(url.to_string())
 }
+
+/// A native view ignores the page's CSS: its own layer is rounded and clips the page.
+#[cfg(target_os = "macos")]
+fn round_corners<R: tauri::Runtime>(view: &tauri::Webview<R>, radius: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let _ = view.with_webview(move |platform| {
+        // SAFETY: on macOS the platform view is the WKWebView, an NSView; the calls run on the main thread.
+        unsafe {
+            let Some(view) = platform.inner().cast::<AnyObject>().as_ref() else {
+                return;
+            };
+            let _: () = msg_send![view, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if let Some(layer) = layer.as_ref() {
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn round_corners<R: tauri::Runtime>(_view: &tauri::Webview<R>, _radius: f64) {}
 
 /// Moves and resizes a browser tab, and shows or hides it.
 #[tauri::command]
@@ -159,7 +208,10 @@ pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<Str
             view.open_devtools();
             Ok(())
         }
-        "navigate" => view.navigate(parse_url(url.as_deref().unwrap_or_default())?),
+        "navigate" => {
+            let engine = search_engine(&app);
+            view.navigate(parse_url(url.as_deref().unwrap_or_default(), engine.as_deref())?)
+        }
         other => return Err(format!("Unknown browser action {other}.")),
     };
     result.map_err(|e| e.to_string())
@@ -335,21 +387,63 @@ fn answer(stream: TcpStream, root: &Path) -> std::io::Result<()> {
     stream.flush()
 }
 
+/// Whether a navigation leaves the app: the web, mail or a phone number. The app's own page (`tauri://`, the dev
+/// server on localhost) and local servers stay in.
+fn leaves_app(url: &Url) -> bool {
+    match url.scheme() {
+        "mailto" | "tel" => true,
+        "http" | "https" => !matches!(
+            url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost")
+        ),
+        _ => false,
+    }
+}
+
+/// The last guard for links AVA does not control: the app's own pages (the window and the pet's) never navigate off
+/// the app; such a link opens in the system browser instead. The built-in browser's webviews go anywhere.
+pub fn external_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("external-links")
+        .on_navigation(|webview, url| {
+            let ours = webview.label() == "main" || webview.label() == crate::pets::WINDOW;
+            if !ours || !leaves_app(url) {
+                return true;
+            }
+            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            false
+        })
+        .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn keeps_the_app_in_and_sends_the_web_out() {
+        let leaves = |url: &str| leaves_app(&Url::parse(url).unwrap());
+        assert!(leaves("https://www.virustotal.com/gui/file/abc"));
+        assert!(leaves("mailto:hello@halden.dev"));
+        assert!(!leaves("tauri://localhost/index.html"));
+        assert!(!leaves("http://localhost:1430/"));
+        assert!(!leaves("http://127.0.0.1:9129/dashboard"));
+        assert!(!leaves("about:blank"));
+    }
+
+    #[test]
     fn reads_addresses() {
-        assert_eq!(parse_url("example.com").unwrap().as_str(), "https://example.com/");
-        assert_eq!(parse_url("localhost:3000").unwrap().as_str(), "http://localhost:3000/");
+        assert_eq!(parse_url("example.com", None).unwrap().as_str(), "https://example.com/");
+        assert_eq!(
+            parse_url("localhost:3000", None).unwrap().as_str(),
+            "http://localhost:3000/"
+        );
         assert!(
-            parse_url("rust traits")
+            parse_url("rust traits", None)
                 .unwrap()
                 .as_str()
                 .starts_with("https://duckduckgo.com/?q=rust+traits")
         );
-        assert!(parse_url("file:///etc/passwd").is_err());
+        assert!(parse_url("file:///etc/passwd", None).is_err());
     }
 
     #[test]

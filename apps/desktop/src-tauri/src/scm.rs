@@ -1,7 +1,7 @@
 //! The Source control tab, as VS Code's: staged and unstaged changes, staging, discarding, the file at HEAD or in the
 //! index for a diff, branches, and fetch / pull / push against the upstream.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Serialize;
@@ -26,6 +26,8 @@ pub struct Scm {
     pub staged: Vec<Change>,
     pub changes: Vec<Change>,
     pub conflicts: Vec<Change>,
+    /// The repository's name, in a project of several (the status bar shows it before the branch).
+    pub repo: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -151,24 +153,64 @@ fn parse(text: &str) -> Scm {
 
 #[tauri::command]
 pub async fn scm_status(store: State<'_, Store>, project_id: String) -> Result<Option<Scm>> {
-    let root = root(&store, &project_id)?;
+    let focus = crate::repos::focus(&store, &project_id)?;
     crate::github::blocking(move || {
         Ok(git(
-            &root,
+            &focus.root,
             &["status", "--porcelain=v1", "-z", "-b", "--untracked-files=all"],
         )
         .ok()
-        .map(|t| parse(&t)))
+        .map(|t| {
+            let mut scm = parse(&t);
+            prefix(&mut scm, &focus.prefix);
+            scm.repo = focus.name;
+            scm
+        }))
     })
     .await
 }
 
-/// Checks every path stays in the folder; the paths as git takes them.
-fn paths(root: &Path, paths: &[String]) -> Result<Vec<String>> {
+/// Paths below the explorer's root: a repository in a subfolder (a project of several) gets its folder before them.
+fn prefix(scm: &mut Scm, prefix: &str) {
+    if prefix.is_empty() {
+        return;
+    }
+    for change in scm.staged.iter_mut().chain(&mut scm.changes).chain(&mut scm.conflicts) {
+        change.path.insert_str(0, prefix);
+        if let Some(from) = change.from.as_mut() {
+            from.insert_str(0, prefix);
+        }
+    }
+}
+
+/// The repository a path below the explorer's root is in, and the path in it: the root itself when it is one, else
+/// the first folder on the way that is one (a clone in a project's parent folder).
+fn locate(root: &Path, path: &str) -> (PathBuf, String) {
+    if crate::repos::is_repo(root) {
+        return (root.to_path_buf(), path.to_owned());
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    for i in 1..parts.len() {
+        let dir = root.join(parts[..i].join("/"));
+        if crate::repos::is_repo(&dir) {
+            return (dir, parts[i..].join("/"));
+        }
+    }
+    (root.to_path_buf(), path.to_owned())
+}
+
+/// Checks every path stays in the folder; the paths as git takes them, by repository.
+fn paths(root: &Path, paths: &[String]) -> Result<Vec<(PathBuf, Vec<String>)>> {
+    let mut out: Vec<(PathBuf, Vec<String>)> = Vec::new();
     for path in paths {
         inside(root, path)?;
+        let (repo, rel) = locate(root, path);
+        match out.iter_mut().find(|(r, _)| *r == repo) {
+            Some((_, list)) => list.push(rel),
+            None => out.push((repo, vec![rel])),
+        }
     }
-    Ok(paths.to_vec())
+    Ok(out)
 }
 
 fn with_paths<'a>(args: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
@@ -181,20 +223,29 @@ fn with_paths<'a>(args: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
 #[tauri::command]
 pub async fn scm_stage(store: State<'_, Store>, project_id: String, paths: Vec<String>) -> Result<()> {
     let root = root(&store, &project_id)?;
-    let paths = self::paths(&root, &paths)?;
-    crate::github::blocking(move || git(&root, &with_paths(&["add", "-A"], &paths)).map(drop)).await
+    let groups = self::paths(&root, &paths)?;
+    crate::github::blocking(move || {
+        for (root, paths) in groups {
+            git(&root, &with_paths(&["add", "-A"], &paths))?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn scm_unstage(store: State<'_, Store>, project_id: String, paths: Vec<String>) -> Result<()> {
     let root = root(&store, &project_id)?;
-    let paths = self::paths(&root, &paths)?;
+    let groups = self::paths(&root, &paths)?;
     crate::github::blocking(move || {
-        if git(&root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok() {
-            git(&root, &with_paths(&["reset", "-q", "HEAD"], &paths)).map(drop)
-        } else {
-            git(&root, &with_paths(&["rm", "--cached", "-r", "-q"], &paths)).map(drop)
+        for (root, paths) in groups {
+            if git(&root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok() {
+                git(&root, &with_paths(&["reset", "-q", "HEAD"], &paths))?;
+            } else {
+                git(&root, &with_paths(&["rm", "--cached", "-r", "-q"], &paths))?;
+            }
         }
+        Ok(())
     })
     .await
 }
@@ -203,33 +254,40 @@ pub async fn scm_unstage(store: State<'_, Store>, project_id: String, paths: Vec
 #[tauri::command]
 pub async fn scm_discard(store: State<'_, Store>, project_id: String, paths: Vec<String>) -> Result<()> {
     let root = root(&store, &project_id)?;
-    let paths = self::paths(&root, &paths)?;
+    let groups = self::paths(&root, &paths)?;
     crate::github::blocking(move || {
-        let untracked = git(
-            &root,
-            &with_paths(&["ls-files", "--others", "--exclude-standard", "-z"], &paths),
-        )?;
-        let untracked: Vec<&str> = untracked.split('\0').filter(|p| !p.is_empty()).collect();
-        let tracked: Vec<String> = paths
-            .iter()
-            .filter(|p| !untracked.contains(&p.as_str()))
-            .cloned()
-            .collect();
-        if !tracked.is_empty() {
-            git(&root, &with_paths(&["checkout", "-q"], &tracked))?;
-        }
-        if !untracked.is_empty() {
-            let output = Command::new("/usr/bin/trash")
-                .args(untracked.iter().map(|p| root.join(p)))
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !output.status.success() {
-                return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-            }
+        for (root, paths) in groups {
+            discard(&root, &paths)?;
         }
         Ok(())
     })
     .await
+}
+
+fn discard(root: &Path, paths: &[String]) -> Result<()> {
+    let untracked = git(
+        root,
+        &with_paths(&["ls-files", "--others", "--exclude-standard", "-z"], paths),
+    )?;
+    let untracked: Vec<&str> = untracked.split('\0').filter(|p| !p.is_empty()).collect();
+    let tracked: Vec<String> = paths
+        .iter()
+        .filter(|p| !untracked.contains(&p.as_str()))
+        .cloned()
+        .collect();
+    if !tracked.is_empty() {
+        git(root, &with_paths(&["checkout", "-q"], &tracked))?;
+    }
+    if !untracked.is_empty() {
+        let output = crate::file_ops::trash()
+            .args(untracked.iter().map(|p| root.join(p)))
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// The file's text at HEAD, or in the index with `index`, for a diff; empty when it is not there (a new file).
@@ -237,6 +295,7 @@ pub async fn scm_discard(store: State<'_, Store>, project_id: String, paths: Vec
 pub async fn scm_show(store: State<'_, Store>, project_id: String, path: String, index: bool) -> Result<String> {
     let root = root(&store, &project_id)?;
     inside(&root, &path)?;
+    let (root, path) = locate(&root, &path);
     crate::github::blocking(move || {
         let spec = if index {
             format!(":{path}")
@@ -253,6 +312,7 @@ pub async fn scm_show(store: State<'_, Store>, project_id: String, path: String,
 pub async fn scm_base(store: State<'_, Store>, project_id: String, path: String) -> Result<Option<String>> {
     let root = root(&store, &project_id)?;
     inside(&root, &path)?;
+    let (root, path) = locate(&root, &path);
     crate::github::blocking(move || Ok(git(&root, &["show", &format!(":{path}")]).ok())).await
 }
 
@@ -271,6 +331,7 @@ pub struct Blame {
 pub async fn scm_blame(store: State<'_, Store>, project_id: String, path: String, line: u32) -> Result<Option<Blame>> {
     let root = root(&store, &project_id)?;
     inside(&root, &path)?;
+    let (root, path) = locate(&root, &path);
     crate::github::blocking(move || {
         let range = format!("{line},{line}");
         Ok(git(&root, &["blame", "--porcelain", "-L", &range, "--", &path])
@@ -313,7 +374,7 @@ pub async fn scm_commit(
     amend: bool,
     all: bool,
 ) -> Result<String> {
-    let root = root(&store, &project_id)?;
+    let root = crate::repos::focus(&store, &project_id)?.root;
     if message.trim().is_empty() && !amend {
         return Err("The commit needs a message.".into());
     }
@@ -340,7 +401,7 @@ pub async fn scm_commit(
 /// Fetch, pull, push or sync (pull then push) with the upstream; a branch without one is pushed to it.
 #[tauri::command]
 pub async fn scm_sync(store: State<'_, Store>, project_id: String, action: String) -> Result<()> {
-    let root = root(&store, &project_id)?;
+    let root = crate::repos::focus(&store, &project_id)?.root;
     crate::github::blocking(move || {
         let upstream = git(&root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok();
         let push = |root: &Path| {
@@ -370,7 +431,7 @@ pub async fn scm_sync(store: State<'_, Store>, project_id: String, action: Strin
 
 #[tauri::command]
 pub async fn scm_branches(store: State<'_, Store>, project_id: String) -> Result<Vec<Branch>> {
-    let root = root(&store, &project_id)?;
+    let root = crate::repos::focus(&store, &project_id)?.root;
     crate::github::blocking(move || {
         let text = git(
             &root,
@@ -408,7 +469,7 @@ pub async fn scm_branches(store: State<'_, Store>, project_id: String) -> Result
 /// Switches to a branch: a new one from HEAD with `create`, a remote's as a local branch that tracks it.
 #[tauri::command]
 pub async fn scm_checkout(store: State<'_, Store>, project_id: String, name: String, create: bool) -> Result<()> {
-    let root = root(&store, &project_id)?;
+    let root = crate::repos::focus(&store, &project_id)?.root;
     if name.trim().is_empty() || name.starts_with('-') {
         return Err("That is not a branch name.".into());
     }
@@ -475,5 +536,29 @@ mod tests {
         assert_eq!((scm.branch.as_deref(), scm.has_commits), (Some("main"), false));
         let scm = parse("## HEAD (no branch)\0");
         assert_eq!((scm.branch, scm.upstream), (None, None));
+    }
+
+    #[test]
+    fn paths_find_their_repository_below_a_parent_folder() {
+        let dir = std::env::temp_dir().join(format!("ava-scm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("api/.git")).unwrap();
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        assert_eq!(
+            locate(&dir, "api/src/main.rs"),
+            (dir.join("api"), "src/main.rs".to_owned())
+        );
+        assert_eq!(locate(&dir, "notes/todo.md"), (dir.clone(), "notes/todo.md".to_owned()));
+        assert_eq!(
+            locate(&dir.join("api"), "src/main.rs"),
+            (dir.join("api"), "src/main.rs".to_owned())
+        );
+        let groups = paths(&dir, &["api/a.rs".into(), "api/b.rs".into()]).unwrap();
+        assert_eq!(groups, [(dir.join("api"), vec!["a.rs".to_owned(), "b.rs".to_owned()])]);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let mut scm = parse("## main\0 M src/x.rs\0R  to.rs\0from.rs\0");
+        prefix(&mut scm, "api/");
+        assert_eq!(scm.changes[0].path, "api/src/x.rs");
+        assert_eq!(scm.staged[0].from.as_deref(), Some("api/from.rs"));
     }
 }

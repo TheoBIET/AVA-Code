@@ -1,0 +1,526 @@
+//! What the agents are doing, as one stream of structured events (WF-6): Claude Code's hooks (given at launch with
+//! `--settings`, they post to `127.0.0.1:9130/events`), Codex's `notify`, the workforce's MCP calls, and AVA's own
+//! terminals starting and ending. Never read from a terminal's output.
+//!
+//! The last `KEPT` events stay in memory, every event is appended to `<app data>/events/YYYY-MM-DD.jsonl` (today's
+//! file is read back at start), and each goes to the UI as `agent-event`. A member's state (working, waiting,
+//! blocked, idle, offline) is derived from its last events.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::agents::AgentKind;
+
+const KEPT: usize = 2000;
+/// With no event for this long, a working member is idle.
+const QUIET_MS: u64 = 15 * 60 * 1000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEvent {
+    pub id: u64,
+    pub at: u64,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub member_id: Option<String>,
+    /// The folder the agent works in: a session's worktree, or the project's folder.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<AgentKind>,
+    /// `started`, `prompt`, `reading`, `editing`, `testing`, `deploying`, `running`, `searching`, `delegating`, `tool`, `waiting`,
+    /// `idle`, `ended`, `claimed`, `assigned`, `completed`, `blocked`, `reviewRequested`, `handoff`, `delegated`,
+    /// `message`, `result`.
+    pub kind: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    /// For messages: the recipient.
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// An event before it gets its id and time.
+#[derive(Debug, Clone, Default)]
+pub struct NewEvent {
+    pub project_id: Option<String>,
+    pub member_id: Option<String>,
+    pub cwd: Option<String>,
+    pub runtime: Option<AgentKind>,
+    pub kind: String,
+    pub detail: Option<String>,
+    pub task_id: Option<String>,
+    pub to: Option<String>,
+}
+
+pub struct Events {
+    dir: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    next: u64,
+    list: VecDeque<AgentEvent>,
+}
+
+impl Events {
+    /// Starts with today's events, read back from its file.
+    pub fn open(dir: PathBuf) -> Self {
+        let mut inner = Inner::default();
+        if let Ok(text) = std::fs::read_to_string(dir.join(file_name(crate::projects::now()))) {
+            for event in text.lines().filter_map(|l| serde_json::from_str::<AgentEvent>(l).ok()) {
+                inner.next = inner.next.max(event.id);
+                inner.list.push_back(event);
+            }
+            while inner.list.len() > KEPT {
+                inner.list.pop_front();
+            }
+        }
+        Self {
+            dir,
+            inner: Mutex::new(inner),
+        }
+    }
+
+    fn push(&self, new: NewEvent) -> AgentEvent {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.next += 1;
+        let event = AgentEvent {
+            id: inner.next,
+            at: crate::projects::now(),
+            project_id: new.project_id,
+            member_id: new.member_id,
+            cwd: new.cwd,
+            runtime: new.runtime,
+            kind: new.kind,
+            detail: new.detail,
+            task_id: new.task_id,
+            to: new.to,
+        };
+        inner.list.push_back(event.clone());
+        if inner.list.len() > KEPT {
+            inner.list.pop_front();
+        }
+        drop(inner);
+        let _ = std::fs::create_dir_all(&self.dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.join(file_name(event.at)))
+            && let Ok(line) = serde_json::to_string(&event)
+        {
+            let _ = writeln!(file, "{line}");
+        }
+        event
+    }
+
+    fn list(&self) -> Vec<AgentEvent> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .list
+            .iter()
+            .cloned()
+            .collect()
+    }
+}
+
+fn file_name(at: u64) -> String {
+    let day = chrono::DateTime::from_timestamp_millis(i64::try_from(at).unwrap_or(0))
+        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    format!("{day}.jsonl")
+}
+
+/// Records an event and tells the UI. Nothing when the stream is not set up (tests).
+pub fn record(app: &AppHandle, event: NewEvent) {
+    let Some(events) = app.try_state::<Events>() else {
+        return;
+    };
+    let event = events.push(event);
+    let _ = app.emit("agent-event", &event);
+}
+
+/// The last events, newest last: of a project, of a member, or all.
+#[tauri::command]
+pub fn agent_events(
+    events: State<'_, Events>,
+    project_id: Option<String>,
+    member_id: Option<String>,
+    limit: Option<usize>,
+) -> Vec<AgentEvent> {
+    let mut list: Vec<AgentEvent> = events
+        .list()
+        .into_iter()
+        .filter(|e| project_id.is_none() || e.project_id == project_id)
+        .filter(|e| member_id.is_none() || e.member_id == member_id)
+        .collect();
+    let limit = limit.unwrap_or(200);
+    if list.len() > limit {
+        list.drain(..list.len() - limit);
+    }
+    list
+}
+
+/// What a member is doing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Presence {
+    Working,
+    Waiting,
+    Blocked,
+    Idle,
+    Offline,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberState {
+    pub state: Presence,
+    /// Its last event.
+    pub last: Option<AgentEvent>,
+    /// Its agents running now, in AVA's terminals.
+    pub running: u32,
+}
+
+/// Every member's state, by member id.
+#[tauri::command]
+pub fn member_states(events: State<'_, Events>) -> HashMap<String, MemberState> {
+    states(&events.list(), crate::projects::now())
+}
+
+pub(crate) fn states(events: &[AgentEvent], now: u64) -> HashMap<String, MemberState> {
+    let mut out: HashMap<String, MemberState> = HashMap::new();
+    // Agents running, counted by the folders they started and ended in.
+    let mut open: HashMap<(String, Option<String>), i64> = HashMap::new();
+    for event in events {
+        let Some(member) = &event.member_id else { continue };
+        let entry = out.entry(member.clone()).or_insert(MemberState {
+            state: Presence::Offline,
+            last: None,
+            running: 0,
+        });
+        let key = (member.clone(), event.cwd.clone());
+        match event.kind.as_str() {
+            "started" => *open.entry(key).or_default() += 1,
+            "ended" => {
+                let n = open.entry(key).or_default();
+                *n = (*n - 1).max(0);
+            }
+            _ => {}
+        }
+        entry.state = match event.kind.as_str() {
+            "ended" => Presence::Offline,
+            "blocked" => Presence::Blocked,
+            "waiting" => Presence::Waiting,
+            "idle" | "completed" | "result" => Presence::Idle,
+            // Messages and assignments others make about it do not change what it does.
+            "message" | "assigned" | "delegated" | "handoff" | "reviewRequested" => entry.state,
+            _ => Presence::Working,
+        };
+        entry.last = Some(event.clone());
+    }
+    for ((member, _), n) in open {
+        if let Some(state) = out.get_mut(&member) {
+            state.running += u32::try_from(n.max(0)).unwrap_or(0);
+        }
+    }
+    for state in out.values_mut() {
+        let quiet = state.last.as_ref().is_some_and(|e| now.saturating_sub(e.at) > QUIET_MS);
+        if state.state == Presence::Working && quiet {
+            state.state = Presence::Idle;
+        }
+        // A member said running with no agent left was cut off (AVA restarted, the terminal closed).
+        if state.running == 0 && matches!(state.state, Presence::Working | Presence::Waiting | Presence::Idle) {
+            let ended_last = state.last.as_ref().is_some_and(|e| e.kind == "ended");
+            if ended_last {
+                state.state = Presence::Offline;
+            }
+        }
+    }
+    out
+}
+
+/// A Claude Code hook's payload (its stdin), as an event: `None` for hooks that say nothing worth showing.
+pub(crate) fn from_claude_hook(body: &Value) -> Option<(String, Option<String>)> {
+    let text = |key: &str| body.get(key).and_then(Value::as_str);
+    let input = |key: &str| body.pointer(&format!("/tool_input/{key}")).and_then(Value::as_str);
+    let short = |s: &str, n: usize| {
+        let mut out: String = s.lines().next().unwrap_or_default().chars().take(n).collect();
+        if out.len() < s.len() {
+            out.push('…');
+        }
+        out
+    };
+    let file = || input("file_path").or_else(|| input("notebook_path")).map(file_label);
+    Some(match text("hook_event_name")? {
+        "SessionStart" => ("started".into(), text("source").map(str::to_owned)),
+        "SessionEnd" => ("ended".into(), text("reason").map(str::to_owned)),
+        "UserPromptSubmit" => ("prompt".into(), text("prompt").map(|p| short(p, 120))),
+        "Notification" => ("waiting".into(), text("message").map(|m| short(m, 120))),
+        "Stop" => ("idle".into(), None),
+        "PreToolUse" => {
+            let tool = text("tool_name")?;
+            match tool {
+                "Read" | "NotebookRead" => ("reading".into(), file()),
+                "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ("editing".into(), file()),
+                "Grep" | "Glob" | "LS" => ("searching".into(), input("pattern").map(|p| short(p, 80))),
+                "WebFetch" | "WebSearch" => (
+                    "researching".into(),
+                    input("url").or(input("query")).map(|q| short(q, 80)),
+                ),
+                "Task" | "Agent" => ("delegating".into(), input("description").map(|d| short(d, 80))),
+                "Bash" => {
+                    let command = input("command").unwrap_or_default();
+                    let kind = if is_test(command) {
+                        "testing"
+                    } else if is_deploy(command) {
+                        "deploying"
+                    } else {
+                        "running"
+                    };
+                    (kind.into(), Some(short(command, 100)))
+                }
+                // The workforce's own tools record their events themselves.
+                t if t.starts_with("mcp__ava-boards__") => return None,
+                t => ("tool".into(), Some(t.trim_start_matches("mcp__").to_owned())),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// `src/lib/api.ts` from `/Users/x/app/src/lib/api.ts`: the last three parts.
+fn file_label(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    parts[parts.len().saturating_sub(3)..].join("/")
+}
+
+/// Whether a shell command runs tests.
+fn is_test(command: &str) -> bool {
+    const TESTS: [&str; 12] = [
+        "cargo test",
+        "cargo nextest",
+        "pnpm test",
+        "npm test",
+        "yarn test",
+        "vitest",
+        "jest",
+        "pytest",
+        "go test",
+        "playwright test",
+        "bun test",
+        "deno test",
+    ];
+    TESTS.iter().any(|t| command.contains(t))
+}
+
+/// Whether a shell command ships something: a push, a release, a publish, a deploy. The room shows it as a launch.
+fn is_deploy(command: &str) -> bool {
+    const DEPLOYS: [&str; 15] = [
+        "git push",
+        "gh release",
+        "vercel deploy",
+        "netlify deploy",
+        "fly deploy",
+        "wrangler deploy",
+        "railway up",
+        "npm publish",
+        "pnpm publish",
+        "cargo publish",
+        "docker push",
+        "kubectl apply",
+        "terraform apply",
+        "yarn publish",
+        "helm upgrade",
+    ];
+    DEPLOYS.iter().any(|d| command.contains(d))
+}
+
+/// A hook or notification posted to `/events`: the caller's project and member come from its headers.
+pub(crate) fn posted(app: &AppHandle, body: &Value, project: Option<&str>, member: Option<&str>) {
+    let (kind, detail) = if body.get("hook_event_name").is_some() {
+        match from_claude_hook(body) {
+            Some(found) => found,
+            None => return,
+        }
+    } else if body.get("type").and_then(Value::as_str) == Some("agent-turn-complete") {
+        // Codex's `notify`.
+        let said = body
+            .get("last-assistant-message")
+            .and_then(Value::as_str)
+            .map(|m| m.chars().take(140).collect());
+        ("idle".to_owned(), said)
+    } else {
+        return;
+    };
+    let runtime = if body.get("hook_event_name").is_some() {
+        Some(AgentKind::Claude)
+    } else {
+        Some(AgentKind::Codex)
+    };
+    record(
+        app,
+        NewEvent {
+            project_id: project.map(str::to_owned),
+            member_id: member.map(str::to_owned),
+            cwd: body.get("cwd").and_then(Value::as_str).map(str::to_owned),
+            runtime,
+            kind,
+            detail,
+            ..Default::default()
+        },
+    );
+}
+
+/// The command a hook runs: it posts its payload to AVA, quietly, and never holds the agent up.
+fn hook_command() -> String {
+    format!(
+        "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
+         -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
+         --data-binary @- http://127.0.0.1:{port}/events || true",
+        project = crate::board::PROJECT_VARIABLE,
+        port = crate::board::PORT
+    )
+}
+
+/// Claude Code's `--settings`: hooks that tell AVA what it does.
+pub(crate) fn claude_settings() -> String {
+    let hook = serde_json::json!([{ "hooks": [{ "type": "command", "command": hook_command(), "timeout": 5 }] }]);
+    let tools = serde_json::json!([{ "matcher": "*", "hooks": [{ "type": "command", "command": hook_command(), "timeout": 5 }] }]);
+    serde_json::json!({
+        "hooks": {
+            "SessionStart": hook,
+            "SessionEnd": hook,
+            "UserPromptSubmit": hook,
+            "Notification": hook,
+            "Stop": hook,
+            "PreToolUse": tools,
+        }
+    })
+    .to_string()
+}
+
+/// Codex's `notify`, as a `-c` value: its JSON comes as the last argument, posted to AVA.
+pub(crate) fn codex_notify() -> String {
+    let script = format!(
+        "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
+         -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
+         --data-binary \"$1\" http://127.0.0.1:{port}/events || true",
+        project = crate::board::PROJECT_VARIABLE,
+        port = crate::board::PORT
+    );
+    let quoted = serde_json::to_string(&script).unwrap_or_default();
+    format!("notify=[\"sh\", \"-c\", {quoted}, \"ava-notify\"]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn event(id: u64, at: u64, member: &str, kind: &str, cwd: &str) -> AgentEvent {
+        AgentEvent {
+            id,
+            at,
+            project_id: Some("p".into()),
+            member_id: Some(member.into()),
+            cwd: Some(cwd.into()),
+            runtime: None,
+            kind: kind.into(),
+            detail: None,
+            task_id: None,
+            to: None,
+        }
+    }
+
+    #[test]
+    fn reads_claude_hooks() {
+        let edit = json!({
+            "hook_event_name": "PreToolUse", "tool_name": "Edit",
+            "tool_input": { "file_path": "/Users/x/app/src/lib/api.ts" }, "cwd": "/w"
+        });
+        assert_eq!(
+            from_claude_hook(&edit),
+            Some(("editing".into(), Some("src/lib/api.ts".into())))
+        );
+        let test = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "cargo test --workspace" } });
+        assert_eq!(from_claude_hook(&test).map(|e| e.0), Some("testing".into()));
+        let push = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "git push origin apple-pay" } });
+        assert_eq!(from_claude_hook(&push).map(|e| e.0), Some("deploying".into()));
+        let ls = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "ls -la" } });
+        assert_eq!(from_claude_hook(&ls).map(|e| e.0), Some("running".into()));
+        let mcp = json!({ "hook_event_name": "PreToolUse", "tool_name": "mcp__ava-boards__claim_task" });
+        assert_eq!(from_claude_hook(&mcp), None, "the MCP call records itself");
+        let ask = json!({ "hook_event_name": "Notification", "message": "Claude needs your permission to use Bash" });
+        assert_eq!(from_claude_hook(&ask).map(|e| e.0), Some("waiting".into()));
+        assert_eq!(from_claude_hook(&json!({ "hook_event_name": "PostToolUse" })), None);
+    }
+
+    #[test]
+    fn derives_member_states() {
+        let now = 10_000_000;
+        let events = vec![
+            event(1, now - 1000, "dev", "started", "/s1"),
+            event(2, now - 900, "dev", "editing", "/s1"),
+            event(3, now - 800, "qa", "started", "/s2"),
+            event(4, now - 700, "qa", "blocked", "/s2"),
+            event(5, now - 600, "qa", "message", "/s2"),
+            event(6, now - 500, "old", "started", "/s3"),
+            event(7, now - 400, "old", "ended", "/s3"),
+            event(8, now - QUIET_MS - 10, "sleepy", "started", "/s4"),
+        ];
+        let states = states(&events, now);
+        assert_eq!(states["dev"].state, Presence::Working);
+        assert_eq!(states["dev"].running, 1);
+        assert_eq!(
+            states["qa"].state,
+            Presence::Blocked,
+            "a message about it keeps it blocked"
+        );
+        assert_eq!(states["old"].state, Presence::Offline);
+        assert_eq!(states["old"].running, 0);
+        assert_eq!(states["sleepy"].state, Presence::Idle);
+    }
+
+    #[test]
+    fn keeps_and_reloads_today() {
+        let dir = std::env::temp_dir().join(format!("ava-events-{}", uuid::Uuid::new_v4()));
+        let events = Events::open(dir.clone());
+        events.push(NewEvent {
+            kind: "started".into(),
+            member_id: Some("m".into()),
+            ..Default::default()
+        });
+        let again = Events::open(dir.clone());
+        assert_eq!(again.list().len(), 1);
+        let next = again.push(NewEvent {
+            kind: "ended".into(),
+            ..Default::default()
+        });
+        assert_eq!(next.id, 2, "ids go on after a restart");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hooks_never_hold_the_agent_up() {
+        let settings: Value = serde_json::from_str(&claude_settings()).unwrap();
+        let command = settings
+            .pointer("/hooks/PreToolUse/0/hooks/0/command")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert!(command.contains("-m 2") && command.ends_with("|| true"));
+        assert!(command.contains("${AVA_PROJECT_ID:-}") && command.contains("${AVA_MEMBER_ID:-}"));
+        assert!(codex_notify().starts_with("notify=[\"sh\", \"-c\", \""));
+    }
+}

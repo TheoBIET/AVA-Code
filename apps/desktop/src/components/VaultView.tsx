@@ -1,58 +1,70 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, ChevronRight, ExternalLink, FileText, FolderOpen, Link2, Lock, Search } from 'lucide-react';
+import {
+  Brain,
+  ExternalLink,
+  FolderOpen,
+  Link2,
+  ListCollapse,
+  Lock,
+  Network,
+  PanelRight,
+  Search,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { type VaultNote, api, errorMessage } from '@/lib/api';
-import { loadSettings, useSettingValue } from '@/lib/appearance';
-import { formatAgo } from '@/lib/format';
+import { type VaultGraph as Graph, type VaultNote, api, errorMessage } from '@/lib/api';
+import { setSetting, useSettingValue } from '@/lib/appearance';
+import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
+import { newNotePath, ownedByHermes, projectSlug, resolveNote } from '@/lib/vaultLinks';
 
+import { FileIcon } from './FileExplorer';
 import { useHermesInstall } from './HermesView';
 import { MarkdownEditor } from './MarkdownEditor';
-import { VAULT_KEY, VaultSyncBar } from './MemoryView';
+import { HermesEntries, VAULT_KEY, VaultSyncBar } from './MemoryView';
+import { NotesPanel, NoteTree, noteMenu, useNotesPanel } from './NoteTree';
+import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
-import { Button } from './ui';
-
-/** The vault's sections, in the order agents read them (AGENTS.md), then the rest. */
-const SECTIONS: { prefix: string; label: string }[] = [
-  { prefix: 'shared/', label: 'Shared' },
-  { prefix: 'projects/', label: 'Projects' },
-  { prefix: 'journal/', label: 'Journal' },
-  { prefix: 'inbox/', label: 'Inbox' },
-  { prefix: 'agents/', label: 'Agents' },
-  { prefix: 'research/', label: 'Research' },
-  { prefix: 'skills/', label: 'Skills' },
-  { prefix: '_meta/', label: 'Schema' },
-  { prefix: '', label: 'Vault' },
-];
-
-/** Hermes's core memory: only its memory tool writes it (`§`-separated entries). */
-const ownedByHermes = (path: string) => /^agents\/[^/]+\/(MEMORY|USER)\.md$/.test(path);
+import { Button, IconButton } from './ui';
+import { VaultGraph } from './VaultGraph';
+import { VaultSwitcher } from './VaultSwitcher';
 
 /**
  * The Home's Memory tab: the agents' Obsidian vault, which Hermes owns. Its shared memory, a folder per project, the
  * journals, the inbox of proposals Hermes consolidates every night, and what Hermes remembers; whether Hermes sees it
  * (mounted at /vault), and its sync with GitHub.
  */
-export function VaultView() {
+export function VaultView({ project }: { project?: string }) {
+  const { confirm } = useOverlay();
+  const slug = project ? projectSlug(project) : null;
   const saved = useSettingValue(VAULT_KEY);
   const [picked, setPicked] = useState<string | null>(null);
   const vault = picked ?? (typeof saved === 'string' && saved ? saved : null);
   const [notes, setNotes] = useState<VaultNote[] | null>(null);
   const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
   const [filter, setFilter] = useState('');
+  const [graph, setGraph] = useState<Graph | null>(null);
+  const [mode, setMode] = useState<'note' | 'graph'>('note');
+  const [tag, setTag] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hermes = useHermesInstall();
   const docker = hermes.install?.id.startsWith('docker:') ? hermes.install.id : null;
   // The folder Hermes sees as /vault: undefined while reading.
   const [linked, setLinked] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
+  const [collapse, setCollapse] = useState(0);
+  const [showPanel, togglePanel] = useNotesPanel();
 
   const load = useCallback(() => {
     if (!vault) return;
     api.vaultNotes(vault).then(setNotes, (e) => setError(errorMessage(e)));
+    api.vaultGraph(vault).then(setGraph, () => setGraph(null));
   }, [vault]);
   useEffect(() => {
     setNotes(null);
+    setGraph(null);
     setOpen(null);
     load();
   }, [load]);
@@ -77,16 +89,60 @@ export function VaultView() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [notes]);
 
+  // ⌘O: go to a note.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'o' || !vault) return;
+      e.preventDefault();
+      setSwitching(true);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [vault]);
+
+  const goTo = (path: string) => {
+    setMode('note');
+    show(path);
+  };
+
+  const paths = useMemo(() => (notes ?? []).map((n) => n.path), [notes]);
+  const exists = useCallback((target: string) => resolveNote(target, paths) !== null, [paths]);
+
+  // A [[wikilink]]: opens the note, or makes it after asking when it does not exist.
+  async function followLink(target: string) {
+    if (!vault || !notes) return;
+    const found = resolveNote(target, paths);
+    if (found) return goTo(found);
+    const path = newNotePath(target, open?.path ?? '');
+    const ok = await confirm({
+      title: `Create “${target}”?`,
+      body: `No note has this name yet. It will be made at ${path}.`,
+      confirmLabel: 'Create',
+    });
+    if (!ok) return;
+    const title = target.split('/').pop() ?? target;
+    const text = `# ${title}\n`;
+    const before = open;
+    await optimistic({
+      apply: () => {
+        setMode('note');
+        setOpen({ path, text });
+      },
+      call: () => api.writeVaultNote(vault, path, text),
+      commit: load,
+      rollback: () => setOpen(before),
+      error: `Couldn’t create “${target}”`,
+    });
+  }
+
   async function link(folder: string | null) {
     if (!docker) return;
     setBusy(folder ? 'Giving Hermes the vault: it restarts…' : 'Taking the vault back from Hermes: it restarts…');
-    setError(null);
-    try {
-      await api.hermesLinkVault(docker, folder);
-      setLinked(folder);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await optimistic({
+      call: () => api.hermesLinkVault(docker, folder),
+      commit: () => setLinked(folder),
+      error: folder ? 'Couldn’t give Hermes the vault' : 'Couldn’t take the vault back from Hermes',
+    });
     setBusy(null);
   }
 
@@ -94,24 +150,27 @@ export function VaultView() {
     const folder = await api.pickVault();
     if (!folder) return;
     setPicked(folder);
-    await api.setSetting(VAULT_KEY, folder);
-    await loadSettings();
+    await setSetting(VAULT_KEY, folder);
     // The vault belongs to Hermes: it gets it at once when it runs in Docker.
     if (docker) await link(folder);
   }
 
-  const groups = useMemo(() => {
-    const query = filter.trim().toLowerCase();
-    const shown = (notes ?? []).filter((n) => !query || n.path.toLowerCase().includes(query));
-    const taken = new Set<string>();
-    return SECTIONS.map(({ prefix, label }) => {
-      const inside = shown
-        .filter((n) => !taken.has(n.path) && n.path.startsWith(prefix))
-        .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
-      for (const n of inside) taken.add(n.path);
-      return { label, prefix, notes: inside };
-    }).filter((g) => g.notes.length > 0);
-  }, [notes, filter]);
+  const tags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of graph?.nodes ?? []) for (const t of n.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
+  }, [graph]);
+  const listed = useMemo(() => {
+    if (!tag || !graph) return notes ?? [];
+    const withTag = new Set(graph.nodes.filter((n) => n.tags.includes(tag)).map((n) => n.path));
+    return (notes ?? []).filter((n) => withTag.has(n.path));
+  }, [notes, graph, tag]);
+  const backlinks = useMemo(() => {
+    if (!open || !graph) return [];
+    const from = new Set(graph.edges.filter((e) => e.to === open.path).map((e) => e.from));
+    return graph.nodes.filter((n) => from.has(n.path));
+  }, [open, graph]);
+  const openTags = graph?.nodes.find((n) => n.path === open?.path)?.tags ?? [];
 
   if (!vault) {
     return (
@@ -135,100 +194,218 @@ export function VaultView() {
   }
 
   const readOnly = open ? ownedByHermes(open.path) : false;
-  return (
-    <div className="flex min-h-0 flex-1 animate-enter">
-      <aside className="flex w-72 shrink-0 flex-col border-r border-border">
-        <div className="flex items-center gap-2 px-3 pt-3 pb-2">
-          <span className="min-w-0 flex-1 truncate font-medium" title={vault}>
-            {vault.split('/').pop()}
-          </span>
+  const panel = (
+    <NotesPanel label="Vault notes">
+      <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+        <span className="min-w-0 flex-1 truncate text-xs font-medium" title={vault}>
+          {vault.split('/').pop()}
+        </span>
+        <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
+          <ListCollapse />
+        </IconButton>
+        <IconButton
+          label="Open in Obsidian"
+          size="sm"
+          onClick={() =>
+            void openUrl(`obsidian://open?path=${encodeURIComponent(`${vault}/${open?.path ?? 'Home.md'}`)}`)
+          }
+        >
+          <ExternalLink />
+        </IconButton>
+      </div>
+      <HermesLink
+        vault={vault}
+        linked={linked}
+        hasHermes={hermes.installs === null ? null : docker !== null}
+        busy={busy}
+        onLink={(folder) => void link(folder)}
+      />
+      <div className="relative mx-2 mb-1.5">
+        <input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && setFilter('')}
+          placeholder="Filter notes"
+          aria-label="Filter notes"
+          className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+        />
+        {filter && (
           <button
             type="button"
-            title="Open in Obsidian"
-            aria-label="Open in Obsidian"
-            onClick={() =>
-              void openUrl(`obsidian://open?path=${encodeURIComponent(`${vault}/${open?.path ?? 'Home.md'}`)}`)
-            }
-            className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+            aria-label="Clear the filter"
+            onClick={() => setFilter('')}
+            className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
           >
-            <ExternalLink className="size-3.5" />
+            <X className="size-3.5" />
           </button>
-        </div>
-        <HermesLink
-          vault={vault}
-          linked={linked}
-          hasHermes={hermes.installs === null ? null : docker !== null}
-          busy={busy}
-          onLink={(folder) => void link(folder)}
-        />
-        <label className="mx-3 mb-1 flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted focus-within:border-accent">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter notes"
-            aria-label="Filter notes"
-            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-faint"
-          />
-        </label>
-        {!notes && !error && <SkeletonList dense rows={8} label="Reading the vault" />}
-        <nav className="min-h-0 flex-1 overflow-y-auto pb-2" aria-label="Vault notes">
-          {groups.map((group) => (
-            <Section
-              key={group.label}
-              label={group.label}
-              prefix={group.prefix}
-              notes={group.notes}
-              open={open?.path ?? null}
-              onShow={show}
-            />
+        )}
+      </div>
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-2 pb-1.5" aria-label="Tags">
+          {tags.map(([name, count]) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={tag === name}
+              onClick={() => setTag(tag === name ? null : name)}
+              className="rounded-full border border-border px-1.5 text-[11px] text-muted hover:bg-hover aria-pressed:border-accent aria-pressed:text-accent"
+            >
+              #{name} <span className="text-faint tabular-nums">{count}</span>
+            </button>
           ))}
-        </nav>
-        <VaultSyncBar vault={vault} />
-        <button
-          type="button"
-          onClick={() => void choose()}
-          className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
-          title={vault}
-        >
-          Change the vault…
-        </button>
-      </aside>
-      <div className="min-w-0 flex-1 overflow-y-auto">
+        </div>
+      )}
+      {!notes && !error && <SkeletonList dense rows={8} label="Reading the vault" />}
+      {notes && (
+        <NoteTree
+          notes={listed}
+          selected={open?.path ?? null}
+          onSelect={goTo}
+          pinned={slug ? `projects/${slug}` : null}
+          filter={filter}
+          storageKey="ava.vault.open"
+          readOnly={ownedByHermes}
+          label="Vault notes"
+          collapse={collapse}
+          menu={(row) => noteMenu(vault, row, goTo)}
+        />
+      )}
+      <VaultSyncBar vault={vault} />
+      <button
+        type="button"
+        onClick={() => void choose()}
+        className="truncate border-t border-border px-3 py-2 text-left text-xs text-faint hover:text-foreground"
+        title={vault}
+      >
+        Change the vault…
+      </button>
+    </NotesPanel>
+  );
+  return (
+    <div className="flex min-h-0 flex-1 animate-enter">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-3">
+          <ModeButton on={mode === 'note'} onClick={() => setMode('note')}>
+            Note
+          </ModeButton>
+          <ModeButton on={mode === 'graph'} onClick={() => setMode('graph')}>
+            <Network className="size-3.5" /> Graph
+          </ModeButton>
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={() => setSwitching(true)}
+            className="flex h-6 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
+          >
+            <Search className="size-3" /> Go to a note <kbd className="font-sans text-faint">{keyLabel('⌘O')}</kbd>
+          </button>
+          <IconButton
+            label={showPanel ? 'Hide the notes' : 'Show the notes'}
+            size="sm"
+            aria-pressed={showPanel}
+            onClick={togglePanel}
+          >
+            <PanelRight />
+          </IconButton>
+        </div>
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
-        {open && (
-          <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">
-            <p className="flex items-center gap-1.5 font-mono text-xs text-faint">
-              {readOnly && <Lock className="size-3" />}
-              {open.path}
-              {readOnly && <span className="font-sans">· written by Hermes’s memory tool only</span>}
-            </p>
-            {readOnly ? (
-              <ul className="flex flex-col gap-2">
-                {open.text
-                  .split('§')
-                  .map((entry) => entry.trim())
-                  .filter(Boolean)
-                  .map((entry) => (
-                    <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
-                      {entry}
-                    </li>
+        {mode === 'graph' && graph && (
+          <VaultGraph
+            graph={graph}
+            project={slug}
+            selected={open?.path ?? null}
+            onOpen={goTo}
+            tag={tag}
+            onTag={setTag}
+          />
+        )}
+        {mode === 'graph' && !graph && <SkeletonList dense rows={4} label="Reading the links" />}
+        {mode === 'note' && open && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">
+              <p className="flex items-center gap-1.5 font-mono text-xs text-faint">
+                {readOnly && <Lock className="size-3" />}
+                {open.path}
+                {readOnly && <span className="font-sans">· written by Hermes’s memory tool only</span>}
+              </p>
+              {openTags.length > 0 && (
+                <p className="flex flex-wrap gap-1">
+                  {openTags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTag(t)}
+                      className="rounded-full border border-border px-1.5 text-[11px] text-muted hover:bg-hover"
+                    >
+                      #{t}
+                    </button>
                   ))}
-              </ul>
-            ) : (
-              <MarkdownEditor
-                label={open.path}
-                value={open.text}
-                onSave={(text) => {
-                  setOpen({ path: open.path, text });
-                  void api.writeVaultNote(vault, open.path, text).then(load, (e) => setError(errorMessage(e)));
-                }}
-              />
-            )}
+                </p>
+              )}
+              {readOnly ? (
+                <HermesEntries text={open.text} />
+              ) : (
+                <MarkdownEditor
+                  label={open.path}
+                  value={open.text}
+                  onWikilink={(target) => void followLink(target)}
+                  wikilinkExists={exists}
+                  onSave={(text) => {
+                    setOpen({ path: open.path, text });
+                    // What was typed stays in the editor; Retry saves it again.
+                    void optimistic({
+                      call: () => api.writeVaultNote(vault, open.path, text),
+                      commit: load,
+                      error: 'Couldn’t save the note',
+                      id: `note:${open.path}`,
+                    });
+                  }}
+                />
+              )}
+              {backlinks.length > 0 && (
+                <section aria-label="Backlinks" className="mt-6 border-t border-border pt-3">
+                  <h2 className="mb-1 text-[11px] font-medium text-faint">
+                    Linked from <span className="font-normal tabular-nums">{backlinks.length}</span>
+                  </h2>
+                  <ul>
+                    {backlinks.map((n) => (
+                      <li key={n.path}>
+                        <button
+                          type="button"
+                          onClick={() => goTo(n.path)}
+                          className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-[13px] hover:bg-hover"
+                        >
+                          <FileIcon name={`${n.title}.md`} className="size-4" />
+                          <span className="truncate">{n.title}</span>
+                          <span className="min-w-0 flex-1 truncate text-xs text-faint">{n.path}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
           </div>
         )}
       </div>
+      {showPanel && panel}
+      {switching && (
+        <VaultSwitcher vault={vault} recent={notes ?? []} onOpen={goTo} onClose={() => setSwitching(false)} />
+      )}
     </div>
+  );
+}
+
+function ModeButton({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted hover:bg-hover hover:text-foreground aria-pressed:bg-hover aria-pressed:text-foreground"
+    >
+      {children}
+    </button>
   );
 }
 
@@ -257,7 +434,9 @@ function HermesLink({
     );
   }
   if (!hasHermes) {
-    return <p className={`${frame} text-muted`}>No Hermes in Docker yet: install it from the Hermes tab to own it.</p>;
+    return (
+      <p className={`${frame} text-muted`}>No Hermes in Docker yet: install it from the Configuration tab to own it.</p>
+    );
   }
   if (linked === vault) {
     return (
@@ -283,64 +462,5 @@ function HermesLink({
         <Link2 /> Give it to Hermes (restarts it)
       </Button>
     </div>
-  );
-}
-
-/** One of the vault's top folders, folded open; a project's notes are shown under its folder name. */
-function Section({
-  label,
-  prefix,
-  notes,
-  open,
-  onShow,
-}: {
-  label: string;
-  prefix: string;
-  notes: VaultNote[];
-  open: string | null;
-  onShow: (path: string) => void;
-}) {
-  const [folded, setFolded] = useState(prefix === '_meta/' || prefix === 'skills/');
-  return (
-    <section className="mt-1">
-      <button
-        type="button"
-        aria-expanded={!folded}
-        onClick={() => setFolded((f) => !f)}
-        className="flex w-full items-center gap-1 px-3 py-1 text-left text-[11px] font-medium tracking-wide text-faint uppercase hover:text-muted"
-      >
-        <ChevronRight className={`size-3 transition-transform ${folded ? '' : 'rotate-90'}`} />
-        <span className="flex-1">{label}</span>
-        <span className="font-normal tabular-nums">{notes.length}</span>
-      </button>
-      {!folded && (
-        <ul>
-          {notes.map((note) => {
-            const rest = note.path.slice(prefix.length);
-            const folder = rest.includes('/') ? rest.slice(0, rest.lastIndexOf('/')) : '';
-            return (
-              <li key={note.path}>
-                <button
-                  type="button"
-                  aria-current={open === note.path}
-                  title={note.path}
-                  onClick={() => onShow(note.path)}
-                  className="flex w-full items-center gap-2 py-1 pr-3 pl-6 text-left text-[13px] hover:bg-hover/70 aria-[current=true]:bg-hover"
-                >
-                  {ownedByHermes(note.path) ? (
-                    <Lock className="size-3.5 shrink-0 text-faint" />
-                  ) : (
-                    <FileText className="size-3.5 shrink-0 text-faint" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{note.title}</span>
-                  {folder && <span className="max-w-24 shrink-0 truncate text-xs text-faint">{folder}</span>}
-                  {!folder && <span className="shrink-0 text-xs text-faint">{formatAgo(note.modified)}</span>}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
   );
 }

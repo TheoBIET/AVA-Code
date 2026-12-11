@@ -15,6 +15,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type Project, type SearchHit, type SearchResult, api, errorMessage } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { baseName } from '@/lib/format';
+import { keyLabel } from '@/lib/platform';
 import type { OpenOptions } from '@/lib/useEditor';
 
 import { FileIcon } from './FileExplorer';
@@ -232,7 +233,7 @@ export function SearchPanel({
             <ChevronRight className={`size-3.5 transition-transform duration-100 ${replacing ? 'rotate-90' : ''}`} />
           </button>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex h-7 items-center rounded-md border border-border bg-window pr-0.5 focus-within:border-accent">
+            <div className="flex h-7 items-center rounded-control border border-border-strong bg-panel pr-0.5 focus-within:border-accent">
               <input
                 ref={input}
                 aria-label="Search in files"
@@ -242,13 +243,17 @@ export function SearchPanel({
                 onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
                 className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs outline-none placeholder:text-faint"
               />
-              <Toggle label="Match case (⌥⌘C)" on={caseSensitive} onClick={() => setCaseSensitive((v) => !v)}>
+              <Toggle
+                label={keyLabel('Match case (⌥⌘C)')}
+                on={caseSensitive}
+                onClick={() => setCaseSensitive((v) => !v)}
+              >
                 <CaseSensitive />
               </Toggle>
-              <Toggle label="Match whole word (⌥⌘W)" on={wholeWord} onClick={() => setWholeWord((v) => !v)}>
+              <Toggle label={keyLabel('Match whole word (⌥⌘W)')} on={wholeWord} onClick={() => setWholeWord((v) => !v)}>
                 <WholeWord />
               </Toggle>
-              <Toggle label="Use regular expression (⌥⌘R)" on={regex} onClick={() => setRegex((v) => !v)}>
+              <Toggle label={keyLabel('Use regular expression (⌥⌘R)')} on={regex} onClick={() => setRegex((v) => !v)}>
                 <Regex />
               </Toggle>
             </div>
@@ -262,10 +267,10 @@ export function SearchPanel({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.altKey) void replace(null, null);
                   }}
-                  className="h-full min-w-0 flex-1 rounded-md border border-border bg-window px-2 text-xs outline-none placeholder:text-faint focus:border-accent"
+                  className="h-full min-w-0 flex-1 rounded-control border border-border-strong bg-panel px-2 text-xs outline-none placeholder:text-faint focus:border-accent"
                 />
                 <Toggle
-                  label="Replace all (⌥⌘↩)"
+                  label={keyLabel('Replace all (⌥⌘↩)')}
                   on={false}
                   disabled={!matcher || groups.length === 0}
                   onClick={() => void replace(null, null)}
@@ -296,7 +301,7 @@ export function SearchPanel({
         </div>
         {showInclude && (
           <>
-            <div className="flex h-7 items-center rounded-md border border-border bg-window pr-0.5 focus-within:border-accent">
+            <div className="flex h-7 items-center rounded-control border border-border-strong bg-panel pr-0.5 focus-within:border-accent">
               <input
                 aria-label="Files to include"
                 placeholder="Files to include, e.g. src/, *.ts"
@@ -314,7 +319,7 @@ export function SearchPanel({
               value={exclude}
               onChange={(e) => setExclude(e.target.value)}
               title={settingsExclude.length ? `Also left out (settings): ${settingsExclude.join(', ')}` : undefined}
-              className="h-7 rounded-md border border-border bg-window px-2 text-xs outline-none placeholder:text-faint focus:border-accent"
+              className="h-7 rounded-control border border-border-strong bg-panel px-2 text-xs outline-none placeholder:text-faint focus:border-accent"
             />
           </>
         )}

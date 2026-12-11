@@ -5,9 +5,13 @@ import { useState } from 'react';
 
 import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
-import { PRIORITIES, STATUSES } from '@/lib/tasks';
+import { keyLabel } from '@/lib/platform';
+import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
+import { PRIORITIES, STATUSES, TASK_TYPES, formatDuration } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { useAssigneeOf } from './Assignees';
+import { LoginAvatar } from './LoginAvatar';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Button, IconButton } from './ui';
 
@@ -105,17 +109,32 @@ export function tagsOf(tasks: Task[]): string[] {
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
 }
 
-const actorName = (actor: TaskActor) => {
-  if (actor === 'you') return 'You';
-  if (actor === 'agent') return 'An agent';
-  return actor;
+/**
+ * Who did it: `you` and `agent` here, `agent/claude` for an agent AVA started; on a shared board the GitHub login,
+ * `theo`, or `theo/claude` for that person's agent.
+ */
+function actorParts(actor: TaskActor): { login: string | null; agent: string | null } {
+  if (actor === 'you') return { login: null, agent: null };
+  if (actor === 'agent') return { login: null, agent: 'agent' };
+  const [first = '', second] = actor.split('/');
+  if (first === 'agent') return { login: null, agent: second ?? 'agent' };
+  return { login: first, agent: second ?? null };
+}
+
+export const actorName = (actor: TaskActor) => {
+  const { login, agent } = actorParts(actor);
+  if (!login && !agent) return 'You';
+  const name = agent && agent !== 'agent' ? agentName(agent) : null;
+  if (!login) return name ?? 'An agent';
+  if (agent) return `${name ?? 'Agent'} · ${login}`;
+  return login;
 };
 
 const statusLabel = (id?: string | null) => STATUSES.find((s) => s.id === id)?.label ?? id ?? '';
 const priorityLabel = (id?: string | null) => PRIORITIES.find((p) => p.id === id)?.label ?? id ?? '';
 
-/** What an entry of the log says, after its actor's name. */
-function sentence({ action, from, to }: Activity): string {
+/** What an entry of the log says, after its actor's name; `name` says who an assignee id is. */
+export function sentence({ action, from, to }: Activity, name: (id: string) => string = () => 'someone'): string {
   const set = (what: string, value: string) => (to ? `set ${what} to ${value}` : `removed ${what}`);
   switch (action) {
     case 'created':
@@ -136,6 +155,25 @@ function sentence({ action, from, to }: Activity): string {
       return to ? 'linked an issue' : 'unlinked the issue';
     case 'tags':
       return set('the tags', to ?? '');
+    case 'blockedBy':
+      return to ? `made it wait on ${to}` : 'removed what it waited on';
+    case 'estimate':
+      return to ? `set the estimate to ${to} pts` : 'removed the estimate';
+    case 'timeEstimate':
+      return set('the estimate', to ? formatDuration(Number(to)) : '');
+    case 'type':
+      return set('the type', TASK_TYPES.find((t) => t.id === to)?.label ?? to ?? '');
+    case 'assignees': {
+      const before = new Set(from?.split(',').filter(Boolean));
+      const after = new Set(to?.split(',').filter(Boolean));
+      const added = [...after].filter((id) => !before.has(id)).map(name);
+      const removed = [...before].filter((id) => !after.has(id)).map(name);
+      const parts = [
+        added.length ? `assigned ${added.join(', ')}` : '',
+        removed.length ? `unassigned ${removed.join(', ')}` : '',
+      ];
+      return parts.filter(Boolean).join(' and ') || 'changed the assignees';
+    }
     case 'archived':
       return 'archived it';
     case 'restored':
@@ -161,19 +199,22 @@ export function TaskActivityFeed({
   actions: ProjectActions;
 }) {
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
+  const shared = useSharedContext();
+  // A shared board offline, or the user a viewer: the thread reads, takes no comment.
+  const readOnly = useReadOnly();
+  const nameOf = useAssigneeOf(project);
   const entries: Entry[] = [
     ...(task.comments ?? []).map((comment) => ({ at: comment.createdAt, comment })),
     // A comment shows itself.
     ...(task.activity ?? []).filter((a) => a.action !== 'commented').map((activity) => ({ at: activity.at, activity })),
   ].sort((a, b) => a.at - b.at);
 
+  // The comment shows and the box empties at once; a failure puts the words back, unless something new was typed.
   async function send() {
     const body = draft.trim();
-    if (!body || sending) return;
-    setSending(true);
-    if (await actions.addTaskComment(project.id, task.id, body)) setDraft('');
-    setSending(false);
+    if (!body) return;
+    setDraft('');
+    if (!(await actions.addTaskComment(project.id, task.id, body))) setDraft((now) => now || body);
   }
 
   return (
@@ -186,6 +227,8 @@ export function TaskActivityFeed({
               <CommentItem
                 key={entry.comment.id}
                 comment={entry.comment}
+                me={shared?.login ?? null}
+                readOnly={readOnly}
                 onDelete={() => void actions.deleteTaskComment(project.id, task.id, entry.comment.id)}
               />
             ) : (
@@ -196,7 +239,7 @@ export function TaskActivityFeed({
                 <ActorMark actor={entry.activity.actor} />
                 <span className="min-w-0">
                   <span className="text-foreground/80">{actorName(entry.activity.actor)}</span>{' '}
-                  {sentence(entry.activity)}
+                  {sentence(entry.activity, (id) => nameOf(id)?.name ?? 'someone')}
                 </span>
                 <span className="shrink-0 text-faint" title={new Date(entry.at).toLocaleString()}>
                   · {formatAgo(entry.at / 1000)}
@@ -206,31 +249,53 @@ export function TaskActivityFeed({
           )}
         </ol>
       )}
-      <div className="flex flex-col gap-2 rounded-lg border border-border bg-window/40 px-3 py-2 focus-within:border-border-strong">
-        <MarkdownEditor
-          label="Comment"
-          placeholder="Leave a comment…"
-          value={draft}
-          onChange={setDraft}
-          onSubmit={() => void send()}
-        />
-        <div className="flex items-center justify-end gap-2">
-          <span className="text-xs text-faint">⌘↵</span>
-          <Button variant="primary" disabled={!draft.trim() || sending} onClick={() => void send()}>
-            Comment
-          </Button>
+      {!readOnly && (
+        <div className="flex flex-col gap-2 rounded-lg border border-border bg-window/40 px-3 py-2 focus-within:border-border-strong">
+          <MarkdownEditor
+            label="Comment"
+            placeholder="Leave a comment…"
+            value={draft}
+            onChange={setDraft}
+            onSubmit={() => void send()}
+          />
+          <div className="flex items-center justify-end gap-2">
+            <span className="text-xs text-faint">{keyLabel('⌘↵')}</span>
+            <Button variant="primary" disabled={!draft.trim()} onClick={() => void send()}>
+              Comment
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }
 
-function ActorMark({ actor }: { actor: TaskActor }) {
-  if (actor === 'you') return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
+export function ActorMark({ actor }: { actor: TaskActor }) {
+  const { login, agent } = actorParts(actor);
+  if (login)
+    return (
+      <span className="relative shrink-0" aria-hidden>
+        <LoginAvatar login={login} className="size-4 text-[9px]" />
+        {agent && (
+          <Bot className="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-panel text-accent ring-1 ring-panel" />
+        )}
+      </span>
+    );
+  if (!agent) return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
   return <Bot className="size-3.5 shrink-0 text-accent" aria-hidden />;
 }
 
-function CommentItem({ comment, onDelete }: { comment: TaskComment; onDelete: () => void }) {
+function CommentItem({
+  comment,
+  me,
+  readOnly,
+  onDelete,
+}: {
+  comment: TaskComment;
+  me: string | null;
+  readOnly: boolean;
+  onDelete: () => void;
+}) {
   const html = DOMPurify.sanitize(marked.parse(comment.body, { async: false }));
   return (
     <li className="group/comment flex flex-col gap-1 rounded-lg border border-border px-3 py-2.5">
@@ -240,7 +305,7 @@ function CommentItem({ comment, onDelete }: { comment: TaskComment; onDelete: ()
         <span className="text-faint" title={new Date(comment.createdAt).toLocaleString()}>
           {formatAgo(comment.createdAt / 1000)}
         </span>
-        {comment.author === 'you' && (
+        {!readOnly && (comment.author === 'you' || (me !== null && comment.author === me)) && (
           <IconButton
             label="Delete the comment"
             onClick={onDelete}

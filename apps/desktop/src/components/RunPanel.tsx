@@ -60,7 +60,7 @@ export function RunPanel({
             placeholder="Filter scripts"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="h-7 w-full rounded-md border border-border bg-window pr-2 pl-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+            className="h-7 w-full rounded-control border border-border-strong bg-panel pr-2 pl-7 text-xs outline-none placeholder:text-faint focus:border-accent"
           />
         </div>
         <button

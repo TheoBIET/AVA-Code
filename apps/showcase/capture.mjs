@@ -5,7 +5,9 @@
  *   pnpm --filter @ava/showcase capture            everything
  *   pnpm --filter @ava/showcase capture home board  only these
  *
- * Builds the UI and serves it with `vite preview` on port 1531 (a production build: no development badge).
+ * Builds the UI and serves it with `vite preview` on port 1531 (a production build: no development badge);
+ * CAPTURE_PORT picks another port, SKIP_BUILD=1 reuses the last build. The views of the website's tour are shot dark
+ * and light (`<name>-light.png`): the website shows the one that matches the visitor's system.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, '../desktop');
 const shots = join(here, 'public/shots');
 const clips = join(here, 'public/clips');
-const PORT = 1531;
+const PORT = Number(process.env.CAPTURE_PORT ?? 1531);
 const URL = `http://localhost:${PORT}/`;
 /** 10:24 on a Tuesday morning: the home says good morning. */
 const NOW = new Date('2026-12-08T10:24:00');
@@ -46,7 +48,7 @@ const stop = () => {
   }
 };
 process.on('exit', stop);
-for (let i = 0; i < 50; i++) {
+for (let i = 0; i < 150; i++) {
   if (
     await fetch(URL).then(
       (r) => r.ok,
@@ -59,12 +61,22 @@ for (let i = 0; i < 50; i++) {
 
 const browser = await chromium.launch();
 
-/** A fresh page on a project and a tab, as AVA reopens where it was left. */
-async function open(state = {}, { width = 1440, height = 900, storage = {}, scheme = 'dark' } = {}) {
+/**
+ * A fresh page on a project and a tab, as AVA reopens where it was left. The companion stays out of the picture unless
+ * asked for: it would sit on the content in every shot.
+ */
+async function open(
+  state = {},
+  { width = 1440, height = 900, storage = {}, scheme = 'dark', values = {}, companion = false } = {},
+) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme });
   const page = await context.newPage();
   await page.clock.setFixedTime(NOW);
   const page_ = { projectId: null, home: true, profile: false, tab: 'overview', ...state };
+  const extra = {
+    ...storage,
+    'ava.sample.settings': JSON.stringify({ 'appearance.theme': scheme, 'companion.enabled': companion, ...values }),
+  };
   await page.addInitScript(
     ([pageState, extra]) => {
       if (sessionStorage.getItem('captured')) return;
@@ -73,7 +85,7 @@ async function open(state = {}, { width = 1440, height = 900, storage = {}, sche
       localStorage.setItem('ava.page', JSON.stringify(pageState));
       for (const [key, value] of Object.entries(extra)) localStorage.setItem(key, value);
     },
-    [page_, storage],
+    [page_, extra],
   );
   await page.goto(URL);
   await page.waitForTimeout(1500);
@@ -141,8 +153,6 @@ async function record(name, page, act, { fps = 30 } = {}) {
   console.log(`clip ${name} (${n} frames)`);
 }
 
-const settings = (values) => ({ 'ava.sample.settings': JSON.stringify(values) });
-
 /** Opens a file of the explorer, folder by folder. */
 async function openFile(page, path) {
   const parts = path.split('/');
@@ -152,55 +162,84 @@ async function openFile(page, path) {
   }
 }
 
+/** Opens a session from the sidebar, by the name under its creature. */
+async function openSession(page, name) {
+  await page.getByLabel('Sidebar').getByText(name, { exact: true }).first().click();
+}
+
+/** The board without the explorer, so every column shows. */
+const closed = { 'ava.explorer': 'closed' };
+
+/** Each job gets the scheme to shoot in and the suffix of its file name (`-light` in light). */
 const jobs = {
-  async home() {
-    const { page, context } = await open();
-    await shot('home', page);
+  async home({ scheme, suffix }) {
+    const { page, context } = await open({}, { scheme, companion: true });
+    await shot(`home${suffix}`, page);
     await context.close();
   },
-  async overview() {
-    const { page, context } = await open(project('sample-checkout', 'overview'));
+  async overview({ scheme, suffix }) {
+    const { page, context } = await open(project('sample-checkout', 'overview'), { scheme, storage: closed });
     await page.waitForTimeout(800);
-    await shot('overview', page);
+    await shot(`overview${suffix}`, page);
     await context.close();
   },
-  async board() {
+  async board({ scheme, suffix }) {
     const { page, context } = await open(project('sample-checkout', 'tasks'), {
       width: 1680,
       height: 1000,
-      storage: { 'ava.explorer': 'closed' },
+      scheme,
+      storage: closed,
     });
-    await shot('board', page);
+    await shot(`board${suffix}`, page);
     await context.close();
   },
-  async list() {
-    const { page, context } = await open(project('sample-checkout', 'tasks'));
-    await page.getByRole('tab', { name: 'List' }).first().click();
-    await page.waitForTimeout(800);
-    await shot('list', page);
-    await context.close();
-  },
-  async task() {
-    const { page, context } = await open(project('sample-checkout', 'tasks'), { width: 1680, height: 1000 });
+  async task({ scheme, suffix }) {
+    const { page, context } = await open(project('sample-checkout', 'tasks'), {
+      width: 1680,
+      height: 1000,
+      scheme,
+      storage: closed,
+    });
     await page.getByText('Wire Stripe Elements into the checkout form').first().click();
     await page.waitForTimeout(1200);
-    await shot('task', page);
+    await shot(`task${suffix}`, page);
     await context.close();
   },
-  async code() {
-    const { page, context } = await open(project('sample-checkout', 'code'));
+  async code({ scheme, suffix }) {
+    const { page, context } = await open(project('sample-checkout', 'code'), { scheme });
     await openFile(page, 'apps/web/src/checkout/CheckoutForm.tsx');
-    await shot('code', page);
+    await shot(`code${suffix}`, page);
     await context.close();
   },
+  /** Claude Code at work in the Stripe Elements session: the recorded session of lib/demoTerminal.ts. */
   async terminal() {
-    const { page, context } = await open(project('sample-checkout', 'tasks'));
+    const { page, context } = await open(project('sample-checkout', 'tasks'), { storage: closed });
     await record('terminal', page, async () => {
       await page.waitForTimeout(600);
-      await page.getByRole('tab', { name: 'Code' }).first().click();
+      await openSession(page, 'Stripe Elements');
       await page.waitForTimeout(11_500);
     });
     await shot('terminal', page);
+    await context.close();
+  },
+  /** The same session as a chat (lib/demoChat.ts), once its permission is given and the tests have run. */
+  async chat({ scheme, suffix }) {
+    const { page, context } = await open(project('sample-checkout', 'tasks'), {
+      scheme,
+      storage: closed,
+      values: { 'agents.interface': 'chat' },
+    });
+    await openSession(page, 'Stripe Elements');
+    await page.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 20_000 });
+    await page.waitForTimeout(9000);
+    await page.mouse.move(2, 450);
+    await shot(`chat${suffix}`, page);
+    await context.close();
+  },
+  async team({ scheme, suffix }) {
+    const { page, context } = await open(project('sample-checkout', 'team'), { scheme, storage: closed });
+    await page.waitForTimeout(800);
+    await shot(`team${suffix}`, page);
     await context.close();
   },
   async usage() {
@@ -216,58 +255,45 @@ const jobs = {
     await context.close();
   },
   async palette() {
-    const { page, context } = await open(project('sample-checkout', 'tasks'));
+    const { page, context } = await open(project('sample-checkout', 'tasks'), { storage: closed });
     await record('palette', page, async () => {
       await page.keyboard.press('Meta+k');
       await page.waitForTimeout(700);
-      await page.keyboard.type('session', { delay: 90 });
+      await page.keyboard.type('checkout', { delay: 90 });
       await page.waitForTimeout(1500);
     });
     await shot('palette', page);
     await context.close();
   },
-  async profile() {
-    const { page, context } = await open({ projectId: null, home: false, profile: true, tab: 'overview' });
+  async profile({ scheme, suffix }) {
+    const { page, context } = await open({ projectId: null, home: false, profile: true, tab: 'overview' }, { scheme });
     await page.waitForTimeout(1200);
-    await shot('profile', page);
+    await shot(`profile${suffix}`, page);
     await context.close();
   },
   async hermes() {
-    const { page, context } = await open({}, { storage: { 'ava.home.tab': 'hermes' } });
+    const { page, context } = await open({}, { storage: { 'ava.home.tab': 'configuration' } });
     await page.waitForTimeout(1000);
     await shot('hermes', page);
     await context.close();
   },
-  async skills() {
-    const { page, context } = await open(project('sample-checkout', 'skills'));
-    await shot('skills', page);
-    await context.close();
-  },
-  async mcp() {
-    const { page, context } = await open(project('sample-checkout', 'mcp'));
-    await shot('mcp', page);
-    await context.close();
-  },
-  async light() {
-    const { page, context } = await open(project('sample-checkout', 'tasks'), {
-      width: 1680,
-      height: 1000,
-      scheme: 'light',
-      storage: settings({ 'appearance.theme': 'light' }),
-    });
-    await shot('light', page);
-    await context.close();
-  },
 };
 
+/** The views of the website's tour, shot light as well. */
+const BOTH = new Set(['home', 'overview', 'board', 'task', 'chat', 'code', 'team', 'profile']);
+
+let failed = 0;
 for (const [name, job] of Object.entries(jobs)) {
   if (!wanted(name)) continue;
-  try {
-    await job();
-  } catch (error) {
-    console.error(`${name} failed: ${error.message}`);
+  for (const scheme of BOTH.has(name) ? ['dark', 'light'] : ['dark']) {
+    try {
+      await job({ scheme, suffix: scheme === 'dark' ? '' : '-light' });
+    } catch (error) {
+      failed++;
+      console.error(`${name} (${scheme}) failed: ${error.message}`);
+    }
   }
 }
 await browser.close();
 stop();
-process.exit(0);
+process.exit(failed > 0 ? 1 : 0);

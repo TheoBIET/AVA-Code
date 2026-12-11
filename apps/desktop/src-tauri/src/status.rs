@@ -15,7 +15,10 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 const PS: &str = "/bin/ps";
+#[cfg(target_os = "macos")]
 const LSOF: &str = "/usr/sbin/lsof";
+#[cfg(not(target_os = "macos"))]
+const LSOF: &str = "/usr/bin/lsof";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Keep awake
@@ -88,8 +91,7 @@ impl Awake {
             state.caffeinate = None;
         }
         if wanted && state.caffeinate.is_none() {
-            state.caffeinate = Command::new("/usr/bin/caffeinate")
-                .args(["-i", "-w", &std::process::id().to_string()])
+            state.caffeinate = stay_awake()
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -107,6 +109,28 @@ impl Awake {
             mode: state.mode,
             active: state.caffeinate.is_some(),
         }
+    }
+}
+
+/// `caffeinate` on a Mac. On Linux, systemd's inhibitor lock, held by a `tail` that ends with AVA's pid.
+fn stay_awake() -> Command {
+    let pid = std::process::id().to_string();
+    if cfg!(target_os = "macos") {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-i", "-w", &pid]);
+        command
+    } else {
+        let mut command = Command::new("systemd-inhibit");
+        command.args([
+            "--what=idle:sleep",
+            "--who=AVA Code",
+            "--why=Keep awake",
+            "tail",
+            &format!("--pid={pid}"),
+            "-f",
+            "/dev/null",
+        ]);
+        command
     }
 }
 
@@ -184,7 +208,23 @@ pub async fn cli_updates() -> Result<Vec<CliUpdate>> {
 #[tauri::command]
 pub fn cli_update(store: State<'_, Store>, kind: AgentKind) -> Result<()> {
     let path = agents::find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
-    agents::open_in_terminal(&store.dir(), kind, &kind.default_home(), true, None, &path, &["update"])
+    agents::open_in_terminal(
+        &store.dir(),
+        kind,
+        &kind.default_home(),
+        true,
+        None,
+        &path,
+        &[update_command(kind)],
+    )
+}
+
+/// The CLI's own subcommand that updates it: Kilo calls it `upgrade`.
+fn update_command(kind: AgentKind) -> &'static str {
+    match kind {
+        AgentKind::Kilo => "upgrade",
+        _ => "update",
+    }
 }
 
 async fn latest_version(client: &reqwest::Client, kind: AgentKind) -> Option<String> {
@@ -192,6 +232,7 @@ async fn latest_version(client: &reqwest::Client, kind: AgentKind) -> Option<Str
         AgentKind::Claude => "@anthropic-ai/claude-code",
         AgentKind::Codex => "@openai/codex",
         // Not on npm: their own `update` keeps them current.
+        AgentKind::Kilo => "@kilocode/cli",
         AgentKind::Cursor | AgentKind::Antigravity => return None,
     };
     let url = format!("https://registry.npmjs.org/{package}/latest");
@@ -247,6 +288,35 @@ pub struct Resources {
     /// AVA Code itself.
     app: Load,
     agents: Vec<AgentProcess>,
+    /// The Mac's physical memory in bytes, 0 when unknown.
+    total_memory: u64,
+}
+
+/// The Mac's physical memory, read once: it does not change while the app runs.
+#[cfg(target_os = "macos")]
+fn total_memory() -> u64 {
+    static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TOTAL.get_or_init(|| {
+        Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+/// The machine's memory on Linux, from `MemTotal` in /proc/meminfo (in kB).
+#[cfg(not(target_os = "macos"))]
+fn total_memory() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        })
+        .map_or(0, |kb| kb * 1024)
 }
 
 /// What the running agents and AVA Code use, each with the processes they started.
@@ -255,6 +325,11 @@ pub async fn resources() -> Result<Resources> {
     tauri::async_runtime::spawn_blocking(scan_resources)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The folders the running agents work in, for the shared boards' claim heartbeats.
+pub(crate) fn agent_folders() -> Vec<String> {
+    scan_resources().agents.into_iter().filter_map(|a| a.cwd).collect()
 }
 
 fn scan_resources() -> Resources {
@@ -323,6 +398,7 @@ fn scan_resources() -> Resources {
     Resources {
         app: tree(std::process::id()).0,
         agents,
+        total_memory: total_memory(),
     }
 }
 
@@ -418,16 +494,17 @@ fn parse_lsof_listen(text: &str) -> Vec<Port> {
 // ---------------------------------------------------------------------------------------------------------------
 // Processes
 
-struct Proc {
-    pid: u32,
-    ppid: u32,
-    cpu: f64,
-    rss_kb: u64,
-    elapsed: u64,
-    command: String,
+pub(crate) struct Proc {
+    pub(crate) pid: u32,
+    pub(crate) ppid: u32,
+    pub(crate) cpu: f64,
+    pub(crate) rss_kb: u64,
+    pub(crate) elapsed: u64,
+    pub(crate) command: String,
 }
 
-fn processes() -> Vec<Proc> {
+/// Every process of the Mac, from one `ps` call (the chat's side panel reads its agent's tree from it too).
+pub(crate) fn processes() -> Vec<Proc> {
     let Some(output) = run(
         Command::new(PS).args(["-axww", "-o", "pid=,ppid=,pcpu=,rss=,etime=,command="]),
         Duration::from_secs(5),
@@ -485,6 +562,9 @@ fn agent_kind(command: &str) -> Option<AgentKind> {
     if name == "agy" {
         return Some(AgentKind::Antigravity);
     }
+    if name == "kilo" {
+        return Some(AgentKind::Kilo);
+    }
     if matches!(name, "node" | "bun") {
         let script = words.next()?;
         if script.contains("claude-code/") {
@@ -514,7 +594,19 @@ fn is_users_folder(cwd: &str) -> bool {
     path.starts_with(&home) && path != home && !path.starts_with(home.join("Library"))
 }
 
+/// The working folder of each process, from /proc on Linux.
+#[cfg(target_os = "linux")]
+fn cwds(pids: &[u32]) -> HashMap<u32, String> {
+    pids.iter()
+        .filter_map(|pid| {
+            let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+            Some((*pid, path.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
 /// The working folder of each process, from one `lsof` call.
+#[cfg(not(target_os = "linux"))]
 fn cwds(pids: &[u32]) -> HashMap<u32, String> {
     let mut cwds = HashMap::new();
     if pids.is_empty() {
@@ -541,6 +633,16 @@ fn cwds(pids: &[u32]) -> HashMap<u32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run by hand on a Mac with Kilo installed: `cargo test finds_kilo -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn finds_kilo() {
+        let path = agents::find_command(AgentKind::Kilo).expect("kilo is on this Mac");
+        let version = agents::version_of(&path).expect("kilo answers --version");
+        println!("{} {version}", path.display());
+        assert!(is_newer("99.0.0", &version));
+    }
 
     #[test]
     fn recognises_agents() {

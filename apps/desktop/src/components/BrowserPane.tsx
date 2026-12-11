@@ -2,7 +2,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { ArrowLeft, ArrowRight, Bug, ExternalLink, Globe, Lock, RotateCw, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { pageScale } from '@/lib/appearance';
+import { pageScale, useSettingValue } from '@/lib/appearance';
+import { resolveBrowserUrl, searchEngineId } from '@/lib/browserNav';
 import { type Bounds, browserBounds, browserClose, browserGo, browserOpen, native, onBrowserEvent } from '@/lib/native';
 
 import { IconButton } from './ui';
@@ -21,10 +22,16 @@ export function BrowserPane({
   visible,
   onDescribe,
   onNewTab,
+  bare = false,
+  radius,
 }: {
   label: string;
   url: string;
   visible: boolean;
+  /** The page alone, without the address bar: an app shown in a tab of its own. */
+  bare?: boolean;
+  /** Rounds the page's corners, in pixels: a page on a plate. */
+  radius?: number;
   onDescribe: (info: { title?: string; url?: string }) => void;
   onNewTab: (url: string) => void;
 }) {
@@ -33,6 +40,7 @@ export function BrowserPane({
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const engine = searchEngineId(useSettingValue('browser.searchEngine'));
   const opened = useRef<Promise<unknown> | null>(null);
   const describe = useRef(onDescribe);
   describe.current = onDescribe;
@@ -60,7 +68,8 @@ export function BrowserPane({
   }, [label]);
 
   // Closing the tab closes the view.
-  useEffect(() => () => void browserClose(label), [label]);
+  // After a view still opening has opened, or it would be left behind with no tab.
+  useEffect(() => () => void (opened.current ?? Promise.resolve()).then(() => browserClose(label)), [label]);
 
   // Keeps the view over the pane: opened the first time it shows, then moved, resized, hidden.
   useEffect(() => {
@@ -76,7 +85,9 @@ export function BrowserPane({
       const box = bounds();
       const shown = visible && box !== null && document.querySelector(COVERS) === null;
       if (shown && !opened.current) {
-        opened.current = browserOpen(label, url, box).catch((e: unknown) => setError(String(e)));
+        opened.current = browserOpen(label, url, box, radius === undefined ? undefined : radius * pageScale()).catch(
+          (e: unknown) => setError(String(e)),
+        );
         last = JSON.stringify([box, shown]);
         return;
       }
@@ -87,10 +98,11 @@ export function BrowserPane({
       void opened.current.then(() => browserBounds(label, box ?? { x: 0, y: 0, width: 1, height: 1 }, shown));
     };
     sync();
-    const timer = window.setInterval(sync, 150);
+    // A hidden pane has nothing to follow: it was hidden above, and showing it runs this effect again.
+    const timer = visible ? window.setInterval(sync, 150) : null;
     window.addEventListener('resize', sync);
     return () => {
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
       window.removeEventListener('resize', sync);
       if (opened.current)
         void opened.current.then(() => browserBounds(label, { x: 0, y: 0, width: 1, height: 1 }, false));
@@ -103,11 +115,13 @@ export function BrowserPane({
     event.preventDefault();
     setEditing(false);
     setError(null);
+    const target = resolveBrowserUrl(address, engine);
+    setAddress(target);
     if (!native) {
-      describe.current({ url: address, title: address });
+      describe.current({ url: target, title: target });
       return;
     }
-    void browserGo(label, 'navigate', address).catch((e: unknown) => setError(String(e)));
+    void browserGo(label, 'navigate', target).catch((e: unknown) => setError(String(e)));
   }
 
   const secure = url.startsWith('https://');
@@ -115,7 +129,10 @@ export function BrowserPane({
 
   return (
     <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex' : 'hidden'}`}>
-      <form onSubmit={go} className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+      <form
+        onSubmit={go}
+        className={`h-9 shrink-0 items-center gap-1 border-b border-border px-2 ${bare ? 'hidden' : 'flex'}`}
+      >
         <IconButton label="Back" onClick={() => void browserGo(label, 'back')} disabled={!native}>
           <ArrowLeft className="size-4" />
         </IconButton>
@@ -164,7 +181,11 @@ export function BrowserPane({
         </IconButton>
       </form>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
-      <div ref={host} className="relative min-h-0 flex-1 bg-white">
+      <div
+        ref={host}
+        className={`relative min-h-0 flex-1 overflow-hidden ${bare ? '' : 'bg-white'}`}
+        style={radius === undefined ? undefined : { borderRadius: radius }}
+      >
         {!native && <iframe title={label} src={url} className="size-full border-0" />}
       </div>
     </div>

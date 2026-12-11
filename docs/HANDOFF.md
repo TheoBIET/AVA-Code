@@ -4,6 +4,33 @@
 
 ### Latest (December 2026)
 
+- Linux (x86_64, for a tester on Ubuntu 24.04). Releases and branch builds have a `build-linux` job (ubuntu-22.04,
+  `--bundles deb,appimage`, same signing key); the publish job adds `linux-x86_64` (AppImage), `-appimage` and `-deb`
+  to latest.json. `tauri.linux.conf.json` holds the Linux bundle. macOS-only calls are gated with `cfg(target_os)`:
+  `xdg-open`, `x-terminal-emulator` (then gnome-terminal, konsole…), `gio trash`, `zenity`/`kdialog` for the folder
+  picker, `fc-list` for fonts, `systemd-inhibit` to keep awake, /proc for memory and agents' folders, ~/.config for
+  Cursor. No menu bar on Linux, solid glass (`reduce_transparency` is true). UI: `lib/platform.ts` (`isMac`,
+  `keyLabel` writes ⌘ as Ctrl, `FILE_MANAGER`); no traffic-light padding; macOS permissions, App icon and
+  Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only: integrations' keychain,
+  whisper.cpp install, Dock icon, iOS simulators. Checked in an arm64 ubuntu:24.04 container (clippy, tests, bundle).
+
+- Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
+  `projects/ava-code/notes/multi-agent-workforce-design.md`). **Bots** are identities independent of their runtime
+  (`bots.rs`: global in `Data::workforce.bots`, or private in `Project::team.bots`); a project's **team** has
+  **members** (a bot in that project: runtime, model, instructions, autonomy, enabled). A member starts from the Team
+  tab in an agent terminal (`launch.rs`: identity via `--append-system-prompt` / Codex `developer_instructions`, its
+  vault folders via `--add-dir` / `writable_roots`, `AVA_MEMBER_ID` → the `X-AVA-Member` header), on a task in a new
+  session worktree. Memory: `agents/<bot>/` (global bots), `projects/<slug>/agents/<bot>/` (the member),
+  `projects/<slug>/` (the project). Agents report through Claude Code hooks and Codex `notify` to `/events`
+  (`events.rs`, a JSONL per day in the app data dir), never by reading terminals; states are derived from events.
+  `workforce.rs` adds 9 tools to `ava-boards`, few and general on purpose (see the vault note on harness design):
+  `whoami`, `list_team`, `claim_task`, `send_message` (its `kind` does reviews, handoffs, blockers, results),
+  `get_messages`, and for Hermes and the user's agents only `list_bots`, `save_bot`, `add_to_team`, `update_member`;
+  giving a task is `create_task`/`update_task` `assignee`, which tells the member. A member cannot move a task to done
+  unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says
+  `X-AVA-Member: hermes` and leads with the vault skill `skills/team-lead`. UI: Home › Team (`WorkforceView`: blocked,
+  at work, bots, activity), the project's Team tab (`TeamView`), a task's Member. Not yet: AVA starting agents on its
+  own (headless runs, retries, timeouts), the pixel office, a dedicated dashboard.
 - Profile: the avatar at the bottom of the rail opens the user's page (`ProfileView`, ⇧⌘U); Settings moved to the gear
   above it. A header from GitHub (avatar, name, status, "Open to work", bio, company, location, website, followers),
   each field overridable, then a grid of blocks in the spirit of Bento and Linktree: GitHub numbers, contributions
@@ -18,7 +45,12 @@
 - Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
   kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
   from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
-  (`TaskModal.tsx`). The list edits ticked tasks in bulk.
+  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: story points (`estimate`, summed per column and
+  group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
+  for agents), a checklist read from the description's `- [ ]` list (`tasks::checklist` and `lib/tasks.ts`), WIP limits
+  per column (`Project::settings["board.wipLimits"]`), filter and group by tag or member, swimlanes on the board (the
+  Group button; a drop in a lane sets its priority, version or member) and board multi-select and keys (⌘/⇧-click,
+  arrows or hjkl, `x`, `s`/`p`/`e`/`m`, ⌘C copies the key; the `?` button lists them).
 - Code tab: editor groups (`lib/useEditor.ts`): split right or down, up to four; drag a tab between groups, drag the
   line between them to resize; the layout and sizes come back per project. Claude Code's `openDiff` opens a diff tab
   (`@codemirror/merge`) to accept or reject.
@@ -31,15 +63,53 @@
 - Tasks: eight columns (backlog → done), a priority, a pull request and an issue link, and the sessions working on
   them. Agents drive the boards through the MCP server in `board.rs` (Settings → Agents adds it to Claude Code or
   Codex); the board follows live through the `project-changed` event.
-- Code tab: Ctrl+K rewrites the selection with an agent (Haiku by default, settings `commits.agent`/`commits.model`);
-  autocomplete from a local Ollama model (`editor.autocomplete`, off by default). Claude Code in AVA's terminals
+- Code tab: ghost text and Ctrl+K from the AI provider of Settings → AI (`ai.rs`, `cursor.rs`, `copilot.rs`,
+  `lib/ai.ts`; Cursor by default, GitHub Copilot through its official language server, Claude Code, Codex, Ollama).
+  Ctrl+K streams, previews a diff, applies on accept as one undo step. See `docs/AI_PROVIDERS.md`. Claude Code in AVA's terminals
   connects to AVA as its IDE (`ide.rs`, env `CLAUDE_CODE_SSE_PORT`): it sees the open file and the selected lines.
 - Commits: CommitBox above the changes, messages written by an agent from the gitmoji skill (`TheoBIET/skills/gitmoji`,
   bundled copy in `resources/`); Settings → Commits documents every gitmoji.
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
   and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
-- Home → Hermes: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
-  conversations, memory, skills to approve, model switch to a local server, its dashboard in the built-in browser.
+- Hermes has Home tabs of its own (`HermesTabs.tsx`): Chat (`hermes chat` in a PTY through `docker exec -it`, past
+  conversations to resume), Dashboard (its Webapp edge to edge, no bar: `hermes_dashboard_sign_in` fills and sends its
+  sign-in form in the webview, the password going from the container's environment to the page only; browser
+  webviews' labels must start with `browser-`), Automations (its cron jobs), Logs, Memory and Configuration. Without a
+  Hermes in Docker its tabs are hidden; while it starts (`hermes_state`: the Webapp answers 503 `gateway_not_ready`)
+  they are greyed out and show it starting.
+- Integrations (`IntegrationsSettings.tsx`, catalog `src-tauri/src/integrations/catalog.json`, `integrations/`): a
+  connection to a service by its API key, never an MCP server by itself. Connected for every project (Settings →
+  Integrations → Services, `Data.integrations`) or for one (Settings → project → Integrations, `Project.integrations`).
+  A project inherits every global one and can override it with keys of its own (badges Inherited, Overrides global,
+  Project; inherited keys are read-only; Override, Revert to global). Keys go to the login keychain (service
+  `AVA Code integrations`, account `*:<VARIABLE>` global, `<project id>:<VARIABLE>` for a project), `ava.json` keeps
+  only their names; Show and Copy go through `integration_reveal` (LocalAuthentication: Touch ID or the password),
+  shown for 30 s. The terminals get the keys as variables. The settings pages never talk of MCP.
+- A project's MCP tab has "From your integrations" (`IntegrationServers.tsx`, `servers.rs`): the servers of the
+  integrations that apply, added to `.mcp.json` with `${VARIABLE}` placeholders (Add, Added, "Already in this project
+  as …" → Use the integration replaces that entry). Codex reads no `.mcp.json`: `terminal.rs` passes the added ones as
+  `-c mcp_servers.<id>.…`. A tracked `.mcp.json` changes in the folder only (commit it for sessions); an untracked one
+  is copied into new sessions. When `.mcp.json` runs a catalog service that is not connected, the MCP view (in More)
+  gets a dot and a banner (Connect, or dismiss: `Project.dismissed_integrations`). Disconnecting takes AVA's entries
+  out of the projects it stops applying to; Revert keeps them.
+- Hermes gets global integrations from Home → Configuration → Integrations (`integrations/hermes.rs`): per service, its
+  MCP server (`mcp_servers.<id>`, keys as `${env:KEY}`) and "Key in its terminal" (`terminal.env_passthrough`). Keys
+  go to a block of `/opt/data/.env` between `# >>> AVA Code integrations` and `# <<< AVA Code integrations`; a
+  variable of the same name outside it is the user's and keeps the switches off. A key change reaches it; a stopped
+  Hermes gets changes when `hermes_state` sees it running (`Data.hermes_pending`). Once per install
+  (`Data.hermes_migrated`) the `<id>-<project>` servers and `KEY__PROJECT` keys of exp.21–24 are taken out; once
+  (`Data.claude_servers_migrated`) so are the Claude Code user-scope servers they wrote. Railway's key also feeds the
+  Railway tab. Logos from Simple Icons, else the site's icon.
+- Settings has a project picker: any project's settings, integrations and history, not only the open one's.
+- Home → Configuration: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
+  conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
+  its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same
+  port 9129, sign-in from the container's environment) and a live Console (`tail -F` of its logs in a PTY; a terminal
+  with an empty project id opens in the home folder). The set-up (`hermes_set_up`, also at install) writes AVA's
+  orchestrator SOUL.md over Hermes's stock one only, and BOOTSTRAP.md once (the first meeting: Hermes asks the user
+  about themselves, saves USER.md entries, deletes the file; Hermes's own profile offer is off), disables unrelated
+  skills, default plugins, kanban and computer use, installs `gh` in the volume and signs it in (`gh auth login --with-token`, in its home and in its terminal's
+  `HERMES_HOME/home`): Hermes keeps secrets such as `GH_TOKEN` out of its tools' environment.
 - Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
   (`sessions.resume.*`).
 - Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.

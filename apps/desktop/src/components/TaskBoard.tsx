@@ -1,58 +1,125 @@
 import {
   Archive,
+  Ban,
   Box,
   CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
   CircleDashed,
   CircleDot,
   Columns3,
-  GitBranch,
+  Ellipsis,
+  FoldHorizontal,
+  Gauge,
   GitPullRequest,
+  Hash,
+  Keyboard,
   Layers,
   List,
+  ListChecks,
   ListFilter,
+  MessageSquare,
   Plus,
-  Rows3,
   Search,
   SignalHigh,
+  Shapes,
+  SquareStack,
   Tag,
+  Timer,
+  User,
   X,
 } from 'lucide-react';
-import { type DragEvent, type FormEvent, type MouseEvent, useRef, useState } from 'react';
-
-import type { Project, Task, TaskFilter, TaskGroupBy, TaskStatus, TaskView } from '@/lib/api';
 import {
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import {
+  type CardField,
+  type Project,
+  type SharedClaim,
+  type Task,
+  type TaskFilter,
+  type TaskGroupBy,
+  type TaskStatus,
+  type TaskView,
+  api,
+} from '@/lib/api';
+import { ActiveProject } from '@/lib/commands';
+import { optimistic } from '@/lib/optimistic';
+import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
+import type { TaskAgent } from '@/lib/taskAgents';
+import {
+  ESTIMATES,
   PRIORITIES,
   STATUSES,
+  TASK_TYPES,
+  checklist,
   dueLabel,
+  estimateOf,
+  estimateTotal,
   filterCount,
+  formatDuration,
+  keyOf,
   matches,
   progress,
   servicesOf,
   shownServices,
-  subTasks,
   taskFields,
+  typeOf,
   versionsOf,
+  wipLimit,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
+import { useBots } from '@/lib/workforce';
 
-import { AssigneesProvider, AvatarStack, useTaskAssignees } from './Assignees';
-import { GitHubMark } from './GitHubMark';
-import { useOverlay } from './Overlay';
+import {
+  AssigneesProvider,
+  AvatarStack,
+  assigneeItems,
+  useAssigneeOf,
+  useEveryone,
+  useTaskAssignees,
+} from './Assignees';
+import { LoginAvatar } from './LoginAvatar';
+import { type MenuItem, useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
-import { TagChip } from './TaskActivity';
-import { TaskList } from './TaskList';
+import { tagDot, tagsOf } from './TaskActivity';
+import {
+  AgentLine,
+  CHIP,
+  CardDisplayContext,
+  CardFieldsButton,
+  DEFAULT_CARD_FIELDS,
+  cardFieldsOf,
+  useCardDisplay,
+  useTaskAgents,
+  useTaskMenu,
+} from './TaskCardParts';
+import { openBlockers } from './TaskLinks';
+import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
+import { TaskTypeIcon } from './TaskTypeIcon';
+import { TitleBarSlot } from './TitleBar';
 import { Button, IconButton, Input } from './ui';
 
 type Props = { project: Project; actions: ProjectActions };
 
-/** Where a dragged card would land: before `beforeId`, or last in the column. */
-type Drop = { status: TaskStatus; beforeId: string | null };
+/** Where a dragged card would land: before `beforeId`, or last in the column of a lane. */
+type Drop = { status: TaskStatus; beforeId: string | null; lane: string };
 
 /** What a view shows: saved views keep it, the default one starts empty. */
-type Draft = { layout: TaskView['layout']; filter: TaskFilter; groupBy: TaskGroupBy };
+type Draft = { layout: TaskView['layout']; filter: TaskFilter; groupBy: TaskGroupBy; cardFields: CardField[] };
 
 const LAYOUTS: TabOption<TaskView['layout']>[] = [
   { id: 'board', label: 'Board', icon: Columns3 },
@@ -61,45 +128,327 @@ const LAYOUTS: TabOption<TaskView['layout']>[] = [
 
 const GROUPS: { id: TaskGroupBy; label: string }[] = [
   { id: 'status', label: 'Status' },
+  { id: 'type', label: 'Type' },
   { id: 'priority', label: 'Priority' },
   { id: 'version', label: 'Version' },
   { id: 'service', label: 'Service' },
+  { id: 'tag', label: 'Tag' },
+  { id: 'member', label: 'Assignee' },
 ];
 
-const draftOf = (view: TaskView | null, layout: TaskView['layout']): Draft =>
+const draftOf = (
+  view: TaskView | null,
+  layout: TaskView['layout'],
+  cardFields: CardField[] = DEFAULT_CARD_FIELDS,
+): Draft =>
   view
-    ? { layout: view.layout, filter: view.filter, groupBy: view.groupBy ?? 'status' }
-    : { layout, filter: {}, groupBy: 'status' };
+    ? {
+        layout: view.layout,
+        filter: view.filter,
+        groupBy: view.groupBy ?? 'status',
+        cardFields: cardFieldsOf(view.cardFields),
+      }
+    : { layout, filter: {}, groupBy: 'status', cardFields };
 
 /**
  * The project's tasks: a kanban or a list, filtered, in views saved with the project. The open task shows in a modal.
  */
-export function TaskBoard({ project, actions }: Props) {
+export function TaskBoard({
+  project,
+  actions,
+  onOpenSession,
+}: Props & {
+  /** Opens a session's folder (null: the project's) where its agent runs. */
+  onOpenSession?: (path: string | null) => void;
+}) {
+  const shared = useShared(project);
+  const readOnly = readOnlyOf(project, shared);
+  return (
+    <SharedContext value={{ state: shared, readOnly }}>
+      <AssigneesProvider project={project}>
+        <Board project={project} actions={actions} onOpenSession={onOpenSession} />
+      </AssigneesProvider>
+    </SharedContext>
+  );
+}
+
+function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (path: string | null) => void }) {
+  // Loads the bots once for the cards' assignees (they read them from the cache).
+  useBots();
+  const readOnly = useReadOnly();
   const [openId, setOpenId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
   const views = project.views ?? [];
   const viewKey = `ava.taskView.${project.id}`;
   const layoutKey = `ava.taskLayout.${project.id}`;
+  const cardsKey = `ava.taskCards.${project.id}`;
   const defaultLayout = (): TaskView['layout'] => (localStorage.getItem(layoutKey) === 'list' ? 'list' : 'board');
+  // The default view's card fields stay on this Mac, as its layout does.
+  const defaultCards = (): CardField[] => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(cardsKey) ?? 'null');
+      return cardFieldsOf(Array.isArray(saved) ? saved.filter((f) => typeof f === 'string') : null);
+    } catch {
+      return DEFAULT_CARD_FIELDS;
+    }
+  };
   const [viewId, setViewId] = useState<string | null>(() => localStorage.getItem(viewKey));
   const saved = views.find((v) => v.id === viewId) ?? null;
-  const [draft, setDraft] = useState<Draft>(() => draftOf(saved, defaultLayout()));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(saved, defaultLayout(), defaultCards()));
   const changed = saved !== null && JSON.stringify(draftOf(saved, 'board')) !== JSON.stringify(draft);
 
   function select(view: TaskView | null) {
     setViewId(view?.id ?? null);
     if (view) localStorage.setItem(viewKey, view.id);
     else localStorage.removeItem(viewKey);
-    setDraft(draftOf(view, defaultLayout()));
+    setDraft(draftOf(view, defaultLayout(), defaultCards()));
   }
   function change(next: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...next }));
     if (!saved && next.layout) localStorage.setItem(layoutKey, next.layout);
+    if (!saved && next.cardFields) localStorage.setItem(cardsKey, JSON.stringify(next.cardFields));
   }
 
+  // What the cards show, and the agents on each task, for the cards and the list's rows.
+  const agentsOf = useTaskAgents(project);
+  const fields = draft.cardFields;
+  const display = useMemo(
+    () => ({
+      fields: new Set(fields),
+      agentsOf,
+      onOpenAgent: (agent: TaskAgent) => onOpenSession?.(agent.path),
+    }),
+    [fields, agentsOf, onOpenSession],
+  );
+
   const open = project.tasks.find((t) => t.id === openId) ?? null;
-  const boardTasks = project.tasks.filter((t) => t.parentId === null && matches(t, draft.filter));
+  const boardTasks = project.tasks.filter((t) => t.parentId === null && matches(project, t, draft.filter));
+
+  // Status is the columns themselves; any other grouping stacks lanes of columns.
+  const nameOf = useAssigneeOf(project);
+  const everyone = useEveryone(project);
+  const lanes: Group[] | null =
+    draft.groupBy === 'status' ? null : groupsOf(project, boardTasks, draft.groupBy, nameOf);
+  const laned = (lanes?.length ?? 0) > 0;
+  const single: Group = { id: 'all', label: '', icon: null, tasks: boardTasks, add: {} };
+  const laneList: Group[] = lanes?.length ? lanes : [single];
+  const [closedLanes, setClosedLanes] = useState<Set<string>>(new Set());
+  // Folded columns stand as a narrow strip you open with a click. Done and the columns without a task start folded;
+  // a column the user folds or opens keeps that choice, on this Mac.
+  const foldedKey = `ava.taskFolded.${project.id}`;
+  const [foldChoices, setFoldChoices] = useState<Partial<Record<TaskStatus, boolean>>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(foldedKey) ?? 'null');
+      // Before the choices, the folded columns were saved as a list.
+      if (Array.isArray(saved)) return Object.fromEntries(saved.map((id) => [id, true]));
+      if (saved && typeof saved === 'object') return saved;
+    } catch {
+      // A broken value: the default.
+    }
+    return {};
+  });
+  const folded = new Set<TaskStatus>(
+    STATUSES.filter((s) => foldChoices[s.id] ?? (s.id === 'done' || !boardTasks.some((t) => t.status === s.id))).map(
+      (s) => s.id,
+    ),
+  );
+  function fold(status: TaskStatus, on: boolean) {
+    setFoldChoices((choices) => {
+      const next = { ...choices, [status]: on };
+      localStorage.setItem(foldedKey, JSON.stringify(next));
+      return next;
+    });
+  }
+  // The cards in the order the arrow keys walk them: lane by lane, column by column, top to bottom.
+  const cells = laneList.flatMap((lane) =>
+    closedLanes.has(lane.id)
+      ? []
+      : STATUSES.filter((s) => !folded.has(s.id)).map((s) => ({
+          lane: lane.id,
+          ids: lane.tasks.filter((t) => t.status === s.id).map((t) => t.id),
+        })),
+  );
+
+  // New task (the toolbar's button, or C): a title field in the first lane's Todo column, or the list's group.
+  const [newTask, setNewTask] = useState(0);
+  function addTask() {
+    if (readOnly) return;
+    fold('todo', false);
+    setNewTask((n) => n + 1);
+  }
+  // Once cards run under the column headers, the headers float on glass. Without lanes each column scrolls on its own
+  // and knows it; with lanes the board scrolls as a whole, and this says so for all of them.
+  const [scrolled, setScrolled] = useState(false);
+  const order = cells.flatMap((c) => c.ids);
+
+  // Cards picked for a change to all of them, and the one the keys are on.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [cursor, setCursor] = useState<string | null>(null);
+  const region = useRef<HTMLDivElement>(null);
+  const pickedTasks = project.tasks.filter((t) => picked.has(t.id));
+  const pick = (id: string) =>
+    setPicked((set) => {
+      const next = new Set(set);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  function clickCard(task: Task, event: MouseEvent) {
+    const from = cursor;
+    setCursor(task.id);
+    if (event.metaKey || event.ctrlKey) return pick(task.id);
+    if (event.shiftKey && from) {
+      const [a, b] = [order.indexOf(from), order.indexOf(task.id)];
+      if (a >= 0 && b >= 0) {
+        setPicked(new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1)));
+        return;
+      }
+    }
+    setOpenId(task.id);
+  }
+
+  // Keeps the keyboard's card in view.
+  useEffect(() => {
+    if (!cursor) return;
+    region.current
+      ?.querySelector(`[data-task-id="${cursor}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [cursor]);
+
+  const { openMenuAt } = useOverlay();
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: setOpenId });
+
+  function onKeyDown(event: KeyboardEvent) {
+    const target = event.target;
+    if (open) return;
+    if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const key = event.key;
+    if (event.metaKey || event.ctrlKey) {
+      if (key === 'c' && !window.getSelection()?.toString()) {
+        const tasks = pickedTasks.length ? pickedTasks : project.tasks.filter((t) => t.id === cursor);
+        if (tasks.length === 0) return;
+        event.preventDefault();
+        void navigator.clipboard.writeText(tasks.map((t) => keyOf(project, t)).join('\n'));
+      }
+      return;
+    }
+    if (event.altKey) return;
+    if (key === 'c' || key === '/') {
+      event.preventDefault();
+      if (key === 'c') addTask();
+      else document.getElementById(`task-search-${project.id}`)?.focus();
+      return;
+    }
+    if (key === 'Escape') {
+      if (picked.size === 0 && !cursor) return;
+      event.preventDefault();
+      setPicked(new Set());
+      setCursor(null);
+      return;
+    }
+    const step = {
+      ArrowLeft: 'left',
+      h: 'left',
+      ArrowRight: 'right',
+      l: 'right',
+      ArrowUp: 'up',
+      k: 'up',
+      ArrowDown: 'down',
+      j: 'down',
+    }[key];
+    if (step) {
+      event.preventDefault();
+      const at = cells.findIndex((c) => cursor && c.ids.includes(cursor));
+      if (at < 0) return setCursor(order[0] ?? null);
+      const cell = cells[at];
+      const row = cursor ? (cell?.ids.indexOf(cursor) ?? 0) : 0;
+      if (step === 'up' || step === 'down') {
+        const next = cell?.ids[row + (step === 'up' ? -1 : 1)];
+        if (next) setCursor(next);
+        return;
+      }
+      // Sideways: the next column of the lane that has cards, at the same height or the last card.
+      const dir = step === 'left' ? -1 : 1;
+      for (let i = at + dir; cells[i]?.lane === cell?.lane; i += dir) {
+        const ids = cells[i]?.ids ?? [];
+        if (ids.length) return setCursor(ids[Math.min(row, ids.length - 1)] ?? null);
+      }
+      return;
+    }
+    const current = project.tasks.find((t) => t.id === cursor);
+    if (!current) return;
+    const targets = pickedTasks.length ? pickedTasks : [current];
+    const apply = (changes: Partial<Task>) => async () => {
+      for (const task of targets) await actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
+    };
+    const menu = (items: MenuItem[]) => {
+      event.preventDefault();
+      const box = (
+        region.current?.querySelector(`[data-task-id="${current.id}"]`) ?? region.current
+      )?.getBoundingClientRect();
+      if (box) openMenuAt(box.left + 24, box.top + 24, items);
+    };
+    if (key === 'ContextMenu' || (event.shiftKey && key === 'F10')) {
+      menu(taskMenu(current));
+    } else if (key === 'Enter') {
+      event.preventDefault();
+      setOpenId(current.id);
+    } else if (key === 'x') {
+      event.preventDefault();
+      pick(current.id);
+    } else if (key === 's') {
+      menu(
+        STATUSES.map((s) => ({
+          label: s.label,
+          checked: targets.every((t) => t.status === s.id),
+          onSelect: () => void apply({ status: s.id })(),
+        })),
+      );
+    } else if (key === 'p') {
+      menu([
+        ...PRIORITIES.map((p) => ({
+          label: p.label,
+          checked: targets.every((t) => t.priority === p.id),
+          onSelect: () => void apply({ priority: p.id })(),
+        })),
+        'separator',
+        { label: 'No priority', onSelect: () => void apply({ priority: null })() },
+      ]);
+    } else if (key === 'e') {
+      menu(estimateItems((estimateMinutes) => void apply({ estimateMinutes })()));
+    } else if (key === 't') {
+      menu(
+        TASK_TYPES.map((t) => ({
+          label: t.label,
+          checked: targets.every((task) => typeOf(task) === t.id),
+          onSelect: () => void apply({ type: t.id })(),
+        })),
+      );
+    } else if (key === 'a') {
+      // On all the targets: added to those without, or taken off all when every one has it.
+      const on = (id: string) => targets.every((t) => t.assignees?.includes(id));
+      menu([
+        ...assigneeItems({
+          everyone,
+          committers: [],
+          isOn: on,
+          onToggle: (id) =>
+            void (async () => {
+              const off = on(id);
+              for (const task of targets) {
+                const ids = task.assignees ?? [];
+                const assignees = off ? ids.filter((a) => a !== id) : [...new Set([...ids, id])];
+                await actions.updateTask(project.id, task.id, { ...taskFields(task), assignees });
+              }
+            })(),
+        }),
+        'separator',
+        { label: 'No one', onSelect: () => void apply({ assignees: [] })() },
+      ]);
+    }
+  }
 
   function endDrag() {
     setDragId(null);
@@ -108,14 +457,61 @@ export function TaskBoard({ project, actions }: Props) {
 
   function onDrop(event: DragEvent) {
     event.preventDefault();
-    if (dragId && drop && drop.beforeId !== dragId) {
-      void actions.moveTask(project.id, dragId, drop.status, drop.beforeId);
+    const task = project.tasks.find((t) => t.id === dragId);
+    if (task && drop && drop.beforeId !== task.id && !readOnly) {
+      const set = laneList.find((l) => l.id === drop.lane)?.set;
+      void (async () => {
+        await actions.moveTask(project.id, task.id, drop.status, drop.beforeId);
+        // A lane stands for a value of its field: dropping in it gives the card that value. An assignee's lane puts
+        // them first, the others staying on the task.
+        const lead = set?.assignees?.[0];
+        const changes = set?.assignees
+          ? { assignees: lead ? [lead, ...(task.assignees ?? []).filter((a) => a !== lead)] : [] }
+          : set;
+        if (
+          changes &&
+          ((['priority', 'version', 'type'] as const).some(
+            (k) => k in changes && (task[k] ?? null) !== (changes[k] ?? null),
+          ) ||
+            (changes.assignees && changes.assignees.join() !== (task.assignees ?? []).join()))
+        ) {
+          await actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes, status: drop.status });
+        }
+      })();
     }
     endDrag();
   }
 
+  const columnOf = (lane: Group, status: (typeof STATUSES)[number]) => (
+    <Column
+      key={status.id}
+      folded={folded.has(status.id)}
+      onFold={(on) => fold(status.id, on)}
+      scrolled={scrolled}
+      ownScroll={!laned}
+      newTask={lane.id === laneList[0]?.id && status.id === 'todo' ? newTask : 0}
+      project={project}
+      actions={actions}
+      lane={lane.id}
+      status={status.id}
+      label={status.label}
+      tasks={lane.tasks.filter((t) => t.status === status.id)}
+      openId={openId}
+      dragId={dragId}
+      drop={drop?.status === status.id && drop.lane === lane.id ? drop : null}
+      picked={picked}
+      cursor={cursor}
+      onOpen={setOpenId}
+      onCardClick={clickCard}
+      onDragStart={setDragId}
+      onDragOver={setDrop}
+      onDrop={onDrop}
+      onDragEnd={endDrag}
+    />
+  );
+
   return (
-    <AssigneesProvider project={project}>
+    <CardDisplayContext value={display}>
       <div className="flex min-h-0 flex-1 animate-enter flex-col">
         <Toolbar
           project={project}
@@ -126,29 +522,92 @@ export function TaskBoard({ project, actions }: Props) {
           changed={changed}
           onSelect={select}
           onChange={change}
+          onNewTask={readOnly ? null : addTask}
         />
         {draft.layout === 'list' ? (
-          <TaskList project={project} actions={actions} tasks={boardTasks} groupBy={draft.groupBy} onOpen={setOpenId} />
+          <TaskList
+            project={project}
+            actions={actions}
+            tasks={boardTasks}
+            groupBy={draft.groupBy}
+            onOpen={setOpenId}
+            newTask={newTask}
+          />
         ) : (
-          <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
-            {STATUSES.map((status) => (
-              <Column
-                key={status.id}
-                project={project}
-                actions={actions}
-                status={status.id}
-                label={status.label}
-                tasks={boardTasks.filter((t) => t.status === status.id)}
-                openId={openId}
-                dragId={dragId}
-                drop={drop?.status === status.id ? drop : null}
-                onOpen={setOpenId}
-                onDragStart={setDragId}
-                onDragOver={setDrop}
-                onDrop={onDrop}
-                onDragEnd={endDrag}
-              />
-            ))}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={region}
+              tabIndex={-1}
+              onKeyDown={onKeyDown}
+              onScroll={(e) => {
+                const below = e.currentTarget.scrollTop > 2;
+                if (below !== scrolled) setScrolled(below);
+              }}
+              onDragOver={(e) => {
+                if (!dragId) return;
+                edgeScroll(e, e.currentTarget, 'x');
+                // With lanes the board scrolls down as a whole; without, the column under the pointer does.
+                if (laned) edgeScroll(e, e.currentTarget, 'y');
+              }}
+              className={`min-h-0 min-w-0 flex-1 outline-none ${laned ? 'overflow-auto' : 'overflow-x-auto overflow-y-hidden'}`}
+            >
+              {laned ? (
+                <div className="flex w-max min-w-full flex-col gap-5 pt-1 pr-4 pb-6 pl-3">
+                  {laneList.map((lane) => (
+                    <section key={lane.id} aria-label={lane.label || 'Tasks'} className="flex flex-col gap-2">
+                      <h2 className="sticky left-3 flex w-fit items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
+                          onClick={() =>
+                            setClosedLanes((set) => {
+                              const next = new Set(set);
+                              if (next.has(lane.id)) next.delete(lane.id);
+                              else next.add(lane.id);
+                              return next;
+                            })
+                          }
+                          className="flex h-7 press items-center gap-1.5 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
+                        >
+                          {closedLanes.has(lane.id) ? (
+                            <ChevronRight className="size-4 text-faint" />
+                          ) : (
+                            <ChevronDown className="size-4 text-faint" />
+                          )}
+                          {lane.icon}
+                          {lane.label}
+                          <span className="num font-normal text-faint">{lane.tasks.length}</span>
+                          {estimateTotal(lane.tasks, project.tasks) !== null && (
+                            <span className="num font-normal text-faint">
+                              {formatDuration(estimateTotal(lane.tasks, project.tasks) ?? 0)}
+                            </span>
+                          )}
+                        </button>
+                      </h2>
+                      {!closedLanes.has(lane.id) && (
+                        <div className="flex items-start gap-2.5">{STATUSES.map((s) => columnOf(lane, s))}</div>
+                      )}
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex h-full w-max min-w-full gap-2.5 pt-1 pr-4 pl-3">
+                  {STATUSES.map((s) => columnOf(single, s))}
+                </div>
+              )}
+            </div>
+            {pickedTasks.length > 0 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-auto">
+                  <BulkBar
+                    project={project}
+                    actions={actions}
+                    tasks={pickedTasks}
+                    onDone={() => setPicked(new Set())}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
         {open && (
@@ -158,12 +617,24 @@ export function TaskBoard({ project, actions }: Props) {
             task={open}
             actions={actions}
             onOpen={setOpenId}
-            onClose={() => setOpenId(null)}
+            onClose={() => {
+              setOpenId(null);
+              region.current?.focus({ preventScroll: true });
+            }}
           />
         )}
       </div>
-    </AssigneesProvider>
+    </CardDisplayContext>
   );
+}
+
+/** The estimates a task can be given, as menu items, in minutes. */
+export function estimateItems(onPick: (estimate: number | null) => void): MenuItem[] {
+  return [
+    ...ESTIMATES.map((n) => ({ label: formatDuration(n), onSelect: () => onPick(n) })),
+    'separator',
+    { label: 'No estimate', onSelect: () => onPick(null) },
+  ];
 }
 
 /** Views, search, filters, layout and grouping, above the tasks. */
@@ -176,6 +647,7 @@ function Toolbar({
   changed,
   onSelect,
   onChange,
+  onNewTask,
 }: {
   project: Project;
   actions: ProjectActions;
@@ -185,12 +657,19 @@ function Toolbar({
   changed: boolean;
   onSelect: (view: TaskView | null) => void;
   onChange: (next: Partial<Draft>) => void;
+  /** Null on a shared board that takes no change. */
+  onNewTask: (() => void) | null;
 }) {
   const { openMenu, confirm } = useOverlay();
+  // Hidden projects stay mounted: only the one on screen fills the title bar.
+  const active = useContext(ActiveProject);
   const [naming, setNaming] = useState<{ id: string | null; name: string } | null>(null);
   const { filter } = draft;
   const versions = versionsOf(project.tasks);
   const services = shownServices(project.services);
+  const tags = tagsOf(project.tasks);
+  const everyone = useEveryone(project);
+  const nameOf = useAssigneeOf(project);
 
   type ListKey = Exclude<keyof TaskFilter, 'text' | 'archived'>;
   const listOf = (key: ListKey): readonly string[] => filter[key] ?? [];
@@ -211,6 +690,30 @@ function Toolbar({
           checked: has('statuses', s.id),
           onSelect: () => toggle('statuses', s.id),
         })),
+      },
+      {
+        label: 'Type',
+        icon: Shapes,
+        submenu: TASK_TYPES.map((t) => ({
+          label: t.label,
+          mark: <TaskTypeIcon type={t.id} />,
+          checked: has('types', t.id),
+          onSelect: () => toggle('types', t.id),
+        })),
+      },
+      {
+        label: 'Assignee',
+        icon: User,
+        submenu: [
+          ...assigneeItems({
+            everyone,
+            committers: [],
+            isOn: (id) => has('members', id),
+            onToggle: (id) => toggle('members', id),
+          }),
+          'separator' as const,
+          { label: 'No one', checked: has('members', 'none'), onSelect: () => toggle('members', 'none') },
+        ],
       },
       {
         label: 'Priority',
@@ -245,6 +748,15 @@ function Toolbar({
           })),
           ...(services.length ? ['separator' as const] : []),
           { label: 'No service', checked: has('services', 'none'), onSelect: () => toggle('services', 'none') },
+        ],
+      },
+      {
+        label: 'Tag',
+        icon: Hash,
+        submenu: [
+          ...tags.map((t) => ({ label: t, checked: has('tags', t), onSelect: () => toggle('tags', t) })),
+          ...(tags.length ? ['separator' as const] : []),
+          { label: 'No tag', checked: has('tags', 'none'), onSelect: () => toggle('tags', 'none') },
         ],
       },
       {
@@ -298,101 +810,154 @@ function Toolbar({
     }
   }
 
-  function viewMenu(event: MouseEvent, view: TaskView) {
+  function deleteView(view: TaskView) {
+    void confirm({
+      title: `Delete the view “${view.name}”?`,
+      body: 'Its tasks stay; only this way of showing them goes.',
+      confirmLabel: 'Delete view',
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return;
+      void actions.deleteTaskView(project.id, view.id);
+      if (current?.id === view.id) onSelect(null);
+    });
+  }
+
+  /** The saved views, and what can be done with the one on screen. */
+  function viewsMenu(event: MouseEvent) {
     event.preventDefault();
     openMenu(event, [
-      { label: 'Rename', onSelect: () => setNaming({ id: view.id, name: view.name }) },
-      {
-        label: 'Delete view…',
-        danger: true,
-        onSelect: () =>
-          void confirm({
-            title: `Delete the view “${view.name}”?`,
-            body: 'Its tasks stay; only this way of showing them goes.',
-            confirmLabel: 'Delete view',
-            danger: true,
-          }).then((ok) => {
-            if (!ok) return;
-            void actions.deleteTaskView(project.id, view.id);
-            if (current?.id === view.id) onSelect(null);
-          }),
-      },
+      { label: 'All tasks', icon: Layers, checked: current === null, onSelect: () => onSelect(null) },
+      ...views.map((view) => ({
+        label: view.name,
+        icon: view.layout === 'list' ? List : Columns3,
+        checked: current?.id === view.id,
+        onSelect: () => onSelect(view),
+      })),
+      'separator',
+      { label: 'New view from this one…', icon: Plus, onSelect: () => setNaming({ id: null, name: '' }) },
+      ...(current
+        ? [
+            ...(changed
+              ? [
+                  {
+                    label: 'Save view',
+                    onSelect: () => void actions.saveTaskView(project.id, { ...current, ...draft }),
+                  },
+                  { label: 'Reset changes', onSelect: () => onSelect(current) },
+                ]
+              : []),
+            { label: 'Rename view…', onSelect: () => setNaming({ id: current.id, name: current.name }) },
+            'separator' as const,
+            { label: 'Delete view…', danger: true, onSelect: () => deleteView(current) },
+          ]
+        : []),
     ]);
   }
 
-  const chips = chipsOf(filter, project, toggle, (archived) => onChange({ filter: { ...filter, archived } }));
-  const viewTab = (active: boolean) =>
-    `flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors duration-100 ${
-      active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
-    }`;
+  function helpMenu(event: MouseEvent) {
+    const row = (label: string, shortcut: string) => ({ label, shortcut });
+    openMenu(event, [
+      row('Move between cards', '← ↑ ↓ →'),
+      row('Or, as in Vim', 'h j k l'),
+      row('Open the card', '↵'),
+      row('Select the card', 'x'),
+      row('Select with the pointer', '⌘ click'),
+      row('Select a range', '⇧ click'),
+      'separator',
+      row('Status', 's'),
+      row('Priority', 'p'),
+      row('Type', 't'),
+      row('Estimate', 'e'),
+      row('Assignees', 'a'),
+      'separator',
+      row('Copy the key', '⌘C'),
+      row('Clear the selection', 'Esc'),
+    ]);
+  }
+
+  const chips = chipsOf(
+    filter,
+    project,
+    (id) => nameOf(id)?.name ?? 'Someone',
+    toggle,
+    (archived) => onChange({ filter: { ...filter, archived } }),
+  );
+  const filters = filterCount(filter);
+  const quiet =
+    'flex h-7 press shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0';
 
   return (
-    <div className="flex shrink-0 flex-col border-b border-border">
-      <div className="flex h-11 items-center gap-1 px-3">
-        <nav aria-label="Views" className="flex min-w-0 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto">
-          <button type="button" onClick={() => onSelect(null)} className={viewTab(current === null)}>
-            <Layers className="size-3.5" /> All tasks
-          </button>
-          {views.map((view) =>
-            naming?.id === view.id ? (
-              <ViewNameInput key={view.id} naming={naming} onName={setNaming} onSubmit={saveName} />
+    <>
+      {active && (
+        <TitleBarSlot>
+          <div className="ml-1 flex shrink-0 items-center gap-1">
+            <Tabs label="Layout" value={draft.layout} options={LAYOUTS} onChange={(layout) => onChange({ layout })} />
+            {naming ? (
+              <ViewNameInput naming={naming} onName={setNaming} onSubmit={saveName} />
             ) : (
               <button
-                key={view.id}
                 type="button"
-                onClick={() => onSelect(view)}
-                onDoubleClick={() => setNaming({ id: view.id, name: view.name })}
-                onContextMenu={(e) => viewMenu(e, view)}
-                className={viewTab(current?.id === view.id)}
+                aria-haspopup="menu"
+                title="Views"
+                onClick={viewsMenu}
+                onContextMenu={viewsMenu}
+                className={`${quiet} max-w-48 ${current ? 'text-foreground' : ''}`}
               >
-                {view.layout === 'list' ? <List className="size-3.5" /> : <Columns3 className="size-3.5" />}
-                {view.name}
-                {current?.id === view.id && changed && <span className="size-1.5 rounded-full bg-accent" />}
+                <SquareStack />
+                <span className="truncate">{current?.name ?? 'All tasks'}</span>
+                {changed && <span aria-label="Changed" className="size-1.5 shrink-0 rounded-full bg-accent" />}
+                <ChevronDown className="text-faint" />
               </button>
-            ),
-          )}
-          {naming?.id === null ? (
-            <ViewNameInput naming={naming} onName={setNaming} onSubmit={saveName} />
-          ) : (
-            <IconButton label="New view from this one" onClick={() => setNaming({ id: null, name: '' })}>
-              <Plus className="size-4" />
-            </IconButton>
-          )}
-        </nav>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {current && changed && (
-            <>
-              <Button variant="ghost" onClick={() => onSelect(current)}>
-                Reset
-              </Button>
-              <Button onClick={() => void actions.saveTaskView(project.id, { ...current, ...draft })}>Save view</Button>
-            </>
-          )}
-          <label className="flex h-7 w-52 items-center gap-1.5 rounded-md border border-border bg-window px-2 focus-within:border-border-strong">
-            <Search className="size-3.5 shrink-0 text-muted" />
-            <input
-              aria-label="Search tasks"
-              placeholder="Search tasks"
-              value={filter.text ?? ''}
-              onChange={(e) => onChange({ filter: { ...filter, text: e.target.value } })}
-              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={filterMenu}
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[13px] transition-colors duration-100 hover:bg-hover ${
-              filterCount(filter) > 0 ? 'border-accent/50 text-foreground' : 'border-border text-muted'
-            }`}
-          >
-            <ListFilter className="size-3.5" /> Filter
-            {filterCount(filter) > 0 && (
-              <span className="rounded bg-accent/15 px-1 text-xs text-accent tabular-nums">{filterCount(filter)}</span>
             )}
-          </button>
-          {draft.layout === 'list' && (
+            {current && changed && (
+              <>
+                <Button variant="ghost" onClick={() => onSelect(current)}>
+                  Reset
+                </Button>
+                <Button onClick={() => void actions.saveTaskView(project.id, { ...current, ...draft })}>
+                  Save view
+                </Button>
+              </>
+            )}
+          </div>
+          <span data-tauri-drag-region className="min-w-2 flex-1 self-stretch" />
+          <div className="flex shrink-0 items-center gap-0.5">
+            {/* The search folds to its icon; it opens on a click, on / or while it holds words. */}
+            <label
+              title="Search tasks (/)"
+              className="group/search flex h-7 w-7 items-center gap-1.5 rounded-control px-1.5 text-muted transition-[width,background-color,box-shadow] duration-200 ease-out focus-within:w-52 focus-within:bg-panel focus-within:shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground has-[input:not(:placeholder-shown)]:w-52 has-[input:not(:placeholder-shown)]:bg-panel has-[input:not(:placeholder-shown)]:shadow-[inset_0_0_0_1px_var(--color-border)]"
+            >
+              <Search className="size-4 shrink-0" />
+              <input
+                id={`task-search-${project.id}`}
+                aria-label="Search tasks"
+                placeholder="Search tasks"
+                value={filter.text ?? ''}
+                onChange={(e) => onChange({ filter: { ...filter, text: e.target.value } })}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  onChange({ filter: { ...filter, text: '' } });
+                  e.currentTarget.blur();
+                }}
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
+              />
+            </label>
             <button
               type="button"
+              title="Filter"
+              onClick={filterMenu}
+              className={`${quiet} ${filters > 0 ? 'text-foreground' : ''}`}
+            >
+              <ListFilter />
+              <span className="max-[1280px]:hidden">Filter</span>
+              {filters > 0 && (
+                <span className="num rounded-chip bg-accent-soft px-1 text-xs text-accent-text">{filters}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              title={`Group by ${GROUPS.find((g) => g.id === draft.groupBy)?.label.toLowerCase()}`}
               onClick={(e) =>
                 openMenu(
                   e,
@@ -403,26 +968,35 @@ function Toolbar({
                   })),
                 )
               }
-              className="flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
+              className={quiet}
             >
-              <Rows3 className="size-3.5" /> Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}
+              <Layers />
+              <span className="max-[1280px]:hidden">Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}</span>
             </button>
-          )}
-          <Tabs
-            label="Layout"
-            value={draft.layout}
-            options={LAYOUTS}
-            onChange={(layout) => onChange({ layout })}
-            compact
-          />
-        </div>
-      </div>
+            {draft.layout === 'board' && (
+              <CardFieldsButton fields={draft.cardFields} onChange={(cardFields) => onChange({ cardFields })} />
+            )}
+            {draft.layout === 'board' && (
+              <IconButton label="Keyboard shortcuts" onClick={helpMenu}>
+                <Keyboard />
+              </IconButton>
+            )}
+            {onNewTask && (
+              <Button onClick={onNewTask} title="New task (C)" className="ml-1.5">
+                <Plus />
+                New task
+                <kbd className="ml-0.5 font-sans text-[11px] text-faint">C</kbd>
+              </Button>
+            )}
+          </div>
+        </TitleBarSlot>
+      )}
       {chips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pt-1 pb-2">
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="flex h-6 items-center gap-1 rounded-md border border-border bg-window pr-0.5 pl-2 text-xs"
+              className="flex h-6 items-center gap-1 rounded-chip bg-panel pr-0.5 pl-2 text-xs shadow-[inset_0_0_0_1px_var(--color-border)]"
             >
               <span className="text-muted">{chip.field}</span>
               <span>{chip.label}</span>
@@ -430,7 +1004,7 @@ function Toolbar({
                 type="button"
                 aria-label={`Remove ${chip.field} ${chip.label}`}
                 onClick={chip.remove}
-                className="grid size-5 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+                className="grid size-5 place-items-center rounded-chip text-muted hover:bg-hover hover:text-foreground"
               >
                 <X className="size-3" />
               </button>
@@ -439,13 +1013,13 @@ function Toolbar({
           <button
             type="button"
             onClick={() => onChange({ filter: { text: filter.text } })}
-            className="h-6 rounded-md px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
+            className="h-6 rounded-chip px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
           >
             Clear
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -468,7 +1042,7 @@ function ViewNameInput({
         onChange={(e) => onName({ ...naming, name: e.target.value })}
         onKeyDown={(e) => e.key === 'Escape' && onName(null)}
         onBlur={() => onName(null)}
-        className="h-7 w-36 rounded-md border border-accent/60 bg-window px-2 text-[13px] outline-none"
+        className="h-7 w-40 rounded-control border border-accent bg-panel px-2 text-[13px] ring-3 ring-accent/20 outline-none"
       />
     </form>
   );
@@ -480,6 +1054,7 @@ type Chip = { key: string; field: string; label: string; remove: () => void };
 function chipsOf(
   filter: TaskFilter,
   project: Project,
+  nameOf: (id: string) => string,
   toggle: (key: Exclude<keyof TaskFilter, 'text' | 'archived'>, value: string) => void,
   onArchived: (archived: boolean) => void,
 ): Chip[] {
@@ -496,6 +1071,7 @@ function chipsOf(
   });
   return [
     ...(filter.statuses ?? []).map((s) => chip('statuses', 'Status', s, STATUSES.find((x) => x.id === s)?.label ?? s)),
+    ...(filter.types ?? []).map((t) => chip('types', 'Type', t, TASK_TYPES.find((x) => x.id === t)?.label ?? t)),
     ...(filter.priorities ?? []).map((p) =>
       chip('priorities', 'Priority', p, PRIORITIES.find((x) => x.id === p)?.label ?? 'None'),
     ),
@@ -503,6 +1079,8 @@ function chipsOf(
     ...(filter.services ?? []).map((s) =>
       chip('services', 'Service', s, project.services.find((x) => x.id === s)?.name ?? 'None'),
     ),
+    ...(filter.tags ?? []).map((t) => chip('tags', 'Tag', t, t === 'none' ? 'None' : t)),
+    ...(filter.members ?? []).map((m) => chip('members', 'Assignee', m, m === 'none' ? 'No one' : nameOf(m))),
     ...(filter.dues ?? []).map((d) =>
       chip('dues', 'Due', d, { overdue: 'Overdue', week: 'Next 7 days', none: 'No date' }[d]),
     ),
@@ -516,12 +1094,26 @@ function chipsOf(
 }
 
 type ColumnProps = Props & {
+  /** The lane the column is in (`all` when the board has none). */
+  lane: string;
+  picked: Set<string>;
+  cursor: string | null;
+  onCardClick: (task: Task, event: MouseEvent) => void;
   status: TaskStatus;
   label: string;
   tasks: Task[];
   openId: string | null;
   dragId: string | null;
   drop: Drop | null;
+  /** Folded to a narrow strip that opens on a click (and still takes a dropped card). */
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+  /** Cards run under the header (the board scrolled, with lanes): it floats on glass. */
+  scrolled: boolean;
+  /** The column scrolls on its own, under its header (a board without lanes). */
+  ownScroll: boolean;
+  /** Asks for the title field when it changes (the toolbar's New task); 0 never does. */
+  newTask: number;
   onOpen: (id: string) => void;
   onDragStart: (id: string) => void;
   onDragOver: (drop: Drop) => void;
@@ -529,201 +1121,429 @@ type ColumnProps = Props & {
   onDragEnd: () => void;
 };
 
-function Column({ project, actions, status, label, tasks, openId, dragId, drop, ...handlers }: ColumnProps) {
+function Column({
+  project,
+  actions,
+  lane,
+  status,
+  label,
+  tasks,
+  openId,
+  dragId,
+  drop,
+  picked,
+  cursor,
+  folded,
+  onFold,
+  scrolled,
+  ownScroll,
+  newTask,
+  onCardClick,
+  ...handlers
+}: ColumnProps) {
   const list = useRef<HTMLUListElement>(null);
   const [adding, setAdding] = useState(false);
-  const { openMenu, confirm } = useOverlay();
-
-  async function deleteTask(task: Task) {
-    const subs = subTasks(project.tasks, task.id).length;
-    const ok = await confirm({
-      title: `Delete “${task.title}”?`,
-      body:
-        subs > 0
-          ? `Its ${subs} sub-task${subs === 1 ? '' : 's'} go with it. This cannot be undone.`
-          : 'This cannot be undone.',
-      confirmLabel: 'Delete task',
-      danger: true,
-    });
-    if (ok) await actions.deleteTask(project.id, task.id);
+  // Its own cards run under its header.
+  const [underHeader, setUnderHeader] = useState(false);
+  const glass = ownScroll ? underHeader : scrolled;
+  const [asked, setAsked] = useState(newTask);
+  if (asked !== newTask) {
+    setAsked(newTask);
+    if (newTask > 0) setAdding(true);
   }
+  const { openMenu } = useOverlay();
+  const readOnly = useReadOnly();
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: handlers.onOpen });
 
   // The card the pointer is above the middle of comes after the drop point.
   function dragOver(event: DragEvent) {
     if (!dragId) return;
     event.preventDefault();
+    if (ownScroll) edgeScroll(event, event.currentTarget, 'y');
     const cards = [...(list.current?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [])];
     const below = cards.find((card) => {
       const box = card.getBoundingClientRect();
       return event.clientY < box.top + box.height / 2;
     });
     const beforeId = below?.dataset.taskId ?? null;
-    if (drop?.beforeId !== beforeId) handlers.onDragOver({ status, beforeId });
+    if (drop?.beforeId !== beforeId || drop.status !== status) handlers.onDragOver({ status, beforeId, lane });
   }
 
   const indicator = <li aria-hidden="true" className="h-0.5 rounded-full bg-accent" />;
+
+  // The limit counts the whole column, whatever the filters hide.
+  const limit = wipLimit(project, status);
+  const total = project.tasks.filter((t) => t.status === status && t.parentId === null && !t.archived).length;
+  const over = limit !== null && total > limit && tasks.length > 0;
+  const estimate = estimateTotal(tasks, project.tasks);
+  function columnMenu(event: MouseEvent) {
+    event.preventDefault();
+    const raw = project.settings?.['board.wipLimits'];
+    const limits: Record<string, unknown> = raw && typeof raw === 'object' ? { ...raw } : {};
+    const set = (n: number | null) => {
+      if (n === null) delete limits[status];
+      else limits[status] = n;
+      void optimistic({
+        call: () => api.setProjectSetting(project.id, 'board.wipLimits', Object.keys(limits).length ? limits : null),
+        error: 'Couldn’t set the WIP limit',
+      });
+    };
+    openMenu(event, [
+      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => setAdding(true) }]),
+      { label: 'Fold the column', icon: FoldHorizontal, onSelect: () => onFold(true) },
+      'separator',
+      {
+        label: 'WIP limit',
+        icon: Gauge,
+        hint: limit === null ? 'None' : String(limit),
+        submenu: [
+          { label: 'No limit', checked: limit === null, onSelect: () => set(null) },
+          ...Array.from({ length: 10 }, (_, i) => ({
+            label: String(i + 1),
+            checked: limit === i + 1,
+            onSelect: () => set(i + 1),
+          })),
+        ],
+      },
+    ]);
+  }
+
+  const count = (
+    <span
+      className={`num shrink-0 ${over ? 'text-warning' : 'text-faint'}`}
+      title={over ? `Over its limit of ${limit}` : undefined}
+    >
+      {limit === null || lane !== 'all' ? tasks.length : `${total}/${limit}`}
+    </span>
+  );
+
+  if (folded) {
+    // Read top to bottom, as a closed drawer's label: open it, or drop a card on it.
+    const dropping = drop?.status === status;
+    return (
+      <button
+        type="button"
+        aria-label={`${label}, ${tasks.length} task${tasks.length === 1 ? '' : 's'}: open the column`}
+        title={`Open ${label}`}
+        onClick={() => onFold(false)}
+        onContextMenu={columnMenu}
+        onDragOver={(event) => {
+          if (!dragId) return;
+          event.preventDefault();
+          if (!dropping) handlers.onDragOver({ status, beforeId: null, lane });
+        }}
+        onDrop={handlers.onDrop}
+        className={`flex h-40 w-10 shrink-0 press cursor-default flex-col items-center gap-2.5 self-start rounded-plate py-2.5 text-[13px] font-semibold shadow-[inset_0_0_0_1px_var(--color-border)] hover:bg-hover ${
+          dropping ? 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--color-accent)]' : ''
+        }`}
+      >
+        <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
+        <span className="flex items-center gap-2.5 [writing-mode:vertical-rl]">
+          {label}
+          <span className="font-normal">{count}</span>
+        </span>
+      </button>
+    );
+  }
 
   return (
     <section
       aria-label={label}
       onDragOver={dragOver}
       onDrop={handlers.onDrop}
-      className="flex w-68 shrink-0 flex-col rounded-lg bg-window"
+      onScroll={
+        ownScroll
+          ? (e) => {
+              const now = e.currentTarget.scrollTop > 2;
+              if (now !== underHeader) setUnderHeader(now);
+            }
+          : undefined
+      }
+      className={`flex shrink-0 flex-col gap-2 ${
+        // A scrolling column clips what overflows it: 4px on each side keep a focused card's outline whole.
+        ownScroll
+          ? '-mx-1 min-h-0 w-[228px] [scrollbar-width:thin] overflow-y-auto overscroll-contain px-1 pb-6'
+          : 'w-[220px]'
+      }`}
     >
-      <h2 className="flex h-10 shrink-0 items-center gap-2 px-3">
-        <StatusIcon status={status} className={statusColor(status)} />
-        <span className="font-medium">{label}</span>
-        <span className="text-muted tabular-nums">{tasks.length}</span>
-      </h2>
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5">
-        <ul ref={list} className="flex flex-col gap-1.5">
-          {tasks.map((task) => (
-            <li key={task.id} data-task-id={task.id} className="flex flex-col gap-1.5">
-              {drop?.beforeId === task.id && indicator}
-              <Card
-                project={project}
-                task={task}
-                selected={task.id === openId}
-                dragging={task.id === dragId}
-                onOpen={() => handlers.onOpen(task.id)}
-                onContextMenu={(e) =>
-                  openMenu(e, [
-                    { label: 'Open', onSelect: () => handlers.onOpen(task.id) },
-                    'separator',
-                    ...STATUSES.map((option) => ({
-                      label: option.label,
-                      checked: task.status === option.id,
-                      onSelect: () =>
-                        void actions.updateTask(project.id, task.id, { ...taskFields(task), status: option.id }),
-                    })),
-                    'separator',
-                    { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(task.title) },
-                    'separator',
-                    {
-                      label: task.archived ? 'Restore' : 'Archive',
-                      onSelect: () =>
-                        void actions.updateTask(project.id, task.id, { ...taskFields(task), archived: !task.archived }),
-                    },
-                    { label: 'Delete task…', danger: true, onSelect: () => void deleteTask(task) },
-                  ])
-                }
-                onDragStart={() => handlers.onDragStart(task.id)}
-                onDragEnd={handlers.onDragEnd}
-              />
-            </li>
-          ))}
-          {drop && drop.beforeId === null && indicator}
-        </ul>
-        {adding ? (
-          <NewTaskInput
-            onSubmit={(title) => actions.createTask(project.id, { title, status })}
-            onDone={() => setAdding(false)}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
-          >
-            <Plus className="size-4" /> Add task
-          </button>
+      <h2
+        onContextMenu={columnMenu}
+        className={`group/column sticky z-10 flex h-[30px] shrink-0 items-center gap-1.5 rounded-control pr-0.5 pl-1.5 transition-[background-color,box-shadow] duration-200 ${
+          ownScroll ? 'top-0' : 'top-1'
+        } ${glass ? 'glass' : ''}`}
+      >
+        <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
+        <span className="min-w-0 truncate font-semibold">{label}</span>
+        {count}
+        {estimate !== null && (
+          <span className="num shrink-0 whitespace-nowrap text-faint" title="Estimated, with the sub-tasks">
+            {formatDuration(estimate)}
+          </span>
         )}
-      </div>
+        <span className="flex-1" />
+        {/* Takes no room until the pointer is on the header, so the label keeps it. */}
+        <IconButton
+          label={`${label} column options`}
+          size="sm"
+          onClick={columnMenu}
+          className="w-0 overflow-hidden group-hover/column:w-6 focus-visible:w-6"
+        >
+          <Ellipsis />
+        </IconButton>
+        {!readOnly && (
+          <IconButton label={`Add a task to ${label}`} size="sm" onClick={() => setAdding(true)}>
+            <Plus />
+          </IconButton>
+        )}
+      </h2>
+      <ul ref={list} className="flex flex-col gap-2">
+        {tasks.map((task) => (
+          <li key={task.id} data-task-id={task.id} className="flex flex-col gap-2">
+            {drop?.beforeId === task.id && indicator}
+            <Card
+              project={project}
+              task={task}
+              selected={task.id === openId}
+              picked={picked.has(task.id)}
+              focused={task.id === cursor}
+              dragging={task.id === dragId}
+              onOpen={(event) => onCardClick(task, event)}
+              readOnly={readOnly}
+              menu={() => taskMenu(task)}
+              onDragStart={() => handlers.onDragStart(task.id)}
+              onDragEnd={handlers.onDragEnd}
+            />
+          </li>
+        ))}
+        {drop && drop.beforeId === null && indicator}
+      </ul>
+      {!readOnly && adding && (
+        <NewTaskInput
+          onSubmit={(title) => actions.createTask(project.id, { title, status })}
+          onDone={() => setAdding(false)}
+        />
+      )}
     </section>
   );
+}
+
+/** How near an edge of a scrolling box the pointer starts scrolling it while a card is dragged, in pixels. */
+const EDGE = 56;
+
+/**
+ * Scrolls `box` along `axis` while a dragged card is near one of its edges, faster the nearer: a drag fires `dragover`
+ * every few milliseconds even when the pointer rests, so each one moves it a step.
+ */
+function edgeScroll(event: DragEvent, box: Element, axis: 'x' | 'y') {
+  const rect = box.getBoundingClientRect();
+  const [at, start, end] =
+    axis === 'y' ? [event.clientY, rect.top, rect.bottom] : [event.clientX, rect.left, rect.right];
+  const step = (distance: number) => Math.ceil(((EDGE - distance) / EDGE) * 18);
+  let delta = 0;
+  if (at - start < EDGE) delta = -step(at - start);
+  else if (end - at < EDGE) delta = step(end - at);
+  if (delta === 0) return;
+  if (axis === 'y') box.scrollTop += delta;
+  else box.scrollLeft += delta;
 }
 
 type CardProps = {
   project: Project;
   task: Task;
   selected: boolean;
+  /** In the selection, for a change to several cards at once. */
+  picked: boolean;
+  /** The card the keyboard is on. */
+  focused: boolean;
   dragging: boolean;
-  onOpen: () => void;
+  onOpen: (event: MouseEvent) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
-  onContextMenu: (event: MouseEvent) => void;
+  /** Its menu: on a right click, the context-menu key or Shift+F10. */
+  menu: () => MenuItem[];
+  /** A shared board that takes no change: the card does not drag. */
+  readOnly: boolean;
 };
 
-function Card({ project, task, selected, dragging, onOpen, onDragStart, onDragEnd, onContextMenu }: CardProps) {
+/** `#214` for a GitHub or GitLab pull request or issue URL, else null. */
+function numberOf(url: string | null | undefined): string | null {
+  const match = url ? /\/(?:pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
+  return match ? `#${match[1]}` : null;
+}
+
+/**
+ * A quiet card on a plate: its key, priority and people on top, the title, what blocks it, its facts as small chips,
+ * and the agent working on it at its foot. Which facts show is the view's Display panel.
+ */
+function Card({
+  project,
+  task,
+  selected,
+  picked,
+  focused,
+  dragging,
+  readOnly,
+  onOpen,
+  onDragStart,
+  onDragEnd,
+  menu,
+}: CardProps) {
+  const { openMenu, menuKey } = useOverlay();
   const services = servicesOf(project, task);
   const service = services[0];
-  const people = useTaskAssignees(project.tasks, task);
+  const people = useTaskAssignees(project, task);
   const { done, total } = progress(project.tasks, task.id);
+  const estimate = estimateOf(project.tasks, task).total;
   const due = dueLabel(task);
+  const list = checklist(task.description);
+  const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
+  const claim = useClaim(task.id);
+  const { fields, agentsOf } = useCardDisplay();
+  const show = (field: CardField) => fields.has(field);
+  const agents = show('agents') ? agentsOf(task.id) : [];
+  const comments = task.comments?.length ?? 0;
+  const tags = show('tags') ? (task.tags ?? []) : [];
+  const assignees = show('assignees') ? people : [];
+  const blocker = waiting[0];
+
+  let ring =
+    'shadow-[inset_0_0_0_1px_var(--color-border)] hover:shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-8px_var(--ava-glass-depth)]';
+  if (selected || picked) ring = 'shadow-[inset_0_0_0_1.5px_var(--color-accent)]';
+  else if (focused) ring = 'shadow-[inset_0_0_0_1.5px_var(--color-border-strong)]';
+
+  const chips = [
+    show('services') && service && (
+      <span key="service" className={CHIP} title={services.map((s) => s.name).join(', ')}>
+        <span className="truncate">{service.name}</span>
+        {services.length > 1 && <span className="num">+{services.length - 1}</span>}
+      </span>
+    ),
+    show('due') && due && (
+      <span key="due" className={`${CHIP} ${due.late ? 'bg-danger/10 text-danger' : ''}`}>
+        <CalendarDays />
+        {due.text}
+      </span>
+    ),
+    show('estimate') && estimate ? (
+      <span key="estimate" className={CHIP} title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}>
+        <Timer />
+        <span className="num">{formatDuration(estimate)}</span>
+      </span>
+    ) : null,
+    show('subTasks') && total > 0 && (
+      <span
+        key="subTasks"
+        className={`${CHIP} ${done === total ? 'bg-success/10 text-success' : ''}`}
+        title={`${done} of ${total} sub-tasks done`}
+      >
+        <CircleCheck />
+        <span className="num">
+          {done}/{total}
+        </span>
+      </span>
+    ),
+    show('checklist') && list.total > 0 && (
+      <span key="checklist" className={CHIP} title="Checklist items done">
+        <ListChecks />
+        <span className="num">
+          {list.done}/{list.total}
+        </span>
+      </span>
+    ),
+    show('version') && task.version && (
+      <span key="version" className={CHIP} title="Version">
+        <Tag />
+        {task.version}
+      </span>
+    ),
+    show('links') && task.pullRequest && (
+      <span key="pr" className={CHIP} title="Linked pull request">
+        <GitPullRequest />
+        {numberOf(task.pullRequest) ?? 'Pull request'}
+      </span>
+    ),
+    show('links') && task.issue && (
+      <span key="issue" className={CHIP} title="Linked issue">
+        <CircleDot />
+        {numberOf(task.issue) ?? 'Issue'}
+      </span>
+    ),
+    show('comments') && comments > 0 && (
+      <span key="comments" className={CHIP} title="Comments">
+        <MessageSquare />
+        <span className="num">{comments}</span>
+      </span>
+    ),
+    ...tags.slice(0, 3).map((tag) => (
+      <span key={`tag:${tag}`} className={CHIP}>
+        <span className={`size-1.5 shrink-0 rounded-full ${tagDot(tag)}`} aria-hidden />
+        <span className="truncate">{tag}</span>
+      </span>
+    )),
+    tags.length > 3 && (
+      <span key="tags+" className={CHIP} title={tags.slice(3).join(', ')}>
+        +{tags.length - 3}
+      </span>
+    ),
+  ].filter(Boolean);
 
   return (
-    <button
-      type="button"
-      draggable
+    // A div, not a button: the agent's line inside it is a button of its own.
+    <div
+      role="button"
+      tabIndex={0}
+      draggable={!readOnly}
       onClick={onOpen}
-      onContextMenu={onContextMenu}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || menuKey(event, menu)) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.click();
+      }}
+      onContextMenu={(event) => openMenu(event, menu())}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', task.title);
         onDragStart();
       }}
       onDragEnd={onDragEnd}
-      aria-pressed={selected}
-      className={`flex w-full flex-col gap-2 rounded-lg border bg-panel px-3 py-2.5 text-left transition-colors duration-100 hover:border-border-strong ${selected ? 'border-accent' : 'border-border'} ${dragging ? 'opacity-40' : ''}`}
+      aria-pressed={selected || picked}
+      className={`relative flex w-full cursor-default flex-col gap-[7px] rounded-plate px-3 pt-2.5 pb-[11px] text-left transition-[box-shadow,transform,opacity] duration-150 ease-out outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.985] ${
+        picked ? 'bg-[color-mix(in_oklab,var(--color-accent)_10%,var(--color-panel))]' : 'bg-panel'
+      } ${ring} ${dragging ? 'opacity-40' : ''}`}
     >
-      <span className="flex items-start gap-2">
-        {task.priority && <PriorityIcon priority={task.priority} className="mt-0.5 text-muted" />}
-        <span className={`line-clamp-3 ${task.status === 'done' ? 'text-muted' : ''}`}>{task.title}</span>
+      {(show('type') ||
+        (show('key') && task.number) ||
+        (show('priority') && task.priority) ||
+        assignees.length > 0) && (
+        <span className="flex h-[18px] items-center gap-1.5 text-muted">
+          {show('type') && <TaskTypeIcon type={typeOf(task)} />}
+          {show('key') && task.number ? (
+            <span className="num font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
+          ) : null}
+          {show('priority') && task.priority && <PriorityIcon priority={task.priority} />}
+          <span className="flex-1" />
+          {assignees.length > 0 && <AvatarStack people={assignees} size={18} />}
+        </span>
+      )}
+      <span className={`line-clamp-3 leading-[18px] font-medium ${task.status === 'done' ? 'text-muted' : ''}`}>
+        {task.title}
       </span>
-      {task.tags && task.tags.length > 0 && (
-        <span className="flex flex-wrap gap-1">
-          {task.tags.slice(0, 4).map((tag) => (
-            <TagChip key={tag} tag={tag} />
-          ))}
-          {task.tags.length > 4 && <span className="text-[11px] text-muted">+{task.tags.length - 4}</span>}
+      {blocker && (
+        <span
+          className="flex min-w-0 items-center gap-1.5 text-xs text-warning"
+          title={`Waiting on ${waiting.map((t) => t.title).join(', ')}`}
+        >
+          <Ban className="size-3.5 shrink-0" />
+          <span className="truncate">Blocked by {blocker.number ? keyOf(project, blocker) : blocker.title}</span>
+          {waiting.length > 1 && <span className="num shrink-0">+{waiting.length - 1}</span>}
         </span>
       )}
-      {(service || total > 0 || task.pullRequest || task.issue || task.version || due || people.length > 0) && (
-        <span className="flex items-center gap-3 text-xs text-muted">
-          {service && (
-            <span className="flex min-w-0 items-center gap-1.5">
-              {service.repo?.provider === 'github' ? (
-                <GitHubMark className="size-3.5 shrink-0" />
-              ) : (
-                <GitBranch className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate">{service.name}</span>
-              {services.length > 1 && (
-                <span className="shrink-0 tabular-nums" title={services.map((s) => s.name).join(', ')}>
-                  +{services.length - 1}
-                </span>
-              )}
-            </span>
-          )}
-          {due && (
-            <span className={`flex shrink-0 items-center gap-1 ${due.late ? 'text-danger' : ''}`}>
-              <CalendarDays className="size-3.5" />
-              {due.text}
-            </span>
-          )}
-          {task.version && (
-            <span className="shrink-0 rounded border border-border px-1.5 text-[11px] leading-4">{task.version}</span>
-          )}
-          {(task.pullRequest || task.issue) && (
-            <span className="flex shrink-0 items-center gap-1.5">
-              {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
-              {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
-            </span>
-          )}
-          {total > 0 && (
-            <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
-              <StatusIcon status={done === total ? 'done' : 'inProgress'} className="size-3.5" />
-              {done}/{total}
-            </span>
-          )}
-          {people.length > 0 && (
-            <span className={total > 0 ? '' : 'ml-auto'}>
-              <AvatarStack people={people} />
-            </span>
-          )}
-        </span>
-      )}
-    </button>
+      {claim && <ClaimChip claim={claim} />}
+      {chips.length > 0 && <span className="flex flex-wrap gap-1">{chips}</span>}
+      {agents.length > 0 && <AgentLine agents={agents} />}
+    </div>
   );
 }
 
@@ -762,5 +1582,16 @@ export function NewTaskInput({
         onBlur={() => title.trim() === '' && onDone()}
       />
     </form>
+  );
+}
+
+/** Who works on a task of a shared board: "Claude · marc on feat/login"; `short` leaves the branch out. */
+export function ClaimChip({ claim, short = false }: { claim: SharedClaim; short?: boolean }) {
+  const label = claimLabel(claim);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted" title={`Claimed by ${label}`}>
+      <LoginAvatar login={claim.login} className="size-3.5 text-[8px]" />
+      <span className="truncate">{short ? claimLabel({ ...claim, session: '' }) : label}</span>
+    </span>
   );
 }

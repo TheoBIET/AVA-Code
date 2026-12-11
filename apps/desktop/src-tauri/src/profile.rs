@@ -1,6 +1,7 @@
 //! The user's page, opened from the avatar: what GitHub knows about the account (bio, status, contributions, pinned
 //! and active repositories, languages, organisations, social accounts) and a layout of blocks the user arranges, in
 //! the spirit of Bento and Linktree. The layout lives in `ava.json`; GitHub's part is read each time, through `gh`.
+//! Home is a dashboard of the same blocks, in a layout of its own that Hermes may one day write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +15,7 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 /// Blocks the page knows how to draw. An unknown kind is refused, so a typo never lands in the file.
-const KINDS: [&str; 17] = [
+const KINDS: [&str; 42] = [
     "stats",
     "contributions",
     "pinned",
@@ -32,11 +33,58 @@ const KINDS: [&str; 17] = [
     "qr",
     "projects",
     "time",
+    // Widgets: a carousel of repositories or images, level and streak, the task in hand, progress rings, a quote.
+    "carousel",
+    "level",
+    "now",
+    "ring",
+    "quote",
+    // Social widgets: a place on a map, a Spotify track, a YouTube video, a post on X or Bluesky, a booking link.
+    "map",
+    "music",
+    "video",
+    "post",
+    "booking",
+    // Widgets stacked on one tile, as iOS's Smart Stacks: `items` holds them.
+    "stack",
+    // AVA's own game, on the page and on Home: the streak, the year, the badges, the hours, the tasks shipped, the
+    // languages edited.
+    "streak",
+    "heatmap",
+    "badges",
+    "hours",
+    "shipped",
+    "codeLanguages",
+    // Home only: what is happening now across the projects.
+    "greeting",
+    "today",
+    "activity",
+    "agents",
+    "needs",
+    "inflight",
+    "usage",
+    "companion",
 ];
+/// Kinds that only Home draws: they read the running agents, what needs you and the agents' usage.
+const HOME_ONLY: [&str; 8] = [
+    "greeting",
+    "today",
+    "activity",
+    "agents",
+    "needs",
+    "inflight",
+    "usage",
+    "companion",
+];
+/// Kinds that do not go in a stack: a section title spans the page, and stacks do not nest.
+const UNSTACKABLE: [&str; 2] = ["heading", "stack"];
+const MAX_STACK: usize = 8;
 const MAX_BLOCKS: usize = 80;
 const MAX_LINKS: usize = 40;
 const MAX_COLUMNS: u8 = 4;
 const MAX_ROWS: u8 = 3;
+/// Home is wider: a dashboard over the whole canvas.
+const MAX_HOME_COLUMNS: u8 = 6;
 
 /// The page's layout and the user's own words. Every field is optional: an empty profile shows GitHub's data in the
 /// default layout.
@@ -131,6 +179,12 @@ pub struct Block {
     pub icon: Option<String>,
     #[serde(default)]
     pub links: Vec<Link>,
+    /// A picture of the linked page (its `og:image`), a track's cover or a video's thumbnail.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// A stack's widgets, the first one shown first.
+    #[serde(default)]
+    pub items: Vec<Block>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +211,89 @@ pub fn save_profile(store: State<'_, Store>, profile: Profile) -> Result<Profile
     })
 }
 
+/// Home's dashboard: the same blocks as the page, on a wider grid. `origin` says who arranged it, so Hermes can one
+/// day lay out the morning's Home and the user still knows it was not them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeLayout {
+    #[serde(default)]
+    pub origin: Origin,
+    #[serde(default = "home_columns")]
+    pub columns: u8,
+    /// `None` until the user (or Hermes) arranges it: the UI then shows its default dashboard.
+    #[serde(default)]
+    pub blocks: Option<Vec<Block>>,
+}
+
+impl Default for HomeLayout {
+    fn default() -> Self {
+        Self {
+            origin: Origin::default(),
+            columns: home_columns(),
+            blocks: None,
+        }
+    }
+}
+
+fn home_columns() -> u8 {
+    MAX_HOME_COLUMNS
+}
+
+/// Who arranged a layout.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    #[default]
+    User,
+    Hermes,
+}
+
+#[tauri::command]
+pub fn home_layout(store: State<'_, Store>) -> HomeLayout {
+    store.read(|d| d.settings.home.clone())
+}
+
+#[tauri::command]
+pub fn save_home_layout(store: State<'_, Store>, layout: HomeLayout) -> Result<HomeLayout> {
+    let layout = clean_home(layout)?;
+    store.write(|d| {
+        d.settings.home = layout.clone();
+        Ok(layout)
+    })
+}
+
+/// Which blocks a grid takes and how wide they go.
+#[derive(Clone, Copy)]
+struct Grid {
+    home: bool,
+    columns: u8,
+}
+
+fn clean_home(mut layout: HomeLayout) -> Result<HomeLayout> {
+    layout.columns = layout.columns.clamp(2, MAX_HOME_COLUMNS);
+    if let Some(blocks) = &mut layout.blocks {
+        clean_blocks(
+            blocks,
+            Grid {
+                home: true,
+                columns: MAX_HOME_COLUMNS,
+            },
+        )?;
+    }
+    Ok(layout)
+}
+
+fn clean_blocks(blocks: &mut [Block], grid: Grid) -> Result<()> {
+    if blocks.len() > MAX_BLOCKS {
+        return Err(format!("A page holds {MAX_BLOCKS} blocks at most."));
+    }
+    let mut ids = HashSet::new();
+    for block in blocks.iter_mut() {
+        clean_block(block, &mut ids, false, grid)?;
+    }
+    Ok(())
+}
+
 /// Trims the text, drops empty fields, keeps sizes in the grid and refuses addresses that are not web or mail links.
 fn clean(mut profile: Profile) -> Result<Profile> {
     for field in [
@@ -175,41 +312,64 @@ fn clean(mut profile: Profile) -> Result<Profile> {
         return Err("An image address starts with https://.".to_owned());
     }
     if let Some(blocks) = &mut profile.blocks {
-        if blocks.len() > MAX_BLOCKS {
-            return Err(format!("A page holds {MAX_BLOCKS} blocks at most."));
-        }
-        let mut ids = HashSet::new();
-        for block in blocks.iter_mut() {
-            if !KINDS.contains(&block.kind.as_str()) {
-                return Err(format!("Unknown block “{}”.", block.kind));
-            }
-            if block.id.trim().is_empty() || !ids.insert(block.id.clone()) {
-                return Err("Each block needs an id of its own.".to_owned());
-            }
-            block.w = block.w.clamp(1, MAX_COLUMNS);
-            block.h = block.h.clamp(1, MAX_ROWS);
-            block.title = trimmed(block.title.take());
-            block.url = trimmed(block.url.take());
-            if let Some(url) = &block.url
-                && !(is_web(url) || url.starts_with("mailto:") || is_repo_path(url))
-            {
-                return Err(format!(
-                    "“{url}” is not a web address (https://…) or an email link (mailto:…)."
-                ));
-            }
-            if block.links.len() > MAX_LINKS {
-                return Err(format!("A list holds {MAX_LINKS} links at most."));
-            }
-            for link in &mut block.links {
-                link.label = link.label.trim().to_owned();
-                link.url = link.url.trim().to_owned();
-                if !(is_web(&link.url) || link.url.starts_with("mailto:")) {
-                    return Err(format!("“{}” is not a web address or an email link.", link.url));
-                }
-            }
-        }
+        clean_blocks(
+            blocks,
+            Grid {
+                home: false,
+                columns: MAX_COLUMNS,
+            },
+        )?;
     }
     Ok(profile)
+}
+
+/// One block, and a stack's widgets in turn; `ids` are unique over the whole page, stacked widgets included.
+fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool, grid: Grid) -> Result<()> {
+    if !KINDS.contains(&block.kind.as_str()) || (!grid.home && HOME_ONLY.contains(&block.kind.as_str())) {
+        return Err(format!("Unknown block “{}”.", block.kind));
+    }
+    if stacked && UNSTACKABLE.contains(&block.kind.as_str()) {
+        return Err(format!("A “{}” block does not go in a stack.", block.kind));
+    }
+    if block.id.trim().is_empty() || !ids.insert(block.id.clone()) {
+        return Err("Each block needs an id of its own.".to_owned());
+    }
+    block.w = block.w.clamp(1, grid.columns);
+    block.h = block.h.clamp(1, MAX_ROWS);
+    block.title = trimmed(block.title.take());
+    block.url = trimmed(block.url.take());
+    block.image = trimmed(block.image.take());
+    if let Some(url) = &block.url
+        && !(is_web(url) || url.starts_with("mailto:") || is_repo_path(url))
+    {
+        return Err(format!(
+            "“{url}” is not a web address (https://…) or an email link (mailto:…)."
+        ));
+    }
+    if let Some(image) = &block.image
+        && !is_web(image)
+    {
+        return Err("An image address starts with https://.".to_owned());
+    }
+    if block.links.len() > MAX_LINKS {
+        return Err(format!("A list holds {MAX_LINKS} links at most."));
+    }
+    for link in &mut block.links {
+        link.label = link.label.trim().to_owned();
+        link.url = link.url.trim().to_owned();
+        if !(is_web(&link.url) || link.url.starts_with("mailto:")) {
+            return Err(format!("“{}” is not a web address or an email link.", link.url));
+        }
+    }
+    if block.kind != "stack" {
+        block.items.clear();
+    } else if block.items.len() > MAX_STACK {
+        return Err(format!("A stack holds {MAX_STACK} widgets at most."));
+    }
+    for item in &mut block.items {
+        clean_block(item, ids, true, grid)?;
+    }
+    Ok(())
 }
 
 fn trimmed(value: Option<String>) -> Option<String> {
@@ -684,6 +844,280 @@ fn strip_tags(html: &str) -> String {
     text.trim().to_owned()
 }
 
+/// What a link shows on a card: read from the site's oEmbed answer (Spotify, YouTube, X, Bluesky), else from the
+/// page's Open Graph tags. Nothing needs an account or a key.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreview {
+    pub title: Option<String>,
+    /// The page's description, a track's artist and album, or a post's text.
+    pub description: Option<String>,
+    /// An `https://` picture: the page's `og:image`, a cover or a thumbnail.
+    pub image: Option<String>,
+    pub author: Option<String>,
+    pub site: Option<String>,
+}
+
+/// Pages are read this far: their `<head>` is all a preview needs.
+const MAX_PAGE_BYTES: usize = 768 * 1024;
+
+#[derive(Deserialize, Default)]
+struct OEmbed {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    author_name: Option<String>,
+    #[serde(default)]
+    thumbnail_url: Option<String>,
+    #[serde(default)]
+    provider_name: Option<String>,
+    #[serde(default)]
+    html: Option<String>,
+}
+
+#[tauri::command]
+pub async fn link_preview(url: String) -> Result<LinkPreview> {
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| format!("“{url}” is not a web address."))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("“{url}” is not a web address."));
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Macintosh) AVA Code")
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches("www.")
+        .to_owned();
+    let mut preview = LinkPreview::default();
+    if let Some(endpoint) = oembed_endpoint(&host) {
+        let mut api = reqwest::Url::parse(endpoint).map_err(|e| e.to_string())?;
+        api.query_pairs_mut().append_pair("url", parsed.as_str());
+        if let Ok(response) = client.get(api).send().await
+            && response.status().is_success()
+            && let Ok(answer) = response.json::<OEmbed>().await
+        {
+            preview = from_oembed(answer);
+        }
+    }
+    // Posts say all in their oEmbed answer; other pages fill what is missing from their own tags.
+    let post = matches!(host.as_str(), "x.com" | "twitter.com" | "bsky.app");
+    if !post
+        && (preview.description.is_none() || preview.image.is_none() || preview.title.is_none())
+        && let Ok(response) = client.get(parsed.clone()).send().await
+        && response.status().is_success()
+    {
+        let base = response.url().clone();
+        if let Ok(bytes) = response.bytes().await {
+            let html = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_PAGE_BYTES)]);
+            let page = from_meta(&html, &base);
+            preview.title = preview.title.or(page.title);
+            preview.description = preview.description.or(page.description);
+            preview.image = preview.image.or(page.image);
+            preview.site = preview.site.or(page.site);
+        }
+    }
+    Ok(preview)
+}
+
+fn oembed_endpoint(host: &str) -> Option<&'static str> {
+    Some(match host {
+        "open.spotify.com" => "https://open.spotify.com/oembed",
+        "youtube.com" | "youtu.be" | "m.youtube.com" => "https://www.youtube.com/oembed?format=json",
+        "x.com" | "twitter.com" => "https://publish.twitter.com/oembed?omit_script=1&dnt=1",
+        "bsky.app" => "https://embed.bsky.app/oembed",
+        _ => return None,
+    })
+}
+
+/// A post's oEmbed HTML is a blockquote: its first paragraph is the post's text.
+fn from_oembed(answer: OEmbed) -> LinkPreview {
+    let text = answer.html.as_deref().and_then(|html| {
+        let start = html.find("<p")?;
+        let body = &html[start..];
+        let end = body.find("</p>").unwrap_or(body.len());
+        Some(unescape(&strip_tags(
+            &body[..end].replace("<br>", "\n").replace("<br/>", "\n"),
+        )))
+    });
+    LinkPreview {
+        title: answer.title.map(|t| unescape(&t)).filter(|t| !t.is_empty()),
+        description: text.filter(|t| !t.is_empty()),
+        image: answer.thumbnail_url.filter(|u| u.starts_with("https://")),
+        author: answer.author_name.filter(|a| !a.is_empty()),
+        site: answer.provider_name,
+    }
+}
+
+/// The page's Open Graph tags, else its `<title>` and `description`.
+fn from_meta(html: &str, base: &reqwest::Url) -> LinkPreview {
+    let head = html.find("</head>").map_or(html, |end| &html[..end]);
+    let lower = head.to_ascii_lowercase();
+    let mut tags: HashMap<String, String> = HashMap::new();
+    let mut rest = 0;
+    while let Some(start) = lower[rest..].find("<meta") {
+        let start = rest + start;
+        let end = lower[start..].find('>').map_or(lower.len(), |e| start + e);
+        let tag = &head[start..end];
+        rest = end;
+        let key = attr(tag, "property").or_else(|| attr(tag, "name"));
+        if let (Some(key), Some(content)) = (key, attr(tag, "content")) {
+            tags.entry(key.to_ascii_lowercase())
+                .or_insert_with(|| unescape(content.trim()));
+        }
+    }
+    let pick = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| tags.get(*k).filter(|v| !v.is_empty()).cloned())
+    };
+    let title = pick(&["og:title", "twitter:title"]).or_else(|| {
+        let start = lower.find("<title")?;
+        let open = start + lower[start..].find('>')? + 1;
+        let close = open + lower[open..].find("</title")?;
+        Some(unescape(head[open..close].trim())).filter(|t| !t.is_empty())
+    });
+    let image = pick(&["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"])
+        .and_then(|src| base.join(&src).ok())
+        .filter(|u| u.scheme() == "https")
+        .map(|u| u.to_string());
+    LinkPreview {
+        title,
+        description: pick(&["og:description", "twitter:description", "description"]),
+        image,
+        author: pick(&["author"]),
+        site: pick(&["og:site_name"]),
+    }
+}
+
+/// An attribute's value in a tag, in double or single quotes.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(name) {
+        let at = from + at;
+        from = at + name.len();
+        if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        let after = lower[from..].trim_start();
+        let Some(value) = after.strip_prefix('=') else { continue };
+        let value = value.trim_start();
+        let offset = lower.len() - value.len();
+        let quote = value.chars().next()?;
+        if quote != '"' && quote != '\'' {
+            continue;
+        }
+        let len = value[1..].find(quote)?;
+        return Some(&tag[offset + 1..offset + 1 + len]);
+    }
+    None
+}
+
+/// The few HTML entities titles and descriptions carry.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest[..rest.len().min(10)].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let entity = &rest[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            "mdash" => Some('—'),
+            "ndash" => Some('–'),
+            "hellip" => Some('…'),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .or_else(|| entity.strip_prefix('#').and_then(|n| n.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A place found on OpenStreetMap, for the map widget.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub lat: f64,
+    pub lon: f64,
+    /// The name as OpenStreetMap writes it, shortened to the place and its country.
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+struct NominatimHit {
+    lat: String,
+    lon: String,
+    display_name: String,
+}
+
+/// Finds a place by its name with OpenStreetMap's Nominatim, which needs no key; `None` when nothing matches.
+#[tauri::command]
+pub async fn geocode(place: String) -> Result<Option<Place>> {
+    let query = place.trim();
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let mut url = reqwest::Url::parse("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1")
+        .map_err(|e| e.to_string())?;
+    url.query_pairs_mut().append_pair("q", query);
+    let client = reqwest::Client::builder()
+        .user_agent("AVA Code (desktop app; profile map)")
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let hits: Vec<NominatimHit> = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "OpenStreetMap could not be reached.".to_owned())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(hits.into_iter().next().and_then(place_of))
+}
+
+fn place_of(hit: NominatimHit) -> Option<Place> {
+    let parts: Vec<&str> = hit.display_name.split(',').map(str::trim).collect();
+    let label = match parts.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, .., last] => format!("{first}, {last}"),
+    };
+    Some(Place {
+        lat: hit.lat.parse().ok()?,
+        lon: hit.lon.parse().ok()?,
+        label,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,7 +1134,87 @@ mod tests {
             text: None,
             icon: None,
             links: Vec::new(),
+            image: None,
+            items: Vec::new(),
         }
+    }
+
+    #[test]
+    fn keeps_stacks_flat() {
+        let with = |blocks| {
+            clean(Profile {
+                blocks: Some(blocks),
+                ..Profile::default()
+            })
+        };
+        let mut stack = block("s", "stack");
+        stack.items = vec![block("a", "music"), block("b", "map")];
+        let kept = with(vec![stack.clone()]).unwrap().blocks.unwrap();
+        assert_eq!(kept[0].items.len(), 2);
+        assert_eq!(kept[0].items[0].title.as_deref(), Some("Hi"));
+        // Ids are unique over the page, stacked widgets included.
+        assert!(with(vec![stack.clone(), block("a", "note")]).is_err());
+        // Stacks do not nest, and a section title stays on the page.
+        let mut nested = stack.clone();
+        nested.items.push(block("n", "stack"));
+        assert!(with(vec![nested]).is_err());
+        let mut titled = stack.clone();
+        titled.items.push(block("h", "heading"));
+        assert!(with(vec![titled]).is_err());
+        // Only a stack keeps items.
+        let mut note = block("x", "note");
+        note.items = vec![block("y", "note")];
+        assert!(with(vec![note]).unwrap().blocks.unwrap()[0].items.is_empty());
+        let mut pic = block("p", "music");
+        pic.image = Some("javascript:alert(1)".into());
+        assert!(with(vec![pic]).is_err());
+    }
+
+    #[test]
+    fn reads_a_page_preview() {
+        let base = reqwest::Url::parse("https://halden.dev/blog/launch").unwrap();
+        let html = r#"<html><head><title>Ignored</title>
+            <meta property="og:title" content="Launch day at Halden &amp; co">
+            <meta name='description' content='How we shipped the store.'>
+            <meta property="og:image" content="/img/launch.png">
+            <meta property="og:site_name" content="Halden"></head><body><meta property="og:title" content="no"></body>"#;
+        let preview = from_meta(html, &base);
+        assert_eq!(preview.title.as_deref(), Some("Launch day at Halden & co"));
+        assert_eq!(preview.description.as_deref(), Some("How we shipped the store."));
+        assert_eq!(preview.image.as_deref(), Some("https://halden.dev/img/launch.png"));
+        assert_eq!(preview.site.as_deref(), Some("Halden"));
+        let bare = from_meta("<head><title> Just a title </title></head>", &base);
+        assert_eq!(bare.title.as_deref(), Some("Just a title"));
+    }
+
+    #[test]
+    fn reads_a_post() {
+        let preview = from_oembed(OEmbed {
+            author_name: Some("Jules".into()),
+            html: Some(
+                r#"<blockquote class="twitter-tweet"><p lang="en">Shipped &quot;stacks&quot; today<br>finally</p>&mdash; Jules (@jules) <a href="https://x.com/jules/status/1">May 2</a></blockquote>"#
+                    .into(),
+            ),
+            ..OEmbed::default()
+        });
+        assert_eq!(
+            preview.description.as_deref(),
+            Some("Shipped \"stacks\" today\nfinally")
+        );
+        assert_eq!(preview.author.as_deref(), Some("Jules"));
+        assert_eq!(unescape("a &#39;b&#x27; &unknown; & c"), "a 'b' &unknown; & c");
+    }
+
+    #[test]
+    fn shortens_a_place() {
+        let place = place_of(NominatimHit {
+            lat: "45.76".into(),
+            lon: "4.83".into(),
+            display_name: "Lyon, Métropole de Lyon, Rhône, Auvergne-Rhône-Alpes, France".into(),
+        })
+        .unwrap();
+        assert_eq!(place.label, "Lyon, France");
+        assert!((place.lat - 45.76).abs() < 1e-9);
     }
 
     #[test]
@@ -719,6 +1233,35 @@ mod tests {
         let b = &profile.blocks.unwrap()[0];
         assert_eq!((b.w, b.h), (4, 1));
         assert_eq!(b.title.as_deref(), Some("Hi"));
+    }
+
+    #[test]
+    fn keeps_the_widgets() {
+        let with = |blocks| {
+            clean(Profile {
+                blocks: Some(blocks),
+                ..Profile::default()
+            })
+        };
+        let widgets: Vec<Block> = ["carousel", "level", "now", "ring", "quote"]
+            .iter()
+            .map(|kind| block(kind, kind))
+            .collect();
+        let kept = with(widgets).unwrap().blocks.unwrap();
+        assert_eq!(kept.len(), 5);
+        assert!(kept.iter().all(|b| (b.w, b.h) == (4, 1)));
+        // A carousel's images are links: only web addresses are kept.
+        let mut slides = block("c", "carousel");
+        slides.links.push(Link {
+            id: "1".into(),
+            label: "Launch day".into(),
+            url: "https://example.com/launch.png".into(),
+            icon: None,
+        });
+        assert!(with(vec![slides.clone()]).is_ok());
+        slides.links[0].url = "data:text/html,<script>".into();
+        assert!(with(vec![slides]).is_err());
+        assert!(with(vec![block("w", "widget")]).is_err());
     }
 
     #[test]
@@ -756,6 +1299,37 @@ mod tests {
         assert_eq!(profile.columns, 4);
         assert_eq!(profile.layout, Layout::Split);
         assert!(profile.blocks.is_none());
+    }
+
+    #[test]
+    fn cleans_a_home_layout() {
+        let with = |blocks| {
+            clean_home(HomeLayout {
+                columns: 12,
+                blocks: Some(blocks),
+                ..HomeLayout::default()
+            })
+        };
+        let kept = with(vec![block("g", "greeting"), block("n", "note")]).unwrap();
+        assert_eq!(kept.columns, 6);
+        let blocks = kept.blocks.unwrap();
+        // Home is six columns wide; the page stays at four.
+        assert_eq!((blocks[0].w, blocks[0].h), (6, 1));
+        assert!(with(vec![block("x", "nope")]).is_err());
+        // Home's own widgets stay on Home; the game's widgets go on both.
+        let page = |blocks| {
+            clean(Profile {
+                blocks: Some(blocks),
+                ..Profile::default()
+            })
+        };
+        assert!(page(vec![block("a", "agents")]).is_err());
+        assert!(page(vec![block("s", "streak"), block("h", "heatmap")]).is_ok());
+        let old: HomeLayout = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, HomeLayout::default());
+        assert_eq!(old.origin, Origin::User);
+        let by_hermes: HomeLayout = serde_json::from_str(r#"{"origin":"hermes"}"#).unwrap();
+        assert_eq!(by_hermes.origin, Origin::Hermes);
     }
 
     /// Live check of the query with the GitHub CLI's token: `cargo test -- --ignored`.

@@ -35,6 +35,9 @@ type ServerDiagnostic = {
   source?: string;
 };
 
+/** A server with no open file is stopped after this long. */
+const IDLE_STOP = 2 * 60_000;
+
 const native = '__TAURI_INTERNALS__' in window;
 const handlers = new Map<string, Set<(message: string) => void>>();
 const clients = new Map<string, LSPClient>();
@@ -48,6 +51,7 @@ function startListening() {
       // The server stopped: the next file opened starts it again.
       clients.get(payload.id)?.disconnect();
       clients.delete(payload.id);
+      handlers.delete(payload.id);
       return;
     }
     for (const handler of handlers.get(payload.id) ?? []) handler(payload.message);
@@ -110,6 +114,7 @@ class Files extends Workspace {
   }
 
   openFile(uri: string, languageId: string, view: EditorView) {
+    this.cancelIdle();
     const open = this.getFile(uri);
     if (open) {
       open.views.push(view);
@@ -127,6 +132,32 @@ class Files extends Workspace {
     if (file.views.length > 0) return;
     this.files = this.files.filter((f) => f !== file);
     this.client.didClose(uri);
+    diagnostics.delete(uri);
+    diagnosticListeners.delete(uri);
+    if (this.files.length === 0) this.idle();
+    else this.cancelIdle();
+  }
+
+  private stopTimer: number | null = null;
+
+  private cancelIdle() {
+    if (this.stopTimer !== null) window.clearTimeout(this.stopTimer);
+    this.stopTimer = null;
+  }
+
+  /** No file left open: the server goes after a while, and starts again with the next file. */
+  private idle() {
+    this.cancelIdle();
+    this.stopTimer = window.setTimeout(() => {
+      if (this.files.length > 0) return;
+      for (const [id, client] of clients) {
+        if (client !== this.client) continue;
+        clients.delete(id);
+        handlers.delete(id);
+        client.disconnect();
+        void invoke('lsp_stop', { id }).catch(() => {});
+      }
+    }, IDLE_STOP);
   }
 
   override async displayFile(uri: string): Promise<EditorView | null> {

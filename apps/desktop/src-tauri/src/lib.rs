@@ -1,18 +1,25 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
 mod agents;
+mod ai;
 mod app_icon;
 mod assignees;
 mod ava_skills;
 mod board;
+mod bots;
 mod browser;
+mod chat;
 mod code;
 mod commit;
 mod complete;
+mod copilot;
 mod cover;
+mod cursor;
+mod cursor_usage;
 mod discord;
 mod docker;
 mod editorconfig;
+mod events;
 mod file_ops;
 mod files;
 mod folders;
@@ -22,25 +29,34 @@ mod hermes;
 mod ide;
 mod imports;
 mod inline_edit;
+mod integrations;
+mod launch;
 mod lint;
 mod lsp;
+mod macos_permissions;
 mod manifest;
 mod mcp;
 mod memory;
+mod memory_graph;
+mod pets;
 mod pricing;
 mod profile;
 mod projects;
 mod quota;
 mod rail;
+mod railway;
 mod repo;
 mod repo_overview;
+mod repos;
 mod scm;
 mod scripts;
 mod sessions;
+mod simulator;
 mod skills;
 mod status;
 mod store;
 mod stt;
+mod sync;
 mod tasks;
 mod terminal;
 mod updates;
@@ -48,8 +64,10 @@ mod usage;
 mod user_settings;
 mod watch;
 mod website;
+mod workforce;
 
 use tauri::Manager;
+#[cfg(target_os = "macos")]
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
 
 /// Whether files are unsaved in the page, as it last said.
@@ -78,7 +96,8 @@ fn hold_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 }
 
 /// The macOS menu bar, without the default Close Window item: ⌘W closes the open file, as in an editor. Edit keeps
-/// copy and paste working in the web view.
+/// copy and paste working in the web view. Linux gets none: GTK would show it as a menu bar inside the window.
+#[cfg(target_os = "macos")]
 fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
     let separator = || PredefinedMenuItem::separator(app);
     let app_menu = Submenu::with_items(
@@ -142,9 +161,12 @@ fn save_window_soon(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .menu(menu)
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu);
+    builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(browser::external_links())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         // The window opens at the size and place it was closed at.
@@ -156,11 +178,26 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED
                         | tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
+                // The desktop pet keeps its own place, by its corner, in ava.json.
+                .with_denylist(&[pets::WINDOW])
                 .build(),
         )
         // Saved as soon as the window moves or resizes: `tauri dev` kills the app on each rebuild, and a killed app
         // never gets to save on close.
         .on_window_event(|window, event| {
+            if window.label() == pets::WINDOW {
+                if let tauri::WindowEvent::Moved(at) = event {
+                    pets::companion_moved(window, *at);
+                }
+                return;
+            }
+            // The pet does not outlive the app's window.
+            if window.label() == "main"
+                && matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(pet) = window.app_handle().get_webview_window(pets::WINDOW)
+            {
+                let _ = pet.destroy();
+            }
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 save_window_soon(window.app_handle().clone());
             }
@@ -183,13 +220,17 @@ pub fn run() {
             app.manage(settings);
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
+            app.manage(chat::Chats::default());
+            app.manage(events::Events::open(dir.join("events")));
             app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
             board::start(app.handle().clone());
+            sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(watch::Watches::default());
             app.manage(lsp::Servers::default());
+            app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
@@ -197,10 +238,29 @@ pub fn run() {
                 let store = handle.state::<store::Store>();
                 quota::enable_by_default(&store);
                 folders::detect_paths(&store);
+                integrations::forget_claude_servers(&store);
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bots::list_bots,
+            bots::can_draw_bot_avatar,
+            bots::draw_bot_avatar,
+            bots::save_bot,
+            bots::delete_bot,
+            bots::save_project_bot,
+            bots::delete_project_bot,
+            bots::add_member,
+            bots::save_member,
+            bots::delete_member,
+            bots::project_messages,
+            bots::send_message,
+            bots::read_messages,
+            bots::member_memory,
+            bots::find_hermes_bots,
+            bots::import_bots,
+            events::agent_events,
+            events::member_states,
             lint::lint_file,
             file_ops::create_entry,
             file_ops::rename_entry,
@@ -209,15 +269,28 @@ pub fn run() {
             file_ops::trash_entries,
             file_ops::move_entries,
             file_ops::import_file,
+            file_ops::import_folder,
             scripts::project_scripts,
             user_settings::settings_file,
             user_settings::set_setting,
+            pets::pets_installed,
+            pets::pet_sprite,
+            pets::pet_reveal,
+            pets::petdex_catalog,
+            pets::petdex_install,
+            pets::companion_state,
+            pets::set_companion_pet,
+            pets::set_favourite,
+            pets::pet_for,
+            pets::track_companion_time,
+            pets::companion_window,
             app_icon::set_app_icon,
             app_icon::icon_backgrounds,
             app_icon::delete_icon_background,
             app_icon::generate_icon_background,
             user_settings::open_settings_file,
             user_settings::list_fonts,
+            user_settings::reduce_transparency,
             projects::list_projects,
             projects::create_project,
             projects::update_project,
@@ -230,6 +303,7 @@ pub fn run() {
             projects::add_services,
             projects::update_service,
             projects::set_service_icon,
+            projects::set_project_logo,
             projects::remove_service,
             tasks::create_task,
             tasks::update_task,
@@ -248,6 +322,8 @@ pub fn run() {
             usage::usage_report,
             status::keep_awake_status,
             status::set_keep_awake,
+            macos_permissions::macos_permissions,
+            macos_permissions::open_macos_permission,
             status::cli_updates,
             status::cli_update,
             status::resources,
@@ -268,6 +344,18 @@ pub fn run() {
             mcp::project_mcp,
             mcp::search_mcp,
             mcp::add_mcp,
+            integrations::integrations_global,
+            integrations::integration_connect,
+            integrations::integration_disconnect,
+            integrations::integrations_resolved,
+            integrations::integration_reveal,
+            integrations::catalog::integrations_catalog,
+            integrations::servers::integration_servers,
+            integrations::servers::integration_server_add,
+            integrations::servers::integration_server_remove,
+            integrations::servers::integration_dismiss,
+            integrations::hermes::hermes_integrations,
+            integrations::hermes::hermes_integration_set,
             code::read_file,
             code::read_image,
             code::write_file,
@@ -281,10 +369,22 @@ pub fn run() {
             sessions::remove_session,
             sessions::set_workspace,
             sessions::import_sessions,
+            sessions::rename_session,
             terminal::terminal_open,
             terminal::terminal_write,
+            terminal::terminal_stage_drop,
             terminal::terminal_resize,
             terminal::terminal_close,
+            chat::chat_open,
+            chat::chat_send,
+            chat::chat_answer,
+            chat::chat_interrupt,
+            chat::chat_close,
+            chat::chat_history,
+            chat::chat_processes,
+            chat::chat_configure,
+            chat::chat_stage_file,
+            chat::machine_name,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_go,
@@ -292,6 +392,11 @@ pub fn run() {
             browser::serve_file,
             docker::docker_overview,
             docker::docker_stats,
+            railway::railway_status,
+            railway::railway_projects,
+            railway::railway_overview,
+            railway::railway_usage,
+            railway::set_railway_project,
             discord::discord_presence,
             commit::commit_skill,
             commit::generate_commit_message,
@@ -313,18 +418,55 @@ pub fn run() {
             rail::project_rail,
             rail::set_project_rail,
             repo_overview::project_versions,
+            repo_overview::project_releases,
+            repo_overview::profile_readme,
+            repo_overview::repos_summary,
+            repos::locate_service_folders,
+            repos::link_project_org,
+            repos::dismiss_org_repos,
+            repos::set_repo_focus,
+            repos::clone_service,
+            repos::folder_plan,
+            repos::set_project_folder,
+            repos::pick_folder,
+            github::github_owners,
+            github::github_owner_repos,
             tasks::save_task_view,
             tasks::delete_task_view,
             sessions::git_fetch,
             complete::code_complete,
+            ai::ai_providers,
+            ai::ai_provider_status,
+            ai::ai_sign_in,
+            ai::ai_sign_out,
+            ai::ai_warm_up,
+            copilot::copilot_install,
+            copilot::copilot_finish_sign_in,
+            copilot::copilot_complete,
+            copilot::copilot_feedback,
             board::board_mcp_install,
             board::board_mcp_status,
             board::board_access,
+            sync::shared_state,
+            sync::sharing_server,
+            sync::share_project,
+            sync::join_shared,
+            sync::copy_open_tasks,
+            sync::pending_joins,
+            sync::cancel_join,
+            sync::shared_for_repo,
+            sync::set_shared_member,
+            sync::decline_shared_request,
+            sync::set_shared_auto_accept,
+            sync::force_release,
+            sync::leave_shared,
             board::set_board_access,
             ava_skills::ava_skills,
             ava_skills::install_ava_skills,
             ava_skills::remove_ava_skills,
-            assignees::pull_request_people,
+            assignees::assign_person,
+            assignees::sync_task_people,
+            assignees::repo_people,
             ide::ide_workspace,
             ide::ide_diff,
             hermes::hermes_installs,
@@ -334,7 +476,19 @@ pub fn run() {
             hermes::hermes_set_version,
             hermes::hermes_usage,
             hermes::hermes_sessions,
+            hermes::hermes_chat_history,
+            hermes::hermes_chat_send,
+            hermes::hermes_chat_stop,
             hermes::hermes_write_soul,
+            hermes::hermes_set_up,
+            hermes::hermes_sign_in,
+            hermes::hermes_state,
+            hermes::hermes_dashboard_sign_in,
+            hermes::hermes_providers,
+            hermes::hermes_add_key,
+            hermes::hermes_cron,
+            hermes::hermes_cron_action,
+            hermes::hermes_cron_create,
             hermes::local_model_servers,
             hermes::hermes_model,
             hermes::hermes_use_model,
@@ -349,12 +503,19 @@ pub fn run() {
             memory::read_note,
             memory::write_note,
             memory::vault_notes,
+            memory_graph::vault_graph,
+            memory_graph::vault_search,
             memory::read_vault_note,
             memory::write_vault_note,
             memory::vault_sync_status,
             memory::vault_sync,
             memory::vault_publish,
             docker::docker_action,
+            simulator::simulator_overview,
+            simulator::simulator_action,
+            simulator::simulator_open_url,
+            simulator::simulator_screenshot,
+            simulator::simulator_open_app,
             mcp::remove_mcp,
             skills::project_skills,
             skills::search_skills,
@@ -369,12 +530,15 @@ pub fn run() {
             github::github_repos,
             profile::profile,
             profile::save_profile,
+            profile::home_layout,
+            profile::save_home_layout,
             set_unsaved,
             watch::watch_folder,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,
             lsp::lsp_send,
+            lsp::lsp_stop,
             scm::scm_status,
             scm::scm_stage,
             scm::scm_unstage,
@@ -393,6 +557,8 @@ pub fn run() {
             scm::scm_checkout,
             quit_app,
             profile::github_profile,
+            profile::link_preview,
+            profile::geocode,
             website::link_icon,
         ])
         .build(tauri::generate_context!())

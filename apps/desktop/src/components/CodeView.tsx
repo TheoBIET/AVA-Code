@@ -1,14 +1,16 @@
+import { getOriginalDoc } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
   Code2,
   Columns2,
-  Container,
   Eye,
   FileCode2,
   GitCompare,
   Globe,
+  MessagesSquare,
+  Smartphone,
   LayoutGrid,
   Plus,
   Rows2,
@@ -23,6 +25,7 @@ import {
   type DragEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -31,13 +34,27 @@ import {
   useState,
 } from 'react';
 
-import { AGENT_NAMES, ENCODINGS, type Project, api, errorMessage } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
+import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
+import {
+  AGENT_NAMES,
+  type AgentKind,
+  type AiProviderId,
+  type Bot,
+  ENCODINGS,
+  type Project,
+  api,
+  errorMessage,
+} from '@/lib/api';
+import { setSetting, useSettingValue } from '@/lib/appearance';
+import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
+import { browserHomePage } from '@/lib/browserNav';
 import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
+import type { GhostSource } from '@/lib/ghostText';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { languageName } from '@/lib/languages';
 import { type LspSession, setLspOpener } from '@/lib/lsp';
@@ -51,9 +68,13 @@ import {
   onIdeDiff,
   onIdeOpenFile,
   serveFile,
+  simulatorOverview,
 } from '@/lib/native';
+import { keyLabel, modKey, FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
+import { claudeLaunch, resumeArgs } from '@/lib/resume';
+import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -66,16 +87,23 @@ import {
   MAX_GROUPS,
   type SplitDirection,
 } from '@/lib/useEditor';
+import { useMemberBot } from '@/lib/workforce';
 
+import { AgentMark } from './AgentMark';
 import { BrowserPane } from './BrowserPane';
+import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { MarkdownPreview } from './MarkdownPreview';
-import { useOverlay } from './Overlay';
+import { type MenuItem, useOverlay } from './Overlay';
+import { proposalReview } from './ProposalReview';
+import { ProviderIcon } from './ProviderIcon';
+import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
+import { StatusBarSlot } from './statusbar/StatusBar';
 import { type TabOption, Tabs } from './Tabs';
-import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal } from './TerminalPane';
+import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
 
@@ -99,6 +127,7 @@ export function CodeView({
   onPanel: (update: (state: PanelState) => PanelState) => void;
 }) {
   const { tabs, active, buffers } = editor;
+  const botOf = useMemberBot(project);
   const [cursor, setCursor] = useState<{ line: number; column: number } | null>(null);
   const openChangesOf = useCallback((path: string) => editor.openChanges(path, false), [editor]);
   useCommand(['clearTerminal', 'findInTerminal'], (id) => {
@@ -184,8 +213,13 @@ export function CodeView({
       (tab) => editor.close(`diff:${tab}`),
     );
   }, [root, editor]);
-  // Autocomplete from a local model (settings: editor.autocomplete), off without one.
-  const completeModel = useSettingValue(AUTOCOMPLETE_KEY);
+  // Ghost text and Ctrl+K from the AI providers of Settings → AI.
+  const ai = useAiSettings();
+  const copilotCompletes = ai.completion?.provider === 'github-copilot';
+  // Copilot's server takes seconds to start: started with the Code tab, not at the first suggestion.
+  useEffect(() => {
+    if (visible && copilotCompletes) void api.aiWarmUp().catch(() => {});
+  }, [visible, copilotCompletes]);
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
   const wordWrap = useSettingValue(WORD_WRAP_KEY) === 'on';
@@ -221,10 +255,6 @@ export function CodeView({
     if (finalNewline && text.length > 0 && !text.endsWith('\n')) text += '\n';
     return text;
   }
-  const autocomplete =
-    typeof completeModel === 'string' && completeModel.trim()
-      ? (before: string, after: string) => api.codeComplete(completeModel.trim(), before, after)
-      : undefined;
   const selectionTimer = useRef<number | undefined>(undefined);
   // The last selection, for ⌥⌘K: its file and lines (from 0), none when it is empty.
   const lastSelection = useRef<{ filePath: string; lines: [number, number] | null } | null>(null);
@@ -395,6 +425,66 @@ export function CodeView({
     }
   }
 
+  // The agents installed on this Mac, for the + menu; read again when the window regains focus (an install in Terminal).
+  const [installedAgents, setInstalledAgents] = useState<AgentKind[]>([]);
+  useEffect(() => {
+    const load = () =>
+      api.agentsOverview().then(
+        (o) => setInstalledAgents(o.agents.filter((a) => a.path !== null).map((a) => a.kind)),
+        () => {},
+      );
+    void load();
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, []);
+  // Offer a simulator once Xcode or the Android SDK answers: asked once for the app, as it runs two commands.
+  const [hasSimulators, setHasSimulators] = useState(false);
+  useEffect(() => {
+    simulatorProbe ??= simulatorOverview().then(
+      (o) => o.available,
+      () => false,
+    );
+    void simulatorProbe.then(setHasSimulators);
+  }, []);
+  // The project's own agent settings win over the user's, as for the session agent (ProjectView's startAgent).
+  const own = (key: string, user: unknown) =>
+    project.settings && key in project.settings ? project.settings[key] : user;
+  const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
+  const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
+
+  const interfaceOf = useAgentInterface();
+  /** An agent in a new chat or terminal tab (as its interface setting says) of the focused group, in the current folder. */
+  function openAgent(kind: AgentKind) {
+    const name = (root ?? '').split('/').pop() ?? '';
+    if (interfaceOf(kind) === 'chat') {
+      editor.openChat(`${AGENT_NAMES[kind]} · ${name}`, kind, root ?? null);
+      return;
+    }
+    const args = agentArgs(kind, kind === 'claude' ? claudeMode : codexMode);
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editor.openTerminal(launch.args, `${AGENT_NAMES[kind]} · ${name}`, null, kind, root ?? null, launch.conversation);
+  }
+
+  /**
+   * The same conversation in the other interface: the running process ends first (3 s at most), so a conversation
+   * never runs twice. A Codex terminal learns its conversation from Codex's own files.
+   */
+  async function switchInterface(tab: EditorTab, to: 'chat' | 'terminal') {
+    if (!tab.agent || !CHAT_AGENTS.includes(tab.agent as AgentKind)) return;
+    const kind = tab.agent as AgentKind;
+    let conversation = tab.conversation ?? null;
+    if (!conversation && kind === 'codex' && tab.started) {
+      conversation = await api.codexConversation(tab.workspace ?? root ?? '', tab.started).catch(() => null);
+    }
+    if (!conversation) return;
+    await Promise.race([
+      tab.kind === 'chat' ? stopChat(tab.path.slice('chat:'.length)) : stopTerminal(tab.path),
+      new Promise((resolve) => window.setTimeout(resolve, 3000)),
+    ]);
+    const mode = kind === 'claude' ? claudeMode : codexMode;
+    editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
+  }
+
   function addMenu(event: MouseEvent, at: number) {
     editor.focusGroup(at);
     openMenu(event, [
@@ -408,8 +498,15 @@ export function CodeView({
         label: 'New browser tab',
         icon: Globe,
         shortcut: commandShortcut('newBrowser'),
-        onSelect: () => editor.openBrowser('https://duckduckgo.com', 'New tab'),
+        onSelect: () => editor.openBrowser(browserHomePage(), 'New tab'),
       },
+      ...(hasSimulators ? [{ label: 'New simulator', icon: Smartphone, onSelect: () => editor.openSimulator() }] : []),
+      ...(installedAgents.length > 0 ? ['separator' as const] : []),
+      ...installedAgents.map((kind) => ({
+        label: AGENT_NAMES[kind],
+        mark: <ProviderIcon kind={kind} className="size-4" />,
+        onSelect: () => openAgent(kind),
+      })),
     ]);
   }
 
@@ -462,7 +559,8 @@ export function CodeView({
     editor.closeGroup(at);
   }
 
-  function menu(event: MouseEvent, path: string, at: number) {
+  /** A tab's menu, as VS Code's: close, pin, copy and reveal, move to another group. */
+  function tabMenu(path: string, at: number): MenuItem[] {
     const tab = tabs.find((t) => t.path === path);
     const others = editor.groups.flatMap((_, i) =>
       i === at ? [] : [{ label: `Move to group ${i + 1}`, onSelect: () => editor.move(path, at, i) }],
@@ -495,7 +593,24 @@ export function CodeView({
       onSelect: () => editor.togglePinned(path),
     };
     if (tab && !isFilePath(path)) {
-      openMenu(event, [
+      const switching =
+        (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent && CHAT_AGENTS.includes(tab.agent as AgentKind)
+          ? [
+              {
+                label: tab.kind === 'chat' ? 'Open as terminal' : 'Open as chat',
+                icon: tab.kind === 'chat' ? SquareTerminal : MessagesSquare,
+                disabled: !tab.conversation && !(tab.agent === 'codex' && tab.started),
+                hint:
+                  !tab.conversation && !(tab.agent === 'codex' && tab.started)
+                    ? "AVA doesn't know this conversation yet"
+                    : undefined,
+                onSelect: () => void switchInterface(tab, tab.kind === 'chat' ? 'terminal' : 'chat'),
+              },
+              'separator' as const,
+            ]
+          : [];
+      return [
+        ...switching,
         { label: 'Close', onSelect: () => editor.close(path, at) },
         ...closing,
         pinning,
@@ -507,22 +622,21 @@ export function CodeView({
             ]
           : []),
         ...moving,
-      ]);
-      return;
+      ];
     }
-    openMenu(event, [
+    const full = `${project.path ?? ''}/${path}`;
+    return [
       { label: 'Close', onSelect: () => void close(path, at) },
       ...closing,
       'separator',
       pinning,
       { label: 'Keep open', disabled: !tab?.preview, onSelect: () => editor.pin(path) },
       { label: 'Copy relative path', onSelect: () => void navigator.clipboard.writeText(path) },
-      {
-        label: 'Copy path',
-        onSelect: () => void navigator.clipboard.writeText(`${project.path ?? ''}/${path}`),
-      },
+      { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(full) },
+      'separator',
+      { label: `Show in ${FILE_MANAGER}`, disabled: !project.path, onSelect: () => void revealItemInDir(full) },
       ...moving,
-    ]);
+    ];
   }
 
   const buffer = active ? buffers.get(active) : undefined;
@@ -707,10 +821,11 @@ export function CodeView({
   const dropHint = (at: number) => (dropping?.at === at ? <DropHint zone={dropping.zone} /> : null);
 
   return (
-    <div className={`min-h-0 flex-1 flex-col ${visible ? 'flex animate-enter' : 'hidden'}`}>
+    <div className={`min-h-0 flex-1 flex-col pr-2 pb-0.5 ${visible ? 'flex animate-enter' : 'hidden'}`}>
+      {/* Each group sits on its own plate, 8 px of ground between them (DESIGN.md › Materials). */}
       <div
         ref={box}
-        className="relative grid min-h-0 flex-1"
+        className="relative grid min-h-0 flex-1 gap-x-2"
         style={{ gridTemplateColumns: grid.columns, gridTemplateRows: grid.rows }}
       >
         {/* The lines between groups: drag one to share the room differently, double-click to even it out. */}
@@ -725,26 +840,45 @@ export function CodeView({
         ))}
         {groups.map((group, at) => {
           const cell = grid.cell(at);
-          const edges = `${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`;
+          const plate = { gridColumn: cell.column, gridRow: `${cell.top} / span 2` };
+          // A group under another starts a gap lower: the rows' own gap would also part its tabs from its body.
+          const lower = cell.top > 1 ? 'mt-2' : '';
           const shown = tabs.find((t) => t.path === group.active);
           const file = group.active !== null && isFilePath(group.active) ? group.active : null;
           const focused = at === focus;
           return [
+            <div
+              key={`plate-${group.id}`}
+              aria-hidden="true"
+              style={plate}
+              className={`rounded-plate bg-panel ${lower}`}
+            />,
+            <div
+              key={`rim-${group.id}`}
+              aria-hidden="true"
+              style={plate}
+              className={`pointer-events-none z-[5] rounded-plate ${lower} ${
+                focused && many
+                  ? 'shadow-[inset_0_0_0_1px_var(--color-border-strong)]'
+                  : 'shadow-[inset_0_0_0_1px_var(--color-border)]'
+              }`}
+            />,
             (group.paths.length > 0 || many) && (
               <GroupStrip
                 key={`strip-${group.id}`}
                 style={{ gridColumn: cell.column, gridRow: cell.top }}
-                className={edges}
+                className={lower}
                 group={group}
                 at={at}
                 focused={focused && many}
                 tabs={tabs}
                 buffers={buffers}
+                botOf={botOf}
                 onActivate={(path) => editor.activate(at, path)}
                 onPin={(path) => editor.pin(path)}
                 onUnpin={(path) => editor.togglePinned(path)}
                 onClose={(path) => void close(path, at)}
-                onMenu={(e, path) => menu(e, path, at)}
+                menu={(path) => tabMenu(path, at)}
                 onAdd={(e) => addMenu(e, at)}
                 onSplit={(e) => splitMenu(e, at)}
                 onCloseGroup={many ? () => void closeGroup(at) : undefined}
@@ -758,8 +892,13 @@ export function CodeView({
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
               {...dropProps(at)}
-              className={`relative min-h-0 min-w-0 flex-col ${edges} ${
-                shown?.kind === 'terminal' || shown?.kind === 'browser' ? 'hidden' : 'flex'
+              className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${
+                shown?.kind === 'terminal' ||
+                shown?.kind === 'chat' ||
+                shown?.kind === 'browser' ||
+                shown?.kind === 'simulator'
+                  ? 'hidden'
+                  : 'flex'
               }`}
             >
               {dropHint(at)}
@@ -767,7 +906,7 @@ export function CodeView({
                 <Empty
                   canOpen={project.path !== null}
                   onTerminal={() => editor.openTerminal()}
-                  onBrowser={() => editor.openBrowser('https://duckduckgo.com', 'New tab')}
+                  onBrowser={() => editor.openBrowser(browserHomePage(), 'New tab')}
                 />
               )}
               {shown?.kind === 'changes' && (
@@ -802,6 +941,11 @@ export function CodeView({
               )}
               {file !== null && (
                 <FileBody
+                  proposal={tabs.find((t) => t.kind === 'diff' && t.file === file)}
+                  onAnswerProposal={(tab, contents) => {
+                    ideDiff(tab.path.slice(5), contents);
+                    editor.close(tab.path);
+                  }}
                   onIndent={(label) => setIndents((m) => (m.get(file) === label ? m : new Map(m).set(file, label)))}
                   onOpenChanges={openChangesOf}
                   onLsp={(session) =>
@@ -815,7 +959,7 @@ export function CodeView({
                   focused={focused}
                   reveal={focused ? editor.reveal : null}
                   diagnostics={lint?.path === file ? lint.result.diagnostics : undefined}
-                  complete={autocomplete}
+                  complete={ghostSource(ai, project.id, file)}
                   onChange={(text) => editor.edit(file, text)}
                   onCursor={(line, column) => focused && setCursor({ line, column })}
                   onSelect={(view) => reportSelection(view, file)}
@@ -851,10 +995,61 @@ export function CodeView({
           ];
         })}
         {tabs.map((tab) => {
-          if (tab.kind !== 'terminal' && tab.kind !== 'browser') return null;
+          if (tab.kind !== 'terminal' && tab.kind !== 'chat' && tab.kind !== 'browser' && tab.kind !== 'simulator')
+            return null;
           const at = groupOf(tab.path);
           const cell = grid.cell(Math.max(0, at));
           const shown = visible && at >= 0 && groups[at]?.active === tab.path;
+          let pane: ReactNode;
+          if (tab.kind === 'chat' && tab.agent && CHAT_AGENTS.includes(tab.agent as AgentKind)) {
+            pane = (
+              <ChatPane
+                key={`${tab.path}:${tab.kind}`}
+                projectId={project.id}
+                project={project}
+                chatId={tab.path.slice('chat:'.length)}
+                agent={tab.agent as AgentKind}
+                workspace={tab.workspace ?? project.path ?? null}
+                conversation={tab.conversation ?? null}
+                resume={tab.resume ?? false}
+                prompt={tab.prompt ?? null}
+                notice={tab.notice ?? null}
+                mode={String((tab.agent === 'claude' ? claudeMode : codexMode) ?? '') || null}
+                visible={shown}
+                onConversation={(id) => editor.setConversation(tab.path, id)}
+                onOpenFile={(file) => openFromTerminal(file, 1)}
+                onSwitch={() => void switchInterface(tab, 'terminal')}
+              />
+            );
+          } else if (tab.kind === 'terminal') {
+            pane = (
+              <TerminalPane
+                tab={tab.path}
+                projectId={project.id}
+                command={tab.command ?? null}
+                dir={tab.dir ?? null}
+                agent={tab.agent ?? null}
+                member={tab.member ?? null}
+                workspace={tab.workspace ?? project.path ?? null}
+                visible={shown}
+                onTitle={(title) => editor.describe(tab.path, { title })}
+                onOpenFile={openFromTerminal}
+                onOpenUrl={(url) => editor.openBrowser(url)}
+              />
+            );
+          } else if (tab.kind === 'simulator') {
+            pane = <SimulatorPane visible={shown} />;
+          } else {
+            pane = (
+              <BrowserPane
+                label={tab.path}
+                url={tab.url ?? 'about:blank'}
+                visible={shown}
+                onDescribe={(info) => editor.describe(tab.path, info)}
+                onNewTab={(url) => editor.openBrowser(url)}
+              />
+            );
+          }
           return (
             <div
               key={tab.path}
@@ -862,81 +1057,69 @@ export function CodeView({
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
               {...(at >= 0 ? dropProps(at) : {})}
-              className={`relative min-h-0 min-w-0 flex-col ${shown ? 'flex' : 'hidden'} ${cell.column > 1 ? 'border-l border-border' : ''} ${cell.top > 1 ? 'border-t border-border' : ''}`}
+              className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${shown ? 'flex' : 'hidden'}`}
             >
               {at >= 0 && dropHint(at)}
-              {tab.kind === 'terminal' ? (
-                <TerminalPane
-                  projectId={project.id}
-                  command={tab.command ?? null}
-                  dir={tab.dir ?? null}
-                  agent={tab.agent ?? null}
-                  workspace={tab.workspace ?? project.path ?? null}
-                  visible={shown}
-                  onTitle={(title) => editor.describe(tab.path, { title })}
-                  onOpenFile={openFromTerminal}
-                />
-              ) : (
-                <BrowserPane
-                  label={tab.path}
-                  url={tab.url ?? 'about:blank'}
-                  visible={shown}
-                  onDescribe={(info) => editor.describe(tab.path, info)}
-                  onNewTab={(url) => editor.openBrowser(url)}
-                />
-              )}
+              {pane}
             </div>
           );
         })}
       </div>
 
-      {active && buffer?.text !== null && buffer && (
-        <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border px-3 text-[11px] text-muted tabular-nums">
-          <span>{dirty(buffer) ? 'Unsaved changes' : 'Saved'}</span>
-          {editor.error && <span className="text-danger">{editor.error}</span>}
-          {formatError && (
-            <button
-              type="button"
-              className="truncate text-danger"
-              title={formatError}
-              onClick={() => setFormatError(null)}
-            >
-              {formatError}
-            </button>
-          )}
-          {many && <span className="text-faint">Group {focus + 1}</span>}
-          <span className="ml-auto">{cursor ? `Ln ${cursor.line}, Col ${cursor.column}` : ''}</span>
-          {indents.get(active) && (
-            <span title="Indentation: .editorconfig, else the file's, else settings.json">{indents.get(active)}</span>
-          )}
-          <ServerStatus
-            session={servers.get(active)}
-            onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
-          />
-          {buffer.encoding && (
-            <StatusSelect
-              label="Encoding, applied at the next save"
-              value={buffer.encoding}
-              options={ENCODINGS.map((e) => ({ value: e.id, label: e.label }))}
-              onChange={(encoding) => {
-                const picked = ENCODINGS.find((e) => e.id === encoding);
-                if (picked) editor.reformat(active, { encoding: picked.id });
-              }}
-            />
-          )}
-          {buffer.eol && (
-            <StatusSelect
-              label="Line endings, applied at the next save"
-              value={buffer.eol}
-              options={[
-                { value: 'lf', label: 'LF' },
-                { value: 'crlf', label: 'CRLF' },
-              ]}
-              onChange={(eol) => editor.reformat(active, { eol: eol === 'crlf' ? 'crlf' : 'lf' })}
-            />
-          )}
-          <span>{languageName(active)}</span>
-        </footer>
+      {/* The file's state joins the window's quiet status line, as in the editors people know. */}
+      {visible && active && buffer?.text !== null && buffer && (
+        <StatusBarSlot>
+          <span className="flex min-w-0 items-center gap-3 px-1.5 whitespace-nowrap tabular-nums">
+            {/* Saved is the quiet default; only unsaved changes say so. */}
+            {dirty(buffer) && <span>Unsaved changes</span>}
+            {editor.error && <span className="text-danger">{editor.error}</span>}
+            {formatError && (
+              <button
+                type="button"
+                className="truncate text-danger"
+                title={formatError}
+                onClick={() => setFormatError(null)}
+              >
+                {formatError}
+              </button>
+            )}
+            {many && <span>Group {focus + 1}</span>}
+            {cursor && <span>{`Ln ${cursor.line}, Col ${cursor.column}`}</span>}
+            {indents.get(active) && (
+              <span title="Indentation: .editorconfig, else the file's, else settings.json">{indents.get(active)}</span>
+            )}
+            {/* The finer details wait for a wide window: the line stays one line. */}
+            <span className="hidden items-center gap-3 min-[1280px]:flex">
+              <ServerStatus
+                session={servers.get(active)}
+                onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
+              />
+              {buffer.encoding && (
+                <StatusSelect
+                  label="Encoding, applied at the next save"
+                  value={buffer.encoding}
+                  options={ENCODINGS.map((e) => ({ value: e.id, label: e.label }))}
+                  onChange={(encoding) => {
+                    const picked = ENCODINGS.find((e) => e.id === encoding);
+                    if (picked) editor.reformat(active, { encoding: picked.id });
+                  }}
+                />
+              )}
+              {buffer.eol && (
+                <StatusSelect
+                  label="Line endings, applied at the next save"
+                  value={buffer.eol}
+                  options={[
+                    { value: 'lf', label: 'LF' },
+                    { value: 'crlf', label: 'CRLF' },
+                  ]}
+                  onChange={(eol) => editor.reformat(active, { eol: eol === 'crlf' ? 'crlf' : 'lf' })}
+                />
+              )}
+            </span>
+            <span>{languageName(active)}</span>
+          </span>
+        </StatusBarSlot>
       )}
       <TerminalPanel
         projectId={project.id}
@@ -945,6 +1128,7 @@ export function CodeView({
         visible={visible}
         onState={onPanel}
         onOpenFile={openFromTerminal}
+        onOpenUrl={(url) => editor.openBrowser(url)}
       />
     </div>
   );
@@ -1038,6 +1222,10 @@ function useSizes(projectId: string, shape: string) {
   return [sizes, set] as const;
 }
 
+/** A group's tab strip, and the ground between two groups' plates, in pixels. */
+const STRIP = 38;
+const GAP = 8;
+
 /** A line between two groups, dragged to resize them. */
 function SplitHandle({
   split,
@@ -1051,10 +1239,16 @@ function SplitHandle({
   onSizes: (sizes: number[]) => void;
 }) {
   const vertical = split.axis === 'columns';
-  // Rows have a tab strip (36px) above each: the line sits after the first strip and its share of the rest.
+  // The line sits in the gap between two plates. Rows have a tab strip above each (the lower one a gap lower): the
+  // line sits after the first strip and its share of the rest.
   const style: CSSProperties = vertical
-    ? { left: `calc(${split.at * 100}% - 3px)`, top: 0, bottom: 0, width: 6 }
-    : { top: `calc(36px + (100% - 72px) * ${split.at} - 3px)`, left: 0, right: 0, height: 6 };
+    ? { left: `calc((100% - ${GAP}px) * ${split.at} + ${GAP / 2 - 3}px)`, top: 0, bottom: 0, width: 6 }
+    : {
+        top: `calc(${STRIP}px + (100% - ${2 * STRIP + GAP}px) * ${split.at} + ${GAP / 2 - 3}px)`,
+        left: 0,
+        right: 0,
+        height: 6,
+      };
   function drag(event: PointerEvent<HTMLDivElement>) {
     const rect = box.current?.getBoundingClientRect();
     if (!rect) return;
@@ -1065,7 +1259,9 @@ function SplitHandle({
     const before = base.slice(0, split.index).reduce((a, b) => a + b, 0);
     const pair = (base[split.index] ?? 1) + (base[split.index + 1] ?? 1);
     const move = (e: globalThis.PointerEvent) => {
-      const at = vertical ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top - 36) / (rect.height - 72);
+      const at = vertical
+        ? (e.clientX - rect.left - GAP / 2) / (rect.width - GAP)
+        : (e.clientY - rect.top - STRIP - GAP / 2) / (rect.height - 2 * STRIP - GAP);
       const first = Math.min(pair * 0.85, Math.max(pair * 0.15, at * total - before));
       const next = [...base];
       next[split.index] = first;
@@ -1112,11 +1308,12 @@ function GroupStrip({
   focused,
   tabs,
   buffers,
+  botOf,
   onActivate,
   onPin,
   onUnpin,
   onClose,
-  onMenu,
+  menu,
   onAdd,
   onSplit,
   onCloseGroup,
@@ -1130,11 +1327,14 @@ function GroupStrip({
   focused: boolean;
   tabs: EditorTab[];
   buffers: Editor['buffers'];
+  /** The bot a team member runs as: an agent's tab shows its face. */
+  botOf: (memberId: string | null | undefined) => Bot | null;
   onActivate: (path: string) => void;
   onPin: (path: string) => void;
   onUnpin: (path: string) => void;
   onClose: (path: string) => void;
-  onMenu: (event: MouseEvent, path: string) => void;
+  /** A tab's menu: on a right click, the context-menu key or Shift+F10. */
+  menu: (path: string) => MenuItem[];
   onAdd: (event: MouseEvent) => void;
   onSplit: (event: MouseEvent) => void;
   onCloseGroup?: () => void;
@@ -1146,6 +1346,7 @@ function GroupStrip({
   dropping: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
+  const { openMenu, menuKey } = useOverlay();
   // The active tab stays in sight.
   useEffect(() => {
     if (!group.active) return;
@@ -1155,13 +1356,13 @@ function GroupStrip({
     <div
       style={style}
       {...drop}
-      className={`flex h-9 min-w-0 items-stretch border-b border-border bg-window ${className} ${dropping ? 'bg-accent/10' : ''}`}
+      className={`flex h-[38px] min-w-0 items-center rounded-t-plate shadow-[inset_0_-1px_0_var(--color-border)] ${className} ${dropping ? 'bg-accent/10' : ''}`}
     >
       <div
         ref={strip}
         role="tablist"
         aria-label={`Open files, group ${at + 1}`}
-        className="flex min-w-0 flex-1 [scrollbar-width:none] items-stretch overflow-x-auto"
+        className="flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto px-1.5"
       >
         {group.paths.map((path) => {
           const tab = tabs.find((t) => t.path === path);
@@ -1184,17 +1385,15 @@ function GroupStrip({
               onClick={() => onActivate(path)}
               onDoubleClick={() => onPin(path)}
               onAuxClick={(e) => e.button === 1 && onClose(path)}
-              onContextMenu={(e) => onMenu(e, path)}
-              className={`group relative flex max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border pr-1.5 pl-3 text-[13px] ${
-                selected ? 'bg-panel text-foreground' : 'text-muted hover:bg-hover/60 hover:text-foreground'
+              onContextMenu={(e) => openMenu(e, menu(path))}
+              onKeyDown={(e) => menuKey(e, () => menu(path))}
+              className={`group relative flex h-7 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] pr-1 pl-2.5 text-[12.5px] transition-colors duration-[120ms] ${
+                selected
+                  ? `text-foreground ${focused || !onCloseGroup ? 'bg-active' : 'bg-hover'}`
+                  : 'text-muted hover:bg-hover hover:text-foreground'
               }`}
             >
-              {selected && (
-                <span
-                  className={`absolute inset-x-0 top-0 h-px ${focused || !onCloseGroup ? 'bg-accent' : 'bg-border-strong'}`}
-                />
-              )}
-              <TabIcon tab={tab} />
+              <TabIcon tab={tab} botOf={botOf} />
               <span
                 className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
               >
@@ -1209,7 +1408,7 @@ function GroupStrip({
                     e.stopPropagation();
                     onUnpin(path);
                   }}
-                  className="grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground"
+                  className="grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground"
                 >
                   <Pin className="size-3.5" />
                 </button>
@@ -1221,11 +1420,11 @@ function GroupStrip({
                     e.stopPropagation();
                     onClose(path);
                   }}
-                  className={`grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground ${
+                  className={`grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground ${
                     changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   }`}
                 >
-                  {changed ? <span className="size-2 rounded-full bg-foreground group-hover:hidden" /> : null}
+                  {changed ? <span className="size-1.5 rounded-full bg-foreground/60 group-hover:hidden" /> : null}
                   <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
                 </button>
               )}
@@ -1233,13 +1432,13 @@ function GroupStrip({
           );
         })}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 px-1">
+      <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
         <button
           type="button"
           aria-label="New terminal or browser tab"
           title="New terminal or browser tab"
           onClick={onAdd}
-          className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <Plus className="size-4" />
         </button>
@@ -1248,7 +1447,7 @@ function GroupStrip({
           aria-label="Split the editor"
           title="Split the editor"
           onClick={onSplit}
-          className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <Columns2 className="size-4" />
         </button>
@@ -1258,7 +1457,7 @@ function GroupStrip({
             aria-label={`Close group ${at + 1}`}
             title="Close this group"
             onClick={onCloseGroup}
-            className="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+            className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
           >
             <X className="size-4" />
           </button>
@@ -1287,7 +1486,12 @@ function FileBody({
   onLsp,
   onOpenChanges,
   onIndent,
+  proposal,
+  onAnswerProposal,
 }: {
+  /** An agent's proposed edit of this file, waiting for an answer: reviewed here as in its diff tab. */
+  proposal: EditorTab | undefined;
+  onAnswerProposal: (tab: EditorTab, contents: string | null) => void;
   projectId: string;
   /** The file's indentation, as the status bar writes it: "Spaces: 2", "Tab size: 4". */
   onIndent: (label: string) => void;
@@ -1300,7 +1504,7 @@ function FileBody({
   focused: boolean;
   reveal: Editor['reveal'];
   diagnostics: LintResult['diagnostics'] | undefined;
-  complete: ((before: string, after: string) => Promise<string>) | undefined;
+  complete: GhostSource | undefined;
   onChange: (text: string) => void;
   onCursor: (line: number, column: number) => void;
   onSelect: (view: EditorView) => void;
@@ -1352,16 +1556,25 @@ function FileBody({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
   const parts = path.split('/');
+  // The proposal under review, answered as a whole from the path's row.
+  const proposalView = useRef<EditorView | null>(null);
+  const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
+  const answerAll = (how: 'accept' | 'reject') => {
+    const view = proposalView.current;
+    if (!proposal || !view || !buffer || buffer.text === null) return;
+    const text = how === 'accept' ? view.state.doc.toString() : getOriginalDoc(view.state).toString();
+    onAnswerProposal(proposal, text === buffer.text ? null : text);
+  };
   return (
     <>
       <nav
         aria-label="Path"
-        className="flex h-7 shrink-0 items-center gap-1 overflow-hidden px-3 text-xs whitespace-nowrap text-muted"
+        className="flex h-8 shrink-0 items-center gap-1.5 overflow-hidden px-4 font-mono text-[11.5px] whitespace-nowrap text-faint"
       >
         {parts.map((part, i) => (
-          <span key={`${i}-${part}`} className="flex items-center gap-1">
-            {i > 0 && <ChevronRight className="size-3 text-faint" />}
-            <span className={i === parts.length - 1 ? 'text-foreground' : ''}>{part}</span>
+          <span key={`${i}-${part}`} className="flex items-center gap-1.5">
+            {i > 0 && <span aria-hidden="true">›</span>}
+            <span className={i === parts.length - 1 ? 'font-medium text-muted' : ''}>{part}</span>
           </span>
         ))}
         {isMarkdown(path) && (
@@ -1373,6 +1586,16 @@ function FileBody({
             compact
             className="ml-auto scale-90"
           />
+        )}
+        {reviewing && (
+          <span className="ml-auto flex items-center gap-1 font-sans">
+            <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => answerAll('reject')}>
+              Reject all
+            </Button>
+            <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => answerAll('accept')}>
+              Accept all
+            </Button>
+          </span>
         )}
       </nav>
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
@@ -1392,7 +1615,17 @@ function FileBody({
       {buffer && buffer.text !== null && (
         <div className="flex min-h-0 flex-1">
           {/* Kept while the preview shows, so its history and cursor stay. */}
-          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' ? 'hidden' : 'flex'}`}>
+          {reviewing && (
+            <ProposalBody
+              key={`${proposal.path}:${proposal.proposed?.length ?? 0}`}
+              path={path}
+              original={buffer.text}
+              proposed={proposal.proposed ?? ''}
+              onReady={(view) => (proposalView.current = view)}
+              onAnswer={(contents) => onAnswerProposal(proposal, contents)}
+            />
+          )}
+          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' || reviewing ? 'hidden' : 'flex'}`}>
             <CodeEditor
               key={path}
               path={path}
@@ -1411,7 +1644,7 @@ function FileBody({
               git={git}
             />
           </div>
-          {mode !== 'code' && (
+          {mode !== 'code' && !reviewing && (
             <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}>
               <MarkdownPreview projectId={projectId} text={buffer.text} path={path} onOpenFile={onOpenFile} />
             </div>
@@ -1419,6 +1652,48 @@ function FileBody({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * An agent's proposal for a file, in the file's own tab: the proposal over the file as it is, a bar under each change to
+ * accept or reject it. The diff tab shows the same proposal; whichever answers first closes both.
+ */
+function ProposalBody({
+  path,
+  original,
+  proposed,
+  onReady,
+  onAnswer,
+}: {
+  path: string;
+  original: string;
+  proposed: string;
+  onReady: (view: EditorView | null) => void;
+  onAnswer: (contents: string | null) => void;
+}) {
+  const options = useEditorOptions();
+  const answer = useRef(onAnswer);
+  answer.current = onAnswer;
+  // Made once, with the file as it was when the proposal came.
+  const [extensions] = useState(() => [
+    proposalReview({ agent: 'Claude Code', original, onSettled: (contents) => answer.current(contents) }),
+  ]);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <CodeEditor
+        path={path}
+        text={proposed}
+        original={original}
+        controls="none"
+        reveal={null}
+        onChange={() => {}}
+        onCursor={() => {}}
+        onReady={onReady}
+        options={options}
+        extensions={extensions}
+      />
+    </div>
   );
 }
 
@@ -1483,10 +1758,14 @@ const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
   { id: 'preview', label: 'Preview', icon: Eye },
 ];
 
+let simulatorProbe: Promise<boolean> | null = null;
+
 function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'docker') return 'Docker';
-  if (tab.kind === 'terminal') return tab.title || 'Terminal';
+  if (tab.kind === 'simulator') return 'Simulator';
+  if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
+  if (tab.kind === 'diff') return tab.title || baseName(tab.file ?? tab.path);
   return baseName(tab.path);
 }
 
@@ -1496,20 +1775,62 @@ function tabTitle(tab: EditorTab): string {
   return tab.path;
 }
 
-function TabIcon({ tab }: { tab: EditorTab }) {
+function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | null | undefined) => Bot | null }) {
+  // An agent's tab shows who works there: its provider's logo, or its bot's face.
+  const agent = Object.values(AGENT_KINDS).find((kind) => kind === tab.agent) ?? null;
+  const bot = tab.kind === 'terminal' || tab.kind === 'chat' ? botOf(tab.member) : null;
+  if (agent || bot) return <AgentMark kind={agent} bot={bot} size={16} />;
   if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'docker') return <Container className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'chat') return <MessagesSquare className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'simulator') return <Smartphone className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'docker') return <DockerIcon className="size-4 shrink-0" style={{ color: BRAND_COLORS.docker }} />;
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
   if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
+/** Every agent AVA knows, to tell one from a tab's string. */
+const AGENT_KINDS: Record<AgentKind, AgentKind> = {
+  claude: 'claude',
+  codex: 'codex',
+  cursor: 'cursor',
+  antigravity: 'antigravity',
+  kilo: 'kilo',
+};
+
 function agentLabel(kind: string): string {
   return Object.entries(AGENT_NAMES).find(([id]) => id === kind)?.[1] ?? kind;
 }
 
-/** Ctrl+K's box: what to change; the agent's code replaces the selection, or goes in at the cursor, undoable. */
+const DIFF_LINE = {
+  '+': 'bg-success/10 text-foreground',
+  '-': 'bg-danger/10 text-muted line-through',
+  ' ': 'text-muted',
+} as const;
+
+/** The lines of `before` and `after`, marked removed (-), added (+) or kept, around their common start and end. */
+function lineDiff(before: string, after: string): { kind: ' ' | '-' | '+'; text: string }[] {
+  const a = before.replace(/\n$/, '').split('\n');
+  const b = after.replace(/\n$/, '').split('\n');
+  if (before === '') return b.map((text) => ({ kind: '+', text }));
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return [
+    ...a.slice(0, start).map((text) => ({ kind: ' ' as const, text })),
+    ...a.slice(start, a.length - end).map((text) => ({ kind: '-' as const, text })),
+    ...b.slice(start, b.length - end).map((text) => ({ kind: '+' as const, text })),
+    ...a.slice(a.length - end).map((text) => ({ kind: ' ' as const, text })),
+  ];
+}
+
+/**
+ * Ctrl+K's box: what to change. The provider of Settings → AI writes the code, shown as it comes, then as a diff
+ * against the selection: accepted, it replaces the selection (or goes in at the cursor) as one undoable change;
+ * rejected, nothing changes; or written again.
+ */
 function InlineEdit({
   projectId,
   path,
@@ -1521,58 +1842,161 @@ function InlineEdit({
   request: { view: EditorView; from: number; to: number; top: number; left: number };
   onClose: () => void;
 }) {
+  const ai = useAiSettings();
+  const all = useAiProviders();
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
+  const [written, setWritten] = useState('');
+  const [proposal, setProposal] = useState<string | null>(null);
+  const [via, setVia] = useState<AiChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const agent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
-  const model = useSettingValue(COMMIT_MODEL_KEY);
+  const commitAgent = quickAgent(useSettingValue(COMMIT_AGENT_KEY));
+  const commitModel = useSettingValue(COMMIT_MODEL_KEY);
+  const run = useRef(0);
+  const input = useRef<HTMLInputElement>(null);
+  // Disabled while the provider writes, the field gets the keys back after: ↵ accepts, ⌘↵ writes again.
+  useEffect(() => {
+    if (!busy) input.current?.focus();
+  }, [busy]);
+  const selection = request.view.state.sliceDoc(request.from, request.to);
+  const defaultName = all?.find((p) => p.id === ai.provider)?.name ?? ai.provider;
 
-  async function run() {
+  function modelFor(provider: AiProviderId): string | null {
+    if (provider === commitAgent) return quickModel(commitAgent, commitModel);
+    return provider === 'claude' ? 'haiku' : null;
+  }
+
+  async function write() {
     const { view, from, to } = request;
     const doc = view.state.doc.toString();
+    const mine = ++run.current;
     setBusy(true);
     setError(null);
-    try {
-      const code = await api.inlineEdit(
-        projectId,
-        agent,
-        quickModel(agent, model),
-        path,
-        doc.slice(0, from),
-        doc.slice(from, to),
-        doc.slice(to),
-        instruction,
-      );
-      view.dispatch({ changes: { from, to, insert: code }, selection: { anchor: from, head: from + code.length } });
-      onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-      setBusy(false);
+    setProposal(null);
+    let lastError: unknown = null;
+    for (const choice of ai.edit) {
+      setVia(choice);
+      setWritten('');
+      try {
+        const code = await api.inlineEdit(
+          projectId,
+          choice.provider,
+          modelFor(choice.provider),
+          path,
+          doc.slice(0, from),
+          doc.slice(from, to),
+          doc.slice(to),
+          instruction,
+          (text) => mine === run.current && setWritten((w) => w + text),
+        );
+        if (mine !== run.current) return;
+        setProposal(code);
+        setBusy(false);
+        return;
+      } catch (e) {
+        lastError = e;
+      }
     }
+    if (mine !== run.current) return;
+    setError(errorMessage(lastError));
+    setBusy(false);
   }
+
+  function accept() {
+    if (proposal === null) return;
+    const { view, from, to } = request;
+    // Applied only if the text it was written for is still there.
+    if (view.state.sliceDoc(from, to) !== selection) {
+      setError('The code changed meanwhile: write it again.');
+      return;
+    }
+    view.dispatch({
+      changes: { from, to, insert: proposal },
+      selection: { anchor: from, head: from + proposal.length },
+      userEvent: 'input.inlineEdit',
+    });
+    onClose();
+  }
+
+  function close() {
+    run.current++;
+    onClose();
+  }
+
+  const unavailable =
+    ai.edit.length === 0
+      ? `${defaultName} cannot edit inline${ai.provider === 'ollama' ? '' : ' here'}: pick another provider in Settings › AI completion.`
+      : null;
+  const shown = proposal ?? written;
 
   return (
     <div
-      className="absolute z-20 w-[420px] animate-pop rounded-lg border border-border-strong bg-panel p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        close();
+      }}
+      className="absolute z-20 flex w-[520px] max-w-[calc(100%-16px)] animate-pop flex-col rounded-lg border border-border-strong bg-panel p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.25)] outline-none"
       style={{ top: request.top, left: request.left }}
     >
       <div className="flex items-center gap-2 px-1.5">
         <Sparkles className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
         <input
+          ref={input}
           autoFocus
           aria-label="What to change"
           placeholder={request.from === request.to ? 'Write code here…' : 'Change the selection…'}
           value={instruction}
-          disabled={busy}
+          disabled={busy || unavailable !== null}
           onChange={(e) => setInstruction(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose();
-            if (e.key === 'Enter' && instruction.trim()) void run();
+            if (e.key === 'Tab' && proposal !== null) {
+              e.preventDefault();
+              accept();
+            } else if (e.key === 'Enter' && instruction.trim()) {
+              e.preventDefault();
+              if (proposal !== null && !modKey(e)) accept();
+              else void write();
+            }
           }}
           className="h-7 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
         />
-        <span className="shrink-0 text-[11px] text-faint">{busy ? 'Writing…' : '↵'}</span>
+        <span className="shrink-0 text-[11px] text-faint">
+          {busy && `${via?.name ?? defaultName}…`}
+          {!busy && proposal === null && (via?.name ?? ai.edit[0]?.name ?? '')}
+        </span>
       </div>
+      {unavailable && <p className="px-1.5 pt-1 text-xs text-muted">{unavailable}</p>}
+      {(busy || proposal !== null) && shown && (
+        <pre className="mt-1.5 max-h-72 overflow-auto rounded-md border border-border bg-window py-1 font-mono text-[12px] leading-5">
+          {(proposal !== null
+            ? lineDiff(selection, proposal)
+            : shown.split('\n').map((text) => ({ kind: '+' as const, text }))
+          ).map((line, i) => (
+            <div key={i} className={`px-2 whitespace-pre ${DIFF_LINE[line.kind]}`}>
+              {line.text || ' '}
+            </div>
+          ))}
+        </pre>
+      )}
+      {proposal !== null && (
+        <div className="flex items-center gap-1.5 px-1 pt-1.5">
+          <span className="text-[11px] text-faint">
+            {via?.fallback ? `By ${via.name}, the fallback` : `By ${via?.name ?? defaultName}`}
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button variant="ghost" onClick={close}>
+              Reject <span className="text-faint">Esc</span>
+            </Button>
+            <Button variant="ghost" onClick={() => void write()}>
+              Regenerate <span className="text-faint">{keyLabel('⌘↵')}</span>
+            </Button>
+            <Button variant="primary" onClick={accept}>
+              Accept <span className="opacity-70">↵</span>
+            </Button>
+          </div>
+        </div>
+      )}
       {error && <p className="px-1.5 pt-1 text-xs text-danger">{error}</p>}
     </div>
   );
@@ -1774,7 +2198,7 @@ function ServerStatus({
       type="button"
       title={`No ${session.name} on this Mac: runs “${session.install}” in a terminal; reopen the file after`}
       onClick={() => onInstall(session.name, session.install)}
-      className="text-accent hover:underline"
+      className="text-accent-text hover:underline"
     >
       Install {session.name}
     </button>
@@ -1799,7 +2223,7 @@ function StatusSelect({
       title={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="cursor-pointer appearance-none rounded bg-transparent px-1 hover:bg-hover hover:text-foreground"
+      className="[field-sizing:content] cursor-pointer appearance-none rounded-chip bg-transparent px-1 hover:bg-hover hover:text-foreground"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>

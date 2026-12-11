@@ -20,6 +20,386 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0 (2026-12-11)
+
+Everything tried on the experimental channel since 0.3.0.
+
+### New
+
+- **A new look**: one floating layer of glass over a calm canvas, lit by the project you are in, with Geist type, an
+  iris accent and short motion. Settings › Appearance adds Accent, Project light, Translucency (Glass, Subtle, Solid)
+  and Density, plus a gallery of new app icons.
+- **A new sidebar**: Home is a button of its own, and the selected project is filled with its own colour. Every view of
+  a project is always listed (Overview, Tasks, Code, Releases, Memory, Team, Skills & MCP, Railway). Sessions show as
+  a list or a grid, and the Claude, Codex and Cursor limits are coloured rings with each provider's logo. Fold it
+  (⌥⌘B) to an icon rail that shows only your current project; click it to unfold the others. Red ?, bell and spinner
+  badges tell you which session or project has a question, needs you or is working.
+- **Home as a dashboard**: a greeting with what's up next, today against your goal, streak, level and badges, shipped
+  tasks, agents at work, what needs you, projects in flight, activity, usage and cost, and a heatmap. Customize moves,
+  resizes, adds and removes widgets. The profile page is edited the same way and has more widgets (Map, Music,
+  Video, Post, Booking, stacks you build yourself).
+- **Project Overview**: the cover with motion, a Notion-like icon picker for projects and services, rename by clicking
+  the name, and a Releases tab listing every version with its release notes and the tasks that ship in it.
+- **Projects of several repositories, or a whole GitHub organization**: pick one repository, several or an
+  organization when you create a project, or turn an existing project into one. New repositories of an organization
+  are suggested, missing clones are one click away, and the Overview and Releases can show one repository or all.
+- **Sessions of their own**: each session keeps its own tabs and splits, and shows when its branch is merged or
+  stale. A tab group's + opens your coding agents too (Claude Code, Codex, Cursor, Antigravity, Kilo), and a file
+  dropped on a terminal types its path.
+- **Chat or terminal for agents**: Claude Code and Codex can open as a chat (streamed replies, folded tool calls,
+  permission cards, an Orca-like composer, a side panel with activity, changes and terminal) instead of the CLI.
+- **Bots, Team, Room and pets**: make bots once (a Developer, a Reviewer…) and add them to a project's Team, where
+  each member runs as itself on a task. Agents say what they do, talk to each other and ask for your review; every bot
+  has a face. A 3D Room shows each agent's pet at work, and a petdex.dev companion follows your agents' mood.
+- **Tasks board**: assignees among people and bots, task types, estimates that add up, task keys (`STO-12`), tasks that
+  block others, WIP limits, swimlanes, keyboard navigation, cards that show the agents working on them, and columns
+  that fold. A project's History lists who changed what.
+- **Shared boards**: share a project's board from Settings › Sharing on a sync server. Teammates join with a link and
+  see the same tasks live, agents claim a task before working on it, and the board is read-only when offline or as a
+  viewer. A server can be private, with an admin page, and is set up from its own page with GitHub.
+- **Integrations**: connect Railway, Supabase, Linear, Notion, Stripe and more once with an API key, for all projects or
+  one. Agents get the keys and the services' MCP servers, and Hermes too. A Railway tab shows deployments and cost.
+- **Hermes**: its own tabs in Home (Chat, Dashboard, Automations, Logs, Memory, Configuration), a one-click set-up as
+  the orchestrator of your projects, a first meeting, a live console, providers and integrations.
+- **Code**: Cursor or GitHub Copilot, on your own plan, write ghost text and answer Ctrl+K, which shows its answer as a
+  diff before changing anything. Claude's proposed edits are accepted or rejected under each change.
+- **Usage and settings**: a usage ring in the title bar for every agent, with today's estimated cost; Terminal and
+  Browser settings; a macOS permissions page; a task manager with charts; a Simulator tab for iOS and Android.
+- **Memory like Obsidian**: a folder tree, graph, backlinks, `[[wikilinks]]` and a quick switcher (⌘O).
+- **AVA Code on Linux (Ubuntu)**: an `.AppImage` and a `.deb` that update themselves.
+- **Right-click menus** almost everywhere, and Discord presence on par with vscord.
+
+### Changed
+
+- Changes in Settings, chat, memory, team, the profile and the task window show at once and roll back with a toast if
+  saving fails.
+- Scrollbars are thin and quiet; experimental builds are for Apple silicon only.
+
+### Fixed
+
+- Shared boards no longer refuse comments from GitHub, Hermes or bots, and say why when a change is refused.
+- Hermes's dashboard opens and signs itself in, and installing Hermes no longer fails on Docker's credential helper.
+- A split stays a split when you come back to a session.
+- External links open in your browser, and the profile no longer blanks the app after an update.
+
+## 0.4.0-exp.42 (2026-12-11)
+
+- **Multi-repo projects: one repository or all of them**: the Overview's header has a repository menu (each repository, or All repositories). On All, the header sums the open pull requests and shows the last push, the side column adds up stars, forks, issues and languages and lists each repository's latest release, and the README is the organization's profile README (`.github/profile/README.md`). Releases opens on All repositories: every repository's releases by date, each labelled with its repository.
+
+## 0.4.0-exp.41 (2026-12-11)
+
+- **Projects of several repositories, or a whole GitHub organization**: New project starts with a choice (a repository, several, an organization). An organization's repositories come in at once (archived ones and forks left out unless you tick them), and the ones it creates later are suggested on the Overview. Repositories from anywhere can join any project; missing clones are one click away (Clone, Clone N missing).
+- **Turn a project into a multi-repo one**: Add repositories… and Follow a GitHub organization… in the project's menu and Settings › Project; nothing moves on disk, and unfollowing keeps the repositories.
+- **One repository at a time where it matters**: New session asks which repository, Source control, the status bar and Releases follow a repository switcher. One-repo projects look as before.
+
+## 0.4.0-exp.40 (2026-12-11)
+
+- **Shared boards: no more refused changes**: comments and activity written by GitHub (people from a pull request), Hermes or a bot now reach the sync server under your account (`you/github`, `you/hermes`, `you/code-reviewer`); the history refused so far is sent again on launch. If the server ever refuses a change, the board's banner has Details: which task, which field, and why.
+
+## 0.4.0-exp.39 (2026-12-11)
+
+- **AVA Code on Linux (Ubuntu, x86_64)**: every release now ships an `.AppImage` and a `.deb`, and Linux copies update themselves. Shortcuts show Ctrl, files open with the system's apps and terminal, the window is opaque instead of glass. Not on Linux yet: dictation (unless `whisper-cli` is installed), integration keys (macOS keychain), iOS simulators; the folder picker needs `zenity`.
+
+## 0.4.0-exp.38 (2026-12-11)
+
+- **Nicer scrollbars**: thin and rounded, with no grey track, quiet until you hover them; a side column that sticks while you scroll (Overview, Hermes, profile) shows no second bar.
+
+## 0.4.0-exp.37 (2026-12-11)
+
+- **Sidebar marks back to 28 px**: project logos, sessions, rings and your avatar are one size again, a little larger, in the open sidebar as in the rail; a shared project's badge is readable.
+
+## 0.4.0-exp.36 (2026-12-11)
+
+- **Every view of a project in the sidebar**: Overview, Tasks, Code, Releases, Memory, Team, Skills & MCP and Railway are always listed; the More menu is gone.
+
+## 0.4.0-exp.35 (2026-12-11)
+
+- **The sidebar keeps one size everywhere**: full or folded is a single choice (⌥⌘B), remembered; the Code tab no longer folds it on its own.
+
+## 0.4.0-exp.34 (2026-12-11)
+
+- **One size in the sidebar**: project logos, session marks, the usage rings, Home, the + and ⌘K buttons and your avatar share one smaller scale: 24 px in the open sidebar, 28 px in the rail.
+- **The folded rail shows only your current project** (Home on Home). Click it, or press Enter or ↓, and the other projects, folders and New project unfold below like a shutter; it folds back when you pick one, click elsewhere, press Escape or leave it for 4 seconds. A dot on the logo tells you when a hidden project has a question or needs you.
+
+## 0.4.0-exp.33 (2026-12-10)
+
+- **A sync server you set up from its page**: a new server prints a setup code in its logs; open its address, enter the code and sign in with GitHub to become its owner. No secret or variable to configure.
+- **Its address says what it is**: the server's home page explains how to connect AVA Code to it, or how to finish its setup, instead of an error.
+- **Admins**: the owner adds and removes the people who manage who may use the server, from the admin page.
+
+## 0.4.0-exp.32 (2026-12-10)
+
+- **Home is a dashboard**: full width, built from the profile's widgets: a greeting with what's up next, today's ring against your goal, streak, level and the next badge, shipped tasks, agents at work, what needs you, projects in flight with sparklines, activity, usage and cost, heatmap. Customize moves, resizes, adds and removes widgets; the layout is saved (and Hermes will be able to arrange it).
+- **Agents show their provider's logo** (Claude, Codex, Cursor, Kilo, Antigravity…) with a state dot; faces are for bots, with a provider badge. Agents at work lists real sessions only, in plain words.
+- **Activity badges** on sessions and projects: a red ? when an agent asks, a bell when one needs you, a spinner with a count while they work. The folded rail shows project logos at Discord's scale and view icons at VS Code's.
+- **Project Overview**: the cover is back, with motion that draws the cards in; a Notion-like icon picker (emoji, icon and colour, your image) changes a project's or a service's icon; rename a project by clicking its name or "Rename…" in its menu. Side columns stick while you scroll on the Overview, Hermes and the profile.
+- **Board**: each column scrolls on its own; a task moved to In progress gets an assignee (you, or the bot that moved it).
+- **App icons**: a gallery of new icons in Settings › Appearance, laid out across the page.
+- **Fixes**: external links (VirusTotal in a release…) open in your browser; the Hermes dashboard has rounded corners; Docker, Discord, Railway, Ollama and Copilot show their logos; the chat side panel caps the tool calls list with its own scrollbar.
+
+## 0.4.0-exp.31 (2026-12-10)
+
+- **Sidebar**: Home is a button of its own showing your app icon (generated ones too) and lists its views (Overview, Team, Chat, Dashboard…); the selected project is filled with its own colour; the limits are coloured rings with each provider's logo; folding leaves an icon rail; sessions show as a list or a grid; Settings › Editor › Explorer side puts the file explorer left or right on every tab.
+- **Fewer tabs**: Team holds the Room, Skills and MCP share one tab, the Sessions tab is gone (New session, Bring in worktrees and Remove merged live in the sidebar, its menus and ⌘K).
+- **Chat**: the side panel is open by default; an Orca-like composer (attach files and images, permission mode, model and effort, context ring, dictation, send/stop; machine, folder and branch underneath). Hermes' chat uses the same thread, composer and panel, its conversations listed in the sidebar.
+- **Bots**: every bot has a face (old ones too); the avatar picker keeps each choice; a bigger two-column dialog with Advanced open; "Generate with Codex" draws an avatar. The Room explains itself and shows who each creature is and what it does.
+- **Board and sessions**: empty columns start folded; sub-tasks' assignees roll up to the parent; a renamed session keeps its name; the pet can be dragged anywhere in the window.
+
+## 0.4.0-exp.30 (2026-12-10)
+
+- **Integrations are connections**: a service is connected with its API key, for all projects or for one. A project inherits those for all projects (badge "Inherited") and can use keys of its own ("Overrides global", "Revert to global"). Keys stay masked; Show and Copy ask for Touch ID or your password.
+- **MCP servers from your integrations**: a project's MCP view lists the servers of the services it is connected to, to add to its `.mcp.json` in a click (Codex gets them too). When `.mcp.json` already runs a service that is not connected in AVA, the MCP view shows a dot and offers to connect it.
+- **Hermes**: Home › Configuration › Integrations gives Hermes a service connected for all projects: its MCP server, its key in Hermes's terminal for the service's CLI, or both.
+- **Railway**: the project list shows the projects of every workspace, not only your personal ones.
+
+## 0.4.0-exp.28 (2026-12-10)
+
+- **A new look across the app**: one floating layer of glass over a calm canvas, lit by the project you are in. Geist type, an iris accent, plates for content, short motion. Settings › Appearance adds Accent, Project light, Translucency (Glass, Subtle, Solid; solid when macOS reduces transparency) and Density.
+- **The sidebar**: your projects as a row of squircles on top, New session, ⌘K, the project's views, its sessions as creatures (their eyes say working, waiting for you, done or idle), and the Claude, Codex and today counters at its foot. In a code session it folds into a narrow rail.
+- **Home**: one stat strip, the agents at work, what needs you, your projects, then the activity.
+- **Overview**: no banner (bring it back from "Cover and colour"), in flight, services and README, with time, release and team on the side.
+- **Board**: quiet cards with the agent working on them at their foot, columns that fold (Done starts folded), the tools in the title bar.
+- **Chat**: one centred column, tool calls folded into a line, a glass composer, a side panel with Activity, Changes and Terminal.
+- **Code**: explorer on the left, editors and terminal on plates; Claude's proposed edits can be accepted or rejected right under each change.
+
+## 0.4.0-exp.27 (2026-12-10)
+
+- **Right-click menus** on sessions, projects, board cards and list rows, code and terminal tabs, files, services, memory notes, team members, bots, profile widgets and chat messages; Shift+F10 opens them from the keyboard. Sessions can be renamed.
+- **Instant changes** in Settings, chat, memory, team, the profile and the task window: they show at once and roll back with a toast and Retry if saving fails.
+- **A GitHub star nudge**, rarely: after a few days of use, once; "Later" waits three weeks.
+- **Room:** leaving it no longer throws; local images load.
+
+## 0.4.0-exp.26 (2026-12-10)
+
+- **Board cards:** a clearer layout; choose the fields a card shows (Display › Card fields, saved with the view); sub-task progress is a thin bar along the card's bottom edge; a card shows the agents working on it (spinner, provider icon, +N), whatever its column, and clicking lists them.
+- **Companion:** the pet stays in AVA's window by default; "Roam the desktop" in Companion settings lets it out. No tooltip on hover.
+- **Tasks:** switched-off bots are no longer offered as assignees; list rows have a right-click menu.
+
+## 0.4.0-exp.25 (2026-12-10)
+
+- **Shared projects:** a sync server can be private. Its admins sign in with GitHub at `/admin`, choose who may use it (GitHub accounts, or everyone in an organisation) and read what happened: sign-ins refused, projects created, people joining, roles changed. Someone the server does not let in sees why, and their shared projects wait offline instead of disappearing.
+
+## 0.4.0-exp.24 (2026-12-10)
+
+### New
+
+- **Integrations for all your projects.** Settings › Integrations › Services: connect Railway, Linear, Notion, Stripe…
+  once for every project. Every terminal gets the keys, Claude Code gets the MCP server in all projects, and Hermes gets
+  them too. A project can still use a key of its own (Settings › your project › Integrations), which wins there.
+- **Any project's settings.** The Project section of Settings has a picker: switch between your projects' settings,
+  integrations and history without leaving Settings.
+
+## 0.4.0-exp.23 (2026-12-10)
+
+- **Profile:** the page no longer blanks the app when it was cached by an older version; a widget that fails now says so in its tile while the rest stays usable.
+
+## 0.4.0-exp.22 (2026-12-10)
+
+- **Usage:** Cursor's real limits (Cursor Models, Other Models, plan) get a ring in the title bar, and each provider has a switch in the usage panel to show or hide it there.
+- **Chat:** tables and every Markdown construct read well; `/` commands and `@` files complete in the composer; a side panel lists the tool calls, the agent's processes and a terminal.
+- **Settings:** clear categories, plain wording ("Tab completion"), wide pages where needed, agent cards with logos, terminal vs chat previews, a Simulator page, Railway linking easy to find, a Companion gallery.
+- **Memory:** an Obsidian-like graph around the open note, and the note tree folds and sits on the right like the Code explorer; wikilinks work in a project's memory.
+- **Companion:** the pet draws its real sprite and lives on the desktop, bottom right of the screen.
+- **Room:** cleaner furniture, a built-in bookcase and a cushion bed per pet.
+- **Bots:** a simple creation dialog with an avatar; global bots are on in every project, with a per-project switch; import the bots of an old Hermes setup.
+- **Board:** assignees picked among people and bots, task types (Epic, Feature, Bug, Improvement, Chore), estimates in hours that roll up to parent tasks.
+- **Profile:** stacks you build yourself, Map, Music, Video, Post and Booking widgets, a sticky identity column.
+- **Everywhere:** changes show at once and roll back with a toast (and Retry) when saving fails.
+
+## 0.4.0-exp.21 (2026-12-10)
+
+### New
+
+- **Integrations, connected once.** Settings › your project › Integrations: Railway, Supabase, Neon, Sentry, Linear,
+  Notion, Stripe and twenty more, by category, with their logos. Paste a key once: the project's agents get it in their
+  terminals and the service's MCP server in `.mcp.json`, Hermes gets the same for this project, and AVA uses it where
+  it can (Railway's key opens the Railway tab without the CLI's login). Keys stay in your Mac's keychain.
+
+### Improved
+
+- **The Home's Integrations tab is gone**: integrations moved to Settings. The global "Integrations" settings page is
+  now "Boards and skills".
+
+## 0.4.0-exp.20 (2026-12-10)
+
+- **Shared projects (first version).** Share a project's board with your team from Settings › Sharing. It lives on a sync server you pick, and everyone who joins sees the same tasks live. Teammates join with the link (⌘K › Join a shared project). Owners approve each request as a member or a viewer, or let anyone who can push to the repository in at once. Agents claim a task before working on it, so two agents never take the same one. The card shows who holds it, and an owner can take over. Offline or as a viewer, the board is read-only. Your edits are kept and sent once it reconnects.
+
+## 0.4.0-exp.19 (2026-12-09)
+
+- **Discord presence on par with vscord**: its placeholders (git owner, repository and branch, relative path, line and column, problem counts, language case variants), ignored repositories, a toggle per line, and an option to restart the elapsed time after idle. Settings › Discord lists every placeholder.
+
+## 0.4.0-exp.18 (2026-12-09)
+
+- **A Simulator tab**: iOS simulators and Android emulators from the + menu of a tab group (once Xcode or the Android SDK is there): list, boot and shut down devices, see their screen, open an address in the device's browser.
+- **Folders dropped from Finder** onto the file explorer are copied in, and undo puts them in the Trash.
+- **Skeletons instead of loading text** for the branches list, the petdex.dev catalogue and a service's repository badges.
+
+## 0.4.0-exp.17 (2026-12-09)
+
+### New
+
+- **Hermes's integrations.** A new Integrations tab in Home: Hermes's MCP servers, to share with a project's agents in
+  a click, and your projects' servers to give to Hermes; and the apps Hermes reaches through Nous Portal (Gmail,
+  Linear, Notion…), to connect or disconnect.
+- **Hermes starting.** While Hermes starts, its tabs wait, greyed out, and show it getting ready; they open as soon as
+  it answers. Stopped, a button starts it. Without a Hermes, its tabs are hidden.
+
+### Fixes
+
+- Hermes's dashboard fills its tab, with no bar, and signs itself in.
+- Hermes can use the GitHub CLI with your account, private repositories included.
+- Installing Hermes no longer fails on Docker's credential helper, and a stopped Docker (Docker Desktop, OrbStack)
+  says so instead of offering to install Hermes again.
+
+## 0.4.0-exp.16 (2026-12-09)
+
+- **A companion**: a petdex.dev pet in the corner of the window whose mood follows your agents (Settings › Companion: browse petdex.dev, install and star pets, pick yours). Each agent and session gets a pet of its own from your favourites, and Home shows the time spent together.
+- **A 3D room per project**: the Room tab shows an office where the agents' pets move with their work: desks while editing, the library while reading, the lab while testing, the launch pad while deploying, the dormitory when idle.
+- **The board, Trello and Jira style**: estimates in points with column sums, task keys (`STO-12`), filter and group by tag and member, checklist progress from the description, WIP limits per column, swimlanes, and keyboard navigation with multi-select (press `?` on the board).
+- **The profile page, edited in place**: Edit (⌘E) shows the grid; drag blocks, resize them, remove them; add widgets from a gallery: a carousel, level and streak, now working on, rings and a quote.
+- **A usage ring for every agent**: Cursor, Antigravity and Kilo get one too, with Kilo's credit balance.
+
+## 0.4.0-exp.15 (2026-12-09)
+
+- **Chat or terminal for agents**: Claude Code and Codex can open as a chat tab (streamed replies, folded tool calls, permission cards, cost) instead of the CLI. Settings › Sessions › Interface, for every agent or per agent; the terminal stays the default.
+- **Railway**: link a project to Railway in its settings (through the Railway CLI's login, nothing stored) and a Railway tab shows its environments, services, deployments, usage and estimated cost.
+- **Memory pages like Obsidian**: a folder tree with counts and a filter, a graph of the notes' links, backlinks, clickable `[[wikilinks]]`, a quick switcher (⌘O) and tags.
+- **Less memory used**: closed terminals are reaped even when a dev server still runs in them, idle language servers stop after two minutes, hidden browser panes stop polling, and the usage cache forgets deleted logs.
+
+## 0.4.0-exp.14 (2026-12-09)
+
+- **Kilo shows signed in** in Settings › Coding agents once you log in with `kilo auth login` (AVA reads the provider names in Kilo's `auth.json`, never its tokens), and Kilo's mark now shows in dark mode.
+- **A done task takes its stable version**: `0.4.0-exp.3` becomes `0.4.0` when the task is done, so the Releases tab only lists versions that stay on GitHub. Done tasks already on the board are fixed at launch.
+
+## 0.4.0-exp.13 (2026-12-09)
+
+### New
+
+- **Hermes has its own tabs in Home.** Chat, Dashboard, Automations, Logs, Memory and Configuration sit directly in Home's tabs, instead of one Hermes tab with everything inside.
+- **Chat with Hermes.** Its own chat, right in AVA, with your past conversations beside it to pick one up again.
+- **Automations.** What Hermes does on a schedule: pause, resume, run now, remove, or add one (when, what, and where the result goes).
+
+### Fixes
+
+- **Hermes's dashboard opens.** Its browser stayed empty; the Dashboard tab now shows the Webapp full page.
+
+## 0.4.0-exp.12 (2026-12-09)
+
+### Features
+
+- **Kilo Code as a coding agent.** AVA detects the Kilo CLI: it shows in Settings > Coding agents and in the + menu of a tab group, and its updates count in the bottom bar's CLI updates (updated with `kilo upgrade`).
+
+### Fixes
+
+- The changelog's 0.4.0-exp.10 entry no longer shows leftover merge markers.
+
+## 0.4.0-exp.11 (2026-12-09)
+
+Not published: tagged by mistake, without the change its notes announced.
+
+## 0.4.0-exp.10 (2026-12-09)
+
+### New
+
+- **Hermes, set up for AVA in one click.** Home › Hermes › "Set up for AVA" makes Hermes the orchestrator of your projects: a persona of its own (only if it still has Hermes's stock one, never over yours), its unrelated skills, plugins and kanban turned off, and the GitHub CLI with this Mac's account. A new install is set up the same way.
+- **A first meeting with Hermes.** The first time you talk to it after the set-up, Hermes asks who you are, what your projects are and how you like it to work, remembers your answers, then moves on.
+- **Hermes's Webapp, full screen.** Hermes replaced its web dashboard with the Webapp: the set-up moves your container to it, and the Webapp opens full screen in AVA, with its sign-in one click away.
+- **Hermes's console, live.** A Console view follows Hermes's logs as they are written.
+- **Providers.** See which providers Hermes has credentials for, switch it to any provider and model, and give it an API key, kept in Hermes's own store.
+
+## 0.4.0-exp.9 (2026-12-09)
+
+### Features
+
+- **Usage limits in the title bar.** Each coding agent's usage limit is now a ring in its colour at the top right, with the percent and today's estimated API cost (midnight to midnight). A click opens the limits of every account, as the bottom bar did.
+- **Terminal and Browser settings.** Two new pages in Settings: the terminal's font, line height, cursor, scrollback, copy on select, Option as Meta, bell and shell; the browser's home page, search engine and where links clicked in a terminal open (in AVA or your default browser).
+- **Sessions show where their branch stands.** In the Sessions rail and tab, a session merged into the default branch shows a merge icon in green, one with no commit for 14 days is dimmed, with a tooltip saying which. The Sessions tab can remove the merged sessions at once, skipping those with uncommitted changes.
+- **A macOS permissions page.** Settings > macOS permissions lists what AVA's features need (Accessibility, Screen Recording, Microphone, Full Disk Access, Automation), whether each is granted, read without any macOS prompt, and opens the right pane of System Settings.
+- **Drop a file on a terminal.** Dropping a file from Finder on a terminal types its path, quoted, without pressing Enter: drop an image on Claude Code to attach it. The path is that of a copy in a temporary folder.
+- **A task manager with charts.** The memory figure in the bottom bar opens a panel in the Docker view's style: memory and CPU over the last minutes, then AVA Code and each agent with its own chart, sorted by memory or CPU.
+
+### Changes
+
+- Experimental builds are now for Apple silicon only, and come out in about half the time.
+
+## 0.4.0-exp.8 (2026-12-09)
+
+### New
+
+- **A team of agents for each project.** Make bots once in Home › Team (a Developer, a Reviewer, a QA engineer… from a template or from scratch), each with its personality, instructions and the agents that may run it: Claude Code, Codex, Cursor, Antigravity. Add them to a project's new Team tab, or make one only that project has. Each member has its own runtime, instructions, autonomy and memory there.
+- **Start a member on a task.** From the Team tab, a member starts as itself in a session of its own: it knows who it is, its team and its memory folders in the vault, and takes the task. A task's window says which member it is for, and the card shows its face.
+- **See who is working, waiting or blocked.** Agents started from AVA say what they do as they go, without AVA reading their terminals. Home › Team shows who is at work in every project, who is blocked and why, and the latest activity.
+- **Agents that talk to each other.** Members, Hermes and you write to each other in the team's messages: reviews asked, handoffs, blockers, results. Agents get a few general tools for it on the boards' server, and Hermes leads the teams with its new team-lead skill. A member can't move a task to done unless the project lets it: its result goes to your review.
+
+## 0.4.0-exp.7 (2026-12-09)
+
+### New
+
+- **AI providers in the Code tab: Cursor and GitHub Copilot, on your own plan.** Settings → AI picks who writes ghost
+  text and answers Ctrl+K: Cursor by default (through its official CLI), GitHub Copilot (through GitHub's official
+  language server, Free included), Claude Code, Codex, or a local Ollama model for ghost text. Sign in to Cursor and
+  Copilot right there; AVA Code stores no token. Each provider shows what it can do and what it sends.
+- **Copilot ghost text.** Suggestions in grey as you type, several lines at once; Tab takes one, Escape drops it, ⌥]
+  and ⌥[ go through several, ⌥\ asks. Typing what it suggests keeps it. Cursor has no public API for its Tab
+  completions, so with Cursor as the provider pick Copilot under "Comes from" (or turn on the fallback).
+- **Ctrl+K shows its answer before it changes anything.** The code streams in as it is written, then shows as a diff:
+  ↵ or Tab accepts it (one ⌘Z undoes it), ⌘↵ writes it again, Esc rejects it.
+
+## 0.4.0-exp.6 (2026-12-09)
+
+### Features
+
+- **A Releases tab in each project.** Every version the project names, from its services' GitHub releases and its tasks' Version field: versions not released yet first, then the releases, newest first. A version shows its release notes (one per service, as published on GitHub) and the tasks that ship in it, to open in a click.
+- **The + of a tab group opens your coding agents too.** Besides a terminal and a browser tab, it lists the agents installed on this Mac (Claude Code, Codex, Cursor, Antigravity) and opens the one you pick in a new terminal tab of that group, with the project's agent settings.
+- **Changes by an agent say which one.** In a task's activity and in History, an agent AVA started shows as Claude Code or Codex instead of "An agent". For Claude Code, update the boards connection once in Settings > Integrations (it shows as outdated); agents started before this version still show as "An agent".
+
+### Fixes
+
+- A lint warning in Settings > History's filter.
+
+## 0.4.0-exp.5 (2026-12-09)
+
+### Fixes
+
+- **A split stays a split when you come back to a session.** Two tabs side by side in a session were merged into one group after switching to another session and back.
+
+## 0.4.0-exp.4 (2026-12-09)
+
+### Features
+
+- **A project's history: who changed what, and when.** Settings > History (under the project) lists every change, newest first and by day: its tasks' activity, by you or an agent, and changes to the project itself (name, description, services, its own settings). Filter by who, and by tasks or project.
+
+## 0.4.0-exp.3 (2026-12-09)
+
+### Features
+
+- **Each session has its own tabs, as in Orca.** Choosing another session shows its own tabs and split groups, as you left them; the session you leave keeps its terminals, agents and pages running, hidden, until you come back. A new terminal opens in the session on screen.
+- **Tasks that block others.** In a task's window, Dependencies lists what it is blocked by and what it blocks, and Add dependency links another task (a loop is refused). A card waiting on an unfinished task says by which one. Agents see it too: `list_tasks` gives `waitingOn`, and `update_task` takes `blocked_by`.
+
+## 0.4.0-exp.2 (2026-12-09)
+
+0.4.0-exp.1 never reached anyone: GitHub had no Mac free to build it. This is the same version.
+
+### Features
+
+- **Home: a gamified overview, WakaTime style.** Today against a daily goal you pick, your streak, a level that grows with the hours and the tasks you ship, this week against the last. Then time per day by project (7 or 30 days), languages, time of day, the last 12 months as a heatmap, agents' cost, tasks shipped and twelve achievements to earn.
+- Tracked time is now also kept by hour of the day, for the time-of-day chart.
+
+### Changes
+
+- **The Sessions tab is back.** The rail lists the open project's sessions again, instead of every project's.
+
+## 0.4.0-exp.1 (2026-12-09)
+
+### Features
+
+- **Home: a gamified overview, WakaTime style.** Today against a daily goal you pick, your streak, a level that grows with the hours and the tasks you ship, this week against the last. Then time per day by project (7 or 30 days), languages, time of day, the last 12 months as a heatmap, agents' cost, tasks shipped and twelve achievements to earn.
+- Tracked time is now also kept by hour of the day, for the time-of-day chart.
+
+### Changes
+
+- **The Sessions tab is back.** The rail lists the open project's sessions again, instead of every project's.
+
 ## 0.3.0 (2026-12-09)
 
 Everything tried on the experimental channel since 0.2.0.

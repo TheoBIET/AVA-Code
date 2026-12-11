@@ -17,10 +17,15 @@ import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } 
 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
 import { baseName } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
+import { clonedServices } from '@/lib/repos';
+import type { ProjectActions } from '@/lib/useProjects';
 
 import { CommitBox } from './CommitBox';
 import { FileIcon } from './FileExplorer';
 import { useOverlay } from './Overlay';
+import { RepoSwitcher } from './RepoTools';
+import { Skeleton } from './Skeleton';
 import { IconButton } from './ui';
 
 const TONES: Record<string, string> = {
@@ -43,12 +48,50 @@ const LABELS: Record<string, string> = {
 
 type Section = 'conflicts' | 'staged' | 'changes';
 
+/** What a failed action's toast says. */
+const FAILED: Record<string, string> = {
+  stage: 'Couldn’t stage the changes',
+  unstage: 'Couldn’t unstage the changes',
+  discard: 'Couldn’t discard the changes',
+  checkout: 'Couldn’t switch branches',
+  fetch: 'Couldn’t fetch',
+  pull: 'Couldn’t pull',
+  push: 'Couldn’t push',
+  sync: 'Couldn’t sync the branch',
+};
+
+const without = (list: ScmChange[], paths: Set<string>) => list.filter((c) => !paths.has(c.path));
+const byPath = (a: ScmChange, b: ScmChange) => a.path.localeCompare(b.path);
+
+/** The lists as git will have them once the files are staged: an untracked file becomes an added one. */
+function staging(scm: Scm, paths: string[]): Scm {
+  const set = new Set(paths);
+  const moved = [...scm.changes, ...scm.conflicts]
+    .filter((c) => set.has(c.path))
+    .map((c) => ({ ...c, letter: c.letter === 'U' ? 'A' : c.letter }));
+  return {
+    ...scm,
+    changes: without(scm.changes, set),
+    conflicts: without(scm.conflicts, set),
+    staged: [...without(scm.staged, set), ...moved].sort(byPath),
+  };
+}
+
+function unstaging(scm: Scm, paths: string[]): Scm {
+  const set = new Set(paths);
+  const moved = scm.staged
+    .filter((c) => set.has(c.path))
+    .map((c) => ({ ...c, letter: c.letter === 'A' ? 'U' : c.letter }));
+  return { ...scm, staged: without(scm.staged, set), changes: [...without(scm.changes, set), ...moved].sort(byPath) };
+}
+
 /**
  * The Source control view, as VS Code's: the branch and its sync with the upstream, the commit, then the conflicts,
  * the staged changes and the other changes, each file with its actions. A click opens its diff.
  */
 export function SourceControl({
   project,
+  actions,
   refreshKey,
   pickBranch,
   onChanged,
@@ -57,6 +100,7 @@ export function SourceControl({
   onMenu,
 }: {
   project: Project;
+  actions: ProjectActions;
   /** Changes whenever the folder or its git state may have moved: the view reads git again. */
   refreshKey: unknown;
   /** Changes when the branch picker is asked for (the status bar's branch). */
@@ -70,7 +114,6 @@ export function SourceControl({
   const { openMenu, choose } = useOverlay();
   const [scm, setScm] = useState<Scm | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<Section>>(new Set());
   const [branching, setBranching] = useState(false);
   useEffect(() => {
@@ -80,23 +123,40 @@ export function SourceControl({
   const load = useCallback(() => {
     api.scmStatus(project.id).then(setScm, () => setScm(null));
   }, [project.id]);
-  useEffect(() => load(), [load, refreshKey]);
+  // One repository at a time, picked here; a session open is its own repository.
+  const switcher = project.workspace ? null : <RepoSwitcher project={project} actions={actions} />;
+  // Read again when another repository is picked, in a project of several.
+  useEffect(() => load(), [load, refreshKey, project.repoFocus]);
 
-  /** Runs a git action, then reads the state again; its error shows above the lists. */
-  async function run(label: string, action: () => Promise<unknown>) {
-    setBusy(label);
-    setError(null);
-    try {
-      await action();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-    setBusy(null);
+  /**
+   * Runs a git action, then reads the state again. Staging, unstaging and discarding show at once (`guess`); a failure
+   * says why in a toast, with Retry, and git's state, read again, puts the lists back.
+   */
+  async function run(label: string, action: () => Promise<unknown>, guess?: (scm: Scm) => Scm) {
+    if (!guess) setBusy(label);
+    await optimistic({
+      apply: () => guess && setScm((s) => s && guess(s)),
+      call: action,
+      error: FAILED[label] ?? 'Git refused the change',
+    });
+    if (!guess) setBusy(null);
     load();
     onChanged();
   }
 
   const sync = (action: ScmAction) => run(action, () => api.scmSync(project.id, action));
+  const stage = (paths: string[]) =>
+    run(
+      'stage',
+      () => api.scmStage(project.id, paths),
+      (s) => staging(s, paths),
+    );
+  const unstage = (paths: string[]) =>
+    run(
+      'unstage',
+      () => api.scmUnstage(project.id, paths),
+      (s) => unstaging(s, paths),
+    );
 
   async function discard(changes: ScmChange[]) {
     if (changes.length === 0) return;
@@ -111,17 +171,26 @@ export function SourceControl({
       choices: [{ id: 'discard', label: 'Discard', danger: true }],
     });
     if (choice !== 'discard') return;
-    await run('discard', () =>
-      api.scmDiscard(
-        project.id,
-        changes.map((c) => c.path),
-      ),
+    const paths = new Set(changes.map((c) => c.path));
+    await run(
+      'discard',
+      () => api.scmDiscard(project.id, [...paths]),
+      (s) => ({ ...s, changes: without(s.changes, paths) }),
     );
   }
 
   if (scm === undefined) return null;
   if (scm === null) {
-    return <p className="px-3 py-2 text-xs text-muted">This folder is not a git repository.</p>;
+    return (
+      <div className="flex flex-col gap-1.5 px-2">
+        {switcher}
+        <p className="px-1 py-2 text-xs text-muted">
+          {project.parentFolder && clonedServices(project).length === 0
+            ? 'None of the project’s repositories is on this Mac yet: clone them from the overview.'
+            : 'This folder is not a git repository.'}
+        </p>
+      </div>
+    );
   }
 
   const total = scm.staged.length + scm.changes.length + scm.conflicts.length;
@@ -142,25 +211,13 @@ export function SourceControl({
         label: 'Stage all changes',
         icon: Plus,
         disabled: !scm?.changes.length,
-        onSelect: () =>
-          void run('stage', () =>
-            api.scmStage(
-              project.id,
-              (scm?.changes ?? []).map((c) => c.path),
-            ),
-          ),
+        onSelect: () => void stage((scm?.changes ?? []).map((c) => c.path)),
       },
       {
         label: 'Unstage all changes',
         icon: Minus,
         disabled: !scm?.staged.length,
-        onSelect: () =>
-          void run('unstage', () =>
-            api.scmUnstage(
-              project.id,
-              (scm?.staged ?? []).map((c) => c.path),
-            ),
-          ),
+        onSelect: () => void unstage((scm?.staged ?? []).map((c) => c.path)),
       },
       {
         label: 'Discard all changes',
@@ -193,6 +250,7 @@ export function SourceControl({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {switcher && <div className="shrink-0 overflow-x-auto px-2 pb-1.5">{switcher}</div>}
       <div className="relative flex shrink-0 items-center gap-1 px-2 pb-1.5">
         <button
           type="button"
@@ -243,16 +301,6 @@ export function SourceControl({
           }}
         />
       )}
-      {error && (
-        <button
-          type="button"
-          title="Dismiss"
-          onClick={() => setError(null)}
-          className="mx-2 mb-1.5 rounded-md bg-danger/10 px-2 py-1.5 text-left text-xs whitespace-pre-wrap text-danger"
-        >
-          {error}
-        </button>
-      )}
 
       {total === 0 ? (
         <p className="px-3 py-6 text-center text-xs text-muted">
@@ -274,11 +322,7 @@ export function SourceControl({
                   onOpen={() => onOpenFile(change.path)}
                   onMenu={(e) => onMenu(e, change.path)}
                   actions={
-                    <IconButton
-                      label="Mark as resolved (stage)"
-                      size="sm"
-                      onClick={() => void run('stage', () => api.scmStage(project.id, [change.path]))}
-                    >
+                    <IconButton label="Mark as resolved (stage)" size="sm" onClick={() => void stage([change.path])}>
                       <Check className="size-3.5" />
                     </IconButton>
                   }
@@ -293,18 +337,7 @@ export function SourceControl({
               folded={folded.has('staged')}
               onFold={() => fold('staged')}
               actions={
-                <IconButton
-                  label="Unstage all"
-                  size="sm"
-                  onClick={() =>
-                    void run('unstage', () =>
-                      api.scmUnstage(
-                        project.id,
-                        scm.staged.map((c) => c.path),
-                      ),
-                    )
-                  }
-                >
+                <IconButton label="Unstage all" size="sm" onClick={() => void unstage(scm.staged.map((c) => c.path))}>
                   <Minus className="size-3.5" />
                 </IconButton>
               }
@@ -321,11 +354,7 @@ export function SourceControl({
                           <FileText className="size-3.5" />
                         </IconButton>
                       )}
-                      <IconButton
-                        label="Unstage"
-                        size="sm"
-                        onClick={() => void run('unstage', () => api.scmUnstage(project.id, [change.path]))}
-                      >
+                      <IconButton label="Unstage" size="sm" onClick={() => void unstage([change.path])}>
                         <Minus className="size-3.5" />
                       </IconButton>
                     </>
@@ -348,14 +377,7 @@ export function SourceControl({
                   <IconButton
                     label="Stage all changes"
                     size="sm"
-                    onClick={() =>
-                      void run('stage', () =>
-                        api.scmStage(
-                          project.id,
-                          scm.changes.map((c) => c.path),
-                        ),
-                      )
-                    }
+                    onClick={() => void stage(scm.changes.map((c) => c.path))}
                   >
                     <Plus className="size-3.5" />
                   </IconButton>
@@ -377,11 +399,7 @@ export function SourceControl({
                       <IconButton label="Discard the changes" size="sm" onClick={() => void discard([change])}>
                         <Undo2 className="size-3.5" />
                       </IconButton>
-                      <IconButton
-                        label="Stage"
-                        size="sm"
-                        onClick={() => void run('stage', () => api.scmStage(project.id, [change.path]))}
-                      >
+                      <IconButton label="Stage" size="sm" onClick={() => void stage([change.path])}>
                         <Plus className="size-3.5" />
                       </IconButton>
                     </>
@@ -420,7 +438,7 @@ function Group({
           type="button"
           aria-expanded={!folded}
           onClick={onFold}
-          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold tracking-wide text-muted uppercase"
+          className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-muted"
         >
           <ChevronRight
             className={`size-3.5 shrink-0 transition-transform duration-100 ${folded ? '' : 'rotate-90'}`}
@@ -523,7 +541,13 @@ function BranchPicker({
               </button>
             </li>
           )}
-          {branches === null && !error && <li className="px-2.5 py-1 text-xs text-muted">Reading the branches…</li>}
+          {branches === null && !error && (
+            <li aria-busy="true" aria-label="Reading the branches" className="flex flex-col gap-2 px-2.5 py-1.5">
+              <Skeleton className="h-3 w-3/5" />
+              <Skeleton className="h-3 w-2/5" />
+              <Skeleton className="h-3 w-1/2" />
+            </li>
+          )}
           {error && <li className="px-2.5 py-1 text-xs text-danger">{error}</li>}
           {shown.map((branch) => (
             <li key={branch.name}>

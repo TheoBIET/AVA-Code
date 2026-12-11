@@ -52,7 +52,7 @@ jobs:
   build:
     name: Build (macOS universal)
     needs: release
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,11 +89,75 @@ jobs:
           includeUpdaterJson: true
           args: --target universal-apple-darwin
 
+  # Linux (x86_64), as in release.yml: a .deb and an AppImage, added to latest.json by the publish job.
+  build-linux:
+    name: Build (Linux)
+    needs: release
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+      - name: Tauri's Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev patchelf
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - name: Set the version
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          for file in apps/desktop/src-tauri/tauri.conf.json apps/desktop/package.json; do
+            jq --arg v "$VERSION" '.version = $v' "$file" > tmp.json && mv tmp.json "$file"
+          done
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          projectPath: apps/desktop
+          releaseId: ${{ needs.release.outputs.id }}
+          tagName: ${{ needs.release.outputs.tag }}
+          releaseDraft: true
+          prerelease: true
+          includeUpdaterJson: false
+          args: --bundles deb,appimage
+
   publish:
     name: Publish it
-    needs: [release, build]
+    needs: [release, build, build-linux]
     runs-on: ubuntu-latest
     steps:
+      - name: Add Linux to latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          appimage=$(echo "$names" | grep '\.AppImage$' | head -1)
+          deb=$(echo "$names" | grep '\.deb$' | head -1)
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir linux \
+            --pattern latest.json --pattern "$appimage.sig" --pattern "$deb.sig"
+          cd linux
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          jq --arg appimage "$base/$appimage" --rawfile appimage_sig "$appimage.sig" \
+            --arg deb "$base/$deb" --rawfile deb_sig "$deb.sig" '
+            ($appimage_sig | rtrimstr("\n")) as $a | ($deb_sig | rtrimstr("\n")) as $d
+            | .platforms["linux-x86_64"] = {signature: $a, url: $appimage}
+            | .platforms["linux-x86_64-appimage"] = {signature: $a, url: $appimage}
+            | .platforms["linux-x86_64-deb"] = {signature: $d, url: $deb}' latest.json > merged.json
+          mv merged.json latest.json
+          jq '.platforms | keys' latest.json
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release.outputs.tag }}

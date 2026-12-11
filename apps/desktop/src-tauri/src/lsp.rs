@@ -140,7 +140,7 @@ fn workspace(kind: &Kind, root: &Path, file: &Path) -> PathBuf {
         .unwrap_or_else(|| root.to_path_buf())
 }
 
-fn uri(path: &Path) -> String {
+pub(crate) fn uri(path: &Path) -> String {
     let text = path.to_string_lossy();
     let mut out = String::from("file://");
     for byte in text.bytes() {
@@ -256,6 +256,20 @@ fn read_message(reader: &mut impl BufRead) -> Option<String> {
     let mut body = vec![0; length?];
     reader.read_exact(&mut body).ok()?;
     String::from_utf8(body).ok()
+}
+
+/// Stops a server nobody uses: rust-analyzer or tsserver hold hundreds of MB while they run.
+#[tauri::command]
+pub fn lsp_stop(servers: State<'_, Servers>, id: String) -> Result<()> {
+    let stopped = servers.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    if let Some(mut server) = stopped {
+        let _ = server.child.kill();
+        // Reaped off the command's thread, so the process does not stay a zombie.
+        std::thread::spawn(move || {
+            let _ = server.child.wait();
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]

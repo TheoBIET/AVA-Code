@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
 
+import { isMac } from './platform';
+
 /**
  * Whether the project around a component is the one on screen. Projects opened once stay mounted, hidden, so their
  * terminals and agents keep running: a hidden one does not answer commands.
@@ -19,6 +21,7 @@ export type CommandId =
   | 'settings'
   | 'profile'
   | 'newProject'
+  | 'joinShared'
   | 'nextProject'
   | 'previousProject'
   | 'project1'
@@ -35,12 +38,17 @@ export type CommandId =
   | 'view.overview'
   | 'view.tasks'
   | 'view.sessions'
+  | 'view.team'
+  | 'view.room'
   | 'view.code'
   | 'view.skills'
   | 'view.mcp'
   | 'toggleExplorer'
   | 'toggleProjects'
   | 'toggleSessions'
+  | 'newSession'
+  | 'importSessions'
+  | 'removeMergedSessions'
   | 'newTerminal'
   | 'togglePanel'
   | 'newPanelTerminal'
@@ -119,12 +127,13 @@ export const COMMANDS: Command[] = [
   { id: 'palette', label: 'Search everything', group: 'General', keys: ['mod+k'], hidden: true },
   { id: 'quickOpen', label: 'Go to file…', group: 'Files', keys: ['mod+p'] },
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
-  { id: 'home', label: 'Go home', group: 'General', keys: ['mod+shift+h'] },
+  { id: 'home', label: 'Go to Home', group: 'General', keys: ['mod+shift+h'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
-  { id: 'sendToClaude', label: 'Send selection to Claude Code (@-mention)', group: 'Editor', keys: ['mod+alt+k'] },
-  { id: 'openKeybindings', label: 'Open keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
+  { id: 'sendToClaude', label: 'Mention the selection in Claude Code', group: 'Editor', keys: ['mod+alt+k'] },
+  { id: 'openKeybindings', label: 'Edit keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
+  { id: 'joinShared', label: 'Join a shared project…', group: 'Projects', keys: [] },
   { id: 'nextProject', label: 'Next project', group: 'Projects', keys: ['mod+alt+down', 'ctrl+alt+down'] },
   { id: 'previousProject', label: 'Previous project', group: 'Projects', keys: ['mod+alt+up', 'ctrl+alt+up'] },
   ...projectSlots,
@@ -132,18 +141,24 @@ export const COMMANDS: Command[] = [
   { id: 'previousView', label: 'Previous tab', group: 'Views', keys: ['mod+shift+[', 'mod+alt+left'] },
   { id: 'view.overview', label: 'Show overview', group: 'Views', keys: ['ctrl+1'] },
   { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: ['ctrl+2'] },
-  { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: ['ctrl+3'] },
+  // Sessions are in the sidebar now: kept so keybindings.json files naming it still work.
+  { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: [], hidden: true },
+  { id: 'view.team', label: 'Show team', group: 'Views', keys: ['ctrl+3'] },
+  { id: 'view.room', label: 'Show the room', group: 'Views', keys: [] },
   { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
   { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
   { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
-  { id: 'toggleSessions', label: 'Toggle the sessions', group: 'Files', keys: ['ctrl+b'] },
-  { id: 'toggleExplorer', label: 'Toggle the explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
-  { id: 'toggleProjects', label: 'Toggle the projects bar', group: 'Navigation', keys: ['mod+alt+b'] },
-  { id: 'newTerminal', label: 'New terminal (as a tab)', group: 'Editor', keys: ['ctrl+shift+`'] },
+  { id: 'toggleSessions', label: 'Show or hide sessions', group: 'Files', keys: ['ctrl+b'] },
+  { id: 'newSession', label: 'New session…', group: 'Files', keys: [] },
+  { id: 'importSessions', label: 'Bring in worktrees started outside AVA…', group: 'Files', keys: [] },
+  { id: 'removeMergedSessions', label: 'Remove merged sessions…', group: 'Files', keys: [] },
+  { id: 'toggleExplorer', label: 'Show or hide the file explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
+  { id: 'toggleProjects', label: 'Fold or unfold the sidebar', group: 'Navigation', keys: ['mod+alt+b'] },
+  { id: 'newTerminal', label: 'New terminal tab', group: 'Editor', keys: ['ctrl+shift+`'] },
   { id: 'togglePanel', label: 'Show or hide the terminal panel', group: 'Editor', keys: ['ctrl+`'] },
   { id: 'newPanelTerminal', label: 'New terminal in the panel', group: 'Editor', keys: [] },
-  { id: 'clearTerminal', label: 'Terminal: clear', group: 'Editor', keys: [] },
-  { id: 'findInTerminal', label: 'Terminal: find', group: 'Editor', keys: [] },
+  { id: 'clearTerminal', label: 'Clear the terminal', group: 'Editor', keys: [] },
+  { id: 'findInTerminal', label: 'Find in the terminal', group: 'Editor', keys: [] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
   { id: 'runTask', label: 'Run a script or task', group: 'Files', keys: [] },
   { id: 'gitCommit', label: 'Git: commit', group: 'Files', keys: [] },
@@ -158,28 +173,28 @@ export const COMMANDS: Command[] = [
   { id: 'findInExplorer', label: 'Find in the explorer', group: 'Files', keys: ['mod+alt+f'] },
   { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
   { id: 'saveAll', label: 'Save all', group: 'Editor', keys: ['mod+alt+s'] },
-  { id: 'formatDocument', label: 'Format the document', group: 'Editor', keys: ['alt+shift+f'] },
-  { id: 'toggleWordWrap', label: 'Toggle word wrap', group: 'Editor', keys: ['alt+z'] },
-  { id: 'reopenClosedEditor', label: 'Reopen the closed tab', group: 'Editor', keys: ['mod+shift+t'] },
+  { id: 'formatDocument', label: 'Format document', group: 'Editor', keys: ['alt+shift+f'] },
+  { id: 'toggleWordWrap', label: 'Turn word wrap on or off', group: 'Editor', keys: ['alt+z'] },
+  { id: 'reopenClosedEditor', label: 'Reopen closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
-  { id: 'openChanges', label: 'Open the file’s changes', group: 'Editor', keys: [] },
+  { id: 'openChanges', label: "Show the file's changes", group: 'Editor', keys: [] },
   { id: 'navigateForward', label: 'Go forward', group: 'Editor', keys: ['ctrl+shift+-'] },
   { id: 'goToSymbol', label: 'Go to a symbol in the file…', group: 'Editor', keys: ['mod+shift+o'] },
   { id: 'goToWorkspaceSymbol', label: 'Go to a symbol in the workspace…', group: 'Editor', keys: ['mod+t'] },
-  { id: 'revealInExplorer', label: 'Reveal the file in the explorer', group: 'Files', keys: [] },
-  { id: 'closeAllEditors', label: 'Close all tabs of the group', group: 'Editor', keys: [] },
+  { id: 'revealInExplorer', label: 'Show the file in the explorer', group: 'Files', keys: [] },
+  { id: 'closeAllEditors', label: 'Close all tabs in this group', group: 'Editor', keys: [] },
   { id: 'pinEditor', label: 'Pin or unpin the tab', group: 'Editor', keys: [] },
-  { id: 'revertFile', label: 'Revert the file', group: 'Editor', keys: [] },
-  { id: 'markdownPreview', label: 'Toggle Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
-  { id: 'splitRight', label: 'Split the editor right', group: 'Editor', keys: ['mod+\\'] },
-  { id: 'splitDown', label: 'Split the editor down', group: 'Editor', keys: ['mod+shift+\\'] },
-  { id: 'closeEditor', label: 'Close the file', group: 'Editor', keys: ['mod+w'] },
+  { id: 'revertFile', label: 'Revert to the saved file', group: 'Editor', keys: [] },
+  { id: 'markdownPreview', label: 'Show or hide Markdown preview', group: 'Editor', keys: ['mod+shift+v'] },
+  { id: 'splitRight', label: 'Split editor right', group: 'Editor', keys: ['mod+\\'] },
+  { id: 'splitDown', label: 'Split editor down', group: 'Editor', keys: ['mod+shift+\\'] },
+  { id: 'closeEditor', label: 'Close tab', group: 'Editor', keys: ['mod+w'] },
   { id: 'nextEditor', label: 'Next file', group: 'Editor', keys: ['ctrl+tab', 'mod+alt+pagedown'] },
   { id: 'previousEditor', label: 'Previous file', group: 'Editor', keys: ['ctrl+shift+tab', 'mod+alt+pageup'] },
   { id: 'zoomIn', label: 'Zoom in', group: 'Appearance', keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'] },
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
-  { id: 'dictate', label: 'Dictate (start or stop)', group: 'General', keys: ['mod+shift+d'] },
+  { id: 'dictate', label: 'Start or stop dictation', group: 'General', keys: ['mod+shift+d'] },
 ];
 
 const EVENT = 'ava:command';
@@ -208,8 +223,6 @@ export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId)
     return () => window.removeEventListener(EVENT, listener);
   }, [ids, active]);
 }
-
-const isMac = navigator.platform.toLowerCase().includes('mac');
 
 /** The key press as `mod+shift+k`; ⌘ and Ctrl both count as `mod`, and Ctrl alone as `ctrl` too. */
 function chords(event: KeyboardEvent): string[] {
@@ -375,7 +388,8 @@ export function shortcutLabel(keys: string): string {
     enter: '↩',
     ',': ',',
   };
-  const order = ['ctrl', 'alt', 'shift', 'mod'];
+  // The Mac's order (⌃⌥⇧⌘), or Ctrl+Alt+Shift elsewhere.
+  const order = isMac ? ['ctrl', 'alt', 'shift', 'mod'] : ['ctrl', 'mod', 'alt', 'shift'];
   const mods = parts.sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((m) => symbols[m] ?? m);
   return mods.join('') + (names[key] ?? key.toUpperCase());
 }

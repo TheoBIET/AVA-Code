@@ -136,6 +136,7 @@ pub(crate) fn split(project: &mut Project, service_id: &str, paths: &[String]) -
             workspace: None,
             inspected_at: parent.inspected_at,
             icon: None,
+            folder: None,
         })
         .collect();
     // Sub-services go right after their parent and its existing sub-services.

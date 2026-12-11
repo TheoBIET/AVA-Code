@@ -1,0 +1,498 @@
+import { Folder, GitBranch, Laptop, MessageSquare, PanelRight, SquareTerminal } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { AGENT_NAMES, type AgentKind, api, type ChatEvent, type Project, type ProjectSessions } from '@/lib/api';
+import { useBranchStatus } from '@/lib/branchStatus';
+import { peek } from '@/lib/cache';
+import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
+import { runCommand } from '@/lib/commands';
+import { type DemoChat, playDemoChat } from '@/lib/demoChat';
+import { baseName } from '@/lib/format';
+import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
+import { agentAsking, agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
+import { keyOf } from '@/lib/tasks';
+import { useMemberBot } from '@/lib/workforce';
+
+import { AgentMark } from './AgentMark';
+import { ChatComposer, useAttachments } from './chat/ChatComposer';
+import type { Focus } from './chat/ChatRows';
+import { ChatSidePanel } from './chat/ChatSidePanel';
+import { chatState, ChatThread, type ChatWho } from './chat/ChatThread';
+import {
+  currentModel,
+  FooterItem,
+  ModelPicker,
+  ModePicker,
+  permissionModes,
+  useMachineName,
+} from './chat/ComposerParts';
+import { plainText } from './MarkdownEditor';
+import { useSessionsWithAgent } from './room/useRoomAgents';
+import { type TabOption, Tabs } from './Tabs';
+import { IconButton } from './ui';
+
+const VIEWS: TabOption<'chat' | 'terminal'>[] = [
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+];
+
+/** The agents of the chats, by chat: to end one before its conversation goes on elsewhere. */
+const processes = new Map<string, number>();
+
+/** Ends a chat's agent and waits for it to be gone. */
+export async function stopChat(chatId: string): Promise<void> {
+  const id = processes.get(chatId);
+  processes.delete(chatId);
+  if (id !== undefined) await chatClose(id).catch(() => {});
+}
+
+/** Resume notes already sent, so a chat that mounts again does not send its note twice. */
+const sentPrompts = new Set<string>();
+
+/** What is typed in a chat and not sent yet, kept per chat across tabs and restarts. */
+const draftKey = (chatId: string) => `ava.chat.draft.${chatId}`;
+
+/** The model, effort and permission mode picked in a chat's composer, kept per chat; null keeps the agent's own. */
+type Picks = { model: string | null; effort: string | null; mode: string | null };
+const picksKey = (chatId: string) => `ava.chat.picks.${chatId}`;
+
+function savedPicks(chatId: string): Picks {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(picksKey(chatId)) ?? 'null');
+  } catch {
+    // A broken entry is no pick.
+  }
+  const field = (key: keyof Picks) => {
+    const value: unknown = saved !== null && typeof saved === 'object' ? Reflect.get(saved, key) : null;
+    return typeof value === 'string' ? value : null;
+  };
+  return { model: field('model'), effort: field('effort'), mode: field('mode') };
+}
+
+/** The side panel shows unless it was closed: the chats share the choice. */
+export const PANEL_KEY = 'ava.chat.panel';
+export const panelOpen = () => localStorage.getItem(PANEL_KEY) !== 'closed';
+
+/**
+ * A chat with an agent, in a tab: what the agent says as it is written, its tool calls on one line each, and a
+ * question when it needs permission. The agent runs as long as the tab shows; closing the tab ends it, and the
+ * conversation is kept in a transcript, so the chat comes back as it was.
+ */
+export function ChatPane({
+  projectId,
+  project = null,
+  chatId,
+  agent,
+  workspace,
+  conversation,
+  resume,
+  prompt,
+  notice,
+  mode,
+  visible,
+  onConversation,
+  onOpenFile,
+  onSwitch,
+}: {
+  projectId: string;
+  /** For the session's task, shown in the bar and the side panel. */
+  project?: Project | null;
+  chatId: string;
+  agent: AgentKind;
+  /** The folder the agent works in: its activity shows on the session. */
+  workspace: string | null;
+  conversation: string | null;
+  /** Resume `conversation` even though the chat has said nothing yet (it began in a terminal). */
+  resume: boolean;
+  /** Sent once the agent is ready (the note of an agent resumed after a restart). */
+  prompt: string | null;
+  notice: string | null;
+  /** Claude Code's permission mode, or Codex's approval setting. */
+  mode: string | null;
+  visible: boolean;
+  onConversation: (id: string) => void;
+  onOpenFile: (path: string) => void;
+  onSwitch: () => void;
+}) {
+  const [chat, setChat] = useState<ChatState>(emptyChat);
+  const [running, setRunning] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [draft, setDraftState] = useState(() => localStorage.getItem(draftKey(chatId)) ?? '');
+  const [queue, setQueue] = useState<Message[]>([]);
+  const [generation, setGeneration] = useState(0);
+  const [stopped, setStopped] = useState(false);
+  const [panel, setPanel] = useState(panelOpen);
+  const [focus, setFocus] = useState<Focus>(null);
+  // Once opened, the panel stays mounted while hidden: its terminal keeps its shell.
+  const [panelOpened, setPanelOpened] = useState(panel);
+  if (panel && !panelOpened) setPanelOpened(true);
+  const [picks, setPicks] = useState(() => savedPicks(chatId));
+  const files = useAttachments();
+  // The process id, as state too: the side panel reads its processes.
+  const [processId, setProcessId] = useState<number | null>(null);
+  const process = useRef<number | null>(null);
+  const demo = useRef<DemoChat | null>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const latest = useRef({ onConversation, workspace, prompt, picks });
+  latest.current = { onConversation, workspace, prompt, picks };
+  const known = useRef(conversation);
+
+  useEffect(() => {
+    if (visible && workspace) seen(workspace);
+  }, [visible, workspace]);
+
+  // The agent's events are folded together once a frame: a streamed reply arrives word by word.
+  const buffered = useRef<ChatEvent[]>([]);
+  const frame = useRef(0);
+  const doSend = useCallback(function send(message: Message) {
+    setRunning(true);
+    if (!native) {
+      demo.current?.send(message.text, message.attachments);
+      return;
+    }
+    const id = process.current;
+    if (id === null) return;
+    // The turn ends at once; the toast's Retry sends the same words again.
+    chatSend(id, message.text, message.attachments).catch((e: unknown) => {
+      setRunning(false);
+      setChat((c) => foldChat(c, { type: 'turnEnd' }));
+      notify.error('Couldn’t send the message', e, { id: 'chat-send', retry: () => send(message) });
+    });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const flush = () => {
+      frame.current = 0;
+      const events = buffered.current;
+      buffered.current = [];
+      if (events.length) setChat((c) => events.reduce(foldChat, c));
+    };
+    const onEvent = (arrived: ChatEvent) => {
+      if (cancelled) return;
+      const event = arrived.at === undefined ? { ...arrived, at: Date.now() } : arrived;
+      buffered.current.push(event);
+      frame.current ||= requestAnimationFrame(flush);
+      const where = latest.current.workspace;
+      if ((event.type === 'delta' || event.type === 'tool') && where) agentOutput(where, () => visibleRef.current);
+      if (event.type === 'user') setRunning(true);
+      if (event.type === 'turnEnd') setRunning(false);
+      if (event.type === 'exit') {
+        setRunning(false);
+        setReady(false);
+        setStopped(true);
+        if (where) agentEnded(where);
+      }
+      if (event.type === 'ready' && event.conversation) {
+        known.current = event.conversation;
+        latest.current.onConversation(event.conversation);
+        setReady(true);
+        const note = latest.current.prompt;
+        if (note && !sentPrompts.has(chatId)) {
+          sentPrompts.add(chatId);
+          doSend({ text: note, attachments: [] });
+        }
+      }
+    };
+    setStopped(false);
+    setReady(false);
+    void (async () => {
+      const history = generation === 0 || buffered.current.length === 0 ? await chatHistory(chatId) : [];
+      if (cancelled) return;
+      if (generation === 0) setChat(replayChat(history));
+      if (!native) {
+        setChat(emptyChat);
+        demo.current = playDemoChat(agent, onEvent);
+        return;
+      }
+      const started = await chatOpen(
+        {
+          projectId,
+          chatId,
+          agent,
+          workspace,
+          conversation: known.current,
+          resume: resume || hasConversation(history) || generation > 0,
+          mode: latest.current.picks.mode ?? mode,
+          notice: generation === 0 ? notice : null,
+          model: latest.current.picks.model,
+          effort: latest.current.picks.effort,
+        },
+        onEvent,
+      ).catch((e: unknown) => {
+        if (!cancelled) onEvent({ type: 'exit', error: e instanceof Error ? e.message : String(e) });
+        return null;
+      });
+      if (started === null) return;
+      if (cancelled) void chatClose(started);
+      else {
+        process.current = started;
+        setProcessId(started);
+        processes.set(chatId, started);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      demo.current?.stop();
+      demo.current = null;
+      if (process.current !== null) void chatClose(process.current);
+      process.current = null;
+      setProcessId(null);
+      processes.delete(chatId);
+      const where = latest.current.workspace;
+      if (where) agentEnded(where);
+    };
+    // The agent starts when the tab opens (or restarts); the rest is read as it is then.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId, generation]);
+
+  // What is said while a turn runs, or before the agent is ready, goes out afterwards.
+  useEffect(() => {
+    const [next, ...rest] = queue;
+    if (next === undefined || running || !ready) return;
+    setQueue(rest);
+    doSend(next);
+  }, [queue, running, ready, doSend]);
+
+  function setDraft(text: string) {
+    setDraftState(text);
+    if (text) localStorage.setItem(draftKey(chatId), text);
+    else localStorage.removeItem(draftKey(chatId));
+  }
+
+  function togglePanel() {
+    setPanel(!panel);
+    localStorage.setItem(PANEL_KEY, panel ? 'closed' : 'open');
+  }
+
+  function submit() {
+    // The agent reads plain text: the editor's Markdown escapes (`snake\_case`) are taken out.
+    const message = { text: plainText(draft).trim(), attachments: files.attachments };
+    if (!message.text && !message.attachments.length) return;
+    setDraft('');
+    files.clear();
+    if (running || !ready) setQueue((q) => [...q, message]);
+    else doSend(message);
+  }
+
+  /** A picker changed: kept for the chat, and told to the agent at once (Codex takes it with its next turn). */
+  function pick(change: Partial<Picks>) {
+    const next = { ...picks, ...change };
+    // Another model may not take the effort picked for the one before.
+    if (change.model !== undefined && next.effort) {
+      const chosen = chat.models?.find((m) => m.value === change.model);
+      if (chosen && !chosen.efforts.includes(next.effort)) next.effort = null;
+    }
+    setPicks(next);
+    localStorage.setItem(picksKey(chatId), JSON.stringify(next));
+    const id = process.current;
+    if (!native || id === null) return;
+    void optimistic({
+      call: () => api.chatConfigure(id, change.model ?? null, change.effort ?? null, change.mode ?? null),
+      error: 'Couldn’t change the chat’s settings',
+      id: 'chat-configure',
+    });
+  }
+
+  function stop() {
+    if (!native) demo.current?.interrupt();
+    else if (process.current !== null) {
+      const id = process.current;
+      void optimistic({ call: () => chatInterrupt(id), error: 'Couldn’t stop the agent', id: 'chat-stop' });
+    }
+    setQueue([]);
+  }
+
+  function answer(request: string, allow: boolean, always: boolean) {
+    if (!native) demo.current?.answer(request, allow);
+    else if (process.current !== null) {
+      // The answer shows at once; a failure asks again.
+      const id = process.current;
+      void optimistic({
+        apply: () => setChat((c) => foldChat(c, { type: 'answered', request, allowed: allow })),
+        call: () => chatAnswer(id, request, allow, always),
+        rollback: () =>
+          setChat((c) => ({
+            ...c,
+            rows: c.rows.map((r) => (r.kind === 'permission' && r.request === request ? { ...r, answer: null } : r)),
+          })),
+        error: 'Couldn’t answer the agent',
+      });
+    }
+  }
+
+  // The session the chat runs in: its name, branch and task, in the bar; its folder and branch under the composer.
+  const sessions = useSessionsWithAgent(projectId);
+  const session = sessions.find((s) => s.path === workspace) ?? null;
+  const task = (session?.taskId && project?.tasks.find((t) => t.id === session.taskId)) || null;
+  const bot = useMemberBot(project)(session?.memberId);
+
+  const state = chatState(chat.rows, running, stopped);
+  // A permission waiting for its answer shows on the session's badge, wherever the user is.
+  const asking = state === 'waiting';
+  useEffect(() => {
+    if (!workspace || !asking) return;
+    agentAsking(workspace, agent);
+    return () => agentAsking(workspace, null);
+  }, [workspace, asking, agent]);
+  const who: ChatWho = {
+    name: bot?.name ?? AGENT_NAMES[agent],
+    mark: (shown, size, ring) => <AgentMark kind={agent} bot={bot} state={shown} size={size} ring={ring} />,
+  };
+  const folderBranch = peek<ProjectSessions>(`sessions:${projectId}`)?.branch ?? null;
+  // The project's folder on screen has its branch in the status bar, read live; another one, as last listed.
+  const shownBranch = useBranchStatus()?.branch ?? null;
+  let branch = shownBranch ?? folderBranch;
+  if (session) branch = session.branch;
+  else if (project?.workspace) branch = folderBranch;
+  const folder = baseName(project?.path ?? workspace ?? '');
+  const machine = useMachineName();
+
+  const models = chat.models ?? [];
+  const model = currentModel(models, picks.model, chat.model);
+  const effort = picks.effort ?? chat.effort ?? model?.defaultEffort ?? null;
+  const shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <ChatThread
+        who={who}
+        rows={chat.rows}
+        queue={queue.map((m) => m.text || m.attachments.map(baseName).join(', '))}
+        running={running}
+        focus={focus}
+        projectId={projectId}
+        files={files}
+        empty={<p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>}
+        onOpenFile={onOpenFile}
+        onAnswer={answer}
+        onRestart={() => setGeneration((g) => g + 1)}
+        onQuote={(quote) => setDraft(draft.trim() ? `${draft}\n\n${quote}\n\n` : `${quote}\n\n`)}
+        bar={
+          <>
+            {/* The bar: the agent as its mark, where it works, Chat or Terminal, and the side panel. */}
+            <AgentMark kind={agent} bot={bot} state={state} size={22} ring="var(--color-glass-ring)" />
+            <span className="shrink-0 font-semibold whitespace-nowrap">
+              {session?.name ?? bot?.name ?? AGENT_NAMES[agent]}
+            </span>
+            {session?.branch && (
+              <span
+                title={`Branch ${session.branch}`}
+                className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex"
+              >
+                <GitBranch className="size-3.5 shrink-0" />
+                <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
+                {session.ahead > 0 && <span className="num shrink-0 text-faint">↑{session.ahead}</span>}
+              </span>
+            )}
+            {task && project && (
+              <span
+                className="shrink-0 rounded-chip bg-accent-soft px-1.5 text-xs leading-[22px] text-accent-text"
+                title={task.title}
+              >
+                {keyOf(project, task)}
+              </span>
+            )}
+            <span className="flex-1" />
+            <Tabs
+              label="Show the agent as"
+              value="chat"
+              options={VIEWS}
+              onChange={(view) => view === 'terminal' && onSwitch()}
+            />
+            <IconButton
+              label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}
+              aria-pressed={panel}
+              className={panel ? 'bg-active text-foreground' : ''}
+              onClick={togglePanel}
+            >
+              <PanelRight />
+            </IconButton>
+          </>
+        }
+        composer={
+          <ChatComposer
+            projectId={projectId}
+            agentName={AGENT_NAMES[agent]}
+            commands={chat.commands}
+            draft={draft}
+            onDraft={setDraft}
+            onSubmit={submit}
+            onStop={stop}
+            running={running}
+            stopped={stopped}
+            files={files}
+            usage={chat.usage}
+            controls={
+              <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />
+            }
+            model={
+              <ModelPicker
+                models={chat.models}
+                model={model}
+                fallback={chat.model}
+                effort={effort}
+                onModel={(value) => pick({ model: value })}
+                onEffort={(value) => pick({ effort: value })}
+              />
+            }
+            footer={
+              <>
+                {machine && (
+                  <FooterItem icon={Laptop} className="hidden shrink-0 @[560px]/composer:flex">
+                    {machine}
+                  </FooterItem>
+                )}
+                {folder && (
+                  <FooterItem
+                    icon={Folder}
+                    title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
+                    onClick={() => runCommand('showFiles')}
+                  >
+                    {folder}
+                    <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
+                  </FooterItem>
+                )}
+                {branch && (
+                  <FooterItem
+                    icon={GitBranch}
+                    mono
+                    title={`Branch ${branch}: open source control`}
+                    onClick={() => runCommand('showChanges')}
+                  >
+                    {branch}
+                  </FooterItem>
+                )}
+              </>
+            }
+          />
+        }
+      />
+      {panelOpened && (
+        <ChatSidePanel
+          shown={panel}
+          rows={chat.rows}
+          process={processId}
+          running={running}
+          projectId={projectId}
+          workspace={workspace}
+          task={task}
+          project={project}
+          cost={chat.cost}
+          visible={visible && panel}
+          onJump={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
+          onOpenFile={onOpenFile}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A message for the agent: its words and the files that go with it. */
+type Message = { text: string; attachments: string[] };

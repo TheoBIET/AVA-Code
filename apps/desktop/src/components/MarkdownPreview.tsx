@@ -71,11 +71,14 @@ export function MarkdownPreview({
   text,
   path,
   onOpenFile,
+  inline = false,
 }: {
   projectId: string;
   text: string;
   path: string;
   onOpenFile: (path: string) => void;
+  /** Part of a page (a chat reply): no scroller and no page padding. */
+  inline?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   // Typing re-renders a beat later, not at each key.
@@ -112,6 +115,34 @@ export function MarkdownPreview({
           if (live()) img.alt = img.alt || file;
         },
       );
+    }
+
+    // In a chat, a code block gets a header: its language and a copy button (see `onClick`).
+    if (inline) {
+      for (const pre of root.querySelectorAll<HTMLElement>('pre')) {
+        const code = pre.querySelector('code');
+        const name = /language-([\w+#-]+)/.exec(code?.className ?? '')?.[1] ?? '';
+        if (name === 'mermaid') continue;
+        const block = document.createElement('div');
+        block.className = 'code-block';
+        const head = document.createElement('div');
+        head.className = 'code-head';
+        const label = document.createElement('span');
+        label.textContent = name || 'text';
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'code-copy';
+        copy.textContent = 'Copy';
+        head.append(label, copy);
+        pre.replaceWith(block);
+        block.append(head, pre);
+      }
+      // Task boxes read as ticked or not, in the accent, rather than greyed out: they still take no click.
+      for (const box of root.querySelectorAll<HTMLInputElement>('li > input[type="checkbox"]')) {
+        box.disabled = false;
+        box.tabIndex = -1;
+        box.setAttribute('aria-readonly', 'true');
+      }
     }
 
     // Code blocks, coloured with the editor's parsers.
@@ -210,9 +241,19 @@ export function MarkdownPreview({
     return () => {
       run.cancelled = true;
     };
-  }, [html, path, projectId]);
+  }, [html, path, projectId, inline]);
 
   function onClick(event: React.MouseEvent) {
+    const copy = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.code-copy') : null;
+    if (copy) {
+      const code = copy.closest('.code-block')?.querySelector('code')?.textContent ?? '';
+      void navigator.clipboard.writeText(code.replace(/\n$/, ''));
+      copy.textContent = 'Copied';
+      window.setTimeout(() => {
+        copy.textContent = 'Copy';
+      }, 1500);
+      return;
+    }
     const link = event.target instanceof Element ? event.target.closest('a') : null;
     const href = link?.getAttribute('href');
     if (!href) return;
@@ -228,6 +269,13 @@ export function MarkdownPreview({
     }
   }
 
+  if (inline) {
+    return (
+      <div onClick={onClick}>
+        <div ref={host} className="readme" />
+      </div>
+    );
+  }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" onClick={onClick}>
       <div ref={host} className="readme mx-auto max-w-3xl px-8 py-6" />

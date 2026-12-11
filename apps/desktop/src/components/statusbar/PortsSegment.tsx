@@ -73,9 +73,7 @@ function PortsPanel({
         )}
         {groups.map((group) => (
           <section key={group.label}>
-            <h3 className="px-3 pt-2.5 pb-1 text-[11px] font-medium tracking-[0.04em] text-muted uppercase">
-              {group.label}
-            </h3>
+            <h3 className="px-3 pt-2.5 pb-1 text-[11px] font-medium text-muted">{group.label}</h3>
             {group.items.map((port) => (
               <PortRow key={`${port.pid}-${port.port}`} port={port} />
             ))}
@@ -87,7 +85,7 @@ function PortsPanel({
               type="button"
               aria-expanded={showExternal}
               onClick={() => setShowExternal((s) => !s)}
-              className="flex w-full items-center gap-1.5 px-3 py-2 text-[11px] font-medium tracking-[0.04em] text-muted uppercase hover:text-foreground"
+              className="flex w-full items-center gap-1.5 px-3 py-2 text-[11px] font-medium text-muted hover:text-foreground"
             >
               <ChevronRight className={`size-3 transition-transform ${showExternal ? 'rotate-90' : ''}`} />
               Other ports

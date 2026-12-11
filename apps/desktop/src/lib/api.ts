@@ -3,9 +3,75 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { browserBackend } from './browserBackend';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
+import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
+/** What an AI provider of the Code tab can do (`ai.rs`): the editor offers only these. */
+export type AiCapabilities = {
+  inlineCompletion: boolean;
+  fillInMiddle: boolean;
+  cycling: boolean;
+  inlineEditing: boolean;
+  streaming: boolean;
+  multiFileEditing: boolean;
+  chat: boolean;
+  codeActions: boolean;
+};
+
+export type AiProviderId = 'cursor' | 'github-copilot' | 'claude' | 'codex' | 'ollama';
+
+export type AiProvider = {
+  id: AiProviderId;
+  name: string;
+  capabilities: AiCapabilities;
+  detail: string;
+  /** What leaves the Mac, and to whom. */
+  sends: string;
+};
+
+export type AiProviderStatus = {
+  installed: boolean;
+  /** Null when AVA cannot tell. */
+  signedIn: boolean | null;
+  account: string | null;
+  error: string | null;
+};
+
+/** GitHub's device sign-in: the code to enter on its page. */
+export type CopilotDeviceCode = { userCode: string; verificationUri: string; command: unknown };
+
+/** One of Copilot's ghost-text suggestions: the text replaces `range` (LSP positions, UTF-16). */
+export type CopilotItem = {
+  insertText: string;
+  range?: { start: { line: number; character: number }; end: { line: number; character: number } };
+  command?: unknown;
+};
+
+/** A Codex-format pet (`pet.json` and a spritesheet), from the Codex pets folder or petdex.dev. */
+export type Pet = {
+  slug: string;
+  displayName: string;
+  description: string;
+  source: 'codex' | 'petdex';
+  thumbUrl: string;
+};
+
+/** The companion: its pet, the favourites agents draw theirs from, and the time spent together. */
+export type Companion = {
+  favourites: string[];
+  pet: string | null;
+  /** `<project id>|<agent key>` → pet. */
+  assigned: Record<string, string>;
+  /** Day → pet → seconds. */
+  time: Record<string, Record<string, number>>;
+  seeded: boolean;
+  /** Where the desktop pet was left: its window's bottom right corner, in screen points. */
+  anchor?: [number, number] | null;
+};
+
+export type PetCatalog = { total: number; pets: Pet[] };
+
 export type Repo = {
   provider: 'github' | 'gitlab';
   /** The repository's web page. */
@@ -25,6 +91,46 @@ export type GitHubAccount = {
 /** Whether the GitHub CLI (`gh`) can link an account. */
 export type GitHubCliStatus = 'notInstalled' | 'signedOut' | 'ready';
 
+/** Whether the Railway CLI is installed and signed in: AVA uses its login and stores no token. */
+export type RailwayCliStatus = 'notInstalled' | 'signedOut' | 'ready';
+
+export type RailwayProject = { id: string; name: string };
+
+export type RailwayService = {
+  id: string;
+  name: string;
+  /** Railway's deployment status: SUCCESS, DEPLOYING, BUILDING, FAILED, CRASHED, SLEEPING… */
+  status: string | null;
+  url: string | null;
+  /** ISO 8601. */
+  deployedAt: string | null;
+};
+
+export type RailwayEnvironment = { id: string; name: string; services: RailwayService[] };
+export type RailwayOverview = { name: string; environments: RailwayEnvironment[] };
+
+export type RailwayTotal = {
+  kind: 'cpu' | 'memory' | 'network' | 'disk';
+  used: number;
+  /** US dollars at Railway's prices. */
+  cost: number;
+  /** At the end of the period, as Railway estimates. */
+  estimated: number | null;
+  estimatedCost: number | null;
+};
+
+export type RailwayUsage = {
+  /** ISO 8601: the first day of the period. */
+  since: string;
+  /** One value per day since then. */
+  cpu: number[];
+  memory: number[];
+  networkRx: number[];
+  networkTx: number[];
+  cost: number[];
+  totals: RailwayTotal[];
+};
+
 export type GitHubRepo = {
   name: string;
   fullName: string;
@@ -33,6 +139,32 @@ export type GitHubRepo = {
   private: boolean;
   /** ISO 8601. */
   pushedAt: string | null;
+  /** ISO 8601: an organization's repositories made after it was followed are suggested. */
+  createdAt?: string | null;
+  archived?: boolean;
+  fork?: boolean;
+};
+
+/** An account repositories can be listed from: the user's own, or one of their organizations. */
+export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' };
+
+/** The GitHub organization (or account) a project follows: its repositories can be brought in as services. */
+export type OrgLink = {
+  provider: 'github';
+  login: string;
+  /** When it was followed (ms): repositories created after are suggested. */
+  linkedAt: number;
+  /** Repositories (`owner/name`) not to suggest again. */
+  dismissed: string[];
+};
+
+/** What using a parent folder would change for a project of several repositories: nothing moves on disk. */
+export type FolderPlan = {
+  current: string | null;
+  proposed: string;
+  /** The proposed folder does not exist yet: it is made. */
+  create: boolean;
+  repos: { serviceId: string; name: string; folder: string | null; inside: boolean }[];
 };
 
 export type NewService = { name: string; repoUrl: string };
@@ -69,10 +201,16 @@ export type Service = {
   inspectedAt: number | null;
   /** The icon chosen for it; null shows the one of its stack. */
   icon: ServiceIcon | null;
+  /** Its repository's clone on this Mac, found under the project's folder or cloned there. */
+  folder?: string | null;
 };
 
-/** A technology's logo (a Simple Icons slug), an emoji, or a Lucide symbol; `color` is `#rrggbb`. */
-export type ServiceIcon = { kind: 'tech' | 'emoji' | 'symbol'; value: string; color: string | null };
+/**
+ * An icon picked in the icon picker, for a service or a project: a technology's logo (a Simple Icons slug), an emoji, a
+ * Lucide symbol, or an uploaded picture (a `data:image/…` URL); `color` is `#rrggbb`.
+ */
+export type PickedIcon = { kind: 'tech' | 'emoji' | 'symbol' | 'image'; value: string; color: string | null };
+export type ServiceIcon = PickedIcon;
 
 export type LocalServer = { name: string; provider: string; baseUrl: string; models: string[] };
 
@@ -111,6 +249,8 @@ export type Scm = {
   staged: ScmChange[];
   changes: ScmChange[];
   conflicts: ScmChange[];
+  /** The repository's name, in a project of several. */
+  repo?: string | null;
 };
 export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
 export type ScmBranch = { name: string; current: boolean; remote: boolean };
@@ -120,6 +260,13 @@ export type VaultSync = { git: boolean; remote: string | null; changes: number; 
 
 /** A note of the memory vault: its path from the folder listed, and when it last changed (seconds). */
 export type VaultNote = { path: string; title: string; modified: number };
+/** A note of the vault's graph: the project folder it lives in, and its `#tags`. */
+export type GraphNode = { path: string; title: string; project: string | null; tags: string[] };
+/** A link from one note to another (a `[[wikilink]]` or a Markdown link that names a note of the vault). */
+export type GraphEdge = { from: string; to: string };
+export type VaultGraph = { nodes: GraphNode[]; edges: GraphEdge[] };
+/** A search result: the line that matched when the match is in the contents. */
+export type VaultHit = { path: string; title: string; snippet: string | null };
 /** A project's folder in the vault: absolute, and from the vault's root (`projects/<slug>`). */
 export type ProjectMemory = { folder: string; relative: string; notes: VaultNote[] };
 
@@ -139,8 +286,70 @@ export type HermesInstall = {
   name: string;
   running: boolean;
   version: string | null;
-  dashboard: string | null;
+  /** The gateway's Webapp (Hermes Desktop in a browser) on this Mac. */
+  webapp: string | null;
+  /** Still runs the deprecated dashboard: the set-up moves it to the Webapp. */
+  oldDashboard: boolean;
 };
+
+/** A scheduled job of Hermes (`cron/jobs.json`). */
+export type HermesCronJob = {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: string;
+  enabled: boolean;
+  state: string;
+  deliver: string;
+  skills: string[];
+  nextRun: string | null;
+  lastRun: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+};
+
+/** A connected integration (the catalog's id), for every project or for one; its keys' values are in the keychain. */
+export type ProjectIntegration = {
+  id: string;
+  keys: string[];
+};
+
+/** Where an integration that applies to a project comes from. */
+export type IntegrationSource = 'inherited' | 'override' | 'project';
+
+/** An integration that applies to a project. */
+export type ResolvedIntegration = { id: string; keys: string[]; source: IntegrationSource };
+
+/** An integration's server in a project's `.mcp.json`. */
+export type IntegrationServerState =
+  | { kind: 'available' }
+  | { kind: 'added' }
+  /** Another entry (`name`) already runs the same server. */
+  | { kind: 'foreign'; name: string }
+  /** `.mcp.json` runs this service (`name`) but it is not connected in AVA. */
+  | { kind: 'unconnected'; name: string };
+
+export type IntegrationServer = { id: string; source: IntegrationSource | null; state: IntegrationServerState };
+
+export type IntegrationServers = {
+  servers: IntegrationServer[];
+  /** `.mcp.json` is tracked by git: sessions get a change once it is committed. */
+  tracked: boolean;
+};
+
+/** A global integration as a Docker install of Hermes has it. */
+export type HermesIntegration = {
+  id: string;
+  /** Hermes has its MCP server. */
+  server: boolean;
+  /** Its terminal has the keys, for the service's CLI. */
+  terminal: boolean;
+  /** Hermes has a variable of the same name of its own, which AVA leaves alone. */
+  own: boolean;
+};
+
+/** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
+export type HermesSignIn = { username: string; password: string };
 
 /** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
 export const HERMES_DEFAULT_VERSION = 'v1.0.0';
@@ -168,6 +377,8 @@ export type TimeDetail = {
   languages: Record<string, number>;
   files: Record<string, number>;
   branches: Record<string, number>;
+  /** All tracked seconds of the day by local hour, `"0"` to `"23"`. */
+  hours?: Record<string, number>;
 };
 
 /** Time spent on one file, as the editor saw it. */
@@ -180,6 +391,8 @@ export type Task = {
   /** Markdown. */
   description: string;
   status: TaskStatus;
+  /** What kind of work it is; feature when left out. */
+  type?: TaskType;
   /** The first of `serviceIds`. */
   serviceId: string | null;
   /** The project services the task is about. */
@@ -199,6 +412,16 @@ export type Task = {
   archived?: boolean;
   /** Free labels: `bug`, `design`… */
   tags?: string[];
+  /** The tasks that must be done first: this one requires them, they block it. */
+  blockedBy?: string[];
+  /** Who works on it, people and bots alike: `you`, the project's people (`Person.id`), its team members (`Member.id`). */
+  assignees?: string[];
+  /** The GitHub logins AVA assigned from the pull request: one removed since is not added back. */
+  githubPeople?: string[];
+  /** How long it should take, in minutes; sub-tasks add theirs on top (`estimateOf`). */
+  estimateMinutes?: number | null;
+  /** Its number in the project, for its key (`STO-12`). */
+  number?: number;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
@@ -212,7 +435,10 @@ export type TaskComment = { id: string; author: TaskActor; body: string; created
 export type TaskActivity = {
   at: number;
   actor: TaskActor;
-  /** created, status, priority, title, version, due, pullRequest, issue, tags, archived, restored, commented. */
+  /**
+   * created, status, type, priority, title, version, due, pullRequest, issue, tags, blockedBy, assignees (ids),
+   * timeEstimate (minutes; estimate, story points, before), archived, restored, commented.
+   */
   action: string;
   from?: string | null;
   to?: string | null;
@@ -225,19 +451,42 @@ export type TaskView = {
   layout: 'board' | 'list';
   filter: TaskFilter;
   groupBy: TaskGroupBy | null;
+  /** What the board's cards show; the defaults when left out. */
+  cardFields?: CardField[] | null;
 };
 
-export type TaskGroupBy = 'status' | 'priority' | 'version' | 'service';
+/** A field a board card can show or hide. */
+export type CardField =
+  | 'key'
+  | 'type'
+  | 'priority'
+  | 'assignees'
+  | 'estimate'
+  | 'due'
+  | 'tags'
+  | 'subTasks'
+  | 'services'
+  | 'version'
+  | 'links'
+  | 'comments'
+  | 'checklist'
+  | 'agents';
+
+export type TaskGroupBy = 'status' | 'type' | 'priority' | 'version' | 'service' | 'tag' | 'member';
 
 /** Empty lists match everything; `none` matches a task without the field. */
 export type TaskFilter = {
   text?: string;
   statuses?: TaskStatus[];
+  types?: TaskType[];
   priorities?: (TaskPriority | 'none')[];
   services?: string[];
   versions?: string[];
   links?: ('pullRequest' | 'issue' | 'none')[];
   dues?: ('overdue' | 'week' | 'none')[];
+  tags?: string[];
+  /** Assignee ids (`you`, people, members). */
+  members?: string[];
   /** The archived tasks only, in place of the others. */
   archived?: boolean;
 };
@@ -246,14 +495,34 @@ export type TaskFilter = {
  * Which boards agents may write to: an agent launched by AVA in a project writes to its board and the boards linked
  * from it (`from` → `to`); other agents, as `outside` says. Reading is open to all.
  */
-export type BoardAccess = { links: { from: string; to: string }[]; outside: boolean };
+export type BoardAccess = {
+  links: { from: string; to: string }[];
+  outside: boolean;
+  /** Hermes may write to every board and change the teams. */
+  orchestrator?: boolean;
+};
 
 /** How an agent has one of AVA's skills: `linked` is a link to a folder of its own, left alone. */
 export type AvaSkillState = 'missing' | 'current' | 'outdated' | 'linked';
 
 export type AvaSkill = { name: string; description: string; claude: AvaSkillState; codex: AvaSkillState };
-/** A GitHub account, as a task's assignee. */
-export type Person = { login: string; avatarUrl: string };
+/** Someone tasks are assigned to besides the user and the team's members: by name, met on GitHub, or a bot of theirs. */
+export type Person = {
+  id: string;
+  name: string;
+  login?: string | null;
+  avatarUrl?: string | null;
+  /** For a bot: the person it belongs to (`Person.id`), shown "Bot (Owner)". */
+  owner?: string | null;
+};
+
+/** Someone to assign who may not be in the project yet: by name, or a GitHub account. */
+export type NewPerson = { name: string; login?: string | null; avatarUrl?: string | null };
+
+/** A GitHub account seen on the project's repositories. */
+export type GitHubPerson = { login: string; name: string | null; avatarUrl: string };
+
+export type TaskType = 'epic' | 'feature' | 'bug' | 'chore' | 'improvement';
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
@@ -268,6 +537,7 @@ export type NewTask = {
   serviceId?: string;
   priority?: TaskPriority;
   version?: string;
+  type?: TaskType;
 };
 
 export type TaskFields = Pick<
@@ -275,6 +545,7 @@ export type TaskFields = Pick<
   | 'title'
   | 'description'
   | 'status'
+  | 'type'
   | 'serviceId'
   | 'serviceIds'
   | 'priority'
@@ -284,19 +555,32 @@ export type TaskFields = Pick<
   | 'due'
   | 'archived'
   | 'tags'
+  | 'blockedBy'
+  | 'assignees'
+  | 'estimateMinutes'
 >;
 
 export type Project = {
   id: string;
   name: string;
+  /** The prefix of its task keys (`STO` in `STO-12`). */
+  key?: string;
   description: string;
   createdAt: number;
   services: Service[];
   /** In board order. */
   tasks: Task[];
   website: string | null;
-  /** The website's favicon as a `data:` URL: the project's logo. */
+  /** The linked Railway project: its tab shows the environments, services and usage. */
+  railwayProjectId?: string | null;
+  /** Its integrations; their keys are in the keychain, only their names here. */
+  integrations?: ProjectIntegration[];
+  /** Services of its `.mcp.json` it was told to connect in AVA, and said no. */
+  dismissedIntegrations?: string[];
+  /** The website's favicon as a `data:` URL: the project's logo unless one is picked. */
   icon: string | null;
+  /** The logo picked for it (an emoji, a symbol in a colour, a picture); absent or null shows the favicon. */
+  logo?: PickedIcon | null;
   /** The project's folder on this Mac, where its skills are installed. */
   path: string | null;
   /** The cover above its overview; null draws the default pattern. */
@@ -311,7 +595,185 @@ export type Project = {
   settings?: Record<string, unknown>;
   /** Saved views of the board. */
   views?: TaskView[];
+  /** What changed on the project itself (name, services, settings), oldest first; the tasks keep their own. */
+  history?: TaskActivity[];
+  /** Its team: its private bots, and the members (global or private bots) working on it. */
+  team?: Team;
+  /** Set for a shared project: its board lives on this sync server, with the team's. */
+  shared?: SharedLink | null;
+  /** The GitHub organization or account it follows. */
+  org?: OrgLink | null;
+  /** The service whose repository Source control, the branch and Releases follow, in a project of several. */
+  repoFocus?: string | null;
+  /** Its folder holds the clones of its repositories (a project of several), rather than being one of them. */
+  parentFolder?: boolean;
 };
+
+/** An identity independent of the agent that runs it: a Developer, a Reviewer… */
+export type Bot = {
+  id: string;
+  /** Its folder in the memory vault (`agents/<slug>/`), set once. */
+  slug: string;
+  name: string;
+  /** One line: "Fullstack developer". */
+  role: string;
+  /** Shown when its avatar is `emoji`. */
+  emoji: string;
+  /** Its face: `<style>:<seed>` for a drawn face (`team/botFaces.tsx`), a `data:image/…` URL, or `emoji`. */
+  avatar: string;
+  /** One of the cover colours. */
+  color: string;
+  /** Markdown: who it is. */
+  description: string;
+  /** Markdown: how it works, given to the agent that runs it. */
+  instructions: string;
+  skills: string[];
+  /** The agents that may run it, the first by default. */
+  runtimes: AgentKind[];
+  model: string | null;
+  createdAt: number;
+};
+
+/** A bot as it is sent: no id makes a new one. */
+export type BotInput = Omit<Bot, 'id' | 'slug' | 'createdAt'> & { id?: string | null };
+
+/** A bot found in a Hermes install or an old Hermes project: one of its profiles. */
+export type FoundBot = {
+  bot: BotInput;
+  /** Where it was found: `ava-hermes · profiles/backend`. */
+  source: string;
+  /** Why it is not ticked at first: already in AVA, or Hermes's own role. */
+  note: string | null;
+};
+
+/** How far a member goes without asking when AVA starts it on its own. */
+export type Autonomy = 'ask' | 'edits' | 'full';
+
+/** A bot in a project's team. */
+export type Member = {
+  id: string;
+  botId: string;
+  /** The agent that runs it here; null is its bot's first. */
+  runtime: AgentKind | null;
+  model: string | null;
+  /** Markdown: what it must know in this project. */
+  instructions: string;
+  autonomy: Autonomy;
+  /** A disabled member keeps its memory, and AVA refuses its writes. */
+  enabled: boolean;
+  createdAt: number;
+};
+
+/** Where a shared project lives: its sync server and the id it gave the project. */
+export type SharedLink = { server: string; id: string };
+
+export type SharedRole = 'owner' | 'member' | 'viewer';
+
+/** An agent's (or a person's) hold on a shared board's task. */
+export type SharedClaim = {
+  taskId: string;
+  login: string;
+  /** `claude`, `codex`… or empty for a person. */
+  agent: string;
+  /** The branch it works on. */
+  session: string;
+  at: number;
+  heartbeat: number;
+};
+
+/** A shared project as the sync server last said it is; volatile, kept in memory by the backend. */
+export type SharedState = {
+  /** Got its first snapshot since AVA started: until then the board is connecting, not offline. */
+  synced: boolean;
+  online: boolean;
+  /** Why it is offline, or which changes the server refused. */
+  error: string | null;
+  login: string | null;
+  role: SharedRole | null;
+  autoAccept: boolean;
+  members: { login: string; role: SharedRole }[];
+  /** Owners only. */
+  requests: { login: string; canPush: boolean; at: number }[];
+  claims: SharedClaim[];
+  /** The link to send teammates. */
+  link: string;
+  /** Why the joined project has no folder, when git could not make one. */
+  warning: string | null;
+  /** The changes the server refuses, each with why. */
+  refused: RefusedChange[];
+};
+
+/** A task's change the sync server refused for good. */
+export type RefusedChange = {
+  taskId: string;
+  title: string;
+  /** The fields that were sent. */
+  fields: string[];
+  /** The server's message. */
+  why: string;
+};
+
+export type PendingJoin = { server: string; id: string; at: number };
+
+export type JoinResult = {
+  access: 'joined' | 'requested';
+  project: Project | null;
+  /** A local project on the same repository, whose open tasks may be copied to the shared board. */
+  localCopy: { projectId: string; name: string; openTasks: number } | null;
+  /** Why the project came without a folder, when git could not make one. */
+  warning: string | null;
+};
+
+/** A shared project of a local project's repository, with the user's access to it. */
+export type SharedMatch = {
+  id: string;
+  name: string;
+  repo: string | null;
+  access: SharedRole | 'requested' | 'none';
+  link: string;
+};
+
+export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
+
+export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
+
+export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
+
+/** A message between members, Hermes and the user, in a project. */
+export type TeamMessage = {
+  id: string;
+  projectId: string;
+  at: number;
+  /** A member id, `hermes` or `you`. */
+  from: string;
+  /** `member:<id>`, `bot:<id>`, `team`, `hermes` or `you`. */
+  to: string;
+  kind: MessageKind;
+  taskId: string | null;
+  body: string;
+  readBy: string[];
+};
+
+/** Something an agent did, from its hooks, its MCP calls or its terminal. */
+export type AgentEvent = {
+  id: number;
+  at: number;
+  projectId: string | null;
+  memberId: string | null;
+  cwd: string | null;
+  runtime: AgentKind | null;
+  kind: string;
+  detail: string | null;
+  taskId: string | null;
+  to: string | null;
+};
+
+export type Presence = 'working' | 'waiting' | 'blocked' | 'idle' | 'offline';
+
+export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
+
+/** A member's memory folders in the vault. */
+export type MemberMemory = { vault: string; bot: string | null; project: string; member: string };
 
 export type Banner =
   | { kind: 'pattern'; pattern: string; color: string }
@@ -335,7 +797,34 @@ export type ProfileBlockKind =
   | 'location'
   | 'qr'
   | 'projects'
-  | 'time';
+  | 'time'
+  | 'carousel'
+  | 'level'
+  | 'now'
+  | 'ring'
+  | 'quote'
+  | 'map'
+  | 'music'
+  | 'video'
+  | 'post'
+  | 'booking'
+  | 'stack'
+  // AVA's game, on the page and on Home.
+  | 'streak'
+  | 'heatmap'
+  | 'badges'
+  | 'hours'
+  | 'shipped'
+  | 'codeLanguages'
+  // Home only.
+  | 'greeting'
+  | 'today'
+  | 'activity'
+  | 'agents'
+  | 'needs'
+  | 'inflight'
+  | 'usage'
+  | 'companion';
 
 export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
 
@@ -355,7 +844,23 @@ export type ProfileBlock = {
   /** The linked site's icon, a `data:` URL. */
   icon: string | null;
   links: ProfileLink[];
+  /** A picture of the linked page, a track's cover or a video's thumbnail (`https://`). */
+  image: string | null;
+  /** A stack's widgets, the first shown first. */
+  items: ProfileBlock[];
 };
+
+/** What a link shows on its card, from the site's oEmbed answer or its Open Graph tags. */
+export type LinkPreview = {
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  author: string | null;
+  site: string | null;
+};
+
+/** A place found on OpenStreetMap. */
+export type Place = { lat: number; lon: number; label: string };
 
 /** The user's page: their words in place of GitHub's, its look, and its blocks (`null` until first arranged). */
 export type Profile = {
@@ -382,6 +887,16 @@ export type GitHubRepoCard = {
   languageColor: string | null;
   private: boolean;
   pushedAt: string | null;
+};
+
+/**
+ * Home's dashboard: the page's blocks on a wider grid (`null` until arranged). `origin` says who arranged it: the
+ * user, or Hermes when it lays out the morning's Home.
+ */
+export type HomeLayout = {
+  origin: 'user' | 'hermes';
+  columns: number;
+  blocks: ProfileBlock[] | null;
 };
 
 /** What GitHub knows about the linked account. */
@@ -465,6 +980,47 @@ export type RepoOverview = {
   commits: { sha: string; title: string; author: string; avatar: string | null; date: string | null; url: string }[];
   /** Commits per week over a year, oldest first; null while GitHub computes it. */
   activity: { week: number; total: number }[] | null;
+};
+
+/** A GitHub account's profile README: an organization's `.github/profile/README.md`, or a user's own repository's. */
+export type ProfileReadme = {
+  login: string;
+  organization: boolean;
+  /** The repository it is written in, `owner/name`: its links are relative to it. */
+  path: string;
+  url: string;
+  defaultBranch: string;
+  readmePath: string;
+  readmeHtml: string;
+};
+
+/** A repository in a few numbers, for the overview of all of a project's repositories at once. */
+export type RepoSummary = {
+  path: string;
+  url: string;
+  private: boolean;
+  archived: boolean;
+  pushedAt: string | null;
+  stars: number;
+  forks: number;
+  watchers: number;
+  /** Issues alone. */
+  openIssues: number;
+  openPullRequests: number;
+  languages: { name: string; bytes: number }[];
+  latestRelease: RepoOverview['releases'][number] | null;
+};
+
+/** A release of one of a project's services, as published on GitHub. */
+export type ServiceRelease = {
+  serviceId: string;
+  tag: string;
+  name: string;
+  /** Markdown. */
+  body: string;
+  publishedAt: string | null;
+  prerelease: boolean;
+  url: string;
 };
 
 /** An Openverse image. */
@@ -564,13 +1120,18 @@ export type Session = {
   createdAt: number | null;
   taskId: string | null;
   agent: AgentKind | null;
+  memberId?: string | null;
   /** Uncommitted changes. */
   changes: number;
   ahead: number;
   behind: number;
   lastCommit: { subject: string; time: number } | null;
+  /** From local git: merged into the default branch (or its upstream is gone), no commit for two weeks, or neither. */
+  state: 'merged' | 'stale' | 'active';
   /** Its folder is gone. */
   missing: boolean;
+  /** The service whose repository it is a worktree of. */
+  serviceId?: string | null;
 };
 
 export type ProjectSessions = {
@@ -578,13 +1139,38 @@ export type ProjectSessions = {
   hasCommits: boolean;
   /** The project folder's branch, the default base. */
   branch: string | null;
+  /** Where merged sessions went: origin's HEAD, main or master. */
+  defaultBranch: string | null;
   branches: string[];
   /** Where new sessions go. */
   root: string;
   sessions: Session[];
+  /** Each repository sessions can start in: the project's folder, or its services' clones. */
+  repos?: SessionRepo[];
 };
 
-export type NewSession = { name: string; base: string | null; taskId: string | null; agent: AgentKind | null };
+/** A repository of the project, as New session offers it. */
+export type SessionRepo = {
+  serviceId: string | null;
+  name: string;
+  path: string;
+  hasCommits: boolean;
+  branch: string | null;
+  branches: string[];
+  /** Where its new sessions go. */
+  root: string;
+};
+
+export type NewSession = {
+  name: string;
+  base: string | null;
+  taskId: string | null;
+  agent: AgentKind | null;
+  /** The team member who works in it. */
+  memberId?: string | null;
+  /** The service whose repository it starts in; by default the task's, else the first. */
+  serviceId?: string | null;
+};
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
 /** How a file is stored, kept when AVA saves it. A file neither UTF-8 nor UTF-16 reads as ISO-8859-1, losslessly. */
@@ -645,20 +1231,87 @@ export type McpHit = {
   options: McpInstall[];
 };
 
-export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity';
+/** A command the chat's composer offers after `/` (chat.rs). */
+export type SlashCommand = {
+  name: string;
+  description: string;
+  /** What it takes after its name (`<file>`, `[low|high]`). */
+  hint: string;
+  /** Where it comes from: `built-in`, `user`, `project`, a plugin, `skill`, `prompt`; empty when the agent does not say. */
+  source: string;
+  /** What the composer gets instead of `/name ` (a Codex prompt's text, a Codex skill's `$name`). */
+  insert?: string | null;
+};
+
+/**
+ * What happens in a chat with an agent (chat.rs). `tool` events of one call share an id; later ones leave name and
+ * summary empty. `at` is when it happened (ms), from the transcript or stamped as it arrives.
+ */
+export type ChatEvent = { at?: number } & (
+  | { type: 'ready'; conversation: string; model?: string | null }
+  | { type: 'user'; text: string; attachments?: string[] }
+  | { type: 'delta'; text: string }
+  | { type: 'message'; text: string }
+  | { type: 'thinking'; text: string }
+  | {
+      type: 'tool';
+      id: string;
+      name: string;
+      summary: string;
+      status: 'running' | 'done' | 'failed';
+      output?: string | null;
+      input?: string | null;
+    }
+  | { type: 'permission'; request: string; tool: string; summary: string }
+  | { type: 'answered'; request: string; allowed: boolean }
+  | { type: 'turnEnd'; error?: string | null; cost?: number | null }
+  | { type: 'notice'; text: string }
+  | { type: 'exit'; code?: number | null; error?: string | null }
+  | { type: 'commands'; commands: SlashCommand[] }
+  | { type: 'models'; models: ChatModel[]; mode?: string | null; effort?: string | null }
+  | { type: 'usage'; used?: number | null; window?: number | null }
+);
+
+/** A model the chat's composer offers (chat.rs): `value` is what the agent takes (`opus`, `gpt-5-codex`). */
+export type ChatModel = {
+  value: string;
+  name: string;
+  description: string;
+  /** The reasoning efforts it takes (`low` … `max`); empty when it takes none. */
+  efforts: string[];
+  defaultEffort?: string | null;
+  /** The full model id an alias stands for, to know which one the chat runs. */
+  resolved?: string | null;
+};
+
+/** A process a chat's agent runs: the agent itself (depth 0) and what it started. */
+export type ChatProcess = {
+  pid: number;
+  command: string;
+  /** Percent of one core. */
+  cpu: number;
+  /** Resident memory in bytes. */
+  memory: number;
+  /** Seconds since it started. */
+  elapsed: number;
+  depth: number;
+};
+
+export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
 
 export const AGENT_NAMES: Record<AgentKind, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
+  kilo: 'Kilo',
 };
 
 /** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
 export const tracksUsage = (kind: AgentKind) => kind === 'claude' || kind === 'codex';
 
-/** Cursor's CLI has no setting for another login folder: one account only. */
-export const hasAccounts = (kind: AgentKind) => kind !== 'cursor';
+/** Cursor's and Kilo's CLIs have no setting for another login folder: one account only. */
+export const hasAccounts = (kind: AgentKind) => kind !== 'cursor' && kind !== 'kilo';
 
 export type QuotaWindow = {
   label: string;
@@ -711,6 +1364,8 @@ export type AgentAccount = {
   plan: string | null;
   organization: string | null;
   quota: Quota | null;
+  /** Why there are no figures, when the provider says (Cursor). */
+  quotaNote?: string | null;
 };
 
 export type Agent = {
@@ -720,6 +1375,8 @@ export type Agent = {
   path: string | null;
   version: string | null;
   accounts: AgentAccount[];
+  /** Kilo Gateway personal credit balance in USD, when available. */
+  balance?: number | null;
 };
 
 export type AgentsOverview = {
@@ -755,6 +1412,11 @@ export type UsageReport = {
 
 export type KeepAwakeMode = 'off' | 'on' | 'agent';
 export type KeepAwakeStatus = { mode: KeepAwakeMode; active: boolean };
+
+/** Privacy permissions AVA needs on macOS. Status is read without prompting. */
+export type MacosPermissionId = 'accessibility' | 'screenRecording' | 'microphone' | 'fullDiskAccess' | 'automation';
+export type MacosPermissionStatus = 'granted' | 'notGranted' | 'unknown';
+export type MacosPermission = { id: MacosPermissionId; status: MacosPermissionStatus };
 export type CliUpdate = { kind: AgentKind; name: string; current: string; latest: string };
 /** `cpu` in percent of one core, `memory` in bytes. */
 export type Load = { cpu: number; memory: number };
@@ -769,7 +1431,12 @@ export type AgentProcess = {
   /** Seconds. */
   elapsed: number;
 };
-export type Resources = { app: Load; agents: AgentProcess[] };
+export type Resources = {
+  app: Load;
+  agents: AgentProcess[];
+  /** The Mac's physical memory in bytes, 0 when unknown. */
+  totalMemory: number;
+};
 export type Port = {
   port: number;
   pid: number;
@@ -786,7 +1453,8 @@ export type Backend = {
   projectRail: () => Promise<RailEntry[]>;
   /** Saves the rail; the projects take its order. */
   setProjectRail: (rail: RailEntry[]) => Promise<RailEntry[]>;
-  createProject: (name: string, description: string) => Promise<Project>;
+  /** `several`: a plain parent folder for the clones of several repositories, without `git init`. */
+  createProject: (name: string, description: string, several?: boolean) => Promise<Project>;
   updateProject: (id: string, name: string, description: string) => Promise<Project>;
   deleteProject: (id: string) => Promise<null>;
   /** Links a website (null unlinks it) and fetches its favicon as the project's logo. */
@@ -800,8 +1468,14 @@ export type Backend = {
   /** Links the project to its folder's repository and adds its services, when not done yet. */
   syncProjectRepo: (projectId: string) => Promise<Project>;
   setProjectBanner: (projectId: string, banner: Banner | null) => Promise<Project>;
+  /** `null` goes back to the website's favicon, or the first letter. */
+  setProjectLogo: (projectId: string, logo: PickedIcon | null) => Promise<Project>;
   searchCovers: (query: string) => Promise<Cover[]>;
   repoOverview: (path: string) => Promise<RepoOverview>;
+  /** The profile README of a GitHub organization or user; null when it has none. */
+  profileReadme: (login: string) => Promise<ProfileReadme | null>;
+  /** A few numbers of each repository, in one query. */
+  reposSummary: (paths: string[]) => Promise<RepoSummary[]>;
   listDir: (projectId: string, path: string) => Promise<FileEntry[]>;
   /** null when the folder is not a git repository. */
   gitStatus: (projectId: string) => Promise<GitStatus | null>;
@@ -816,7 +1490,31 @@ export type Backend = {
   ) => Promise<string>;
   /** Commits the staged changes, or all of them when none is staged; the new commit's short hash. */
   /** Adds active time spent on a project, on a day (YYYY-MM-DD). */
-  trackTime: (projectId: string, day: string, seconds: number, detail?: TimeSpent[]) => Promise<void>;
+  trackTime: (
+    projectId: string,
+    day: string,
+    seconds: number,
+    detail?: TimeSpent[],
+    hours?: Record<string, number>,
+  ) => Promise<void>;
+  /** The pets in the Codex pets folder. */
+  petsInstalled: () => Promise<Pet[]>;
+  /** A pet's spritesheet, its file's bytes (WebP or PNG). `lib/pets.ts` turns it into frames. */
+  petSprite: (slug: string) => Promise<ArrayBuffer>;
+  petReveal: (slug: string) => Promise<void>;
+  /** petdex.dev's catalogue, 60 a page. */
+  petdexCatalog: (query: string, offset: number) => Promise<PetCatalog>;
+  /** Downloads a pet into the Codex pets folder, as `npx petdex install` does, and stars it. */
+  petdexInstall: (slug: string) => Promise<Companion>;
+  companionState: () => Promise<Companion>;
+  setCompanionPet: (slug: string) => Promise<Companion>;
+  setFavourite: (slug: string, on: boolean) => Promise<Companion>;
+  /** The pet of an agent (`member:<id>`) or a session (`session:<path>`) in a project; null with no favourite. */
+  petFor: (projectId: string, key: string) => Promise<string | null>;
+  /** Adds time spent with a pet on a day (YYYY-MM-DD). */
+  trackCompanionTime: (day: string, slug: string, seconds: number) => Promise<void>;
+  /** Shows the companion on the desktop, `size` points high, where it was left; or hides it. */
+  companionWindow: (show: boolean, size: number) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
@@ -825,6 +1523,8 @@ export type Backend = {
   appBranchBuilds: () => Promise<BranchBuild[]>;
   /** The names of the releases and tags of the project's GitHub services, newest first. */
   projectVersions: (projectId: string) => Promise<string[]>;
+  /** The published releases of the project's GitHub services, newest first, with their notes. */
+  projectReleases: (projectId: string) => Promise<ServiceRelease[]>;
   sttStatus: () => Promise<SpeechStatus>;
   /** Installs whisper.cpp with Homebrew, in Terminal. */
   sttInstall: () => Promise<void>;
@@ -848,6 +1548,21 @@ export type Backend = {
   /** Whether the agent has the boards among its MCP servers; `outdated`: added before it said its project. */
   boardMcpStatus: (agent: AgentKind) => Promise<'missing' | 'added' | 'outdated'>;
   /** Which boards agents may write to. */
+  sharedState: (projectId: string) => Promise<SharedState | null>;
+  sharingServer: () => Promise<string>;
+  /** Puts the project on a sync server: `server`, or the user's when left out. */
+  shareProject: (projectId: string, server?: string) => Promise<Project>;
+  joinShared: (link: string) => Promise<JoinResult>;
+  copyOpenTasks: (from: string, to: string) => Promise<Project>;
+  pendingJoins: () => Promise<PendingJoin[]>;
+  cancelJoin: (server: string, id: string) => Promise<void>;
+  sharedForRepo: (projectId: string) => Promise<SharedMatch[]>;
+  /** Approves a request or changes a role (owners); `null` removes the member. */
+  setSharedMember: (projectId: string, login: string, role: SharedRole | null) => Promise<void>;
+  declineSharedRequest: (projectId: string, login: string) => Promise<void>;
+  setSharedAutoAccept: (projectId: string, on: boolean) => Promise<void>;
+  forceRelease: (projectId: string, taskId: string) => Promise<void>;
+  leaveShared: (projectId: string) => Promise<void>;
   boardAccess: () => Promise<BoardAccess>;
   setBoardAccess: (access: BoardAccess) => Promise<BoardAccess>;
   /** AVA's own skills (`/draft`, the board, the memory), and whether Claude Code and Codex have them. */
@@ -855,30 +1570,85 @@ export type Backend = {
   /** Installs AVA's skills for the agent, or brings them up to date. */
   installAvaSkills: (agent: AgentKind) => Promise<void>;
   removeAvaSkills: (agent: AgentKind) => Promise<void>;
-  /** Who worked on each GitHub pull request: its author, then its commit authors. */
-  pullRequestPeople: (urls: string[]) => Promise<Record<string, Person[]>>;
-  /** Ctrl+K: the agent's code for the selection (or the cursor, when empty), from an instruction. */
+  /** Assigns someone to a task: a person of the project found by GitHub login or name, or added. */
+  assignPerson: (projectId: string, taskId: string, person: NewPerson) => Promise<Project>;
+  /** Assigns the people of the tasks' GitHub pull requests, once each; the board follows through `project-changed`. */
+  syncTaskPeople: (projectId: string) => Promise<void>;
+  /** Who committed to the project's GitHub repositories, for the assignee picker. */
+  repoPeople: (projectId: string) => Promise<GitHubPerson[]>;
+  /** Ctrl+K: the provider's code for the selection (or the cursor, when empty), from an instruction, streamed. */
   inlineEdit: (
     projectId: string,
-    agent: AgentKind,
+    provider: AiProviderId,
     model: string | null,
     path: string,
     before: string,
     selection: string,
     after: string,
     instruction: string,
+    onChunk: (text: string) => void,
   ) => Promise<string>;
+  aiProviders: () => Promise<AiProvider[]>;
+  /** Installed and signed in; Copilot's language server starts if it is not running. */
+  aiProviderStatus: (id: AiProviderId) => Promise<AiProviderStatus>;
+  /** Cursor opens its sign-in page; Copilot answers with GitHub's device code (null: signed in already). */
+  aiSignIn: (id: AiProviderId) => Promise<CopilotDeviceCode | null>;
+  aiSignOut: (id: AiProviderId) => Promise<void>;
+  /** Starts Copilot's language server ahead of the first suggestion. */
+  aiWarmUp: () => Promise<void>;
+  /** Installs Copilot's language server in AVA's data folder, with npm. */
+  copilotInstall: () => Promise<void>;
+  /** Opens GitHub for the device code and waits until it is entered. */
+  copilotFinishSignIn: (command: unknown) => Promise<{ status: string; user: string | null }>;
+  /** Copilot's ghost text at the cursor (`line`, `character`, from 0, UTF-16). */
+  copilotComplete: (
+    projectId: string,
+    path: string,
+    text: string,
+    line: number,
+    character: number,
+    options: { tabSize: number; insertSpaces: boolean; invoked: boolean; timeoutMs: number },
+  ) => Promise<CopilotItem[]>;
+  /** Tells Copilot a suggestion was shown, or accepted. */
+  copilotFeedback: (item: unknown, accepted: boolean) => Promise<void>;
   hermesInstalls: () => Promise<HermesInstall[]>;
   /** Hermes's own sessions and API spend, apart from the coding agents'. */
   hermesUsage: (days: number) => Promise<HermesUsage>;
   /** A Hermes's latest conversations. */
   hermesSessions: (install: string) => Promise<HermesSession[]>;
+  /** A Hermes conversation's messages, as a chat's events. */
+  hermesChatHistory: (install: string, session: string) => Promise<ChatEvent[]>;
+  /**
+   * One turn with Hermes: `text` and the files, in `session` (a new conversation when null). Its events arrive on
+   * `onEvent`; the answer is the run's id, to stop it.
+   */
+  hermesChatSend: (
+    install: string,
+    session: string | null,
+    text: string,
+    attachments: string[],
+    onEvent: (event: ChatEvent) => void,
+  ) => Promise<string>;
+  hermesChatStop: (install: string, run: string) => Promise<void>;
   hermesWriteSoul: (install: string, text: string) => Promise<void>;
+  /** Sets a Docker Hermes up as AVA's orchestrator: Webapp, persona, first meeting, clutter off, GitHub CLI. */
+  hermesSetUp: (install: string) => Promise<void>;
+  hermesSignIn: (install: string) => Promise<HermesSignIn | null>;
+  /** `ready`, `starting` or `down`. */
+  hermesState: (install: string, url: string | null) => Promise<'ready' | 'starting' | 'down'>;
+  hermesDashboardSignIn: (install: string, label: string) => Promise<void>;
   /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
   localModelServers: () => Promise<LocalServer[]>;
   hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
   /** Sets Hermes's provider, endpoint and model, then restarts it. */
   hermesUseModel: (install: string, provider: string, baseUrl: string, model: string) => Promise<void>;
+  /** The providers Hermes has credentials for, from `hermes auth list` (labels only, never secrets). */
+  hermesProviders: (install: string) => Promise<{ id: string; credentials: string[] }[]>;
+  /** Gives Hermes an API key for a provider, kept in Hermes's own credential store. */
+  hermesAddKey: (install: string, provider: string, key: string) => Promise<void>;
+  hermesCron: (install: string) => Promise<HermesCronJob[]>;
+  hermesCronAction: (install: string, id: string, action: 'pause' | 'resume' | 'run' | 'remove') => Promise<void>;
+  hermesCronCreate: (install: string, name: string, schedule: string, prompt: string, deliver: string) => Promise<void>;
   /** Whether Hermes has AVA's task boards among its MCP servers. */
   hermesBoards: (install: string) => Promise<boolean>;
   /** Gives Hermes AVA's task boards, or takes them away; restarts it. */
@@ -891,6 +1661,10 @@ export type Backend = {
   /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
   vaultNotes: (vault: string) => Promise<VaultNote[]>;
   readVaultNote: (vault: string, path: string) => Promise<string>;
+  /** Every note, the links between them and their tags, read in one call. */
+  vaultGraph: (vault: string) => Promise<VaultGraph>;
+  /** Notes whose name or contents contain the query, names first. */
+  vaultSearch: (vault: string, query: string) => Promise<VaultHit[]>;
   /** Refused for Hermes's core memory (agents/<role>/MEMORY.md, USER.md), which only its memory tool writes. */
   writeVaultNote: (vault: string, path: string, text: string) => Promise<void>;
   /** The Mac folder Hermes sees as /vault, or null. */
@@ -964,6 +1738,14 @@ export type Backend = {
   writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
+  /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
+  chatProcesses: (id: number) => Promise<ChatProcess[]>;
+  /** The composer's pickers: the model, effort or permission mode of a running chat; null leaves one as it is. */
+  chatConfigure: (id: number, model: string | null, effort: string | null, mode: string | null) => Promise<void>;
+  /** A file dropped or pasted in the composer, kept in a temporary folder: its path, to send with the message. */
+  chatStageFile: (file: File) => Promise<string>;
+  /** This Mac's name as its owner gave it (`Mac mini de Théo`). */
+  machineName: () => Promise<string>;
   searchText: (projectId: string, options: SearchOptions) => Promise<SearchResult>;
   /** A new empty file or folder in `dir`; resolves to its path. */
   createEntry: (projectId: string, dir: string, name: string, folder: boolean) => Promise<string>;
@@ -985,6 +1767,7 @@ export type Backend = {
   projectScripts: (projectId: string) => Promise<Script[]>;
   /** A file dropped from Finder, written into `dir`; resolves to its path. */
   importFile: (projectId: string, dir: string, name: string, bytes: Uint8Array) => Promise<string>;
+  importFolder: (projectId: string, dir: string, name: string) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
   settingsFile: () => Promise<SettingsFile>;
@@ -1003,6 +1786,37 @@ export type Backend = {
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
   listFonts: () => Promise<{ name: string; mono: boolean }[]>;
+  /** macOS's Reduce transparency (Accessibility › Display): the glass turns solid. */
+  reduceTransparency: () => Promise<boolean>;
+  /** The global bots. */
+  listBots: () => Promise<Bot[]>;
+  /** Hermes's profiles as bots; with `pick`, those of a folder the user chooses (null when cancelled). */
+  findHermesBots: (pick: boolean) => Promise<FoundBot[] | null>;
+  /** Adds them as global bots: each joins every project. */
+  importBots: (bots: BotInput[]) => Promise<Bot[]>;
+  /** Creates or changes a global bot; the global bots as they now are. A new one joins every project. */
+  saveBot: (bot: BotInput) => Promise<Bot[]>;
+  /** Deletes a global bot and its members in every project. */
+  deleteBot: (botId: string) => Promise<Bot[]>;
+  /** Whether Codex is installed, so it can draw a bot's avatar. */
+  canDrawBotAvatar: () => Promise<boolean>;
+  /** Codex draws a square avatar for a bot from its name and role (about a minute); the picture as a data URL. */
+  drawBotAvatar: (name: string, role: string) => Promise<string>;
+  saveProjectBot: (projectId: string, bot: BotInput) => Promise<Project>;
+  deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
+  addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
+  saveMember: (projectId: string, member: MemberFields) => Promise<Project>;
+  /** Takes a member out of the team; a global bot's is turned off instead. */
+  deleteMember: (projectId: string, memberId: string) => Promise<Project>;
+  /** A project's messages, oldest first. */
+  projectMessages: (projectId: string) => Promise<TeamMessage[]>;
+  /** The user writes to a member, a bot (`bot:<id>`), the team or Hermes. */
+  sendMessage: (projectId: string, to: string, body: string, taskId: string | null) => Promise<TeamMessage[]>;
+  readMessages: (projectId: string) => Promise<void>;
+  /** Where a member's memory is in the vault; null without a vault. */
+  memberMemory: (projectId: string, memberId: string) => Promise<MemberMemory | null>;
+  agentEvents: (projectId: string | null, memberId: string | null, limit?: number) => Promise<AgentEvent[]>;
+  memberStates: () => Promise<Record<string, MemberState>>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
   /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
   createSession: (projectId: string, session: NewSession) => Promise<string>;
@@ -1014,6 +1828,8 @@ export type Backend = {
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
+  /** Another name for a session; its folder and branch keep theirs. */
+  renameSession: (projectId: string, path: string, name: string) => Promise<void>;
   /** Chooses the worktree the explorer works in; null is the project's folder. */
   setWorkspace: (projectId: string, path: string | null) => Promise<Project>;
   addService: (projectId: string, name: string, repoUrl: string) => Promise<Project>;
@@ -1048,6 +1864,10 @@ export type Backend = {
   usageReport: (days: number) => Promise<UsageReport>;
   keepAwakeStatus: () => Promise<KeepAwakeStatus>;
   setKeepAwake: (mode: KeepAwakeMode) => Promise<KeepAwakeStatus>;
+  /** macOS privacy permissions AVA's features need; never triggers a system prompt. */
+  macosPermissions: () => Promise<MacosPermission[]>;
+  /** Opens the System Settings privacy pane for this permission. */
+  openMacosPermission: (id: MacosPermissionId) => Promise<void>;
   cliUpdates: () => Promise<CliUpdate[]>;
   /** Runs the CLI's own update in Terminal. */
   cliUpdate: (kind: AgentKind) => Promise<void>;
@@ -1055,21 +1875,79 @@ export type Backend = {
   listeningPorts: () => Promise<Port[]>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
+  railwayStatus: () => Promise<RailwayCliStatus>;
+  railwayProjects: () => Promise<RailwayProject[]>;
+  railwayOverview: (railwayProjectId: string) => Promise<RailwayOverview>;
+  /** Usage over the month so far; the charts follow one environment (all when null). */
+  railwayUsage: (railwayProjectId: string, environmentId: string | null) => Promise<RailwayUsage>;
+  /** Links a Railway project (null unlinks it). */
+  setRailwayProject: (projectId: string, railwayProjectId: string | null) => Promise<void>;
+  /** The integrations connected for every project. */
+  integrationsGlobal: () => Promise<ProjectIntegration[]>;
+  /**
+   * Connects an integration for a project, or for every project when `projectId` is null; or updates it: an empty key
+   * keeps the one in the keychain. Gives back that scope's integrations.
+   */
+  integrationConnect: (
+    projectId: string | null,
+    id: string,
+    keys: Record<string, string>,
+  ) => Promise<ProjectIntegration[]>;
+  /** Disconnects it; in a project with a global one, goes back to that one. */
+  integrationDisconnect: (projectId: string | null, id: string) => Promise<ProjectIntegration[]>;
+  /** The services AVA can connect. */
+  integrationsCatalog: () => Promise<CatalogIntegration[]>;
+  /** The integrations that apply to a project, and where each comes from. */
+  integrationsResolved: (projectId: string) => Promise<ResolvedIntegration[]>;
+  /** A key's value once Touch ID or the password says so; null when cancelled. */
+  integrationReveal: (projectId: string | null, id: string, key: string) => Promise<string | null>;
+  /** The integrations' servers and where each stands in the project's `.mcp.json`. */
+  integrationServers: (projectId: string) => Promise<IntegrationServers>;
+  /** Adds an integration's server to `.mcp.json`; `replace` takes out the entry that ran it before. */
+  integrationServerAdd: (projectId: string, id: string, replace: string | null) => Promise<void>;
+  integrationServerRemove: (projectId: string, id: string) => Promise<void>;
+  /** Stops suggesting to connect a service the project's `.mcp.json` uses. */
+  integrationDismiss: (projectId: string, id: string) => Promise<void>;
+  /** The global integrations, as a Docker install of Hermes has them. */
+  hermesIntegrations: (install: string) => Promise<HermesIntegration[]>;
+  hermesIntegrationSet: (
+    install: string,
+    id: string,
+    server: boolean,
+    terminal: boolean,
+  ) => Promise<HermesIntegration[]>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
+  /** The user's own account, then their organizations. */
+  gitHubOwners: () => Promise<GitHubOwner[]>;
+  gitHubOwnerRepos: (login: string) => Promise<GitHubRepo[]>;
+  /** Follows a GitHub organization or account; null stops (the services stay). */
+  linkProjectOrg: (projectId: string, login: string | null) => Promise<Project>;
+  dismissOrgRepos: (projectId: string, names: string[]) => Promise<Project>;
+  setRepoFocus: (projectId: string, serviceId: string | null) => Promise<Project>;
+  locateServiceFolders: (projectId: string) => Promise<Project>;
+  cloneService: (projectId: string, serviceId: string) => Promise<Project>;
+  folderPlan: (projectId: string) => Promise<FolderPlan>;
+  setProjectFolder: (projectId: string, path: string) => Promise<Project>;
+  /** The system's folder picker; null when cancelled. */
+  pickFolder: (start: string | null) => Promise<string | null>;
   gitHubProfile: () => Promise<GitHubProfile>;
   profile: () => Promise<Profile>;
   saveProfile: (profile: Profile) => Promise<Profile>;
+  homeLayout: () => Promise<HomeLayout>;
+  saveHomeLayout: (layout: HomeLayout) => Promise<HomeLayout>;
   /** Any site's icon as a `data:` URL, for a link on the user's page. */
   linkIcon: (url: string) => Promise<string | null>;
+  linkPreview: (url: string) => Promise<LinkPreview>;
+  geocode: (place: string) => Promise<Place | null>;
 };
 
 const tauriBackend: Backend = {
   listProjects: () => invoke('list_projects'),
   projectRail: () => invoke('project_rail'),
   setProjectRail: (rail) => invoke('set_project_rail', { rail }),
-  createProject: (name, description) => invoke('create_project', { name, description }),
+  createProject: (name, description, several) => invoke('create_project', { name, description, several }),
   updateProject: (id, name, description) => invoke('update_project', { id, name, description }),
   deleteProject: (id) => invoke('delete_project', { id }),
   setProjectWebsite: (projectId, url) => invoke('set_project_website', { projectId, url }),
@@ -1078,18 +1956,34 @@ const tauriBackend: Backend = {
   openProjectFolder: () => invoke('open_project_folder'),
   syncProjectRepo: (projectId) => invoke('sync_project_repo', { projectId }),
   setProjectBanner: (projectId, banner) => invoke('set_project_banner', { projectId, banner }),
+  setProjectLogo: (projectId, logo) => invoke('set_project_logo', { projectId, logo }),
   searchCovers: (query) => invoke('search_covers', { query }),
   repoOverview: (path) => invoke('repo_overview', { path }),
+  profileReadme: (login) => invoke('profile_readme', { login }),
+  reposSummary: (paths) => invoke('repos_summary', { paths }),
   listDir: (projectId, path) => invoke('list_dir', { projectId, path }),
   gitStatus: (projectId) => invoke('git_status', { projectId }),
   commitSkill: (source) => invoke('commit_skill', { source }),
   generateCommitMessage: (projectId, agent, model, instructions, skill) =>
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
-  trackTime: (projectId, day, seconds, detail) => invoke('track_time', { projectId, day, seconds, detail }),
+  trackTime: (projectId, day, seconds, detail, hours) =>
+    invoke('track_time', { projectId, day, seconds, detail, hours }),
+  petsInstalled: () => invoke('pets_installed'),
+  petSprite: (slug) => invoke('pet_sprite', { slug }),
+  petReveal: (slug) => invoke('pet_reveal', { slug }),
+  petdexCatalog: (query, offset) => invoke('petdex_catalog', { query, offset }),
+  petdexInstall: (slug) => invoke('petdex_install', { slug }),
+  companionState: () => invoke('companion_state'),
+  setCompanionPet: (slug) => invoke('set_companion_pet', { slug }),
+  setFavourite: (slug, on) => invoke('set_favourite', { slug, on }),
+  petFor: (projectId, key) => invoke('pet_for', { projectId, key }),
+  trackCompanionTime: (day, slug, seconds) => invoke('track_companion_time', { day, slug, seconds }),
+  companionWindow: (show, size) => invoke('companion_window', { show, size }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
   appBranchBuilds: () => invoke('app_branch_builds'),
   projectVersions: (projectId) => invoke('project_versions', { projectId }),
+  projectReleases: (projectId) => invoke('project_releases', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
   sttDownload: (model, onProgress) => {
@@ -1106,20 +2000,75 @@ const tauriBackend: Backend = {
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
+  sharedState: (projectId) => invoke('shared_state', { projectId }),
+  sharingServer: () => invoke('sharing_server'),
+  shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
+  joinShared: (link) => invoke('join_shared', { link }),
+  copyOpenTasks: (from, to) => invoke('copy_open_tasks', { from, to }),
+  pendingJoins: () => invoke('pending_joins'),
+  cancelJoin: (server, id) => invoke('cancel_join', { server, id }),
+  sharedForRepo: (projectId) => invoke('shared_for_repo', { projectId }),
+  setSharedMember: (projectId, login, role) => invoke('set_shared_member', { projectId, login, role }),
+  declineSharedRequest: (projectId, login) => invoke('decline_shared_request', { projectId, login }),
+  setSharedAutoAccept: (projectId, on) => invoke('set_shared_auto_accept', { projectId, on }),
+  forceRelease: (projectId, taskId) => invoke('force_release', { projectId, taskId }),
+  leaveShared: (projectId) => invoke('leave_shared', { projectId }),
   boardAccess: () => invoke('board_access'),
   setBoardAccess: (access) => invoke('set_board_access', { access }),
   avaSkills: () => invoke('ava_skills'),
   installAvaSkills: (agent) => invoke('install_ava_skills', { agent }),
   removeAvaSkills: (agent) => invoke('remove_ava_skills', { agent }),
-  pullRequestPeople: (urls) => invoke('pull_request_people', { urls }),
-  inlineEdit: (projectId, agent, model, path, before, selection, after, instruction) =>
-    invoke('inline_edit', { projectId, agent, model, path, before, selection, after, instruction }),
+  assignPerson: (projectId, taskId, person) => invoke('assign_person', { projectId, taskId, person }),
+  syncTaskPeople: (projectId) => invoke('sync_task_people', { projectId }),
+  repoPeople: (projectId) => invoke('repo_people', { projectId }),
+  inlineEdit: (projectId, provider, model, path, before, selection, after, instruction, onChunk) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onChunk;
+    return invoke('inline_edit', {
+      projectId,
+      provider,
+      model,
+      path,
+      before,
+      selection,
+      after,
+      instruction,
+      onChunk: channel,
+    });
+  },
+  aiProviders: () => invoke('ai_providers'),
+  aiProviderStatus: (id) => invoke('ai_provider_status', { id }),
+  aiSignIn: (id) => invoke('ai_sign_in', { id }),
+  aiSignOut: (id) => invoke('ai_sign_out', { id }),
+  aiWarmUp: () => invoke('ai_warm_up'),
+  copilotInstall: () => invoke('copilot_install'),
+  copilotFinishSignIn: (command) => invoke('copilot_finish_sign_in', { command }),
+  copilotComplete: (projectId, path, text, line, character, options) =>
+    invoke('copilot_complete', { projectId, path, text, line, character, ...options }),
+  copilotFeedback: (item, accepted) => invoke('copilot_feedback', { item, accepted }),
   hermesInstalls: () => invoke('hermes_installs'),
   hermesUsage: (days) => invoke('hermes_usage', { days }),
   hermesSessions: (install) => invoke('hermes_sessions', { install }),
+  hermesChatHistory: (install, session) => invoke('hermes_chat_history', { install, session }),
+  hermesChatSend: (install, session, text, attachments, onEvent) => {
+    const events = new Channel<ChatEvent>();
+    events.onmessage = onEvent;
+    return invoke('hermes_chat_send', { install, session, text, attachments, events });
+  },
+  hermesChatStop: (install, run) => invoke('hermes_chat_stop', { install, run }),
   hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
+  hermesSetUp: (install) => invoke('hermes_set_up', { install }),
+  hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
+  hermesState: (install, url) => invoke('hermes_state', { install, url }),
+  hermesDashboardSignIn: (install, label) => invoke('hermes_dashboard_sign_in', { install, label }),
   localModelServers: () => invoke('local_model_servers'),
   hermesModel: (install) => invoke('hermes_model', { install }),
+  hermesProviders: (install) => invoke('hermes_providers', { install }),
+  hermesAddKey: (install, provider, key) => invoke('hermes_add_key', { install, provider, key }),
+  hermesCron: (install) => invoke('hermes_cron', { install }),
+  hermesCronAction: (install, id, action) => invoke('hermes_cron_action', { install, id, action }),
+  hermesCronCreate: (install, name, schedule, prompt, deliver) =>
+    invoke('hermes_cron_create', { install, name, schedule, prompt, deliver }),
   hermesUseModel: (install, provider, baseUrl, model) =>
     invoke('hermes_use_model', { install, provider, baseUrl, model }),
   hermesBoards: (install) => invoke('hermes_boards', { install }),
@@ -1130,6 +2079,8 @@ const tauriBackend: Backend = {
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
   vaultNotes: (vault) => invoke('vault_notes', { vault }),
   readVaultNote: (vault, path) => invoke('read_vault_note', { vault, path }),
+  vaultGraph: (vault) => invoke('vault_graph', { vault }),
+  vaultSearch: (vault, query) => invoke('vault_search', { vault, query }),
   writeVaultNote: (vault, path, text) => invoke('write_vault_note', { vault, path, text }),
   hermesVault: (install) => invoke('hermes_vault', { install }),
   hermesLinkVault: (install, vault) => invoke('hermes_link_vault', { install, vault }),
@@ -1175,6 +2126,11 @@ const tauriBackend: Backend = {
   writeFile: (projectId, path, text, encoding, eol) =>
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
+  chatProcesses: (id) => invoke('chat_processes', { id }),
+  chatConfigure: (id, model, effort, mode) => invoke('chat_configure', { id, model, effort, mode }),
+  chatStageFile: async (file) =>
+    invoke('chat_stage_file', await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } }),
+  machineName: () => invoke('machine_name'),
   searchText: (projectId, options) => invoke('search_text', { projectId, options }),
   createEntry: (projectId, dir, name, folder) => invoke('create_entry', { projectId, dir, name, folder }),
   renameEntry: (projectId, path, name) => invoke('rename_entry', { projectId, path, name }),
@@ -1184,6 +2140,7 @@ const tauriBackend: Backend = {
   updateImports: (projectId, moves, apply) => invoke('update_imports', { projectId, moves, apply }),
   moveEntries: (projectId, moves) => invoke('move_entries', { projectId, moves }),
   projectScripts: (projectId) => invoke('project_scripts', { projectId }),
+  importFolder: (projectId, dir, name) => invoke('import_folder', { projectId, dir, name }),
   importFile: (projectId, dir, name, bytes) =>
     invoke('import_file', bytes, {
       headers: {
@@ -1204,6 +2161,25 @@ const tauriBackend: Backend = {
   openKeybindingsFile: () => invoke('open_keybindings_file'),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
+  reduceTransparency: () => invoke('reduce_transparency'),
+  listBots: () => invoke('list_bots'),
+  findHermesBots: (pick) => invoke('find_hermes_bots', { pick }),
+  importBots: (bots) => invoke('import_bots', { bots }),
+  saveBot: (bot) => invoke('save_bot', { bot }),
+  deleteBot: (botId) => invoke('delete_bot', { botId }),
+  canDrawBotAvatar: () => invoke('can_draw_bot_avatar'),
+  drawBotAvatar: (name, role) => invoke('draw_bot_avatar', { name, role }),
+  saveProjectBot: (projectId, bot) => invoke('save_project_bot', { projectId, bot }),
+  deleteProjectBot: (projectId, botId) => invoke('delete_project_bot', { projectId, botId }),
+  addMember: (projectId, botId, runtime) => invoke('add_member', { projectId, botId, runtime }),
+  saveMember: (projectId, member) => invoke('save_member', { projectId, member }),
+  deleteMember: (projectId, memberId) => invoke('delete_member', { projectId, memberId }),
+  projectMessages: (projectId) => invoke('project_messages', { projectId }),
+  sendMessage: (projectId, to, body, taskId) => invoke('send_message', { projectId, to, body, taskId }),
+  readMessages: (projectId) => invoke('read_messages', { projectId }),
+  memberMemory: (projectId, memberId) => invoke('member_memory', { projectId, memberId }),
+  agentEvents: (projectId, memberId, limit) => invoke('agent_events', { projectId, memberId, limit }),
+  memberStates: () => invoke('member_states'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),
   sessionAgent: (projectId, path, kind) => invoke('session_agent', { projectId, path, kind }),
@@ -1211,6 +2187,7 @@ const tauriBackend: Backend = {
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
+  renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
   setWorkspace: (projectId, path) => invoke('set_workspace', { projectId, path }),
   addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
   inspectService: (projectId, serviceId) => invoke('inspect_service', { projectId, serviceId }),
@@ -1239,19 +2216,54 @@ const tauriBackend: Backend = {
   usageReport: (days) => invoke('usage_report', { days }),
   keepAwakeStatus: () => invoke('keep_awake_status'),
   setKeepAwake: (mode) => invoke('set_keep_awake', { mode }),
+  macosPermissions: () => invoke('macos_permissions'),
+  openMacosPermission: (id) => invoke('open_macos_permission', { id }),
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),
   resources: () => invoke('resources'),
   listeningPorts: () => invoke('listening_ports'),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),
+  railwayStatus: () => invoke('railway_status'),
+  railwayProjects: () => invoke('railway_projects'),
+  railwayOverview: (railwayProjectId) => invoke('railway_overview', { projectId: railwayProjectId }),
+  railwayUsage: (railwayProjectId, environmentId) =>
+    invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
+  setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
+  integrationsGlobal: () => invoke('integrations_global'),
+  integrationConnect: (projectId, id, keys) => invoke('integration_connect', { projectId, id, keys }),
+  integrationDisconnect: (projectId, id) => invoke('integration_disconnect', { projectId, id }),
+  integrationsCatalog: () => invoke('integrations_catalog'),
+  integrationsResolved: (projectId) => invoke('integrations_resolved', { projectId }),
+  integrationReveal: (projectId, id, key) => invoke('integration_reveal', { projectId, id, key }),
+  integrationServers: (projectId) => invoke('integration_servers', { projectId }),
+  integrationServerAdd: (projectId, id, replace) => invoke('integration_server_add', { projectId, id, replace }),
+  integrationServerRemove: (projectId, id) => invoke('integration_server_remove', { projectId, id }),
+  integrationDismiss: (projectId, id) => invoke('integration_dismiss', { projectId, id }),
+  hermesIntegrations: (install) => invoke('hermes_integrations', { install }),
+  hermesIntegrationSet: (install, id, server, terminal) =>
+    invoke('hermes_integration_set', { install, id, server, terminal }),
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),
+  gitHubOwners: () => invoke('github_owners'),
+  gitHubOwnerRepos: (login) => invoke('github_owner_repos', { login }),
+  linkProjectOrg: (projectId, login) => invoke('link_project_org', { projectId, login }),
+  dismissOrgRepos: (projectId, names) => invoke('dismiss_org_repos', { projectId, names }),
+  setRepoFocus: (projectId, serviceId) => invoke('set_repo_focus', { projectId, serviceId }),
+  locateServiceFolders: (projectId) => invoke('locate_service_folders', { projectId }),
+  cloneService: (projectId, serviceId) => invoke('clone_service', { projectId, serviceId }),
+  folderPlan: (projectId) => invoke('folder_plan', { projectId }),
+  setProjectFolder: (projectId, path) => invoke('set_project_folder', { projectId, path }),
+  pickFolder: (start) => invoke('pick_folder', { start }),
   gitHubProfile: () => invoke('github_profile'),
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),
+  homeLayout: () => invoke('home_layout'),
+  saveHomeLayout: (layout) => invoke('save_home_layout', { layout }),
   linkIcon: (url) => invoke('link_icon', { url }),
+  linkPreview: (url) => invoke('link_preview', { url }),
+  geocode: (place) => invoke('geocode', { place }),
 };
 
 /** The Rust backend in the app; an in-memory stand-in in a plain browser (`pnpm dev:web`), for UI work only. */

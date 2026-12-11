@@ -10,6 +10,11 @@ export function Segment({
   children,
   align = 'left',
   width = 320,
+  below = false,
+  title,
+  buttonClass = 'h-6',
+  plain = false,
+  className = '',
 }: {
   /** The panel's accessible name and the button's tooltip. */
   label: string;
@@ -17,6 +22,15 @@ export function Segment({
   children: (close: () => void) => ReactNode;
   align?: 'left' | 'right';
   width?: number;
+  /** Drop the panel down from the button (the title bar) instead of up (the status bar). */
+  below?: boolean;
+  /** The button's tooltip, when it says more than the label. */
+  title?: string;
+  buttonClass?: string;
+  /** `buttonClass` is the button's whole look (the sidebar's quota row), not its height alone. */
+  plain?: boolean;
+  /** Classes for the item's own box. */
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -35,15 +49,26 @@ export function Segment({
     };
   }, [open]);
 
+  const origin = {
+    'below-right': 'right-0 origin-top-right',
+    'below-left': 'left-0 origin-top-left',
+    'above-right': 'right-0 origin-bottom-right',
+    'above-left': 'left-0 origin-bottom-left',
+  }[`${below ? 'below' : 'above'}-${align}` as const];
+
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={`relative ${className}`}>
       <button
         type="button"
-        title={open ? undefined : label}
+        title={open ? undefined : (title ?? label)}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-6 items-center gap-1.5 rounded px-1.5 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
+        className={
+          plain
+            ? buttonClass
+            : `flex ${buttonClass} items-center gap-1.5 rounded-chip px-1.5 transition-colors duration-100 hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground`
+        }
       >
         {button}
       </button>
@@ -52,7 +77,7 @@ export function Segment({
           role="dialog"
           aria-label={label}
           style={{ width }}
-          className={`absolute bottom-full z-30 mb-1.5 flex max-h-[min(640px,80vh)] animate-pop flex-col overflow-hidden rounded-lg border border-border-strong bg-panel text-[13px] text-foreground shadow-[0_8px_28px_rgb(0_0_0/0.22)] ${align === 'right' ? 'right-0 origin-bottom-right' : 'left-0 origin-bottom-left'}`}
+          className={`glass absolute z-30 flex glass-strong ${below ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} max-h-[min(640px,80vh)] animate-lift flex-col overflow-hidden rounded-plate text-[13px] text-foreground ${origin}`}
         >
           {children(() => setOpen(false))}
         </div>

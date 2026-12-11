@@ -2,7 +2,6 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   ClipboardPaste,
-  Container,
   Globe,
   Copy,
   CopyPlus,
@@ -51,12 +50,16 @@ import {
 
 import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
+import { DockerIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
 import { useIconUrl } from '@/lib/fileIcons';
 import { excluder, outermost, sorted } from '@/lib/fileTree';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
 import { serveFile } from '@/lib/native';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
+import { FILE_MANAGER, isMac } from '@/lib/platform';
 import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -93,6 +96,27 @@ let clipboard: { projectId: string; paths: string[]; cut: boolean } | null = nul
 
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
 
+type Listings = Map<string, Listing>;
+
+/** The listings without these paths (and what is inside them): what a move or the Trash will leave. */
+function without(listings: Listings, paths: string[]): Listings {
+  const gone = (path: string) => paths.some((p) => path === p || path.startsWith(`${p}/`));
+  return new Map([...listings].map(([dir, l]) => [dir, Array.isArray(l) ? l.filter((e) => !gone(e.path)) : l]));
+}
+
+/** The listings with this entry in its folder, if that folder is listed. */
+function withEntry(listings: Listings, entry: FileEntry): Listings {
+  const dir = parentOf(entry.path);
+  const listing = listings.get(dir);
+  if (!Array.isArray(listing) || listing.some((e) => e.path === entry.path)) return listings;
+  return new Map(listings).set(dir, [...listing, entry]);
+}
+
+const entryAt = (listings: Listings, path: string): FileEntry | undefined => {
+  const listing = listings.get(parentOf(path));
+  return Array.isArray(listing) ? listing.find((e) => e.path === path) : undefined;
+};
+
 /** The folder an action on an entry works in: the folder itself, a file's own folder, or the root. */
 function folderOf(target: FileEntry | null): string {
   if (!target) return '';
@@ -124,7 +148,10 @@ export function FileExplorer({
   onOpenChanges,
   activeFile = null,
   openFiles = [],
+  side = 'right',
 }: {
+  /** Which side of the window it stands on: `explorer.side` in settings.json, the right by default. */
+  side?: 'left' | 'right';
   /** The files open in the editor (search: open editors only, and files kept from replace while unsaved). */
   openFiles?: { path: string; dirty: boolean }[];
   project: Project;
@@ -163,7 +190,6 @@ export function FileExplorer({
   const importsOnMove = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
   const [dropDir, setDropDir] = useState<string | null>(null);
   const openTimer = useRef(-1);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
@@ -216,7 +242,7 @@ export function FileExplorer({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- when the shown file changes
   }, [activeFile, autoReveal, view]);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const { openMenu, confirm } = useOverlay();
+  const { openMenu, openMenuAt, confirm } = useOverlay();
   // The session chosen on the left, or the project's folder.
   const root = project.workspace ?? project.path;
 
@@ -313,34 +339,45 @@ export function FileExplorer({
     else onOpenFile(entry.path, { pin: true });
   }
 
+  /** Opens something outside AVA (an editor, Terminal); a failure says why in a toast. */
   async function run(task: () => Promise<void>) {
-    try {
-      await task();
-    } catch (e) {
-      setListings((m) => new Map(m).set('', { error: errorMessage(e) }));
-    }
+    await optimistic({ call: task, error: 'Couldn’t open it' });
   }
 
-  /** Runs a change to the files, then lists again what it touched. */
+  /**
+   * Runs a change to the files, then lists again what it touched. `guess` shows it in the tree at once; a failure says
+   * why in a toast, with Retry, and the folders, listed again, put the tree back.
+   */
   async function change(
+    error: string,
     task: () => Promise<unknown>,
-    pick?: (result: unknown) => string | undefined,
-    record?: (result: unknown) => Undo | null,
+    {
+      pick,
+      record,
+      guess,
+    }: {
+      pick?: (result: unknown) => string | undefined;
+      record?: (result: unknown) => Undo | null;
+      guess?: (listings: Listings) => Listings;
+    } = {},
   ) {
-    try {
-      const result = await task();
-      refresh();
-      const done = record?.(result);
-      if (done) undo.current = [...undo.current.slice(-49), done];
-      if (done?.kind === 'move')
-        void followImports(done.moves, false).then((followed) => {
-          done.imports = followed;
-        });
-      const path = pick?.(result);
-      if (path) select(path);
-    } catch (e) {
-      setActionError(errorMessage(e));
-    }
+    let result: unknown;
+    const saved = await optimistic({
+      apply: () => guess && setListings(guess),
+      call: async () => (result = await task()),
+      rollback: refresh,
+      error,
+    });
+    if (!saved) return;
+    refresh();
+    const done = record?.(result);
+    if (done) undo.current = [...undo.current.slice(-49), done];
+    if (done?.kind === 'move')
+      void followImports(done.moves, false).then((followed) => {
+        done.imports = followed;
+      });
+    const path = pick?.(result);
+    if (path) select(path);
   }
 
   /**
@@ -367,7 +404,7 @@ export function FileExplorer({
       if (changed.length) refresh();
       return true;
     } catch (e) {
-      setActionError(errorMessage(e));
+      notify.error('Couldn’t update the imports', e);
       return false;
     }
   }
@@ -395,10 +432,9 @@ export function FileExplorer({
     const moving = copy ? paths : paths.filter((p) => parentOf(p) !== dir && dir !== p && !dir.startsWith(`${p}/`));
     if (!moving.length) return;
     if (dir) toggle(dir, true);
-    void change(
-      () => api.pasteEntries(project.id, moving, dir, !copy),
-      (r) => (Array.isArray(r) && typeof r[0] === 'string' ? r[0] : undefined),
-      (r) => {
+    void change(copy ? 'Couldn’t paste' : 'Couldn’t move', () => api.pasteEntries(project.id, moving, dir, !copy), {
+      pick: (r) => (Array.isArray(r) && typeof r[0] === 'string' ? r[0] : undefined),
+      record: (r) => {
         if (!Array.isArray(r)) return null;
         const to = r.filter((x): x is string => typeof x === 'string');
         if (copy) return { kind: 'create', paths: to };
@@ -407,18 +443,34 @@ export function FileExplorer({
           moves: moving.flatMap((from, i): [string, string][] => (to[i] && to[i] !== from ? [[from, to[i]]] : [])),
         };
       },
-    );
+      // A move shows at once: the rows leave their folder for the new one. A copy waits for its new names.
+      guess: copy
+        ? undefined
+        : (listings) =>
+            moving.reduce(
+              (next, from) => {
+                const entry = entryAt(listings, from);
+                const path = dir ? `${dir}/${baseName(from)}` : baseName(from);
+                return entry ? withEntry(next, { ...entry, path }) : next;
+              },
+              without(listings, moving),
+            ),
+    });
   }
 
   async function remove(paths: string[]) {
     const one = paths.length === 1 ? baseName(paths[0] ?? '') : null;
     const ok = await confirm({
       title: one ? `Move ${one} to the Trash?` : `Move ${paths.length} items to the Trash?`,
-      body: 'You can put them back from the Trash in Finder.',
+      body: `You can put them back from the Trash in ${FILE_MANAGER}.`,
       confirmLabel: 'Move to Trash',
       danger: true,
     });
-    if (ok) void change(() => api.trashEntries(project.id, paths));
+    if (ok) {
+      void change('Couldn’t move to the Trash', () => api.trashEntries(project.id, paths), {
+        guess: (listings) => without(listings, paths),
+      });
+    }
   }
 
   /** ⌘Z: moves and renames go back; new files and copies go to the Trash (after asking). */
@@ -440,29 +492,55 @@ export function FileExplorer({
     undo.current = undo.current.slice(0, -1);
     if (last.kind === 'move') {
       const back = last.moves.map(([from, to]): [string, string] => [to, from]).reverse();
-      void change(
-        () => api.moveEntries(project.id, back),
-        () => last.moves[0]?.[0],
-      ).then(() => (last.imports ? followImports(back, true) : false));
-    } else void change(() => api.trashEntries(project.id, last.paths));
+      void change('Couldn’t undo the move', () => api.moveEntries(project.id, back), {
+        pick: () => last.moves[0]?.[0],
+      }).then(() => (last.imports ? followImports(back, true) : false));
+    } else {
+      void change('Couldn’t undo', () => api.trashEntries(project.id, last.paths), {
+        guess: (listings) => without(listings, last.paths),
+      });
+    }
   }
 
-  /** Files dropped from Finder: copied into the folder. Folders are not (the drop holds their name only). */
-  async function importDropped(files: File[], folders: number, dir: string) {
+  /** Files and folders dropped from Finder, copied into the folder (a folder with everything inside it). */
+  async function importDropped(entries: FileSystemEntry[], dir: string) {
     if (dir) toggle(dir, true);
     const made: string[] = [];
     try {
-      for (const file of files)
-        made.push(await api.importFile(project.id, dir, file.name, new Uint8Array(await file.arrayBuffer())));
+      for (const entry of entries) made.push(...(await importEntry(entry, dir)));
     } catch (e) {
-      setActionError(errorMessage(e));
+      notify.error('Couldn’t copy the dropped files', e);
     }
-    if (folders) setActionError(`Folders from Finder are not copied yet (${folders} skipped): copy them in Finder.`);
     refresh();
     if (made.length) {
       undo.current = [...undo.current.slice(-49), { kind: 'create', paths: made }];
       select(made[0] ?? '');
     }
+  }
+
+  /** One dropped entry; resolves to the top path it made (a folder counts once, undo trashes it whole). */
+  async function importEntry(entry: FileSystemEntry, dir: string): Promise<string[]> {
+    if (entry.isFile) {
+      const file = await new Promise<File>((ok, fail) => (entry as FileSystemFileEntry).file(ok, fail));
+      return [await api.importFile(project.id, dir, file.name, new Uint8Array(await file.arrayBuffer()))];
+    }
+    const top = await api.importFolder(project.id, dir, entry.name);
+    const children = await new Promise<FileSystemEntry[]>((ok, fail) => {
+      const reader = (entry as FileSystemDirectoryEntry).createReader();
+      const all: FileSystemEntry[] = [];
+      // readEntries returns its results in batches until it gives an empty one.
+      const next = () =>
+        reader.readEntries((batch) => {
+          if (batch.length === 0) ok(all);
+          else {
+            all.push(...batch);
+            next();
+          }
+        }, fail);
+      next();
+    });
+    for (const child of children) await importEntry(child, top);
+    return [top];
   }
 
   /** A drag over a row or the tree: where it would land, highlighted; a closed folder opens after a moment. */
@@ -499,13 +577,12 @@ export function FileExplorer({
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
     event.stopPropagation();
-    const items = [...event.dataTransfer.items];
-    const folders = items.filter((item) => item.webkitGetAsEntry()?.isDirectory).length;
-    const files = items
-      .filter((item) => item.kind === 'file' && !item.webkitGetAsEntry()?.isDirectory)
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    void importDropped(files, folders, dir);
+    // Entries must be taken during the event: the drop's items are gone afterwards.
+    const entries = [...event.dataTransfer.items]
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.webkitGetAsEntry())
+      .filter((entry): entry is FileSystemEntry => entry !== null);
+    void importDropped(entries, dir);
   }
 
   function openInItems(path: string, dir: boolean): MenuItem[] {
@@ -538,6 +615,11 @@ export function FileExplorer({
   function menu(event: ReactMouseEvent, entry: FileEntry) {
     if (!root) return;
     if (!picked.has(entry.path)) select(entry.path);
+    openMenu(event, entryItems(entry, root));
+  }
+
+  /** An entry's menu, as VS Code's explorer: new, clipboard, copy its path, open it elsewhere, rename, delete. */
+  function entryItems(entry: FileEntry, root: string): MenuItem[] {
     const targets = targetsOf(entry.path);
     const absolute = `${root}/${entry.path}`;
     const canPaste = clipboard?.projectId === project.id;
@@ -552,7 +634,7 @@ export function FileExplorer({
       onSelect,
       shortcut: keys ? shortcutLabel(keys) : undefined,
     });
-    openMenu(event, [
+    return [
       item('New file', FilePlus2, () => startNew(entry, false)),
       item('New folder', FolderPlus, () => startNew(entry, true)),
       'separator',
@@ -563,22 +645,27 @@ export function FileExplorer({
         'Duplicate',
         CopyPlus,
         () =>
-          void change(
-            () => api.duplicateEntry(project.id, entry.path),
-            (r) => (typeof r === 'string' ? r : undefined),
-            (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
-          ),
+          void change('Couldn’t duplicate', () => api.duplicateEntry(project.id, entry.path), {
+            pick: (r) => (typeof r === 'string' ? r : undefined),
+            record: (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+          }),
         'mod+d',
       ),
       'separator',
       item('Copy path', Link, () => void navigator.clipboard.writeText(absolute), 'mod+alt+c'),
       item('Copy relative path', Link, () => void navigator.clipboard.writeText(entry.path), 'mod+alt+shift+c'),
+      item('Copy name', Link, () => void navigator.clipboard.writeText(entry.name)),
       'separator',
       ...(entry.dir ? [] : [item('Open', PanelTop, () => onOpenFile(entry.path, { pin: true }))]),
       ...(/\.html?$/i.test(entry.name) ? [item('Open in browser', Globe, () => void openServed(entry.path))] : []),
       ...(entry.dir ? [item('Open in terminal', SquareTerminal, () => onTerminal(null, entry.name, entry.path))] : []),
       { label: 'Open in', icon: ExternalLink, submenu: openInItems(entry.path, entry.dir) },
-      item('Reveal in Finder', FolderSearch, () => void revealItemInDir(absolute), 'mod+alt+r'),
+      item(
+        isMac ? 'Reveal in Finder' : 'Show in Files',
+        FolderSearch,
+        () => void revealItemInDir(absolute),
+        'mod+alt+r',
+      ),
       'separator',
       { ...item('Rename', Pencil, () => setEditing({ kind: 'rename', path: entry.path })), shortcut: '↩' },
       {
@@ -590,7 +677,7 @@ export function FileExplorer({
         ),
         danger: true,
       },
-    ]);
+    ];
   }
 
   /** The tree's empty space: the folder itself. */
@@ -604,7 +691,11 @@ export function FileExplorer({
         ? [{ label: 'Paste', icon: ClipboardPaste, shortcut: shortcutLabel('mod+v'), onSelect: () => paste(null) }]
         : []),
       'separator',
-      { label: 'Reveal in Finder', icon: FolderSearch, onSelect: () => void revealItemInDir(root) },
+      {
+        label: isMac ? 'Reveal in Finder' : 'Show in Files',
+        icon: FolderSearch,
+        onSelect: () => void revealItemInDir(root),
+      },
       { label: 'Open in terminal', icon: SquareTerminal, onSelect: () => onTerminal(null, 'Terminal') },
       {
         label: 'Open in Terminal.app',
@@ -619,7 +710,7 @@ export function FileExplorer({
     try {
       onBrowser(await serveFile(project.id, path), baseName(path));
     } catch (e) {
-      setActionError(errorMessage(e));
+      notify.error('Couldn’t open it in the browser', e);
     }
   }
 
@@ -631,20 +722,31 @@ export function FileExplorer({
     if (!current || !name) return;
     if (current.kind === 'rename') {
       if (name === baseName(current.path)) return;
-      void change(
-        () => api.renameEntry(project.id, current.path, name),
-        (r) => (typeof r === 'string' ? r : undefined),
-        (r) => (typeof r === 'string' && r !== current.path ? { kind: 'move', moves: [[current.path, r]] } : null),
-      );
-    } else {
-      void change(
-        () => api.createEntry(project.id, current.dir, name, current.folder),
-        (r) => {
-          if (typeof r !== 'string') return undefined;
-          if (!current.folder) onOpenFile(r, { pin: true });
-          return r;
+      const dir = parentOf(current.path);
+      const path = dir ? `${dir}/${name}` : name;
+      void change(`Couldn’t rename ${baseName(current.path)}`, () => api.renameEntry(project.id, current.path, name), {
+        pick: (r) => (typeof r === 'string' ? r : undefined),
+        record: (r) =>
+          typeof r === 'string' && r !== current.path ? { kind: 'move', moves: [[current.path, r]] } : null,
+        guess: (listings) => {
+          const entry = entryAt(listings, current.path);
+          return entry ? withEntry(without(listings, [current.path]), { ...entry, name, path }) : listings;
         },
-        (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+      });
+    } else {
+      const path = current.dir ? `${current.dir}/${name}` : name;
+      void change(
+        current.folder ? 'Couldn’t create the folder' : 'Couldn’t create the file',
+        () => api.createEntry(project.id, current.dir, name, current.folder),
+        {
+          pick: (r) => {
+            if (typeof r !== 'string') return undefined;
+            if (!current.folder) onOpenFile(r, { pin: true });
+            return r;
+          },
+          record: (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+          guess: (listings) => withEntry(listings, { name, path, dir: current.folder, symlink: false }),
+        },
       );
     }
   }
@@ -665,7 +767,11 @@ export function FileExplorer({
     };
     const mod = event.metaKey || event.ctrlKey;
     if (editing) return;
-    if (row && (event.key === 'Enter' || event.key === 'F2') && !mod) {
+    if (row && root && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      // The selected row's menu, under its name.
+      const box = tree.current?.querySelector(`[data-path="${CSS.escape(row.entry.path)}"]`)?.getBoundingClientRect();
+      if (box) openMenuAt(box.left + 24, box.bottom, entryItems(row.entry, root));
+    } else if (row && (event.key === 'Enter' || event.key === 'F2') && !mod) {
       // As VS Code on a Mac: Enter renames, ⌘↓ opens.
       setEditing({ kind: 'rename', path: row.entry.path });
     } else if (row && mod && event.key === 'ArrowDown') open(row.entry);
@@ -678,11 +784,10 @@ export function FileExplorer({
     else if (row && mod && event.key.toLowerCase() === 'x') copyTo(targetsOf(row.entry.path), true);
     else if (mod && event.key.toLowerCase() === 'v') paste(row?.entry ?? null);
     else if (row && mod && event.key.toLowerCase() === 'd')
-      void change(
-        () => api.duplicateEntry(project.id, row.entry.path),
-        (r) => (typeof r === 'string' ? r : undefined),
-        (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
-      );
+      void change('Couldn’t duplicate', () => api.duplicateEntry(project.id, row.entry.path), {
+        pick: (r) => (typeof r === 'string' ? r : undefined),
+        record: (r) => (typeof r === 'string' ? { kind: 'create', paths: [r] } : null),
+      });
     else if (row && mod && event.altKey && event.code === 'KeyC')
       void navigator.clipboard.writeText(event.shiftKey ? row.entry.path : `${root}/${row.entry.path}`);
     else if (row && mod && event.altKey && event.code === 'KeyR') void revealItemInDir(`${root}/${row.entry.path}`);
@@ -710,7 +815,8 @@ export function FileExplorer({
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     const onMove = (e: PointerEvent) => {
-      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + startX - e.clientX));
+      const moved = side === 'left' ? e.clientX - startX : startX - e.clientX;
+      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + moved));
       setWidth(next);
       localStorage.setItem('ava.explorer.width', String(next));
     };
@@ -728,7 +834,9 @@ export function FileExplorer({
     <aside
       aria-label="Files"
       style={{ width }}
-      className="relative flex shrink-0 animate-slide-in flex-col border-l border-border"
+      className={`relative mr-2 mb-0.5 flex shrink-0 animate-slide-in flex-col rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] ${
+        side === 'right' ? 'ml-1' : ''
+      }`}
     >
       <div
         role="separator"
@@ -739,7 +847,7 @@ export function FileExplorer({
           setWidth(264);
           localStorage.removeItem('ava.explorer.width');
         }}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
+        className={`absolute inset-y-0 z-10 w-2 cursor-col-resize hover:bg-accent/30 ${side === 'left' ? '-right-[7px]' : '-left-[7px]'}`}
       />
 
       {root && (
@@ -752,7 +860,7 @@ export function FileExplorer({
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
               { id: 'run', label: 'Run', icon: Play },
-              { id: 'docker', label: 'Docker', icon: Container },
+              { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
             compact
@@ -760,13 +868,13 @@ export function FileExplorer({
         </div>
       )}
 
-      <div className={`h-9 shrink-0 items-center gap-1 pr-1.5 pl-3 ${view === 'docker' ? 'hidden' : 'flex'}`}>
-        <span className="max-w-[60%] shrink-0 truncate text-xs font-medium" title={root ?? undefined}>
+      <div className={`h-8 shrink-0 items-center gap-2 pr-1.5 pl-3.5 ${view === 'docker' ? 'hidden' : 'flex'}`}>
+        <span className="max-w-[60%] shrink-0 truncate text-xs font-semibold" title={root ?? undefined}>
           {root ? baseName(root) : 'Files'}
         </span>
         {status?.branch && (
-          <span className="flex min-w-0 items-center gap-1 text-xs text-muted" title={status.branch}>
-            <GitBranch className="size-3.5 shrink-0" />
+          <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-faint" title={status.branch}>
+            <GitBranch aria-hidden className="size-3 shrink-0" />
             <span className="truncate">{status.branch}</span>
           </span>
         )}
@@ -810,6 +918,7 @@ export function FileExplorer({
       {view === 'changes' && root && (
         <SourceControl
           project={project}
+          actions={actions}
           refreshKey={status}
           onChanged={refresh}
           pickBranch={request?.branches ? request.at : null}
@@ -841,7 +950,7 @@ export function FileExplorer({
                 else tree.current?.focus();
               }
             }}
-            className="h-7 w-full rounded-md border border-border bg-window px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent"
+            className="h-7 w-full rounded-control border border-border-strong bg-panel px-2 pr-7 text-xs outline-none placeholder:text-faint focus:border-accent focus:ring-3 focus:ring-accent/20"
           />
           <button
             type="button"
@@ -864,18 +973,6 @@ export function FileExplorer({
         <p className="px-3 py-2 text-xs text-danger">{rootListing.error}</p>
       )}
 
-      {actionError && (
-        <div
-          role="alert"
-          className="mx-2 mb-1.5 flex items-start gap-2 rounded-md bg-danger/10 px-2 py-1.5 text-xs text-danger"
-        >
-          <span className="flex-1">{actionError}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)}>
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
-
       {view === 'files' && root && (
         <div
           ref={tree}
@@ -892,7 +989,7 @@ export function FileExplorer({
             }
           }}
           onDrop={(e) => drop(e, '')}
-          className={`min-h-0 flex-1 overflow-auto pb-2 outline-none ${dropDir === '' ? 'bg-accent/5 ring-1 ring-accent/40 ring-inset' : ''}`}
+          className={`min-h-0 flex-1 overflow-auto px-1.5 pb-2 outline-none ${dropDir === '' ? 'bg-accent/5 ring-1 ring-accent/40 ring-inset' : ''}`}
         >
           {editing?.kind === 'new' && editing.dir === '' && (
             <NameInput depth={0} folder={editing.folder} initial="" onDone={commitName} />
@@ -953,8 +1050,8 @@ export function FileExplorer({
                   onDragOver={(e) => dragOver(e, entry.dir ? entry.path : parentOf(entry.path))}
                   onDrop={(e) => drop(e, entry.dir ? entry.path : parentOf(entry.path))}
                   style={{ paddingLeft: depth * 12 + 6 }}
-                  className={`flex h-6 cursor-pointer items-center gap-1.5 pr-2 text-[13px] ${
-                    picked.has(entry.path) || selected === entry.path ? 'bg-active' : 'hover:bg-hover/70'
+                  className={`flex h-row-tree cursor-pointer items-center gap-1.5 rounded-[7px] pr-2 text-[13px] ${
+                    picked.has(entry.path) || selected === entry.path ? 'bg-accent-soft' : 'hover:bg-hover'
                   } ${dropDir !== null && dropDir !== '' && (entry.path === dropDir || entry.path.startsWith(`${dropDir}/`)) ? 'bg-accent/10' : ''}`}
                 >
                   {entry.dir ? (
@@ -1085,7 +1182,7 @@ function NameInput({
   onDone: (name: string) => void;
 }) {
   return (
-    <div style={{ paddingLeft: depth * 12 + 6 }} className="flex h-6 items-center gap-1.5 pr-2 text-[13px]">
+    <div style={{ paddingLeft: depth * 12 + 6 }} className="flex h-row-tree items-center gap-1.5 pr-2 text-[13px]">
       <span className="size-3.5 shrink-0" />
       {folder ? <Folder className="size-4 shrink-0 text-muted" /> : <File className="size-4 shrink-0 text-muted" />}
       <NameField initial={initial} onDone={onDone} />

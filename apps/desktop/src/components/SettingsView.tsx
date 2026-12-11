@@ -4,43 +4,63 @@ import DOMPurify from 'dompurify';
 import {
   Bot,
   ChartColumn,
+  Check,
+  ChevronsUpDown,
   Code2,
-  Coffee,
+  Copy,
   Download,
   ExternalLink,
-  Mic,
-  ScrollText,
   FolderCog,
-  Gamepad2,
   GitCommitHorizontal,
+  Globe,
+  History,
   Info,
-  Link2,
+  Keyboard,
+  LogOut,
   type LucideIcon,
+  Mic,
   Palette,
+  PawPrint,
   Plug,
+  RefreshCw,
+  ScrollText,
   Search,
+  Settings2,
+  Smartphone,
   Smile,
+  Sparkles,
+  SquareKanban,
   SquareTerminal,
+  Users,
   X,
 } from 'lucide-react';
 import { marked } from 'marked';
-import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
+import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   AGENT_NAMES,
   type AppRelease,
   type BranchBuild,
   type KeepAwakeStatus,
+  type MacosPermission,
+  type MacosPermissionId,
+  type MacosPermissionStatus,
   type Project,
+  type SharedRole,
   type SpeechStatus,
   api,
   errorMessage,
 } from '@/lib/api';
-import { AUTOCOMPLETE_KEY, AUTOFETCH_KEY, loadSettings, useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { AUTOFETCH_KEY, useSettingValue, useSettingsFile, useUserSettingValue } from '@/lib/appearance';
+import { DiscordIcon, RailwayIcon } from '@/lib/brandIcons';
+import { shortcutLabel } from '@/lib/commands';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
+import { formatAgo, shortPath } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
-import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
-import { SOUND_KEY } from '@/lib/sessionActivity';
+import { notify } from '@/lib/notify';
+import { optimistic } from '@/lib/optimistic';
+import { keyLabel, isMac } from '@/lib/platform';
+import { repoServices } from '@/lib/repos';
 import {
   AGENT_KEY,
   CLAUDE_MODES,
@@ -49,101 +69,479 @@ import {
   CODEX_MODES,
   sessionAgent,
 } from '@/lib/sessionAgent';
+import { connecting, refreshShared, useShared } from '@/lib/shared';
 import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 
-import { AgentList } from './AgentsView';
-import { AppearanceSettings, Toggle } from './AppearanceSettings';
+import { AgentSettings, SESSION_AGENTS, SessionSettings } from './AgentSettings';
+import { AiSettings } from './AiSettings';
+import { AppearanceSettings, SettingsFileBanner } from './AppearanceSettings';
+import { SelectedAppIcon } from './AppIconImage';
 import { AvaSkillsCard } from './AvaSkillsCard';
 import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
-import { CommitSettings, CommitWriting, Field } from './CommitSettings';
+import { BrowserSettings } from './BrowserSettings';
+import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
+import { EditorSettings } from './EditorSettings';
 import { GitHubMark } from './GitHubMark';
-import { Logo } from './Logo';
-import { MarkdownEditor } from './MarkdownEditor';
+import { IntegrationsSettings } from './IntegrationsSettings';
+import { LoginAvatar } from './LoginAvatar';
+import { useOverlay } from './Overlay';
+import { CompanionSettings } from './pets/CompanionSettings';
+import { ProjectHistory } from './ProjectHistory';
+import { ProjectLogo } from './ProjectLogo';
+import { RailwayLink } from './RailwayView';
+import { Card, FieldSelect, Row, Section, Toggle, ToggleRow, save } from './SettingsParts';
+import { ShortcutSettings } from './ShortcutSettings';
+import { SimulatorSettings } from './SimulatorSettings';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { Tabs } from './Tabs';
-import { Button, IconButton, Input, Select } from './ui';
+import { TerminalSettings } from './TerminalSettings';
+import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
 
 export type SettingsSection =
   | 'project'
-  | 'accounts'
+  | 'projectIntegrations'
+  | 'allIntegrations'
+  | 'history'
+  | 'general'
+  | 'appearance'
+  | 'companion'
+  | 'shortcuts'
   | 'agents'
   | 'sessions'
-  | 'integrations'
   | 'usage'
+  | 'integrations'
   | 'editor'
-  | 'dictation'
+  | 'ai'
+  | 'terminal'
   | 'git'
   | 'gitmoji'
-  | 'appearance'
-  | 'awake'
+  | 'browser'
+  | 'simulator'
+  | 'dictation'
+  | 'accounts'
+  | 'railway'
   | 'discord'
   | 'updates'
   | 'patchNotes'
   | 'about';
 
-type NavItem = { id: SettingsSection; label: string; icon: LucideIcon; keywords: string };
+type NavItem = {
+  id: SettingsSection;
+  label: string;
+  /** One line under the page's title: what it holds. */
+  detail?: ReactNode;
+  icon: LucideIcon | ComponentType<{ className?: string }>;
+  /** Other words people search the page by. */
+  keywords: string;
+  /**
+   * The page's settings as their rows and sections name them, each with its synonyms after a `|`: the search lists
+   * the ones that match and scrolls to the one picked.
+   */
+  settings: string[];
+  /** Galleries and tables get the whole width; forms keep a readable column. */
+  wide?: boolean;
+};
 
-/** Short pages, one subject each; the search also reads their keywords. */
+/** The pages, in the order people look for them, as Orca sorts its own. */
 const NAV: { group: string; items: NavItem[] }[] = [
-  { group: 'Account', items: [{ id: 'accounts', label: 'GitHub', icon: Link2, keywords: 'account gh token login' }] },
+  {
+    group: 'App',
+    items: [
+      {
+        id: 'general',
+        label: 'General',
+        detail: 'Where your settings live, keeping this Mac awake, and the access AVA needs.',
+        icon: Settings2,
+        keywords: 'settings.json mac system',
+        settings: [
+          'Keep this Mac awake|sleep caffeinate awake',
+          'macOS permissions|accessibility screen recording microphone full disk access automation privacy tcc',
+        ],
+      },
+      {
+        id: 'appearance',
+        label: 'Appearance',
+        detail: (
+          <>
+            How AVA looks. Saved in <span className="font-mono text-xs">settings.json</span>.
+          </>
+        ),
+        icon: Palette,
+        keywords: 'look',
+        wide: true,
+        settings: [
+          'Theme|dark light mode colours colors system',
+          'When macOS is light|preferred theme',
+          'When macOS is dark|preferred theme',
+          'Editor themes|github dracula nord catppuccin monokai solarized tokyo',
+          'Accent|colour color highlight',
+          'Project light|wash glow tint project colour',
+          'Translucency|glass blur transparency solid subtle',
+          'Density|compact comfortable rows spacing',
+          'Interface font|typeface',
+          'Text size|font size bigger smaller',
+          'Zoom|scale',
+          'Code font|monospace',
+          'Code size',
+          'Ligatures',
+          'App icon|dock',
+        ],
+      },
+      {
+        id: 'companion',
+        label: 'Companion',
+        detail: 'The pet in the corner, and the ones your agents bring.',
+        icon: PawPrint,
+        keywords: 'pet petdex buddy mascot',
+        wide: true,
+        settings: [
+          'Show the companion|pet corner',
+          'Size',
+          'Pets|petdex install favourites star gallery',
+          "Agents' pets|team members",
+        ],
+      },
+      {
+        id: 'shortcuts',
+        label: 'Shortcuts',
+        detail: 'Every command and its keys. Saved in keybindings.json.',
+        icon: Keyboard,
+        keywords: 'keybindings hotkeys keys keyboard',
+        wide: true,
+        settings: ['Keyboard shortcuts|keybindings.json'],
+      },
+    ],
+  },
   {
     group: 'Agents',
     items: [
-      { id: 'agents', label: 'Coding agents', icon: Bot, keywords: 'claude codex cursor accounts login quota' },
+      {
+        id: 'agents',
+        label: 'Agents',
+        detail: 'The coding agents on this Mac, the one a session starts with, and how it shows.',
+        icon: Bot,
+        keywords: 'claude code codex cursor antigravity kilo coding agents',
+        settings: [
+          'Default agent|session agent',
+          'Start it when a project opens|launch',
+          'Terminal or chat|interface cli chat view',
+          'Per agent|interface',
+          'Installed agents|accounts login sign in quota',
+        ],
+      },
       {
         id: 'sessions',
         label: 'Sessions',
+        detail: 'What agents may do without asking, and what happens after a crash.',
         icon: SquareTerminal,
-        keywords: 'worktree permissions approvals resume crash',
+        keywords: 'worktree',
+        settings: [
+          'Permissions|approvals ask yolo bypass dangerously',
+          'Claude Code permissions',
+          'Codex permissions|approvals sandbox',
+          'Play a sound when an agent finishes|chime notification sound',
+          'After a crash or restart|resume restart',
+          'Resume message|prompt',
+        ],
+      },
+      {
+        id: 'usage',
+        label: 'Usage and costs',
+        detail: 'What the agents spent, from their own logs, at API prices.',
+        icon: ChartColumn,
+        keywords: 'tokens spend cost limits quota money',
+        wide: true,
+        settings: [],
       },
       {
         id: 'integrations',
-        label: 'Integrations',
-        icon: Plug,
+        label: 'Boards and skills',
+        detail: 'The task boards and skills your agents use.',
+        icon: SquareKanban,
         keywords: 'mcp boards tasks server skills draft memory',
+        settings: ['Task boards for agents|mcp server', 'Who writes where|access linked boards', 'Skills for agents'],
       },
-      { id: 'usage', label: 'Usage and costs', icon: ChartColumn, keywords: 'tokens spend cost limits hermes' },
     ],
   },
   {
     group: 'Code',
     items: [
-      { id: 'editor', label: 'Editor', icon: Code2, keywords: 'autocomplete ollama open files cursor vscode' },
-      { id: 'dictation', label: 'Dictation', icon: Mic, keywords: 'voice speech to text stt whisper microphone' },
-      { id: 'git', label: 'Git and commits', icon: GitCommitHorizontal, keywords: 'fetch commit message agent prompt' },
-      { id: 'gitmoji', label: 'Gitmoji', icon: Smile, keywords: 'emoji convention commit reference' },
+      {
+        id: 'editor',
+        label: 'Editor',
+        detail: 'The Code tab: saving, indentation, what the editor shows.',
+        icon: Code2,
+        keywords: 'code tab',
+        settings: [
+          'Auto save',
+          'Format on save|prettier formatter',
+          'Trim trailing spaces|whitespace',
+          'End files with a new line|final newline',
+          'Tab size|indent width',
+          'Indent with spaces|tabs',
+          'Detect indentation',
+          'Word wrap|wrap lines',
+          'Line numbers',
+          'Indent guides',
+          'Show spaces and tabs|whitespace render',
+          'Rulers|column',
+          'Block cursor',
+          'Blinking cursor',
+          'Close brackets and quotes|auto close',
+          'Suggestions as you type|autocomplete intellisense quick suggestions',
+          'Explorer side|left right file explorer',
+          'Reveal the open file|explorer',
+          'Sort order|explorer',
+          'File icons|material icon theme',
+          'Update imports when moving files|rename',
+          'Change markers|git gutter diff decorations',
+          'Inline blame|git blame',
+          'Open in another editor|vscode cursor zed external',
+        ],
+      },
+      {
+        id: 'ai',
+        label: 'AI completion',
+        detail: 'Suggestions as you type and inline edits, and where they come from.',
+        icon: Sparkles,
+        keywords: 'ai copilot cursor',
+        settings: [
+          'Tab completion|ghost text autocomplete inline suggestions copilot',
+          'Suggestions from',
+          'Delay',
+          'Timeout',
+          'Ollama model|local offline',
+          'Inline edit (Ctrl+K)|ctrl+k cmd+k edit',
+          'Provider|cursor copilot claude codex',
+          'Backup provider|fallback',
+          'Accounts|sign in copilot cursor',
+          'What leaves your Mac|privacy data',
+        ],
+      },
+      {
+        id: 'terminal',
+        label: 'Terminal',
+        detail: "Font, cursor, shell and keys of AVA's terminals.",
+        icon: SquareTerminal,
+        keywords: 'console shell',
+        settings: [
+          'Font',
+          'Font size',
+          'Line height',
+          'Cursor shape',
+          'Blinking cursor',
+          'Shell|zsh bash fish',
+          'Scrollback|history lines',
+          'Scroll speed|sensitivity',
+          'Copy on select|clipboard',
+          'Use Option as Meta|alt key',
+          'Shift+Enter adds a new line',
+          'Warn before pasting several lines|paste multiline',
+          'Bell',
+        ],
+      },
+      {
+        id: 'git',
+        label: 'Git',
+        detail: 'Fetching, and commit messages written by an agent.',
+        icon: GitCommitHorizontal,
+        keywords: 'commits source control',
+        settings: [
+          'Fetch automatically|autofetch remote',
+          'Commit messages|ai write commit',
+          'Model',
+          'Commit rules|skill',
+          'Prompt',
+        ],
+      },
+      {
+        id: 'gitmoji',
+        label: 'Gitmoji',
+        detail: 'The emoji each kind of commit starts with.',
+        icon: Smile,
+        keywords: 'emoji commit convention reference',
+        wide: true,
+        settings: [],
+      },
+      {
+        id: 'browser',
+        label: 'Browser',
+        detail: "The built-in browser's home page, search and links.",
+        icon: Globe,
+        keywords: 'web',
+        settings: ['Home page|new tab', 'Search engine|google duckduckgo', 'Open terminal links in AVA|links'],
+      },
+      {
+        id: 'simulator',
+        label: 'Simulator',
+        detail: 'iOS and Android simulators beside the code.',
+        icon: Smartphone,
+        keywords: 'ios iphone ipad android emulator mobile xcode',
+        settings: [
+          'Xcode|ios',
+          'Android SDK|emulator adb android_home',
+          'Simulator app',
+          'Device|iphone default',
+          'Address to open|localhost url',
+          'Screen refresh|fps frame rate',
+        ],
+      },
+      {
+        id: 'dictation',
+        label: 'Dictation',
+        detail: 'Speech to text on this Mac, with whisper.cpp.',
+        icon: Mic,
+        keywords: 'voice speech to text stt microphone',
+        settings: ['Dictation|whisper', 'whisper.cpp|install homebrew', 'Language', 'Speech model|whisper model'],
+      },
     ],
   },
   {
-    group: 'App',
+    group: 'Integrations',
     items: [
-      { id: 'appearance', label: 'Appearance', icon: Palette, keywords: 'theme dark light font zoom' },
-      { id: 'awake', label: 'Keep awake', icon: Coffee, keywords: 'sleep caffeinate' },
-      { id: 'discord', label: 'Discord', icon: Gamepad2, keywords: 'presence status' },
-      { id: 'updates', label: 'Updates', icon: Download, keywords: 'channel experimental stable release notes' },
-      { id: 'patchNotes', label: 'Patch notes', icon: ScrollText, keywords: 'changelog releases what is new versions' },
-      { id: 'about', label: 'About', icon: Info, keywords: 'version' },
+      {
+        id: 'allIntegrations',
+        label: 'Services',
+        detail: 'Services every project can connect to.',
+        icon: Plug,
+        keywords:
+          'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
+        wide: true,
+        settings: [],
+      },
+      {
+        id: 'accounts',
+        label: 'GitHub',
+        detail: 'The GitHub account AVA uses, through the GitHub CLI.',
+        icon: GitHubIcon,
+        keywords: 'account gh token login',
+        settings: ['GitHub account|gh cli sign in'],
+      },
+      {
+        id: 'railway',
+        label: 'Railway',
+        detail: 'Railway projects linked to yours, for deploys.',
+        icon: RailwayIcon,
+        keywords: 'deploy hosting link',
+        settings: ['Link a project|railway project', 'Linked projects'],
+      },
+      {
+        id: 'discord',
+        label: 'Discord',
+        detail: 'What Discord shows while you work.',
+        icon: DiscordIcon,
+        keywords: 'rich presence status',
+        settings: [
+          'Discord status',
+          'Show my activity on Discord',
+          'Hide names|privacy',
+          'Status text|lines placeholders',
+          'Hide for|ignore',
+        ],
+      },
+    ],
+  },
+  {
+    group: 'AVA Code',
+    items: [
+      {
+        id: 'updates',
+        label: 'Updates',
+        detail: 'How AVA updates itself, and from which channel.',
+        icon: Download,
+        keywords: 'upgrade new version',
+        settings: [
+          'Update when AVA opens|auto update',
+          'Channel|stable experimental release candidate beta',
+          'Branch|develop',
+        ],
+      },
+      {
+        id: 'patchNotes',
+        label: 'Patch notes',
+        detail: 'What changed in each version.',
+        icon: ScrollText,
+        keywords: 'changelog releases what is new versions',
+        settings: [],
+      },
+      {
+        id: 'about',
+        label: 'About',
+        detail: 'AVA Code, its version and where it comes from.',
+        icon: Info,
+        keywords: 'version',
+        settings: [],
+      },
     ],
   },
 ];
 
+/** GitHub's mark sized as Lucide's icons. */
+function GitHubIcon({ className = '' }: { className?: string }) {
+  return <GitHubMark className={`p-px ${className}`} />;
+}
+
+type Hit = { item: NavItem; settings: string[] };
+
+/** The pages that match the search, each with the settings of it that match. */
+function search(groups: { group: string; items: NavItem[] }[], query: string) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  return groups.flatMap(({ group, items }) => {
+    const hits: Hit[] = items.flatMap((item) => {
+      const settings = item.settings.filter((s) => matches(s)).map((s) => s.split('|')[0] ?? s);
+      const page = matches(`${item.label} ${item.keywords} ${group}`);
+      return page || settings.length ? [{ item, settings }] : [];
+    });
+    return hits.length ? [{ group, hits }] : [];
+  });
+}
+
+/** Scrolls to a setting of the page shown and makes it blink once, once the page has drawn it. */
+function useReveal(section: SettingsSection, target: string | null) {
+  useEffect(() => {
+    if (!target) return undefined;
+    let tries = 0;
+    let timer = 0;
+    const find = () => {
+      const all = document.querySelectorAll<HTMLElement>('[data-setting]');
+      const element = [...all].find((e) => e.dataset.setting?.toLowerCase() === target.toLowerCase());
+      if (!element) {
+        if (++tries < 20) timer = window.setTimeout(find, 50);
+        return;
+      }
+      element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element.animate(
+        [
+          { backgroundColor: 'color-mix(in srgb, var(--color-accent) 14%, transparent)' },
+          { backgroundColor: 'transparent' },
+        ],
+        { duration: 1400, easing: 'ease-out' },
+      );
+    };
+    timer = window.setTimeout(find, 30);
+    return () => window.clearTimeout(timer);
+  }, [section, target]);
+}
+
 /**
- * Settings, as Discord shows them: a modal over nearly the whole window, the account and the sections on the left,
- * the chosen section on the right. Escape or the close button leave it.
+ * Settings, as Discord shows them: a modal over nearly the whole window, the pages on the left with a search that
+ * finds single settings, the chosen page on the right. Escape or the close button leave it.
  */
 export function SettingsModal({
   github,
   agents,
   projects,
   project = null,
-  initial = 'accounts',
+  initial = 'general',
   onClose,
+  onRepos,
 }: {
   github: GitHub;
   agents: Agents;
@@ -152,151 +550,243 @@ export function SettingsModal({
   project?: Project | null;
   initial?: SettingsSection;
   onClose: () => void;
+  /** Repositories to add, an organization to follow, a parent folder: on the project's overview. */
+  onRepos: (projectId: string, request: RepoRequest) => void;
 }) {
   const [section, setSection] = useState<SettingsSection>(initial);
+  const [target, setTarget] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const { account } = github;
-
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
+  // The project whose pages show: the open one at first, any other picked from the list.
+  const [chosenId, setChosenId] = useState(project?.id ?? projects[0]?.id ?? null);
+  const chosen = projects.find((p) => p.id === chosenId) ?? null;
+  useReveal(section, target);
+  // The sheet leaves in 150 ms before it goes; at once when the Mac asks for less motion.
+  const [leaving, setLeaving] = useState(false);
+  const close = useCallback(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onClose();
+      return;
+    }
+    setLeaving(true);
+    window.setTimeout(onClose, 150);
   }, [onClose]);
 
-  const q = query.trim().toLowerCase();
-  const nav = project
+  const searchField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+      // ⌘F finds a setting, as it finds text elsewhere.
+      if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        searchField.current?.focus();
+        searchField.current?.select();
+      }
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [close]);
+
+  const nav = chosen
     ? [
         {
-          group: 'Project',
+          group: chosen.id === project?.id ? 'This project' : 'Project',
           items: [
             {
               id: 'project' as const,
-              label: project.name,
+              label: chosen.name,
+              detail: 'Defaults for this project: its agent, accounts, permissions and commit messages.',
               icon: FolderCog,
-              keywords: 'this project override own default agent account',
+              keywords: `${chosen.name} this project override own`,
+              settings: [
+                'Default agent|session agent',
+                'Claude Code account',
+                'Codex account',
+                'Claude Code permissions',
+                'Codex permissions|approvals',
+                'Commit messages',
+                'Railway project|deploy link',
+              ],
+            },
+            {
+              id: 'projectIntegrations' as const,
+              label: 'Integrations',
+              detail: 'The services this project connects to, and their keys.',
+              icon: Plug,
+              keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes`,
+              wide: true,
+              settings: [],
+            },
+            {
+              id: 'history' as const,
+              label: 'History',
+              detail: 'Who changed what in this project, and when.',
+              icon: History,
+              keywords: `${chosen.name} audit log activity who changed what when`,
+              settings: [],
             },
           ],
         },
         ...NAV,
       ]
     : NAV;
-  const title = nav.flatMap((g) => g.items).find((i) => i.id === section)?.label ?? '';
+  const results = query.trim() ? search(nav, query) : null;
+  const current = nav.flatMap((g) => g.items).find((i) => i.id === section);
+  const inProject = section === 'project' || section === 'projectIntegrations' || section === 'history';
+  const title =
+    inProject && chosen && section !== 'project' ? `${chosen.name} › ${current?.label ?? ''}` : (current?.label ?? '');
+  const open = (id: SettingsSection, setting: string | null = null) => {
+    setSection(id);
+    setTarget(setting);
+  };
+
+  const pageButton = ({ id, label, icon: Icon }: NavItem) => (
+    <button
+      key={id}
+      type="button"
+      aria-current={section === id ? 'page' : undefined}
+      onClick={() => open(id)}
+      className={`flex h-7 w-full items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] ${
+        section === id
+          ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
+          : 'text-muted hover:bg-hover hover:text-foreground'
+      }`}
+    >
+      <Icon className="size-4 shrink-0" />
+      <span className="truncate">{label}</span>
+    </button>
+  );
+  const groupLabel = (text: string) => (
+    <span className="px-2 pt-3 pb-1 text-[11px] font-medium text-faint">{text}</span>
+  );
 
   return (
     <div
-      className="fixed inset-0 z-50 animate-fade bg-black/55 p-[max(24px,4vh)_max(24px,4vw)]"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      className={`fixed inset-0 z-50 bg-black/25 p-[max(24px,4vh)_max(24px,4vw)] backdrop-blur-[6px] dark:bg-black/45 ${leaving ? 'animate-fade-out' : 'animate-fade'}`}
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
+      {/* A glass sheet: the pages on the glass, the chosen one on an opaque plate inside it. */}
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="flex size-full animate-pop overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.4)]"
+        className={`glass relative mx-auto flex size-full max-w-[1040px] gap-2 rounded-sheet p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
       >
-        <nav
-          aria-label="Settings sections"
-          className="flex w-64 shrink-0 flex-col gap-3 border-r border-border bg-window/60 p-3"
-        >
-          <div className="flex items-center gap-3 px-1.5 py-1.5">
-            {account?.avatarUrl ? (
-              <img src={account.avatarUrl} alt="" className="size-10 squircle" />
-            ) : (
-              <span className="grid size-10 place-items-center bg-active squircle">
-                <GitHubMark className="size-5" />
-              </span>
-            )}
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">
-                {account ? (account.name ?? account.login) : 'Not connected'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSection('accounts')}
-                className="truncate text-left text-xs text-muted hover:text-foreground"
-              >
-                {account ? `@${account.login}` : 'Connect GitHub'}
-              </button>
-            </span>
-          </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
-            <Input
+        <nav aria-label="Settings sections" className="flex w-[232px] shrink-0 flex-col gap-1.5 px-0.5 pt-1.5">
+          <div className="relative flex h-[30px] items-center rounded-control bg-well shadow-[inset_0_0_0_1px_var(--color-border)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">
+            <Search aria-hidden className="pointer-events-none absolute left-2 size-4 text-faint" />
+            <input
+              ref={searchField}
               aria-label="Search settings"
-              placeholder="Search"
-              className="w-full pl-8"
+              placeholder="Search settings"
+              className="h-full min-w-0 flex-1 bg-transparent pr-2 pl-8 text-[13px] text-foreground outline-none placeholder:text-faint"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter opens the first match.
+                const first = results?.[0]?.hits[0];
+                if (e.key === 'Enter' && first) open(first.item.id, first.settings[0] ?? null);
+              }}
             />
+            {!query && (
+              <kbd className="pointer-events-none pr-2 font-sans text-[11px] text-faint">{shortcutLabel('mod+f')}</kbd>
+            )}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-            {nav.map((group) => {
-              const items = group.items.filter((i) => !q || `${i.label} ${i.keywords}`.toLowerCase().includes(q));
-              if (items.length === 0) return null;
-              return (
-                <div key={group.group} className="flex flex-col gap-0.5">
-                  <span className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">
-                    {group.group}
-                  </span>
-                  {items.map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-current={section === id ? 'page' : undefined}
-                      onClick={() => setSection(id)}
-                      className={`flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left transition-colors duration-100 ${
-                        section === id ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
-                      }`}
-                    >
-                      <Icon className="size-4" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
+          <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pb-2">
+            {results?.length === 0 && (
+              <p className="px-2 pt-2 text-[13px] text-muted">No setting matches "{query.trim()}".</p>
+            )}
+            {results
+              ? results.map(({ group, hits }) => (
+                  <div key={group} className="flex flex-col gap-px">
+                    {groupLabel(group)}
+                    {hits.map(({ item, settings }) => (
+                      <div key={item.id} className="flex flex-col gap-px">
+                        {pageButton(item)}
+                        {settings.map((setting) => (
+                          <button
+                            key={setting}
+                            type="button"
+                            onClick={() => open(item.id, setting)}
+                            className="ml-[26px] truncate rounded-[7px] px-2 py-1 text-left text-[13px] text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
+                          >
+                            {setting}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                ))
+              : nav.map((group) => (
+                  <div key={group.group} className="flex flex-col gap-px">
+                    {groupLabel(group.group)}
+                    {group.items.map((item) =>
+                      item.id === 'project' && chosen ? (
+                        <ProjectNavItem
+                          key={item.id}
+                          projects={projects}
+                          chosen={chosen}
+                          selected={section === 'project'}
+                          onOpen={() => open('project')}
+                          onPick={setChosenId}
+                        />
+                      ) : (
+                        pageButton(item)
+                      ),
+                    )}
+                  </div>
+                ))}
           </div>
         </nav>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center border-b border-border pr-3 pl-8">
-            <h2 className="text-[15px] font-semibold">{title}</h2>
-            <IconButton label="Close settings" className="ml-auto" onClick={onClose}>
+        {/* Forms never sit on glass: the page is an opaque plate. */}
+        <div className="relative z-[2] flex min-w-0 flex-1 flex-col overflow-hidden rounded-glass bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+          <header className="flex shrink-0 items-start gap-4 pt-[22px] pr-4 pb-5 pl-8">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="text-title font-semibold">{title}</h2>
+              {current?.detail && <p className="text-[13px] text-muted">{current.detail}</p>}
+            </div>
+            <IconButton label="Close settings (Esc)" onClick={close}>
               <X className="size-4" />
             </IconButton>
           </header>
-          <div key={section} className="min-h-0 flex-1 animate-enter overflow-y-auto">
-            <div className={`mx-auto flex flex-col gap-8 px-8 py-8 ${section === 'usage' ? 'max-w-4xl' : 'max-w-2xl'}`}>
-              {section === 'project' && project && <ProjectSettingsPage project={project} agents={agents} />}
-              {section === 'accounts' && (
-                <Group
-                  title="GitHub"
-                  detail="Through the GitHub CLI: AVA Code stores no token, it asks gh for one each time. Repositories, READMEs and activity come from this account."
-                >
-                  <div className="rounded-lg border border-border">
-                    <GitHubAccountRow github={github} />
-                  </div>
-                </Group>
+          <div key={`${section}:${inProject ? chosenId : ''}`} className="min-h-0 flex-1 animate-enter overflow-y-auto">
+            {/* A hair of room at the top, so a selected card's ring is never cut. */}
+            <div className={`flex flex-col gap-8 px-8 pt-1 pb-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
+              {section === 'project' && chosen && (
+                <ProjectSettingsPage
+                  project={chosen}
+                  agents={agents}
+                  onLeft={onClose}
+                  onRepos={(id, request) => {
+                    onClose();
+                    onRepos(id, request);
+                  }}
+                />
               )}
-              {section === 'agents' && (
-                <Group
-                  title="Coding agents"
-                  detail="Claude Code, Codex, Cursor and Antigravity as installed on this Mac. Add an account to switch between logins; each one signs in through its own CLI, in Terminal. Usage and limits are read for Claude Code and Codex."
-                >
-                  <AgentList agents={agents} />
-                </Group>
-              )}
-              {section === 'sessions' && <SessionAgentSettings />}
-              {section === 'integrations' && <BoardsMcp projects={projects} />}
-              {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
-              {section === 'awake' && <KeepAwakeSettings />}
-              {section === 'editor' && <EditorSettings />}
-              {section === 'dictation' && <DictationSettings />}
-              {section === 'patchNotes' && <PatchNotes />}
+              {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
+              {section === 'history' && chosen && <ProjectHistory project={chosen} />}
+              {section === 'allIntegrations' && <IntegrationsSettings project={null} />}
+              {section === 'general' && <GeneralSettings />}
               {section === 'appearance' && <AppearanceSettings />}
+              {section === 'companion' && <CompanionSettings projects={projects} />}
+              {section === 'shortcuts' && <ShortcutSettings />}
+              {section === 'agents' && <AgentSettings agents={agents} />}
+              {section === 'sessions' && <SessionSettings />}
+              {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
+              {section === 'integrations' && <BoardsMcp projects={projects} />}
+              {section === 'editor' && <EditorSettings />}
+              {section === 'ai' && <AiSettings />}
+              {section === 'terminal' && <TerminalSettings />}
               {section === 'git' && <GitSettings />}
               {section === 'gitmoji' && <CommitSettings />}
-              {section === 'updates' && <UpdateSettings />}
+              {section === 'browser' && <BrowserSettings />}
+              {section === 'simulator' && <SimulatorSettings />}
+              {section === 'dictation' && <DictationSettings />}
+              {section === 'accounts' && <GitHubSettings github={github} />}
+              {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
               {section === 'discord' && <DiscordSettings />}
+              {section === 'updates' && <UpdateSettings />}
+              {section === 'patchNotes' && <PatchNotes />}
               {section === 'about' && <About />}
             </div>
           </div>
@@ -306,179 +796,130 @@ export function SettingsModal({
   );
 }
 
-function Group({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+/** Settings › General: where the settings live, keeping the Mac awake, and the privacy access AVA needs. */
+function GeneralSettings() {
+  const file = useSettingsFile();
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <h3 className="text-[15px] font-semibold">{title}</h3>
-        {detail && <p className="max-w-[65ch] text-muted">{detail}</p>}
-      </div>
-      {children}
-    </section>
+    <>
+      <SettingsFileBanner path={file?.path ?? null} error={file?.error ?? null} />
+      <KeepAwakeSettings />
+      {isMac && <MacosPermissionsSettings />}
+    </>
   );
 }
 
-/** A setting's row: what it is on the left, its control on the right. */
-function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
+function GitHubSettings({ github }: { github: GitHub }) {
   return (
-    <div className="flex items-center gap-6 border-b border-border py-3.5 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="font-medium">{label}</span>
-        {detail && <span className="max-w-[60ch] text-[13px] leading-snug text-muted">{detail}</span>}
+    <Section
+      title="GitHub account"
+      detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity come from this account."
+    >
+      <div className="rounded-lg border border-border">
+        <GitHubAccountRow github={github} />
       </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
+    </Section>
   );
 }
 
-/** Choices as radio cards, like Keep awake's. */
-function Choices<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
+const MACOS_PERMISSIONS: {
+  id: MacosPermissionId;
   label: string;
-  value: T;
-  options: readonly { id: T; label: string; detail: string }[];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-2">
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          role="radio"
-          aria-checked={value === option.id}
-          onClick={() => onChange(option.id)}
-          className="flex items-start gap-3 rounded-lg border border-border px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong hover:bg-hover/40 aria-checked:border-accent aria-checked:bg-accent/8"
-        >
-          <span
-            className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${value === option.id ? 'border-accent' : 'border-border-strong'}`}
-          >
-            {value === option.id && <span className="size-2 rounded-full bg-accent" />}
-          </span>
-          <span className="flex flex-1 flex-col gap-0.5">
-            <span className="font-medium">{option.label}</span>
-            <span className="text-[13px] leading-snug text-muted">{option.detail}</span>
-          </span>
-        </button>
-      ))}
-    </div>
-  );
+  detail: string;
+}[] = [
+  {
+    id: 'accessibility',
+    label: 'Accessibility',
+    detail: 'Lets agents control other apps.',
+  },
+  {
+    id: 'screenRecording',
+    label: 'Screen Recording',
+    detail: 'Lets agents take screenshots of your screen.',
+  },
+  {
+    id: 'microphone',
+    label: 'Microphone',
+    detail: 'For dictation, which runs on your Mac.',
+  },
+  {
+    id: 'fullDiskAccess',
+    label: 'Full Disk Access',
+    detail: "Lets AVA read agents' and other apps' data on this Mac.",
+  },
+  {
+    id: 'automation',
+    label: 'Automation',
+    detail: 'Lets AVA open files and folders in Terminal and Finder.',
+  },
+];
+
+function permissionStatusLabel(status: MacosPermissionStatus | undefined): string {
+  if (status === 'granted') return 'Granted';
+  if (status === 'notGranted') return 'Not granted';
+  return 'Unknown';
 }
 
-const SESSION_AGENTS = [
-  { id: 'claude', label: 'Claude Code', detail: 'Starts in a terminal tab when you arrive on a session.' },
-  { id: 'codex', label: 'Codex', detail: 'Starts in a terminal tab when you arrive on a session.' },
-  { id: 'none', label: 'None', detail: 'Sessions open on their files; start an agent yourself.' },
-] as const;
+function permissionStatusClass(status: MacosPermissionStatus | undefined): string {
+  if (status === 'granted') return 'text-success';
+  if (status === 'notGranted') return 'text-warning';
+  return 'text-muted';
+}
 
-function SessionAgentSettings() {
-  const agent = sessionAgent(useSettingValue(AGENT_KEY));
-  const claude = useSettingValue(CLAUDE_PERMISSIONS_KEY);
-  const codex = useSettingValue(CODEX_APPROVAL_KEY);
-  const sound = useSettingValue(SOUND_KEY) !== false;
-  const openOnStart = useSettingValue('sessions.openOnProjectOpen') !== false;
-  const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+function MacosPermissionsSettings() {
+  const [list, setList] = useState<MacosPermission[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = () => {
+    setLoading(true);
+    setError(null);
+    void api.macosPermissions().then(
+      (next) => {
+        setList(next);
+        setLoading(false);
+      },
+      (e: unknown) => {
+        setError(errorMessage(e));
+        setLoading(false);
+      },
+    );
+  };
+  useEffect(refresh, []);
+  const byId = new Map((list ?? []).map((p) => [p.id, p.status]));
   return (
-    <>
-      <Group
-        title="Session agent"
-        detail="The agent that opens when you arrive on a session, in its folder, with the account it launches with."
-      >
-        <Choices label="Session agent" value={agent} options={SESSION_AGENTS} onChange={(v) => set(AGENT_KEY, v)} />
-        {agent !== 'none' && (
-          <div className="mt-3 rounded-lg border border-border px-4">
-            <Row
-              label="Open it when a project opens"
-              detail="The first time a project opens after AVA starts, its agent starts on main (or the session it was on)."
-            >
-              <Toggle
-                label="Open the agent when a project opens"
-                on={openOnStart}
-                onChange={(on) => set('sessions.openOnProjectOpen', on ? null : false)}
-              />
+    <Section
+      title="macOS permissions"
+      detail="Some features need your permission in macOS. Turn it on in System Settings, then check again."
+      action={
+        <Button onClick={refresh} disabled={loading}>
+          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Check again
+        </Button>
+      }
+    >
+      <Card>
+        {MACOS_PERMISSIONS.map((permission) => {
+          const status = byId.get(permission.id);
+          return (
+            <Row key={permission.id} label={permission.label} detail={permission.detail}>
+              <span className={`text-[13px] ${permissionStatusClass(status)}`}>
+                {list === null && loading ? '…' : permissionStatusLabel(status)}
+              </span>
+              <Button
+                onClick={() =>
+                  void optimistic({
+                    call: () => api.openMacosPermission(permission.id),
+                    error: 'Couldn’t open System Settings',
+                  })
+                }
+              >
+                Open System Settings
+              </Button>
             </Row>
-          </div>
-        )}
-      </Group>
-      <Group title="Notifications">
-        <div className="rounded-lg border border-border px-4">
-          <Row
-            label="Sound when a session has news"
-            detail="A soft chime when an agent you are not looking at finishes its work; its session shows a dot either way."
-          >
-            <Toggle
-              label="Sound when a session has news"
-              on={sound}
-              onChange={(on) => set(SOUND_KEY, on ? null : false)}
-            />
-          </Row>
-        </div>
-      </Group>
-      {agent === 'claude' && (
-        <Group title="Claude Code permissions" detail="What Claude Code may do in a session without asking.">
-          <Choices
-            label="Claude Code permissions"
-            value={CLAUDE_MODES.find((m) => m.id === claude)?.id ?? 'default'}
-            options={CLAUDE_MODES}
-            onChange={(v) => set(CLAUDE_PERMISSIONS_KEY, v)}
-          />
-        </Group>
-      )}
-      {agent === 'codex' && (
-        <Group title="Codex approvals" detail="What Codex may do in a session without asking.">
-          <Choices
-            label="Codex approvals"
-            value={CODEX_MODES.find((m) => m.id === codex)?.id ?? 'on-request'}
-            options={CODEX_MODES}
-            onChange={(v) => set(CODEX_APPROVAL_KEY, v)}
-          />
-        </Group>
-      )}
-      <ResumeSettings set={set} />
-    </>
-  );
-}
-
-/** After a crash or a restart: whether the agents cut off resume, and the note they get. */
-function ResumeSettings({ set }: { set: (key: string, value: unknown) => void }) {
-  const mode = resumeMode(useSettingValue(RESUME_MODE_KEY));
-  const saved = useSettingValue(RESUME_PROMPT_KEY);
-  const prompt = typeof saved === 'string' && saved.trim() ? saved : DEFAULT_RESUME_PROMPT;
-  return (
-    <>
-      <Group
-        title="After a crash or a restart"
-        detail="Agents working in AVA Code stop with it. They can pick their conversation up again in their session."
-      >
-        <Choices
-          label="Resume the agents"
-          value={mode}
-          options={RESUME_MODES}
-          onChange={(v) => set(RESUME_MODE_KEY, v)}
-        />
-      </Group>
-      {mode !== 'never' && (
-        <Group
-          title="Resume note"
-          detail="Sent to each agent as it resumes. {reason}, {project}, {session}, {branch} and {stopped} are filled in."
-        >
-          <MarkdownEditor
-            label="Resume note"
-            value={prompt}
-            onSave={(text) => set(RESUME_PROMPT_KEY, text.trim() === DEFAULT_RESUME_PROMPT.trim() ? null : text)}
-          />
-          {prompt !== DEFAULT_RESUME_PROMPT && (
-            <Button className="self-start" onClick={() => set(RESUME_PROMPT_KEY, null)}>
-              Back to the default note
-            </Button>
-          )}
-        </Group>
-      )}
-    </>
+          );
+        })}
+      </Card>
+      {error && <p className="text-[13px] text-warning">{error}</p>}
+    </Section>
   );
 }
 
@@ -488,73 +929,53 @@ function KeepAwakeSettings() {
     void api.keepAwakeStatus().then(setStatus, () => {});
   }, []);
   return (
-    <Group
+    <Section
       title="Keep this Mac awake"
-      detail="Long agent runs stop when the Mac sleeps. AVA Code can keep it awake, the screen still turning off as usual."
+      detail="Agents stop working when the Mac goes to sleep. AVA can keep it awake; the screen still turns off as usual."
     >
-      <div role="radiogroup" aria-label="Keep awake" className="flex flex-col gap-1.5">
+      <div role="radiogroup" aria-label="Keep this Mac awake" className="grid gap-2.5 sm:grid-cols-3">
         {MODES.map(({ mode, label, detail }) => (
           <button
             key={mode}
             type="button"
             role="radio"
             aria-checked={status?.mode === mode}
-            onClick={() => void api.setKeepAwake(mode).then(setStatus, () => {})}
-            className="flex items-center gap-3 rounded-lg border border-border px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong aria-checked:border-accent aria-checked:bg-accent/6"
+            onClick={() => {
+              const before = status;
+              void optimistic({
+                apply: () => setStatus((s) => (s ? { ...s, mode } : s)),
+                call: () => api.setKeepAwake(mode),
+                commit: setStatus,
+                rollback: () => setStatus(before),
+                error: 'Couldn’t change keep awake',
+                id: 'keep-awake',
+              });
+            }}
+            className="flex items-start gap-3 rounded-lg border border-border px-3.5 py-3 text-left transition-colors duration-100 hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
           >
+            <span className="flex flex-1 flex-col gap-0.5">
+              <span className="font-medium">{label}</span>
+              <span className="text-[13px] leading-snug text-muted">{detail}.</span>
+              {status?.mode === mode && mode !== 'off' && (
+                <span className={`text-xs ${status.active ? 'text-success' : 'text-muted'}`}>
+                  {status.active ? 'Awake now' : 'Waiting'}
+                </span>
+              )}
+            </span>
             <span
-              className={`grid size-4 shrink-0 place-items-center rounded-full border ${status?.mode === mode ? 'border-accent' : 'border-border-strong'}`}
+              className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${status?.mode === mode ? 'border-accent' : 'border-border-strong'}`}
             >
               {status?.mode === mode && <span className="size-2 rounded-full bg-accent" />}
             </span>
-            <span className="flex flex-1 flex-col">
-              <span>{label}</span>
-              <span className="text-xs text-muted">{detail}</span>
-            </span>
-            {status?.mode === mode && mode !== 'off' && (
-              <span className={`text-xs ${status.active ? 'text-success' : 'text-muted'}`}>
-                {status.active ? 'Awake now' : 'Idle'}
-              </span>
-            )}
           </button>
         ))}
       </div>
-    </Group>
-  );
-}
-
-function EditorSettings() {
-  const [editor, setEditor] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    void api.preferredEditor().then(setEditor, () => setEditor(null));
-  }, []);
-  return (
-    <>
-      <Group
-        title="Opening files"
-        detail="Files and folders open in the first of these found on this Mac: Cursor, VS Code, Zed, Sublime Text, IntelliJ IDEA. Without any, macOS picks the app."
-      >
-        <Row label="Editor">
-          <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? 'The default app')}</span>
-        </Row>
-      </Group>
-      <Group
-        title="Autocomplete"
-        detail="Suggestions in grey as you type in the Code tab; Tab takes one. They come from a model on this Mac, served by Ollama: free and private, the coding agents' plans are never spent on it."
-      >
-        <Field
-          label="Ollama model"
-          detail="Empty: no autocomplete. A small code model is quick, e.g. qwen2.5-coder:1.5b (ollama pull qwen2.5-coder:1.5b)."
-          settingKey={AUTOCOMPLETE_KEY}
-          placeholder="qwen2.5-coder:1.5b"
-        />
-      </Group>
-    </>
+    </Section>
   );
 }
 
 const LANGUAGES = [
-  { id: 'auto', label: 'Detect' },
+  { id: 'auto', label: 'Detect automatically' },
   { id: 'fr', label: 'French' },
   { id: 'en', label: 'English' },
   { id: 'es', label: 'Spanish' },
@@ -571,7 +992,7 @@ function DictationSettings() {
   const language = useUserSettingValue(DICTATION_LANGUAGE_KEY);
   const refresh = () => void api.sttStatus().then(setStatus, (e: unknown) => setError(errorMessage(e)));
   useEffect(refresh, []);
-  const set = (key: string, value: unknown) => void api.setSetting(key, value).then(loadSettings);
+  const set = save;
   const download = (id: string) => {
     setError(null);
     setProgress({ model: id, part: 0 });
@@ -582,27 +1003,43 @@ function DictationSettings() {
           set(DICTATION_MODEL_KEY, id);
           refresh();
         },
-        (e: unknown) => setError(errorMessage(e)),
+        (e: unknown) => notify.error('Couldn’t download the model', e, { retry: () => download(id) }),
       )
       .finally(() => setProgress(null));
   };
   return (
     <>
-      <Group
+      <Section
         title="Dictation"
-        detail="⌘⇧D starts listening, ⌘⇧D again types what you said where the cursor is: an agent's terminal, the editor, a field. Whisper runs on this Mac: nothing is sent anywhere."
+        detail={keyLabel(
+          'Press ⌘⇧D, speak, then press ⌘⇧D again: AVA types what you said where the cursor is, in a terminal, the editor or any field. Whisper runs on this computer, so nothing is sent anywhere.',
+        )}
       >
-        <div className="rounded-lg border border-border px-4">
-          <Row label="whisper.cpp" detail={status?.program ?? 'Installed with Homebrew: brew install whisper-cpp.'}>
+        <Card>
+          <Row
+            label="whisper.cpp"
+            detail={
+              status?.program ??
+              (isMac
+                ? 'Installs with Homebrew: brew install whisper-cpp.'
+                : 'Not available on Linux yet: build whisper.cpp and put whisper-cli on your PATH.')
+            }
+          >
             {status?.program ? (
               <span className="text-[13px] text-success">Installed</span>
             ) : (
-              <Button onClick={() => void api.sttInstall().catch((e: unknown) => setError(errorMessage(e)))}>
-                Install
-              </Button>
+              isMac && (
+                <Button
+                  onClick={() =>
+                    void optimistic({ call: api.sttInstall, commit: refresh, error: 'Couldn’t install whisper.cpp' })
+                  }
+                >
+                  Install
+                </Button>
+              )
             )}
           </Row>
-          <Row label="Language" detail="Detect guesses each time; naming it is quicker and surer.">
+          <Row label="Language" detail="Picking your language is faster and more accurate than detecting it.">
             <FieldSelect
               aria-label="Dictation language"
               value={typeof language === 'string' ? language : 'auto'}
@@ -615,9 +1052,12 @@ function DictationSettings() {
               ))}
             </FieldSelect>
           </Row>
-        </div>
-      </Group>
-      <Group title="Model" detail="Downloaded once from Hugging Face into AVA's data folder.">
+        </Card>
+      </Section>
+      <Section
+        title="Speech model"
+        detail="Larger models are more accurate but slower. Each downloads once from Hugging Face."
+      >
         <div className="flex flex-col gap-2">
           {status?.models.map((m) => {
             const active = m.downloaded && m.id === model;
@@ -653,7 +1093,7 @@ function DictationSettings() {
           })}
         </div>
         {error && <p className="text-[13px] text-warning">{error}</p>}
-      </Group>
+      </Section>
     </>
   );
 }
@@ -675,7 +1115,7 @@ function PatchNotes() {
   const shown = releases?.filter((r) => r.prerelease === (kind === 'experimental'));
   const count = (experimental: boolean) => releases?.filter((r) => r.prerelease === experimental).length;
   return (
-    <Group title="Patch notes" detail="What changed in each version of AVA Code, as published on GitHub.">
+    <Section title="Patch notes" detail="What changed in each version of AVA Code, from its GitHub releases.">
       <Tabs
         label="Releases"
         className="self-start"
@@ -686,7 +1126,7 @@ function PatchNotes() {
           { id: 'experimental', label: releases ? `Experimental · ${count(true)}` : 'Experimental' },
         ]}
       />
-      {error && <p className="text-[13px] text-warning">Could not load the releases: {error}</p>}
+      {error && <p className="text-[13px] text-warning">Couldn't load the releases: {error}</p>}
       {!releases && !error && (
         <div className="flex flex-col gap-3">
           <Skeleton className="h-28" />
@@ -731,7 +1171,7 @@ function PatchNotes() {
           );
         })}
       </div>
-    </Group>
+    </Section>
   );
 }
 
@@ -742,19 +1182,19 @@ function About() {
   }, []);
   return (
     <>
-      <Group title="AVA Code">
+      <Section title="AVA Code">
         <div className="flex items-center gap-4 rounded-lg border border-border px-4 py-4">
-          <Logo className="size-10" />
+          <SelectedAppIcon className="size-10" />
           <div className="flex flex-col">
             <span className="font-medium">AVA Code</span>
             <span className="text-xs text-muted">{version ? `Version ${version}` : 'Development build'}</span>
           </div>
         </div>
         <p className="max-w-[65ch] text-muted">
-          A hub for the projects you run with coding agents: their services, tasks, skills and files, and what Claude
-          Code and Codex spend on them.
+          A desktop hub for the projects you run with coding agents: their services, tasks, sessions and code, and what
+          the agents spend on them.
         </p>
-      </Group>
+      </Section>
     </>
   );
 }
@@ -772,7 +1212,7 @@ function GitHubAccountRow({ github }: { github: GitHub }) {
         )}
         <div className="flex min-w-0 flex-col">
           <span className="truncate font-medium">{account.name ?? account.login}</span>
-          <span className="truncate text-muted">GitHub · @{account.login} · through the GitHub CLI</span>
+          <span className="truncate text-muted">@{account.login} · signed in with the GitHub CLI</span>
         </div>
         <Button className="ml-auto" disabled={busy} onClick={() => void github.disconnect()}>
           Disconnect
@@ -799,7 +1239,7 @@ function GitHubAccountRow({ github }: { github: GitHub }) {
 function CliMessage({ github }: { github: GitHub }) {
   switch (github.cli) {
     case 'ready':
-      return <span className="text-muted">The GitHub CLI is signed in. Connect to use its account.</span>;
+      return <span className="text-muted">The GitHub CLI is signed in. Connect to use its account in AVA.</span>;
     case 'signedOut':
       return (
         <span className="text-muted">
@@ -843,18 +1283,18 @@ function CliAction({ github }: { github: GitHub }) {
 function BoardsMcp({ projects }: { projects: Project[] }) {
   return (
     <>
-      <Group title="Task boards for agents">
+      <Section title="Task boards for agents">
         <BoardsMcpCard />
-      </Group>
-      <Group
+      </Section>
+      <Section
         title="Who writes where"
-        detail="An agent started in a project writes to its own board. Drag from one project to another to let its agents write there too; click an arrow to remove it."
+        detail="An agent started in a project writes to that project's board. Drag from one project to another to let its agents write there too. Click an arrow to remove it."
       >
         <BoardAccessGraph projects={projects} />
-      </Group>
-      <Group title="Skills for agents">
+      </Section>
+      <Section title="Skills for agents">
         <AvaSkillsCard />
-      </Group>
+      </Section>
     </>
   );
 }
@@ -864,20 +1304,16 @@ function GitSettings() {
   const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
   return (
     <>
-      <Group title="Fetching">
-        <div className="rounded-lg border border-border px-4">
-          <Row
+      <Section title="Fetching">
+        <Card>
+          <ToggleRow
             label="Fetch automatically"
-            detail="Fetches the open project's remotes every three minutes, so behind counts stay true."
-          >
-            <Toggle
-              label="Fetch automatically"
-              on={autofetch}
-              onChange={(on) => void api.setSetting(AUTOFETCH_KEY, on ? true : null).then(loadSettings)}
-            />
-          </Row>
-        </div>
-      </Group>
+            detail="Fetches the open project's remotes every three minutes, so you see when you're behind."
+            on={autofetch}
+            onChange={(on) => save(AUTOFETCH_KEY, on ? true : null)}
+          />
+        </Card>
+      </Section>
       <CommitWriting />
     </>
   );
@@ -889,50 +1325,42 @@ function UpdateSettings() {
   const channel = updateChannel(useSettingValue(CHANNEL_KEY));
   return (
     <>
-      <Group title="Updates">
-        <div className="rounded-lg border border-border px-4">
-          <Row
-            label="Update when AVA Code opens"
-            detail="Looks for a new version at launch and installs it before the window opens, as Discord does. Off, the status bar still offers each new version."
-          >
-            <Toggle
-              label="Update when AVA Code opens"
-              on={onLaunch}
-              onChange={(on) => void api.setSetting(ON_LAUNCH_KEY, on ? null : false).then(loadSettings)}
-            />
-          </Row>
+      <Section title="Updates">
+        <Card>
+          <ToggleRow
+            label="Update when AVA opens"
+            detail="Installs a new version at launch, before the window opens, like Discord. Off, the status bar still offers each new version."
+            on={onLaunch}
+            onChange={(on) => save(ON_LAUNCH_KEY, on ? null : false)}
+          />
           <Row label="Channel" detail={CHANNEL_DETAILS[channel]}>
-            <Select
-              className="h-8 border-border! bg-window px-2.5"
+            <FieldSelect
               aria-label="Update channel"
               value={channel}
               onChange={(e) => {
                 const next = updateChannel(e.target.value);
-                void api.setSetting(CHANNEL_KEY, next === 'stable' ? null : next).then(loadSettings);
+                save(CHANNEL_KEY, next === 'stable' ? null : next);
               }}
             >
               <option value="stable">Stable</option>
               <option value="rc">Release candidate</option>
               <option value="experimental">Experimental</option>
-              <option value="develop">Develop (a branch)</option>
-            </Select>
+              <option value="develop">Develop (one branch)</option>
+            </FieldSelect>
           </Row>
           {channel === 'develop' && <BranchPicker />}
-          <Row label="Release notes" detail="What changed in each version.">
-            <Button onClick={() => void openUrl('https://github.com/TheoBIET/AVA-Code/releases')}>Open</Button>
-          </Row>
-        </div>
-      </Group>
+        </Card>
+      </Section>
     </>
   );
 }
 
 const CHANNEL_DETAILS: Record<ReturnType<typeof updateChannel>, string> = {
-  stable: 'The tested versions. Coming from another channel waits for a stable version newer than the one installed.',
-  rc: 'The candidates for the next stable version, a few days ahead of it, then the stable one.',
-  experimental: 'The newest work, before it reaches stable, several times a week; it may break.',
+  stable: 'Tested versions. Switching from another channel waits for a stable version newer than yours.',
+  rc: 'The next stable version, a few days early.',
+  experimental: 'The newest work, several times a week, before it reaches stable. It may break.',
   develop:
-    'The build of one branch, to try a feature before it is merged. Each new build of it installs, even an older version; it may break.',
+    "One branch's builds, to try a feature before it's merged. Every new build installs, even an older version. It may break.",
 };
 
 /** The branch the develop channel follows: one of those built, or a name typed before its first build. */
@@ -944,13 +1372,13 @@ function BranchPicker() {
   useEffect(() => {
     void api.appBranchBuilds().then(setBuilds, (e: unknown) => setError(errorMessage(e)));
   }, []);
-  const save = (next: string) => void api.setSetting(BRANCH_KEY, next.trim() || null).then(loadSettings);
+  const keep = (next: string) => save(BRANCH_KEY, next.trim() || null);
   const current = builds?.find((b) => b.branch === branch);
-  let detail = 'Built from the Actions tab of the repository (Branch build), by its maintainers.';
-  if (error) detail = `Could not list the builds: ${error}`;
+  let detail = "Built by the repository's maintainers, from its Actions tab (Branch build).";
+  if (error) detail = `Couldn't list the builds: ${error}`;
   else if (current)
     detail = `${current.version ?? 'A build'}${current.publishedAt ? `, ${new Date(current.publishedAt).toLocaleString()}` : ''}.`;
-  else if (branch) detail = 'No build of this branch yet: it installs once there is one.';
+  else if (branch) detail = "This branch has no build yet. It installs once there's one.";
   return (
     <Row label="Branch" detail={detail}>
       <Input
@@ -960,7 +1388,7 @@ function BranchPicker() {
         defaultValue={branch}
         placeholder="feat/my-feature"
         spellCheck={false}
-        onBlur={(e) => e.target.value.trim() !== branch && save(e.target.value)}
+        onBlur={(e) => e.target.value.trim() !== branch && keep(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         className="w-56 font-mono text-xs"
       />
@@ -975,19 +1403,128 @@ function BranchPicker() {
   );
 }
 
-/** A select that reads as a field: bordered, on the window colour. */
-function FieldSelect(props: ComponentProps<typeof Select>) {
-  return <Select {...props} className="h-8 max-w-56 border-border! bg-window px-2.5" />;
+/**
+ * The project's settings page in the list, under its name and logo; the arrows beside it pick another project, whose
+ * pages then show.
+ */
+function ProjectNavItem({
+  projects,
+  chosen,
+  selected,
+  onOpen,
+  onPick,
+}: {
+  projects: Project[];
+  chosen: Project;
+  selected: boolean;
+  onOpen: () => void;
+  onPick: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', close, true);
+    return () => document.removeEventListener('keydown', close, true);
+  }, [open]);
+  return (
+    <div className="group/project relative">
+      <button
+        type="button"
+        aria-current={selected ? 'page' : undefined}
+        onClick={onOpen}
+        className={`flex h-7 w-full items-center gap-2.5 rounded-[7px] pr-8 pl-2 text-left transition-colors duration-[120ms] ${
+          selected
+            ? 'bg-selected text-foreground shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]'
+            : 'text-muted hover:bg-hover hover:text-foreground'
+        }`}
+      >
+        <ProjectLogo project={chosen} className="size-4 text-[9px]" />
+        <span className="min-w-0 flex-1 truncate">{chosen.name}</span>
+      </button>
+      {projects.length > 1 && (
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label="Another project"
+          title="Another project"
+          onClick={() => setOpen((o) => !o)}
+          className={`absolute top-1 right-1 grid size-5 place-items-center rounded-chip text-faint transition-opacity duration-[120ms] hover:bg-hover hover:text-foreground focus-visible:opacity-100 ${
+            open || selected ? 'opacity-100' : 'opacity-0 group-hover/project:opacity-100'
+          }`}
+        >
+          <ChevronsUpDown className="size-3.5" />
+        </button>
+      )}
+      {open && (
+        <>
+          <button
+            type="button"
+            aria-label="Close the project list"
+            tabIndex={-1}
+            className="fixed inset-0 z-10 cursor-default"
+            onClick={() => setOpen(false)}
+          />
+          <div
+            role="listbox"
+            aria-label="Projects"
+            className="glass absolute inset-x-0 top-8 z-20 flex max-h-72 animate-lift flex-col gap-px overflow-y-auto rounded-plate p-[5px] glass-strong"
+          >
+            {projects.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="option"
+                aria-selected={p.id === chosen.id}
+                onClick={() => {
+                  onPick(p.id);
+                  setOpen(false);
+                }}
+                className={`relative z-[2] flex h-7 items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] ${
+                  p.id === chosen.id ? 'bg-selected text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
+                }`}
+              >
+                <ProjectLogo project={p} className="size-4 text-[9px]" />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                {p.id === chosen.id && <Check className="size-3.5 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /**
  * The open project's own settings, over the user's: an agent, its permissions, the accounts it launches with, the
- * agent that writes commit messages. "Default" follows the user's setting.
+ * agent that writes commit messages, and its Railway project. "Default" follows the user's setting.
  */
-function ProjectSettingsPage({ project, agents }: { project: Project; agents: Agents }) {
+function ProjectSettingsPage({
+  project,
+  agents,
+  onLeft,
+  onRepos,
+}: {
+  project: Project;
+  agents: Agents;
+  /** The user left the shared project: it is gone from AVA, and its settings with it. */
+  onLeft: () => void;
+  onRepos: (projectId: string, request: RepoRequest) => void;
+}) {
   const own = project.settings ?? {};
   const set = (key: string, value: string) =>
-    void api.setProjectSetting(project.id, key, value === '' ? null : value).catch(() => {});
+    void optimistic({
+      call: () => api.setProjectSetting(project.id, key, value === '' ? null : value),
+      error: 'Couldn’t save the project’s setting',
+      id: `project-setting:${key}`,
+    });
   const value = (key: string) => (typeof own[key] === 'string' ? own[key] : '');
   const user = {
     agent: sessionAgent(useUserSettingValue(AGENT_KEY)),
@@ -1001,17 +1538,17 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
     return active?.email ?? active?.label ?? 'your login';
   };
   const agentLabel = (id: string) => SESSION_AGENTS.find((a) => a.id === id)?.label ?? id;
-  const overridden = Object.keys(own).length;
+  const overridden = Object.keys(own).filter((k) => k !== 'board.wipLimits').length;
   return (
     <>
-      <Group
-        title={`Settings of ${project.name}`}
-        detail="They replace yours in this project only. Default follows your own setting, shown in brackets."
+      <Section
+        title={`Settings for ${project.name}`}
+        detail="These replace your own settings in this project only. Default uses your setting, shown in brackets."
       >
-        <div className="rounded-lg border border-border px-4">
-          <Row label="Session agent" detail="The agent that opens on main and in each session.">
+        <Card>
+          <Row label="Default agent" detail="The agent that starts on main and in each session.">
             <FieldSelect
-              aria-label="Session agent"
+              aria-label="Default agent"
               value={value(AGENT_KEY)}
               onChange={(e) => set(AGENT_KEY, e.target.value)}
             >
@@ -1069,9 +1606,9 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
               ))}
             </FieldSelect>
           </Row>
-          <Row label="Codex approvals" detail="What Codex may do here without asking.">
+          <Row label="Codex permissions" detail="What Codex may do here without asking.">
             <FieldSelect
-              aria-label="Codex approvals"
+              aria-label="Codex permissions"
               value={value(CODEX_APPROVAL_KEY)}
               onChange={(e) => set(CODEX_APPROVAL_KEY, e.target.value)}
             >
@@ -1085,7 +1622,7 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
               ))}
             </FieldSelect>
           </Row>
-          <Row label="Commit messages" detail="The agent that writes them, and Ctrl+K's.">
+          <Row label="Commit messages" detail="The agent that writes commit messages here.">
             <FieldSelect
               aria-label="Commit messages agent"
               value={value(COMMIT_AGENT_KEY)}
@@ -1094,15 +1631,347 @@ function ProjectSettingsPage({ project, agents }: { project: Project; agents: Ag
               <option value="">Default ({AGENT_NAMES[user.commits]})</option>
               <option value="claude">Claude Code</option>
               <option value="codex">Codex</option>
+              <option value="cursor">Cursor</option>
             </FieldSelect>
           </Row>
-        </div>
+        </Card>
         {overridden > 0 && (
           <p className="text-[13px] text-muted">
             {overridden === 1 ? 'One setting differs' : `${overridden} settings differ`} from yours here.
           </p>
         )}
-      </Group>
+      </Section>
+      <RepositorySettings project={project} onRepos={onRepos} />
+      <Section
+        title="Link a Railway project"
+        detail="Pick the Railway project this project deploys to. Its Railway tab then shows environments, services, usage and cost."
+      >
+        <Card>
+          <Row label="Railway project" detail="From the account signed in to the Railway CLI.">
+            <RailwayLink project={project} variant="select" />
+          </Row>
+        </Card>
+      </Section>
+      <SharingSettings project={project} onLeft={onLeft} />
     </>
   );
 }
+
+/** What to do with the project's repositories, done on its overview (the pickers live there). */
+export type RepoRequest = 'addRepos' | 'followOrg' | 'parentFolder' | 'unfollowOrg';
+
+/**
+ * The project's repositories: how many, how many on this Mac, the organization it follows, and its folder. A project
+ * of one repository turns into one of several from here, or from its menu.
+ */
+function RepositorySettings({
+  project,
+  onRepos,
+}: {
+  project: Project;
+  onRepos: (projectId: string, request: RepoRequest) => void;
+}) {
+  const repos = repoServices(project);
+  const cloned = repos.filter((s) => s.folder).length;
+  return (
+    <Section
+      title="Repositories"
+      detail="A project holds any number of repositories, from anywhere; it can follow a GitHub organization to offer its new ones."
+    >
+      <Card>
+        <Row
+          label="Repositories"
+          detail={
+            repos.length === 0
+              ? 'None yet.'
+              : `${repos.length === 1 ? 'One repository' : `${repos.length} repositories`}, ${cloned} on this Mac.`
+          }
+        >
+          <Button onClick={() => onRepos(project.id, 'addRepos')}>Add repositories…</Button>
+        </Row>
+        <Row
+          label="GitHub organization"
+          detail={
+            project.org
+              ? `Follows ${project.org.login}: the repositories it makes are suggested on the overview.`
+              : 'Follow one to add its repositories in one go.'
+          }
+        >
+          {project.org ? (
+            <Button onClick={() => onRepos(project.id, 'unfollowOrg')}>Stop following</Button>
+          ) : (
+            <Button onClick={() => onRepos(project.id, 'followOrg')}>Follow…</Button>
+          )}
+        </Row>
+        {project.path && (
+          <Row
+            label="Folder"
+            detail={
+              project.parentFolder
+                ? `${shortPath(project.path)} holds the clones of its repositories.`
+                : `${shortPath(project.path)} is one repository; a parent folder can hold them all.`
+            }
+          >
+            {!project.parentFolder && (
+              <Button onClick={() => onRepos(project.id, 'parentFolder')}>Use a parent folder…</Button>
+            )}
+          </Row>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
+/** Settings › Railway: linking the open project, and the projects already linked. */
+function RailwaySettings({ project, projects }: { project: Project | null; projects: Project[] }) {
+  const linked = projects.filter((p) => p.railwayProjectId);
+  return (
+    <>
+      <Section
+        title="Link a project"
+        detail="Each AVA project can follow one Railway project: its Railway tab shows the environments, services, deployments, usage and cost. AVA uses the Railway CLI's login and stores no token."
+      >
+        {project ? (
+          <Card>
+            <Row label={project.name} detail="The open project.">
+              <RailwayLink project={project} variant="select" />
+            </Row>
+          </Card>
+        ) : (
+          <p className="rounded-lg border border-dashed border-border px-4 py-5 text-center text-muted">
+            Open a project, then link it here, in its settings, or from its Railway tab.
+          </p>
+        )}
+      </Section>
+      {linked.length > 0 && (
+        <Section title="Linked projects">
+          <Card>
+            {linked.map((p) => (
+              <Row key={p.id} label={p.name}>
+                <span className="font-mono text-xs text-muted">{p.railwayProjectId}</span>
+              </Row>
+            ))}
+          </Card>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/** Sharing the project's board with a team: the link, members and their roles, requests to join, leaving. */
+function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => void }) {
+  const shared = useShared(project);
+  const { confirm } = useOverlay();
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  // The sync server to share on: the user's, unless changed here.
+  const [server, setServer] = useState<string | null>(null);
+  const [defaultServer, setDefaultServer] = useState('');
+  // What each request is approved as.
+  const [approveAs, setApproveAs] = useState<Record<string, SharedRole>>({});
+  const local = !project.shared;
+  useEffect(() => {
+    if (!local) return;
+    let alive = true;
+    void api.sharingServer().then(
+      (url) => alive && setDefaultServer(url),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [local]);
+  // A failure says why in a toast, whose Retry runs it again.
+  const act = async (work: () => Promise<unknown>, error = 'Couldn’t change the sharing') => {
+    setBusy(true);
+    try {
+      return await optimistic({ call: work, commit: () => refreshShared(project.id), error });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  async function leave() {
+    const ok = await confirm({
+      title: `Leave ${project.name}?`,
+      body: 'It goes from AVA, with its shared board; its folder stays on this Mac.',
+      confirmLabel: 'Leave',
+      danger: true,
+    });
+    if (ok && (await act(() => api.leaveShared(project.id), 'Couldn’t leave the project'))) onLeft();
+  }
+
+  if (local) {
+    const url = (server ?? defaultServer).trim();
+    return (
+      <Section
+        title="Sharing"
+        detail="Put this board on the team's sync server: everyone who joins sees the same tasks live, and agents claim theirs so two never take the same one."
+      >
+        <div className="rounded-lg border border-border px-4">
+          <Row label="Sync server" detail="Where the board lives. Your team runs it, or uses a shared one.">
+            <Input
+              aria-label="Sync server"
+              placeholder="https://sync.example.com"
+              className="w-64 font-mono text-xs"
+              value={server ?? defaultServer}
+              onChange={(e) => setServer(e.target.value)}
+            />
+          </Row>
+        </div>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="secondary"
+            disabled={busy || !url}
+            onClick={() => void act(() => api.shareProject(project.id, url), 'Couldn’t share the project')}
+          >
+            <Users className="size-4" />
+            {busy ? 'Sharing…' : 'Share this project'}
+          </Button>
+        </div>
+      </Section>
+    );
+  }
+  const owner = shared?.role === 'owner';
+  return (
+    <Section
+      title="Sharing"
+      detail={
+        shared && !shared.online && !connecting(shared)
+          ? `Offline: ${shared.error ?? 'the sync server does not answer'}. The board is read-only until it reconnects.`
+          : 'The board lives on the team’s sync server. Send the link to a teammate: an owner approves them.'
+      }
+    >
+      <div className="rounded-lg border border-border px-4">
+        <Row label="Link" detail={shared?.link ?? 'Connecting…'}>
+          <Button
+            variant="secondary"
+            disabled={!shared}
+            onClick={() => {
+              if (!shared) return;
+              void navigator.clipboard.writeText(shared.link).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              });
+            }}
+          >
+            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+        </Row>
+        {owner && (
+          <Row label="Let people in at once" detail="Anyone who can push to the repository joins without approval.">
+            <Toggle
+              label="Let people in at once"
+              on={shared.autoAccept}
+              onChange={(on) => void act(() => api.setSharedAutoAccept(project.id, on))}
+            />
+          </Row>
+        )}
+      </div>
+      {owner && shared.requests.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h4 className="text-[13px] font-medium text-muted">Asking to join</h4>
+          <ul className="rounded-lg border border-border px-4">
+            {shared.requests.map((r) => {
+              const role = approveAs[r.login] ?? 'member';
+              return (
+                <li key={r.login} className="flex items-center gap-3 border-b border-border py-3 last:border-b-0">
+                  <LoginAvatar login={r.login} />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="font-medium">{r.login}</span>
+                    <span className="text-[13px] text-muted">
+                      {r.canPush ? 'Can push to the repository' : 'Cannot push to the repository'} ·{' '}
+                      {formatAgo(r.at / 1000)}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void act(() => api.declineSharedRequest(project.id, r.login))}
+                  >
+                    Decline
+                  </Button>
+                  <FieldSelect
+                    aria-label={`Approve ${r.login} as`}
+                    value={role}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setApproveAs((all) => ({ ...all, [r.login]: e.target.value === 'viewer' ? 'viewer' : 'member' }))
+                    }
+                  >
+                    <option value="member">As member</option>
+                    <option value="viewer">As viewer</option>
+                  </FieldSelect>
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => void act(() => api.setSharedMember(project.id, r.login, role))}
+                  >
+                    Approve
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {shared && shared.members.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h4 className="text-[13px] font-medium text-muted">Members</h4>
+          <ul className="rounded-lg border border-border px-4">
+            {shared.members.map((m) => (
+              <li key={m.login} className="flex items-center gap-3 border-b border-border py-2.5 last:border-b-0">
+                <LoginAvatar login={m.login} />
+                <span className="min-w-0 flex-1 font-medium">
+                  {m.login}
+                  {m.login === shared.login && <span className="ml-1.5 font-normal text-muted">(you)</span>}
+                </span>
+                {owner && m.login !== shared.login ? (
+                  <>
+                    <FieldSelect
+                      aria-label={`${m.login}'s role`}
+                      value={m.role}
+                      disabled={busy}
+                      onChange={(e) =>
+                        void act(() =>
+                          api.setSharedMember(
+                            project.id,
+                            m.login,
+                            ROLES.find((role) => role === e.target.value) ?? 'member',
+                          ),
+                        )
+                      }
+                    >
+                      <option value="owner">Owner</option>
+                      <option value="member">Member</option>
+                      <option value="viewer">Viewer</option>
+                    </FieldSelect>
+                    <IconButton
+                      label={`Remove ${m.login}`}
+                      disabled={busy}
+                      onClick={() => void act(() => api.setSharedMember(project.id, m.login, null))}
+                    >
+                      <X className="size-4" />
+                    </IconButton>
+                  </>
+                ) : (
+                  <span className="text-[13px] text-muted">{ROLE_LABELS[m.role]}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="flex items-center gap-3">
+        <Button variant="danger" disabled={busy} onClick={() => void leave()}>
+          <LogOut className="size-4" />
+          Leave the shared project…
+        </Button>
+      </div>
+    </Section>
+  );
+}
+
+const ROLES: SharedRole[] = ['owner', 'member', 'viewer'];
+const ROLE_LABELS: Record<SharedRole, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };

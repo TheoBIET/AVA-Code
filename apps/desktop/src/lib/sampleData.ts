@@ -2,7 +2,18 @@
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
-import type { Banner, Project, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
+import type {
+  Banner,
+  Project,
+  RailwayOverview,
+  RailwayUsage,
+  Repo,
+  Service,
+  Session,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from './api';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -37,7 +48,7 @@ function repo(url: string): Repo | null {
   return { provider: match[1] === 'github.com' ? 'github' : 'gitlab', url, host: match[1], path: match[2] };
 }
 
-function service(id: string, name: string, url: string): Service {
+function service(id: string, name: string, url: string, folder: string | null = null): Service {
   return {
     id,
     name,
@@ -49,18 +60,41 @@ function service(id: string, name: string, url: string): Service {
     workspace: null,
     inspectedAt: null,
     icon: null,
+    folder,
   };
 }
 
 type Extra = Partial<
-  Pick<Task, 'priority' | 'version' | 'due' | 'pullRequest' | 'issue' | 'description' | 'parentId'>
+  Pick<
+    Task,
+    | 'priority'
+    | 'version'
+    | 'due'
+    | 'pullRequest'
+    | 'issue'
+    | 'description'
+    | 'parentId'
+    | 'blockedBy'
+    | 'estimateMinutes'
+    | 'type'
+    | 'assignees'
+    | 'tags'
+    | 'activity'
+  >
 > & {
   services?: string[];
 };
 
+/** A small stable number from a string, to spread the sample dates. */
+const spread = (text: string, mod: number) => [...text].reduce((sum, c) => sum * 31 + c.charCodeAt(0), 7) % mod;
+
 function task(id: string, title: string, status: TaskStatus, extra: Extra = {}): Task {
   const { services = [], ...fields } = extra;
+  // Done tasks say when they got there, for the Home overview's "Tasks shipped" and the XP.
+  const doneAt = Date.now() - spread(id, 12) * day - spread(title, 8) * hour;
   return {
+    activity:
+      status === 'done' ? [{ at: doneAt, actor: 'you', action: 'status', from: 'inReview', to: 'done' }] : undefined,
     id,
     title,
     description: '',
@@ -81,30 +115,64 @@ function task(id: string, title: string, status: TaskStatus, extra: Extra = {}):
 const p = (priority: TaskPriority) => ({ priority });
 const inDays = (n: number) => new Date(Date.now() + n * day).toISOString().slice(0, 10);
 
-/** Time spent in AVA on a project, for the last two weeks. */
+const dayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Time spent in AVA on a project over the last ten months: weekdays mostly, a quiet stretch in the summer, more
+ * lately. Project 1 also has weekend sessions lately, so the demo shows a streak going.
+ */
 function timeLog(seed: number): Record<string, number> {
   return Object.fromEntries(
-    Array.from({ length: 14 }, (_, i) => {
+    Array.from({ length: 300 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const weekend = d.getDay() === 0 || d.getDay() === 6;
-      return [key, weekend ? 0 : 1800 + ((i * 2731 * seed) % 9000)];
-    }),
+      const noise = (i * 2731 * seed + seed * 977) % 9000;
+      const recent = i < 60 ? 1.3 : 1;
+      let seconds = weekend ? 0 : (900 + noise * 0.6) * recent;
+      if (seed === 1) seconds *= 1.6;
+      if (seed === 1 && i < 16) seconds = Math.max(seconds, 2400 + noise / 3);
+      if (d.getMonth() === 7 && seed !== 1) seconds = 0; // August off
+      if (noise % 7 === seed) seconds = 0; // a day elsewhere
+      if (seed > 2 && i % seed !== 0 && i > 20) seconds /= 3;
+      return [dayKey(d), Math.round(seconds)];
+    }).filter(([, seconds]) => Number(seconds) > 0),
+  );
+}
+
+/** A day's time spread over the hours it happened: mornings and afternoons, a late evening now and then. */
+function hoursOf(seconds: number, seed: number): Record<string, number> {
+  const weights: Record<string, number> = { 9: 2, 10: 4, 11: 4, 12: 1, 14: 3, 15: 4, 16: 4, 17: 2, 18: 1 };
+  if (seed % 3 === 0) Object.assign(weights, { 21: 2, 22: 2, 23: 1 });
+  if (seed % 5 === 0) Object.assign(weights, { 7: 1, 8: 2 });
+  const sum = Object.values(weights).reduce((a, b) => a + b, 0);
+  return Object.fromEntries(Object.entries(weights).map(([h, w]) => [h, Math.round((seconds * w) / sum)]));
+}
+
+/** The hours of a project's time log, for the last month. */
+function hoursLog(seed: number): Project['timeDetail'] {
+  return Object.fromEntries(
+    Object.entries(timeLog(seed))
+      .slice(0, 30)
+      .map(([key, seconds], i) => [key, { languages: {}, files: {}, branches: {}, hours: hoursOf(seconds, seed + i) }]),
   );
 }
 
 /** Where the time went on the days the Code tab was used: by language, file and branch. */
 function timeDetailLog(): Project['timeDetail'] {
+  const hours = hoursLog(1) ?? {};
   return Object.fromEntries(
-    Array.from({ length: 5 }, (_, i) => {
+    Array.from({ length: 24 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const s = 600 + i * 240;
+      const s = 600 + ((i * 377) % 900);
+      const extra: Record<string, number> = i % 4 === 0 ? { Rust: s / 2, YAML: s / 5 } : {};
       return [
-        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+        dayKey(d),
         {
-          languages: { TypeScript: 4 * s, CSS: s, JSON: s / 3, Markdown: s / 2 },
+          hours: hours[dayKey(d)]?.hours ?? {},
+          languages: { TypeScript: 4 * s, CSS: s, JSON: s / 3, Markdown: s / 2, ...extra },
           files: {
             'apps/web/src/checkout/CheckoutForm.tsx': 2 * s,
             'apps/web/src/checkout/useCart.ts': s,
@@ -148,95 +216,206 @@ const stripeTask = `The card field is a plain input that posts to our API. Repla
 > Keep the form on our page: no redirect to Stripe Checkout (decided on Dec 2, see the memory).`;
 
 export function sampleProjects(): Project[] {
+  const keys: Record<string, string> = {
+    'sample-checkout': 'STO',
+    'sample-tidewater': 'TID',
+    'sample-atlas': 'ATL',
+    'sample-relay': 'REL',
+  };
+  // Keys and numbers as the app gives them: tasks numbered in board order.
+  return rawProjects().map((project) => ({
+    ...project,
+    key: keys[project.id],
+    tasks: project.tasks.map((t, i) => ({ ...t, number: i + 1 })),
+  }));
+}
+
+function rawProjects(): Project[] {
   return [
     {
       id: 'sample-checkout',
+      // Shared with the team on Halden's sync server: members, a request and a claim in the browser preview.
+      shared: { server: 'https://sync.halden.dev', id: 'halden-store' },
       name: 'Halden Store',
       description: storeDescription,
       createdAt: Date.now() - 80 * day,
       time: timeLog(1),
       timeDetail: timeDetailLog(),
+      // Its own Sentry project's token over the one for all projects, and PostHog for it alone.
+      integrations: [
+        { id: 'sentry', keys: ['SENTRY_AUTH_TOKEN'] },
+        { id: 'posthog', keys: ['POSTHOG_API_KEY'] },
+      ],
+      history: [
+        { at: Date.now() - 60 * day, actor: 'you', action: 'serviceAdded', to: 'Web app' },
+        { at: Date.now() - 60 * day, actor: 'you', action: 'serviceAdded', to: 'Payments API' },
+        { at: Date.now() - 41 * day, actor: 'you', action: 'serviceAdded', to: 'Email worker' },
+        { at: Date.now() - 12 * day, actor: 'you', action: 'description' },
+        {
+          at: Date.now() - 2 * day,
+          actor: 'you',
+          action: 'setting',
+          from: 'agent.default',
+          to: 'agent.default: claude',
+        },
+      ],
       services: [
-        service('s1', 'Web app', 'https://github.com/halden/store-web'),
+        service('s1', 'Web app', 'https://github.com/halden/store-web', `${HOME}/dev/halden-store`),
         service('s2', 'Payments API', 'https://github.com/halden/payments-api'),
         service('s3', 'Email worker', 'https://gitlab.com/halden/store/email-worker'),
       ],
       tasks: [
         task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
+          type: 'epic',
+          estimateMinutes: 240,
+          assignees: ['p-mara'],
+          tags: ['payments'],
           ...p('high'),
           version: '2.5.0',
           services: ['s1'],
           description: stripeTask,
           pullRequest: 'https://github.com/halden/store-web/pull/231',
         }),
-        task('t1a', 'Payment Element in place of the card input', 'done', { services: ['s1'], parentId: 't1' }),
-        task('t1b', 'Apple Pay button', 'inProgress', { services: ['s1'], parentId: 't1' }),
-        task('t1c', '3-D Secure challenge', 'todo', { services: ['s1'], parentId: 't1' }),
-        task('t1c1', 'Test cards for each bank flow', 'todo', { services: ['s1'], parentId: 't1c' }),
+        task('t1a', 'Payment Element in place of the card input', 'done', {
+          estimateMinutes: 120,
+          assignees: ['p-mara'],
+          services: ['s1'],
+          parentId: 't1',
+        }),
+        task('t1b', 'Apple Pay button', 'inProgress', { estimateMinutes: 180, services: ['s1'], parentId: 't1' }),
+        task('t1c', '3-D Secure challenge', 'todo', {
+          estimateMinutes: 90,
+          assignees: ['p-tomasz'],
+          services: ['s1'],
+          parentId: 't1',
+        }),
+        task('t1c1', 'Test cards for each bank flow', 'todo', {
+          type: 'chore',
+          estimateMinutes: 60,
+          services: ['s1'],
+          parentId: 't1c',
+        }),
         task('t2', 'Idempotency keys on payment intents', 'inReview', {
+          type: 'improvement',
+          estimateMinutes: 180,
+          assignees: ['p-tomasz'],
+          tags: ['payments', 'backend'],
           ...p('urgent'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/88',
         }),
         task('t3', 'Partial refunds from the back office', 'inProgress', {
+          estimateMinutes: 300,
+          assignees: ['p-tomasz'],
+          description: `Refund part of an order from the back office.
+
+- [x] Refund amount field, capped at what was paid
+- [x] Payments API: refund endpoint with an idempotency key
+- [ ] Receipt email says what was refunded`,
           ...p('medium'),
           version: '2.5.0',
           services: ['s2', 's1'],
           due: inDays(3),
           pullRequest: 'https://github.com/halden/payments-api/pull/91',
+          // Marc's Claude took it from the shared board: its moves show under his name.
+          activity: [
+            { at: Date.now() - 2 * day, actor: 'jules', action: 'created' },
+            { at: Date.now() - 50 * 60_000, actor: 'marc/claude', action: 'status', from: 'todo', to: 'inProgress' },
+          ],
         }),
         task('t4', 'Receipt email in the shopper’s language', 'todo', {
+          type: 'bug',
+          estimateMinutes: 90,
+          assignees: ['p-kai'],
           ...p('medium'),
           version: '2.5.0',
           services: ['s3'],
           due: inDays(6),
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
+          estimateMinutes: 120,
+          assignees: ['p-kai', 'p-copilot'],
           ...p('medium'),
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/212',
         }),
         task('t6', 'Tax per country, from the shipping address', 'inTesting', {
+          estimateMinutes: 240,
+          assignees: ['p-tomasz'],
           ...p('high'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/87',
         }),
         task('t7', 'Address autocomplete', 'inTesting', {
+          type: 'improvement',
+          estimateMinutes: 60,
+          assignees: ['p-kai'],
           ...p('low'),
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/219',
         }),
         task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
+          type: 'chore',
+          estimateMinutes: 300,
+          assignees: ['you'],
+          tags: ['performance'],
           ...p('high'),
+          // Retries under load would charge twice without them.
+          blockedBy: ['t2'],
           version: '2.5.0',
           services: ['s2'],
         }),
-        task('t9', 'Decide on the PayPal fallback', 'todo', { ...p('low'), due: inDays(-1) }),
-        task('t10', 'Saved cards for returning shoppers', 'backlog', { version: '2.6.0', services: ['s1', 's2'] }),
-        task('t11', 'Klarna in Germany and Sweden', 'backlog', { version: '2.6.0', services: ['s2'] }),
-        task('t12', 'Gift cards', 'draft', { services: ['s1'] }),
-        task('t13', 'Checkout mockups review', 'done', { version: '2.5.0', services: ['s1'] }),
+        task('t9', 'Decide on the PayPal fallback', 'todo', {
+          type: 'chore',
+          estimateMinutes: 30,
+          assignees: ['you'],
+          tags: ['decision'],
+          ...p('low'),
+          due: inDays(-1),
+        }),
+        task('t10', 'Saved cards for returning shoppers', 'backlog', {
+          estimateMinutes: 480,
+          version: '2.6.0',
+          services: ['s1', 's2'],
+        }),
+        task('t11', 'Klarna in Germany and Sweden', 'backlog', {
+          estimateMinutes: 960,
+          version: '2.6.0',
+          services: ['s2'],
+        }),
+        task('t12', 'Gift cards', 'draft', { assignees: ['p-ines'], tags: ['design'], services: ['s1'] }),
+        task('t13', 'Checkout mockups review', 'done', {
+          type: 'chore',
+          assignees: ['p-ines', 'you'],
+          version: '2.5.0',
+          services: ['s1'],
+        }),
         task('t14', 'Payment Intents in place of Charges', 'done', {
+          type: 'improvement',
+          assignees: ['p-tomasz'],
           ...p('high'),
           version: '2.5.0',
           services: ['s2'],
           pullRequest: 'https://github.com/halden/payments-api/pull/79',
         }),
         task('t15', 'One-page checkout layout', 'done', {
+          assignees: ['p-mara'],
           version: '2.5.0',
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/204',
         }),
       ],
       website: 'https://store.halden.dev/',
+      railwayProjectId: 'rw-halden-store',
       icon: ICONS.store,
       path: `${HOME}/dev/halden-store`,
       banner: pattern('rings', 'teal'),
       workspace: null,
+      settings: { 'board.wipLimits': { inProgress: 2, inTesting: 1 } },
     },
     {
       id: 'sample-tidewater',
@@ -245,10 +424,24 @@ export function sampleProjects(): Project[] {
         'The surf school booking app: lessons, board rentals and the tide charts, on iOS and Android. **1.0 in the App Store on January 15.**',
       createdAt: Date.now() - 50 * day,
       time: timeLog(2),
+      timeDetail: hoursLog(2),
+      // The surf school's own GitHub organization, followed: its repositories are cloned side by side in one folder.
+      org: { provider: 'github', login: 'tidewater-surf', linkedAt: Date.now() - 30 * day, dismissed: [] },
+      parentFolder: true,
       services: [
-        service('m1', 'Mobile app', 'https://github.com/halden/tidewater-app'),
-        service('m2', 'Bookings API', 'https://github.com/halden/bookings-api'),
-        service('m3', 'Push notifications', 'https://github.com/halden/tidewater-push'),
+        service(
+          'm1',
+          'Mobile app',
+          'https://github.com/tidewater-surf/tidewater-app',
+          `${HOME}/dev/tidewater/tidewater-app`,
+        ),
+        service(
+          'm2',
+          'Bookings API',
+          'https://github.com/tidewater-surf/bookings-api',
+          `${HOME}/dev/tidewater/bookings-api`,
+        ),
+        service('m3', 'Push notifications', 'https://github.com/tidewater-surf/tidewater-push'),
       ],
       tasks: [
         task('m-t1', 'Offline bookings, synced when back online', 'inProgress', {
@@ -260,7 +453,7 @@ export function sampleProjects(): Project[] {
           ...p('medium'),
           version: '1.0.0',
           services: ['m1'],
-          pullRequest: 'https://github.com/halden/tidewater-app/pull/64',
+          pullRequest: 'https://github.com/tidewater-surf/tidewater-app/pull/64',
         }),
         task('m-t3', 'Reminder the evening before a lesson', 'todo', {
           ...p('medium'),
@@ -288,6 +481,7 @@ export function sampleProjects(): Project[] {
       description: 'Halden’s developer portal: the guides, the API reference and the search across both.',
       createdAt: Date.now() - 120 * day,
       time: timeLog(3),
+      timeDetail: hoursLog(3),
       services: [
         service('a1', 'Docs site', 'https://github.com/halden/atlas'),
         service('a2', 'Search indexer', 'https://github.com/halden/atlas-search'),
@@ -319,6 +513,7 @@ export function sampleProjects(): Project[] {
       description: 'The platform under every Halden product: environments, deploys and the release bot.',
       createdAt: Date.now() - 200 * day,
       time: timeLog(4),
+      timeDetail: hoursLog(4),
       services: [
         service('r1', 'Infrastructure', 'https://gitlab.com/halden/platform/infra'),
         service('r2', 'Release bot', 'https://github.com/halden/release-bot'),
@@ -326,6 +521,7 @@ export function sampleProjects(): Project[] {
       tasks: [
         task('r-t1', 'Preview environment for every pull request', 'inProgress', {
           ...p('medium'),
+          assignees: ['you'],
           version: '0.9.0',
           services: ['r1'],
         }),
@@ -369,6 +565,7 @@ function session(
     ahead: 0,
     behind: 0,
     lastCommit: { subject, time: Date.now() - ago },
+    state: 'active',
     missing: false,
     ...rest,
   };
@@ -384,6 +581,15 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: 'Payment Element in place of the card input',
       ago: 25 * 60_000,
     }),
+    // The team's Developer works here: its face shows, Claude Code in its badge.
+    session('halden-store', 'Apple Pay', 'claude', {
+      taskId: 't1b',
+      memberId: 'm-dev',
+      changes: 2,
+      ahead: 1,
+      subject: 'Apple Pay button on the payment step',
+      ago: 9 * 60_000,
+    }),
     session('halden-store', 'Partial refunds', 'codex', {
       taskId: 't3',
       changes: 1,
@@ -398,14 +604,36 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: 'Store the idempotency key with the intent',
       ago: 20 * hour,
     }),
+    session('halden-store', 'Coupon codes', 'claude', {
+      state: 'merged',
+      subject: 'Percentage and fixed coupons at checkout',
+      ago: 2 * 24 * hour,
+    }),
+    session('halden-store', 'Tax rounding', null, {
+      state: 'stale',
+      ahead: 2,
+      behind: 14,
+      subject: 'Round tax per line, not per order',
+      ago: 23 * 24 * hour,
+    }),
   ],
+  // Tidewater's sessions are worktrees of its two clones, each in the sessions folder of its repository.
   tidewater: [
-    session('tidewater', 'Offline bookings', 'claude', {
+    session('tidewater-app', 'Offline bookings', 'claude', {
       taskId: 'm-t1',
+      serviceId: 'm1',
       changes: 7,
       ahead: 2,
       subject: 'Queue bookings made offline',
       ago: 40 * 60_000,
+    }),
+    session('bookings-api', 'Sync endpoint', 'codex', {
+      taskId: 'm-t1',
+      serviceId: 'm2',
+      changes: 2,
+      ahead: 3,
+      subject: 'Accept a batch of offline bookings',
+      ago: 2 * hour,
     }),
   ],
   atlas: [
@@ -423,8 +651,9 @@ export const sampleSessions: Record<string, Session[]> = {
 /** The agents running now, as the status bar and the home find them. */
 export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: number; cpu: number; memory: number }[] = [
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/stripe-elements`, elapsed: 3_811, cpu: 12.3, memory: 1.24e9 },
+  { kind: 'claude', cwd: `${SESSIONS}/halden-store/apple-pay`, elapsed: 1_250, cpu: 8.4, memory: 930e6 },
   { kind: 'codex', cwd: `${SESSIONS}/halden-store/partial-refunds`, elapsed: 11_400, cpu: 0.4, memory: 412e6 },
-  { kind: 'claude', cwd: `${SESSIONS}/tidewater/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
+  { kind: 'claude', cwd: `${SESSIONS}/tidewater-app/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
   { kind: 'claude', cwd: `${SESSIONS}/atlas/search-v2`, elapsed: 430, cpu: 2.2, memory: 540e6 },
 ];
 
@@ -552,3 +781,82 @@ export const sampleFiles = [
   'skills-lock.json',
   'turbo.json',
 ];
+
+/** Halden Store's Railway project: production and staging, three services. */
+export function sampleRailway(): RailwayOverview {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  return {
+    name: 'halden-store',
+    environments: [
+      {
+        id: 'rw-env-production',
+        name: 'production',
+        services: [
+          {
+            id: 'rw-web',
+            name: 'web',
+            status: 'SUCCESS',
+            url: 'https://store.halden.dev',
+            deployedAt: ago(5),
+          },
+          {
+            id: 'rw-payments',
+            name: 'payments-api',
+            status: 'SUCCESS',
+            url: 'https://payments-api-production.up.railway.app',
+            deployedAt: ago(30),
+          },
+          { id: 'rw-postgres', name: 'postgres', status: 'SUCCESS', url: null, deployedAt: ago(24 * 41) },
+        ],
+      },
+      {
+        id: 'rw-env-staging',
+        name: 'staging',
+        services: [
+          {
+            id: 'rw-web-s',
+            name: 'web',
+            status: 'DEPLOYING',
+            url: 'https://web-staging.up.railway.app',
+            deployedAt: ago(0.2),
+          },
+          {
+            id: 'rw-payments-s',
+            name: 'payments-api',
+            status: 'FAILED',
+            url: 'https://payments-api-staging.up.railway.app',
+            deployedAt: ago(3),
+          },
+          { id: 'rw-postgres-s', name: 'postgres', status: 'SUCCESS', url: null, deployedAt: ago(24 * 41) },
+        ],
+      },
+    ],
+  };
+}
+
+/** Eight days into the month, one value per day. */
+export function sampleRailwayUsage(staging: boolean): RailwayUsage {
+  const scale = staging ? 0.25 : 1;
+  const wave = (base: number, swing: number) =>
+    Array.from({ length: 9 }, (_, i) => (base + Math.sin(i * 1.3) * swing + i * swing * 0.1) * scale);
+  const cpu = wave(0.42, 0.12);
+  const memory = wave(1.35, 0.2);
+  const networkTx = wave(2.1, 0.6);
+  const cost = cpu.map(
+    (c, i) => c * 1440 * (20 / 43200) + (memory[i] ?? 0) * 1440 * (10 / 43200) + (networkTx[i] ?? 0) * 0.05,
+  );
+  return {
+    since: new Date(Date.now() - 8 * 86_400_000).toISOString(),
+    cpu,
+    memory,
+    networkRx: wave(0.9, 0.3),
+    networkTx,
+    cost,
+    totals: [
+      { kind: 'cpu', used: 5200, cost: 2.41, estimated: 19400, estimatedCost: 8.99 },
+      { kind: 'memory', used: 17800, cost: 4.12, estimated: 66100, estimatedCost: 15.3 },
+      { kind: 'network', used: 21.4, cost: 1.07, estimated: 79.5, estimatedCost: 3.98 },
+      { kind: 'disk', used: 3600, cost: 0.01, estimated: 13400, estimatedCost: 0.05 },
+    ],
+  };
+}

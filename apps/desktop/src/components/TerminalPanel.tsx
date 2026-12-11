@@ -3,7 +3,7 @@ import { type PointerEvent, useState } from 'react';
 
 import { commandShortcut } from '@/lib/commands';
 
-import { useOverlay } from './Overlay';
+import { type MenuItem, useOverlay } from './Overlay';
 import { TerminalPane } from './TerminalPane';
 
 export type PanelTerminal = { id: string; title: string; name: string | null };
@@ -52,6 +52,7 @@ export function TerminalPanel({
   visible,
   onState,
   onOpenFile,
+  onOpenUrl,
 }: {
   projectId: string;
   dir: string | null;
@@ -59,8 +60,9 @@ export function TerminalPanel({
   visible: boolean;
   onState: (update: (state: PanelState) => PanelState) => void;
   onOpenFile: (path: string, line: number) => void;
+  onOpenUrl?: (url: string) => void;
 }) {
-  const { openMenu } = useOverlay();
+  const { openMenu, menuKey } = useOverlay();
   const [renaming, setRenaming] = useState<string | null>(null);
   const shown = visible && state.open;
 
@@ -101,7 +103,7 @@ export function TerminalPanel({
   return (
     <section
       aria-label="Terminal panel"
-      className={`relative shrink-0 flex-col border-t border-border bg-panel ${shown ? 'flex' : 'hidden'}`}
+      className={`relative mt-2 shrink-0 flex-col overflow-hidden rounded-plate bg-panel ${shown ? 'flex' : 'hidden'}`}
       style={{ height: state.height }}
     >
       <div
@@ -109,12 +111,39 @@ export function TerminalPanel({
         aria-orientation="horizontal"
         aria-label="Resize the panel"
         onPointerDown={resize}
-        className="absolute inset-x-0 -top-[3px] z-10 h-1.5 cursor-row-resize hover:bg-accent/40"
+        className="absolute inset-x-0 top-0 z-10 h-1.5 cursor-row-resize hover:bg-accent/40"
       />
-      <div className="flex h-8 shrink-0 items-center gap-0.5 px-2" role="tablist" aria-label="Terminals">
+      {/* The plate's hairline, over the terminal's own ground. */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[5] rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)]"
+      />
+      <div
+        className="flex h-[38px] shrink-0 items-center gap-0.5 px-1.5 shadow-[inset_0_-1px_0_var(--color-border)]"
+        role="tablist"
+        aria-label="Terminals"
+      >
         {state.terminals.map((t) => {
           const selected = t.id === state.active;
           const label = t.name ?? t.title;
+          const others = state.terminals.filter((o) => o.id !== t.id);
+          const items = (): MenuItem[] => [
+            { label: 'New terminal', icon: Plus, onSelect: () => onState(newPanelTerminal) },
+            'separator',
+            { label: 'Rename…', onSelect: () => setRenaming(t.id) },
+            { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(label) },
+            { label: 'Hide the panel', onSelect: () => onState((s) => ({ ...s, open: false })) },
+            'separator',
+            {
+              label: 'Kill other terminals',
+              disabled: others.length === 0,
+              danger: true,
+              onSelect: () => {
+                for (const o of others) close(o.id);
+              },
+            },
+            { label: 'Kill terminal', icon: Trash2, danger: true, onSelect: () => close(t.id) },
+          ];
           return (
             <div
               key={t.id}
@@ -123,17 +152,14 @@ export function TerminalPanel({
               aria-selected={selected}
               title="Double-click to rename"
               onClick={() => onState((s) => ({ ...s, active: t.id }))}
-              onKeyDown={(e) => e.key === 'Enter' && onState((s) => ({ ...s, active: t.id }))}
+              onKeyDown={(e) => {
+                if (menuKey(e, items)) return;
+                if (e.key === 'Enter') onState((s) => ({ ...s, active: t.id }));
+              }}
               onDoubleClick={() => setRenaming(t.id)}
               onAuxClick={(e) => e.button === 1 && close(t.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openMenu(e, [
-                  { label: 'Rename', onSelect: () => setRenaming(t.id) },
-                  { label: 'Kill terminal', icon: Trash2, danger: true, onSelect: () => close(t.id) },
-                ]);
-              }}
-              className={`group flex h-6 max-w-52 items-center gap-1.5 rounded-md pr-1 pl-2 text-xs ${
+              onContextMenu={(e) => openMenu(e, items())}
+              className={`group flex h-7 max-w-52 items-center gap-1.5 rounded-[7px] pr-1 pl-2.5 text-[12.5px] transition-colors duration-[120ms] ${
                 selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
               }`}
             >
@@ -164,7 +190,7 @@ export function TerminalPanel({
                   e.stopPropagation();
                   close(t.id);
                 }}
-                className={`grid size-4 place-items-center rounded text-faint hover:bg-hover hover:text-foreground ${
+                className={`grid size-5 place-items-center rounded-chip text-faint hover:bg-hover hover:text-foreground ${
                   selected ? '' : 'opacity-0 group-hover:opacity-100'
                 }`}
               >
@@ -178,7 +204,7 @@ export function TerminalPanel({
           aria-label="New terminal in the panel"
           title="New terminal"
           onClick={() => onState(newPanelTerminal)}
-          className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <Plus className="size-3.5" />
         </button>
@@ -188,7 +214,7 @@ export function TerminalPanel({
           aria-label="Hide the panel"
           title={`Hide the panel (${commandShortcut('togglePanel') ?? ''})`}
           onClick={() => onState((s) => ({ ...s, open: false }))}
-          className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
           <X className="size-3.5" />
         </button>
@@ -205,6 +231,7 @@ export function TerminalPanel({
             onState((s) => ({ ...s, terminals: s.terminals.map((x) => (x.id === t.id ? { ...x, title } : x)) }))
           }
           onOpenFile={onOpenFile}
+          onOpenUrl={onOpenUrl}
         />
       ))}
     </section>

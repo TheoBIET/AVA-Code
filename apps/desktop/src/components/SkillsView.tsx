@@ -27,6 +27,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount, shortPath } from '@/lib/format';
+import { optimistic } from '@/lib/optimistic';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { AvaSkillsCard } from './AvaSkillsCard';
@@ -67,12 +68,9 @@ export function SkillsView({ project, actions }: Props) {
     return () => window.removeEventListener('focus', onFocus);
   }, [load, project.path, cacheKey]);
 
-  async function run(task: () => Promise<void>) {
-    try {
-      await task();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+  /** Opens Terminal on the `skills` CLI; a failure says why in a toast, with Retry. */
+  async function run(error: string, task: () => Promise<void>) {
+    await optimistic({ call: task, error });
   }
 
   async function remove(skill: LockedSkill) {
@@ -82,7 +80,7 @@ export function SkillsView({ project, actions }: Props) {
       confirmLabel: 'Remove skill',
       danger: true,
     });
-    if (ok) await run(() => backend.removeSkill(project.id, skill.name));
+    if (ok) await run('Couldn’t remove the skill', () => backend.removeSkill(project.id, skill.name));
   }
 
   const installed = new Set(skills?.skills.map((s) => `${s.source}/${s.name}`) ?? []);
@@ -180,7 +178,7 @@ export function SkillsView({ project, actions }: Props) {
         <BrowsePanel
           installed={installed}
           canAdd={canEdit}
-          onAdd={(hit) => run(() => backend.addSkill(project.id, hit.source, hit.skillId))}
+          onAdd={(hit) => run('Couldn’t add the skill', () => backend.addSkill(project.id, hit.source, hit.skillId))}
           onPickFolder={() => void actions.pickProjectPath(project.id)}
           onClose={() => setBrowsing(false)}
         />

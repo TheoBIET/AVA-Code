@@ -2,19 +2,64 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { type ILink, Terminal } from '@xterm/xterm';
+import { type ILink, type ITerminalOptions, Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
+import { terminalLinksInBrowser } from '@/lib/browserNav';
 import { playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
-import { native, onTerminalExit, terminalClose, terminalOpen, terminalResize, terminalWrite } from '@/lib/native';
+import {
+  native,
+  onTerminalExit,
+  terminalClose,
+  terminalOpen,
+  terminalResize,
+  terminalStageDrop,
+  terminalWrite,
+} from '@/lib/native';
+import { isMac, keyLabel } from '@/lib/platform';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
 import { useOverlay } from './Overlay';
+
+type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
+type BellStyle = 'none' | 'visual' | 'sound';
+
+function cursorStyleOf(value: unknown): CursorStyle {
+  return value === 'bar' || value === 'underline' ? value : 'block';
+}
+
+function bellStyleOf(value: unknown): BellStyle {
+  return value === 'visual' || value === 'sound' ? value : 'none';
+}
+
+/** The processes of the terminal tabs, by tab: to end one before its conversation goes on elsewhere. */
+const processes = new Map<string, number>();
+
+/** Ends a terminal tab's process and waits for it to be gone (3 s at most). */
+export async function stopTerminal(tab: string): Promise<void> {
+  const id = processes.get(tab);
+  if (id === undefined) return;
+  await new Promise<void>((resolve) => {
+    let off = () => {};
+    const done = () => {
+      window.clearTimeout(timer);
+      off();
+      resolve();
+    };
+    const timer = window.setTimeout(done, 3000);
+    void onTerminalExit((ended) => {
+      if (ended === id) done();
+    }).then((unlisten) => {
+      off = unlisten;
+    });
+    terminalClose(id).catch(done);
+  });
+}
 
 /** The terminal last focused, for the palette's terminal commands. */
 let focusedTerminal: { clear: () => void; find: () => void } | null = null;
@@ -80,22 +125,29 @@ function theme() {
 
 /**
  * A terminal tab: the user's shell (or one command) in the project's current folder, drawn by xterm.js. It keeps
- * running while other tabs show; closing the tab ends it. Settings: `terminal.scrollSensitivity` (3 by default) and
- * `terminal.shiftEnterNewline` (Shift+Enter sends Esc+Return, a new line for Claude Code; on by default).
+ * running while other tabs show; closing the tab ends it. Settings (`terminal.*`) apply live; the shell is chosen
+ * when the tab opens.
  */
 export function TerminalPane({
   projectId,
   command,
   agent,
+  member = null,
+  tab,
   dir,
   workspace,
   visible,
   onTitle,
   onOpenFile,
+  onOpenUrl,
 }: {
   projectId: string;
   command: string[] | null;
   agent: string | null;
+  /** The team member the agent runs as. */
+  member?: string | null;
+  /** The tab's key, to find its process (stopTerminal). */
+  tab?: string;
   dir: string | null;
   /** The folder the agent works in: its activity shows on the session. */
   workspace?: string | null;
@@ -103,6 +155,8 @@ export function TerminalPane({
   onTitle: (title: string) => void;
   /** A `file:line` clicked with ⌘: the path as the terminal wrote it, relative or absolute. */
   onOpenFile?: (path: string, line: number) => void;
+  /** A http(s) link clicked in the terminal: opens in AVA's browser when that setting says so. */
+  onOpenUrl?: (url: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -111,6 +165,7 @@ export function TerminalPane({
   const [error, setError] = useState<string | null>(null);
   const search = useRef<SearchAddon | null>(null);
   const [finding, setFinding] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const findingRef = useRef(setFinding);
   const { openMenu, choose } = useOverlay();
   const chooseRef = useRef(choose);
@@ -126,9 +181,15 @@ export function TerminalPane({
       ? familyRef.current
       : cssVar('--font-mono') || 'monospace';
   const lineHeight = useSettingValue('terminal.lineHeight');
+  const cursorStyle = cursorStyleOf(useSettingValue('terminal.cursorStyle'));
+  const cursorBlink = useSettingValue('terminal.cursorBlink') !== false;
+  const scrollback = useSettingValue('terminal.scrollback');
   const copyOnSelection = useSettingValue('terminal.copyOnSelection') === true;
   const copyRef = useRef(copyOnSelection);
   copyRef.current = copyOnSelection;
+  const optionIsMeta = useSettingValue('terminal.macOptionIsMeta') !== false;
+  const bellStyle = bellStyleOf(useSettingValue('terminal.bellStyle'));
+  const openLinksInBrowser = terminalLinksInBrowser(useSettingValue('browser.openTerminalLinks'));
   const pasteWarning = useSettingValue('terminal.enableMultiLinePasteWarning');
   const pasteWarningRef = useRef(pasteWarning);
   pasteWarningRef.current = pasteWarning;
@@ -136,6 +197,12 @@ export function TerminalPane({
   const shiftEnter = useSettingValue('terminal.shiftEnterNewline') !== false;
   const shiftEnterRef = useRef(shiftEnter);
   shiftEnterRef.current = shiftEnter;
+  const bellRef = useRef(bellStyle);
+  bellRef.current = bellStyle;
+  const openUrlRef = useRef(onOpenUrl);
+  openUrlRef.current = onOpenUrl;
+  const openLinksRef = useRef(openLinksInBrowser);
+  openLinksRef.current = openLinksInBrowser;
   const titleRef = useRef(onTitle);
   titleRef.current = onTitle;
   const visibleRef = useRef(visible);
@@ -148,10 +215,11 @@ export function TerminalPane({
     const root = host.current;
     if (!root) return;
     const terminal = new Terminal({
-      fontFamily: cssVar('--font-mono') || 'monospace',
+      fontFamily: family(),
       fontSize: Number.parseFloat(cssVar('--ava-code-size')) || 12.5,
       lineHeight: 1.25,
       cursorBlink: true,
+      cursorStyle: 'block',
       allowProposedApi: true,
       scrollback: 10_000,
       macOptionIsMeta: true,
@@ -177,13 +245,43 @@ export function TerminalPane({
         callback(found.length ? found : undefined);
       },
     });
-    terminal.loadAddon(new WebLinksAddon((_, uri) => void openUrl(uri)));
+    terminal.loadAddon(
+      new WebLinksAddon((_, uri) => {
+        if (openLinksRef.current && openUrlRef.current) openUrlRef.current(uri);
+        else void openUrl(uri);
+      }),
+    );
+    // xterm only reports the bell; what it does (a flash or a beep) is the setting's.
+    terminal.onBell(() => {
+      if (bellRef.current === 'visual') {
+        root.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 150 });
+      } else if (bellRef.current === 'sound') {
+        const audio = new AudioContext();
+        const tone = audio.createOscillator();
+        tone.frequency.value = 880;
+        tone.connect(audio.destination);
+        tone.start();
+        tone.stop(audio.currentTime + 0.08);
+        tone.onended = () => void audio.close();
+      }
+    });
     terminal.open(root);
     term.current = terminal;
     fit.current = fitAddon;
     if (root.clientWidth > 0) fitAddon.fit();
 
     terminal.attachCustomKeyEventHandler((event) => {
+      // On Linux Ctrl belongs to the shell: Ctrl+Shift copies, pastes and finds, as GNOME Terminal does.
+      if (!isMac && event.type === 'keydown' && event.ctrlKey && event.shiftKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'c' && terminal.hasSelection()) void navigator.clipboard.writeText(terminal.getSelection());
+        else if (key === 'v') void navigator.clipboard.readText().then((text) => terminal.paste(text));
+        else if (key === 'f') findingRef.current(true);
+        if (['c', 'v', 'f'].includes(key)) {
+          event.preventDefault();
+          return false;
+        }
+      }
       if (event.type === 'keydown' && event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         findingRef.current(true);
@@ -241,6 +339,7 @@ export function TerminalPane({
     const run = { closed: false };
     const exits = onTerminalExit((ended, code) => {
       if (ended !== id.current) return;
+      if (tab) processes.delete(tab);
       if (agent && workspace) agentEnded(workspace);
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
@@ -248,13 +347,25 @@ export function TerminalPane({
     // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead.
     const stopDemo = native ? null : playDemoTerminal((text) => terminal.write(text), agent);
     if (native) {
-      terminalOpen(projectId, command, agent, dir, terminal.cols, terminal.rows, (bytes) => {
-        terminal.write(bytes);
-        if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
-      }).then(
+      terminalOpen(
+        projectId,
+        command,
+        agent,
+        dir,
+        terminal.cols,
+        terminal.rows,
+        (bytes) => {
+          terminal.write(bytes);
+          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+        },
+        member,
+      ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
-          else id.current = opened;
+          else {
+            id.current = opened;
+            if (tab) processes.set(tab, opened);
+          }
         },
         (e: unknown) => setError(String(e)),
       );
@@ -284,6 +395,7 @@ export function TerminalPane({
 
     return () => {
       run.closed = true;
+      if (tab) processes.delete(tab);
       stopDemo?.();
       resize.disconnect();
       restyle.disconnect();
@@ -305,7 +417,7 @@ export function TerminalPane({
     if (term.current) term.current.options.scrollSensitivity = typeof sensitivity === 'number' ? sensitivity : 3;
   }, [sensitivity]);
 
-  // terminal.fontSize, terminal.fontFamily, terminal.lineHeight: applied as they change.
+  // terminal.* appearance and behaviour: applied as they change.
   useEffect(() => {
     const terminal = term.current;
     if (!terminal) return;
@@ -313,8 +425,28 @@ export function TerminalPane({
       typeof fontSize === 'number' && fontSize > 0 ? fontSize : Number.parseFloat(cssVar('--ava-code-size')) || 12.5;
     terminal.options.fontFamily = family();
     terminal.options.lineHeight = typeof lineHeight === 'number' && lineHeight >= 1 ? lineHeight : 1.25;
+    terminal.options.cursorStyle = cursorStyle;
+    terminal.options.cursorBlink = cursorBlink;
+    terminal.options.scrollback = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 10_000;
+    terminal.options.macOptionIsMeta = optionIsMeta;
     if (host.current && host.current.clientWidth > 0) fit.current?.fit();
-  }, [fontSize, fontFamily, lineHeight]);
+  }, [fontSize, fontFamily, lineHeight, cursorStyle, cursorBlink, scrollback, optionIsMeta]);
+
+  // Files dropped from Finder are typed as quoted paths, as macOS Terminal does: an agent picks an image path up as an
+  // attachment. The webview gives the bytes, not the path, so each file is first kept in a temporary folder.
+  const droppable = (event: DragEvent) => native && event.dataTransfer.types.includes('Files');
+  function dropFiles(event: DragEvent) {
+    setDropping(false);
+    if (!droppable(event)) return;
+    event.preventDefault();
+    const files = [...event.dataTransfer.files];
+    void Promise.all(files.map((file) => terminalStageDrop(file)))
+      .then((paths) => {
+        if (id.current !== null && paths.length) void terminalWrite(id.current, `${paths.join(' ')} `);
+        term.current?.focus();
+      })
+      .catch((e: unknown) => setError(String(e)));
+  }
 
   function contextMenu(event: MouseEvent) {
     const terminal = term.current;
@@ -324,19 +456,24 @@ export function TerminalPane({
       {
         label: 'Copy',
         icon: Copy,
-        shortcut: '⌘C',
+        shortcut: isMac ? '⌘C' : 'Ctrl+Shift+C',
         disabled: !terminal.hasSelection(),
         onSelect: () => void navigator.clipboard.writeText(terminal.getSelection()),
       },
       {
         label: 'Paste',
         icon: ClipboardPaste,
-        shortcut: '⌘V',
+        shortcut: isMac ? '⌘V' : 'Ctrl+Shift+V',
         onSelect: () => void navigator.clipboard.readText().then((text) => terminal.paste(text)),
       },
-      { label: 'Select all', icon: TextSelect, shortcut: '⌘A', onSelect: () => terminal.selectAll() },
+      {
+        label: 'Select all',
+        icon: TextSelect,
+        shortcut: isMac ? '⌘A' : undefined,
+        onSelect: () => terminal.selectAll(),
+      },
       'separator',
-      { label: 'Find', icon: Search, shortcut: '⌘F', onSelect: () => setFinding(true) },
+      { label: 'Find', icon: Search, shortcut: isMac ? '⌘F' : 'Ctrl+Shift+F', onSelect: () => setFinding(true) },
       { label: 'Clear', icon: Eraser, onSelect: () => terminal.clear() },
     ]);
   }
@@ -354,7 +491,21 @@ export function TerminalPane({
     <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
-      <div className="group/term relative min-h-0 flex-1 overflow-hidden" onContextMenu={contextMenu}>
+      <div
+        className={`group/term relative min-h-0 flex-1 overflow-hidden ${dropping ? 'outline-2 -outline-offset-2 outline-accent' : ''}`}
+        onContextMenu={contextMenu}
+        onDragOver={(event) => {
+          if (!droppable(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setDropping(true);
+        }}
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+            setDropping(false);
+        }}
+        onDrop={dropFiles}
+      >
         <div ref={host} className="ava-terminal absolute inset-0 py-2 pl-3" />
         {finding && search.current && (
           <FindBar
@@ -381,7 +532,7 @@ function DictateButton({ onFocus }: { onFocus: () => void }) {
     <button
       type="button"
       aria-label={listening ? 'Stop and type what was said' : 'Dictate to the agent'}
-      title={listening ? 'Stop (⌘⇧D)' : 'Dictate (⌘⇧D, hold to talk)'}
+      title={keyLabel(listening ? 'Stop (⌘⇧D)' : 'Dictate (⌘⇧D, hold to talk)')}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
         if (!listening) onFocus();

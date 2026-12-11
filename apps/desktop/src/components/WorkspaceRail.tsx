@@ -1,22 +1,29 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { ChevronRight, FolderGit2, GitBranch, Plus } from 'lucide-react';
-import { type MouseEvent, useCallback, useEffect, useState } from 'react';
+import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { AGENT_NAMES, type Project, type ProjectSessions, type Session, api, errorMessage } from '@/lib/api';
+import { type Activity, useActivity } from '@/lib/activity';
+import { type AgentKind, type Bot, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { optimistic } from '@/lib/optimistic';
+import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { useSessionStates } from '@/lib/sessionActivity';
+import { sessionState } from '@/lib/sessionState';
+import { useMemberBot } from '@/lib/workforce';
 
-import { NewSessionDialog, useInstalledAgents } from './NewSessionDialog';
-import { useOverlay } from './Overlay';
-import { ProjectLogo } from './ProjectLogo';
-import { ProviderIcon } from './ProviderIcon';
-import { IconButton } from './ui';
+import { ActivityBadge } from './ActivityBadge';
+import { AgentMark, type AgentState } from './AgentMark';
+import { type MenuItem } from './Overlay';
+import { SessionGrid, SessionTile } from './SessionGrid';
+import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
+import { Input } from './ui';
 
 /**
- * Every project's worktrees on the left, as Orca lists its workspaces: the open project first, always unfolded, then
- * the others, each folded or not. The one chosen is where the explorer, the Code tab, search, problems and new
- * terminals work; choosing one of another project opens that project there.
+ * The project's sessions in the sidebar: the project's folder, then each session (a worktree). The one chosen is where
+ * the explorer, the Code tab, search, problems and new terminals work. A grid of agent marks or a list of rows (mark,
+ * name, branch, state), chosen in the header and remembered; folded into the rail, the marks alone, their names in the
+ * tooltip.
  */
 type Status = 'working' | 'waiting' | 'news' | 'stopped';
 
@@ -27,398 +34,380 @@ const STATUS_LABELS: Record<Status, string> = {
   stopped: 'No agent running',
 };
 
-const STATUS_DOTS: Record<Exclude<Status, 'stopped'>, string> = {
-  working: 'animate-pulse bg-success',
-  waiting: 'bg-success/60',
-  news: 'bg-accent',
+/** The mark's state for each status: news is what waits for you, and the one state that pulses. */
+const STATUS_STATES: Record<Status, AgentState> = {
+  working: 'working',
+  waiting: 'done',
+  news: 'waiting',
+  stopped: 'idle',
 };
 
-const FOLDED_KEY = 'ava.sessions.folded';
-
-/** Which projects are folded in the list, remembered. */
-function useFolded() {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => {
-    try {
-      const list: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]');
-      return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
-    } catch {
-      return new Set();
-    }
-  });
-  const toggle = (id: string) =>
-    setFolded((set) => {
-      const next = new Set(set);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      localStorage.setItem(FOLDED_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  return [folded, toggle] as const;
-}
+/** The state a list row says in words, in its colour. */
+const STATUS_WORDS: Record<Exclude<Status, 'stopped'>, { word: string; tone: string }> = {
+  working: { word: 'Working', tone: 'text-accent-text' },
+  waiting: { word: 'Done', tone: 'text-success' },
+  news: { word: 'Needs you', tone: 'text-warning' },
+};
 
 export function WorkspaceRail({
   project,
-  projects,
-  active,
   onChoose,
-  onOpenSession,
-  agents = new Set(),
+  onNewSession,
+  onImport,
+  onRemoveMerged,
+  onForgetMissing,
+  agents = new Map(),
 }: {
   project: Project;
-  /** All the projects: the others' sessions show below this one's. */
-  projects: Project[];
-  /** On screen: only then are the other projects' sessions read. */
-  active: boolean;
-  /** The folders an agent's terminal is open in. */
-  agents?: ReadonlySet<string>;
+  /** The folders an agent's terminal or chat is open in, and that agent. */
+  agents?: ReadonlyMap<string, AgentKind | null>;
   onChoose: (path: string | null) => void;
-  /** A session (or the folder, `null`) of another project: opens that project there. */
-  onOpenSession: (projectId: string, path: string | null) => void;
+  onNewSession: () => void;
+  /** Shows the worktrees made outside AVA, to bring them in. */
+  onImport?: () => void;
+  /** Removes the sessions merged into the default branch, asked first. */
+  onRemoveMerged?: () => void;
+  /** Forgets the sessions whose folder is gone, asked first. */
+  onForgetMissing?: () => void;
 }) {
-  const [folded, toggle] = useFolded();
-  const others = projects.filter((p) => p.id !== project.id && p.path);
+  const key = `sessions:${project.id}`;
+  const [data, setData] = useState<ProjectSessions | null>(() => peek(key));
+  // Bumped by every read and every change: an answer that comes back after either is stale and dropped. Reading the
+  // sessions runs git in each worktree and can take seconds: a read begun before a rename brought the old name back.
+  const asked = useRef(0);
+  const load = useCallback(async () => {
+    if (!project.path) return;
+    const ask = ++asked.current;
+    try {
+      const answer = await api.projectSessions(project.id);
+      if (ask === asked.current) setData(keep(key, answer));
+    } catch {
+      if (ask === asked.current) setData(null);
+    }
+  }, [key, project.id, project.path]);
+
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(() => document.hasFocus() && void load(), 15_000);
+    // A session made, imported or removed from the palette or a dialog.
+    const onChanged = (e: Event) => e instanceof CustomEvent && e.detail === project.id && void load();
+    window.addEventListener(SESSIONS_CHANGED, onChanged);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener(SESSIONS_CHANGED, onChanged);
+      window.clearInterval(timer);
+    };
+  }, [load, project.id]);
+
+  const current = project.workspace;
   const states = useSessionStates();
+  const activity = useActivity();
+  const botOf = useMemberBot(project);
+  // The session whose name is being edited, by its path.
+  const [renaming, setRenaming] = useState<string | null>(null);
+
+  /** A change to the sessions: `gone` leaves the list at once, a failure brings it back with a toast. */
+  async function run(error: string, task: () => Promise<unknown>, gone: string[] = []) {
+    const before = data;
+    await optimistic({
+      apply: () => {
+        if (!gone.length) return;
+        asked.current += 1;
+        setData((d) => d && { ...d, sessions: d.sessions.filter((s) => !gone.includes(s.path)) });
+        if (current && gone.includes(current)) onChoose(null);
+      },
+      call: task,
+      rollback: () => setData(before),
+      error,
+    });
+    await load();
+  }
+  const { menu: sessionMenu } = useSessionMenu(project, run, (s) => setRenaming(s.path));
+
+  function rename(session: Session, name: string) {
+    setRenaming(null);
+    const next = name.trim();
+    if (!next || next === session.name) return;
+    const before = data;
+    const after = data && {
+      ...data,
+      sessions: data.sessions.map((s) => (s.path === session.path ? { ...s, name: next } : s)),
+    };
+    // Saved, whatever else shows the sessions reads them again.
+    const told = () => window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: project.id }));
+    void optimistic({
+      // The cache too, so the sidebar painted again (another project and back, a relaunch) shows the new name.
+      apply: () => {
+        asked.current += 1;
+        setData(after && keep(key, after));
+      },
+      call: () => api.renameSession(project.id, session.path, next),
+      commit: () => {
+        told();
+        void load();
+      },
+      rollback: () => {
+        setData(before && keep(key, before));
+        told();
+      },
+      error: 'Couldn’t rename the session',
+    });
+  }
+
+  const folderMenu = (): MenuItem[] => [
+    { label: 'Open', onSelect: () => onChoose(null) },
+    { label: 'New session…', onSelect: onNewSession },
+    ...(outside > 0 && onImport ? [{ label: 'Bring in worktrees started outside AVA…', onSelect: onImport }] : []),
+    ...(merged > 0 && onRemoveMerged
+      ? [{ label: `Remove merged sessions (${merged})…`, onSelect: onRemoveMerged }]
+      : []),
+    'separator',
+    ...(project.path
+      ? [
+          { label: `Show in ${FILE_MANAGER}`, onSelect: () => void revealItemInDir(project.path ?? '') },
+          'separator' as const,
+          { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(project.path ?? '') },
+        ]
+      : []),
+    ...(data?.branch
+      ? [{ label: 'Copy branch name', onSelect: () => void navigator.clipboard.writeText(data.branch ?? '') }]
+      : []),
+  ];
   const status = (path: string | null): Status => {
     if (!path || !agents.has(path)) return 'stopped';
     const state = states.get(path);
     if (state?.working) return 'working';
     return state?.news ? 'news' : 'waiting';
   };
-
-  return (
-    <aside aria-label="Sessions" className="flex w-60 shrink-0 flex-col border-r border-border bg-window/40">
-      <header className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
-        <span className="flex-1 text-xs font-medium text-muted">Sessions</span>
-      </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1.5 pb-3">
-        <ProjectSessionsGroup
-          project={project}
-          current
-          live={active}
-          folded={false}
-          status={status}
-          onChoose={onChoose}
-        />
-        {others.map((p) => (
-          <ProjectSessionsGroup
-            key={p.id}
-            project={p}
-            current={false}
-            live={active && !folded.has(p.id)}
-            folded={folded.has(p.id)}
-            onToggle={() => toggle(p.id)}
-            status={() => 'stopped'}
-            onChoose={(path) => onOpenSession(p.id, path)}
-          />
-        ))}
-      </div>
-    </aside>
-  );
-}
-
-/** One project's folder and sessions, under its name; the open project's cannot fold. */
-function ProjectSessionsGroup({
-  project,
-  current,
-  live,
-  folded,
-  onToggle,
-  status,
-  onChoose,
-}: {
-  project: Project;
-  current: boolean;
-  /** Read now and every 15 seconds (only the open project polls). */
-  live: boolean;
-  folded: boolean;
-  onToggle?: () => void;
-  status: (path: string | null) => Status;
-  onChoose: (path: string | null) => void;
-}) {
-  const [data, setData] = useState<ProjectSessions | null>(() => peek(`sessions:${project.id}`));
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const installed = useInstalledAgents();
-  const { openMenu, confirm } = useOverlay();
-
-  const load = useCallback(async () => {
-    if (!project.path) return;
-    try {
-      setData(keep(`sessions:${project.id}`, await api.projectSessions(project.id)));
-    } catch {
-      setData(null);
-    }
-  }, [project.id, project.path]);
-
+  // Discord's presence: the branch worked on.
   useEffect(() => {
-    if (!live) return undefined;
-    void load();
-    const onFocus = () => void load();
-    window.addEventListener('focus', onFocus);
-    const timer = current ? window.setInterval(() => document.hasFocus() && void load(), 15_000) : undefined;
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      window.clearInterval(timer);
-    };
-  }, [load, live, current]);
-
-  // Discord's presence: the branch worked on, in the open project.
-  const here = current ? project.workspace : undefined;
-  useEffect(() => {
-    if (!current || !data) return;
-    const branch = here ? data.sessions.find((s) => s.path === here)?.branch : data.branch;
+    if (!data) return;
+    const branch = current ? data.sessions.find((s) => s.path === current)?.branch : data.branch;
     reportActivity({ branch: branch ?? null });
-  }, [data, here, current]);
-
-  async function run(task: () => Promise<unknown>) {
-    try {
-      setError(null);
-      await task();
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  async function remove(session: Session, deleteBranch: boolean) {
-    const lost = session.changes > 0 ? ` Its ${session.changes} uncommitted change(s) will be lost.` : '';
-    const ok = await confirm({
-      title: deleteBranch ? `Remove ${session.name} and its branch?` : `Remove ${session.name}?`,
-      body: deleteBranch
-        ? `Its folder and the branch ${session.branch ?? ''} are deleted, with commits that are on no other branch.${lost}`
-        : `Its folder is deleted; the branch ${session.branch ?? ''} stays, to pick up again or merge.${lost}`,
-      confirmLabel: deleteBranch ? 'Remove session and branch' : 'Remove session',
-      danger: true,
-    });
-    if (ok) await run(() => api.removeSession(project.id, session.path, deleteBranch));
-  }
-
-  function menu(event: MouseEvent, session: Session) {
-    event.preventDefault();
-    openMenu(event, [
-      ...installed.map((kind) => ({
-        label: `Open ${AGENT_NAMES[kind]}`,
-        onSelect: () => void run(() => api.sessionAgent(project.id, session.path, kind)),
-      })),
-      'separator',
-      { label: 'Open in editor', onSelect: () => void run(() => api.openSession(project.id, session.path, 'editor')) },
-      {
-        label: 'Open in Terminal',
-        onSelect: () => void run(() => api.openSession(project.id, session.path, 'terminal')),
-      },
-      { label: 'Show in Finder', onSelect: () => void revealItemInDir(session.path) },
-      'separator',
-      { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(session.path) },
-      ...(session.branch
-        ? [{ label: 'Copy branch name', onSelect: () => void navigator.clipboard.writeText(session.branch ?? '') }]
-        : []),
-      'separator',
-      { label: 'Remove…', danger: true, onSelect: () => void remove(session, false) },
-      ...(session.branch
-        ? [{ label: 'Remove with its branch…', danger: true, onSelect: () => void remove(session, true) }]
-        : []),
-    ]);
-  }
-
+  }, [data, current]);
   const visible = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
-  // Worktrees AVA did not open stay out until brought in.
+  // Worktrees AVA did not open stay out until imported, from the banner below or the palette.
   const sessions = visible.filter((s) => s.id !== null);
-  const outside = visible.filter((s) => s.id === null);
-  const workspace = current ? project.workspace : undefined;
-  const canCreate = Boolean(data?.repository && data.hasCommits);
+  const outside = visible.length - sessions.length;
+  const merged = sessions.filter((s) => s.state === 'merged').length;
+  const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
+
+  const folderName = project.path?.split('/').pop() ?? project.name;
 
   return (
-    <section className="flex flex-col gap-px">
-      <div className="group/head flex h-8 items-center gap-1.5 pr-1 pl-1.5">
-        {current ? (
-          <span className="grid size-4 place-items-center" aria-hidden />
-        ) : (
-          <button
-            type="button"
-            aria-label={folded ? `Unfold ${project.name}` : `Fold ${project.name}`}
-            aria-expanded={!folded}
-            onClick={onToggle}
-            className="grid size-4 place-items-center rounded text-faint hover:text-foreground"
-          >
-            <ChevronRight className={`size-3.5 transition-transform duration-150 ${folded ? '' : 'rotate-90'}`} />
-          </button>
-        )}
-        <ProjectLogo project={project} loading={false} className="size-4 rounded-[5px] bg-active text-[8px]" />
-        <button
-          type="button"
-          onClick={onToggle}
-          disabled={current}
-          className={`min-w-0 flex-1 truncate text-left text-xs font-medium ${current ? 'text-foreground' : 'text-muted hover:text-foreground'}`}
-        >
-          {project.name}
-        </button>
-        {!folded && (
-          <IconButton
-            label={`New session in ${project.name}`}
-            disabled={!canCreate}
-            onClick={() => setCreating(true)}
-            className={current ? '' : 'opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100'}
-          >
-            <Plus className="size-3.5" />
-          </IconButton>
-        )}
-      </div>
-      {!folded && (
-        <div role="listbox" aria-label={`Where to work in ${project.name}`} className="flex flex-col gap-px">
-          <Item
-            selected={current && workspace === null}
-            onSelect={() => onChoose(null)}
-            icon={<FolderGit2 className="size-4 text-muted" />}
-            name={project.path?.split('/').pop() ?? project.name}
-            branch={data?.branch ?? null}
-            detail="Project folder"
-            status={status(project.path)}
-          />
-          {sessions.map((session) => (
-            <Item
-              key={session.path}
-              selected={current && workspace === session.path}
-              onSelect={() => onChoose(session.path)}
-              onContextMenu={(e) => menu(e, session)}
-              icon={
-                session.agent ? (
-                  <ProviderIcon kind={session.agent} className="size-4" />
-                ) : (
-                  <GitBranch className="size-4 text-muted" />
-                )
-              }
-              name={session.name}
-              branch={session.branch}
-              status={status(session.path)}
-              changes={session.changes}
-              ahead={session.ahead}
-              behind={session.behind}
-            />
-          ))}
-          {!data && current && (
-            <div className="flex items-center gap-2 px-2 py-2" aria-hidden>
-              <div className="skeleton size-4 rounded" />
-              <div className="flex flex-1 flex-col gap-1.5">
-                <div className="skeleton h-2.5 w-24 rounded" />
-                <div className="skeleton h-2 w-16 rounded" />
-              </div>
-            </div>
-          )}
-          {outside.length > 0 && (
+    <SessionGrid
+      title="Sessions"
+      label="Where to work"
+      layoutKey="ava.sessions.layout"
+      count={sessions.length + 1}
+      loading={!data}
+      onNew={onNewSession}
+      newLabel="New session"
+      after={
+        <>
+          {/* Worktrees AVA did not open: a quiet line, not a call to action. */}
+          {outside > 0 && onImport && (
             <button
               type="button"
-              onClick={() =>
-                void run(() =>
-                  api.importSessions(
-                    project.id,
-                    outside.map((s) => s.path),
-                  ),
-                )
-              }
-              title={outside.map((s) => s.branch ?? s.name).join(', ')}
-              className="mx-1 mt-1 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-xs text-muted transition-colors duration-100 hover:border-accent hover:text-foreground"
+              onClick={onImport}
+              className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
             >
-              {outside.length === 1 ? 'A worktree' : `${outside.length} worktrees`} started outside AVA · Bring in
+              <FolderInput className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {outside === 1 ? 'A worktree' : `${outside} worktrees`} outside AVA
+              </span>
+              <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Bring in</span>
             </button>
           )}
-          {error && <p className="px-2 pt-1 text-xs text-danger">{error}</p>}
-        </div>
-      )}
-      {creating && data && (
-        <NewSessionDialog
-          project={project}
-          data={data}
-          agents={installed}
-          onCreate={async (session) => {
-            try {
-              await api.createSession(project.id, session);
-              await load();
-              return true;
-            } catch (e) {
-              setError(errorMessage(e));
-              return false;
-            }
-          }}
-          onClose={() => setCreating(false)}
-        />
-      )}
-    </section>
+          {/* Sessions whose folder was deleted outside AVA: as quiet, to forget them. */}
+          {missing > 0 && onForgetMissing && (
+            <button
+              type="button"
+              onClick={onForgetMissing}
+              className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
+            >
+              <FolderX className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {missing === 1 ? 'A session’s folder is gone' : `${missing} sessions’ folders are gone`}
+              </span>
+              <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Forget</span>
+            </button>
+          )}
+          {data && sessions.length === 0 && (
+            <p className="px-2 pt-2 text-xs leading-relaxed text-faint">
+              A session is a branch in a folder of its own, where an agent works without touching the project&rsquo;s
+              folder.
+            </p>
+          )}
+        </>
+      }
+    >
+      <Item
+        selected={current === null}
+        onSelect={() => onChoose(null)}
+        kind={agents.get(project.path ?? '') ?? null}
+        folder
+        name={folderName}
+        branch={data?.branch ?? null}
+        title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
+        status={status(project.path)}
+        activity={activity.folder(
+          project.path,
+          sessions.map((s) => s.path),
+        )}
+        menu={folderMenu}
+      />
+      {sessions.map((session) => {
+        const state = sessionState(session, data?.defaultBranch ?? null);
+        if (renaming === session.path) {
+          return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
+        }
+        const counts = [
+          session.changes > 0 ? `${session.changes} changed` : '',
+          session.ahead > 0 ? `↑${session.ahead}` : '',
+          session.behind > 0 ? `↓${session.behind}` : '',
+        ].filter(Boolean);
+        return (
+          <Item
+            key={session.path}
+            selected={current === session.path}
+            onSelect={() => onChoose(session.path)}
+            kind={session.agent ?? agents.get(session.path) ?? null}
+            bot={botOf(session.memberId)}
+            name={session.name}
+            branch={session.branch ?? 'detached'}
+            branchState={state}
+            title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
+            status={status(session.path)}
+            activity={activity.folder(session.path)}
+            menu={() => [
+              { label: 'Open', onSelect: () => onChoose(session.path) },
+              'separator' as const,
+              ...sessionMenu(session),
+            ]}
+          />
+        );
+      })}
+    </SessionGrid>
   );
 }
 
 function Item({
   selected,
   onSelect,
-  onContextMenu,
-  icon,
+  kind,
+  bot = null,
+  folder = false,
   name,
   branch,
-  detail,
-  changes = 0,
-  ahead = 0,
-  behind = 0,
-  status = 'stopped',
+  branchState,
+  title,
+  status,
+  activity,
+  menu,
 }: {
-  status?: Status;
+  status: Status;
+  /** What its agents ask or need, on a corner of its mark. */
+  activity: Activity | null;
+  /** Its menu: on a right click, the context-menu key or Shift+F10. */
+  menu: () => MenuItem[];
   selected: boolean;
   onSelect: () => void;
-  onContextMenu?: (event: MouseEvent) => void;
-  icon: React.ReactNode;
+  /** The session's agent: its logo. */
+  kind: AgentKind | null;
+  /** The bot it runs as: its face, the agent in a badge. */
+  bot?: Bot | null;
+  /** The project's own folder: a folder unless an agent works there. */
+  folder?: boolean;
   name: string;
   branch: string | null;
-  detail?: string;
-  changes?: number;
-  ahead?: number;
-  behind?: number;
+  /** What git says of the branch: merged, stale. */
+  branchState?: ReturnType<typeof sessionState>;
+  title: string;
 }) {
-  return (
-    <button
-      type="button"
-      role="option"
-      aria-selected={selected}
-      onClick={onSelect}
-      onContextMenu={onContextMenu}
-      className={`flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 ${
-        selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
-      }`}
-    >
-      <span className="relative mt-0.5 shrink-0">
-        {icon}
-        {status !== 'stopped' && (
-          <span
-            title={STATUS_LABELS[status]}
-            aria-label={STATUS_LABELS[status]}
-            className={`absolute -right-1 -bottom-1 size-2 rounded-full ring-2 ring-window ${STATUS_DOTS[status]}`}
-          />
-        )}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium">{name}</span>
-        <span className="flex items-center gap-1.5 text-[11px] text-faint tabular-nums">
-          <span className="truncate">{branch ?? detail ?? 'detached'}</span>
-          {changes > 0 && <span className="shrink-0 text-warning">{changes}●</span>}
-          {ahead > 0 && <span className="shrink-0">↑{ahead}</span>}
-          {behind > 0 && <span className="shrink-0">↓{behind}</span>}
+  const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
+  // A question or a call for attention takes the mark's corner: its badge says it, not the state's dot.
+  const call = activity?.kind === 'asking' || activity?.kind === 'attention' ? activity.label : null;
+  const called = call !== null;
+  const shown = call ?? STATUS_LABELS[status];
+  const mark = (size: number) => (
+    <span className="relative inline-grid shrink-0">
+      {folder && status === 'stopped' ? (
+        <span
+          className="grid shrink-0 place-items-center rounded-[30%] bg-hover text-muted"
+          style={{ width: size, height: size }}
+        >
+          <FolderGit2 className={size < 26 ? 'size-3.5' : 'size-4'} />
         </span>
-      </span>
-    </button>
+      ) : (
+        <AgentMark
+          kind={kind}
+          bot={bot}
+          state={called ? 'idle' : STATUS_STATES[status]}
+          size={size}
+          pulse={!called && status === 'news'}
+          ring={ring}
+          title={`${title} · ${shown}`}
+        />
+      )}
+      <ActivityBadge
+        activity={activity}
+        showCount={false}
+        size={size < 26 ? 14 : 16}
+        ring={ring}
+        className="absolute -right-1.5 -bottom-1.5"
+      />
+    </span>
+  );
+  // The list row says the agent's state first; with no agent, what git says of the branch.
+  let said: { word: string; tone: string } | null = null;
+  if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
+  else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
+  else if (status !== 'stopped') said = STATUS_WORDS[status];
+  else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
+  else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
+  return (
+    <SessionTile
+      selected={selected}
+      onSelect={onSelect}
+      mark={mark}
+      name={name}
+      detail={<span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>}
+      said={said}
+      title={call ? `${title} · ${call}` : title}
+      menu={menu}
+    />
   );
 }
 
-/** A session of a project to open once that project is on screen: it may not be mounted yet. */
-const pending = new Map<string, string | null>();
-
-export function requestWorkspace(projectId: string, path: string | null) {
-  pending.set(projectId, path);
-  window.dispatchEvent(new CustomEvent(WORKSPACE_EVENT, { detail: projectId }));
+/** A session's name being edited in place: Enter or leaving keeps it, Escape puts the old one back. */
+function RenameItem({ name, onDone }: { name: string; onDone: (name: string) => void }) {
+  const [value, setValue] = useState(name);
+  // Once: Enter or Escape, then the blur of the field going away.
+  const done = useRef(false);
+  const finish = (next: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(next);
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    finish(value);
+  };
+  return (
+    <form onSubmit={submit} className="col-span-3 px-1 py-1">
+      <Input
+        autoFocus
+        aria-label="Session name"
+        value={value}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => finish(value)}
+        onKeyDown={(e) => e.key === 'Escape' && finish(name)}
+        className="h-8 w-full text-[13px]"
+      />
+    </form>
+  );
 }
-
-/** The session asked for this project, once. */
-export function takeWorkspaceRequest(projectId: string): { path: string | null } | null {
-  if (!pending.has(projectId)) return null;
-  const path = pending.get(projectId) ?? null;
-  pending.delete(projectId);
-  return { path };
-}
-
-export const WORKSPACE_EVENT = 'ava:workspace-request';

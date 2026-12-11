@@ -9,12 +9,13 @@ function appIconOf(value: unknown): AppIconId {
   return APP_ICONS.find((i) => i.id === value)?.id ?? 'default';
 }
 import { loadKeybindings } from './keybindings';
+import { optimistic } from './optimistic';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
 export const THEMES = [
-  { id: 'system', name: 'System', scheme: 'auto', swatch: ['#121214', '#ffffff', '#5e6ad2'] },
-  { id: 'dark', name: 'AVA Dark', scheme: 'dark', swatch: ['#121214', '#ededf0', '#5e6ad2'] },
-  { id: 'light', name: 'AVA Light', scheme: 'light', swatch: ['#ffffff', '#1a1a1e', '#5e6ad2'] },
+  { id: 'system', name: 'System', scheme: 'auto', swatch: ['#17181c', '#ffffff', '#5a5fe4'] },
+  { id: 'dark', name: 'AVA Dark', scheme: 'dark', swatch: ['#17181c', '#ececef', '#5a5fe4'] },
+  { id: 'light', name: 'AVA Light', scheme: 'light', swatch: ['#ffffff', '#16171a', '#5a5fe4'] },
   { id: 'github-dark', name: 'GitHub Dark', scheme: 'dark', swatch: ['#0d1117', '#e6edf3', '#2f81f7'] },
   { id: 'github-light', name: 'GitHub Light', scheme: 'light', swatch: ['#ffffff', '#1f2328', '#0969da'] },
   { id: 'veles-dark', name: 'Veles Dark', scheme: 'dark', swatch: ['#151720', '#a6accd', '#717cb4'] },
@@ -47,15 +48,15 @@ export const themesOf = (scheme: 'light' | 'dark') => THEMES.filter((t) => t.sch
 /** Fonts that ship with AVA, under the name settings.json uses; any other name is a font of this Mac. */
 export const BUNDLED_FONTS = {
   ui: [
-    { name: 'Schibsted Grotesk', family: 'Schibsted Grotesk Variable', note: 'Default' },
+    { name: 'Geist', family: 'Geist Variable', note: 'Default' },
     { name: 'Inter', family: 'Inter Variable', note: 'Neutral' },
-    { name: 'Geist', family: 'Geist Variable', note: 'Geometric' },
+    { name: 'Schibsted Grotesk', family: 'Schibsted Grotesk Variable', note: 'Grotesk' },
     { name: 'Space Grotesk', family: 'Space Grotesk Variable', note: 'Quirky' },
   ],
   code: [
-    { name: 'Fira Code', family: 'Fira Code Variable', note: 'Default · ligatures' },
+    { name: 'Geist Mono', family: 'Geist Mono Variable', note: 'Default · plain' },
+    { name: 'Fira Code', family: 'Fira Code Variable', note: 'Ligatures' },
     { name: 'JetBrains Mono', family: 'JetBrains Mono Variable', note: 'Ligatures' },
-    { name: 'Geist Mono', family: 'Geist Mono Variable', note: 'Plain' },
   ],
 } as const;
 
@@ -75,19 +76,43 @@ export type Appearance = {
   zoom: number;
   /** The icon in the Dock while AVA runs. */
   appIcon: AppIconId;
+  /** One of `ACCENTS` in place of the theme's own accent; '' keeps the theme's. */
+  accent: string;
+  /** Glass behind what floats, a denser frost (`subtle`), or every pane solid, as macOS's Reduce transparency does. */
+  translucency: Translucency;
+  /** The window takes a soft wash of the current project's colour. */
+  projectLight: boolean;
+  /** Row heights and paddings app-wide: compact fits more rows on the board and in the explorer. */
+  density: Density;
 };
+
+export type Translucency = 'glass' | 'subtle' | 'solid';
+export type Density = 'comfortable' | 'compact';
+
+/** Accents to put in place of the theme's: iris is AVA's own. */
+export const ACCENTS = [
+  { id: '', name: 'Iris', color: '#5a5fe4' },
+  { id: 'teal', name: 'Teal', color: '#12998b' },
+  { id: 'amber', name: 'Amber', color: '#c27c0e' },
+  { id: 'rose', name: 'Rose', color: '#d6457f' },
+  { id: 'graphite', name: 'Graphite', color: '#62646e' },
+] as const;
 
 export const DEFAULTS: Appearance = {
   theme: 'system',
   darkTheme: 'dark',
   lightTheme: 'light',
-  uiFont: 'Schibsted Grotesk',
-  codeFont: 'Fira Code',
+  uiFont: 'Geist',
+  codeFont: 'Geist Mono',
   textSize: 13,
   codeSize: 12.5,
   ligatures: true,
   zoom: 1,
   appIcon: 'default',
+  accent: '',
+  translucency: 'glass',
+  projectLight: true,
+  density: 'comfortable',
 };
 
 /** Each appearance field's key in settings.json. */
@@ -102,6 +127,10 @@ export const KEYS: Record<keyof Appearance, string> = {
   ligatures: 'editor.ligatures',
   zoom: 'zoom',
   appIcon: 'appIcon',
+  accent: 'theme.accent',
+  translucency: 'window.translucency',
+  projectLight: 'window.projectLight',
+  density: 'appearance.density',
 };
 
 const FIELDS: (keyof Appearance)[] = [
@@ -115,6 +144,10 @@ const FIELDS: (keyof Appearance)[] = [
   'ligatures',
   'zoom',
   'appIcon',
+  'accent',
+  'translucency',
+  'projectLight',
+  'density',
 ];
 
 /** VS Code's steps, roughly: 50% to 200%. */
@@ -159,7 +192,10 @@ function parse(values: Record<string, unknown>): Appearance {
     const v = values[key];
     return typeof v === 'string' && v.trim() ? v.trim() : fallback;
   };
-  const ligatures = values[KEYS.ligatures];
+  const bool = (key: string, fallback: boolean) => {
+    const v = values[key];
+    return typeof v === 'boolean' ? v : fallback;
+  };
   return {
     theme: THEMES.find((t) => t.id === values[KEYS.theme])?.id ?? DEFAULTS.theme,
     darkTheme: themesOf('dark').find((t) => t.id === values[KEYS.darkTheme])?.id ?? DEFAULTS.darkTheme,
@@ -168,10 +204,21 @@ function parse(values: Record<string, unknown>): Appearance {
     codeFont: str(KEYS.codeFont, DEFAULTS.codeFont),
     textSize: num(KEYS.textSize, DEFAULTS.textSize, 9, 24),
     codeSize: num(KEYS.codeSize, DEFAULTS.codeSize, 8, 32),
-    ligatures: typeof ligatures === 'boolean' ? ligatures : DEFAULTS.ligatures,
+    ligatures: bool(KEYS.ligatures, DEFAULTS.ligatures),
     zoom: num(KEYS.zoom, DEFAULTS.zoom, 0.5, 2),
     appIcon: appIconOf(values[KEYS.appIcon]),
+    accent: ACCENTS.find((a) => a.id === values[KEYS.accent])?.id ?? DEFAULTS.accent,
+    translucency: translucencyOf(values[KEYS.translucency]),
+    projectLight: bool(KEYS.projectLight, DEFAULTS.projectLight),
+    density: values[KEYS.density] === 'compact' ? 'compact' : 'comfortable',
   };
+}
+
+/** Translucency as settings.json holds it: a word, or the switch it was at first (true: glass, false: solid). */
+function translucencyOf(value: unknown): Translucency {
+  if (value === false || value === 'solid') return 'solid';
+  if (value === 'subtle') return 'subtle';
+  return 'glass';
 }
 
 /** The CSS font stack of a font name: a bundled family, or the Mac's. */
@@ -189,8 +236,47 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
   root.style.setProperty('--ava-font-mono', fontStack(appearance.codeFont, 'code'));
   root.style.setProperty('--ava-code-size', `${appearance.codeSize}px`);
   root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
+  applyAccent(ACCENTS.find((a) => a.id === appearance.accent && a.id !== '')?.color ?? null);
+  // Glass needs both the setting and macOS not asking for less transparency.
+  root.dataset.translucency = macReducesTransparency ? 'solid' : appearance.translucency;
+  root.dataset.projectLight = appearance.projectLight ? 'on' : 'off';
+  root.dataset.density = appearance.density;
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
   void applyAppIcon(appearance.appIcon);
+}
+
+/** An accent in place of the theme's: its hover one step deeper, its text tone readable in light and dark. */
+function applyAccent(color: string | null) {
+  const root = document.documentElement;
+  const values: [string, string][] = color
+    ? [
+        ['--ava-accent', color],
+        ['--ava-accent-hover', `color-mix(in oklab, ${color} 88%, black)`],
+        [
+          '--ava-accent-text',
+          `light-dark(color-mix(in oklab, ${color} 82%, black), color-mix(in oklab, ${color} 62%, white))`,
+        ],
+      ]
+    : [];
+  for (const name of ['--ava-accent', '--ava-accent-hover', '--ava-accent-text']) {
+    const value = values.find(([n]) => n === name)?.[1];
+    if (value) root.style.setProperty(name, value);
+    else root.style.removeProperty(name);
+  }
+}
+
+/** macOS's Accessibility › Display › Reduce transparency, read at launch and when AVA comes to the front. */
+let macReducesTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+
+async function readReduceTransparency() {
+  try {
+    const reduce = await api.reduceTransparency();
+    if (reduce === macReducesTransparency) return;
+    macReducesTransparency = reduce;
+    applyAppearance();
+  } catch {
+    // Keeps the media query's answer.
+  }
 }
 
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -246,9 +332,11 @@ export async function loadSettings() {
 export function watchSettings() {
   void loadSettings();
   void loadKeybindings();
+  void readReduceTransparency();
   window.addEventListener('focus', () => {
     void loadSettings();
     void loadKeybindings();
+    void readReduceTransparency();
   });
   setInterval(() => {
     if (!document.hasFocus()) return;
@@ -259,45 +347,72 @@ export function watchSettings() {
 
 /** Writes appearance settings to settings.json; shown at once, before the file is written. */
 export function setAppearance(change: Partial<Appearance>) {
-  publish({ ...state, appearance: { ...state.appearance, ...change } });
-  void (async () => {
-    for (const field of FIELDS) {
-      if (!(field in change)) continue;
-      try {
-        state = { ...state, file: await api.setSetting(KEYS[field], change[field]) };
-      } catch (e) {
-        console.warn(`settings.json: ${KEYS[field]}`, e);
+  const before = state.appearance;
+  void optimistic({
+    apply: () => publish({ ...state, appearance: { ...state.appearance, ...change } }),
+    call: async () => {
+      for (const field of FIELDS) {
+        if (field in change) state = { ...state, file: await api.setSetting(KEYS[field], change[field]) };
       }
-    }
-    notify();
-  })();
+    },
+    commit: notify,
+    // Back to what was shown, but for what another change set meanwhile.
+    rollback: () => {
+      const back = { ...state.appearance };
+      for (const field of FIELDS) if (field in change) Object.assign(back, { [field]: before[field] });
+      publish({ ...state, appearance: back });
+    },
+    error: 'Couldn’t save the appearance',
+    id: 'appearance',
+  });
 }
 
 /** Writes one setting to settings.json (null removes it). */
-export async function setSetting(key: string, value: unknown) {
-  try {
-    state = { ...state, file: await api.setSetting(key, value) };
+export function setSetting(key: string, value: unknown): Promise<boolean> {
+  const before = state.file?.values[key];
+  const had = state.file ? key in state.file.values : false;
+  // Only this key, so a change made meanwhile to another one stays.
+  const put = (present: boolean, next: unknown) => {
+    if (!state.file) return;
+    const values = Object.fromEntries(Object.entries(state.file.values).filter(([k]) => k !== key));
+    if (present) values[key] = next;
+    state = { ...state, file: { ...state.file, values } };
     notify();
-  } catch (e) {
-    console.warn(`settings.json: ${key}`, e);
-  }
+  };
+  return optimistic({
+    apply: () => put(value !== null && value !== undefined, value),
+    call: () => api.setSetting(key, value),
+    commit: (file) => {
+      state = { ...state, file };
+      notify();
+    },
+    rollback: () => put(had, before),
+    error: 'Couldn’t save the setting',
+    id: `setting:${key}`,
+  });
 }
 
 /** Back to the defaults: the keys leave settings.json. */
 export function resetAppearance(fields: (keyof Appearance)[]) {
-  const appearance = { ...state.appearance };
-  for (const field of fields) Object.assign(appearance, { [field]: DEFAULTS[field] });
-  publish({ ...state, appearance });
-  void (async () => {
-    for (const field of fields) {
-      try {
-        state = { ...state, file: await api.setSetting(KEYS[field], null) };
-      } catch (e) {
-        console.warn(`settings.json: ${KEYS[field]}`, e);
-      }
-    }
-    notify();
-  })();
+  const before = state.appearance;
+  void optimistic({
+    apply: () => {
+      const appearance = { ...state.appearance };
+      for (const field of fields) Object.assign(appearance, { [field]: DEFAULTS[field] });
+      publish({ ...state, appearance });
+    },
+    call: async () => {
+      for (const field of fields) state = { ...state, file: await api.setSetting(KEYS[field], null) };
+    },
+    commit: notify,
+    rollback: () => {
+      const back = { ...state.appearance };
+      for (const field of fields) Object.assign(back, { [field]: before[field] });
+      publish({ ...state, appearance: back });
+    },
+    error: 'Couldn’t reset the appearance',
+    id: 'appearance',
+  });
 }
 
 export function zoom(direction: 1 | -1 | 0) {
@@ -337,9 +452,13 @@ export function previewFont(kind: 'ui' | 'code', name: string | null) {
   );
 }
 
-/** One value of settings.json, as last read; undefined when it is not set. */
 /** The open project's own settings, over the user's (`Project.settings`): every view inside a project reads them. */
 export const ProjectSettings = createContext<Readonly<Record<string, unknown>> | null>(null);
+
+/** One value of settings.json as last read, without React; undefined when it is not set. */
+export function getSetting(key: string): unknown {
+  return state.file?.values[key];
+}
 
 /** A setting: the open project's own value, else the user's from settings.json. */
 export function useSettingValue(key: string): unknown {
