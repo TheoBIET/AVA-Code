@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.4 (2026-12-11)
+
+- **Cloudflare tab**: the project's zone (matched from its website, or picked): plan, name servers, registration, traffic over 24 hours or 7 days, SSL/TLS mode, Always use HTTPS, Development mode, cache purge; DNS records (add, edit, delete, proxied); R2 buckets and their files (create, upload by drag and drop, download, delete, public URL); Workers & Pages deployments. Uses the Cloudflare integration's API token.
+- **Railway: the environment as a canvas**: a node per service, database and volume with the references between them, an environment switcher, pan, zoom and Tidy. A service's panel lists its deployments (failures in red), Build and Deploy logs with search that follow the build live, "Copy for an agent" to hand a failure to Claude or Codex, Redeploy, Restart and Roll back, variable names, domains, volume and 24-hour metrics. The tab header and the Overview show failing services and open the last failure's logs.
+
 ## 0.5.0-exp.3 (2026-12-11)
 
 - **Orchestrator**: each project with a folder gets an Orchestrator session on main, opened with the project and back when you close it. It leads the board and the team with every permission: it creates and gives tasks, and starts, stops and restarts members. Its writes to other projects' boards follow Settings › Integrations (who writes where).
