@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.40 (2026-12-11)
+
+- **Shared boards: no more refused changes**: comments and activity written by GitHub (people from a pull request), Hermes or a bot now reach the sync server under your account (`you/github`, `you/hermes`, `you/code-reviewer`); the history refused so far is sent again on launch. If the server ever refuses a change, the board's banner has Details: which task, which field, and why.
+
 ## 0.4.0-exp.39 (2026-12-11)
 
 - **AVA Code on Linux (Ubuntu, x86_64)**: every release now ships an `.AppImage` and a `.deb`, and Linux copies update themselves. Shortcuts show Ctrl, files open with the system's apps and terminal, the window is opaque instead of glass. Not on Linux yet: dictation (unless `whisper-cli` is installed), integration keys (macOS keychain), iOS simulators; the folder picker needs `zenity`.
