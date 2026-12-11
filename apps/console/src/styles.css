@@ -1,0 +1,138 @@
+@import 'tailwindcss';
+@import '@ava/theme/theme.css';
+@import '@ava/theme/kit.css';
+
+/* The shared components (`@ava/ui`) live outside this app: Tailwind scans them too. */
+@source '../../../packages/ui/src';
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-window font-sans text-foreground antialiased;
+  font-size: 13px;
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+input,
+textarea {
+  caret-color: var(--color-accent);
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-accent) 32%, transparent);
+}
+
+@layer base {
+  button:not(:disabled),
+  [role='button'],
+  [role='tab'],
+  [role='switch'],
+  a[href],
+  select,
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  @supports (scrollbar-color: auto) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--color-foreground) 16%, transparent) transparent;
+    }
+  }
+
+  input::placeholder {
+    color: var(--color-faint);
+  }
+}
+
+/*
+ * The console's light (DESIGN.md › Project light): iris washed over the top left of the window, as AVA does on Home.
+ * A fixed layer behind everything, so it stays put while the page scrolls.
+ */
+.console-light {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      900px 620px at -4% -8%,
+      light-dark(
+        color-mix(in oklab, var(--ava-project) 30%, transparent),
+        color-mix(in oklab, var(--ava-project) 30%, transparent)
+      ),
+      transparent 70%
+    ),
+    radial-gradient(
+      700px 380px at 38% -18%,
+      light-dark(
+        color-mix(in oklab, var(--ava-project) 14%, transparent),
+        color-mix(in oklab, var(--ava-project) 13%, transparent)
+      ),
+      transparent 72%
+    );
+}
+
+/* A plate that opens something lifts 1 px with a soft shadow on hover. */
+.plate-lift {
+  transition:
+    transform 240ms var(--ease-out-soft),
+    box-shadow 240ms var(--ease-out-soft),
+    background-color 120ms var(--ease-out-soft);
+}
+.plate-lift:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px var(--color-border-strong),
+    0 1px 2px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.25)),
+    0 12px 24px -14px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.7));
+}
+.plate-lift:active {
+  transform: scale(0.995);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plate-lift:hover,
+  .plate-lift:active {
+    transform: none;
+  }
+}
+
+/* What is live breathes once every 2.4 s: the one thing that moves at rest. */
+.live-dot {
+  position: relative;
+}
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+  animation: ava-breathe 2.4s var(--ease-out-soft) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot::after {
+    animation: none;
+  }
+}
+
+/* An indefinite wait: a third of a bar sliding through. */
+.waiting-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 33%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  animation: ava-slide 1.4s var(--ease-out-soft) infinite;
+}
