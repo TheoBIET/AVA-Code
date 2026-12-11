@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.9 (2026-12-11)
+
+- **Annotate the page for your agent**: in the built-in browser, Select (⇧⌘C) outlines the element under the pointer; click it, type what should change, and a numbered marker stays. The Notes panel lists every note with the element and, on React, Vue or Svelte dev builds, its component and file:line. Send to Claude (or Codex…) pastes them all in one message into the session's agent.
+- **Resource watchdog**: AVA watches CPU, memory pressure and swap. When the machine is critical, new agents wait in line ("Waiting for resources", why, their place, Start anyway, Cancel) and start one by one when there is room again; sessions, the board, orchestrators and Hermes all go through it. The status bar turns amber or coral, its panel shows CPU, memory, swap, the agents' share and the queue. Settings › Sessions › Resource watchdog: on/off, most agents at once, thresholds.
+
 ## 0.5.0-exp.8 (2026-12-11)
 
 - **AVA comes alive**: the mascot breathes, blinks and follows your pointer next to the Home greeting; it sleeps in the Code tab when nothing is open, looks around when no task matches the filters, and thinks while Codex draws an icon background. Five Lottie animations (idle, look, happy, thinking, sleep), still under reduced motion.
