@@ -53,6 +53,18 @@ export function ResumeAgents({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [projects === null]);
 
+  // Esc is "Not now", whatever the list's length.
+  useEffect(() => {
+    if (!shown) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      dismissCutOff();
+      setShown(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shown]);
+
   if (!shown) return null;
   const name = (id: string) => projects?.find((p) => p.id === id)?.name ?? 'A project';
 
@@ -69,9 +81,9 @@ export function ResumeAgents({
       <div
         role="dialog"
         aria-label="Resume the agents"
-        className="flex w-full max-w-md animate-pop flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_16px_48px_rgb(0_0_0/0.3)]"
+        className="flex max-h-[calc(100vh-4rem)] w-full max-w-md animate-pop flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_16px_48px_rgb(0_0_0/0.3)]"
       >
-        <header className="flex items-start gap-3 px-5 pt-5 pb-3">
+        <header className="flex shrink-0 items-start gap-3 px-5 pt-5 pb-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent">
             <RotateCcw className="size-4" />
           </div>
@@ -85,7 +97,21 @@ export function ResumeAgents({
             </p>
           </div>
         </header>
-        <ul className="flex flex-col gap-1 px-3 pb-3">
+        {shown.length > 1 && (
+          <div className="flex shrink-0 items-center justify-between px-5 pb-1 text-xs text-muted">
+            <span>
+              {chosen.size} of {shown.length} chosen
+            </span>
+            <button
+              type="button"
+              className="text-accent hover:underline"
+              onClick={() => setChosen(chosen.size === shown.length ? new Set() : new Set(shown))}
+            >
+              {chosen.size === shown.length ? 'Choose none' : 'Choose all'}
+            </button>
+          </div>
+        )}
+        <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pb-3">
           {shown.map((a) => (
             <li key={`${a.projectId}:${a.cwd}:${a.agent}`}>
               <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover">
@@ -114,7 +140,7 @@ export function ResumeAgents({
             </li>
           ))}
         </ul>
-        <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">
+        <footer className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
           <Button
             onClick={() => {
               dismissCutOff();
