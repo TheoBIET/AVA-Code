@@ -77,7 +77,14 @@ document.querySelectorAll('[data-reveal]').forEach((el) => reveal.observe(el));
 
 // The end-to-end clips in docs/media (webm, mp4 and a .webp poster each). A name joins this list once its files
 // land; until then its figure shows the screenshot it replaces.
-const RECORDED = new Set([]);
+const RECORDED = new Set([
+  'demo-board-to-agents',
+  'demo-orchestrator',
+  'demo-hermes',
+  'demo-code-ctrlk',
+  'demo-memory-skills',
+  'demo-built-with-ava',
+]);
 const FALLBACK_VIDEO = { 'clip-agent': 'clip-agent.mp4' };
 const HAS_LIGHT = new Set(['team', 'code', 'overview', 'board']);
 const light = matchMedia('(prefers-color-scheme: light)');
@@ -96,6 +103,8 @@ function load(figure) {
       source.type = `video/${type}`;
       video.append(source);
     }
+    // Nothing moves on its own under reduced motion: the clip waits for its own play button.
+    video.controls = still.matches;
     video.load();
   } else {
     video.poster = `media/${fallback}${HAS_LIGHT.has(fallback) && light.matches ? '-light' : ''}.webp`;
@@ -433,6 +442,7 @@ function start(t) {
       t.col = 'review';
       t.pr = t.prNext;
       render();
+      cheer();
     }
     if (shown === s) show(s);
     else renderTabs();
@@ -578,3 +588,65 @@ fetch('https://api.github.com/repos/TheoBIET/AVA-Code/releases?per_page=100')
     }
   })
   .catch(() => {});
+
+// ---- AVA in the hero: its idle animation (lottie-web's light player, MIT, self-hosted in vendor/), happy once each
+// time an agent of the demo finishes. The static picture stays under reduced motion or if anything fails. ----
+
+const ava = document.querySelector('[data-ava]');
+let avaIdle = null;
+let avaHappy = null;
+function lottieBox(data, loop) {
+  const box = document.createElement('div');
+  box.className = 'ava-anim';
+  box.setAttribute('aria-hidden', 'true');
+  ava.append(box);
+  return globalThis.lottie.loadAnimation({
+    container: box,
+    renderer: 'svg',
+    loop,
+    autoplay: loop,
+    animationData: data,
+  });
+}
+function cheer() {
+  if (!avaIdle || !avaHappy) return;
+  ava.classList.add('happy');
+  avaHappy.goToAndPlay(0, true);
+}
+if (ava && !still.matches) {
+  const start = () => {
+    const script = document.createElement('script');
+    script.src = 'vendor/lottie_light.min.js';
+    script.onload = async () => {
+      try {
+        const [idle, happy] = await Promise.all(
+          ['ava/idle.json', 'ava/happy.json'].map((src) => fetch(src).then((r) => r.json())),
+        );
+        avaIdle = lottieBox(idle, true);
+        avaHappy = lottieBox(happy, false);
+        avaHappy.addEventListener('complete', () => ava.classList.remove('happy'));
+        avaIdle.addEventListener('DOMLoaded', () => ava.classList.add('animated'));
+      } catch {
+        // The static AVA stays.
+      }
+    };
+    document.head.append(script);
+  };
+  if (document.readyState === 'complete') start();
+  else addEventListener('load', start);
+
+  // AVA leans a little toward the pointer.
+  if (!matchMedia('(hover: none)').matches) {
+    addEventListener(
+      'pointermove',
+      (e) => {
+        const r = ava.getBoundingClientRect();
+        const dx = (e.clientX - (r.left + r.width / 2)) / innerWidth;
+        const dy = (e.clientY - (r.top + r.height / 2)) / innerHeight;
+        ava.style.setProperty('--lx', `${(dx * 10).toFixed(2)}px`);
+        ava.style.setProperty('--ly', `${(dy * 8).toFixed(2)}px`);
+      },
+      { passive: true },
+    );
+  }
+}

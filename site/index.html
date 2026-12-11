@@ -436,9 +436,30 @@
         background: radial-gradient(closest-side, color-mix(in oklab, var(--violet) 45%, transparent), transparent);
         filter: blur(18px);
       }
-      .mascot img {
+      .mascot img,
+      .mascot .ava-anim {
         width: 100%;
         height: 100%;
+        transform: translate(var(--lx, 0), var(--ly, 0));
+        transition: transform 600ms var(--ease-out);
+      }
+      /* The animation takes the picture's place once it has drawn; happy shows over idle while it plays. */
+      .mascot .ava-anim {
+        position: absolute;
+        inset: -8% -6% -4%;
+        width: auto;
+        height: auto;
+        opacity: 0;
+      }
+      .mascot.animated img {
+        opacity: 0;
+      }
+      .mascot.animated .ava-anim:first-of-type,
+      .mascot.happy .ava-anim:last-of-type {
+        opacity: 1;
+      }
+      .mascot.happy .ava-anim:first-of-type {
+        opacity: 0;
       }
       @keyframes float {
         50% {

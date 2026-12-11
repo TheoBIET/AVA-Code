@@ -13,6 +13,7 @@
     "node": true
   },
   "ignorePatterns": [
+    "site/vendor/**",
     "**/dist/**",
     "**/coverage/**",
     "**/target/**",

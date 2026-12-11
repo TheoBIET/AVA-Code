@@ -12,8 +12,8 @@
 
 </div>
 
-<p align="center"><a href="https://meetava.dev"><img src="docs/media/tour.webp" width="900" alt="AVA Code: a task on the board, an agent at work in its session, the code, the team. Try the live demo on meetava.dev" /></a></p>
-<p align="center"><sub>Try the board yourself, live in the browser, on <a href="https://meetava.dev">meetava.dev</a>.</sub></p>
+<p align="center"><a href="docs/media/demo-board-to-agents.mp4"><img src="docs/media/demo-board-to-agents.webp" width="900" alt="A task written on the board, given to an agent, worked in its own session and back for review" /></a></p>
+<p align="center"><sub><a href="docs/media/demo-board-to-agents.mp4">Watch the clip</a> · try the board yourself, live in the browser, on <a href="https://meetava.dev">meetava.dev</a>.</sub></p>
 
 ## Why AVA
 
@@ -30,26 +30,28 @@
 
 ## What it does
 
+Each picture opens its clip, recorded end to end in the app on the demo projects.
+
 <table>
   <tr>
-    <td width="42%"><h3>Write a task. An agent takes it.</h3>Drop a card in To do and give it to an agent. It works in its own worktree, moves its card itself and comes back to In review with a pull request.<br /><br /><a href="https://meetava.dev/#features">See it on the site</a></td>
-    <td><a href="docs/media/clip-agent.mp4"><img src="docs/media/clip-agent.webp" alt="Claude Code at work in a session, moving its task on the board" /></a></td>
+    <td width="42%"><h3>Write a task. An agent takes it.</h3>Drop a card in To do and give it to an agent. It works in its own worktree, moves its card itself and comes back to In review with a pull request.<br /><br /><a href="https://meetava.dev/#features">See them all on the site</a></td>
+    <td><a href="docs/media/demo-board-to-agents.mp4"><img src="docs/media/demo-board-to-agents.webp" alt="A product owner writes a task, gives it to agents, and the agent's session brings it back for review" /></a></td>
   </tr>
   <tr>
     <td><h3>An orchestrator per project, or one for all.</h3>Each project gets an Orchestrator session on main. It creates and gives tasks, and starts, stops and restarts the team members who work them.</td>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/team-light.webp" /><img src="docs/media/team.webp" alt="The project's team of bots and their messages" /></picture></td>
+    <td><a href="docs/media/demo-orchestrator.mp4"><img src="docs/media/demo-orchestrator.webp" alt="A project's orchestrator starting team members on several tasks at once" /></a></td>
   </tr>
   <tr>
     <td><h3>Hermes, chief of all your projects.</h3><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> runs in Docker beside AVA, keeps the memory and leads the teams. Ask it from the app, Telegram or Discord.</td>
-    <td><img src="docs/media/hermes.webp" alt="Hermes Agent: persona, configuration, connectors" /></td>
+    <td><a href="docs/media/demo-hermes.mp4"><img src="docs/media/demo-hermes.webp" alt="Hermes, asked what blocks this week, answering for every project" /></a></td>
   </tr>
   <tr>
     <td><h3>A real editor when you want one.</h3>Explorer, source control, language servers, your linters. <kbd>Ctrl</kbd> <kbd>K</kbd> edits a selection in place; Claude Code's edits arrive as diffs you accept or reject.</td>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/code-light.webp" /><img src="docs/media/code.webp" alt="A code session: explorer, git changes, an editor" /></picture></td>
+    <td><a href="docs/media/demo-code-ctrlk.mp4"><img src="docs/media/demo-code-ctrlk.webp" alt="Ctrl+K editing a selection, a diff to accept, then a commit" /></a></td>
   </tr>
   <tr>
     <td><h3>One memory. One harness.</h3>The vault every agent reads, plus AVA's skills and MCP servers (the board, the IDE, your project's own) so each agent knows the task, the conventions and the open file.</td>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/overview-light.webp" /><img src="docs/media/overview.webp" alt="A project: tasks in flight, services, README, time, release and team" /></picture></td>
+    <td><a href="docs/media/demo-memory-skills.mp4"><img src="docs/media/demo-memory-skills.webp" alt="The memory vault's notes, the project's skills and its MCP servers" /></a></td>
   </tr>
 </table>
 
@@ -89,6 +91,8 @@ Codex take the tasks, move the cards through AVA's MCP server and open the pull 
 gets built and reviews, and an experimental build ships every few hours, straight from the board: see
 [the releases](https://github.com/TheoBIET/AVA-Code/releases) and [`CHANGELOG.md`](CHANGELOG.md). Stable releases
 reach `main` once the experimental builds have been tried.
+
+<p align="center"><a href="docs/media/demo-built-with-ava.mp4"><img src="docs/media/demo-built-with-ava.webp" width="760" alt="AVA's own board building AVA: tasks, an experimental release and its patch notes" /></a></p>
 
 ## Install
 
