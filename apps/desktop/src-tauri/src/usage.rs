@@ -106,12 +106,40 @@ pub async fn usage_report(store: State<'_, Store>, usage: State<'_, UsageState>,
         .map_err(|e| e.to_string())
 }
 
-impl UsageState {
-    fn report(&self, sources: &[(String, AgentKind, PathBuf)], days: u32) -> UsageReport {
-        let today = Local::now().date_naive();
-        let first = today - chrono::Days::new(u64::from(days - 1));
+/// One day of one agent and model in a shared project, as AVA reports it to the sync server: numbers only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDay {
+    /// `YYYY-MM-DD`, local time.
+    pub day: String,
+    pub agent: String,
+    pub model: String,
+    pub requests: u64,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// Estimated, in USD.
+    pub cost: f64,
+}
 
-        // Deduplicated requests in range, with their account.
+fn price_of(kind: AgentKind, model: &str) -> Option<Price> {
+    match kind {
+        AgentKind::Claude => pricing::claude(model),
+        AgentKind::Codex => pricing::codex(model),
+        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
+    }
+}
+
+impl UsageState {
+    /// The requests of the last `days` days, each once, with its account.
+    fn requests<'a>(
+        &self,
+        sources: &'a [(String, AgentKind, PathBuf)],
+        days: u32,
+    ) -> (NaiveDate, NaiveDate, HashMap<(AgentKind, u64), (&'a str, Entry)>) {
+        let today = Local::now().date_naive();
+        let first = today - chrono::Days::new(u64::from(days.max(1) - 1));
         let mut requests: HashMap<(AgentKind, u64), (&str, Entry)> = HashMap::new();
         for (account, kind, home) in sources {
             for scan in self.scan(*kind, home) {
@@ -123,6 +151,74 @@ impl UsageState {
                 }
             }
         }
+        (first, today, requests)
+    }
+
+    /// The agents' usage in each project over the last `days` days, by day, agent and model. `folders` lists each
+    /// project's folders (its own, its services', its sessions'); a request counts for the project whose folder
+    /// holds where it ran most closely.
+    pub fn project_days(
+        &self,
+        sources: &[(String, AgentKind, PathBuf)],
+        folders: &[(String, Vec<String>)],
+        days: u32,
+    ) -> HashMap<String, Vec<ProjectDay>> {
+        let (_, _, requests) = self.requests(sources, days);
+        let owners: Vec<(&Path, &str)> = folders
+            .iter()
+            .flat_map(|(project, list)| list.iter().map(move |f| (Path::new(f.as_str()), project.as_str())))
+            .filter(|(folder, _)| folder.components().count() > 1)
+            .collect();
+        let owner = |cwd: &str| {
+            let cwd = Path::new(cwd);
+            owners
+                .iter()
+                .filter(|(folder, _)| cwd.starts_with(folder))
+                .max_by_key(|(folder, _)| folder.components().count())
+                .map(|(_, project)| *project)
+        };
+        let mut owned: HashMap<&str, Option<&str>> = HashMap::new();
+        let mut groups: HashMap<(&str, NaiveDate, AgentKind, Arc<str>), Group> = HashMap::new();
+        for ((kind, _), (_, entry)) in &requests {
+            let Some(project) = *owned.entry(&entry.cwd).or_insert_with(|| owner(&entry.cwd)) else {
+                continue;
+            };
+            let cost = price_of(*kind, &entry.model).map_or(0.0, |p| p.cost(&entry.tokens));
+            groups
+                .entry((project, entry.day, *kind, entry.model.clone()))
+                .or_default()
+                .add(&entry.tokens, cost);
+        }
+        let mut out: HashMap<String, Vec<ProjectDay>> = HashMap::new();
+        for ((project, day, kind, model), group) in groups {
+            let agent = match kind {
+                AgentKind::Claude => "claude",
+                AgentKind::Codex => "codex",
+                AgentKind::Cursor => "cursor",
+                AgentKind::Antigravity => "antigravity",
+                AgentKind::Kilo => "kilo",
+            };
+            out.entry(project.to_owned()).or_default().push(ProjectDay {
+                day: day.to_string(),
+                agent: agent.to_owned(),
+                model: model.to_string(),
+                requests: group.requests,
+                input: group.input,
+                output: group.output,
+                cache_read: group.cache_read,
+                cache_write: group.cache_write,
+                cost: group.cost,
+            });
+        }
+        for rows in out.values_mut() {
+            rows.sort_by(|a, b| (&a.day, &a.agent, &a.model).cmp(&(&b.day, &b.agent, &b.model)));
+        }
+        out
+    }
+
+    fn report(&self, sources: &[(String, AgentKind, PathBuf)], days: u32) -> UsageReport {
+        // Deduplicated requests in range, with their account.
+        let (first, today, requests) = self.requests(sources, days);
 
         let mut prices: HashMap<(AgentKind, Arc<str>), Option<Price>> = HashMap::new();
         let mut report = UsageReport::default();
@@ -136,11 +232,7 @@ impl UsageState {
         for ((kind, _), (account, entry)) in &requests {
             let price = *prices
                 .entry((*kind, entry.model.clone()))
-                .or_insert_with(|| match kind {
-                    AgentKind::Claude => pricing::claude(&entry.model),
-                    AgentKind::Codex => pricing::codex(&entry.model),
-                    AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
-                });
+                .or_insert_with(|| price_of(*kind, &entry.model));
             let cost = price.map_or(0.0, |p| p.cost(&entry.tokens));
             if price.is_none() {
                 unpriced.insert(entry.model.to_string());
@@ -561,6 +653,39 @@ mod tests {
         );
         assert_eq!(&*e.cwd, "/w");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn usage_goes_to_the_project_whose_folder_is_closest() {
+        let home = std::env::temp_dir().join(format!("ava-usage-home-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(home.join("projects/x")).unwrap();
+        let now = Local::now().to_rfc3339();
+        let line = |id: &str, cwd: &str| {
+            format!(
+                r#"{{"type":"assistant","sessionId":"s","cwd":"{cwd}","timestamp":"{now}","requestId":"{id}","message":{{"id":"{id}","model":"claude-opus-5-5","usage":{{"input_tokens":10,"output_tokens":5}}}}}}"#
+            )
+        };
+        let lines = [
+            line("a", "/w/app"),
+            line("b", "/w/app/svc/src"),
+            line("c", "/w/apple"),
+            line("d", "/other"),
+        ];
+        fs::write(home.join("projects/x/s.jsonl"), lines.join("\n")).unwrap();
+        let sources = vec![("me".to_owned(), AgentKind::Claude, home.clone())];
+        let folders = vec![
+            ("p1".to_owned(), vec!["/w/app".to_owned()]),
+            ("p2".to_owned(), vec!["/w/app/svc".to_owned()]),
+        ];
+        let days = UsageState::default().project_days(&sources, &folders, 7);
+        assert_eq!(days.len(), 2, "/w/apple and /other belong to neither");
+        let p1 = &days["p1"];
+        assert_eq!((p1.len(), p1[0].requests, p1[0].input), (1, 1, 10));
+        assert_eq!(p1[0].agent, "claude");
+        assert_eq!(p1[0].day, Local::now().date_naive().to_string());
+        assert!(p1[0].cost > 0.0);
+        assert_eq!(days["p2"][0].requests, 1);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

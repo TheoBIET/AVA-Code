@@ -756,6 +756,8 @@ export type SharedState = {
   warning: string | null;
   /** The changes the server refuses, each with why. */
   refused: RefusedChange[];
+  /** The server's admins collect the agents' usage in its projects (numbers only): AVA sends it hourly. */
+  collectsUsage: boolean;
 };
 
 /** A task's change the sync server refused for good. */

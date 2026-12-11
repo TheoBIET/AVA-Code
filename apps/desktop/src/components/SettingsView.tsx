@@ -1866,6 +1866,14 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </Row>
+        {shared?.collectsUsage && (
+          <Row
+            label="Agents’ usage"
+            detail="The server’s admins see what your agents spend in this project: tokens and estimated cost per day, never what they write. AVA sends it every hour."
+          >
+            <span className="text-[13px] text-muted">Shared</span>
+          </Row>
+        )}
         {owner && (
           <Row label="Let people in at once" detail="Anyone who can push to the repository joins without approval.">
             <Toggle

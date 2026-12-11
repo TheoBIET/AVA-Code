@@ -863,6 +863,7 @@ let sampleShared: SharedState = {
   link: 'https://sync.halden.dev/join/halden-store',
   warning: null,
   refused: [],
+  collectsUsage: true,
 };
 
 /** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
@@ -885,6 +886,7 @@ function soloShared(project: Project): SharedState {
     link: link ? `${link.server}/join/${link.id}` : '',
     warning: null,
     refused: [],
+    collectsUsage: false,
   };
 }
 
