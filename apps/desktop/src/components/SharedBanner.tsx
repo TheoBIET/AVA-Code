@@ -1,7 +1,15 @@
 import { CloudOff, Eye, LoaderCircle, TriangleAlert, Users, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
-import { type JoinResult, type PendingJoin, type Project, type SharedMatch, api, errorMessage } from '@/lib/api';
+import {
+  type JoinResult,
+  type PendingJoin,
+  type Project,
+  type RefusedChange,
+  type SharedMatch,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { connecting, useShared } from '@/lib/shared';
 
@@ -28,12 +36,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     }
     // Online, but something to know: changes the server refused, or a join that came without a folder.
     const notice = shared?.online ? (shared.error ?? shared.warning) : null;
-    if (notice)
-      return (
-        <Line icon={<TriangleAlert className="size-4 shrink-0 text-muted" />}>
-          <span className="truncate">{notice}</span>
-        </Line>
-      );
+    if (notice) return <Notice text={notice} refused={shared?.refused ?? []} />;
     if (shared?.online && shared.role === 'viewer')
       return (
         <Line icon={<Eye className="size-4 shrink-0 text-muted" />}>
@@ -76,6 +79,37 @@ function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
     <div role="status" className="flex items-center gap-2 border-b border-border bg-panel px-4 py-2 text-[13px]">
       {icon}
       {children}
+    </div>
+  );
+}
+
+/** Something to know about an online board; the changes the server refused, each with why, under "Details". */
+function Notice({ text, refused }: { text: string; refused: RefusedChange[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div role="status" className="border-b border-border bg-panel px-4 py-2 text-[13px]">
+      <div className="flex items-center gap-2">
+        <TriangleAlert className="size-4 shrink-0 text-muted" />
+        <span className="min-w-0 truncate">{text}</span>
+        {refused.length > 0 && (
+          <Button variant="ghost" className="ml-auto shrink-0" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? 'Hide details' : 'Details'}
+          </Button>
+        )}
+      </div>
+      {open && refused.length > 0 && (
+        <ul className="mt-1.5 flex flex-col gap-1.5 pb-1 pl-6">
+          {refused.map((change) => (
+            <li key={change.taskId} className="min-w-0">
+              <div className="truncate">
+                <span className="font-medium">{change.title || 'Untitled task'}</span>
+                <span className="text-muted"> · {change.fields.join(', ')}</span>
+              </div>
+              <div className="text-muted">{change.why}</div>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

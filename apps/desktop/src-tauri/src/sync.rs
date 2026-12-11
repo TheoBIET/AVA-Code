@@ -9,7 +9,7 @@
 //!
 //! Identity is the person's GitHub account: each request carries the `gh` token (kept in memory a few minutes, never
 //! written anywhere). Comments and activity get real authors: "you" becomes the GitHub login, "agent" the login's
-//! agent.
+//! agent, any other name AVA writes ("GitHub", a bot's) one of the login's (`real_authors`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -105,6 +105,20 @@ pub struct SharedState {
     pub link: String,
     /// Why the joined project has no folder, when git could not make one.
     pub warning: Option<String>,
+    /// The changes the server refuses, each with why.
+    pub refused: Vec<RefusedChange>,
+}
+
+/// A task's change the sync server refused for good.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedChange {
+    pub task_id: String,
+    pub title: String,
+    /// The fields that were sent.
+    pub fields: Vec<String>,
+    /// The server's message.
+    pub why: String,
 }
 
 #[derive(Default)]
@@ -119,8 +133,9 @@ struct Live {
     synced: bool,
     /// After a failed push, when to try again; the board stays online meanwhile.
     push_retry: Option<(Instant, Duration)>,
-    /// Changes the server refused for good (a 4xx), by task: not sent again until the task changes, and why.
-    refused: BTreeMap<String, (Map<String, Value>, String)>,
+    /// Changes the server refused for good (a 4xx), by task: not sent again until the task changes, and why. In memory
+    /// only: everything is tried again at launch.
+    refused: BTreeMap<String, (Map<String, Value>, RefusedChange)>,
     /// The server no longer knows the project: listen again only after this.
     gone_until: Option<Instant>,
 }
@@ -570,10 +585,10 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
     let old_mirror = {
         let mut map = live();
         let entry = map.entry(id.to_owned()).or_default();
+        show_refused(entry);
         let s = &mut entry.state;
         s.synced = true;
         s.online = true;
-        s.error = refusal(&entry.refused);
         s.login = snapshot["login"].as_str().map(str::to_owned);
         s.role = snapshot["role"].as_str().map(str::to_owned);
         s.auto_accept = snapshot["autoAccept"].as_bool().unwrap_or(false);
@@ -706,26 +721,89 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
     }
 }
 
-/// "you" becomes the GitHub login, "agent" `login/agent` and "agent/claude" `login/claude`: every member sees who
-/// did what.
-fn real_authors(fields: &mut Map<String, Value>, login: &str) {
-    let rename = |who: &mut Value| {
-        let renamed = match who.as_str() {
-            Some(crate::tasks::YOU) => login.to_owned(),
-            Some(crate::tasks::AGENT) => format!("{login}/agent"),
-            Some(actor) => match actor.strip_prefix("agent/") {
-                Some(kind) => format!("{login}/{kind}"),
-                None => return,
-            },
-            None => return,
-        };
-        *who = json!(renamed);
+/// Every kind of author or actor AVA writes in a task's comments and activity, as it writes them: the user, an agent
+/// on the board's MCP server (`board::actor_of`), Hermes and the bots (`board::actor`, `bots::display_name`), people
+/// added from a pull request (`assignees.rs`). A new kind goes in this list: a test proves the sync server takes each
+/// once `real_authors` named it.
+#[cfg(test)]
+const LOCAL_AUTHORS: [&str; 13] = [
+    crate::tasks::YOU,
+    crate::tasks::AGENT,
+    "agent/claude",
+    "agent/codex",
+    "agent/my-agent-2",
+    "Hermes",
+    "GitHub",
+    "Code Reviewer",
+    "Developer",
+    "An agent",
+    "You",
+    "Réviseur ✨",
+    "",
+];
+
+/// The name the server knows an author of this copy by: "you" is the GitHub login, "agent" `login/agent`,
+/// "agent/claude" `login/claude`, the login and its agents stay, and any other name is one of the login's
+/// ("GitHub" is `login/github`, "Code Reviewer" `login/code-reviewer`). The server writes what an older AVA sends as
+/// is the same way (`attributed` in `apps/sync-server/src/db.rs`).
+fn real_name(who: &str, login: &str) -> String {
+    let own = {
+        let (who, login) = (who.to_lowercase(), login.to_lowercase());
+        who == login || who.strip_prefix(&login).is_some_and(|rest| rest.starts_with('/'))
     };
-    if let Some(Value::Array(comments)) = fields.get_mut("comments") {
-        comments.iter_mut().filter_map(|c| c.get_mut("author")).for_each(rename);
+    match who {
+        crate::tasks::YOU => login.to_owned(),
+        crate::tasks::AGENT => format!("{login}/agent"),
+        _ if own => who.to_owned(),
+        _ => format!("{login}/{}", slug(who.strip_prefix("agent/").unwrap_or(who))),
     }
-    if let Some(Value::Array(activity)) = fields.get_mut("activity") {
-        activity.iter_mut().filter_map(|a| a.get_mut("actor")).for_each(rename);
+}
+
+/// A name as a path segment: lowercase letters, digits and dashes.
+fn slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() { "agent" } else { slug }.to_owned()
+}
+
+/// Names the authors of the comments and activity entries the server does not have yet (`base`, its version of the
+/// task) as it knows them (`real_name`), so every member sees who did what and the server takes them. Entries it has
+/// (other members' among them) stay as they are: renamed, they would be new ones. The same tests as the server's: a
+/// comment by its id, an activity entry by its whole text.
+fn real_authors(fields: &mut Map<String, Value>, base: Option<&Value>, login: &str) {
+    let rename = |who: &mut Value| *who = json!(real_name(who.as_str().unwrap_or_default(), login));
+    let known = |key: &str| -> Vec<Value> { base.and_then(|b| b[key].as_array()).cloned().unwrap_or_default() };
+    let comments = known("comments");
+    if let Some(Value::Array(sent)) = fields.get_mut("comments") {
+        for comment in sent {
+            if comments
+                .iter()
+                .any(|c| c.get("id").is_some() && c.get("id") == comment.get("id"))
+            {
+                continue;
+            }
+            if let Some(author) = comment.get_mut("author") {
+                rename(author);
+            }
+        }
+    }
+    let activity: Vec<String> = known("activity").iter().map(Value::to_string).collect();
+    if let Some(Value::Array(sent)) = fields.get_mut("activity") {
+        for entry in sent {
+            if activity.contains(&entry.to_string()) {
+                continue;
+            }
+            if let Some(actor) = entry.get_mut("actor") {
+                rename(actor);
+            }
+        }
     }
 }
 
@@ -799,7 +877,7 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         if fields.is_empty() {
             continue;
         }
-        real_authors(&mut fields, &login);
+        real_authors(&mut fields, base, &login);
         if let Some(refusal) = refused.get(task_id).filter(|(f, _)| *f == fields) {
             still_refused.insert(task_id.to_owned(), refusal.clone());
             continue;
@@ -832,11 +910,25 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             }
             // Refused for good (a change the server will never take): kept here, the rest still goes.
             Err(e) if matches!(e.status, 400 | 409 | 413 | 422) => {
+                let change = RefusedChange {
+                    task_id: task_id.to_owned(),
+                    title: ours["title"].as_str().unwrap_or_default().to_owned(),
+                    fields: fields.keys().cloned().collect(),
+                    why: e.message(),
+                };
+                eprintln!(
+                    "ava sync: the server refused \"{}\" ({}): {}",
+                    change.title,
+                    change.fields.join(", "),
+                    change.why
+                );
                 // Kept at once too, should a later step of this push fail.
                 if let Some(entry) = live().get_mut(id) {
-                    entry.refused.insert(task_id.to_owned(), (fields.clone(), e.message()));
+                    entry
+                        .refused
+                        .insert(task_id.to_owned(), (fields.clone(), change.clone()));
                 }
-                still_refused.insert(task_id.to_owned(), (fields, e.message()));
+                still_refused.insert(task_id.to_owned(), (fields, change));
             }
             Err(e) => return failed(app, id, &e),
         }
@@ -878,23 +970,25 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         let Some(entry) = map.get_mut(id) else { return };
         entry.push_retry = None;
         entry.refused = still_refused;
-        let error = refusal(&entry.refused);
-        let shown = entry.state.error != error;
-        entry.state.error = error;
-        shown
+        show_refused(entry)
     };
     if shown {
         changed(app, id);
     }
 }
 
-/// What the board says while the server refuses some of its changes.
-fn refusal(refused: &BTreeMap<String, (Map<String, Value>, String)>) -> Option<String> {
-    let (_, why) = refused.values().next()?;
-    Some(match refused.len() {
-        1 => format!("A change was refused by the sync server: {why}"),
-        n => format!("{n} changes were refused by the sync server: {why}"),
-    })
+/// What the board says while the server refuses some of its changes: a line, and each change in the details. Returns
+/// whether it changed.
+fn show_refused(entry: &mut Live) -> bool {
+    let refused: Vec<RefusedChange> = entry.refused.values().map(|(_, change)| change.clone()).collect();
+    let error = refused.first().map(|first| match refused.len() {
+        1 => format!("A change was refused by the sync server: {}", first.why),
+        n => format!("{n} changes were refused by the sync server: {}", first.why),
+    });
+    let changed = entry.state.error != error || entry.state.refused != refused;
+    entry.state.error = error;
+    entry.state.refused = refused;
+    changed
 }
 
 /// A push the server refused: a 403 or 404 may mean the role changed or the user was removed, so the project is
@@ -1262,7 +1356,7 @@ pub(crate) fn share(app: &impl Host, project_id: String, server: Option<String>)
         .filter_map(|t| {
             let mut fields = serde_json::to_value(t).ok()?.as_object()?.clone();
             fields.retain(|k, _| !OWN_FIELDS.contains(&k.as_str()));
-            real_authors(&mut fields, &login);
+            real_authors(&mut fields, None, &login);
             Some(Value::Object(fields))
         })
         .collect();
@@ -1663,18 +1757,67 @@ mod tests {
 
     #[test]
     fn names_real_authors() {
+        let base = json!({
+            "comments": [{ "id": "c2", "author": "bob" }],
+            "activity": [{ "at": 1, "actor": "GitHub" }],
+        });
         let mut fields = json!({
-            "comments": [{ "author": "you" }, { "author": "bob" }],
-            "activity": [{ "actor": "agent" }, { "actor": "agent/codex" }],
+            "comments": [{ "id": "c1", "author": "you" }, { "id": "c2", "author": "bob" }, { "id": "c3", "author": "Hermes" }],
+            "activity": [
+                { "at": 1, "actor": "GitHub" },
+                { "at": 2, "actor": "agent" },
+                { "at": 3, "actor": "agent/codex" },
+                { "at": 4, "actor": "GitHub" },
+                { "at": 5, "actor": "Code Reviewer" },
+                { "at": 6, "actor": "Alice/claude" },
+            ],
         })
         .as_object()
         .cloned()
         .unwrap();
-        real_authors(&mut fields, "alice");
-        assert_eq!(fields["comments"][0]["author"], "alice");
-        assert_eq!(fields["comments"][1]["author"], "bob");
-        assert_eq!(fields["activity"][0]["actor"], "alice/agent");
-        assert_eq!(fields["activity"][1]["actor"], "alice/codex");
+        real_authors(&mut fields, Some(&base), "alice");
+        let names = |key: &str, field: &str| -> Vec<String> {
+            fields[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e[field].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            names("comments", "author"),
+            ["alice", "bob", "alice/hermes"],
+            "the server's comment stays"
+        );
+        assert_eq!(
+            names("activity", "actor"),
+            [
+                "GitHub",
+                "alice/agent",
+                "alice/codex",
+                "alice/github",
+                "alice/code-reviewer",
+                "Alice/claude"
+            ],
+            "the server's entry stays"
+        );
+    }
+
+    /// The guard: every kind of author AVA writes, once named, is one the sync server takes from its login (its own
+    /// rule, `is_own`); and the names the server gives an older AVA's are the same as this one's.
+    #[test]
+    fn the_server_takes_every_local_author() {
+        for who in LOCAL_AUTHORS {
+            let named = real_name(who, "theo");
+            assert!(ava_sync::db::is_own(&named, "theo"), "{who:?} is sent as {named:?}");
+            if who != crate::tasks::YOU && who != crate::tasks::AGENT && !who.starts_with("agent/") {
+                assert_eq!(named, ava_sync::db::attributed(who, "theo"), "{who:?}");
+            }
+        }
+        assert_eq!(real_name("GitHub", "theo"), "theo/github");
+        assert_eq!(real_name("Code Reviewer", "theo"), "theo/code-reviewer");
+        assert_eq!(real_name("Hermes", "theo"), "theo/hermes");
+        assert_eq!(real_name("Theo/Codex", "theo"), "Theo/Codex");
     }
 
     #[test]
@@ -2299,13 +2442,8 @@ mod shared_tests {
         host.store()
             .write(|d| {
                 let p = crate::projects::find(d, &id)?;
-                // A comment signed by someone else: the server refuses it for good.
-                p.tasks[0].comments.push(crate::tasks::Comment {
-                    id: "c1".into(),
-                    author: "bob".into(),
-                    body: "Not mine".into(),
-                    created_at: 2,
-                });
+                // Larger than the server takes: refused for good.
+                p.tasks[0].description = "x".repeat(3 << 20);
                 p.tasks[1].title = "Search, faster".into();
                 Ok(())
             })
@@ -2324,6 +2462,94 @@ mod shared_tests {
         assert!(entry.push_retry.is_none(), "no retry loop");
         assert_eq!(entry.refused.len(), 1);
         assert!(entry.state.error.as_deref().is_some_and(|e| e.contains("refused")));
+        let details = &entry.state.refused[0];
+        assert_eq!(details.title, "Cart", "the details name the task");
+        assert_eq!(details.fields, ["description"]);
+        assert!(!details.why.is_empty());
+    }
+
+    /// What an older AVA had refused (activity by "GitHub" and a bot, a comment by Hermes) goes once named, next to a
+    /// teammate's comment that stays theirs, and then nothing is left to send.
+    #[test]
+    fn refused_authors_go_through_once_named() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let task_id = task(&host, &id).unwrap().id;
+        let path = format!("/projects/{}/tasks/{task_id}", link.id);
+        let bobs = json!({ "id": "b1", "author": "bob", "body": "On it", "createdAt": 3 });
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &path,
+            Some(json!({ "fields": { "comments": [bobs] } })),
+        );
+        assert!(pump(&host, &rx, || task(&host, &id).is_some_and(|t| !t.comments.is_empty())));
+        host.store()
+            .write(|d| {
+                let t = &mut crate::projects::find(d, &id)?.tasks[0];
+                crate::tasks::log(t, "GitHub", "assignees", None, Some("you".into()));
+                crate::tasks::log(t, "Code Reviewer", "status", None, Some("inReview".into()));
+                t.comments.push(crate::tasks::Comment {
+                    id: "c1".into(),
+                    author: "Hermes".into(),
+                    body: "Looks good".into(),
+                    created_at: 4,
+                });
+                Ok(())
+            })
+            .unwrap();
+        // As an older AVA left it: these fields, sent as they were, refused.
+        let local = serde_json::to_value(task(&host, &id).unwrap()).unwrap();
+        let old = diff(live()[&id].mirror.get(&task_id), &local);
+        let change = RefusedChange {
+            task_id: task_id.clone(),
+            title: "Cart".into(),
+            fields: old.keys().cloned().collect(),
+            why: "New comments and activity are by theo or theo/<agent>, not by GitHub.".into(),
+        };
+        live()
+            .get_mut(&id)
+            .unwrap()
+            .refused
+            .insert(task_id.clone(), (old, change));
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        let theirs = &snapshot["tasks"][0];
+        let authors: Vec<&str> = theirs["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["author"].as_str())
+            .collect();
+        assert_eq!(authors, ["bob", "theo/hermes"], "Bob's comment stays his");
+        let actors: Vec<&str> = theirs["activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["actor"].as_str())
+            .collect();
+        assert!(
+            actors.contains(&"theo/github") && actors.contains(&"theo/code-reviewer"),
+            "{actors:?}"
+        );
+        assert!(
+            !actors.iter().any(|a| *a == "GitHub" || *a == "Code Reviewer"),
+            "{actors:?}"
+        );
+        let map = live();
+        let entry = &map[&id];
+        assert!(entry.refused.is_empty() && entry.state.refused.is_empty());
+        assert_eq!(entry.state.error, None);
+        let local = serde_json::to_value(task(&host, &id).unwrap()).unwrap();
+        assert!(
+            diff(entry.mirror.get(&task_id), &local).is_empty(),
+            "the board settles: a second push sends nothing"
+        );
+        assert!(local["activity"].to_string().contains("theo/github"));
     }
 
     #[test]

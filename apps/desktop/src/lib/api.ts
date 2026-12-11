@@ -663,6 +663,18 @@ export type SharedState = {
   link: string;
   /** Why the joined project has no folder, when git could not make one. */
   warning: string | null;
+  /** The changes the server refuses, each with why. */
+  refused: RefusedChange[];
+};
+
+/** A task's change the sync server refused for good. */
+export type RefusedChange = {
+  taskId: string;
+  title: string;
+  /** The fields that were sent. */
+  fields: string[];
+  /** The server's message. */
+  why: string;
 };
 
 export type PendingJoin = { server: string; id: string; at: number };
