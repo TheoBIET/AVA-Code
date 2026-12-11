@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Indigo hoodie</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M141 351Q167 338 185 346Q246 366 311 344Q342 341 361 356L382 390L349 403L336 382L331 416Q244 439 160 414L154 382L140 403L113 386Z" fill="#505882" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M180 349Q244 403 314 347Q300 377 247 379Q202 378 180 349" fill="#343b60" />
+<path d="M214 370v24M278 368v25" fill="none" stroke="#d6d7f5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M212 401H279L288 418H204Z" fill="#41496e" />
+<path d="M238 385l-6 5 6 5M255 385l6 5-6 5" fill="none" stroke="#c6d6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

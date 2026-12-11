@@ -1,4 +1,16 @@
-import { Check, FileJson, Loader2, type LucideIcon, Minus, Monitor, Moon, Plus, Sparkles, Sun, X } from 'lucide-react';
+import {
+  Check,
+  FileJson,
+  Loader2,
+  type LucideIcon,
+  Minus,
+  Monitor,
+  Moon,
+  Palette,
+  Plus,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { type IconBackground, api } from '@/lib/api';
@@ -15,18 +27,20 @@ import {
   zoom,
 } from '@/lib/appearance';
 import {
+  type AppIconChoice,
+  type AppIconId,
   CLASSIC_ICONS,
   GALLERY_ICONS,
-  type AppIcon,
-  type AppIconId,
   backgroundIcon,
   rememberBackgrounds,
 } from '@/lib/appIcon';
+import { AVA_PRESETS } from '@/lib/avaIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { isMac, SYSTEM } from '@/lib/platform';
 
-import { AppIconImage } from './AppIconImage';
+import { AppIconBuilder } from './AppIconBuilder';
+import { AppIconImage, AvaIconImage, IconChoice } from './AppIconImage';
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
 import { type TabOption, Tabs } from './Tabs';
@@ -211,6 +225,7 @@ export function AppearanceSettings() {
           title="App icon"
           detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
         >
+          <AvaIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
           {(
             [
               ['Classic', CLASSIC_ICONS],
@@ -228,10 +243,11 @@ export function AppearanceSettings() {
                   <IconChoice
                     key={icon.id}
                     name={icon.name}
-                    icon={icon}
                     selected={appearance.appIcon === icon.id}
                     onSelect={() => set({ appIcon: icon.id })}
-                  />
+                  >
+                    <AppIconImage icon={icon} className="size-20" />
+                  </IconChoice>
                 ))}
               </div>
             </div>
@@ -433,64 +449,51 @@ function PreferredTheme({
   );
 }
 
-/** One icon to pick: its picture, its name, a tick when chosen; `onRemove` adds a cross on hover. */
-function IconChoice({
-  name,
-  icon,
-  selected,
-  onSelect,
-  onRemove,
-}: {
-  name: string;
-  icon: AppIcon;
-  selected: boolean;
-  onSelect: () => void;
-  onRemove?: () => void;
-}) {
+/**
+ * AVA the character as the app icon: the kit's presets, and Customize to put one together a part at a time. A recipe
+ * that matches no preset shows first, as Custom.
+ */
+function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (choice: AppIconChoice) => void }) {
+  const [building, setBuilding] = useState(false);
   return (
-    <div className="group relative w-[72px]">
-      <button
-        type="button"
-        role="radio"
-        aria-checked={selected}
-        title={name}
-        onClick={onSelect}
-        className="flex w-full flex-col items-center gap-1.5 rounded-lg text-xs"
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <h3 className="flex-1 text-[13px] font-medium">AVA</h3>
+        {!building && (
+          <Button onClick={() => setBuilding(true)}>
+            <Palette />
+            Customize
+          </Button>
+        )}
+      </div>
+      {building && <AppIconBuilder current={selected} onApply={onSelect} onClose={() => setBuilding(false)} />}
+      <div
+        role="radiogroup"
+        aria-label="AVA app icons"
+        className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
       >
-        <span
-          className={`relative flex size-16 items-center justify-center rounded-[15px] ring-offset-2 ring-offset-panel transition-[box-shadow,transform] duration-150 group-active:scale-95 ${
-            selected ? 'ring-2 ring-accent' : 'group-hover:ring-1 group-hover:ring-border-strong'
-          }`}
-        >
-          <AppIconImage icon={icon} className="size-20" />
-          {selected && (
-            <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
-              <Check className="size-3" strokeWidth={3} />
-            </span>
-          )}
-        </span>
-        <span
-          className={`w-full truncate text-center ${selected ? 'text-foreground' : 'text-muted group-hover:text-foreground'}`}
-        >
-          {name}
-        </span>
-      </button>
-      {onRemove && (
-        <button
-          type="button"
-          aria-label={`Delete ${name}`}
-          onClick={onRemove}
-          className="absolute -top-1.5 right-0.5 hidden size-5 items-center justify-center rounded-full border border-border bg-panel text-muted group-hover:flex hover:text-foreground focus-visible:flex"
-        >
-          <X className="size-3" />
-        </button>
-      )}
+        {typeof selected !== 'string' && (
+          <IconChoice name="Custom" selected onSelect={() => setBuilding(true)}>
+            <AvaIconImage recipe={selected} className="size-20" />
+          </IconChoice>
+        )}
+        {AVA_PRESETS.map((preset) => (
+          <IconChoice
+            key={preset.id}
+            name={preset.label}
+            selected={selected === preset.id}
+            onSelect={() => onSelect(preset.id)}
+          >
+            <AvaIconImage recipe={preset.recipe} className="size-20" />
+          </IconChoice>
+        ))}
+      </div>
     </div>
   );
 }
 
 /** Grounds Codex generates from a description, with AVA's mark over them: only when asked, it takes a minute. */
-function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect: (id: AppIconId) => void }) {
+function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (id: AppIconId) => void }) {
   const [list, setList] = useState<IconBackground[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -556,11 +559,12 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconId; onSelect:
               <IconChoice
                 key={b.id}
                 name={b.prompt || 'Generated'}
-                icon={icon}
                 selected={selected === icon.id}
                 onSelect={() => onSelect(`bg:${b.id}`)}
                 onRemove={() => void remove(b.id)}
-              />
+              >
+                <AppIconImage icon={icon} className="size-20" />
+              </IconChoice>
             );
           })}
         </div>

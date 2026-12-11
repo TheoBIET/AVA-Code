@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Winter scarf</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M151 354Q244 380 337 351L333 375Q253 399 159 378Z" fill="#e6859e" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M281 379L311 374L326 419L300 424Z" fill="#e6859e" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M300 392l15 -4M304 404l15 -4M302 421l2 7M312 420l2 7M321 418l2 7" fill="none" stroke="#ffd7c7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

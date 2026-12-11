@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Surprised</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<ellipse cx="202" cy="302" rx="25" ry="42" fill="#1a0a50"/>
+<ellipse cx="292" cy="292" rx="31" ry="49" fill="#1a0a50"/>
+<polygon points="196.00,276.00 198.76,283.24 206.00,286.00 198.76,288.76 196.00,296.00 193.24,288.76 186.00,286.00 193.24,283.24" fill="white"/>
+<polygon points="283.00,261.00 286.31,269.69 295.00,273.00 286.31,276.31 283.00,285.00 279.69,276.31 271.00,273.00 279.69,269.69" fill="white"/>
+<circle cx="211" cy="309" r="4" fill="white" />
+<circle cx="303" cy="299" r="5" fill="white" />
+</g>
+</svg>

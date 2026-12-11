@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Little code laptop</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<rect x="181" y="351" width="133" height="66" rx="7" fill="#d7e0ed" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M169 417H326L317 426H179Z" fill="#a8b8ce" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M235 373l-11 9 11 9M260 373l11 9-11 9M251 371l-7 22" fill="none" stroke="#6478a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M165 383Q177 376 187 387L187 404Q165 406 165 383ZM330 381Q319 378 309 388L309 404Q331 405 330 381Z" fill="#f7eaff" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+</g>
+</svg>

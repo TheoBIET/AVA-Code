@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Midnight top hat</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M175 149L166 84Q215 72 257 85L248 151Z" fill="#27253e" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M171 127L251 127L248 146H174Z" fill="#b69ae8" />
+<path d="M143 149Q211 136 282 148L281 160Q210 174 145 161Z" fill="#37334e" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M179 89l5 31" fill="none" stroke="#626078" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>
