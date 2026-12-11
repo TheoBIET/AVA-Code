@@ -225,9 +225,33 @@ pub(crate) fn inside(root: &Path, relative: &str) -> Result<PathBuf> {
         .components()
         .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {
-        return Err(format!("{relative} is outside the project's folder."));
+        return Err(format!(
+            "{relative} is outside the project's folder. Add its repository to the project to work on it here."
+        ));
     }
     Ok(root.join(rel))
+}
+
+/// An absolute folder of the project: below the explorer's root, the project's folder, a repository's clone or a
+/// session's worktree (a chat's terminal opens in its chat's folder). Any other folder is refused.
+pub(crate) fn own_folder(store: &Store, project_id: &str, root: &Path, dir: &str) -> Result<PathBuf> {
+    let folder = Path::new(dir);
+    let mut own = vec![root.to_path_buf()];
+    store.read(|d| {
+        if let Some(p) = d.projects.iter().find(|p| p.id == project_id) {
+            own.extend(p.path.iter().map(PathBuf::from));
+            own.extend(p.services.iter().filter_map(|s| s.folder.as_deref().map(PathBuf::from)));
+            own.extend(p.sessions.iter().map(|s| PathBuf::from(&s.path)));
+        }
+    });
+    let plain = folder.components().all(|c| !matches!(c, Component::ParentDir));
+    if plain && own.iter().any(|o| folder.starts_with(o)) {
+        Ok(folder.to_path_buf())
+    } else {
+        Err(format!(
+            "{dir} is outside the project's folder. Add its repository to the project to work on it here."
+        ))
+    }
 }
 
 /// `file2` before `file10`, case ignored.
@@ -308,6 +332,19 @@ fn parse_status(text: &str) -> GitStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_only_the_projects_own_folders() {
+        let dir = std::env::temp_dir().join(format!("ava-files-test-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(dir.join("ava.json")).unwrap();
+        let project = crate::projects::new_project(&store, "P".into(), Some("/dev/shop".into())).unwrap();
+        let root = Path::new("/dev/shop");
+        assert!(own_folder(&store, &project.id, root, "/dev/shop").is_ok());
+        assert!(own_folder(&store, &project.id, root, "/dev/shop/web").is_ok());
+        assert!(own_folder(&store, &project.id, root, "/dev/ui-lib").is_err());
+        assert!(own_folder(&store, &project.id, root, "/dev/shop/../ui-lib").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn refuses_paths_that_leave_the_folder() {

@@ -11,7 +11,7 @@ import { keyLabel } from './platform';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes';
+  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes' | 'outside';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -36,6 +36,8 @@ export type EditorTab = {
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
+  /** A file outside the project's folder (`outside`, `file` its absolute path): the chat whose agent opened it. */
+  chat?: string;
   /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
   staged?: boolean;
   /** Pinned: first in its group, never closed with the others. */
@@ -48,7 +50,7 @@ export type EditorTab = {
 };
 
 /** Tabs that go with the session they were opened in when another is chosen; the others are made again on demand. */
-const KEPT_KINDS = new Set(['terminal', 'chat', 'browser', 'diff']);
+const KEPT_KINDS = new Set(['terminal', 'chat', 'browser', 'diff', 'outside']);
 
 export const isFile = (tab: EditorTab | undefined) => tab !== undefined && (tab.kind ?? 'file') === 'file';
 export const isFilePath = (path: string) =>
@@ -59,7 +61,8 @@ export const isFilePath = (path: string) =>
   !path.startsWith('simulator-') &&
   !path.startsWith('diff:') &&
   !path.startsWith('changes:') &&
-  !path.startsWith('staged:');
+  !path.startsWith('staged:') &&
+  !path.startsWith('outside:');
 
 /** The file a working tree diff edits: its text is that file's buffer. */
 const editsFile = (tab: EditorTab) => (tab.kind === 'changes' && !tab.staged ? (tab.file ?? null) : null);
@@ -462,6 +465,25 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
+  /** A file outside the project's folder that a chat's agent opened, read only; shown again if already open. */
+  const openOutside = useCallback((file: string, chat: string) => {
+    const path = `outside:${file}`;
+    setLayout((l) => {
+      const at = l.groups.findIndex((g) => g.paths.includes(path));
+      const g = l.groups[at];
+      if (g) return { ...l, focus: at, groups: replace(l.groups, at, { ...g, active: path }) };
+      const focused = l.groups[l.focus];
+      if (!focused) return l;
+      const title = file.slice(file.lastIndexOf('/') + 1);
+      const tab: EditorTab = { path, preview: false, kind: 'outside', title, file, chat, session: sessionRef.current };
+      return {
+        ...l,
+        tabs: [...l.tabs.filter((t) => t.path !== path), tab],
+        groups: replace(l.groups, l.focus, { ...focused, paths: [...focused.paths, path], active: path }),
+      };
+    });
+  }, []);
+
   /** Changes Claude Code proposes to a file, in a tab of the focused group (the same tab name replaces it). */
   const openDiff = useCallback((tab: string, file: string, proposed: string) => {
     const path = `diff:${tab}`;
@@ -808,6 +830,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openDocker,
     openDiff,
     openChanges,
+    openOutside,
     describe,
     pin,
     close,

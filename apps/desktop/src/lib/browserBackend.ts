@@ -1032,6 +1032,11 @@ const sampleBackend: Backend = {
     sampleText.set(path, text);
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
+  chatFile: async (_chatId, path) => {
+    await delay();
+    const text = sampleSource(path);
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+  },
   chatConfigure: async () => {},
   chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
   machineName: async () => 'Jules’s MacBook Pro',

@@ -227,8 +227,12 @@ pub fn terminal_open(
     } else {
         crate::files::root(&store, &project_id)?
     };
-    // A folder of the project, or the project's (or session's) folder itself.
+    // A folder of the project, or the project's (or session's) folder itself; absolute, one of the project's own (a
+    // chat's terminal opens in the chat's folder).
     let cwd = match dir.as_deref().filter(|d| !d.is_empty()) {
+        Some(dir) if std::path::Path::new(dir).is_absolute() => {
+            crate::files::own_folder(&store, &project_id, &root, dir)?
+        }
         Some(dir) => crate::files::inside(&root, dir)?,
         None => root,
     };

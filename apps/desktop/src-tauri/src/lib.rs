@@ -381,6 +381,7 @@ pub fn run() {
             chat::chat_interrupt,
             chat::chat_close,
             chat::chat_history,
+            chat::chat_file,
             chat::chat_processes,
             chat::chat_configure,
             chat::chat_stage_file,

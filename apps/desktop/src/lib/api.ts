@@ -1740,6 +1740,8 @@ export type Backend = {
   listFiles: (projectId: string) => Promise<string[]>;
   /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
   chatProcesses: (id: number) => Promise<ChatProcess[]>;
+  /** A file outside the project's folder that the chat's agent read or wrote (an absolute path), read only. */
+  chatFile: (chatId: string, path: string) => Promise<FileContent>;
   /** The composer's pickers: the model, effort or permission mode of a running chat; null leaves one as it is. */
   chatConfigure: (id: number, model: string | null, effort: string | null, mode: string | null) => Promise<void>;
   /** A file dropped or pasted in the composer, kept in a temporary folder: its path, to send with the message. */
@@ -2127,6 +2129,7 @@ const tauriBackend: Backend = {
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
   chatProcesses: (id) => invoke('chat_processes', { id }),
+  chatFile: (chatId, path) => invoke('chat_file', { chatId, path }),
   chatConfigure: (id, model, effort, mode) => invoke('chat_configure', { id, model, effort, mode }),
   chatStageFile: async (file) =>
     invoke('chat_stage_file', await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } }),

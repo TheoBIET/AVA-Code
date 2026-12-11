@@ -1626,9 +1626,75 @@ fn history_line(line: &str) -> Option<Value> {
     Some(value)
 }
 
+/// A file this chat's agent read or wrote, read only: how the chat's side panel shows one outside the project's folder.
+/// Any other path is refused, so the page cannot read the disk through it.
+#[tauri::command]
+pub async fn chat_file(app: AppHandle, chat_id: String, path: String) -> Result<crate::code::FileContent> {
+    let log = log_path(&app, &chat_id)?;
+    crate::github::blocking(move || {
+        let transcript = std::fs::read_to_string(log).unwrap_or_default();
+        if !touched(&transcript, &path) {
+            return Err(format!(
+                "{path} is outside the project's folder, and this chat's agent did not open it. Add its repository to \
+                 the project to work on it here."
+            ));
+        }
+        crate::code::read_content(std::path::Path::new(&path), &path)
+    })
+    .await
+}
+
+/// Whether the transcript has the agent reading or writing that file (an absolute path, as the tool was given it).
+fn touched(transcript: &str, path: &str) -> bool {
+    let file = std::path::Path::new(path);
+    let plain = file.components().all(|c| !matches!(c, std::path::Component::ParentDir));
+    file.is_absolute()
+        && plain
+        && transcript
+            .lines()
+            .filter_map(|line| serde_json::from_str::<ChatEvent>(line).ok())
+            .any(|event| match event {
+                ChatEvent::Tool { name, summary, .. } => summary == path && file_tool(&name),
+                _ => false,
+            })
+}
+
+/// A tool that reads or writes a file (Read, Edit, Write, MultiEdit, NotebookEdit, Codex's file changes).
+fn file_tool(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), "read" | "view" | "cat" | "read_file")
+        || ["edit", "write", "patch", "notebook"].iter().any(|k| name.contains(k))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_only_the_files_the_agent_touched() {
+        let tool = |name: &str, summary: &str| {
+            serde_json::to_string(&ChatEvent::Tool {
+                id: "t".into(),
+                name: name.into(),
+                summary: summary.into(),
+                status: ToolStatus::Done,
+                output: None,
+                input: None,
+            })
+            .unwrap()
+        };
+        let transcript = [
+            tool("Edit", "/Users/jules/ui-lib/src/Button.tsx"),
+            tool("Read", "/Users/jules/ui-lib/package.json"),
+            tool("Bash", "/Users/jules/secrets.sh"),
+        ]
+        .join("\n");
+        assert!(touched(&transcript, "/Users/jules/ui-lib/src/Button.tsx"));
+        assert!(touched(&transcript, "/Users/jules/ui-lib/package.json"));
+        assert!(!touched(&transcript, "/Users/jules/secrets.sh"));
+        assert!(!touched(&transcript, "/Users/jules/ui-lib/README.md"));
+        assert!(!touched(&transcript, "src/Button.tsx"));
+    }
 
     fn events(incoming: Vec<Incoming>) -> Vec<ChatEvent> {
         incoming

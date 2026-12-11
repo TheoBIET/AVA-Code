@@ -42,6 +42,7 @@ import {
   type AiProviderId,
   type Bot,
   ENCODINGS,
+  type FileContent,
   type Project,
   api,
   errorMessage,
@@ -157,7 +158,7 @@ export function CodeView({
   const root = project.workspace ?? project.path;
   // A `file:line` ⌘-clicked in a terminal: opened when it is in the project.
   const openFromTerminal = useCallback(
-    (path: string, line: number) => {
+    (path: string, line: number, chat?: string) => {
       if (!root) return;
       const parts: string[] = [];
       for (const part of (path.startsWith('/') ? path : `${root}/${path}`).split('/')) {
@@ -166,6 +167,8 @@ export function CodeView({
       }
       const absolute = `/${parts.join('/')}`;
       if (absolute.startsWith(`${root}/`)) editor.open(absolute.slice(root.length + 1), { pin: true, line });
+      // A file a chat's agent opened outside the folder: read only, if the chat's transcript has it.
+      else if (chat && path.startsWith('/')) editor.openOutside(absolute, chat);
     },
     [root, editor],
   );
@@ -919,6 +922,7 @@ export function CodeView({
                   onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
                 />
               )}
+              {shown?.kind === 'outside' && <OutsideBody key={shown.path} tab={shown} />}
               {shown?.kind === 'diff' && (
                 <DiffBody
                   key={`${shown.path}:${shown.proposed?.length ?? 0}`}
@@ -1017,7 +1021,7 @@ export function CodeView({
                 mode={String((tab.agent === 'claude' ? claudeMode : codexMode) ?? '') || null}
                 visible={shown}
                 onConversation={(id) => editor.setConversation(tab.path, id)}
-                onOpenFile={(file) => openFromTerminal(file, 1)}
+                onOpenFile={(file) => openFromTerminal(file, 1, tab.path.slice('chat:'.length))}
                 onSwitch={() => void switchInterface(tab, 'terminal')}
               />
             );
@@ -1772,6 +1776,7 @@ function tabLabel(tab: EditorTab): string {
 function tabTitle(tab: EditorTab): string {
   if (tab.kind === 'browser') return `${tab.title ?? ''}\n${tab.url ?? ''}`.trim();
   if (tab.kind === 'terminal') return tab.command?.join(' ') ?? tab.title ?? 'Terminal';
+  if (tab.kind === 'outside') return `${tab.file ?? ''}\nOutside the project’s folder, read only`;
   return tab.path;
 }
 
@@ -2136,6 +2141,58 @@ function ChangesBody({
           />
         </div>
       )}
+    </>
+  );
+}
+
+/**
+ * A file outside the project's folder that a chat's agent read or wrote, read only under its full path: the backend
+ * opens it only if the chat's transcript has it.
+ */
+function OutsideBody({ tab }: { tab: EditorTab }) {
+  const file = tab.file ?? '';
+  const [content, setContent] = useState<FileContent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void api.chatFile(tab.chat ?? '', file).then(
+      (read) => live && setContent(read),
+      (e: unknown) => live && setError(errorMessage(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [tab.chat, file]);
+  let body: ReactNode;
+  if (error) body = <p className="px-4 py-3 text-danger">{error}</p>;
+  else if (content === null) body = <SkeletonCode label={`Opening ${baseName(file)}`} />;
+  else if (content.text === null)
+    body = (
+      <div className="grid flex-1 place-items-center text-center text-muted">
+        <p className="max-w-sm">
+          {content.binary
+            ? `${baseName(file)} is a binary file.`
+            : `${baseName(file)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
+        </p>
+      </div>
+    );
+  else
+    body = (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <CodeEditor path={file} text={content.text} readOnly reveal={null} onChange={() => {}} onCursor={() => {}} />
+      </div>
+    );
+  return (
+    <>
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
+        <FileIcon name={baseName(file)} className="size-4" />
+        {/* Truncated from the left, so the file's name stays; its own direction kept. */}
+        <span className="min-w-0 truncate font-mono text-[12px]" dir="rtl" title={file}>
+          <bdi>{file}</bdi>
+        </span>
+        <span className="ml-auto shrink-0 text-muted">Outside the project’s folder · read only</span>
+      </div>
+      {body}
     </>
   );
 }
