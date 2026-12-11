@@ -127,6 +127,15 @@ impl Launch {
     }
 }
 
+/// A role given to an agent that is no team member (the project's orchestrator), the way its runtime takes one.
+pub fn role_args(runtime: AgentKind, role: &str) -> Vec<String> {
+    match runtime {
+        AgentKind::Claude => vec!["--append-system-prompt".into(), role.to_owned()],
+        AgentKind::Codex => vec!["-c".into(), format!("developer_instructions={}", toml_string(role))],
+        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => Vec::new(),
+    }
+}
+
 /// A TOML basic string: JSON's escapes are TOML's.
 fn toml_string(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())

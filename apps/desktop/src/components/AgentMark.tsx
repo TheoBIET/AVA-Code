@@ -5,8 +5,8 @@ import { AGENT_NAMES, type AgentKind, type Bot, type Presence } from '@/lib/api'
 import { ProviderIcon } from './ProviderIcon';
 import { BotAvatar } from './team/BotAvatar';
 
-/** What an agent is doing: working, waiting for you, done with its turn, or idle. */
-export type AgentState = 'working' | 'waiting' | 'done' | 'idle';
+/** What an agent is doing: working, waiting for you, done with its turn, stopped before its task was done, or idle. */
+export type AgentState = 'working' | 'waiting' | 'done' | 'stopped' | 'idle';
 
 /** A bot as its mark needs it. */
 export type MarkBot = Pick<Bot, 'id' | 'name' | 'emoji' | 'color'> & { avatar?: string };
@@ -15,6 +15,7 @@ export const AGENT_STATE_NAMES: Record<AgentState, string> = {
   working: 'working',
   waiting: 'waiting for you',
   done: 'done',
+  stopped: 'stopped before finishing',
   idle: 'idle',
 };
 
@@ -39,12 +40,14 @@ const DOTS: Record<Exclude<AgentState, 'idle'>, string> = {
   working: 'bg-accent',
   waiting: 'bg-warning',
   done: 'bg-success',
+  stopped: 'bg-danger',
 };
 
 const RING_COLOURS: Record<Exclude<AgentState, 'idle'>, string> = {
   working: 'var(--color-accent)',
   waiting: 'var(--color-warning)',
   done: 'var(--color-success)',
+  stopped: 'var(--color-danger)',
 };
 
 /**

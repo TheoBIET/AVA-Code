@@ -199,7 +199,9 @@ export function HermesChat() {
 
 /** Hermes as the chat shows it: its portrait in a squircle, with the state's badge. */
 function HermesMark({ state, size, ring }: { state: AgentState; size: number; ring: string }) {
-  const badge = { working: 'bg-accent', waiting: 'bg-warning', done: 'bg-success', idle: null }[state];
+  const badge = { working: 'bg-accent', waiting: 'bg-warning', done: 'bg-success', stopped: 'bg-danger', idle: null }[
+    state
+  ];
   return (
     <span
       role="img"

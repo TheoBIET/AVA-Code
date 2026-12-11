@@ -137,7 +137,9 @@ pub(crate) fn agent_command(
     member: Option<&str>,
     command: Vec<String>,
 ) -> Result<AgentCommand> {
-    let launch = match member {
+    // The project's orchestrator session is no team member: the project's agent, told it leads the board and team.
+    let orchestrator = member == Some(crate::bots::ORCHESTRATOR);
+    let launch = match member.filter(|_| !orchestrator) {
         Some(member) => Some(crate::launch::member(app, store, project_id, member)?),
         None => None,
     };
@@ -162,6 +164,7 @@ pub(crate) fn agent_command(
             launch.prompt_first(&mut command);
             args
         }
+        None if orchestrator => crate::launch::role_args(kind, crate::workforce::ORCHESTRATOR_ROLE),
         None => Vec::new(),
     };
     // Claude Code knows the project's memory, and may read and write it (a member gets its own folders instead). Its
@@ -193,7 +196,10 @@ pub(crate) fn agent_command(
         app,
         project_id,
         Some(kind),
-        launch.as_ref().map(|l| l.member.as_str()),
+        launch
+            .as_ref()
+            .map(|l| l.member.as_str())
+            .or(orchestrator.then_some(crate::bots::ORCHESTRATOR)),
     ));
     Ok(AgentCommand {
         kind,

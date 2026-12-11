@@ -3,14 +3,16 @@
 //! only the way in. Every write is a task activity entry or a message, and an event (events.rs).
 //!
 //! Who may do what: a team member (its `X-AVA-Member` header) works in its project; Hermes (`X-AVA-Member: hermes`)
-//! orchestrates every project unless the user turned that off; an agent the user started outside a team follows the
-//! boards' rules. Only Hermes, or agents that are not team members, change bots and teams.
+//! orchestrates every project unless the user turned that off; a project's orchestrator session
+//! (`X-AVA-Member: orchestrator`) leads its project, and the boards linked to it; an agent the user started outside a
+//! team follows the boards' rules. Only Hermes, orchestrators, or agents that are not team members, change bots and
+//! teams and start members.
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::board::{self, Caller};
-use crate::bots::{self, HERMES, MessageKind};
+use crate::bots::{self, HERMES, MessageKind, ORCHESTRATOR};
 use crate::events::{self, NewEvent};
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, Status, TaskFields};
@@ -139,6 +141,26 @@ pub fn tools() -> Vec<Value> {
             &["bot"],
         ),
         tool(
+            "start_member",
+            "Starts a member of a project's team in AVA, now: on a task, in a session of its own (a git worktree on \
+             a branch of its own) where it claims the task and works on it; without one, in the project's folder, \
+             waiting for its messages. It runs on its runtime, with its autonomy. `restart` stops the member's \
+             running agents first. Giving a task to a member with update_task or create_task starts it too, when \
+             Hermes or the project's orchestrator gives it and the member is not running yet.",
+            json!({
+                "project": project, "member": member("The member"), "task_id": task,
+                "restart": { "type": "boolean", "description": "Stops its running agents first." },
+            }),
+            &["member"],
+        ),
+        tool(
+            "stop_member",
+            "Stops a member's running agents in AVA (their terminals close). Its tasks stay as they are: release or \
+             give them to someone else with update_task.",
+            json!({ "project": project, "member": member("The member") }),
+            &["member"],
+        ),
+        tool(
             "update_member",
             "Changes a member of a project's team: its runtime, its instructions for this project, its autonomy; \
              disables it (AVA then refuses its writes), or takes it out of the team (`remove`: its tasks go back to \
@@ -237,6 +259,22 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
             bots::update_member(d, &project_id, fields)?;
             Ok(format!("Updated member {id}."))
         }),
+        "start_member" | "stop_member" => {
+            let action = match (name, args.get("restart").and_then(Value::as_bool) == Some(true)) {
+                ("stop_member", _) => RunAction::Stop,
+                (_, true) => RunAction::Restart,
+                _ => RunAction::Start,
+            };
+            run_member(
+                app,
+                &store,
+                caller,
+                text("project"),
+                &text("member").unwrap_or_default(),
+                text("task_id").filter(|t| !t.trim().is_empty()),
+                action,
+            )
+        }
         "claim_task" => claim(
             app,
             &store,
@@ -310,6 +348,8 @@ fn calling_member(d: &Data, caller: &Caller, index: usize) -> Result<String> {
 fn sender(caller: &Caller) -> String {
     if caller.hermes() {
         HERMES.into()
+    } else if caller.orchestrator() {
+        ORCHESTRATOR.into()
     } else {
         caller.member_id().unwrap_or(tasks::AGENT).to_owned()
     }
@@ -381,8 +421,17 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
         } else if caller.hermes() {
             let unread = d.workforce.messages.iter().filter(|x| x.to == HERMES && !x.read_by.iter().any(|r| r == HERMES)).count();
             out["unreadMessages"] = json!(unread);
-            out["role"] = json!("You are Hermes, the orchestrator: you may create bots, change teams, assign tasks and \
-                write to every board the user lets you.");
+            out["role"] = json!("You are Hermes, the orchestrator: you may create bots, change teams, assign tasks, \
+                start and stop members (start_member, stop_member) and write to every board the user lets you.");
+        } else if caller.orchestrator() {
+            let unread = d
+                .workforce
+                .messages
+                .iter()
+                .filter(|x| project.is_some_and(|p| x.project_id == p.id) && for_orchestrator(x) && !x.read_by.iter().any(|r| r == ORCHESTRATOR))
+                .count();
+            out["unreadMessages"] = json!(unread);
+            out["role"] = json!(ORCHESTRATOR_ROLE);
         } else if member.is_some() {
             out["warning"] = json!("Your member id is not in this project's team anymore.");
         }
@@ -724,6 +773,154 @@ pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, 
             None,
         );
     }
+    // Given by Hermes or the orchestrator, the task starts the member, unless it already runs (it reads the message).
+    if caller.hermes() || caller.orchestrator() {
+        let running = live_states(app).get(member).is_some_and(|s| s.running > 0);
+        let ready = store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .is_some_and(|p| p.path.is_some() && p.team.members.iter().any(|m| m.id == member && m.enabled))
+        });
+        if ready && !running {
+            let _ = app.emit(
+                MEMBER_RUN_EVENT,
+                MemberRun {
+                    project_id: project_id.to_owned(),
+                    member_id: member.to_owned(),
+                    task_id: Some(task_id.to_owned()),
+                    action: RunAction::Start,
+                    by: if caller.hermes() { "Hermes" } else { "Orchestrator" }.into(),
+                    unless_running: true,
+                },
+            );
+        }
+    }
+}
+
+/// What the orchestrator session is told it is (whoami, and its system prompt).
+pub(crate) const ORCHESTRATOR_ROLE: &str = "You are this project's orchestrator in AVA Code: the agent that leads its \
+    board and its team, on the project's main folder. You may create and change tasks, bots and the team, give tasks \
+    to members (giving one starts the member in a session of its own), start, stop and restart members \
+    (start_member, stop_member), and write to the other boards the user linked to this one. Members report to you and \
+    to Hermes: read get_messages. Split the work into tasks, give each to the right member, follow them through, and \
+    leave the code to the members unless asked.";
+
+/// The messages the orchestrator reads: the ones to it, and the ones to Hermes (members report to Hermes by default).
+fn for_orchestrator(m: &bots::Message) -> bool {
+    m.to == ORCHESTRATOR || m.to == HERMES
+}
+
+/// The event that asks the UI to start or stop a member: terminals are the UI's.
+pub(crate) const MEMBER_RUN_EVENT: &str = "member-run";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RunAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MemberRun {
+    pub project_id: String,
+    pub member_id: String,
+    pub task_id: Option<String>,
+    pub action: RunAction,
+    /// Who asked, for the user: "Orchestrator", "Hermes", "Agent".
+    pub by: String,
+    /// Started by an assignment: not when the member already has an agent open.
+    pub unless_running: bool,
+}
+
+/// Starts, restarts or stops a member, for Hermes, an orchestrator or the user's own agents: checked here, done by the
+/// UI, which owns the terminals.
+fn run_member(
+    app: &AppHandle,
+    store: &Store,
+    caller: &Caller,
+    project: Option<String>,
+    key: &str,
+    task_id: Option<String>,
+    action: RunAction,
+) -> Result<String> {
+    let (run, said) = store.read(|d| member_run(d, caller, project, key, task_id, action))?;
+    if run.action == RunAction::Start
+        && let Some(state) = live_states(app).get(&run.member_id)
+        && state.running > 0
+        && run.task_id.is_none()
+    {
+        return Ok("This member already runs: send it a message (send_message), or restart it (restart).".into());
+    }
+    app.emit(MEMBER_RUN_EVENT, &run).map_err(|e| e.to_string())?;
+    Ok(said)
+}
+
+/// The run asked for, checked: who may ask, the member, the task, the folder. With what to answer.
+fn member_run(
+    d: &Data,
+    caller: &Caller,
+    project: Option<String>,
+    key: &str,
+    task_id: Option<String>,
+    action: RunAction,
+) -> Result<(MemberRun, String)> {
+    {
+        let index = index_of(d, caller, project)?;
+        let p = &d.projects[index];
+        may_organise(d, caller, Some(&p.id))?;
+        let id = member_id(d, index, key)?;
+        let name = bots::display_name(d, p, &id);
+        if action == RunAction::Stop {
+            let run = MemberRun {
+                project_id: p.id.clone(),
+                member_id: id,
+                task_id: None,
+                action,
+                by: board::actor(d, caller),
+                unless_running: false,
+            };
+            return Ok((run, format!("Stopping {name}'s agents.")));
+        }
+        let member = p.team.members.iter().find(|m| m.id == id).ok_or("No such member.")?;
+        if !member.enabled {
+            return Err(format!("{name} is disabled: enable it first (update_member)."));
+        }
+        if p.path.is_none() {
+            return Err(format!(
+                "{} has no folder on this Mac: the user chooses one in AVA first.",
+                p.name
+            ));
+        }
+        let said = match &task_id {
+            Some(task_id) => {
+                let task = p
+                    .tasks
+                    .iter()
+                    .find(|t| &t.id == task_id)
+                    .ok_or("No task has this id.")?;
+                if task.status == Status::Done || task.archived {
+                    return Err("This task is finished.".into());
+                }
+                format!(
+                    "Starting {name} on “{}”, in a session of its own: it claims the task, and reports with send_message.",
+                    task.title
+                )
+            }
+            None => format!("Starting {name} in the project's folder: tell it what to do with send_message."),
+        };
+        let run = MemberRun {
+            project_id: p.id.clone(),
+            member_id: id,
+            task_id,
+            action,
+            by: board::actor(d, caller),
+            unless_running: false,
+        };
+        Ok((run, said))
+    }
 }
 
 fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Result<String> {
@@ -809,10 +1006,12 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
         .clamp(1, 200);
     let me = if caller.hermes() {
         HERMES.to_owned()
+    } else if caller.orchestrator() {
+        ORCHESTRATOR.to_owned()
     } else {
         caller
             .member_id()
-            .ok_or("Only team members and Hermes have messages: AVA starts members from a project's Team tab.")?
+            .ok_or("Only team members, Hermes and orchestrators have messages: AVA starts members from a project's Team tab.")?
             .to_owned()
     };
     store.write(|d| {
@@ -821,7 +1020,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
             None if caller.hermes() => None,
             None => caller.project.clone(),
         };
-        let member = if caller.hermes() {
+        let member = if caller.hermes() || caller.orchestrator() {
             None
         } else {
             let p = d
@@ -849,6 +1048,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
                     .map(|m| (m.id.clone(), bots::display_name(d, p, &m.id)))
                     .collect();
                 who.push((HERMES.into(), "Hermes".into()));
+                who.push((ORCHESTRATOR.into(), "the orchestrator".into()));
                 who.push((bots::YOU.into(), "the user".into()));
                 who
             })
@@ -863,6 +1063,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
             .filter(|(_, m)| only.as_ref().is_none_or(|p| &m.project_id == p))
             .filter(|(_, m)| match &member {
                 Some(member) => bots::is_for(m, member),
+                None if caller.orchestrator() => for_orchestrator(m),
                 None => m.to == HERMES,
             })
             .filter(|(_, m)| all || !m.read_by.contains(&me))
@@ -1012,7 +1213,10 @@ mod tests {
         for name in MEMBER_TOOLS {
             assert!(names.iter().any(|n| n == name), "{name} is a tool");
         }
-        assert!(names.len() <= 9, "few tools, each general: {names:?}");
+        assert!(names.len() <= 11, "few tools, each general: {names:?}");
+        for name in ["start_member", "stop_member"] {
+            assert!(!MEMBER_TOOLS.contains(&name), "members do not start each other");
+        }
         let send = tools().into_iter().find(|t| t["name"] == "send_message").unwrap();
         assert_eq!(
             send["inputSchema"]["properties"]["kind"]["enum"]
@@ -1085,6 +1289,98 @@ mod tests {
             agent: None,
             branch: None,
         }
+    }
+
+    #[test]
+    fn the_orchestrator_is_its_project_s_lead_not_a_member() {
+        let orchestrator = member("a", ORCHESTRATOR);
+        assert!(orchestrator.orchestrator() && !orchestrator.hermes());
+        assert_eq!(orchestrator.member_id(), None);
+        assert_eq!(sender(&orchestrator), ORCHESTRATOR);
+        // Outside a project, the name means nothing.
+        let nowhere = Caller {
+            member: Some(ORCHESTRATOR.into()),
+            ..Caller::default()
+        };
+        assert!(!nowhere.orchestrator());
+        let (d, ..) = data();
+        assert_eq!(
+            bots::recipient(&d, &d.projects[0], "orchestrator").unwrap(),
+            ORCHESTRATOR
+        );
+    }
+
+    #[test]
+    fn the_orchestrator_starts_and_stops_members() {
+        let (mut d, m1, m2, t1, _) = data();
+        let orchestrator = member("a", ORCHESTRATOR);
+        let start = |d: &Data, caller: &Caller, task: Option<&str>, action| {
+            member_run(d, caller, None, "Developer", task.map(str::to_owned), action)
+        };
+        // No folder on this Mac: nowhere to start it; stopping needs none.
+        assert!(
+            start(&d, &orchestrator, Some(&t1), RunAction::Start)
+                .unwrap_err()
+                .contains("no folder")
+        );
+        assert!(start(&d, &orchestrator, None, RunAction::Stop).is_ok());
+        d.projects[0].path = Some("/tmp/matepedia".into());
+        let (run, said) = start(&d, &orchestrator, Some(&t1), RunAction::Start).unwrap();
+        assert_eq!(
+            (run.member_id.as_str(), run.task_id.as_deref()),
+            (m1.as_str(), Some(t1.as_str()))
+        );
+        assert_eq!(
+            (run.action, run.by.as_str(), run.unless_running),
+            (RunAction::Start, "Orchestrator", false)
+        );
+        assert!(said.contains("First"), "{said}");
+        // A member does not start another; neither does another project's orchestrator, unless its board is linked.
+        assert!(start(&d, &member("a", &m2), None, RunAction::Start).is_err());
+        let other = member("b", ORCHESTRATOR);
+        let from_b = |d: &Data| member_run(d, &other, Some("a".into()), "Developer", None, RunAction::Start);
+        assert!(from_b(&d).is_err());
+        d.settings.board_access.links.push(board::BoardLink {
+            from: "b".into(),
+            to: "a".into(),
+        });
+        assert!(from_b(&d).is_ok());
+        // A disabled member, or a finished task, is not started.
+        d.projects[0].tasks[0].status = Status::Done;
+        assert!(
+            start(&d, &orchestrator, Some(&t1), RunAction::Start)
+                .unwrap_err()
+                .contains("finished")
+        );
+        d.projects[0]
+            .team
+            .members
+            .iter_mut()
+            .find(|m| m.id == m1)
+            .unwrap()
+            .enabled = false;
+        assert!(
+            start(&d, &orchestrator, None, RunAction::Start)
+                .unwrap_err()
+                .contains("disabled")
+        );
+    }
+
+    #[test]
+    fn the_orchestrator_reads_what_members_report() {
+        let message = |to: &str| bots::Message {
+            id: "1".into(),
+            project_id: "a".into(),
+            at: 1,
+            from: "m1".into(),
+            to: to.into(),
+            kind: MessageKind::Result,
+            task_id: None,
+            body: "Done".into(),
+            read_by: vec![],
+        };
+        assert!(for_orchestrator(&message(HERMES)) && for_orchestrator(&message(ORCHESTRATOR)));
+        assert!(!for_orchestrator(&message(bots::YOU)));
     }
 
     #[test]

@@ -18,6 +18,7 @@ import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
+import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
 import {
@@ -312,8 +313,9 @@ export function ProjectView({
 
   // A team member (WF-3): on a task, in a new session of its own (the task becomes its); without one, where the project
   // is. It runs on its runtime, as itself: the backend gives it its identity, its memory and the hooks.
+  // `background`: asked by an agent (start_member, or a task the orchestrator gave): the user stays where they are.
   const { bots } = useBots();
-  async function startMember(member: Member, taskId: string | null) {
+  async function startMember(member: Member, taskId: string | null, background = false) {
     const bot = botOf(project, bots ?? [], member);
     const kind = runtimeOf(member, bot);
     const task = project.tasks.find((t) => t.id === taskId) ?? null;
@@ -328,7 +330,7 @@ export function ProjectView({
       });
       const created = (await api.projectSessions(project.id)).sessions.find((s) => s.id === id);
       if (created) {
-        await actions.setWorkspace(project.id, created.path);
+        if (!background) await actions.setWorkspace(project.id, created.path);
         workspace = created.path;
       }
       if (!task.assignees?.includes(member.id))
@@ -362,27 +364,81 @@ export function ProjectView({
       launch.conversation,
       member.id,
     );
-    onTab('code');
+    if (!background) onTab('code');
   }
 
-  // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its default agent session,
-  // on main (or the session it was left on), as in Orca. Not when agents of its were cut off: they may be resumed.
-  const openOnStart = own(OPEN_ON_START_KEY, useSettingValue(OPEN_ON_START_KEY)) !== false;
+  /** Closes a member's terminals: its agents stop. */
+  function stopMember(memberId: string) {
+    for (const t of editorState.tabs) if (t.member === memberId) editorState.close(t.path);
+  }
+
+  // Members an agent starts or stops (lib/memberRuns.ts), done here: the terminals are this view's.
+  const runRef = useRef<(run: MemberRun) => Promise<void>>(async () => {});
+  runRef.current = async (run) => {
+    const member = project.team?.members.find((m) => m.id === run.memberId);
+    if (!member) return;
+    if (run.action !== 'start') stopMember(member.id);
+    if (run.action === 'stop') return;
+    if (run.unlessRunning && editorState.tabs.some((t) => t.member === member.id)) return;
+    await startMember(member, run.taskId, true);
+  };
   useEffect(() => {
-    if (!active || !openOnStart || !project.path || startedProjects.has(project.id)) return;
-    startedProjects.add(project.id);
-    if (cutOff().agents.some((a) => a.projectId === project.id)) return;
-    if (editorState.tabs.some((t) => t.agent)) return;
-    startAgent(project.workspace ?? project.path, false);
-    // Once per project and launch.
+    const drain = () => {
+      for (const run of takeRuns(project.id))
+        void runRef.current(run).catch((e: unknown) => console.error(`${run.by} could not start a member:`, e));
+    };
+    drain();
+    return onRuns(drain);
+  }, [project.id]);
+
+  // The project's orchestrator: an agent on main that leads its board and team (start_member, assignments), with every
+  // permission. It runs as `orchestrator` (AVA_MEMBER_ID): the boards know it, and AVA gives it its role.
+  const orchestratorKind: AgentKind = agentSetting === 'codex' ? 'codex' : 'claude';
+  function startOrchestrator() {
+    if (!project.path) return;
+    const args = agentArgs(orchestratorKind, orchestratorKind === 'claude' ? 'bypassPermissions' : 'full-auto');
+    const launch = orchestratorKind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editorState.openTerminal(
+      launch.args,
+      'Orchestrator',
+      null,
+      orchestratorKind,
+      project.path,
+      launch.conversation,
+      ORCHESTRATOR,
+    );
+  }
+
+  // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its orchestrator, on main,
+  // and it comes back when its tab is closed. In a background project too (a member an agent started there).
+  const openOnStart = own(OPEN_ON_START_KEY, useSettingValue(OPEN_ON_START_KEY)) !== false;
+  const orchestrated = useRef(false);
+  // Opened, its tab not there yet: not opened twice.
+  const opening = useRef(false);
+  const hasOrchestrator = editorState.tabs.some((t) => t.member === ORCHESTRATOR);
+  useEffect(() => {
+    if (!openOnStart || agentSetting === 'none' || !project.path) return;
+    if (hasOrchestrator) {
+      orchestrated.current = true;
+      opening.current = false;
+      return;
+    }
+    if (opening.current) return;
+    if (orchestrated.current || !startedProjects.has(project.id)) {
+      startedProjects.add(project.id);
+      orchestrated.current = true;
+      opening.current = true;
+      startOrchestrator();
+    }
+    // When it is missing; with the settings of that moment.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, project.id, project.path]);
+  }, [hasOrchestrator, openOnStart, agentSetting, project.id, project.path]);
   // The agents at work, written down so a crash or a restart can resume them.
   useEffect(() => {
     recordLive(
       project.id,
       editorState.tabs.flatMap((t) =>
-        (t.kind === 'terminal' || t.kind === 'chat') && t.agent && isAgentKind(t.agent)
+        (t.kind === 'terminal' || t.kind === 'chat') && t.agent && isAgentKind(t.agent) && t.member !== ORCHESTRATOR
           ? [
               {
                 ...(t.kind === 'chat' ? { ui: 'chat' as const, chatId: t.path.slice('chat:'.length) } : {}),

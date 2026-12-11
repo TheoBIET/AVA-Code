@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.3 (2026-12-11)
+
+- **Orchestrator**: each project with a folder gets an Orchestrator session on main, opened with the project and back when you close it. It leads the board and the team with every permission: it creates and gives tasks, and starts, stops and restarts members. Its writes to other projects' boards follow Settings › Integrations (who writes where).
+- **Team**: agents start members themselves (`start_member`, `stop_member` on the boards' MCP server), in a session of their own on their task, without taking you away from where you are. A task the orchestrator or Hermes gives starts its member at once.
+- **Tasks**: a card shows when a member stopped before finishing: its session ended while its task is still in progress.
+
 ## 0.5.0-exp.2 (2026-12-11)
 
 - **Integrations: no more password in every terminal**: the keys live in `~/.ava/config.json`, readable by you only, instead of the macOS keychain; keys saved before move there the first time they are read (the keychain asks one last time). Integration keys now work on Linux too.

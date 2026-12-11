@@ -139,11 +139,11 @@ export function AgentSettings({ agents }: { agents: Agents }) {
         {agent !== 'none' && (
           <Card>
             <Row
-              label="Start it when a project opens"
-              detail="The first time you open a project after AVA starts, its agent starts on main, or on the session you left."
+              label="Start the orchestrator when a project opens"
+              detail="The first time you open a project after AVA starts, its orchestrator starts on main: an agent that leads the board and the team, starts members on their tasks, and never asks for permission. It comes back when you close it."
             >
               <Toggle
-                label="Start it when a project opens"
+                label="Start the orchestrator when a project opens"
                 on={openOnStart}
                 onChange={(on) => save('sessions.openOnProjectOpen', on ? null : false)}
               />
