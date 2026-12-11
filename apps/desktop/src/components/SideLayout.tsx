@@ -77,7 +77,8 @@ export function SideLayout({
     padding: bleed,
     maxHeight: view === null ? undefined : Math.max(240, view - top - bottom + bleed * 2),
     overflowY: 'auto',
-    scrollbarWidth: 'thin',
+    // Its own scroll shows no bar: the page's bar beside it is enough, and a second one in the column looks broken.
+    scrollbarWidth: 'none',
   };
   let sideStyle: CSSProperties | undefined;
   let mainStyle: CSSProperties | undefined;
@@ -87,7 +88,7 @@ export function SideLayout({
   } else if (split) sideStyle = { ...stick, marginTop: -bleed - lift };
 
   const aside = (
-    <aside ref={sideRef} aria-label={sideLabel} style={sideStyle} className="min-w-0">
+    <aside ref={sideRef} aria-label={sideLabel} style={sideStyle} className="min-w-0 [&::-webkit-scrollbar]:hidden">
       <div ref={content} className={sideClassName}>
         {side}
       </div>
@@ -100,7 +101,7 @@ export function SideLayout({
       className={`${split ? 'items-start' : 'flex-col'} ${className}`}
     >
       {sidePosition === 'left' && aside}
-      <div style={mainStyle} className="min-w-0">
+      <div style={mainStyle} className="min-w-0 [&::-webkit-scrollbar]:hidden">
         <div ref={main}>{children}</div>
       </div>
       {sidePosition === 'right' && aside}
