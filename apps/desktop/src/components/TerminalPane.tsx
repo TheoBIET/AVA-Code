@@ -10,7 +10,7 @@ import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, use
 
 import { useSettingValue } from '@/lib/appearance';
 import { terminalLinksInBrowser } from '@/lib/browserNav';
-import { playDemoTerminal } from '@/lib/demoTerminal';
+import { type DemoTerminal, playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
 import {
   native,
@@ -364,7 +364,7 @@ export function TerminalPane({
     const launch =
       agent || member ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting) : null;
     const gate: Promise<LaunchGate> = launch ? launch.gate : Promise.resolve({ go: true, ticket: null });
-    let stopDemo: (() => void) | null = null;
+    let demo: DemoTerminal | null = null;
     void gate.then((decided) => {
       if (run.closed) return;
       if (!decided.go) {
@@ -373,10 +373,14 @@ export function TerminalPane({
       }
       // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
       if (!native) {
-        stopDemo = playDemoTerminal((text) => {
-          terminal.write(text);
-          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
-        }, agent);
+        demo = playDemoTerminal(
+          (text) => {
+            terminal.write(text);
+            if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+          },
+          agent,
+          { projectId, member, command, folder: workspace ?? dir },
+        );
         return;
       }
       terminalOpen(
@@ -405,6 +409,7 @@ export function TerminalPane({
     });
     const input = terminal.onData((data) => {
       if (id.current !== null) void terminalWrite(id.current, data);
+      else demo?.input(data);
     });
     // Dictated text, typed as a paste at the prompt.
     const dictated = (event: Event) => {
@@ -443,7 +448,7 @@ export function TerminalPane({
       run.closed = true;
       launch?.cancel();
       if (tab) processes.delete(tab);
-      stopDemo?.();
+      demo?.stop();
       resize.disconnect();
       restyle.disconnect();
       links.dispose();

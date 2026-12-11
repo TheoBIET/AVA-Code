@@ -259,3 +259,199 @@ export function ScreenClip({ src, frames, startFrom = 0 }: { src: string; frames
     </AbsoluteFill>
   );
 }
+
+/** A moment of a demo clip: seconds into the recording, a moment capture marked, or a mark and seconds after it. */
+type At = number | string | readonly [mark: string, after: number];
+/** Where the camera is from `at`: zoomed `scale` times on the point (`x`, `y`, in % of the screen), over `move` s. */
+type Shot = { at: At; scale: number; x: number; y: number; move?: number };
+/** A caption over the bottom of the screen, from one moment to another. */
+type Line = { from: At; to: At; kicker: string; title: string };
+type DemoScript = { camera: Shot[]; captions: Line[] };
+
+/** What a recording's JSON says (capture.mjs): its length and the moments its job marked, in seconds. */
+export type Marks = { duration: number; marks: Record<string, number> };
+
+const wide = (at: At): Shot => ({ at, scale: 1, x: 50, y: 50 });
+
+/**
+ * The website's end-to-end clips: the captions and the camera of each recording of `capture.mjs`'s `demo-*` jobs,
+ * timed on the moments it marked. Points are in % of the screen.
+ */
+export const DEMOS: Record<string, DemoScript> = {
+  'demo-board-to-agents': {
+    camera: [
+      wide(0),
+      { at: 'newTask', scale: 1.3, x: 42, y: 72 },
+      { at: ['open', 0.6], scale: 1.12, x: 50, y: 40 },
+      { at: ['assign', 0.4], scale: 1.3, x: 72, y: 36 },
+      { at: ['assigned', 1.2], scale: 1.12, x: 50, y: 40 },
+      { at: ['board', 0.5], scale: 1.25, x: 62, y: 28 },
+      { at: ['session', 0.9], scale: 1.15, x: 25, y: 15 },
+      { at: ['back', 0.9], scale: 1.3, x: 95, y: 20 },
+      { at: ['card', 0.6], scale: 1.12, x: 50, y: 40 },
+    ],
+    captions: [
+      { from: ['newTask', 0.2], to: 'open', kicker: 'Board', title: 'Write the task' },
+      { from: ['assign', 0.2], to: ['assigned', 0.6], kicker: 'Board', title: 'Give it to an agent' },
+      {
+        from: ['assigned', 0.8],
+        to: ['session', 0.8],
+        kicker: 'Orchestrator',
+        title: 'It starts the Developer in a worktree of its own',
+      },
+      { from: ['session', 1], to: ['back', 0.8], kicker: 'Session', title: 'It works, tests and opens a pull request' },
+      { from: ['back', 1], to: 'end', kicker: 'Board', title: 'Back on the board, ready for review' },
+    ],
+  },
+  'demo-orchestrator': {
+    camera: [
+      wide(0),
+      { at: 'ask', scale: 1.3, x: 20, y: 20 },
+      { at: ['asked', 7.4], scale: 1.15, x: 5, y: 35 },
+      { at: ['board', 0.8], scale: 1.2, x: 60, y: 30 },
+      { at: ['team', 1.2], scale: 1, x: 50, y: 50 },
+      { at: ['team', 2.4], scale: 1.25, x: 50, y: 30 },
+    ],
+    captions: [
+      { from: ['ask', 0.2], to: 'asked', kicker: 'Orchestrator', title: 'Give the project’s orchestrator work' },
+      { from: ['asked', 0.4], to: ['asked', 7.2], kicker: 'Orchestrator', title: 'It reads the board and the team' },
+      {
+        from: ['asked', 7.4],
+        to: ['board', 0.6],
+        kicker: 'Team',
+        title: 'Three members start, each in its own worktree',
+      },
+      { from: ['board', 0.9], to: ['team', 1], kicker: 'Board', title: 'Their tasks move as they work' },
+      { from: ['team', 1.4], to: 'end', kicker: 'Home', title: 'Every agent at work, across projects' },
+    ],
+  },
+  'demo-hermes': {
+    camera: [
+      wide(0),
+      { at: 'ask', scale: 1.3, x: 45, y: 80 },
+      { at: ['asked', 0.4], scale: 1.25, x: 55, y: 15 },
+      { at: 'follow', scale: 1.25, x: 45, y: 80 },
+      { at: ['followed', 0.6], scale: 1.25, x: 55, y: 45 },
+      { at: ['config', 0.8], scale: 1, x: 50, y: 50 },
+      { at: ['config', 1.8], scale: 1.5, x: 80, y: 45 },
+    ],
+    captions: [
+      { from: ['ask', 0.2], to: 'asked', kicker: 'Hermes', title: 'Ask the chief of all your projects' },
+      { from: ['asked', 0.5], to: 'follow', kicker: 'Hermes', title: 'It reads every board and the team’s messages' },
+      { from: ['follow', 0.3], to: ['config', 0.8], kicker: 'Hermes', title: 'It works on a schedule, where you are' },
+      { from: ['config', 1], to: 'end', kicker: 'Hermes', title: 'On Telegram and Discord too' },
+    ],
+  },
+  'demo-code-ctrlk': {
+    camera: [
+      wide(0),
+      { at: 'select', scale: 1.4, x: 40, y: 62 },
+      { at: ['diff', 0.3], scale: 1.3, x: 40, y: 30 },
+      { at: ['commit', 0.3], scale: 1, x: 50, y: 50 },
+      { at: ['commit', 1.4], scale: 1.6, x: 94, y: 18 },
+    ],
+    captions: [
+      { from: ['select', 0.2], to: 'ctrlk', kicker: 'Code', title: 'A full editor, next to the agents' },
+      { from: 'ctrlk', to: 'diff', kicker: 'Ctrl+K', title: 'Say what to change, accept the diff' },
+      { from: ['diff', 0.3], to: 'commit', kicker: 'Claude Code', title: 'Its edits come as a diff to review' },
+      { from: ['commit', 0.3], to: 'end', kicker: 'Source control', title: 'An agent writes the commit message' },
+    ],
+  },
+  'demo-memory-skills': {
+    camera: [
+      wide(0),
+      { at: ['graph', 0.5], scale: 1.3, x: 45, y: 52 },
+      { at: ['note', 0.5], scale: 1.2, x: 55, y: 20 },
+      { at: ['skills', 1.2], scale: 1, x: 50, y: 50 },
+      { at: ['skills', 2.4], scale: 1.25, x: 55, y: 45 },
+      { at: ['mcp', 0.8], scale: 1.2, x: 55, y: 35 },
+    ],
+    captions: [
+      { from: 0.4, to: 'graph', kicker: 'Memory', title: 'One memory every agent shares' },
+      { from: ['graph', 0.3], to: 'note', kicker: 'Memory', title: 'An Obsidian vault Hermes keeps tidy' },
+      { from: ['note', 0.3], to: ['skills', 1.2], kicker: 'Memory', title: 'Agents write down what they learn' },
+      { from: ['skills', 1.5], to: 'mcp', kicker: 'Harness', title: 'Skills that teach them the project' },
+      { from: ['mcp', 0.6], to: 'end', kicker: 'Harness', title: 'The board, the editor and your tools, as MCP' },
+    ],
+  },
+  'demo-built-with-ava': {
+    camera: [
+      wide(0),
+      { at: 0.6, scale: 1.25, x: 55, y: 15, move: 1.6 },
+      { at: ['task', 0.6], scale: 1.12, x: 50, y: 35 },
+      { at: ['releases', 0.9], scale: 1, x: 50, y: 50 },
+      { at: ['releases', 1.8], scale: 1.3, x: 40, y: 25 },
+      { at: ['notes', 0.8], scale: 1, x: 50, y: 50 },
+      { at: ['notes', 3.6], scale: 1.25, x: 55, y: 40 },
+    ],
+    captions: [
+      { from: 0.4, to: 'task', kicker: 'AVA Code', title: 'Built with AVA Code' },
+      {
+        from: ['task', 0.5],
+        to: ['releases', 0.8],
+        kicker: 'Board',
+        title: 'Its agents take their work from this board',
+      },
+      { from: ['releases', 1], to: ['notes', 0.8], kicker: 'Releases', title: 'An experimental build every few hours' },
+      { from: ['notes', 1], to: 'end', kicker: 'Patch notes', title: 'What they shipped, in the app' },
+    ],
+  },
+};
+
+const secondsOf = (at: At, marks: Record<string, number>) => {
+  if (typeof at === 'number') return at;
+  if (typeof at === 'string') return marks[at] ?? 0;
+  return (marks[at[0]] ?? 0) + at[1];
+};
+
+/** How long a demo lasts, in seconds: its recording up to the moment its job marked `end`. */
+export const demoLength = ({ duration, marks }: Marks) => marks.end ?? duration;
+
+/**
+ * One end-to-end clip for the website: the recording filling the frame, the camera closing in on what happens, short
+ * captions over it. 1680×1050, as recorded.
+ */
+export function Demo({ id, recording }: { id: string; recording: Marks }) {
+  const frame = useCurrentFrame();
+  const script = DEMOS[id];
+  const total = Math.round(demoLength(recording) * FPS);
+  const t = frame / FPS;
+  const at = (a: At) => secondsOf(a, recording.marks);
+  // The camera: each shot moves from the one before, eased, over its `move` seconds.
+  const shots = script?.camera ?? [wide(0)];
+  let camera = { scale: 1, x: 50, y: 50 };
+  for (const shot of shots) {
+    const from = at(shot.at);
+    const move = shot.move ?? 1.1;
+    if (t >= from + move) camera = shot;
+    else if (t > from) {
+      const k = ease(Math.min(1, (t - from) / move));
+      camera = {
+        scale: camera.scale + (shot.scale - camera.scale) * k,
+        x: camera.x + (shot.x - camera.x) * k,
+        y: camera.y + (shot.y - camera.y) * k,
+      };
+      break;
+    } else break;
+  }
+  const fade = interpolate(frame, [0, 10, total - 12, total], [0, 1, 1, 0], clamp);
+  return (
+    <AbsoluteFill style={{ background: C.plate }}>
+      <Fonts />
+      <AbsoluteFill style={{ opacity: fade }}>
+        <AbsoluteFill style={{ transform: `scale(${camera.scale})`, transformOrigin: `${camera.x}% ${camera.y}%` }}>
+          <OffthreadVideo src={staticFile(`clips/${id}.mp4`)} muted style={{ width: '100%', height: '100%' }} />
+        </AbsoluteFill>
+      </AbsoluteFill>
+      {(script?.captions ?? []).map((line) => {
+        const from = Math.max(0, Math.round(at(line.from) * FPS));
+        const to = Math.min(total, Math.round(at(line.to) * FPS));
+        return to > from ? (
+          <Sequence key={line.title} from={from} durationInFrames={to - from}>
+            <Chip kicker={line.kicker} title={line.title} frames={to - from} />
+          </Sequence>
+        ) : null;
+      })}
+    </AbsoluteFill>
+  );
+}

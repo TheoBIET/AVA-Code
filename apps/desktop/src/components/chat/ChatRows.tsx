@@ -89,6 +89,11 @@ const KINDS: { test: RegExp; kind: ToolKind }[] = [
   },
   { test: /^web/i, kind: { id: 'web', icon: Globe, verb: 'Web', one: 'looked up', many: 'pages' } },
   { test: /todo|plan/i, kind: { id: 'plan', icon: ListTodo, verb: 'Plan', one: 'updated', many: 'plans' } },
+  // The boards' reading tools (list_tasks, get_messages…) change nothing.
+  {
+    test: /boards_(list|get)_/i,
+    kind: { id: 'boardRead', icon: SquareKanban, verb: 'Board', one: 'looked at', many: 'boards' },
+  },
   {
     test: /board|task_|tasks/i,
     kind: { id: 'board', icon: SquareKanban, verb: 'Board', one: 'updated', many: 'tasks' },

@@ -29,6 +29,7 @@ export const ICONS = {
     `<circle cx="16" cy="16" r="7.5" ${stroke}/><path d="M8.5 16h15M16 8.5c-3 4-3 11 0 15M16 8.5c3 4 3 11 0 15" ${stroke}/>`,
   ),
   relay: logo('#7c3aed', `<path d="M10 22V10h7a4 4 0 0 1 0 8h-7M16 18l6 4" ${stroke}/>`),
+  ava: logo('#5a5fe4', `<path d="M9.5 23L16 9l6.5 14" ${stroke}/>`),
 };
 
 function repo(url: string): Repo | null {
@@ -403,6 +404,22 @@ function rawProjects(): Project[] {
           services: ['s1'],
           pullRequest: 'https://github.com/halden/store-web/pull/204',
         }),
+        task('t16', 'Checkout end-to-end tests on Safari', 'todo', {
+          type: 'chore',
+          estimateMinutes: 120,
+          tags: ['testing'],
+          ...p('medium'),
+          version: '2.5.0',
+          services: ['s1'],
+        }),
+        task('t17', 'Webhook retries with backoff', 'todo', {
+          type: 'improvement',
+          estimateMinutes: 150,
+          tags: ['payments', 'backend'],
+          ...p('high'),
+          version: '2.5.0',
+          services: ['s2'],
+        }),
       ],
       website: 'https://store.halden.dev/',
       railwayProjectId: 'rw-halden-store',
@@ -410,7 +427,7 @@ function rawProjects(): Project[] {
       path: `${HOME}/dev/halden-store`,
       banner: pattern('rings', 'teal'),
       workspace: null,
-      settings: { 'board.wipLimits': { inProgress: 2, inTesting: 1 } },
+      settings: { 'board.wipLimits': { inProgress: 5, inTesting: 2 } },
     },
     {
       id: 'sample-tidewater',
@@ -536,6 +553,123 @@ function rawProjects(): Project[] {
   ];
 }
 
+/**
+ * AVA Code's own project, as its maker runs it in AVA: the board its agents work from, and the experimental builds
+ * released from it every few hours. Shown only when asked for (`ava.sample.dogfood`), for the website's clip on how
+ * AVA builds itself: the Halden demo stays as it is.
+ */
+export function sampleAvaProject(): Project {
+  const app = service('ava', 'AVA Code', 'https://github.com/TheoBIET/AVA-Code', `${HOME}/dev/ava-code`);
+  const s = { services: ['ava'] };
+  const by = (actor: string, from: TaskStatus, to: TaskStatus, ago: number) => ({
+    at: Date.now() - ago,
+    actor,
+    action: 'status' as const,
+    from,
+    to,
+  });
+  const tasks: Task[] = [
+    task('ava-1', 'Demo clips of the 10x features for the website', 'inProgress', {
+      ...s,
+      type: 'chore',
+      ...p('high'),
+      version: '0.5.0-exp.7',
+      tags: ['website'],
+      activity: [by('Developer', 'todo', 'inProgress', 40 * 60_000)],
+    }),
+    task('ava-2', 'Members an agent starts run in their own session', 'done', {
+      ...s,
+      type: 'bug',
+      ...p('urgent'),
+      version: '0.5.0-exp.6',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/318',
+      activity: [
+        by('Developer', 'todo', 'inProgress', 3 * hour),
+        by('Developer', 'inProgress', 'inReview', 2 * hour),
+        by('Code Reviewer', 'inReview', 'inTesting', 100 * 60_000),
+        by('you', 'inTesting', 'done', 70 * 60_000),
+      ],
+    }),
+    task('ava-3', 'The tab strip is the top row, + after the last tab', 'done', {
+      ...s,
+      type: 'improvement',
+      version: '0.5.0-exp.5',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/316',
+    }),
+    task('ava-4', 'A Cloudflare tab: zone, DNS, R2 and deployments', 'done', {
+      ...s,
+      version: '0.5.0-exp.4',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/314',
+    }),
+    task('ava-5', 'Railway: the environment as a canvas', 'done', {
+      ...s,
+      version: '0.5.0-exp.4',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/313',
+    }),
+    task('ava-6', 'A per-project orchestrator that starts members', 'done', {
+      ...s,
+      ...p('high'),
+      version: '0.5.0-exp.3',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/311',
+    }),
+    task('ava-7', 'Tasks that block others', 'inTesting', {
+      ...s,
+      description: `A task can wait on others: its card says what blocks it, and an agent does not start it before they are done.
+
+- *Blocked by* in the task's Dependencies, from this board or a linked one
+- \`list_tasks\` tells agents which tasks are blocked, and by what`,
+      version: '0.5.0-exp.7',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/320',
+      activity: [
+        by('Developer', 'inProgress', 'inReview', 50 * 60_000),
+        by('Code Reviewer', 'inReview', 'inTesting', 30 * 60_000),
+      ],
+    }),
+    task('ava-8', 'Each session has its own tabs', 'inTesting', {
+      ...s,
+      type: 'improvement',
+      version: '0.5.0-exp.7',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/319',
+    }),
+    task('ava-9', 'Shared boards keep their services and deletes', 'inReview', {
+      ...s,
+      type: 'bug',
+      ...p('high'),
+      version: '0.5.0-exp.7',
+      tags: ['sync'],
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/321',
+    }),
+    task('ava-10', 'Hermes on Signal', 'todo', { ...s, ...p('medium'), tags: ['hermes'] }),
+    task('ava-11', 'Windows build', 'todo', { ...s, ...p('low'), type: 'chore' }),
+    task('ava-12', 'A public link to the profile page', 'backlog', { ...s, tags: ['profile'] }),
+    task('ava-13', 'Linux: AppImage updates in place', 'backlog', { ...s, type: 'improvement', tags: ['linux'] }),
+    task('ava-14', 'Keys in ~/.ava/config.json, not the keychain', 'done', {
+      ...s,
+      type: 'bug',
+      version: '0.5.0-exp.2',
+      pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/309',
+    }),
+  ];
+  return {
+    id: 'sample-ava',
+    key: 'AVA',
+    name: 'AVA Code',
+    description:
+      'The collaborative agentic OS, **built with itself**: this board is where its agents get their work, and every few hours what they finished goes out as an experimental build.',
+    createdAt: Date.now() - 70 * day,
+    time: timeLog(2),
+    timeDetail: hoursLog(2),
+    services: [app],
+    tasks: tasks.map((t, i) => ({ ...t, number: 412 + i })),
+    website: 'https://meetava.dev/',
+    icon: ICONS.ava,
+    path: `${HOME}/dev/ava-code`,
+    banner: pattern('rings', 'purple'),
+    workspace: null,
+    settings: { 'board.wipLimits': { inProgress: 4 } },
+  };
+}
+
 function session(
   folder: string,
   name: string,
@@ -568,6 +702,30 @@ function session(
 
 /** The sessions (git worktrees) of each project, by the name of its folder. */
 export const sampleSessions: Record<string, Session[]> = {
+  // AVA Code's own sessions, in the dogfood demo: its agents at work on its board's tasks.
+  'ava-code': [
+    session('ava-code', 'Demo clips', 'claude', {
+      taskId: 'ava-1',
+      memberId: 'm-ava-dev',
+      changes: 9,
+      ahead: 3,
+      subject: 'showcase: a capture per clip',
+      ago: 12 * 60_000,
+    }),
+    session('ava-code', 'Shared boards', 'codex', {
+      taskId: 'ava-9',
+      memberId: 'm-ava-review',
+      ahead: 2,
+      subject: 'sync: refused changes show on the board',
+      ago: 35 * 60_000,
+    }),
+    session('ava-code', 'Blocked by', 'claude', {
+      taskId: 'ava-7',
+      state: 'merged',
+      subject: 'tasks: tasks that block others',
+      ago: 55 * 60_000,
+    }),
+  ],
   'halden-store': [
     session('halden-store', 'Stripe Elements', 'claude', {
       taskId: 't1',
@@ -668,6 +826,7 @@ export function CheckoutForm({ cart, clientSecret, onPaid }: Props) {
   return (
     <Elements stripe={stripe} options={{ clientSecret, appearance: { theme: 'flat' } }}>
       <PaymentStep cart={cart} onPaid={onPaid} />
+      <OrderSummary cart={cart} />
     </Elements>
   );
 }
@@ -702,10 +861,38 @@ function PaymentStep({ cart, onPaid }: Omit<Props, 'clientSecret'>) {
     </form>
   );
 }
+
+/** The order beside the form: its lines, the coupon's discount and the total, as the payment will charge it. */
+function OrderSummary({ cart }: { cart: Cart }) {
+  return (
+    <aside className="checkout-summary" aria-label="Your order">
+      <ul>
+        {cart.lines.map((line) => (
+          <li key={line.sku}>
+            <span>
+              {line.quantity} × {line.name}
+            </span>
+            <span>{line.total.formatted}</span>
+          </li>
+        ))}
+      </ul>
+      {cart.discount && (
+        <p className="checkout-discount">
+          {cart.coupon} <span>−{cart.discount.formatted}</span>
+        </p>
+      )}
+      <p className="checkout-total">
+        Total <strong>{cart.total.formatted}</strong>
+      </p>
+    </aside>
+  );
+}
 `,
   'apps/web/src/checkout/pay.ts': `import type { Stripe, StripeElements } from '@stripe/stripe-js';
 
-export type Cart = { id: string; coupon: string | null; total: { amount: number; formatted: string } };
+export type Money = { amount: number; formatted: string };
+export type CartLine = { sku: string; name: string; quantity: number; total: Money };
+export type Cart = { id: string; coupon: string | null; lines: CartLine[]; discount: Money | null; total: Money };
 
 type Paid = { ok: true; orderId: string } | { ok: false; message: string };
 
