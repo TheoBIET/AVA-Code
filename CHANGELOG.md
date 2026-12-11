@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.37 (2026-12-11)
+
+- **Sidebar marks back to 28 px**: project logos, sessions, rings and your avatar are one size again, a little larger, in the open sidebar as in the rail; a shared project's badge is readable.
+
 ## 0.4.0-exp.36 (2026-12-11)
 
 - **Every view of a project in the sidebar**: Overview, Tasks, Code, Releases, Memory, Team, Skills & MCP and Railway are always listed; the More menu is gone.
