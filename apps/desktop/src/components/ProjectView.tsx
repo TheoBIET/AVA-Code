@@ -636,11 +636,46 @@ export function ProjectView({
     }
   }, [project.services, project.id, actions]);
 
+  // The right panel's toggle and the project's menu: in the title bar, or in the Code tab's own tab strip, which takes
+  // the title bar's place.
+  const viewTools = (
+    <>
+      <IconButton
+        label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
+        aria-pressed={explorer}
+        className={explorer ? 'text-foreground' : ''}
+        onClick={() => setExplorer(!explorer)}
+      >
+        <ExplorerIcon side={explorerSide} open={explorer} />
+      </IconButton>
+      <IconButton
+        label="Project actions"
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          openMenuAt(box.right - 220, box.bottom + 6, [
+            { label: 'Rename…', icon: Pencil, onSelect: rename },
+            ...(project.path ? [{ label: 'New session…', icon: Plus, onSelect: sessionTools.newSession }] : []),
+            {
+              label: rail ? 'Hide sessions' : 'Show sessions',
+              icon: rail ? PanelLeftClose : PanelLeft,
+              shortcut: commandShortcut('toggleSessions'),
+              onSelect: toggleRail,
+            },
+            'separator',
+            { label: 'Delete project…', icon: Trash2, danger: true, onSelect: onDelete },
+          ]);
+        }}
+      >
+        <Ellipsis className="size-4" />
+      </IconButton>
+    </>
+  );
+
   return (
     <ActiveProject value={active}>
       <ProjectSettings value={settings}>
         {/* Only the project on screen fills the title bar: the others stay mounted, hidden, for their terminals. */}
-        {active && (
+        {active && tab !== 'code' && (
           <TitleBarSlot>
             <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 font-medium text-muted">
               <button
@@ -667,36 +702,7 @@ export function ProjectView({
               />
             )}
             {/* Last, whatever the view adds to the bar after it (the board's tools). */}
-            <div className="order-last ml-auto flex items-center gap-0.5">
-              <IconButton
-                label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
-                aria-pressed={explorer}
-                className={explorer ? 'text-foreground' : ''}
-                onClick={() => setExplorer(!explorer)}
-              >
-                <ExplorerIcon side={explorerSide} open={explorer} />
-              </IconButton>
-              <IconButton
-                label="Project actions"
-                onClick={(e) => {
-                  const box = e.currentTarget.getBoundingClientRect();
-                  openMenuAt(box.right - 220, box.bottom + 6, [
-                    { label: 'Rename…', icon: Pencil, onSelect: rename },
-                    ...(project.path ? [{ label: 'New session…', icon: Plus, onSelect: sessionTools.newSession }] : []),
-                    {
-                      label: rail ? 'Hide sessions' : 'Show sessions',
-                      icon: rail ? PanelLeftClose : PanelLeft,
-                      shortcut: commandShortcut('toggleSessions'),
-                      onSelect: toggleRail,
-                    },
-                    'separator',
-                    { label: 'Delete project…', icon: Trash2, danger: true, onSelect: onDelete },
-                  ]);
-                }}
-              >
-                <Ellipsis className="size-4" />
-              </IconButton>
-            </div>
+            <div className="order-last ml-auto flex items-center gap-0.5">{viewTools}</div>
           </TitleBarSlot>
         )}
 
@@ -767,6 +773,7 @@ export function ProjectView({
                 visible={active && tab === 'code'}
                 panel={panel}
                 onPanel={setPanel}
+                tools={viewTools}
               />
             )}
             {tab === 'skills' && skillsPart === 'skills' && <SkillsView project={project} actions={actions} />}

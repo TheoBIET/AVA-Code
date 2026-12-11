@@ -6,7 +6,7 @@ import {
   Code2,
   Columns2,
   Eye,
-  FileCode2,
+  FileSearch,
   GitCompare,
   Globe,
   MessagesSquare,
@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Plus,
   Rows2,
+  Search,
   Sparkles,
   SquareTerminal,
   X,
@@ -23,6 +24,7 @@ import {
 import {
   type CSSProperties,
   type DragEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -50,7 +52,7 @@ import {
 import { setSetting, useSettingValue } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
-import { runCommand, commandShortcut, shortcutLabel, useCommand } from '@/lib/commands';
+import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
@@ -119,6 +121,7 @@ export function CodeView({
   visible,
   panel,
   onPanel,
+  tools,
 }: {
   project: Project;
   editor: Editor;
@@ -126,6 +129,8 @@ export function CodeView({
   /** The bottom panel's terminals (⌃`), kept by the project's view. */
   panel: PanelState;
   onPanel: (update: (state: PanelState) => PanelState) => void;
+  /** The project's view buttons (the right panel's toggle, its menu): the tab strip's top right end has them. */
+  tools: ReactNode;
 }) {
   const { tabs, active, buffers } = editor;
   const botOf = useMemberBot(project);
@@ -488,9 +493,9 @@ export function CodeView({
     editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
   }
 
-  function addMenu(event: MouseEvent, at: number) {
-    editor.focusGroup(at);
-    openMenu(event, [
+  /** What a new tab can be: the + menu, and the launcher of an empty group. */
+  function newTabItems(): MenuItem[] {
+    return [
       {
         label: 'New terminal',
         icon: SquareTerminal,
@@ -510,7 +515,12 @@ export function CodeView({
         mark: <ProviderIcon kind={kind} className="size-4" />,
         onSelect: () => openAgent(kind),
       })),
-    ]);
+    ];
+  }
+
+  function addMenu(event: MouseEvent, at: number) {
+    editor.focusGroup(at);
+    openMenu(event, newTabItems());
   }
 
   function splitMenu(event: MouseEvent, at: number) {
@@ -749,6 +759,11 @@ export function CodeView({
   const grid = gridOf(groups.length, direction, sizes);
   const box = useRef<HTMLDivElement>(null);
   const many = groups.length > 1;
+  // The group at the top right carries the project's buttons, where the title bar had them.
+  const corner = groups.findIndex((_, i) => {
+    const cell = grid.cell(i);
+    return cell.top === 1 && cell.column === shapeOf(groups.length, direction).columns;
+  });
   const groupOf = (path: string) => {
     const at = groups.findIndex((g) => g.active === path);
     return at >= 0 ? at : groups.findIndex((g) => g.paths.includes(path));
@@ -866,7 +881,7 @@ export function CodeView({
                   : 'shadow-[inset_0_0_0_1px_var(--color-border)]'
               }`}
             />,
-            (group.paths.length > 0 || many) && (
+            (group.paths.length > 0 || many || at === corner) && (
               <GroupStrip
                 key={`strip-${group.id}`}
                 style={{ gridColumn: cell.column, gridRow: cell.top }}
@@ -885,6 +900,8 @@ export function CodeView({
                 onAdd={(e) => addMenu(e, at)}
                 onSplit={(e) => splitMenu(e, at)}
                 onCloseGroup={many ? () => void closeGroup(at) : undefined}
+                top={cell.top === 1}
+                tools={at === corner && visible ? tools : null}
                 drop={dropProps(at, false)}
                 dropping={dropping?.at === at}
               />
@@ -905,13 +922,7 @@ export function CodeView({
               }`}
             >
               {dropHint(at)}
-              {!group.active && (
-                <Empty
-                  canOpen={project.path !== null}
-                  onTerminal={() => editor.openTerminal()}
-                  onBrowser={() => editor.openBrowser(browserHomePage(), 'New tab')}
-                />
-              )}
+              {!group.active && <Empty canOpen={project.path !== null} items={newTabItems()} />}
               {shown?.kind === 'changes' && (
                 <ChangesBody
                   key={shown.path}
@@ -1321,6 +1332,8 @@ function GroupStrip({
   onAdd,
   onSplit,
   onCloseGroup,
+  top,
+  tools,
   drop,
   dropping,
 }: {
@@ -1342,6 +1355,10 @@ function GroupStrip({
   onAdd: (event: MouseEvent) => void;
   onSplit: (event: MouseEvent) => void;
   onCloseGroup?: () => void;
+  /** In the top row, where the title bar was: its empty part drags the window. */
+  top: boolean;
+  /** The project's buttons, at the right end. */
+  tools: ReactNode;
   drop: {
     onDragOverCapture: (e: DragEvent) => void;
     onDragLeave: (e: DragEvent) => void;
@@ -1356,96 +1373,108 @@ function GroupStrip({
     if (!group.active) return;
     strip.current?.querySelector(`[data-path="${CSS.escape(group.active)}"]`)?.scrollIntoView({ inline: 'nearest' });
   }, [group.active]);
+  // Tauri drags the window only from an element that carries the attribute itself: tabs and buttons stay clickable.
+  const drag = top ? { 'data-tauri-drag-region': true } : {};
   return (
     <div
       style={style}
       {...drop}
+      {...drag}
       className={`flex h-[38px] min-w-0 items-center rounded-t-plate shadow-[inset_0_-1px_0_var(--color-border)] ${className} ${dropping ? 'bg-accent/10' : ''}`}
     >
+      {/* The + follows the last tab; when the tabs overflow it stays at the strip's end, over them. */}
       <div
         ref={strip}
-        role="tablist"
-        aria-label={`Open files, group ${at + 1}`}
-        className="flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto px-1.5"
+        {...drag}
+        className="flex min-w-0 flex-1 [scrollbar-width:none] items-center overflow-x-auto pl-1.5"
       >
-        {group.paths.map((path) => {
-          const tab = tabs.find((t) => t.path === path);
-          if (!tab) return null;
-          const selected = path === group.active;
-          const changed = dirty(buffers.get(path));
-          return (
-            <div
-              key={path}
-              data-path={path}
-              role="tab"
-              aria-selected={selected}
-              tabIndex={selected ? 0 : -1}
-              title={tabTitle(tab)}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData(TAB_DRAG, `${at}:${path}`);
-                e.dataTransfer.effectAllowed = 'move';
-              }}
-              onClick={() => onActivate(path)}
-              onDoubleClick={() => onPin(path)}
-              onAuxClick={(e) => e.button === 1 && onClose(path)}
-              onContextMenu={(e) => openMenu(e, menu(path))}
-              onKeyDown={(e) => menuKey(e, () => menu(path))}
-              className={`group relative flex h-7 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] pr-1 pl-2.5 text-[12.5px] transition-colors duration-[120ms] ${
-                selected
-                  ? `text-foreground ${focused || !onCloseGroup ? 'bg-active' : 'bg-hover'}`
-                  : 'text-muted hover:bg-hover hover:text-foreground'
-              }`}
-            >
-              <TabIcon tab={tab} botOf={botOf} />
-              <span
-                className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
-              >
-                {tabLabel(tab)}
-              </span>
-              {tab.pinned && !changed ? (
-                <button
-                  type="button"
-                  aria-label={`Unpin ${tabLabel(tab)}`}
-                  title="Pinned: click to unpin"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUnpin(path);
-                  }}
-                  className="grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground"
-                >
-                  <Pin className="size-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={`Close ${tabLabel(tab)}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onClose(path);
-                  }}
-                  className={`grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground ${
-                    changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                  }`}
-                >
-                  {changed ? <span className="size-1.5 rounded-full bg-foreground/60 group-hover:hidden" /> : null}
-                  <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
-        <button
-          type="button"
-          aria-label="New terminal or browser tab"
-          title="New terminal or browser tab"
-          onClick={onAdd}
-          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
+        <div
+          role="tablist"
+          aria-label={`Open files, group ${at + 1}`}
+          {...drag}
+          className="flex shrink-0 items-center gap-0.5"
         >
-          <Plus className="size-4" />
-        </button>
+          {group.paths.map((path) => {
+            const tab = tabs.find((t) => t.path === path);
+            if (!tab) return null;
+            const selected = path === group.active;
+            const changed = dirty(buffers.get(path));
+            return (
+              <div
+                key={path}
+                data-path={path}
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                title={tabTitle(tab)}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(TAB_DRAG, `${at}:${path}`);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onClick={() => onActivate(path)}
+                onDoubleClick={() => onPin(path)}
+                onAuxClick={(e) => e.button === 1 && onClose(path)}
+                onContextMenu={(e) => openMenu(e, menu(path))}
+                onKeyDown={(e) => menuKey(e, () => menu(path))}
+                className={`group relative flex h-7 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] pr-1 pl-2.5 text-[12.5px] transition-colors duration-[120ms] ${
+                  selected
+                    ? `text-foreground ${focused || !onCloseGroup ? 'bg-active' : 'bg-hover'}`
+                    : 'text-muted hover:bg-hover hover:text-foreground'
+                }`}
+              >
+                <TabIcon tab={tab} botOf={botOf} />
+                <span
+                  className={`truncate ${tab.preview ? 'italic' : ''} ${buffers.get(path)?.deleted ? 'text-danger line-through' : ''}`}
+                >
+                  {tabLabel(tab)}
+                </span>
+                {tab.pinned && !changed ? (
+                  <button
+                    type="button"
+                    aria-label={`Unpin ${tabLabel(tab)}`}
+                    title="Pinned: click to unpin"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUnpin(path);
+                    }}
+                    className="grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground"
+                  >
+                    <Pin className="size-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Close ${tabLabel(tab)}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClose(path);
+                    }}
+                    className={`grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground ${
+                      changed || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    {changed ? <span className="size-1.5 rounded-full bg-foreground/60 group-hover:hidden" /> : null}
+                    <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="sticky right-0 flex shrink-0 bg-[linear-gradient(to_right,transparent,var(--color-panel)_6px)] pr-1 pl-1.5">
+          <button
+            type="button"
+            aria-label="New tab"
+            title="New tab: terminal, agent, browser…"
+            onClick={onAdd}
+            className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
+          >
+            <Plus className="size-4" />
+          </button>
+        </div>
+      </div>
+      <div {...drag} className="flex shrink-0 items-center gap-0.5 pr-1.5">
         <button
           type="button"
           aria-label="Split the editor"
@@ -1465,6 +1494,12 @@ function GroupStrip({
           >
             <X className="size-4" />
           </button>
+        )}
+        {tools && (
+          <>
+            <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+            {tools}
+          </>
         )}
       </div>
     </div>
@@ -1701,46 +1736,68 @@ function ProposalBody({
   );
 }
 
-function Empty({
-  canOpen,
-  onTerminal,
-  onBrowser,
-}: {
-  canOpen: boolean;
-  onTerminal: () => void;
-  onBrowser: () => void;
-}) {
+/**
+ * A group with nothing open: what the + menu offers (the same items), with going to a file and searching first.
+ * Arrow keys move between the rows.
+ */
+function Empty({ canOpen, items }: { canOpen: boolean; items: MenuItem[] }) {
+  const files: MenuItem[] = canOpen
+    ? [
+        {
+          label: 'Go to file',
+          icon: FileSearch,
+          shortcut: commandShortcut('quickOpen'),
+          onSelect: () => runCommand('quickOpen'),
+        },
+        {
+          label: 'Search in files',
+          icon: Search,
+          shortcut: commandShortcut('search'),
+          onSelect: () => runCommand('search'),
+        },
+        'separator',
+      ]
+    : [];
+  function move(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+    const at = rows.findIndex((row) => row === document.activeElement);
+    const next = rows[(at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    next?.focus();
+    event.preventDefault();
+  }
   return (
-    <div className="grid flex-1 place-items-center">
-      <div className="flex max-w-xs flex-col items-center gap-3 text-center">
-        <FileCode2 className="size-6 text-faint" />
-        <p className="text-muted">
+    <div className="grid flex-1 place-items-center overflow-y-auto p-6">
+      <div className="flex w-full max-w-[340px] flex-col gap-4">
+        <p className="px-2.5 text-muted">
           {canOpen
-            ? 'Open a file from the explorer, or go to one by name.'
+            ? 'Open a file from the explorer, or start something here.'
             : 'Choose the project’s folder to open its files here.'}
         </p>
-        {canOpen && (
-          <div className="flex flex-col gap-1.5 text-xs text-muted">
-            <Hint label="Go to file" keys="mod+p" onClick={() => runCommand('quickOpen')} />
-            <Hint label="Search in files" keys="mod+shift+f" onClick={() => runCommand('search')} />
-            <Hint label="Toggle the explorer" keys="mod+b" onClick={() => runCommand('toggleExplorer')} />
-            <Hint label="New terminal" keys="ctrl+`" onClick={onTerminal} />
-            <Hint label="New browser tab" keys="mod+shift+o" onClick={onBrowser} />
-          </div>
-        )}
+        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the arrows only move focus between its buttons. */}
+        <div role="group" aria-label="Open" onKeyDown={move} className="flex flex-col">
+          {[...files, ...items].map((item, i) =>
+            item === 'separator' ? (
+              <hr key={`separator-${i}`} aria-hidden className="mx-2.5 my-1.5 h-px border-0 bg-border" />
+            ) : (
+              <button
+                key={item.label}
+                type="button"
+                disabled={item.disabled}
+                onClick={item.onSelect}
+                className="flex h-8 press items-center gap-2.5 rounded-control px-2.5 text-left text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:text-foreground disabled:opacity-50"
+              >
+                {item.mark ?? (item.icon && <item.icon className="size-4 shrink-0" strokeWidth={1.75} />)}
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.shortcut && (
+                  <span className="shrink-0 text-xs tracking-wider text-faint">{keyLabel(item.shortcut)}</span>
+                )}
+              </button>
+            ),
+          )}
+        </div>
       </div>
     </div>
-  );
-}
-
-function Hint({ label, keys, onClick }: { label: string; keys: string; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="flex items-center justify-between gap-6 hover:text-foreground">
-      <span>{label}</span>
-      <kbd className="rounded border border-border bg-window px-1.5 py-px font-sans text-[11px]">
-        {shortcutLabel(keys)}
-      </kbd>
-    </button>
   );
 }
 

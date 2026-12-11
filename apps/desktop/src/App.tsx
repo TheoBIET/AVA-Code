@@ -395,7 +395,12 @@ export function App() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TitleBar sidebar={Boolean(projects)} />
+        {/* The Code tab's tab strip is its top row: the bar shrinks to the sidebar's top margin there. */}
+        <TitleBar
+          sidebar={Boolean(projects)}
+          compact={Boolean(projects) && !home && !profile && selected !== null && projectTab === 'code'}
+          rail={rail}
+        />
         {/* No panel: the views sit on the window's ground, their content on plates. */}
         <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${projects ? 'mr-2' : 'mx-2'}`}>
           {profile && projects && (
