@@ -510,6 +510,84 @@ mod tests {
     }
 
     #[test]
+    fn finds_an_accounts_profile_readme() {
+        let (repo, api, file) = profile_readme_source("tidewater-surf", true);
+        assert_eq!(repo, "tidewater-surf/.github");
+        assert_eq!(api, "/repos/tidewater-surf/.github/contents/profile/README.md");
+        assert_eq!(file, "profile/README.md");
+        let (repo, api, file) = profile_readme_source("jules", false);
+        assert_eq!(repo, "jules/jules");
+        assert_eq!(api, "/repos/jules/jules/readme");
+        assert_eq!(file, "README.md");
+        // Its pictures are found from the README's own folder.
+        assert_eq!(
+            repo_file("logo.png", "tidewater-surf/.github", "profile").as_deref(),
+            Some("profile/logo.png")
+        );
+    }
+
+    #[test]
+    fn merges_releases_by_date() {
+        let release = |service: &str, tag: &str, at: Option<&str>| ServiceRelease {
+            service_id: service.into(),
+            tag: tag.into(),
+            name: tag.into(),
+            body: String::new(),
+            published_at: at.map(str::to_owned),
+            prerelease: false,
+            url: String::new(),
+        };
+        let app = vec![
+            release("app", "v0.9.0", Some("2026-12-05T10:00:00Z")),
+            release("app", "v0.8.2", Some("2026-11-21T10:00:00Z")),
+            release("app", "v0.1.0", None),
+        ];
+        let api = vec![
+            release("api", "v1.4.0", Some("2026-12-07T10:00:00Z")),
+            release("api", "v1.3.0", Some("2026-11-14T10:00:00Z")),
+        ];
+        let merged: Vec<String> = newest_first(vec![app, api])
+            .into_iter()
+            .map(|r| format!("{}@{}", r.service_id, r.tag))
+            .collect();
+        assert_eq!(
+            merged,
+            ["api@v1.4.0", "app@v0.9.0", "app@v0.8.2", "api@v1.3.0", "app@v0.1.0"]
+        );
+    }
+
+    #[test]
+    fn reads_repository_summaries() {
+        assert!(is_repo_path("tidewater-surf/bookings-api"));
+        for bad in ["o/a\") { x", "o/a/b", "/a", "o"] {
+            assert!(!is_repo_path(bad), "{bad}");
+        }
+        let query = summary_query(&["o/a".into(), "o/b".into()]);
+        assert!(query.contains("r0: repository(owner: \"o\", name: \"a\")"));
+        assert!(query.contains("r1: repository(owner: \"o\", name: \"b\")"));
+        let answer = serde_json::json!({
+            "r0": {
+                "nameWithOwner": "o/a", "url": "https://github.com/o/a", "isPrivate": true, "isArchived": false,
+                "pushedAt": "2026-12-10T09:00:00Z", "stargazerCount": 12, "forkCount": 1,
+                "watchers": { "totalCount": 5 }, "issues": { "totalCount": 7 }, "pullRequests": { "totalCount": 2 },
+                "languages": { "edges": [{ "size": 500, "node": { "name": "TypeScript" } }] },
+                "latestRelease": { "tagName": "v0.9.0", "name": "", "publishedAt": null, "url": "u", "isPrerelease": false }
+            },
+            "r1": null
+        });
+        let found = summaries_of(&answer, 2);
+        assert_eq!(found.len(), 1);
+        let a = &found[0];
+        assert_eq!(
+            (a.stars, a.watchers, a.open_issues, a.open_pull_requests),
+            (12, 5, 7, 2)
+        );
+        assert_eq!(a.languages[0].name, "TypeScript");
+        let release = a.latest_release.as_ref().unwrap();
+        assert_eq!((release.tag.as_str(), release.name.as_deref()), ("v0.9.0", None));
+    }
+
+    #[test]
     #[ignore = "network and GitHub CLI"]
     fn reads_a_real_repository() {
         let o = tauri::async_runtime::block_on(repo_overview("tauri-apps/tauri".into())).unwrap();
@@ -564,27 +642,54 @@ pub async fn project_releases(
     }
     let token = github::blocking(github::gh_token).await?;
     let client = github::client()?;
-    let mut out = Vec::new();
     let mut done = std::collections::HashSet::new();
-    for (service_id, path) in repos {
+    // Every repository at once; one that fails is left out, unless they all do.
+    let tasks: Vec<_> = repos
+        .into_iter()
         // Two services on one repository share its releases: listed once, under the first.
-        if !done.insert(path.clone()) {
-            continue;
+        .filter(|(_, path)| done.insert(path.clone()))
+        .map(|(service_id, path)| {
+            let (client, token) = (client.clone(), token.clone());
+            tauri::async_runtime::spawn(async move {
+                let url = format!("/repos/{path}/releases?per_page=50");
+                let list = github::get::<Vec<ApiRelease>>(&client, &token, &url).await?;
+                Ok::<_, String>(
+                    list.into_iter()
+                        .filter(|r| !r.draft)
+                        .map(|r| ServiceRelease {
+                            service_id: service_id.clone(),
+                            name: r.name.filter(|n| !n.is_empty()).unwrap_or_else(|| r.tag_name.clone()),
+                            tag: r.tag_name,
+                            body: r.body.unwrap_or_default(),
+                            published_at: r.published_at,
+                            prerelease: r.prerelease,
+                            url: r.html_url,
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+        })
+        .collect();
+    let mut lists = Vec::new();
+    let mut failure = None;
+    for task in tasks {
+        match task.await.map_err(|e| e.to_string()).and_then(|r| r) {
+            Ok(list) => lists.push(list),
+            Err(e) => failure = Some(e),
         }
-        let list =
-            github::get::<Vec<ApiRelease>>(&client, &token, &format!("/repos/{path}/releases?per_page=50")).await?;
-        out.extend(list.into_iter().filter(|r| !r.draft).map(|r| ServiceRelease {
-            service_id: service_id.clone(),
-            name: r.name.filter(|n| !n.is_empty()).unwrap_or_else(|| r.tag_name.clone()),
-            tag: r.tag_name,
-            body: r.body.unwrap_or_default(),
-            published_at: r.published_at,
-            prerelease: r.prerelease,
-            url: r.html_url,
-        }));
     }
+    match failure {
+        Some(e) if lists.is_empty() => Err(e),
+        _ => Ok(newest_first(lists)),
+    }
+}
+
+/// Every repository's releases in one list, newest first; those without a date last. A repository's own order is kept
+/// between releases of the same moment.
+fn newest_first(lists: Vec<Vec<ServiceRelease>>) -> Vec<ServiceRelease> {
+    let mut out: Vec<ServiceRelease> = lists.into_iter().flatten().collect();
     out.sort_by(|a, b| b.published_at.cmp(&a.published_at));
-    Ok(out)
+    out
 }
 
 /// The versions a project's GitHub services name: their releases' and tags' names, newest first, without repeats.
@@ -624,4 +729,184 @@ pub async fn project_versions(store: tauri::State<'_, crate::store::Store>, proj
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| seen.insert(n.clone()));
     Ok(names)
+}
+
+/// A GitHub account's profile README: the page an organization or a user shows above its repositories.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileReadme {
+    pub login: String,
+    pub organization: bool,
+    /// The repository it is written in, `owner/name`, and its page: its links are relative to it.
+    pub path: String,
+    pub url: String,
+    pub default_branch: String,
+    pub readme_path: String,
+    /// Rendered by GitHub.
+    pub readme_html: String,
+}
+
+/// Where an account's profile README is: an organization's is `profile/README.md` in its `.github` repository, a
+/// user's the README of the repository named after them. The repository, the API path to read it rendered, and its
+/// path in the repository.
+fn profile_readme_source(login: &str, organization: bool) -> (String, String, &'static str) {
+    if organization {
+        let repo = format!("{login}/.github");
+        let api = format!("/repos/{repo}/contents/profile/README.md");
+        (repo, api, "profile/README.md")
+    } else {
+        let repo = format!("{login}/{login}");
+        let api = format!("/repos/{repo}/readme");
+        (repo, api, "README.md")
+    }
+}
+
+/// The profile README of the organization or user a project follows; `None` when it has none.
+#[tauri::command]
+pub async fn profile_readme(login: String) -> Result<Option<ProfileReadme>> {
+    if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(format!("{login} is not a GitHub account."));
+    }
+    #[derive(Deserialize)]
+    struct ApiOwner {
+        #[serde(rename = "type")]
+        kind: String,
+    }
+    #[derive(Deserialize)]
+    struct ApiBranch {
+        default_branch: String,
+    }
+    let token = github::blocking(github::gh_token).await?;
+    let client = github::client()?;
+    let owner: ApiOwner = github::get(&client, &token, &format!("/users/{login}")).await?;
+    let organization = owner.kind == "Organization";
+    let (path, api, readme_path) = profile_readme_source(&login, organization);
+    let Some(html) = github::get_html(&client, &token, &api).await? else {
+        return Ok(None);
+    };
+    let default_branch = github::get::<ApiBranch>(&client, &token, &format!("/repos/{path}"))
+        .await
+        .map_or_else(|_| "HEAD".to_owned(), |r| r.default_branch);
+    let readme_html = inline_images(&client, &token, &path, &default_branch, Some(readme_path), html).await;
+    Ok(Some(ProfileReadme {
+        login,
+        organization,
+        url: format!("https://github.com/{path}"),
+        path,
+        default_branch,
+        readme_path: readme_path.to_owned(),
+        readme_html,
+    }))
+}
+
+/// A repository in a few numbers, for a project's overview of all its repositories at once.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSummary {
+    /// `owner/name`.
+    pub path: String,
+    pub url: String,
+    pub private: bool,
+    pub archived: bool,
+    /// ISO 8601.
+    pub pushed_at: Option<String>,
+    pub stars: u64,
+    pub forks: u64,
+    pub watchers: u64,
+    /// Issues alone, pull requests apart.
+    pub open_issues: u64,
+    pub open_pull_requests: u64,
+    /// By bytes of code, largest first.
+    pub languages: Vec<Language>,
+    pub latest_release: Option<Release>,
+}
+
+/// Repositories asked of GitHub in one query.
+const SUMMARY_BATCH: usize = 25;
+
+fn is_repo_path(path: &str) -> bool {
+    path.split('/').count() == 2
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+}
+
+/// One GraphQL query for several repositories, each under its own alias (`r0`, `r1`…).
+fn summary_query(paths: &[String]) -> String {
+    let mut query = String::from("query {");
+    for (i, path) in paths.iter().enumerate() {
+        let (owner, name) = path.split_once('/').unwrap_or_default();
+        query.push_str(&format!(
+            " r{i}: repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner url isPrivate isArchived pushedAt \
+             stargazerCount forkCount watchers {{ totalCount }} issues(states: OPEN) {{ totalCount }} \
+             pullRequests(states: OPEN) {{ totalCount }} \
+             languages(first: 10, orderBy: {{ field: SIZE, direction: DESC }}) {{ edges {{ size node {{ name }} }} }} \
+             latestRelease {{ tagName name publishedAt url isPrerelease }} }}"
+        ));
+    }
+    query.push_str(" }");
+    query
+}
+
+/// The repositories of a query's answer, in the order asked; one GitHub did not find is left out.
+fn summaries_of(answer: &serde_json::Value, count: usize) -> Vec<RepoSummary> {
+    let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+    let number = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
+    (0..count)
+        .filter_map(|i| {
+            let r = answer.get(format!("r{i}")).filter(|r| !r.is_null())?;
+            let languages = r["languages"]["edges"]
+                .as_array()
+                .map(|edges| {
+                    edges
+                        .iter()
+                        .filter_map(|e| {
+                            Some(Language {
+                                name: text(&e["node"]["name"])?,
+                                bytes: number(&e["size"]),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let release = &r["latestRelease"];
+            Some(RepoSummary {
+                path: text(&r["nameWithOwner"])?,
+                url: text(&r["url"])?,
+                private: r["isPrivate"].as_bool().unwrap_or(false),
+                archived: r["isArchived"].as_bool().unwrap_or(false),
+                pushed_at: text(&r["pushedAt"]),
+                stars: number(&r["stargazerCount"]),
+                forks: number(&r["forkCount"]),
+                watchers: number(&r["watchers"]["totalCount"]),
+                open_issues: number(&r["issues"]["totalCount"]),
+                open_pull_requests: number(&r["pullRequests"]["totalCount"]),
+                languages,
+                latest_release: text(&release["tagName"]).map(|tag| Release {
+                    tag,
+                    name: text(&release["name"]).filter(|n| !n.trim().is_empty()),
+                    published_at: text(&release["publishedAt"]),
+                    url: text(&release["url"]).unwrap_or_default(),
+                    prerelease: release["isPrerelease"].as_bool().unwrap_or(false),
+                }),
+            })
+        })
+        .collect()
+}
+
+/// A few numbers of each of a project's GitHub repositories, in one query: the overview's "All repositories".
+#[tauri::command]
+pub async fn repos_summary(paths: Vec<String>) -> Result<Vec<RepoSummary>> {
+    let paths: Vec<String> = paths.into_iter().filter(|p| is_repo_path(p)).collect();
+    if paths.is_empty() {
+        return Ok(vec![]);
+    }
+    let token = github::blocking(github::gh_token).await?;
+    let client = github::client()?;
+    let mut out = Vec::new();
+    for chunk in paths.chunks(SUMMARY_BATCH) {
+        let answer: serde_json::Value = github::graphql(&client, &token, &summary_query(chunk)).await?;
+        out.extend(summaries_of(&answer, chunk.len()));
+    }
+    Ok(out)
 }

@@ -34,3 +34,28 @@ export const missingClones = (project: Project): Service[] =>
 
 /** The last folder name of a path. */
 export const folderName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? path;
+
+/** The project's GitHub repositories, one service each (the first that names it). */
+export function githubRepos(project: Project): Service[] {
+  const seen = new Set<string>();
+  return repoServices(project).filter((s) => {
+    if (s.repo?.provider !== 'github' || seen.has(s.repo.path)) return false;
+    seen.add(s.repo.path);
+    return true;
+  });
+}
+
+/**
+ * A project of several GitHub repositories (a parent folder, an organization, or several clones): the Overview and
+ * Releases show one of them, or all of them. A project of one repository with a few side services is not one.
+ */
+export const isMultiRepo = (project: Project): boolean =>
+  (Boolean(project.parentFolder) || Boolean(project.org) || hasSeveralRepos(project)) &&
+  githubRepos(project).length > 1;
+
+/** The repository the Overview and Releases follow among `repos`: the one picked, else the one-repo views', else the first. */
+export const focusedAmong = (project: Project, repos: Service[]): Service | null =>
+  repos.find((s) => s.id === project.repoFocus) ??
+  repos.find((s) => s.id === focusedService(project)?.id) ??
+  repos[0] ??
+  null;

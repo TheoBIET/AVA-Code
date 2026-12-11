@@ -419,6 +419,8 @@ pub fn run() {
             rail::set_project_rail,
             repo_overview::project_versions,
             repo_overview::project_releases,
+            repo_overview::profile_readme,
+            repo_overview::repos_summary,
             repos::locate_service_folders,
             repos::link_project_org,
             repos::dismiss_org_repos,

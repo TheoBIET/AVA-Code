@@ -12,6 +12,8 @@ import {
   type McpServer,
   type AgentsOverview,
   type RepoOverview,
+  type RepoSummary,
+  type ProfileReadme,
   type Audit,
   type LockedSkill,
   type SkillHit,
@@ -689,6 +691,7 @@ function sampleReleases(project: Project): ServiceRelease[] {
   });
   const app = project.services.find((s) => s.repo?.path === 'tidewater-surf/tidewater-app');
   const bookings = project.services.find((s) => s.repo?.path === 'tidewater-surf/bookings-api');
+  const push = project.services.find((s) => s.repo?.path === 'tidewater-surf/tidewater-push');
   if (app && bookings) {
     return [
       release(
@@ -705,6 +708,16 @@ function sampleReleases(project: Project): ServiceRelease[] {
         '### Features\n\n- `POST /bookings/sync` takes a batch of offline bookings.\n\n### Changes\n\n- Deposits are held, not charged, until the lesson.',
       ),
       release(bookings, 'v1.3.0', 27, '### Features\n\n- Board rentals have their own stock.'),
+      ...(push
+        ? [
+            release(
+              push,
+              'v0.3.0',
+              12,
+              '### Features\n\n- A reminder the evening before a lesson, with the tide and the wind.',
+            ),
+          ]
+        : []),
     ];
   }
   const web = project.services.find((s) => s.repo?.path === 'halden/store-web');
@@ -989,6 +1002,14 @@ const sampleBackend: Backend = {
   repoOverview: async (path) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     return sampleOverview(path);
+  },
+  profileReadme: async (login) => {
+    await delay();
+    return sampleProfileReadme(login);
+  },
+  reposSummary: async (paths) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return paths.map(sampleSummary);
   },
   readImage: async () =>
     'data:image/svg+xml;utf8,' +
@@ -3007,31 +3028,141 @@ function sampleOverview(path: string): RepoOverview {
   const store = storeOverview(path);
   const [owner, name] = path.split('/');
   if (owner !== 'tidewater-surf') return store;
-  const api = name === 'bookings-api';
+  const repo = TIDEWATER_REPOS[name ?? ''] ?? TIDEWATER_REPOS['tidewater-app'];
+  if (!repo) return store;
   return {
     ...store,
-    description: api
-      ? 'Lessons, rentals and payments for the surf school.'
-      : 'The surf school booking app, React Native.',
+    description: repo.description,
     homepage: 'https://tidewater.surf',
     pages: null,
-    topics: api ? ['bookings', 'fastify', 'postgres', 'typescript'] : ['expo', 'react-native', 'surf', 'typescript'],
-    stars: api ? 4 : 12,
+    topics: repo.topics,
+    stars: repo.stars,
     forks: 1,
     watchers: 5,
-    openIssues: api ? 3 : 9,
+    openIssues: repo.issues + repo.pulls,
     license: null,
     private: true,
-    languages: [
-      { name: 'TypeScript', bytes: api ? 284_000 : 512_000 },
-      { name: api ? 'PLpgSQL' : 'Swift', bytes: api ? 22_000 : 18_000 },
-      { name: api ? 'Dockerfile' : 'Kotlin', bytes: api ? 1_000 : 9_000 },
-    ],
+    pushedAt: new Date(Date.now() - repo.pushedHoursAgo * hour).toISOString(),
+    languages: repo.languages.map(([lang, bytes]) => ({ name: lang, bytes })),
     readmeHtml: `<div id="readme" class="md" data-path="README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">${name}</h1></div>
-<p>${api ? 'The bookings API behind the Tidewater app: lessons, board rentals, deposits and the offline sync.' : 'Tidewater on iOS and Android: book a lesson, rent a board, read the tides. <strong>Expo</strong> and React Native.'}</p>
+<p>${repo.readme}</p>
 <div class="markdown-heading"><h2 class="heading-element">Getting started</h2></div>
 <div class="highlight"><pre>pnpm install
-pnpm ${api ? 'dev' : 'start'}</pre></div></article></div>`,
+pnpm ${name === 'tidewater-app' ? 'start' : 'dev'}</pre></div></article></div>`,
+  };
+}
+
+/** The surf school's repositories, as their overviews and summaries tell them. */
+type DemoRepo = {
+  description: string;
+  readme: string;
+  topics: string[];
+  stars: number;
+  issues: number;
+  pulls: number;
+  pushedHoursAgo: number;
+  languages: [string, number][];
+  /** Its latest release: tag, and how many days ago. */
+  release: [string, number] | null;
+};
+
+const TIDEWATER_REPOS: Record<string, DemoRepo> = {
+  'tidewater-app': {
+    description: 'The surf school booking app, React Native.',
+    readme:
+      'Tidewater on iOS and Android: book a lesson, rent a board, read the tides. <strong>Expo</strong> and React Native.',
+    topics: ['expo', 'react-native', 'surf', 'typescript'],
+    stars: 12,
+    issues: 6,
+    pulls: 3,
+    pushedHoursAgo: 1,
+    languages: [
+      ['TypeScript', 512_000],
+      ['Swift', 18_000],
+      ['Kotlin', 9_000],
+    ],
+    release: ['v0.9.0', 6],
+  },
+  'bookings-api': {
+    description: 'Lessons, rentals and payments for the surf school.',
+    readme: 'The bookings API behind the Tidewater app: lessons, board rentals, deposits and the offline sync.',
+    topics: ['bookings', 'fastify', 'postgres', 'typescript'],
+    stars: 4,
+    issues: 2,
+    pulls: 1,
+    pushedHoursAgo: 5,
+    languages: [
+      ['TypeScript', 284_000],
+      ['PLpgSQL', 22_000],
+      ['Dockerfile', 1_000],
+    ],
+    release: ['v1.4.0', 4],
+  },
+  'tidewater-push': {
+    description: 'Lesson reminders and tide alerts, sent through APNs and FCM.',
+    readme: 'The worker that sends Tidewater’s push notifications: lesson reminders and tide alerts.',
+    topics: ['apns', 'fcm', 'worker'],
+    stars: 2,
+    issues: 1,
+    pulls: 0,
+    pushedHoursAgo: 3 * 24,
+    languages: [
+      ['TypeScript', 48_000],
+      ['Dockerfile', 800],
+    ],
+    release: ['v0.3.0', 12],
+  },
+};
+
+/** A demo repository in a few numbers: the surf school's from their table, the others from the store's overview. */
+function sampleSummary(path: string): RepoSummary {
+  const repo = TIDEWATER_REPOS[path.split('/')[1] ?? ''];
+  const overview = sampleOverview(path);
+  const released = repo?.release;
+  return {
+    path,
+    url: overview.url,
+    private: overview.private,
+    archived: false,
+    pushedAt: overview.pushedAt,
+    stars: overview.stars,
+    forks: overview.forks,
+    watchers: overview.watchers,
+    openIssues: repo ? repo.issues : overview.openIssues,
+    openPullRequests: repo ? repo.pulls : 4,
+    languages: overview.languages,
+    latestRelease: released
+      ? {
+          tag: released[0],
+          name: null,
+          publishedAt: new Date(Date.now() - released[1] * day).toISOString(),
+          url: `${overview.url}/releases/tag/${released[0]}`,
+          prerelease: false,
+        }
+      : (overview.releases[0] ?? null),
+  };
+}
+
+/** The surf school's organization profile: what it shows above its repositories on GitHub. */
+function sampleProfileReadme(login: string): ProfileReadme | null {
+  if (login !== 'tidewater-surf') return null;
+  return {
+    login,
+    organization: true,
+    path: 'tidewater-surf/.github',
+    url: 'https://github.com/tidewater-surf/.github',
+    defaultBranch: 'main',
+    readmePath: 'profile/README.md',
+    readmeHtml: `<div id="file" class="md" data-path="profile/README.md"><article class="markdown-body entry-content container-lg" itemprop="text"><div class="markdown-heading"><h1 class="heading-element">Tidewater Surf School</h1></div>
+<p>Lessons, board rentals and the tides of the Basque coast, booked from your phone. We are a team of four surfers and two developers in Biarritz.</p>
+<div class="markdown-heading"><h2 class="heading-element">Our repositories</h2></div>
+<ul>
+<li><a href="https://github.com/tidewater-surf/tidewater-app"><code>tidewater-app</code></a>: the app on iOS and Android (Expo)</li>
+<li><a href="https://github.com/tidewater-surf/bookings-api"><code>bookings-api</code></a>: lessons, rentals and payments</li>
+<li><a href="https://github.com/tidewater-surf/tidewater-push"><code>tidewater-push</code></a>: reminders and tide alerts</li>
+</ul>
+<div class="markdown-heading"><h2 class="heading-element">Working with us</h2></div>
+<p>Every change goes through a pull request and a review. Releases are cut from <code>main</code> on Thursdays, after the evening lessons.</p></article></div>`,
   };
 }
 

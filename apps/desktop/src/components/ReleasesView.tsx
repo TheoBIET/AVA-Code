@@ -4,14 +4,15 @@ import { ExternalLink, Rocket } from 'lucide-react';
 import { marked } from 'marked';
 import { useEffect, useMemo, useState } from 'react';
 
-import { type Project, type ServiceRelease, type Task, api, errorMessage } from '@/lib/api';
+import { type Project, type Service, type ServiceRelease, type Task, api, errorMessage } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
-import { focusedService, hasSeveralRepos, repoServices } from '@/lib/repos';
+import { focusedAmong, githubRepos, isMultiRepo } from '@/lib/repos';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { AssigneesProvider } from './Assignees';
 import { PriorityIcon } from './PriorityIcon';
-import { RepoSwitcher } from './RepoTools';
+import { RepoSwitcher, useAllRepos } from './RepoTools';
+import { ServiceIconView } from './ServiceIcon';
 import { Skeleton } from './Skeleton';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TaskModal } from './TaskModal';
@@ -20,7 +21,11 @@ import { TaskModal } from './TaskModal';
 const bare = (version: string) => version.trim().replace(/^v(?=\d)/i, '');
 
 type Version = {
+  /** The version, and in "All repositories" its repository: one row each. */
+  key: string;
   version: string;
+  /** The repository it was released from, in "All repositories". */
+  serviceId: string | null;
   /** Published on GitHub: one per service repository that has it. */
   releases: ServiceRelease[];
   tasks: Task[];
@@ -34,7 +39,7 @@ function versionsOf(tasks: Task[], releases: ServiceRelease[]): Version[] {
     const key = bare(name);
     let v = byName.get(key);
     if (!v) {
-      v = { version: key, releases: [], tasks: [], publishedAt: null };
+      v = { key, version: key, serviceId: null, releases: [], tasks: [], publishedAt: null };
       byName.set(key, v);
     }
     return v;
@@ -45,8 +50,43 @@ function versionsOf(tasks: Task[], releases: ServiceRelease[]): Version[] {
     if (r.publishedAt && (!v.publishedAt || r.publishedAt > v.publishedAt)) v.publishedAt = r.publishedAt;
   }
   for (const t of tasks) if (t.version) entry(t.version).tasks.push(t);
-  // Not released yet first, by number; then the releases, newest first.
-  return [...byName.values()].sort((a, b) => {
+  return newestFirst([...byName.values()]);
+}
+
+/**
+ * "All repositories": each repository's releases, one row each even when two share a version, and the versions the
+ * tasks name that no repository released yet. A task goes with the release of its version in its services' repository,
+ * or in every repository when it names no service.
+ */
+function versionsByRepo(tasks: Task[], releases: ServiceRelease[]): Version[] {
+  const rows: Version[] = releases.map((r) => ({
+    key: `${r.serviceId}:${bare(r.tag)}`,
+    version: bare(r.tag),
+    serviceId: r.serviceId,
+    releases: [r],
+    tasks: [],
+    publishedAt: r.publishedAt,
+  }));
+  const unreleased = new Map<string, Version>();
+  for (const t of tasks) {
+    if (!t.version) continue;
+    const version = bare(t.version);
+    const shipped = rows.filter((v) => v.version === version);
+    for (const v of shipped) if (t.serviceIds.length === 0 || t.serviceIds.includes(v.serviceId ?? '')) v.tasks.push(t);
+    if (shipped.length > 0) continue;
+    let v = unreleased.get(version);
+    if (!v) {
+      v = { key: version, version, serviceId: null, releases: [], tasks: [], publishedAt: null };
+      unreleased.set(version, v);
+    }
+    v.tasks.push(t);
+  }
+  return newestFirst([...rows, ...unreleased.values()]);
+}
+
+/** Not released yet first, by number; then the releases, newest first. */
+function newestFirst(versions: Version[]): Version[] {
+  return versions.sort((a, b) => {
     if (!a.publishedAt || !b.publishedAt) {
       if (a.publishedAt) return 1;
       if (b.publishedAt) return -1;
@@ -73,28 +113,31 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
     );
   }, [project.id, key]);
 
-  // A project of several repositories shows one at a time: its releases, and the tasks of its service or of none.
-  const github = repoServices(project).filter((s) => s.repo?.provider === 'github');
-  const oneAtATime = (project.parentFolder || hasSeveralRepos(project)) && github.length > 1;
-  const focus = project.repoFocus ?? focusedService(project)?.id;
-  const repo = oneAtATime ? (github.find((s) => s.id === focus) ?? github[0] ?? null) : null;
-  const versions = useMemo(
-    () =>
-      repo
-        ? versionsOf(
-            project.tasks.filter((t) => t.serviceIds.length === 0 || t.serviceIds.includes(repo.id)),
-            (releases ?? []).filter((r) => r.serviceId === repo.id),
-          )
-        : versionsOf(project.tasks, releases ?? []),
-    [project.tasks, releases, repo],
-  );
-  const switcher = repo && (
+  // A project of several repositories shows all of them, each release with its repository, or one at a time: its
+  // releases, and the tasks of its service or of none.
+  const github = githubRepos(project);
+  const several = isMultiRepo(project);
+  const [allOn, setAll] = useAllRepos(project.id, 'releases', true);
+  const all = several && allOn;
+  const repo = several && !all ? focusedAmong(project, github) : null;
+  const versions = useMemo(() => {
+    if (all) return versionsByRepo(project.tasks, releases ?? []);
+    if (repo) {
+      return versionsOf(
+        project.tasks.filter((t) => t.serviceIds.length === 0 || t.serviceIds.includes(repo.id)),
+        (releases ?? []).filter((r) => r.serviceId === repo.id),
+      );
+    }
+    return versionsOf(project.tasks, releases ?? []);
+  }, [project.tasks, releases, repo, all]);
+  const switcher = several && (
     <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2">
-      <RepoSwitcher project={project} actions={actions} services={github} />
+      <RepoSwitcher project={project} actions={actions} services={github} all={{ on: all, onChange: setAll }} />
     </div>
   );
+  const serviceOf = (id: string | null) => (all ? project.services.find((s) => s.id === id) : undefined);
   const [picked, setPicked] = useState<string | null>(null);
-  const shown = versions.find((v) => v.version === picked) ?? versions[0];
+  const shown = versions.find((v) => v.key === picked) ?? versions[0];
   const [openId, setOpenId] = useState<string | null>(null);
   const open = project.tasks.find((t) => t.id === openId);
 
@@ -135,13 +178,14 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
           {error && <p className="px-2 py-1.5 text-xs text-warning">Could not read GitHub: {error}</p>}
           {versions.map((v) => {
             const done = v.tasks.filter((t) => t.status === 'done').length;
-            const current = v.version === shown?.version;
+            const current = v.key === shown?.key;
+            const service = serviceOf(v.serviceId);
             return (
               <button
-                key={v.version}
+                key={v.key}
                 type="button"
                 aria-current={current ? 'page' : undefined}
-                onClick={() => setPicked(v.version)}
+                onClick={() => setPicked(v.key)}
                 className={`flex flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors duration-100 ${current ? 'bg-active' : 'hover:bg-hover'}`}
               >
                 <span className="flex items-center gap-2">
@@ -149,6 +193,7 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
                   {v.releases.some((r) => r.prerelease) && (
                     <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Pre-release</span>
                   )}
+                  {service && <RepoChip service={service} />}
                 </span>
                 <span className="text-xs text-muted tabular-nums">
                   {day(v.publishedAt) ?? 'Not released yet'}
@@ -158,7 +203,15 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
             );
           })}
         </nav>
-        {shown && <ReleaseDetail key={shown.version} project={project} version={shown} onOpenTask={setOpenId} />}
+        {shown && (
+          <ReleaseDetail
+            key={shown.key}
+            project={project}
+            version={shown}
+            service={serviceOf(shown.serviceId)}
+            onOpenTask={setOpenId}
+          />
+        )}
       </div>
       {open && (
         <TaskModal
@@ -174,13 +227,29 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
   );
 }
 
+/** The repository a release comes from, in "All repositories": its service's icon and name. */
+function RepoChip({ service }: { service: Service }) {
+  return (
+    <span
+      title={service.repo?.path ?? service.name}
+      className="ml-auto flex h-5 min-w-0 items-center gap-1 rounded-chip bg-hover px-1.5 text-[11px] text-muted"
+    >
+      <ServiceIconView service={service} className="size-3 shrink-0" />
+      <span className="truncate">{service.name}</span>
+    </span>
+  );
+}
+
 function ReleaseDetail({
   project,
   version,
+  service,
   onOpenTask,
 }: {
   project: Project;
   version: Version;
+  /** Its repository, in "All repositories". */
+  service?: Service;
   onOpenTask: (id: string) => void;
 }) {
   const serviceName = (id: string) => project.services.find((s) => s.id === id)?.name ?? 'Service';
@@ -189,7 +258,15 @@ function ReleaseDetail({
   return (
     <article className="flex min-w-0 flex-1 flex-col gap-8 overflow-y-auto px-12 py-9">
       <header className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold tabular-nums">{version.version}</h2>
+        <h2 className="flex items-center gap-2.5 text-xl font-semibold tabular-nums">
+          {version.version}
+          {service && (
+            <span className="flex items-center gap-1.5 text-[13px] font-normal text-muted">
+              <ServiceIconView service={service} className="size-3.5" />
+              {service.name}
+            </span>
+          )}
+        </h2>
         <p className="text-[13px] text-muted">
           {version.publishedAt ? `Released ${day(version.publishedAt)}` : 'Not released yet'}
           {version.tasks.length > 0 && ` · ${done} of ${version.tasks.length} tasks done`}

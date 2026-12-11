@@ -982,6 +982,35 @@ export type RepoOverview = {
   activity: { week: number; total: number }[] | null;
 };
 
+/** A GitHub account's profile README: an organization's `.github/profile/README.md`, or a user's own repository's. */
+export type ProfileReadme = {
+  login: string;
+  organization: boolean;
+  /** The repository it is written in, `owner/name`: its links are relative to it. */
+  path: string;
+  url: string;
+  defaultBranch: string;
+  readmePath: string;
+  readmeHtml: string;
+};
+
+/** A repository in a few numbers, for the overview of all of a project's repositories at once. */
+export type RepoSummary = {
+  path: string;
+  url: string;
+  private: boolean;
+  archived: boolean;
+  pushedAt: string | null;
+  stars: number;
+  forks: number;
+  watchers: number;
+  /** Issues alone. */
+  openIssues: number;
+  openPullRequests: number;
+  languages: { name: string; bytes: number }[];
+  latestRelease: RepoOverview['releases'][number] | null;
+};
+
 /** A release of one of a project's services, as published on GitHub. */
 export type ServiceRelease = {
   serviceId: string;
@@ -1443,6 +1472,10 @@ export type Backend = {
   setProjectLogo: (projectId: string, logo: PickedIcon | null) => Promise<Project>;
   searchCovers: (query: string) => Promise<Cover[]>;
   repoOverview: (path: string) => Promise<RepoOverview>;
+  /** The profile README of a GitHub organization or user; null when it has none. */
+  profileReadme: (login: string) => Promise<ProfileReadme | null>;
+  /** A few numbers of each repository, in one query. */
+  reposSummary: (paths: string[]) => Promise<RepoSummary[]>;
   listDir: (projectId: string, path: string) => Promise<FileEntry[]>;
   /** null when the folder is not a git repository. */
   gitStatus: (projectId: string) => Promise<GitStatus | null>;
@@ -1926,6 +1959,8 @@ const tauriBackend: Backend = {
   setProjectLogo: (projectId, logo) => invoke('set_project_logo', { projectId, logo }),
   searchCovers: (query) => invoke('search_covers', { query }),
   repoOverview: (path) => invoke('repo_overview', { path }),
+  profileReadme: (login) => invoke('profile_readme', { login }),
+  reposSummary: (paths) => invoke('repos_summary', { paths }),
   listDir: (projectId, path) => invoke('list_dir', { projectId, path }),
   gitStatus: (projectId) => invoke('git_status', { projectId }),
   commitSkill: (source) => invoke('commit_skill', { source }),

@@ -255,19 +255,35 @@ export function useCloning(project: Project, actions: ProjectActions) {
   return { cloning, clone, missing: missingClones(project) };
 }
 
+/** The "All repositories" choice of a view, kept per project on this Mac; picking one repository turns it off. */
+export function useAllRepos(projectId: string, view: 'overview' | 'releases', initial: boolean) {
+  const key = `ava.allRepos.${view}.${projectId}`;
+  const [all, setAll] = useState(() => {
+    const saved = localStorage.getItem(key);
+    return saved === null ? initial : saved === '1';
+  });
+  const change = (on: boolean) => {
+    setAll(on);
+    localStorage.setItem(key, on ? '1' : '0');
+  };
+  return [all, change] as const;
+}
+
 /**
  * Where a view shows one repository at a time (Source control, Releases): the repository it follows, picked among the
- * clones. Nothing for a project of one repository.
+ * clones. Nothing for a project of one repository. With `all`, an "All repositories" choice comes first.
  */
 export function RepoSwitcher({
   project,
   actions,
   services,
+  all,
 }: {
   project: Project;
   actions: ProjectActions;
   /** The services to offer, the clones by default. */
   services?: Project['services'];
+  all?: { on: boolean; onChange: (on: boolean) => void };
 }) {
   const options = services ?? clonedServices(project);
   if (options.length < 2) return null;
@@ -276,12 +292,21 @@ export function RepoSwitcher({
   return (
     <Tabs
       label="Repository"
-      value={current?.id ?? ''}
-      options={options.map((s) => ({ id: s.id, label: s.name }))}
-      onChange={(id) => void actions.setRepoFocus(project.id, id)}
+      value={all?.on ? ALL : (current?.id ?? '')}
+      options={[
+        ...(all ? [{ id: ALL, label: 'All repositories' }] : []),
+        ...options.map((s) => ({ id: s.id, label: s.name })),
+      ]}
+      onChange={(id) => {
+        if (id === ALL) return all?.onChange(true);
+        all?.onChange(false);
+        void actions.setRepoFocus(project.id, id);
+      }}
     />
   );
 }
+
+const ALL = '@all';
 
 /** "Clone" on a service not on this Mac yet. */
 export function CloneButton({ busy, onClone }: { busy: boolean; onClone: () => void }) {

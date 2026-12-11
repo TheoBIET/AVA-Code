@@ -18,8 +18,8 @@ everything that takes **the project's folder** (`Project.path`) to be **the repo
 | `scm.rs` (Source control), status bar branch | git runs in the explorer's root (`files::root`).                                | git runs in the focused repository; paths stay relative to the explorer's root.      |
 | `commit.rs › generate_commit_message`        | The diff of the explorer's root.                                                | The diff of the focused repository.                                                  |
 | `sessions.rs › git_fetch` (autofetch)        | Fetches the explorer's root.                                                    | Fetches the focused repository.                                                      |
-| `ReleasesView`                               | Releases of every GitHub service, merged by version.                            | Unchanged for one repo; a repository switcher in a project of several.               |
-| `ProjectOverview`                            | The side column and README follow the first GitHub service (a README switcher). | They start on the focused repository.                                                |
+| `ReleasesView`                               | Releases of every GitHub service, merged by version.                            | Unchanged for one repo; in a project of several, all of them (default) or one.       |
+| `ProjectOverview`                            | The side column and README follow the first GitHub service (a README switcher). | A header switcher: the focused repository, or all (the organization's README).       |
 | `NewProjectDialog`                           | One choice: a name → a new git folder (or open a folder).                       | First choice: a repository, several repositories, a GitHub organization.             |
 | `RepoPicker`                                 | The user's own repositories only.                                               | Also an owner's (organization's) repositories; archived and forks flagged.           |
 | `skills.rs`, `mcp.rs`                        | Read in the project's folder, else the first GitHub repository's.               | Unchanged: in the parent folder they are the project's own (agents run there).       |
@@ -70,6 +70,9 @@ everything that takes **the project's folder** (`Project.path`) to be **the repo
 - The sidebar's sessions do not show their repository (the session's name and branch do).
 - GitLab groups (only GitHub owners can be followed).
 - A clone outside the project's folder is not seen by the explorer and agents (the preview says so).
-- Releases follow the focused repository's GitHub releases; the versions in the board are not yet per repository
-  (a task with no service shows in every repository).
-- The Overview's links show the focused repository; there is no list of every repository's links at once.
+- Releases show every repository (each release with its repository) or one; the versions in the board are not yet per
+  repository (a task with no service goes with every repository's release of its version).
+- The Overview's "All repositories" adds up stars, forks, issues, pull requests and languages, and lists each latest
+  release; the weekly activity, contributors and commits have no cheap sum and are hidden there.
+- A project of one repository with side services in other repositories (Halden Store) gets no switcher: only projects
+  with a parent folder, an organization or several clones do.

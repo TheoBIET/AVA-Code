@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { type RepoOverview, api, errorMessage } from '@/lib/api';
+import { type ProfileReadme, type RepoOverview, type RepoSummary, api, errorMessage } from '@/lib/api';
 import { formatCount } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 
@@ -204,8 +204,11 @@ export function Topics({ topics }: { topics: string[] }) {
   );
 }
 
+/** What a README needs: its HTML, and where it is, for its relative links (a repository's, or an account's profile). */
+type ReadmeSource = Pick<RepoOverview, 'path' | 'url' | 'defaultBranch' | 'readmePath'> & { readmeHtml: string | null };
+
 /** The README as GitHub renders it, cleaned of anything active, with its relative links pointed at GitHub. */
-export function Readme({ repo }: { repo: RepoOverview }) {
+export function Readme({ repo }: { repo: ReadmeSource }) {
   const html = useMemo(() => (repo.readmeHtml ? clean(repo.readmeHtml, repo) : null), [repo]);
   if (!html) return null;
 
@@ -232,7 +235,7 @@ export function Readme({ repo }: { repo: RepoOverview }) {
   );
 }
 
-function clean(source: string, repo: RepoOverview): string {
+function clean(source: string, repo: ReadmeSource): string {
   const doc = new DOMParser().parseFromString(source, 'text/html');
   doc
     .querySelectorAll('script, style, iframe, object, embed, form, link, meta, base, frame, frameset')
@@ -300,19 +303,28 @@ export function Card({
 
 /** The repository's figures as tiles: stars, forks, watchers, open issues. */
 export function RepoNumbers({ repo }: { repo: RepoOverview }) {
-  const tiles = [
-    { icon: Star, label: 'Stars', value: repo.stars, href: `${repo.url}/stargazers` },
-    { icon: GitFork, label: 'Forks', value: repo.forks, href: `${repo.url}/forks` },
-    { icon: Eye, label: 'Watching', value: repo.watchers, href: `${repo.url}/watchers` },
-    { icon: CircleDot, label: 'Open issues', value: repo.openIssues, href: `${repo.url}/issues` },
-  ];
+  return (
+    <NumberTiles
+      tiles={[
+        { icon: Star, label: 'Stars', value: repo.stars, href: `${repo.url}/stargazers` },
+        { icon: GitFork, label: 'Forks', value: repo.forks, href: `${repo.url}/forks` },
+        { icon: Eye, label: 'Watching', value: repo.watchers, href: `${repo.url}/watchers` },
+        { icon: CircleDot, label: 'Open issues', value: repo.openIssues, href: `${repo.url}/issues` },
+      ]}
+    />
+  );
+}
+
+type Tile = { icon: typeof Star; label: string; value: number; href: string; title?: string };
+
+function NumberTiles({ tiles }: { tiles: Tile[] }) {
   return (
     <div className="grid grid-cols-2 gap-2">
-      {tiles.map(({ icon: Icon, label, value, href }) => (
+      {tiles.map(({ icon: Icon, label, value, href, title }) => (
         <button
           key={label}
           type="button"
-          title={`${value} ${label.toLowerCase()} on GitHub`}
+          title={title ?? `${value} ${label.toLowerCase()} on GitHub`}
           onClick={() => void openUrl(href)}
           className={`${PLATE} plate-lift group/tile flex flex-col items-start gap-1 px-3.5 py-3 text-left`}
         >
@@ -425,11 +437,11 @@ export const LANGUAGE_COLORS: Record<string, string> = {
   MDX: '#fcb32c',
 };
 
-export function Languages({ repo }: { repo: RepoOverview }) {
-  const total = repo.languages.reduce((sum, l) => sum + l.bytes, 0);
+export function Languages({ languages }: { languages: RepoOverview['languages'] }) {
+  const total = languages.reduce((sum, l) => sum + l.bytes, 0);
   if (total === 0) return null;
   // Under 1% folds into "Other".
-  const major = repo.languages.filter((l) => l.bytes / total >= 0.01);
+  const major = languages.filter((l) => l.bytes / total >= 0.01);
   const other = total - major.reduce((sum, l) => sum + l.bytes, 0);
   const parts = [...major, ...(other > 0 ? [{ name: 'Other', bytes: other }] : [])];
   const color = (name: string) => LANGUAGE_COLORS[name] ?? 'var(--color-faint)';
@@ -598,6 +610,208 @@ export function Commits({ repo }: { repo: RepoOverview }) {
                   {c.date && ` · ${timeAgo(c.date)}`} · <span className="font-mono">{c.sha.slice(0, 7)}</span>
                 </span>
               </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+type Kept<T> = Map<string, { at: number; value: T }>;
+
+export type KeptRead<T> = {
+  value: T | null;
+  error: string | null;
+  loading: boolean;
+  syncedAt: number | null;
+  reload: () => void;
+};
+
+/** A read of GitHub kept for the session, like the overviews: read again after ten minutes, or on demand. */
+function useKept<T>(key: string | null, read: (key: string) => Promise<T>, cache: Kept<T>): KeptRead<T> {
+  const [state, setState] = useState<{ key: string | null; value: T | null; at: number | null }>(() => {
+    const hit = key ? cache.get(key) : undefined;
+    return { key, value: hit?.value ?? null, at: hit?.at ?? null };
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const load = useCallback(
+    async (force: boolean) => {
+      if (!key) return;
+      const hit = cache.get(key);
+      if (hit) setState({ key, value: hit.value, at: hit.at });
+      if (!force && hit && Date.now() - hit.at < STALE) return;
+      setLoading(true);
+      try {
+        const value = await read(key);
+        const at = Date.now();
+        cache.set(key, { at, value });
+        setState({ key, value, at });
+        setError(null);
+      } catch (e) {
+        setError(errorMessage(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [key, read, cache],
+  );
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+  const current = state.key === key;
+  return {
+    value: current ? state.value : null,
+    error: key ? error : null,
+    loading,
+    syncedAt: current ? state.at : null,
+    reload: () => void load(true),
+  };
+}
+
+const summaries: Kept<RepoSummary[]> = new Map();
+const readSummaries = (key: string) => api.reposSummary(key.split(','));
+
+/** A few numbers of each repository, in one query; nothing is read while `paths` is null. */
+export const useReposSummary = (paths: string[] | null) =>
+  useKept(paths && paths.length > 0 ? paths.join(',') : null, readSummaries, summaries);
+
+const profiles: Kept<ProfileReadme | null> = new Map();
+const readProfile = (login: string) => api.profileReadme(login);
+
+/** The profile README of a GitHub organization or user; nothing is read while `login` is null. */
+export const useProfileReadme = (login: string | null) => useKept(login, readProfile, profiles);
+
+/** A GitHub search of open issues or pull requests in these repositories. */
+const searchOpen = (repos: RepoSummary[], kind: 'issue' | 'pr') =>
+  `https://github.com/${kind === 'pr' ? 'pulls' : 'issues'}?q=${encodeURIComponent(
+    [`is:open is:${kind}`, ...repos.map((r) => `repo:${r.path}`)].join(' '),
+  )}`;
+
+const each = (repos: RepoSummary[], pick: (r: RepoSummary) => number) =>
+  repos.map((r) => `${r.path}: ${formatCount(pick(r))}`).join('\n');
+
+/**
+ * "All repositories" under the project's name: their open pull requests together, the last push, and a sync button;
+ * without an organization to link to, each repository on a line of its own below.
+ */
+export function AllReposStats({ repos, state }: { repos: RepoSummary[]; state: KeptRead<RepoSummary[]> }) {
+  const pulls = repos.reduce((n, r) => n + r.openPullRequests, 0);
+  const pushed = repos
+    .flatMap((r) => (r.pushedAt ? [r.pushedAt] : []))
+    .sort()
+    .at(-1);
+  return (
+    <div className="contents">
+      <Chip href={searchOpen(repos, 'pr')} title={each(repos, (r) => r.openPullRequests)}>
+        <GitPullRequest className="size-3.5" />
+        <span className="num">
+          {pulls} open pull {pulls === 1 ? 'request' : 'requests'}
+        </span>
+      </Chip>
+      <span className="flex items-center gap-1 text-faint">
+        {pushed && <>Pushed {timeAgo(pushed)}</>}
+        <button
+          type="button"
+          title={state.syncedAt ? `Synced with GitHub ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
+          aria-label="Sync with GitHub"
+          onClick={state.reload}
+          className="grid size-5 place-items-center rounded-chip text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
+        >
+          <RotateCw className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Each repository in a line: its link, its last push, its open pull requests. */
+export function RepoList({ repos }: { repos: RepoSummary[] }) {
+  return (
+    <ul aria-label="Repositories" className="flex flex-col text-xs text-muted">
+      {repos.map((r) => (
+        <li key={r.path} className="flex items-center gap-3">
+          <Chip href={r.url} title={`Open ${r.path} on GitHub`}>
+            <GitHubMark className="size-3.5" />
+            <span className="font-mono text-[11.5px]">{r.path}</span>
+            {r.private && <Lock className="size-3.5" aria-label="Private" />}
+            {r.archived && <Archive className="size-3.5" aria-label="Archived" />}
+          </Chip>
+          {r.pushedAt && <span className="text-faint">Pushed {timeAgo(r.pushedAt)}</span>}
+          <Chip href={`${r.url}/pulls`} title={`Open pull requests of ${r.path}`}>
+            <GitPullRequest className="size-3.5" />
+            <span className="num">{r.openPullRequests}</span>
+          </Chip>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "All repositories": their figures added up, each repository's in the tooltip. */
+export function AllRepoNumbers({ repos }: { repos: RepoSummary[] }) {
+  const sum = (pick: (r: RepoSummary) => number) => repos.reduce((n, r) => n + pick(r), 0);
+  const listed = `https://github.com/search?type=repositories&q=${encodeURIComponent(repos.map((r) => `repo:${r.path}`).join(' '))}`;
+  return (
+    <NumberTiles
+      tiles={[
+        { icon: Star, label: 'Stars', value: sum((r) => r.stars), href: listed, title: each(repos, (r) => r.stars) },
+        { icon: GitFork, label: 'Forks', value: sum((r) => r.forks), href: listed, title: each(repos, (r) => r.forks) },
+        {
+          icon: CircleDot,
+          label: 'Open issues',
+          value: sum((r) => r.openIssues),
+          href: searchOpen(repos, 'issue'),
+          title: each(repos, (r) => r.openIssues),
+        },
+        {
+          icon: GitPullRequest,
+          label: 'Pull requests',
+          value: sum((r) => r.openPullRequests),
+          href: searchOpen(repos, 'pr'),
+          title: each(repos, (r) => r.openPullRequests),
+        },
+      ]}
+    />
+  );
+}
+
+/** Every repository's languages, added up by name. */
+export function allLanguages(repos: RepoSummary[]): RepoOverview['languages'] {
+  const bytes = new Map<string, number>();
+  for (const r of repos) for (const l of r.languages) bytes.set(l.name, (bytes.get(l.name) ?? 0) + l.bytes);
+  return [...bytes].map(([name, n]) => ({ name, bytes: n })).sort((a, b) => b.bytes - a.bytes);
+}
+
+/** Each repository's latest release, the newest first. */
+export function LatestReleases({ repos, onOpen }: { repos: RepoSummary[]; onOpen: () => void }) {
+  const released = repos
+    .flatMap((r) => (r.latestRelease ? [{ repo: r, release: r.latestRelease }] : []))
+    .sort((a, b) => (b.release.publishedAt ?? '').localeCompare(a.release.publishedAt ?? ''));
+  if (released.length === 0) return null;
+  return (
+    <Card
+      title="Latest releases"
+      aside={
+        <button type="button" className="hover:text-foreground" onClick={onOpen}>
+          All
+        </button>
+      }
+    >
+      <ul className="flex flex-col gap-1.5 text-xs">
+        {released.map(({ repo, release }) => (
+          <li key={repo.path}>
+            <button
+              type="button"
+              title={`${release.tag} of ${repo.path} on GitHub`}
+              onClick={() => void openUrl(release.url)}
+              className="flex w-full items-center gap-2 text-left text-muted hover:text-foreground"
+            >
+              <Tag className="size-3.5 shrink-0 text-faint" />
+              <span className="truncate">{repo.path.slice(repo.path.indexOf('/') + 1)}</span>
+              <span className="font-mono text-foreground">{release.tag}</span>
+              <span className="ml-auto shrink-0 text-faint">{release.publishedAt && timeAgo(release.publishedAt)}</span>
             </button>
           </li>
         ))}

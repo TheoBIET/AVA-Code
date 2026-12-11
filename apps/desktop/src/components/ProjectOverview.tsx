@@ -1,13 +1,24 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ChevronRight, Code2, Download, GitPullRequest, ImageIcon, Plus, Rocket, SquareTerminal } from 'lucide-react';
+import {
+  ChevronRight,
+  ChevronsUpDown,
+  Code2,
+  Download,
+  GitPullRequest,
+  ImageIcon,
+  Layers,
+  Plus,
+  Rocket,
+  SquareTerminal,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
-import { type Project, type Task, api } from '@/lib/api';
+import { type Project, type RepoSummary, type Service, type Task, api } from '@/lib/api';
 import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
-import { focusedService, repoServices } from '@/lib/repos';
+import { focusedAmong, focusedService, githubRepos, isMultiRepo, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
@@ -22,6 +33,7 @@ import { IconPicker } from './IconPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MonorepoSplit } from './MonorepoSplit';
 import { Reveal, Roll, useReducedMotion } from './Motion';
+import { useOverlay } from './Overlay';
 import { Meter, PLATE, PLATE_ROWS, ROW, SectionHead } from './Plates';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
@@ -29,23 +41,32 @@ import type { ProjectTab } from './projectTabs';
 import { ProjectNameEditor } from './RenameProject';
 import {
   Activity,
+  AllRepoNumbers,
+  AllReposStats,
   Commits,
   Contributors,
+  type KeptRead,
   Languages,
+  LatestReleases,
   Readme,
   Releases,
+  RepoList,
   RepoNumbers,
   RepoStats,
   Topics,
+  allLanguages,
+  useProfileReadme,
   useRepoOverview,
+  useReposSummary,
 } from './RepoOverview';
 import { RepoPicker } from './RepoPicker';
-import { FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useCloning } from './RepoTools';
+import { FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useAllRepos, useCloning } from './RepoTools';
 import { useProjectEvents } from './room/useRoomAgents';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
 import { Toggle } from './SettingsParts';
 import { SideLayout } from './SideLayout';
+import { Skeleton } from './Skeleton';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { Tabs } from './Tabs';
 import { useTaskAgents } from './TaskCardParts';
@@ -107,10 +128,19 @@ export function ProjectOverview({
   const { cloning, clone, missing } = useCloning(project, actions);
   const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.path] : [])))];
   const [repoChoice, setRepoChoice] = useState<string | null>(null);
-  // The repository the other views follow, else the first: the side column shows what GitHub says of it.
-  const focusPath = focusedService(project)?.repo?.path;
-  const fallback = focusPath && repoPaths.includes(focusPath) ? focusPath : (repoPaths[0] ?? null);
-  const repoPath = repoChoice && repoPaths.includes(repoChoice) ? repoChoice : fallback;
+  // A project of several repositories: the header's switcher picks the one the header and the side column show (the
+  // one Source control and Releases follow too), or all of them; the README's tabs pick only the README.
+  const several = isMultiRepo(project);
+  const [allOn, setAll] = useAllRepos(project.id, 'overview', false);
+  const all = several && allOn;
+  const focused = focusedAmong(project, githubRepos(project));
+  // A project of one repository: the repository the other views follow, else the first; its README tabs pick the
+  // repository of the whole page, as before.
+  const otherFocus = focusedService(project)?.repo?.path;
+  const fallback = otherFocus && repoPaths.includes(otherFocus) ? otherFocus : (repoPaths[0] ?? null);
+  const chosen = repoChoice && (repoChoice === PROFILE || repoPaths.includes(repoChoice)) ? repoChoice : null;
+  const repoPath = several ? (focused?.repo?.path ?? null) : (chosen ?? fallback);
+  const org = project.org?.login ?? null;
   // "Add repositories…" and "Follow a GitHub organization…" from the project's menu: here, once the overview shows.
   const [addAsked, takeAdd] = useProjectRequest(project.id, 'addRepos');
   const [followAsked, takeFollow] = useProjectRequest(project.id, 'followOrg');
@@ -120,7 +150,6 @@ export function ProjectOverview({
     takeFolder();
     setPlanning(true);
   }, [folderAsked, shown, takeFolder]);
-  const org = project.org?.login ?? null;
   useEffect(() => {
     if (!addAsked || !shown) return;
     takeAdd();
@@ -132,7 +161,29 @@ export function ProjectOverview({
     takeFollow();
     setFollowing(true);
   }, [followAsked, shown, takeFollow]);
-  const repo = useRepoOverview(repoPath);
+  const repo = useRepoOverview(all ? null : repoPath);
+  const summary = useReposSummary(all ? repoPaths : null);
+  const profile = useProfileReadme(all && org ? org : null);
+  const profileWaits = all && org !== null && profile.syncedAt === null && !profile.error;
+  // On "All repositories" the README is the organization's profile, else the first repository's.
+  let readmeOf = several ? chosen : null;
+  if (readmeOf === PROFILE && !all) readmeOf = null;
+  if (readmeOf === null && !all) readmeOf = repoPath;
+  else if (readmeOf === null) readmeOf = profile.value || profileWaits ? PROFILE : (repoPaths[0] ?? null);
+  const shownPath = all ? null : repoPath;
+  const otherReadme = useRepoOverview(readmeOf !== PROFILE && readmeOf !== shownPath ? readmeOf : null);
+  const readmeRepo = readmeOf === shownPath ? repo : otherReadme;
+  const readmeOptions = [
+    ...(all && org && profile.value ? [{ id: PROFILE, label: org }] : []),
+    ...repoPaths.map((p) => ({ id: p, label: p })),
+  ];
+  const readme = readmeOf === PROFILE ? profile.value : readmeRepo.overview;
+  const readmeWaits = readmeOf === PROFILE && profileWaits;
+  const pickRepo = (serviceId: string | null) => {
+    setRepoChoice(null);
+    setAll(serviceId === null);
+    if (serviceId) void actions.setRepoFocus(project.id, serviceId);
+  };
   const [editor, setEditor] = useState<string | null>(null);
   useEffect(() => {
     void api.preferredEditor().then(setEditor);
@@ -206,6 +257,7 @@ export function ProjectOverview({
               project={project}
               actions={actions}
               repo={repo}
+              repos={several ? { all, focused, summary, onPick: pickRepo, services: githubRepos(project) } : null}
               editing={editing}
               shown={shown}
               onEdit={onEdit}
@@ -232,6 +284,20 @@ export function ProjectOverview({
                 <Reveal order={3}>
                   <TeamPlate project={project} onOpen={() => onTab('team')} />
                 </Reveal>
+                {all && summary.value && (
+                  <>
+                    <Reveal order={4}>
+                      <AllRepoNumbers repos={summary.value} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <LatestReleases repos={summary.value} onOpen={() => onTab('releases')} />
+                    </Reveal>
+                    <Reveal order={4}>
+                      <Languages languages={allLanguages(summary.value)} />
+                    </Reveal>
+                  </>
+                )}
+                {all && !summary.value && summary.loading && <AsideSkeleton />}
                 {repo.overview ? (
                   <>
                     <Reveal order={4}>
@@ -244,7 +310,7 @@ export function ProjectOverview({
                       <Releases repo={repo.overview} />
                     </Reveal>
                     <Reveal order={4}>
-                      <Languages repo={repo.overview} />
+                      <Languages languages={repo.overview.languages} />
                     </Reveal>
                     <Reveal order={4}>
                       <Contributors repo={repo.overview} />
@@ -339,30 +405,36 @@ export function ProjectOverview({
                 <OrgSuggestions project={project} actions={actions} />
               </Reveal>
 
-              {repo.overview?.readmeHtml ? (
+              {readmeWaits && (
                 <Reveal order={2}>
-                  <SectionHead title={repo.overview.readmePath ?? 'README'}>
-                    {repoPaths.length > 1 && (
-                      <ReadmeSwitcher paths={repoPaths} value={repoPath ?? ''} onChange={setRepoChoice} />
-                    )}
-                  </SectionHead>
-                  <div className={`${PLATE} px-[18px] py-4`}>
-                    <Readme repo={repo.overview} />
-                  </div>
-                </Reveal>
-              ) : (
-                <Reveal order={2}>
-                  <SectionHead title="About" />
-                  <div className={`${PLATE} px-[18px] py-3`}>
-                    <MarkdownEditor
-                      label="Project description"
-                      placeholder="Add a description…"
-                      value={project.description}
-                      onSave={(description) => void actions.updateProject(project.id, project.name, description)}
-                    />
-                  </div>
+                  <Skeleton className="h-48 rounded-plate" />
                 </Reveal>
               )}
+              {!readmeWaits &&
+                (readme?.readmeHtml ? (
+                  <Reveal order={2}>
+                    <SectionHead title={readme.readmePath ?? 'README'}>
+                      {readmeOptions.length > 1 && (
+                        <ReadmeSwitcher options={readmeOptions} value={readmeOf ?? ''} onChange={setRepoChoice} />
+                      )}
+                    </SectionHead>
+                    <div className={`${PLATE} px-[18px] py-4`}>
+                      <Readme repo={readme} />
+                    </div>
+                  </Reveal>
+                ) : (
+                  <Reveal order={2}>
+                    <SectionHead title="About" />
+                    <div className={`${PLATE} px-[18px] py-3`}>
+                      <MarkdownEditor
+                        label="Project description"
+                        placeholder="Add a description…"
+                        value={project.description}
+                        onSave={(description) => void actions.updateProject(project.id, project.name, description)}
+                      />
+                    </div>
+                  </Reveal>
+                ))}
             </div>
           </SideLayout>
         </div>
@@ -412,39 +484,39 @@ export function ProjectOverview({
   );
 }
 
+/** The README of "All repositories": the organization's profile, rather than one repository's. */
+const PROFILE = '@profile';
+
 /**
- * Which repository's README shows: tabs for a few, a menu for more. Repositories of one owner go by their names.
+ * Which README shows: tabs for a few, a menu for more. Repositories of one owner go by their names.
  */
 function ReadmeSwitcher({
-  paths,
+  options,
   value,
   onChange,
 }: {
-  paths: string[];
+  /** Repositories by `owner/name`, and the organization's profile. */
+  options: { id: string; label: string }[];
   value: string;
-  onChange: (path: string) => void;
+  onChange: (id: string) => void;
 }) {
-  const owners = new Set(paths.map((p) => p.split('/')[0]));
-  const label = (path: string) => (owners.size === 1 ? path.slice(path.indexOf('/') + 1) : path);
-  if (paths.length > 3) {
+  const paths = options.filter((o) => o.id !== PROFILE);
+  const owners = new Set(paths.map((o) => o.id.split('/')[0]));
+  const shown = options.map((o) =>
+    o.id !== PROFILE && owners.size === 1 ? { id: o.id, label: o.label.slice(o.label.indexOf('/') + 1) } : o,
+  );
+  if (shown.length > 3) {
     return (
-      <Select aria-label="Repository" value={value} onChange={(e) => onChange(e.target.value)} className="text-xs">
-        {paths.map((p) => (
-          <option key={p} value={p}>
-            {label(p)}
+      <Select aria-label="README" value={value} onChange={(e) => onChange(e.target.value)} className="text-xs">
+        {shown.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
           </option>
         ))}
       </Select>
     );
   }
-  return (
-    <Tabs
-      label="Repository"
-      value={value}
-      options={paths.map((p) => ({ id: p, label: label(p) }))}
-      onChange={onChange}
-    />
-  );
+  return <Tabs label="README" value={value} options={shown} onChange={onChange} />;
 }
 
 /**
@@ -462,10 +534,13 @@ function Header({
   onBrowse,
   cover,
   coverSwitch,
+  repos,
 }: {
   project: Project;
   actions: ProjectActions;
   repo: ReturnType<typeof useRepoOverview>;
+  /** A project of several repositories: the one shown, or all of them, and the switcher between them. */
+  repos: ReposChoice | null;
   editing: boolean;
   shown: boolean;
   onEdit: () => void;
@@ -519,11 +594,22 @@ function Header({
               <span className="font-mono text-xs">{project.org.login}</span>
             </button>
           )}
+          {repos && <RepoMenu repos={repos} />}
+          {repos?.all && repos.summary.value && <AllReposStats repos={repos.summary.value} state={repos.summary} />}
+          {repos?.all && repos.summary.error && !repos.summary.value && (
+            <span className="text-faint">GitHub: {repos.summary.error}</span>
+          )}
           {repo.overview && (
             <RepoStats repo={repo.overview} state={repo} onBrowse={onBrowse} website={project.website} />
           )}
-          {repo.error && !repo.overview && <span className="text-faint">GitHub: {repo.error}</span>}
+          {repo.error && !repo.overview && !repos?.all && <span className="text-faint">GitHub: {repo.error}</span>}
         </div>
+        {/* Without an organization's page to link to, every repository's own links. */}
+        {repos?.all && !project.org && repos.summary.value && (
+          <div className="mt-1.5">
+            <RepoList repos={repos.summary.value} />
+          </div>
+        )}
         {repo.overview && repo.overview.topics.length > 0 && (
           <div className="mt-2.5">
             <Topics topics={repo.overview.topics} />
@@ -555,6 +641,46 @@ function Header({
         <AvatarStack people={everyone} max={5} size={22} />
       </div>
     </header>
+  );
+}
+
+type ReposChoice = {
+  all: boolean;
+  focused: Service | null;
+  summary: KeptRead<RepoSummary[]>;
+  /** A repository's service, or null for all of them. */
+  onPick: (serviceId: string | null) => void;
+  services: Service[];
+};
+
+/** Which repository the header and the side column show, or all of them: a menu, as an organization can hold many. */
+function RepoMenu({ repos }: { repos: ReposChoice }) {
+  const { openMenuAt } = useOverlay();
+  const label = repos.all ? 'All repositories' : (repos.focused?.name ?? 'Repository');
+  return (
+    <button
+      type="button"
+      aria-haspopup="menu"
+      title="Show one repository, or all of them"
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        openMenuAt(box.left, box.bottom + 4, [
+          { label: 'All repositories', icon: Layers, checked: repos.all, onSelect: () => repos.onPick(null) },
+          'separator',
+          ...repos.services.map((s) => ({
+            label: s.name,
+            hint: s.repo?.path,
+            checked: !repos.all && s.id === repos.focused?.id,
+            onSelect: () => repos.onPick(s.id),
+          })),
+        ]);
+      }}
+      className="-mx-1 flex h-6 items-center gap-1.5 rounded-chip px-1 font-medium text-foreground transition-colors duration-[120ms] hover:bg-hover"
+    >
+      {repos.all ? <Layers className="size-3.5 text-muted" /> : <GitHubMark className="size-3.5" />}
+      {label}
+      <ChevronsUpDown className="size-3.5 text-faint" />
+    </button>
   );
 }
 
