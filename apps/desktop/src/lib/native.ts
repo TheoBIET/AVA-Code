@@ -76,8 +76,22 @@ export const chatAnswer = (id: number, request: string, allow: boolean, always: 
   invoke<void>('chat_answer', { id, request, allow, always });
 export const chatInterrupt = (id: number) => invoke<void>('chat_interrupt', { id });
 export const chatClose = (id: number) => invoke<void>('chat_close', { id });
-export const chatHistory = (chatId: string) =>
-  native ? invoke<ChatEvent[]>('chat_history', { chatId }) : Promise.resolve<ChatEvent[]>([]);
+/**
+ * A chat's transcript. With none yet, a chat continuing a Claude Code conversation (begun in a terminal) gets that
+ * conversation's own log.
+ */
+export const chatHistory = (
+  chatId: string,
+  from: { projectId: string; agent: string; conversation: string | null } | null = null,
+) =>
+  native
+    ? invoke<ChatEvent[]>('chat_history', {
+        chatId,
+        projectId: from?.projectId ?? null,
+        agent: from?.agent ?? null,
+        conversation: from?.conversation ?? null,
+      })
+    : Promise.resolve<ChatEvent[]>([]);
 
 // Browser tabs.
 

@@ -201,7 +201,10 @@ export function ChatPane({
     setStopped(false);
     setReady(false);
     void (async () => {
-      const history = generation === 0 || buffered.current.length === 0 ? await chatHistory(chatId) : [];
+      const history =
+        generation === 0 || buffered.current.length === 0
+          ? await chatHistory(chatId, { projectId, agent, conversation: known.current })
+          : [];
       if (cancelled) return;
       if (generation === 0) setChat(replayChat(history));
       if (!native) {

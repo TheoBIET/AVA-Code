@@ -318,7 +318,7 @@ export function ProjectView({
   // is. It runs on its runtime, as itself: the backend gives it its identity, its memory and the hooks.
   // `background`: asked by an agent (start_member, or a task the orchestrator gave): the user stays where they are.
   const { bots } = useBots();
-  async function startMember(member: Member, taskId: string | null, background = false) {
+  async function startMember(member: Member, taskId: string | null, background = false, by: string | null = null) {
     const bot = botOf(project, bots ?? [], member);
     const kind = runtimeOf(member, bot);
     const task = project.tasks.find((t) => t.id === taskId) ?? null;
@@ -349,19 +349,23 @@ export function ProjectView({
       ask: [claudeMode, codexMode],
     };
     const mode = modes[member.autonomy][kind === 'claude' ? 0 : 1];
-    const prompt = task
-      ? [
-          `${task.title}\n\n${task.description}`.trim(),
-          `This is task ${task.id} on the board: claim it first (claim_task).`,
-        ].join('\n\n')
-      : null;
+    // Started by an agent with no task: told where its work is, not left waiting at an empty prompt.
+    let prompt: string | null = null;
+    if (task)
+      prompt = [
+        `${task.title}\n\n${task.description}`.trim(),
+        `This is task ${task.id} on the board: claim it first (claim_task).`,
+      ].join('\n\n');
+    else if (background)
+      prompt = `${by ?? 'An agent'} started you. Read your messages (get_messages) and do what they ask; report with send_message.`;
     const args = [...agentArgs(kind, mode), ...(prompt ? [prompt] : [])];
     const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
     const name = workspace.split('/').pop() ?? '';
+    // Its folder said outright: started in the background, the project's current folder is not its session.
     editorState.openTerminal(
       launch.args,
       `${bot?.name ?? AGENT_NAMES[kind]} · ${name}`,
-      null,
+      workspace,
       kind,
       workspace,
       launch.conversation,
@@ -383,7 +387,7 @@ export function ProjectView({
     if (run.action !== 'start') stopMember(member.id);
     if (run.action === 'stop') return;
     if (run.unlessRunning && editorState.tabs.some((t) => t.member === member.id)) return;
-    await startMember(member, run.taskId, true);
+    await startMember(member, run.taskId, true, run.by);
   };
   useEffect(() => {
     const drain = () => {
@@ -401,10 +405,11 @@ export function ProjectView({
     if (!project.path) return;
     const args = agentArgs(orchestratorKind, orchestratorKind === 'claude' ? 'bypassPermissions' : 'full-auto');
     const launch = orchestratorKind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    // On main, whichever session is on screen.
     editorState.openTerminal(
       launch.args,
       'Orchestrator',
-      null,
+      project.path,
       orchestratorKind,
       project.path,
       launch.conversation,

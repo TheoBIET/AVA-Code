@@ -409,7 +409,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
                 conversation,
                 resume: true,
                 prompt: null,
-                notice: 'Continued from the terminal; earlier messages are in the conversation.',
+                notice: 'Continued from the terminal.',
               };
         return {
           ...l,
