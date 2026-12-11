@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.42 (2026-12-11)
+
+- **Multi-repo projects: one repository or all of them**: the Overview's header has a repository menu (each repository, or All repositories). On All, the header sums the open pull requests and shows the last push, the side column adds up stars, forks, issues and languages and lists each repository's latest release, and the README is the organization's profile README (`.github/profile/README.md`). Releases opens on All repositories: every repository's releases by date, each labelled with its repository.
+
 ## 0.4.0-exp.41 (2026-12-11)
 
 - **Projects of several repositories, or a whole GitHub organization**: New project starts with a choice (a repository, several, an organization). An organization's repositories come in at once (archived ones and forks left out unless you tick them), and the ones it creates later are suggested on the Overview. Repositories from anywhere can join any project; missing clones are one click away (Clone, Clone N missing).
