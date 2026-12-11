@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.11 (2026-12-11)
+
+- **Resuming many agents**: when AVA restarts with a long list of agents at work, the list scrolls and Not now / Resume stay in reach; Choose all / none, and Esc for Not now.
+- **Demo**: the browser demo's agents now take board tasks, work in their own session, open a pull request and move the card to review; the orchestrator starts members; Hermes answers across projects. They play the website's new end-to-end clips.
+- **Website and README**: AVA Code, the collaborative agentic OS, at meetava.dev: a live board demo, end-to-end clips and AVA in the hero.
+
 ## 0.5.0-exp.10 (2026-12-11)
 
 - **Sync server console**: the sync server's page is now a full console, in AVA's look, for the server's owner and admins. **Overview**: shared projects, people, open tasks, agents working now and the agents' cost over 30 days, with what is happening, live. **Projects**: each project's members, board by status, who works on what, activity and cost. **People**: everyone on the server, their projects, last activity and cost, and who may use the server. **Costs**: tokens and estimated cost by project, person, agent, model and period. **Activity**: every move on the boards and every access change, filterable. **Settings**: whether the server collects agents' usage, and its admins.
