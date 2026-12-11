@@ -1,6 +1,6 @@
 {
   "name": "@ava/desktop",
-  "version": "0.4.0-exp.40",
+  "version": "0.4.0-exp.41",
   "private": true,
   "description": "Ava desktop app (Tauri + React)",
   "license": "UNLICENSED",

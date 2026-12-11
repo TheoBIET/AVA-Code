@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.41 (2026-12-11)
+
+- **Projects of several repositories, or a whole GitHub organization**: New project starts with a choice (a repository, several, an organization). An organization's repositories come in at once (archived ones and forks left out unless you tick them), and the ones it creates later are suggested on the Overview. Repositories from anywhere can join any project; missing clones are one click away (Clone, Clone N missing).
+- **Turn a project into a multi-repo one**: Add repositories… and Follow a GitHub organization… in the project's menu and Settings › Project; nothing moves on disk, and unfollowing keeps the repositories.
+- **One repository at a time where it matters**: New session asks which repository, Source control, the status bar and Releases follow a repository switcher. One-repo projects look as before.
+
 ## 0.4.0-exp.40 (2026-12-11)
 
 - **Shared boards: no more refused changes**: comments and activity written by GitHub (people from a pull request), Hermes or a bot now reach the sync server under your account (`you/github`, `you/hermes`, `you/code-reviewer`); the history refused so far is sent again on launch. If the server ever refuses a change, the board's banner has Details: which task, which field, and why.
