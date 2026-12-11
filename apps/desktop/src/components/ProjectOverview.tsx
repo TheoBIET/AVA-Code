@@ -1,4 +1,5 @@
-import { ChevronRight, Code2, GitPullRequest, ImageIcon, Plus, Rocket, SquareTerminal } from 'lucide-react';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { ChevronRight, Code2, Download, GitPullRequest, ImageIcon, Plus, Rocket, SquareTerminal } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
@@ -6,6 +7,7 @@ import { type Project, type Task, api } from '@/lib/api';
 import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
+import { focusedService, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
@@ -38,6 +40,7 @@ import {
   useRepoOverview,
 } from './RepoOverview';
 import { RepoPicker } from './RepoPicker';
+import { FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useCloning } from './RepoTools';
 import { useProjectEvents } from './room/useRoomAgents';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
@@ -49,7 +52,7 @@ import { useTaskAgents } from './TaskCardParts';
 import { TaskModal } from './TaskModal';
 import { TimeCard } from './TimeCard';
 import { TitleBarSlot } from './TitleBar';
-import { Button, IconButton } from './ui';
+import { Button, IconButton, Select } from './ui';
 import { WebsiteField } from './WebsiteField';
 
 /** settings.json, the user's or the project's: `false` hides the cover drawn above the overview (shown by default). */
@@ -95,12 +98,40 @@ export function ProjectOverview({
   onBrowse,
 }: Props) {
   const [adding, setAdding] = useState(false);
-  const [picking, setPicking] = useState(false);
+  // The repository picker: every repository the user reaches, or an organization's, ticked at first.
+  const [picking, setPicking] = useState<{ owner: string | null; preselect: boolean; propose: boolean } | null>(null);
+  const [following, setFollowing] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const services = shownServices(project.services);
+  const { cloning, clone, missing } = useCloning(project, actions);
   const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.path] : [])))];
   const [repoChoice, setRepoChoice] = useState<string | null>(null);
-  const repoPath = repoChoice && repoPaths.includes(repoChoice) ? repoChoice : (repoPaths[0] ?? null);
+  // The repository the other views follow, else the first: the side column shows what GitHub says of it.
+  const focusPath = focusedService(project)?.repo?.path;
+  const fallback = focusPath && repoPaths.includes(focusPath) ? focusPath : (repoPaths[0] ?? null);
+  const repoPath = repoChoice && repoPaths.includes(repoChoice) ? repoChoice : fallback;
+  // "Add repositories…" and "Follow a GitHub organization…" from the project's menu: here, once the overview shows.
+  const [addAsked, takeAdd] = useProjectRequest(project.id, 'addRepos');
+  const [followAsked, takeFollow] = useProjectRequest(project.id, 'followOrg');
+  const [folderAsked, takeFolder] = useProjectRequest(project.id, 'parentFolder');
+  useEffect(() => {
+    if (!folderAsked || !shown) return;
+    takeFolder();
+    setPlanning(true);
+  }, [folderAsked, shown, takeFolder]);
+  const org = project.org?.login ?? null;
+  useEffect(() => {
+    if (!addAsked || !shown) return;
+    takeAdd();
+    // A new organization's project starts with its repositories ticked.
+    setPicking({ owner: org, preselect: org !== null && repoServices(project).length === 0, propose: true });
+  }, [addAsked, shown, takeAdd, org, project]);
+  useEffect(() => {
+    if (!followAsked || !shown) return;
+    takeFollow();
+    setFollowing(true);
+  }, [followAsked, shown, takeFollow]);
   const repo = useRepoOverview(repoPath);
   const [editor, setEditor] = useState<string | null>(null);
   useEffect(() => {
@@ -235,7 +266,22 @@ export function ProjectOverview({
 
               <Reveal order={1}>
                 <SectionHead title="Services" count={<Roll value={services.length} />}>
-                  <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setPicking(true)}>
+                  {missing.length > 1 && (
+                    <Button
+                      variant="ghost"
+                      className="h-6 px-2 text-xs"
+                      disabled={cloning.size > 0}
+                      title={`Clone them into ${project.path ?? 'the project’s folder'}`}
+                      onClick={() => void clone(missing.map((s) => s.id))}
+                    >
+                      <Download className="size-3.5!" /> Clone {missing.length} missing
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => setPicking({ owner: org, preselect: false, propose: false })}
+                  >
                     <GitHubMark className="size-3.5!" /> From GitHub
                   </Button>
                   {!adding && (
@@ -255,6 +301,11 @@ export function ProjectOverview({
                         onRemove={() => void actions.removeService(project.id, s.id)}
                         onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
                         onIcon={(icon) => void actions.setServiceIcon(project.id, s.id, icon)}
+                        clone={
+                          missing.some((m) => m.id === s.id)
+                            ? { busy: cloning.has(s.id), onClone: () => void clone([s.id]) }
+                            : undefined
+                        }
                       />
                     ))}
                     {project.services
@@ -285,18 +336,14 @@ export function ProjectOverview({
                     be linked to its GitHub or GitLab repository.
                   </p>
                 )}
+                <OrgSuggestions project={project} actions={actions} />
               </Reveal>
 
               {repo.overview?.readmeHtml ? (
                 <Reveal order={2}>
                   <SectionHead title={repo.overview.readmePath ?? 'README'}>
                     {repoPaths.length > 1 && (
-                      <Tabs
-                        label="Repository"
-                        value={repoPath ?? ''}
-                        options={repoPaths.map((p) => ({ id: p, label: p }))}
-                        onChange={setRepoChoice}
-                      />
+                      <ReadmeSwitcher paths={repoPaths} value={repoPath ?? ''} onChange={setRepoChoice} />
                     )}
                   </SectionHead>
                   <div className={`${PLATE} px-[18px] py-4`}>
@@ -334,13 +381,69 @@ export function ProjectOverview({
       {picking && (
         <RepoPicker
           connected={Boolean(github.account)}
+          owner={picking.owner}
+          preselect={picking.preselect}
           linkedUrls={new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url] : [])))}
-          onAdd={(added) => actions.addServices(project.id, added)}
-          onClose={() => setPicking(false)}
+          onAdd={async (added) => {
+            const ok = await actions.addServices(project.id, added);
+            // Several repositories in a folder that is one of them: propose its parent.
+            const several = repoServices(project).length + added.length > 1;
+            if (ok && picking.propose && several && project.path && !project.parentFolder) setPlanning(true);
+            return ok;
+          }}
+          onClose={() => setPicking(null)}
           onOpenSettings={onOpenSettings}
         />
       )}
+      {following && (
+        <FollowOrgDialog
+          connected={Boolean(github.account)}
+          onOpenSettings={onOpenSettings}
+          onClose={() => setFollowing(false)}
+          onFollow={async (login) => {
+            if (!(await actions.linkOrg(project.id, login))) return;
+            setFollowing(false);
+            setPicking({ owner: login, preselect: true, propose: true });
+          }}
+        />
+      )}
+      {planning && <FolderPlanDialog project={project} actions={actions} onClose={() => setPlanning(false)} />}
     </AssigneesProvider>
+  );
+}
+
+/**
+ * Which repository's README shows: tabs for a few, a menu for more. Repositories of one owner go by their names.
+ */
+function ReadmeSwitcher({
+  paths,
+  value,
+  onChange,
+}: {
+  paths: string[];
+  value: string;
+  onChange: (path: string) => void;
+}) {
+  const owners = new Set(paths.map((p) => p.split('/')[0]));
+  const label = (path: string) => (owners.size === 1 ? path.slice(path.indexOf('/') + 1) : path);
+  if (paths.length > 3) {
+    return (
+      <Select aria-label="Repository" value={value} onChange={(e) => onChange(e.target.value)} className="text-xs">
+        {paths.map((p) => (
+          <option key={p} value={p}>
+            {label(p)}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  return (
+    <Tabs
+      label="Repository"
+      value={value}
+      options={paths.map((p) => ({ id: p, label: label(p) }))}
+      onChange={onChange}
+    />
   );
 }
 
@@ -374,7 +477,10 @@ function Header({
 }) {
   const everyone = useEveryone(project);
   const [picking, setPicking] = useState(false);
-  const description = repo.overview?.description || project.description.split('\n').find((l) => l.trim()) || null;
+  // A project of several repositories says what it is itself, not what one of them is.
+  const several = project.parentFolder || project.org;
+  const own = project.description.split('\n').find((l) => l.trim()) || null;
+  const description = (several ? own : repo.overview?.description || own) || null;
   return (
     <header className={`flex items-start gap-[18px] ${cover ? 'pt-3.5 pl-5' : ''}`}>
       <LogoButton project={project} actions={actions} shown={shown} cover={cover} />
@@ -394,10 +500,25 @@ function Header({
             </button>
           </h1>
         )}
-        {description && <p className="mt-1 text-read text-pretty text-muted">{description.replace(/^#+\s*/, '')}</p>}
+        {description && (
+          <p className="mt-1 text-read text-pretty text-muted">
+            {description.replace(/^#+\s*/, '').replace(/\*\*|__|`/g, '')}
+          </p>
+        )}
         <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <WebsiteField key={project.website} project={project} actions={actions} />
           <FolderField project={project} actions={actions} />
+          {project.org && (
+            <button
+              type="button"
+              title={`Follows github.com/${project.org.login}: its new repositories are suggested`}
+              onClick={() => void openUrl(`https://github.com/${project.org?.login ?? ''}`)}
+              className="flex items-center gap-1.5 text-muted hover:text-foreground"
+            >
+              <GitHubMark className="size-3.5" />
+              <span className="font-mono text-xs">{project.org.login}</span>
+            </button>
+          )}
           {repo.overview && (
             <RepoStats repo={repo.overview} state={repo} onBrowse={onBrowse} website={project.website} />
           )}

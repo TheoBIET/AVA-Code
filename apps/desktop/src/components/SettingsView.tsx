@@ -55,11 +55,12 @@ import { AUTOFETCH_KEY, useSettingValue, useSettingsFile, useUserSettingValue } 
 import { DiscordIcon, RailwayIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
-import { formatAgo } from '@/lib/format';
+import { formatAgo, shortPath } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { keyLabel, isMac } from '@/lib/platform';
+import { repoServices } from '@/lib/repos';
 import {
   AGENT_KEY,
   CLAUDE_MODES,
@@ -540,6 +541,7 @@ export function SettingsModal({
   project = null,
   initial = 'general',
   onClose,
+  onRepos,
 }: {
   github: GitHub;
   agents: Agents;
@@ -548,6 +550,8 @@ export function SettingsModal({
   project?: Project | null;
   initial?: SettingsSection;
   onClose: () => void;
+  /** Repositories to add, an organization to follow, a parent folder: on the project's overview. */
+  onRepos: (projectId: string, request: RepoRequest) => void;
 }) {
   const [section, setSection] = useState<SettingsSection>(initial);
   const [target, setTarget] = useState<string | null>(null);
@@ -749,7 +753,15 @@ export function SettingsModal({
             {/* A hair of room at the top, so a selected card's ring is never cut. */}
             <div className={`flex flex-col gap-8 px-8 pt-1 pb-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
               {section === 'project' && chosen && (
-                <ProjectSettingsPage project={chosen} agents={agents} onLeft={onClose} />
+                <ProjectSettingsPage
+                  project={chosen}
+                  agents={agents}
+                  onLeft={onClose}
+                  onRepos={(id, request) => {
+                    onClose();
+                    onRepos(id, request);
+                  }}
+                />
               )}
               {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
               {section === 'history' && chosen && <ProjectHistory project={chosen} />}
@@ -1498,11 +1510,13 @@ function ProjectSettingsPage({
   project,
   agents,
   onLeft,
+  onRepos,
 }: {
   project: Project;
   agents: Agents;
   /** The user left the shared project: it is gone from AVA, and its settings with it. */
   onLeft: () => void;
+  onRepos: (projectId: string, request: RepoRequest) => void;
 }) {
   const own = project.settings ?? {};
   const set = (key: string, value: string) =>
@@ -1627,6 +1641,7 @@ function ProjectSettingsPage({
           </p>
         )}
       </Section>
+      <RepositorySettings project={project} onRepos={onRepos} />
       <Section
         title="Link a Railway project"
         detail="Pick the Railway project this project deploys to. Its Railway tab then shows environments, services, usage and cost."
@@ -1639,6 +1654,71 @@ function ProjectSettingsPage({
       </Section>
       <SharingSettings project={project} onLeft={onLeft} />
     </>
+  );
+}
+
+/** What to do with the project's repositories, done on its overview (the pickers live there). */
+export type RepoRequest = 'addRepos' | 'followOrg' | 'parentFolder' | 'unfollowOrg';
+
+/**
+ * The project's repositories: how many, how many on this Mac, the organization it follows, and its folder. A project
+ * of one repository turns into one of several from here, or from its menu.
+ */
+function RepositorySettings({
+  project,
+  onRepos,
+}: {
+  project: Project;
+  onRepos: (projectId: string, request: RepoRequest) => void;
+}) {
+  const repos = repoServices(project);
+  const cloned = repos.filter((s) => s.folder).length;
+  return (
+    <Section
+      title="Repositories"
+      detail="A project holds any number of repositories, from anywhere; it can follow a GitHub organization to offer its new ones."
+    >
+      <Card>
+        <Row
+          label="Repositories"
+          detail={
+            repos.length === 0
+              ? 'None yet.'
+              : `${repos.length === 1 ? 'One repository' : `${repos.length} repositories`}, ${cloned} on this Mac.`
+          }
+        >
+          <Button onClick={() => onRepos(project.id, 'addRepos')}>Add repositories…</Button>
+        </Row>
+        <Row
+          label="GitHub organization"
+          detail={
+            project.org
+              ? `Follows ${project.org.login}: the repositories it makes are suggested on the overview.`
+              : 'Follow one to add its repositories in one go.'
+          }
+        >
+          {project.org ? (
+            <Button onClick={() => onRepos(project.id, 'unfollowOrg')}>Stop following</Button>
+          ) : (
+            <Button onClick={() => onRepos(project.id, 'followOrg')}>Follow…</Button>
+          )}
+        </Row>
+        {project.path && (
+          <Row
+            label="Folder"
+            detail={
+              project.parentFolder
+                ? `${shortPath(project.path)} holds the clones of its repositories.`
+                : `${shortPath(project.path)} is one repository; a parent folder can hold them all.`
+            }
+          >
+            {!project.parentFolder && (
+              <Button onClick={() => onRepos(project.id, 'parentFolder')}>Use a parent folder…</Button>
+            )}
+          </Row>
+        )}
+      </Card>
+    </Section>
   );
 }
 

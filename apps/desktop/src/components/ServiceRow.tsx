@@ -6,6 +6,7 @@ import type { Repo, Service, ServiceIcon } from '@/lib/api';
 
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
+import { CloneButton } from './RepoTools';
 import { ServiceForm } from './ServiceForm';
 import { ServiceIconButton } from './ServiceIcon';
 import { Skeleton } from './Skeleton';
@@ -19,10 +20,12 @@ type Props = {
   onRemove: () => void;
   onInspect: () => void;
   onIcon: (icon: ServiceIcon | null) => void;
+  /** Its repository is not on this Mac yet, in a project whose folder holds the clones: it can be cloned there. */
+  clone?: { busy: boolean; onClone: () => void };
 };
 
 /** A service: its name and version, what its manifest says, and its repository (with its folder, for a package). */
-export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon }: Props) {
+export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon, clone }: Props) {
   const [editing, setEditing] = useState(false);
   const { openMenu, confirm } = useOverlay();
 
@@ -106,6 +109,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {clone && <CloneButton busy={clone.busy} onClone={clone.onClone} />}
         {service.parentId && (
           <span
             title="Found in the repository's monorepo"
