@@ -49,6 +49,7 @@
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.1",
+    "lottie-web": "^5.13.0",
     "lucide-react": "1.77.0",
     "marked": "^18.4.0",
     "material-icon-theme": "5.41.0",

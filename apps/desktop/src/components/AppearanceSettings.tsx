@@ -41,6 +41,7 @@ import { isMac, SYSTEM } from '@/lib/platform';
 
 import { AppIconBuilder } from './AppIconBuilder';
 import { AppIconImage, AvaIconImage, IconChoice } from './AppIconImage';
+import { AvaBot } from './AvaBot';
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
 import { type TabOption, Tabs } from './Tabs';
@@ -547,12 +548,21 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
           minute.
         </span>
       </div>
-      {list.length > 0 && (
+      {(list.length > 0 || busy) && (
         <div
           role="radiogroup"
           aria-label="Generated app icons"
           className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
         >
+          {busy && (
+            // Where the new icon will land, AVA thinking while Codex draws.
+            <div role="status" className="flex w-[72px] flex-col items-center gap-1.5 text-xs text-faint">
+              <span className="grid size-16 place-items-center rounded-[15px] bg-plate-2 shadow-[inset_0_0_0_1px_var(--color-border)]">
+                <AvaBot animation="thinking" size={44} />
+              </span>
+              Drawing…
+            </div>
+          )}
           {list.map((b) => {
             const icon = backgroundIcon(b.id, b.url);
             return (

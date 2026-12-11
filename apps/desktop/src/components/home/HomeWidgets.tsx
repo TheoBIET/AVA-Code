@@ -20,6 +20,7 @@ import { localDay } from '@/lib/timeTracking';
 import { useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from '../AgentMark';
+import { AvaBot } from '../AvaBot';
 import { AgentTile, STATE_NAMES, greeting, summary } from '../HomeView';
 import { PetSprite } from '../pets/PetSprite';
 import { ROW } from '../Plates';
@@ -123,34 +124,37 @@ function Greeting({ block, projects }: BlockProps) {
   );
   const next = home?.needs[0];
   return (
-    <div className="flex h-full flex-col justify-center gap-2.5 pr-4 pl-1">
-      <h1 className="text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] text-balance">
-        {block.title ?? greeting()}
-        {first && !block.title ? `, ${first}` : ''}
-      </h1>
-      <p className="text-read text-pretty text-muted">{summary(atWork, inProgress, projects.length)}</p>
-      {next ? (
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="text-xs text-faint">Up next</span>
-          <button
-            type="button"
-            onClick={next.run}
-            className="flex h-8 min-w-0 press items-center gap-2 rounded-control bg-panel py-1 pr-1 pl-2 text-left shadow-[inset_0_0_0_1px_var(--color-border)] transition-[box-shadow] duration-[120ms] hover:shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
-          >
-            <span className="grid size-5 shrink-0 place-items-center text-muted [&>*]:scale-[0.62]">{next.lead}</span>
-            <span className="min-w-0 truncate font-medium">{next.title}</span>
-            <span className="shrink-0 rounded-chip bg-accent px-2 py-0.5 text-xs font-medium text-on-accent">
-              {next.action}
+    <div className="flex h-full items-center gap-5 pr-4 pl-1">
+      <AvaBot animation="idle" size={76} follow />
+      <div className="flex min-w-0 flex-col justify-center gap-2.5">
+        <h1 className="text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] text-balance">
+          {block.title ?? greeting()}
+          {first && !block.title ? `, ${first}` : ''}
+        </h1>
+        <p className="text-read text-pretty text-muted">{summary(atWork, inProgress, projects.length)}</p>
+        {next ? (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="text-xs text-faint">Up next</span>
+            <button
+              type="button"
+              onClick={next.run}
+              className="flex h-8 min-w-0 press items-center gap-2 rounded-control bg-panel py-1 pr-1 pl-2 text-left shadow-[inset_0_0_0_1px_var(--color-border)] transition-[box-shadow] duration-[120ms] hover:shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
+            >
+              <span className="grid size-5 shrink-0 place-items-center text-muted [&>*]:scale-[0.62]">{next.lead}</span>
+              <span className="min-w-0 truncate font-medium">{next.title}</span>
+              <span className="shrink-0 rounded-chip bg-accent px-2 py-0.5 text-xs font-medium text-on-accent">
+                {next.action}
+              </span>
+            </button>
+          </div>
+        ) : (
+          home && (
+            <span className="flex items-center gap-1.5 text-xs text-muted">
+              <Check className="size-3.5 text-success" /> Nothing waits for you.
             </span>
-          </button>
-        </div>
-      ) : (
-        home && (
-          <span className="flex items-center gap-1.5 text-xs text-muted">
-            <Check className="size-3.5 text-success" /> Nothing waits for you.
-          </span>
-        )
-      )}
+          )
+        )}
+      </div>
     </div>
   );
 }
