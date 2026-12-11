@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.10 (2026-12-11)
+
+- **Sync server console**: the sync server's page is now a full console, in AVA's look, for the server's owner and admins. **Overview**: shared projects, people, open tasks, agents working now and the agents' cost over 30 days, with what is happening, live. **Projects**: each project's members, board by status, who works on what, activity and cost. **People**: everyone on the server, their projects, last activity and cost, and who may use the server. **Costs**: tokens and estimated cost by project, person, agent, model and period. **Activity**: every move on the boards and every access change, filterable. **Settings**: whether the server collects agents' usage, and its admins.
+- **Sharing: agents' usage**: when a sync server collects it, AVA sends it what your agents spend in its shared projects, every hour: tokens and estimated cost per day, never what they write. Settings › Sharing says so.
+
 ## 0.5.0-exp.9 (2026-12-11)
 
 - **Annotate the page for your agent**: in the built-in browser, Select (⇧⌘C) outlines the element under the pointer; click it, type what should change, and a numbered marker stays. The Notes panel lists every note with the element and, on React, Vue or Svelte dev builds, its component and file:line. Send to Claude (or Codex…) pastes them all in one message into the session's agent.
