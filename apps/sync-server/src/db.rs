@@ -89,9 +89,9 @@ pub struct ProjectInfo {
 
 pub struct Db(Mutex<Connection>);
 
-type Result<T> = std::result::Result<T, String>;
+pub(crate) type Result<T> = std::result::Result<T, String>;
 
-fn sql(e: rusqlite::Error) -> String {
+pub(crate) fn sql(e: rusqlite::Error) -> String {
     format!("database: {e}")
 }
 
@@ -124,13 +124,20 @@ impl Db {
              CREATE TABLE IF NOT EXISTS admins (
                login TEXT PRIMARY KEY, owner INTEGER NOT NULL DEFAULT 0, added_by TEXT NOT NULL, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS admin_sessions (
-               token_hash TEXT PRIMARY KEY, login TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);",
+               token_hash TEXT PRIMARY KEY, login TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS usage (
+               project_id TEXT NOT NULL, login TEXT NOT NULL, device TEXT NOT NULL, day TEXT NOT NULL,
+               agent TEXT NOT NULL, model TEXT NOT NULL, requests INTEGER NOT NULL, input INTEGER NOT NULL,
+               output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL,
+               PRIMARY KEY (project_id, login, device, day, agent, model));
+             CREATE INDEX IF NOT EXISTS usage_day ON usage (day);
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(sql)?;
         Ok(Self(Mutex::new(conn)))
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 

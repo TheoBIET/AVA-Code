@@ -27,10 +27,10 @@ use crate::{AppState, escape};
 
 /// How long an admin stays signed in.
 const SESSION_MS: u64 = 12 * 3600 * 1000;
-const SESSION_COOKIE: &str = "ava_admin";
-const DEVICE_COOKIE: &str = "ava_device";
+pub(crate) const SESSION_COOKIE: &str = "ava_admin";
+pub(crate) const DEVICE_COOKIE: &str = "ava_device";
 /// How many audit entries the page shows.
-const LOG_LINES: usize = 300;
+pub(crate) const LOG_LINES: usize = 300;
 /// GitHub sign-ins under way at once, at most: each asks GitHub for a code, and anyone can start one.
 const DEVICES: usize = 20;
 
@@ -51,7 +51,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 
 /// What a GitHub sign-in is for.
 #[derive(Clone, Copy, PartialEq)]
-enum Purpose {
+pub(crate) enum Purpose {
     /// Claiming a server without an owner, the setup code given.
     Setup,
     SignIn,
@@ -62,15 +62,15 @@ enum Purpose {
 pub struct Device {
     purpose: Purpose,
     device_code: String,
-    user_code: String,
-    verification_uri: String,
+    pub(crate) user_code: String,
+    pub(crate) verification_uri: String,
     interval: Duration,
     next_poll: Instant,
     expires: Instant,
 }
 
 /// A random token, hex: 244 bits from two v4 UUIDs.
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
@@ -91,21 +91,21 @@ pub(crate) fn setup_code() -> String {
 }
 
 /// A typed code as it compares: letters and digits only, uppercase.
-fn normalize(code: &str) -> String {
+pub(crate) fn normalize(code: &str) -> String {
     code.chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_uppercase())
         .collect()
 }
 
-fn hash(token: &str) -> String {
+pub(crate) fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all("cookie")
         .iter()
@@ -133,17 +133,17 @@ fn address(headers: &HeaderMap) -> String {
     format!("{}://{host}", if https(headers) { "https" } else { "http" })
 }
 
-/// A cookie for the admin pages only.
-fn set_cookie(headers: &HeaderMap, name: &str, value: &str, max_age_secs: u64) -> HeaderValue {
+/// A cookie for the admin pages and the console's API: `HttpOnly`, `SameSite=Lax`, secure over HTTPS.
+pub(crate) fn set_cookie(headers: &HeaderMap, name: &str, value: &str, max_age_secs: u64) -> HeaderValue {
     let text = format!(
-        "{name}={value}; Path=/admin; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{}",
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{}",
         if https(headers) { "; Secure" } else { "" }
     );
     HeaderValue::from_str(&text).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
 /// The signed-in admin, while they are still one of the server's admins.
-fn session(s: &AppState, headers: &HeaderMap) -> Option<AdminSession> {
+pub(crate) fn session(s: &AppState, headers: &HeaderMap) -> Option<AdminSession> {
     let token = cookie(headers, SESSION_COOKIE)?;
     let session = s.db.session(&hash(&token), s.wall()).ok()??;
     s.is_admin(&session.login).then_some(session)
@@ -201,7 +201,7 @@ fn redirect(to: &str) -> Response {
 }
 
 /// `2026-12-10 13:31` (UTC) from milliseconds since the epoch.
-fn utc(ms: u64) -> String {
+pub(crate) fn utc(ms: u64) -> String {
     let secs = ms / 1000;
     let (days, rest) = (secs / 86_400, secs % 86_400);
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
@@ -229,7 +229,7 @@ pub(crate) fn parse_entry(text: &str) -> Option<String> {
 }
 
 /// A GitHub login as typed, lowercase.
-fn parse_login(text: &str) -> Option<String> {
+pub(crate) fn parse_login(text: &str) -> Option<String> {
     parse_entry(text).filter(|entry| !entry.starts_with("org:"))
 }
 
@@ -300,31 +300,35 @@ struct SetupForm {
     code: String,
 }
 
-/// Checks the setup code, then starts the owner's GitHub sign-in.
-async fn setup(State(s): Shared, headers: HeaderMap, Form(form): Form<SetupForm>) -> Response {
+/// Whether `code` is the setup code, while the server has one (`None` once it has an owner). Wrong codes are logged
+/// once a minute at most, so tries cannot flood the log.
+pub(crate) fn check_setup_code(s: &AppState, code: &str) -> Option<bool> {
     let (right, log) = {
         let mut setup = s.setup.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(code) = &setup.code else {
-            return redirect("/admin");
-        };
-        let right = normalize(code) == normalize(&form.code);
-        // Wrong codes are logged once a minute at most, so tries cannot flood the log.
+        let expected = setup.code.as_ref()?;
+        let right = normalize(expected) == normalize(code);
         let log = !right && setup.logged.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
         if log {
             setup.logged = Some(Instant::now());
         }
         (right, log)
     };
-    if !right {
-        if log {
-            s.audit("-", "setup.refused", None, "wrong setup code");
-        }
-        return setup_page(
+    if log {
+        s.audit("-", "setup.refused", None, "wrong setup code");
+    }
+    Some(right)
+}
+
+/// Checks the setup code, then starts the owner's GitHub sign-in.
+async fn setup(State(s): Shared, headers: HeaderMap, Form(form): Form<SetupForm>) -> Response {
+    match check_setup_code(&s, &form.code) {
+        None => redirect("/admin"),
+        Some(false) => setup_page(
             StatusCode::FORBIDDEN,
             Some("This is not the setup code. Copy it from the server's latest logs."),
-        );
+        ),
+        Some(true) => start_device(&s, &headers, Purpose::Setup).await,
     }
-    start_device(&s, &headers, Purpose::Setup).await
 }
 
 async fn login(State(s): Shared, headers: HeaderMap) -> Response {
@@ -334,21 +338,26 @@ async fn login(State(s): Shared, headers: HeaderMap) -> Response {
     start_device(&s, &headers, Purpose::SignIn).await
 }
 
-/// Asks GitHub for a device code, and sends the browser to the page that shows it.
-async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Response {
+/// How starting a GitHub sign-in went.
+pub(crate) enum Start {
+    /// The token for the device cookie.
+    Started(String),
+    /// No OAuth App configured.
+    Unavailable,
+    Busy,
+    GitHubDown,
+}
+
+/// Asks GitHub for a device code, and keeps it under the hash of a new random token, for the device cookie.
+pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
     if s.access.client_id.is_empty() {
-        return narrow(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Sign in",
-            "<h1>GitHub sign-in is missing</h1><p>This build of the server has no GitHub OAuth App. Set \
-             <code>AVA_SYNC_GITHUB_CLIENT_ID</code> to the client id of one with the device flow enabled.</p>",
-        );
+        return Start::Unavailable;
     }
     {
         let mut devices = s.devices.lock().unwrap_or_else(|e| e.into_inner());
         devices.retain(|_, d| d.expires > Instant::now());
         if devices.len() >= DEVICES {
-            return busy();
+            return Start::Busy;
         }
     }
     let answer = s
@@ -366,11 +375,7 @@ async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Re
     let (Some(device_code), Some(user_code), Some(verification_uri)) =
         (field("device_code"), field("user_code"), field("verification_uri"))
     else {
-        return narrow(
-            StatusCode::BAD_GATEWAY,
-            "Sign in",
-            "<h1>GitHub did not answer</h1><p>Try again in a moment. <a href=\"/admin\">Back</a></p>",
-        );
+        return Start::GitHubDown;
     };
     let number = |name: &str| answer.as_ref().and_then(|a| a[name].as_u64());
     let interval = Duration::from_secs(number("interval").unwrap_or(5));
@@ -389,7 +394,26 @@ async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Re
         devices.retain(|_, d| d.expires > Instant::now());
         devices.insert(hash(&token), device);
     }
-    response_to_device(headers, &token)
+    Start::Started(token)
+}
+
+/// Asks GitHub for a device code, and sends the browser to the page that shows it.
+async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Response {
+    match begin_device(s, purpose).await {
+        Start::Started(token) => response_to_device(headers, &token),
+        Start::Busy => busy(),
+        Start::Unavailable => narrow(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Sign in",
+            "<h1>GitHub sign-in is missing</h1><p>This build of the server has no GitHub OAuth App. Set \
+             <code>AVA_SYNC_GITHUB_CLIENT_ID</code> to the client id of one with the device flow enabled.</p>",
+        ),
+        Start::GitHubDown => narrow(
+            StatusCode::BAD_GATEWAY,
+            "Sign in",
+            "<h1>GitHub did not answer</h1><p>Try again in a moment. <a href=\"/admin\">Back</a></p>",
+        ),
+    }
 }
 
 fn busy() -> Response {
@@ -448,36 +472,42 @@ async fn poll(s: &AppState, device: &Device) -> Poll {
     }
 }
 
-/// The page that shows the code to enter on GitHub, and reloads itself until GitHub says how it went.
-async fn device(State(s): Shared, headers: HeaderMap) -> Response {
-    let Some(key) = cookie(&headers, DEVICE_COOKIE).map(|token| hash(&token)) else {
-        return redirect("/admin");
+/// Where a GitHub sign-in stands.
+pub(crate) enum Step {
+    /// No sign-in under way for this browser.
+    Missing,
+    Waiting(Device),
+    Failed(&'static str),
+    /// GitHub approved: its token, used once.
+    Token(Purpose, String),
+}
+
+/// Asks GitHub how the browser's sign-in went, when it is time to ask again.
+pub(crate) async fn step_device(s: &AppState, headers: &HeaderMap) -> Step {
+    let Some(key) = cookie(headers, DEVICE_COOKIE).map(|token| hash(&token)) else {
+        return Step::Missing;
     };
     let Some(mut device) = s.devices.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() else {
-        return redirect("/admin");
+        return Step::Missing;
     };
-    let failed = |s: &AppState, message: &str| {
+    let forget = |s: &AppState| {
         s.devices.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-        narrow(
-            StatusCode::OK,
-            "Sign in",
-            &format!(
-                "<h1>Not signed in</h1><p>{}</p><p><a class=\"button\" href=\"/admin\">Try again</a></p>",
-                escape(message)
-            ),
-        )
     };
     if Instant::now() >= device.expires {
-        return failed(&s, "The code expired.");
+        forget(s);
+        return Step::Failed("The code expired.");
     }
     if Instant::now() >= device.next_poll {
-        match poll(&s, &device).await {
+        match poll(s, &device).await {
             Poll::Waiting => {}
             Poll::SlowDown => device.interval += Duration::from_secs(5),
-            Poll::Failed(message) => return failed(&s, message),
+            Poll::Failed(message) => {
+                forget(s);
+                return Step::Failed(message);
+            }
             Poll::Token(token) => {
-                s.devices.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                return signed_in(&s, &headers, device.purpose, &token).await;
+                forget(s);
+                return Step::Token(device.purpose, token);
             }
         }
         device.next_poll = Instant::now() + device.interval;
@@ -486,6 +516,26 @@ async fn device(State(s): Shared, headers: HeaderMap) -> Response {
             .unwrap_or_else(|e| e.into_inner())
             .insert(key, device.clone());
     }
+    Step::Waiting(device)
+}
+
+/// The page that shows the code to enter on GitHub, and reloads itself until GitHub says how it went.
+async fn device(State(s): Shared, headers: HeaderMap) -> Response {
+    let device = match step_device(&s, &headers).await {
+        Step::Missing => return redirect("/admin"),
+        Step::Failed(message) => {
+            return narrow(
+                StatusCode::OK,
+                "Sign in",
+                &format!(
+                    "<h1>Not signed in</h1><p>{}</p><p><a class=\"button\" href=\"/admin\">Try again</a></p>",
+                    escape(message)
+                ),
+            );
+        }
+        Step::Token(purpose, token) => return signed_in(&s, &headers, purpose, &token).await,
+        Step::Waiting(device) => device,
+    };
     let wait = device
         .next_poll
         .saturating_duration_since(Instant::now())
@@ -503,14 +553,20 @@ async fn device(State(s): Shared, headers: HeaderMap) -> Response {
     page_refreshing(StatusCode::OK, "Sign in", &body, Some(wait))
 }
 
+/// How a sign-in GitHub approved ended.
+pub(crate) enum SignedIn {
+    /// An admin's new session: their login and the cookie's token.
+    Session(String, String),
+    /// GitHub did not say who the account is.
+    Unknown,
+    NotAdmin(String),
+    Failed,
+}
+
 /// GitHub confirmed the account: claims the server (setup) or checks it is an admin's, then opens a session.
-async fn signed_in(s: &AppState, headers: &HeaderMap, purpose: Purpose, token: &str) -> Response {
+pub(crate) async fn finish_sign_in(s: &AppState, purpose: Purpose, token: &str) -> SignedIn {
     let Some(login) = s.who(token).await else {
-        return narrow(
-            StatusCode::BAD_GATEWAY,
-            "Sign in",
-            "<h1>Not signed in</h1><p>GitHub did not say who you are. <a href=\"/admin\">Try again</a></p>",
-        );
+        return SignedIn::Unknown;
     };
     if purpose == Purpose::Setup {
         match s.db.claim_server(&login, s.wall()) {
@@ -524,30 +580,49 @@ async fn signed_in(s: &AppState, headers: &HeaderMap, purpose: Purpose, token: &
     }
     if !s.is_admin(&login) {
         s.audit(&login, "admin.refused", None, "not an admin");
-        return narrow(
+        return SignedIn::NotAdmin(login);
+    }
+    let session = random_token();
+    let csrf = random_token();
+    if let Err(e) = s.db.open_session(&hash(&session), &login, &csrf, s.wall() + SESSION_MS) {
+        eprintln!("ava-sync: {e}");
+        return SignedIn::Failed;
+    }
+    s.audit(&login, "admin.signed-in", None, "");
+    SignedIn::Session(login, session)
+}
+
+/// The cookies of a new session: the session's, and the sign-in's cleared.
+pub(crate) fn session_cookies(headers: &HeaderMap, out: &mut HeaderMap, session: &str) {
+    out.append(
+        SET_COOKIE,
+        set_cookie(headers, SESSION_COOKIE, session, SESSION_MS / 1000),
+    );
+    out.append(SET_COOKIE, set_cookie(headers, DEVICE_COOKIE, "", 0));
+}
+
+async fn signed_in(s: &AppState, headers: &HeaderMap, purpose: Purpose, token: &str) -> Response {
+    match finish_sign_in(s, purpose, token).await {
+        SignedIn::Session(_, session) => {
+            let mut response = redirect("/admin");
+            session_cookies(headers, response.headers_mut(), &session);
+            response
+        }
+        SignedIn::Unknown => narrow(
+            StatusCode::BAD_GATEWAY,
+            "Sign in",
+            "<h1>Not signed in</h1><p>GitHub did not say who you are. <a href=\"/admin\">Try again</a></p>",
+        ),
+        SignedIn::NotAdmin(login) => narrow(
             StatusCode::FORBIDDEN,
             "Admin",
             &format!(
                 "<h1>Not an admin</h1><p>{} is not one of this server's admins.</p>",
                 escape(&login)
             ),
-        );
+        ),
+        SignedIn::Failed => narrow(StatusCode::INTERNAL_SERVER_ERROR, "Admin", "<h1>Sign-in failed</h1>"),
     }
-    let session = random_token();
-    let csrf = random_token();
-    if let Err(e) = s.db.open_session(&hash(&session), &login, &csrf, s.wall() + SESSION_MS) {
-        eprintln!("ava-sync: {e}");
-        return narrow(StatusCode::INTERNAL_SERVER_ERROR, "Admin", "<h1>Sign-in failed</h1>");
-    }
-    s.audit(&login, "admin.signed-in", None, "");
-    let mut response = redirect("/admin");
-    let out = response.headers_mut();
-    out.append(
-        SET_COOKIE,
-        set_cookie(headers, SESSION_COOKIE, &session, SESSION_MS / 1000),
-    );
-    out.append(SET_COOKIE, set_cookie(headers, DEVICE_COOKIE, "", 0));
-    response
 }
 
 fn dashboard(s: &AppState, session: &AdminSession) -> Response {

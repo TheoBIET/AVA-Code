@@ -12,7 +12,9 @@
 //! all, with no owner.
 
 pub mod admin;
+pub mod console;
 pub mod db;
+pub mod usage;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -99,6 +101,8 @@ pub struct AppState {
     setup: Mutex<Setup>,
     /// GitHub sign-ins under way on the admin page, by the hash of their cookie.
     devices: Mutex<HashMap<String, admin::Device>>,
+    /// What changed, for the admin console's live views: `{kind, project}`, never the content.
+    console: broadcast::Sender<String>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
@@ -135,6 +139,7 @@ impl AppState {
             revoked: watch::channel(0).0,
             setup: Mutex::new(setup),
             devices: Mutex::new(HashMap::new()),
+            console: broadcast::channel(256).0,
         })
     }
 
@@ -179,6 +184,18 @@ impl AppState {
         if let Err(e) = self.db.audit(self.wall(), actor, action, project, detail) {
             eprintln!("ava-sync: audit: {e}");
         }
+        self.tell_console("audit", project);
+    }
+
+    /// Tells the open admin consoles that something of `kind` changed, in `project` if any.
+    fn tell_console(&self, kind: &str, project: Option<&str>) {
+        let _ = self
+            .console
+            .send(json!({ "kind": kind, "project": project }).to_string());
+    }
+
+    fn usage_changed(&self, project: &str) {
+        self.tell_console("usage", Some(project));
     }
 
     fn is_admin(&self, login: &str) -> bool {
@@ -281,6 +298,7 @@ impl AppState {
 
     /// Tells the project's event streams, if any is open.
     fn publish(&self, project: &str, event: Value) {
+        self.tell_console(event["kind"].as_str().unwrap_or("task"), Some(project));
         if let Some(channel) = self.channels.lock().unwrap_or_else(|e| e.into_inner()).get(project) {
             let _ = channel.send(event.to_string());
         }
@@ -520,7 +538,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/order", put(set_order))
         .route("/projects/{id}/tasks/{task}/claim", post(claim).delete(release))
         .route("/projects/{id}/heartbeat", post(heartbeat))
+        .route("/projects/{id}/usage", put(report_usage))
         .merge(admin::routes())
+        .merge(console::routes())
         .with_state(state)
 }
 
@@ -642,6 +662,7 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "tasks": s.db.tasks(&id).map_err(ApiError::internal)?,
         "order": order,
         "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
+        "collectsUsage": s.db.collects_usage().map_err(ApiError::internal)?,
     })))
 }
 
@@ -934,6 +955,47 @@ async fn heartbeat(
         s.db.heartbeat(&id, &login, &body.sessions, s.wall())
             .map_err(ApiError::internal)?;
     Ok(Json(json!({ "renewed": renewed })))
+}
+
+#[derive(Deserialize)]
+struct UsageReport {
+    device: String,
+    days: Vec<usage::UsageRow>,
+}
+
+/// AVA's report of its agents' usage in the project, from one Mac: whole days, sent again as they grow. Members and
+/// viewers report; when the server does not collect usage, the report is dropped.
+async fn report_usage(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<UsageReport>,
+) -> Result<StatusCode, ApiError> {
+    let (login, _) = s.login(&headers).await?;
+    s.role(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    if body.device.is_empty() || body.device.len() > 128 {
+        return Err(bad("A report names its device."));
+    }
+    if body.days.len() > 5000 {
+        return Err(bad("Too many rows in one report."));
+    }
+    for row in &body.days {
+        let short = |text: &str| !text.is_empty() && text.len() <= 100;
+        if !usage::valid_day(&row.day) || !short(&row.agent) || !short(&row.model) {
+            return Err(bad("Each row has a day (YYYY-MM-DD), an agent and a model."));
+        }
+        if !row.cost.is_finite() || row.cost < 0.0 {
+            return Err(bad("A cost is a positive number."));
+        }
+    }
+    if !s.db.collects_usage().map_err(ApiError::internal)? {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    s.db.record_usage(&id, &login, &body.device, &body.days)
+        .map_err(ApiError::internal)?;
+    s.usage_changed(&id);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -1625,5 +1687,85 @@ mod tests {
         let (token, _) = admin::test_session(&state, "alice");
         let (_, html) = admin_page(&app, "/admin", Some(&token), None).await;
         assert!(!html.contains("<script>") && html.contains("&lt;script&gt;"));
+    }
+
+    fn usage_report(device: &str, cost: f64) -> Value {
+        json!({ "device": device, "days": [{
+            "day": "2026-12-10", "agent": "claude", "model": "claude-opus-5-5",
+            "requests": 3, "input": 10, "output": 20, "cacheRead": 0, "cacheWrite": 0, "cost": cost
+        }] })
+    }
+
+    #[tokio::test]
+    async fn usage_adds_devices_and_never_drops() {
+        let state = AppState::new(Db::open(":memory:").unwrap(), fixed());
+        let app = router(state.clone());
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "tb", Value::Null).await;
+        assert_eq!(snapshot["collectsUsage"], true);
+        let uri = format!("/projects/{id}/usage");
+        let (status, _) = call(&app, "PUT", &uri, "tb", usage_report("mac-1", 2.0)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        call(&app, "PUT", &uri, "tb", usage_report("mac-2", 1.0)).await;
+        call(&app, "PUT", &uri, "tb", usage_report("mac-1", 0.5)).await;
+        let rows = state.db.usage(&usage::UsageFilter::default()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!((rows[0].cost - 3.0).abs() < 1e-9);
+        assert_eq!(rows[0].login.as_deref(), Some("bob"));
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &uri,
+            "tb",
+            json!({ "device": "m", "days": [{
+            "day": "yesterday", "agent": "claude", "model": "x" }] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn usage_needs_membership() {
+        let state = AppState::new(Db::open(":memory:").unwrap(), fixed());
+        let app = router(state.clone());
+        let (_, created) = call(
+            &app,
+            "POST",
+            "/projects",
+            "ta",
+            json!({ "name": "Store", "repo": "halden/store" }),
+        )
+        .await;
+        let id = created["id"].as_str().unwrap();
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/usage"),
+            "tb",
+            usage_report("m", 1.0),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(state.db.usage(&usage::UsageFilter::default()).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn usage_off_stores_nothing() {
+        let state = AppState::new(Db::open(":memory:").unwrap(), fixed());
+        let app = router(state.clone());
+        let id = shared(&app).await;
+        state.db.set_collects_usage(false).unwrap();
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "tb", Value::Null).await;
+        assert_eq!(snapshot["collectsUsage"], false);
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/usage"),
+            "tb",
+            usage_report("m", 1.0),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(state.db.usage(&usage::UsageFilter::default()).unwrap().is_empty());
     }
 }
