@@ -193,6 +193,9 @@ importers:
       '@ava/theme':
         specifier: workspace:*
         version: link:../../packages/theme
+      '@ava/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@codemirror/autocomplete':
         specifier: ^6.20.4
         version: 6.20.4
@@ -413,6 +416,22 @@ importers:
         version: 5.3.1
 
   packages/typescript: {}
+
+  packages/ui:
+    dependencies:
+      lucide-react:
+        specifier: 1.77.0
+        version: 1.77.0(@types/react@19.3.3)(react@19.3.1)
+    devDependencies:
+      '@ava/typescript':
+        specifier: workspace:*
+        version: link:../typescript
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.3
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
 packages:
 

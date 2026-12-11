@@ -41,6 +41,7 @@ desktop groups its agents' usage by shared project and sends daily aggregates.
 ### Task 1: `packages/ui` (`@ava/ui`) and shared CSS
 
 **Files:**
+
 - Create: `packages/ui/package.json`, `packages/ui/tsconfig.json`, `packages/ui/src/index.ts`,
   `packages/ui/src/types.ts`, `packages/ui/src/{ui,Plates,ProviderIcon,AgentMark,BotAvatar,botFaces,StatusIcon,
   PriorityIcon,TaskTypeIcon,Skeleton,Motion,GitHubMark,colors}.tsx` (moved), `packages/ui/src/assets/*` (agent logos).
@@ -52,13 +53,14 @@ desktop groups its agents' usage by shared project and sends daily aggregates.
   adds `@source "../../../packages/ui/src"`.
 
 **Interfaces:**
+
 - Produces: `@ava/ui` exports `Button`, `Input`, `Select` (ui.tsx), `Plate`, `PlateRow` (Plates), `AgentMark`,
   `ProviderIcon`, `BotAvatar`, `StatusIcon`, `PriorityIcon`, `TaskTypeIcon`, `Skeleton`, `GitHubMark`, `inkFor`,
   `COLORS`, types `AgentKind`, `Presence`, `TaskStatus`, `TaskPriority`, `TaskType`, `BotLook`.
 
 - [ ] Move the files, keep behaviour identical; `BotAvatar` takes presence labels as constants inside the package.
 - [ ] `pnpm check-types && pnpm lint` pass; `pnpm dev:web` renders the Team view and a task card as before
-  (screenshot).
+      (screenshot).
 - [ ] Commit `♻️ ui: AVA's shared components in packages/ui`.
 
 ### Task 2: Server usage (storage, endpoint, collection switch)
@@ -66,6 +68,7 @@ desktop groups its agents' usage by shared project and sends daily aggregates.
 **Files:** Modify `apps/sync-server/src/db.rs`, `apps/sync-server/src/lib.rs`; tests in `lib.rs`'s test module.
 
 **Interfaces:**
+
 - Produces (db): `usage` table `(project_id, login, device, day TEXT, agent, model, requests, input, output,
   cache_read, cache_write, cost REAL, PRIMARY KEY(project_id, login, device, day, agent, model))`;
   `Db::record_usage(project, login, device, rows: &[UsageRow]) -> Result<()>` (per column `MAX(old, new)`);
@@ -77,8 +80,8 @@ desktop groups its agents' usage by shared project and sends daily aggregates.
   within the last 40 days; snapshot gets `"collectsUsage": bool`.
 
 - [ ] Tests: `usage_adds_devices_and_never_drops` (two devices sum; resend same device smaller → unchanged; larger →
-  raised), `usage_needs_membership` (non-member 403), `usage_off_stores_nothing` (collection off → 204, `usage()`
-  empty, snapshot `collectsUsage: false`).
+      raised), `usage_needs_membership` (non-member 403), `usage_off_stores_nothing` (collection off → 204, `usage()`
+      empty, snapshot `collectsUsage: false`).
 - [ ] Implement; `cargo test -p ava-sync` passes. Commit `✨ sync server: agents' usage per project`.
 
 ### Task 3: Admin JSON API and live stream
@@ -87,6 +90,7 @@ desktop groups its agents' usage by shared project and sends daily aggregates.
 modify `lib.rs` (routes, `admin_events` broadcast channel published on task updates, claims, audit, usage).
 
 **Interfaces:**
+
 - `GET /api/admin/state` → `{ mode: "dev"|"setup"|"signin"|"admin", login?, owner?, csrf? }` (no auth).
 - `POST /api/admin/setup {code}` → starts device flow; `POST /api/admin/login` → starts device flow;
   `GET /api/admin/device` → `{ status: "pending"|"done"|"failed", userCode, verificationUri, error? }`;
@@ -100,7 +104,7 @@ modify `lib.rs` (routes, `admin_events` broadcast channel published on task upda
   taskTitle?, from?, to?, detail? }`, built from the audit table, tasks' `activity` arrays and current claims.
 
 - [ ] Tests: unauthenticated reads 401; write without CSRF 403; dev mode reads as `dev`; setup-required 409; overview
-  counts; costs filter by project and login; activity merges audit and task entries newest first.
+      counts; costs filter by project and login; activity merges audit and task entries newest first.
 - [ ] Implement; tests pass. Commit `✨ sync server: the console's API`.
 
 ### Task 4: Serving the console
@@ -126,7 +130,7 @@ Settings}.tsx,src/parts/*}`.
   live; empty states and skeletons.
 - Dev: `pnpm --filter @ava/console dev` proxies `/api` to `http://127.0.0.1:9140`.
 - [ ] `pnpm check-types`, `pnpm lint` pass; screenshots of each page against a dev server with sample data
-  (`AVA_SYNC_DEV_TOKENS`, seeded through the client API) look right.
+      (`AVA_SYNC_DEV_TOKENS`, seeded through the client API) look right.
 - [ ] Commit `✨ console: the sync server's dashboard`.
 
 ### Task 6: AVA reports usage
@@ -137,12 +141,12 @@ snapshot said `collectsUsage`), a `device_id()` helper (SHA-256 of `IOPlatformUU
 `apps/desktop/src/components/…` Settings › Sharing line.
 
 - [ ] Tests: `project_days` assigns a request to the project whose folder (or service folder, or session worktree)
-  contains its cwd, longest match first; requests outside every shared project are left out; costs sum per
-  (day, agent, model).
+      contains its cwd, longest match first; requests outside every shared project are left out; costs sum per
+      (day, agent, model).
 - [ ] Implement; tests pass. Commit `✨ sharing: agents' usage goes to the project's server`.
 
 ### Task 7: Docs, release, deploy
 
 - [ ] `AGENTS.md` (console, packages/ui), `docs/HANDOFF.md`, `apps/sync-server/README.md`, `CHANGELOG.md` entry.
 - [ ] All checks; release the next free `0.5.0-exp.N`; redeploy `ava-sync` on Railway from a clean worktree of
-  `origin/experimental`; check `/health` and the console.
+      `origin/experimental`; check `/health` and the console.

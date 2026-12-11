@@ -1,0 +1,64 @@
+/**
+ * The types and constants the shared components read. The desktop's `lib/api.ts`, `lib/tasks.ts` and
+ * `lib/workforce.ts` re-export them, so both apps speak of the same agents, tasks and bots.
+ */
+
+export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
+
+export const AGENT_NAMES: Record<AgentKind, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+  kilo: 'Kilo',
+};
+
+export type Presence = 'working' | 'waiting' | 'blocked' | 'idle' | 'offline';
+
+export const PRESENCE_LABEL: Record<Presence | 'disabled', string> = {
+  working: 'Working',
+  waiting: 'Waiting for you',
+  blocked: 'Blocked',
+  idle: 'Idle',
+  offline: 'Offline',
+  disabled: 'Off here',
+};
+
+/** The dot's colour: tokens only. */
+export const PRESENCE_DOT: Record<Presence | 'disabled', string> = {
+  working: 'bg-accent',
+  waiting: 'bg-warning',
+  blocked: 'bg-danger',
+  idle: 'bg-faint',
+  offline: 'bg-border-strong',
+  disabled: 'bg-border-strong',
+};
+
+export type TaskStatus =
+  | 'backlog'
+  | 'draft'
+  | 'todo'
+  | 'inProgress'
+  | 'inTesting'
+  | 'inReview'
+  | 'waitingForMerge'
+  | 'done';
+
+export type TaskType = 'epic' | 'feature' | 'bug' | 'chore' | 'improvement';
+
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
+
+/** What a task can be, the default (feature) first. Icons and colours: `TaskTypeIcon`. */
+export const TASK_TYPES: { id: TaskType; label: string }[] = [
+  { id: 'feature', label: 'Feature' },
+  { id: 'bug', label: 'Bug' },
+  { id: 'improvement', label: 'Improvement' },
+  { id: 'chore', label: 'Chore' },
+  { id: 'epic', label: 'Epic' },
+];
+
+/**
+ * A bot as its avatar and its mark read it. `emoji` shows when its avatar is `emoji`; `avatar` is `<style>:<seed>` for
+ * a drawn face (`botFaces.tsx`), a `data:image/…` URL, or `emoji`; `color` is one of the cover colours.
+ */
+export type BotLook = { id: string; name: string; emoji: string; color: string; avatar?: string };

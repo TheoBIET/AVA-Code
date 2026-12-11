@@ -1,5 +1,9 @@
 @import 'tailwindcss';
 @import '@ava/theme/theme.css';
+@import '@ava/theme/kit.css';
+
+/* The shared components (`@ava/ui`) live outside this app: Tailwind scans them too. */
+@source '../../../packages/ui/src';
 
 html,
 body,
@@ -36,11 +40,6 @@ body {
   font-size: 13px;
   line-height: 1.5;
   font-feature-settings: 'cv11', 'ss01';
-}
-
-/* Numbers that line up: counts, times, percentages. */
-.num {
-  font-variant-numeric: tabular-nums;
 }
 
 input,
@@ -231,162 +230,6 @@ textarea {
 }
 
 /*
- * Icons, logos and avatars are squircles, never circles or rounded squares: the same superellipse mask as Matepedia's
- * `mask-squircle`. Borders and padding inside the element follow the curve.
- */
-@utility squircle {
-  -webkit-mask-image: url("data:image/svg+xml,%3csvg width='200' height='200' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M100 0C20 0 0 20 0 100s20 100 100 100 100-20 100-100S180 0 100 0Z'/%3e%3c/svg%3e");
-  mask-image: url("data:image/svg+xml,%3csvg width='200' height='200' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M100 0C20 0 0 20 0 100s20 100 100 100 100-20 100-100S180 0 100 0Z'/%3e%3c/svg%3e");
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
-/*
- * Motion: short and small, never in the way (DESIGN.md › Motion). Hover 120 ms, a press scales to .97 on a small
- * spring, menus lift in 260 ms, the Settings sheet rises in 340 ms and leaves in 150 ms, the project's light
- * cross-fades in 700 ms. All of it off under reduced motion.
- */
-@theme {
-  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
-  --ease-in-quick: cubic-bezier(0.5, 0, 0.75, 0);
-  /* Backwards only: a fill that outlives the entrance keeps the view composited, and glass inside it stops blurring. */
-  --animate-enter: ava-enter 200ms var(--ease-out-soft) backwards;
-  --animate-pop: ava-lift 260ms var(--ease-out-soft) both;
-  --animate-lift: ava-lift 260ms var(--ease-out-soft) both;
-  --animate-fade: ava-fade 160ms ease-out both;
-  --animate-slide-in: ava-slide-in 220ms var(--ease-out-soft) both;
-  --animate-sheet: ava-sheet 340ms var(--ease-out-soft) both;
-  --animate-sheet-out: ava-sheet-out 150ms var(--ease-in-quick) both;
-  --animate-fade-out: ava-fade-out 150ms var(--ease-in-quick) both;
-
-  @keyframes ava-enter {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-  }
-  @keyframes ava-lift {
-    from {
-      opacity: 0;
-      transform: translateY(4px) scale(0.97);
-      filter: blur(4px);
-    }
-  }
-  @keyframes ava-fade {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes ava-fade-out {
-    to {
-      opacity: 0;
-    }
-  }
-  @keyframes ava-slide-in {
-    from {
-      opacity: 0;
-      transform: translateX(10px);
-    }
-  }
-  @keyframes ava-sheet {
-    from {
-      opacity: 0;
-      transform: translateY(10px) scale(0.965);
-      filter: blur(8px);
-    }
-    70% {
-      transform: translateY(-1px) scale(1.004);
-    }
-  }
-  @keyframes ava-sheet-out {
-    to {
-      opacity: 0;
-      transform: translateY(6px) scale(0.98);
-    }
-  }
-  /* An indefinite progress bar's moving third. */
-  @keyframes ava-slide {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(300%);
-    }
-  }
-}
-
-/* A control that answers a press: colours in 120 ms, a scale to .97 on a small spring. */
-@utility press {
-  transition:
-    background-color 120ms var(--ease-out-soft),
-    color 120ms var(--ease-out-soft),
-    border-color 120ms var(--ease-out-soft),
-    box-shadow 120ms var(--ease-out-soft),
-    opacity 120ms var(--ease-out-soft),
-    transform 160ms var(--ease-spring);
-  &:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-}
-
-/*
- * Glass, only for what floats: the sidebar, menus, the Settings sheet. A tint with a faint sheen from the light's
- * side, frosted, a specular rim bright at the top left (dark) and a deeper shadow (light). The element must be
- * positioned (relative, absolute or fixed): the rim is drawn over it. Solid when macOS reduces transparency or the
- * user turns translucency off (`data-translucency` on <html>).
- */
-@utility glass {
-  background: linear-gradient(180deg, var(--ava-sheen), transparent 120px), var(--ava-glass);
-  backdrop-filter: blur(28px) saturate(170%);
-  box-shadow:
-    0 1px 1px var(--ava-glass-contact),
-    0 18px 40px -14px var(--ava-glass-depth),
-    0 3px 8px -3px var(--ava-glass-depth);
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    border-radius: inherit;
-    padding: 1px;
-    background: linear-gradient(
-      155deg,
-      var(--ava-rim) 0%,
-      var(--ava-rim-fade) 28%,
-      var(--ava-rim-fade) 72%,
-      color-mix(in oklab, var(--ava-rim) 40%, transparent) 100%
-    );
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
-    pointer-events: none;
-  }
-}
-/* The same frost, denser: menus and popovers, where text must read over anything. */
-@utility glass-strong {
-  background: var(--ava-glass-strong);
-}
-/* Subtle: the same frost, denser, so less of what lies under it shows through. */
-:root[data-translucency='subtle'] .glass {
-  background: linear-gradient(180deg, var(--ava-sheen), transparent 120px), var(--ava-glass-strong);
-}
-:root[data-translucency='solid'] .glass {
-  background: var(--color-panel);
-  backdrop-filter: none;
-}
-@media (prefers-reduced-transparency: reduce) {
-  .glass {
-    background: var(--color-panel);
-    backdrop-filter: none;
-  }
-}
-
-/*
  * Project light: the window takes a soft wash of the current project's colour (`--ava-project`, set by App), one
  * source at the top left where the glass rims catch it. Registered as a colour, it cross-fades on a project switch.
  */
@@ -456,34 +299,7 @@ textarea {
   --spacing-row-setting: var(--ava-row-setting);
 }
 
-/*
- * Skeletons: the shape of what loads, with a faint light passing over it. Lists that arrive rise in one after the
- * other, 30ms apart, the first eight only.
- */
-.skeleton {
-  position: relative;
-  overflow: hidden;
-  border-radius: 6px;
-  background: color-mix(in oklab, var(--color-hover) 80%, transparent);
-}
-.skeleton::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  transform: translateX(-100%);
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in oklab, var(--color-foreground) 5%, transparent),
-    transparent
-  );
-  animation: ava-shimmer 1.6s var(--ease-out-soft) infinite;
-}
-@keyframes ava-shimmer {
-  to {
-    transform: translateX(100%);
-  }
-}
+/* Lists that arrive rise in one after the other, 30ms apart, the first eight only. */
 .stagger > * {
   animation: ava-enter 220ms var(--ease-out-soft) both;
 }
@@ -620,78 +436,6 @@ textarea {
   }
 }
 
-/*
- * Arrival (components/Motion.tsx): a block settles in out of a soft blur when first scrolled into view, its charts draw
- * in with it, and numbers roll like an odometer. Each plays once; at rest nothing moves. Transitions only, no fill:
- * once settled the block is not composited, so glass inside it keeps its blur.
- */
-.reveal {
-  opacity: 0;
-  transform: translateY(10px);
-  filter: blur(3px);
-}
-.reveal:empty {
-  display: none;
-}
-.reveal[data-seen] {
-  opacity: 1;
-  transform: none;
-  filter: none;
-  transition:
-    opacity 480ms var(--ease-out-soft) var(--reveal-delay, 0ms),
-    transform 620ms var(--ease-out-soft) var(--reveal-delay, 0ms),
-    filter 480ms var(--ease-out-soft) var(--reveal-delay, 0ms);
-}
-.draw-y,
-.draw-x {
-  /* The bars' own hover (dimming the others) and value changes keep their quick transitions. */
-  transition:
-    transform 760ms var(--ease-out-soft) calc(var(--reveal-delay, 0ms) + 120ms + var(--draw-i, 0) * 32ms),
-    opacity 200ms var(--ease-out-soft),
-    filter 200ms var(--ease-out-soft),
-    width 500ms var(--ease-out-soft),
-    height 300ms var(--ease-out-soft);
-}
-.draw-y {
-  transform: scaleY(0);
-  transform-origin: bottom;
-}
-.draw-x {
-  transform: scaleX(0);
-  transform-origin: left;
-}
-[data-seen] .draw-y,
-[data-seen] .draw-x,
-.draw-y[data-seen],
-.draw-x[data-seen] {
-  transform: none;
-}
-.roll-digit {
-  display: inline-block;
-  height: 1lh;
-  overflow: hidden;
-}
-.roll-strip {
-  /* Copying takes the number from its hidden text, not the ten digits of every column. */
-  user-select: none;
-  display: flex;
-  flex-direction: column;
-  transform: translateY(calc(var(--roll-to, 0) * -1lh));
-  transition: transform 1100ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--roll-i, 1) * 45ms);
-}
-.roll-strip > span {
-  height: 1lh;
-}
-@media (prefers-reduced-motion: reduce) {
-  .reveal,
-  .draw-y,
-  .draw-x {
-    opacity: 1;
-    transform: none;
-    filter: none;
-  }
-}
-
 /* Edit mode of the profile: blocks jiggle a little, as icons on a home screen. Off for those who ask for less motion. */
 @keyframes ava-fill {
   from {
@@ -723,44 +467,6 @@ textarea {
   }
   .jiggle-b {
     animation: ava-jiggle-b 0.3s ease-in-out infinite alternate;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
-    animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
-  }
-  /* No scale on press, no pulse: only colour changes stay. */
-  .press:active {
-    transform: none !important;
-  }
-  .creature-pulse::after {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-}
-
-/* An agent that waits for you: a ring breathes out of its badge, the one call for attention on screen. */
-.creature-pulse::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 1.5px solid var(--color-warning);
-  opacity: 0;
-  animation: ava-breathe 2.4s var(--ease-out-soft) infinite;
-}
-@keyframes ava-breathe {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.7;
-  }
-  100% {
-    transform: scale(1.5);
-    opacity: 0;
   }
 }
 

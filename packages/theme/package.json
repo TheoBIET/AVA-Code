@@ -2,11 +2,12 @@
   "name": "@ava/theme",
   "version": "0.0.0",
   "private": true,
-  "description": "Ava's visual identity for Tailwind 4: fonts and colour tokens (light and dark)",
+  "description": "Ava's visual identity for Tailwind 4: fonts, colour tokens (light and dark) and the shared utilities (kit.css)",
   "license": "UNLICENSED",
   "exports": {
     "./theme.css": "./theme.css",
-    "./themes.css": "./themes.css"
+    "./themes.css": "./themes.css",
+    "./kit.css": "./kit.css"
   },
   "dependencies": {
     "@fontsource-variable/fira-code": "^5.3.1",

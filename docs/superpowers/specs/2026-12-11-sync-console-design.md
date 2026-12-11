@@ -65,7 +65,7 @@ server's projects, filterable by project and by user.
 - Strict CSP: scripts from the server itself only (`script-src 'self'`), no inline script, `frame-ancestors 'none'`.
 - Admin sessions stay as today (database, hashed token in an `HttpOnly` cookie, 12 h, CSRF token on every write).
 - The claim flow and its warnings stay: an unowned server prints a setup code; whoever enters it and signs in owns it.
-- `AVA_SYNC_DEV_TOKENS` (open mode) keeps working for local tries. *(Call made in the design)* There the console is
+- `AVA_SYNC_DEV_TOKENS` (open mode) keeps working for local tries. _(Call made in the design)_ There the console is
   open without signing in, as a development admin, under a "Development mode" banner: the mode is for one Mac and
   already lets anyone with a token act as anyone; it makes the console quick to develop and screenshot.
 - AGENTS.md rules: English for code and docs, gitmoji commits, `pnpm format:check`, `lint`, `check-types`, clippy and
@@ -121,14 +121,14 @@ server's projects, filterable by project and by user.
   with GitHub; the login comes from GitHub, never from the body). Only a member of the project may report for it.
 - Body: the machine it comes from and the person's daily aggregates for that project: `{ device, days: [{ day, agent,
   model, requests, input, output, cacheRead, cacheWrite, cost }] }`, the last 35 days at most.
-- *(Call made in the design)* One person may work on several Macs, each reading only its own agents' logs: the server
+- _(Call made in the design)_ One person may work on several Macs, each reading only its own agents' logs: the server
   keys usage by (project, login, device, day, agent, model) and adds devices up. `device` is a hash of the Mac's
   hardware UUID, so the stable and experimental builds of AVA on one Mac report as one device and never count twice.
-- *(Call made in the design)* A report never lowers what the server has: per key, each figure keeps the higher of the
+- _(Call made in the design)_ A report never lowers what the server has: per key, each figure keeps the higher of the
   stored and the received value. Figures can only shrink on the client (a deleted session's worktree is no longer
   matched, Claude Code drops logs after about 30 days), and those losses must not erase recorded cost. A resend never
   counts twice.
-- *(Call made in the design)* The project snapshot AVA already reads says whether the server collects usage
+- _(Call made in the design)_ The project snapshot AVA already reads says whether the server collects usage
   (`collectsUsage`). A missing flag (an older server) means "do not send". When collection is off, the endpoint
   answers without storing, and AVA does not send.
 - AVA (desktop): a new function in `usage.rs` groups the agents' requests by (folder → project, day, agent, model).

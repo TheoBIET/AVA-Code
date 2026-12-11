@@ -1,3 +1,4 @@
+import type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
@@ -6,6 +7,10 @@ import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
+
+// The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
+export { AGENT_NAMES } from '@ava/ui/types.ts';
+export type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
 /** What an AI provider of the Code tab can do (`ai.rs`): the editor offers only these. */
@@ -424,16 +429,6 @@ export type HermesOverview = {
   pendingSkills: { id: string; action: string; summary: string }[];
 };
 
-export type TaskStatus =
-  | 'backlog'
-  | 'draft'
-  | 'todo'
-  | 'inProgress'
-  | 'inTesting'
-  | 'inReview'
-  | 'waitingForMerge'
-  | 'done';
-
 /** Seconds by language, by file (from the project's folder) and by branch. */
 export type TimeDetail = {
   languages: Record<string, number>;
@@ -583,10 +578,6 @@ export type NewPerson = { name: string; login?: string | null; avatarUrl?: strin
 
 /** A GitHub account seen on the project's repositories. */
 export type GitHubPerson = { login: string; name: string | null; avatarUrl: string };
-
-export type TaskType = 'epic' | 'feature' | 'bug' | 'chore' | 'improvement';
-
-export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
 /** Mirrors `tasks::MAX_DEPTH` in the backend. */
 export const MAX_TASK_DEPTH = 2;
@@ -831,8 +822,6 @@ export type AgentEvent = {
   taskId: string | null;
   to: string | null;
 };
-
-export type Presence = 'working' | 'waiting' | 'blocked' | 'idle' | 'offline';
 
 export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
 
@@ -1359,16 +1348,6 @@ export type ChatProcess = {
   /** Seconds since it started. */
   elapsed: number;
   depth: number;
-};
-
-export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
-
-export const AGENT_NAMES: Record<AgentKind, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  antigravity: 'Antigravity',
-  kilo: 'Kilo',
 };
 
 /** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
