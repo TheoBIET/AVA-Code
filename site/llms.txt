@@ -1,0 +1,22 @@
+# AVA Code
+
+> The collaborative agentic OS: a desktop app for macOS and Linux that runs software projects with coding agents. Any
+> agent, one board, one memory.
+
+- Works with Claude Code, Codex, Cursor, Kilo and Antigravity, run with the user's own accounts and subscriptions.
+- A task on the project's board is given to an agent, which works in its own git worktree and branch, moves its card
+  through AVA's MCP server (127.0.0.1:9130/mcp) and comes back for review with a pull request.
+- Each project has an Orchestrator session that creates and gives tasks and starts the team members who work them.
+- Hermes Agent (Nous Research), installed by AVA in Docker, leads the projects, keeps the shared memory and answers on
+  Telegram and Discord.
+- Shared memory: an Obsidian vault with a folder per project, optionally synced to a private GitHub repository.
+- A Code tab with source control, language servers, linters and Ctrl+K inline edits; Claude Code uses AVA as its IDE.
+- AVA Code is built with AVA Code: its backlog is a board in the app, and experimental builds ship every few hours.
+- Free. Data stays in one JSON file on the machine; no token is stored (GitHub goes through the GitHub CLI).
+
+## Links
+
+- Site: https://meetava.dev
+- Source and downloads: https://github.com/TheoBIET/AVA-Code
+- Releases: https://github.com/TheoBIET/AVA-Code/releases
+- Changelog: https://github.com/TheoBIET/AVA-Code/blob/main/CHANGELOG.md
