@@ -24,6 +24,7 @@ import { createPortal } from 'react-dom';
 
 import { type Activity, useActivity } from '@/lib/activity';
 import type { Project, RailEntry } from '@/lib/api';
+import { useCloudflareShown } from '@/lib/cloudflare';
 import { commandShortcut } from '@/lib/commands';
 import { isMac } from '@/lib/platform';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
@@ -146,9 +147,11 @@ export function Sidebar(props: Props) {
   const [integrationServers] = useIntegrationServers(project);
   const mcpWaits = unconnected(integrationServers).length > 0;
 
-  // A project's views, every one of them, always listed. Home lists its own through the views place (`SidebarSlot`).
+  // A project's views, every one of them, always listed (Cloudflare once connected). Home lists its own through the
+  // views place (`SidebarSlot`).
+  const cloudflare = useCloudflareShown(project);
   const nav: NavEntry[] = project
-    ? [...PROJECT_TABS]
+    ? PROJECT_TABS.filter((t) => t.id !== 'cloudflare' || cloudflare)
         .sort((a, b) => viewRank(a.id) - viewRank(b.id))
         .flatMap((t) => {
           if (!t.icon) return [];

@@ -1,5 +1,5 @@
 import { createLucideIcon, type LucideIcon } from 'lucide-react';
-import { type SimpleIcon, siDiscord, siDocker, siGithubcopilot, siOllama, siRailway } from 'simple-icons';
+import { type SimpleIcon, siCloudflare, siDiscord, siDocker, siGithubcopilot, siOllama, siRailway } from 'simple-icons';
 
 import { logoColor } from './techIcons';
 
@@ -13,6 +13,7 @@ function brand(icon: SimpleIcon): LucideIcon {
   ]);
 }
 
+export const CloudflareIcon = brand(siCloudflare);
 export const DiscordIcon = brand(siDiscord);
 export const DockerIcon = brand(siDocker);
 export const GitHubCopilotIcon = brand(siGithubcopilot);

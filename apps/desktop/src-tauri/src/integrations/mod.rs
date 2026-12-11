@@ -261,6 +261,17 @@ pub(crate) fn key(store: &Store, id: &str, key: &str, prefer: impl Fn(&Project) 
         .find_map(|owner| keychain_get(&account(&owner, key)))
 }
 
+/// A key of an integration as a project resolves it, like its terminals: its own, else the global one.
+pub(crate) fn resolved_key(store: &Store, project_id: &str, id: &str, key: &str) -> Option<String> {
+    let owner = store.read(|d| {
+        resolve(d, project_id)
+            .into_iter()
+            .find(|r| r.id == id && r.keys.iter().any(|k| k == key))
+            .map(|r| r.owner(project_id).to_owned())
+    })?;
+    keychain_get(&account(&owner, key))
+}
+
 /// A global key's value, for Hermes.
 pub(crate) fn global_value(key: &str) -> Option<String> {
     keychain_get(&account(GLOBAL, key))

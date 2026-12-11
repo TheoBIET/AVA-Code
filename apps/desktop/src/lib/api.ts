@@ -1,6 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
+import type { CloudflareBackend } from './cloudflare';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
@@ -668,6 +669,8 @@ export type Project = {
   repoFocus?: string | null;
   /** Its folder holds the clones of its repositories (a project of several), rather than being one of them. */
   parentFolder?: boolean;
+  /** The Cloudflare zone picked in its Cloudflare tab; absent or null matches one from its website. */
+  cloudflareZoneId?: string | null;
 };
 
 /** An identity independent of the agent that runs it: a Developer, a Reviewer… */
@@ -1509,7 +1512,7 @@ export type Port = {
   external: boolean;
 };
 
-export type Backend = {
+export type Backend = CloudflareBackend & {
   listProjects: () => Promise<Project[]>;
   projectRail: () => Promise<RailEntry[]>;
   /** Saves the rail; the projects take its order. */
@@ -2327,6 +2330,33 @@ const tauriBackend: Backend = {
   railwayDeploymentAction: (railwayProjectId, deploymentId, action) =>
     invoke('railway_deployment_action', { projectId: railwayProjectId, deploymentId, action }),
   setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
+  cloudflareConnected: (projectId) => invoke('cloudflare_connected', { projectId }),
+  cloudflareZones: (projectId) => invoke('cloudflare_zones', { projectId }),
+  setCloudflareZone: (projectId, zoneId) => invoke('set_cloudflare_zone', { projectId, zoneId }),
+  cloudflareZone: (projectId, zoneId) => invoke('cloudflare_zone', { projectId, zoneId }),
+  cloudflareAnalytics: (projectId, zoneId, days) => invoke('cloudflare_analytics', { projectId, zoneId, days }),
+  cloudflareSetSetting: (projectId, zoneId, setting, value) =>
+    invoke('cloudflare_set_setting', { projectId, zoneId, setting, value }),
+  cloudflarePurge: (projectId, zoneId, urls) => invoke('cloudflare_purge', { projectId, zoneId, urls }),
+  cloudflareDns: (projectId, zoneId) => invoke('cloudflare_dns', { projectId, zoneId }),
+  cloudflareDnsSave: (projectId, zoneId, record) => invoke('cloudflare_dns_save', { projectId, zoneId, record }),
+  cloudflareDnsDelete: (projectId, zoneId, recordId) =>
+    invoke('cloudflare_dns_delete', { projectId, zoneId, recordId }),
+  cloudflareBuckets: (projectId, accountId) => invoke('cloudflare_buckets', { projectId, accountId }),
+  cloudflareBucketCreate: (projectId, accountId, name, location) =>
+    invoke('cloudflare_bucket_create', { projectId, accountId, name, location }),
+  cloudflareBucketUrl: (projectId, accountId, bucket) =>
+    invoke('cloudflare_bucket_url', { projectId, accountId, bucket }),
+  cloudflareObjects: (projectId, accountId, bucket, prefix, cursor) =>
+    invoke('cloudflare_objects', { projectId, accountId, bucket, prefix, cursor }),
+  cloudflareObjectUpload: (projectId, accountId, bucket, key, data, contentType) =>
+    invoke('cloudflare_object_upload', { projectId, accountId, bucket, key, data, contentType }),
+  cloudflareObjectDownload: (projectId, accountId, bucket, key) =>
+    invoke('cloudflare_object_download', { projectId, accountId, bucket, key }),
+  cloudflareObjectDelete: (projectId, accountId, bucket, key) =>
+    invoke('cloudflare_object_delete', { projectId, accountId, bucket, key }),
+  cloudflareWorkers: (projectId, accountId, zoneId, zoneName) =>
+    invoke('cloudflare_workers', { projectId, accountId, zoneId, zoneName }),
   integrationsGlobal: () => invoke('integrations_global'),
   integrationConnect: (projectId, id, keys) => invoke('integration_connect', { projectId, id, keys }),
   integrationDisconnect: (projectId, id) => invoke('integration_disconnect', { projectId, id }),

@@ -59,6 +59,7 @@ import {
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
+import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
   ICONS,
   SESSIONS,
@@ -2483,6 +2484,19 @@ const sampleBackend: Backend = {
   },
   setRailwayProject: async (projectId, railwayProjectId) => {
     const next = save({ ...find(projectId), railwayProjectId });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
+  ...sampleCloudflare,
+  cloudflareConnected: async (projectId) => resolveSample(projectId).some((i) => i.id === 'cloudflare'),
+  cloudflareZones: async (projectId) => {
+    await delay();
+    const project = find(projectId);
+    const picked = project.cloudflareZoneId ?? null;
+    const zoneId = picked ?? sampleZoneFor(project.website);
+    return { zones: SAMPLE_ZONES, zoneId, matched: !picked && zoneId !== null };
+  },
+  setCloudflareZone: async (projectId, cloudflareZoneId) => {
+    const next = save({ ...find(projectId), cloudflareZoneId });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   integrationsGlobal: async () => {

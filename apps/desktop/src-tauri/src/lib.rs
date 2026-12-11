@@ -9,6 +9,7 @@ mod board;
 mod bots;
 mod browser;
 mod chat;
+mod cloudflare;
 mod code;
 mod commit;
 mod complete;
@@ -403,6 +404,24 @@ pub fn run() {
             railway::railway_service_metrics,
             railway::railway_deployment_action,
             railway::set_railway_project,
+            cloudflare::cloudflare_connected,
+            cloudflare::cloudflare_zones,
+            cloudflare::set_cloudflare_zone,
+            cloudflare::cloudflare_zone,
+            cloudflare::cloudflare_analytics,
+            cloudflare::cloudflare_set_setting,
+            cloudflare::cloudflare_purge,
+            cloudflare::cloudflare_dns,
+            cloudflare::cloudflare_dns_save,
+            cloudflare::cloudflare_dns_delete,
+            cloudflare::cloudflare_buckets,
+            cloudflare::cloudflare_bucket_create,
+            cloudflare::cloudflare_bucket_url,
+            cloudflare::cloudflare_objects,
+            cloudflare::cloudflare_object_upload,
+            cloudflare::cloudflare_object_download,
+            cloudflare::cloudflare_object_delete,
+            cloudflare::cloudflare_workers,
             discord::discord_presence,
             commit::commit_skill,
             commit::generate_commit_message,

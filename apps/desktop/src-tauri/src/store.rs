@@ -153,6 +153,9 @@ pub struct Project {
     /// Its folder holds the clones of its repositories (a project of several), rather than being one of them.
     #[serde(default)]
     pub parent_folder: bool,
+    /// The Cloudflare zone picked in its Cloudflare tab; `None` matches one from its website.
+    #[serde(default)]
+    pub cloudflare_zone_id: Option<String>,
 }
 
 /// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
@@ -308,6 +311,7 @@ mod tests {
                     org: None,
                     repo_focus: None,
                     parent_folder: false,
+                    cloudflare_zone_id: None,
                 });
                 Ok(())
             })

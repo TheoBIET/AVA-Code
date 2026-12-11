@@ -16,6 +16,7 @@ import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction,
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
+import { useCloudflareShown } from '@/lib/cloudflare';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
@@ -42,6 +43,7 @@ import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
+import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
 import { McpView } from './McpView';
@@ -100,8 +102,9 @@ export function ProjectView({
   active,
   onJoinShared,
 }: ViewProps) {
-  // Every project has a Railway tab: unlinked, it offers to link one.
-  const shownTabs = PROJECT_TABS;
+  // Every project has a Railway tab: unlinked, it offers to link one. Cloudflare only once it is connected.
+  const cloudflare = useCloudflareShown(project);
+  const shownTabs = PROJECT_TABS.filter((t) => t.id !== 'cloudflare' || cloudflare);
   const [explorer, setExplorer] = useExplorerOpen();
   // Team holds the members and the room, switched in the title bar; the room's "Open in Team" picks a member.
   const [teamPart, setTeamPart] = usePart('team');
@@ -734,6 +737,7 @@ export function ProjectView({
             )}
             {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
             {tab === 'railway' && <RailwayView project={project} />}
+            {tab === 'cloudflare' && <CloudflareView project={project} />}
             {tab === 'team' && !room && (
               <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
             )}
