@@ -2,7 +2,6 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   ChevronsUpDown,
-  Code2,
   Download,
   GitPullRequest,
   ImageIcon,
@@ -184,10 +183,6 @@ export function ProjectOverview({
     setAll(serviceId === null);
     if (serviceId) void actions.setRepoFocus(project.id, serviceId);
   };
-  const [editor, setEditor] = useState<string | null>(null);
-  useEffect(() => {
-    void api.preferredEditor().then(setEditor);
-  }, []);
   const cover = useSettingValue(COVER_KEY) !== false;
   const userCover = useUserSettingValue(COVER_KEY);
   const scroller = useRef<HTMLDivElement>(null);
@@ -238,9 +233,6 @@ export function ProjectOverview({
             <IconButton label="Open in Terminal" onClick={() => void api.openInTerminal(project.id, '')}>
               <SquareTerminal className="size-4" />
             </IconButton>
-            <Button onClick={() => void api.openInEditor(project.id, '')}>
-              <Code2 /> {editor ? `Open in ${editor}` : 'Open folder'}
-            </Button>
           </TitleBarSlot>
         )}
         <div className="mx-auto flex max-w-[1240px] flex-col gap-7 pt-4 pr-8 pb-12 pl-6">
