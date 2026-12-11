@@ -143,6 +143,7 @@ export function SessionTile({
   mark,
   name,
   detail = null,
+  tag = null,
   said = null,
   title,
   menu,
@@ -154,6 +155,8 @@ export function SessionTile({
   name: string;
   /** The list row's second line: a branch, a date. */
   detail?: ReactNode;
+  /** A small icon before its name in the grid (a session's repository); the list says it in `detail`. */
+  tag?: ReactNode;
   /** The list row's state in a word, and the colour it says it in. */
   said?: { word: string; tone: string } | null;
   /** The tooltip: what the item is, in a line. */
@@ -203,6 +206,7 @@ export function SessionTile({
       {mark(MARK_SIZE[look])}
       {!compact && (
         <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
+          {tag}
           {name}
         </span>
       )}
