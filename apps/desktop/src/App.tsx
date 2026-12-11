@@ -9,7 +9,7 @@ import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
-import { NewProjectDialog } from './components/NewProjectDialog';
+import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { CompanionOverlay } from './components/pets/CompanionOverlay';
 import { ProfileView } from './components/profile/ProfileView';
@@ -178,6 +178,27 @@ export function App() {
           setSettings('project');
         },
       },
+      'separator',
+      {
+        label: 'Add repositories…',
+        onSelect: () => {
+          openProject(project.id, 'overview');
+          requestProject(project.id, 'addRepos');
+        },
+      },
+      project.org
+        ? {
+            label: `Stop following ${project.org.login}`,
+            hint: 'Its services stay',
+            onSelect: () => void actions.linkOrg(project.id, null),
+          }
+        : {
+            label: 'Follow a GitHub organization…',
+            onSelect: () => {
+              openProject(project.id, 'overview');
+              requestProject(project.id, 'followOrg');
+            },
+          },
       ...(website
         ? ([
             'separator',
@@ -300,10 +321,14 @@ export function App() {
   /** The join dialog, with the link it starts from. */
   const [joining, setJoining] = useState<string | null>(null);
 
-  async function createProject(name: string) {
-    const project = await actions.createProject(name, '');
-    if (project) openProject(project.id);
-    return project !== null;
+  /** One repository opens the new project; several, or an organization's, opens it on the repository picker. */
+  async function createProject(name: string, kind: NewProjectKind, owner: string | null) {
+    const project = await actions.createProject(name, '', kind !== 'repo');
+    if (!project) return false;
+    if (owner) await actions.linkOrg(project.id, owner);
+    openProject(project.id, 'overview');
+    if (kind !== 'repo') requestProject(project.id, 'addRepos');
+    return true;
   }
 
   async function openFolder() {
@@ -420,7 +445,16 @@ export function App() {
       )}
 
       {creating && (
-        <NewProjectDialog onCreate={createProject} onOpenFolder={openFolder} onClose={() => setCreating(false)} />
+        <NewProjectDialog
+          connected={Boolean(github.account)}
+          onCreate={createProject}
+          onOpenFolder={openFolder}
+          onOpenSettings={() => {
+            setCreating(false);
+            setSettings('accounts');
+          }}
+          onClose={() => setCreating(false)}
+        />
       )}
 
       {palette && projects && (
@@ -449,6 +483,14 @@ export function App() {
           project={home || profile ? null : (selected ?? null)}
           initial={settings}
           onClose={() => setSettings(null)}
+          onRepos={(id, request) => {
+            if (request === 'unfollowOrg') {
+              void actions.linkOrg(id, null);
+              return;
+            }
+            openProject(id, 'overview');
+            requestProject(id, request);
+          }}
         />
       )}
 

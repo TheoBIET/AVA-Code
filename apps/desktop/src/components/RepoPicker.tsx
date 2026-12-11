@@ -5,6 +5,7 @@ import { api, errorMessage, type GitHubRepo, type NewService } from '@/lib/api';
 import { timeAgo } from '@/lib/time';
 
 import { SkeletonList } from './Skeleton';
+import { Tabs } from './Tabs';
 import { Button } from './ui';
 
 type Props = {
@@ -14,19 +15,37 @@ type Props = {
   onClose: () => void;
   onOpenSettings: () => void;
   connected: boolean;
+  /** An organization's (or account's) repositories, rather than every one the user can reach. */
+  owner?: string | null;
+  /** Ticks them all at first, but the archived ones, the forks and those already added. */
+  preselect?: boolean;
 };
 
-/** The last list loaded, shown at once the next time the picker opens while a fresh one loads. */
-let cachedRepos: GitHubRepo[] | null = null;
+/** The last lists loaded, by owner (`''` for the user's), shown at once while a fresh one loads. */
+const cachedRepos = new Map<string, GitHubRepo[]>();
 
 /** Picks GitHub repositories to turn into services, one service per repository, named after it. */
-export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connected }: Props) {
+export function RepoPicker({
+  linkedUrls,
+  onAdd,
+  onClose,
+  onOpenSettings,
+  connected,
+  owner = null,
+  preselect = false,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [repos, setRepos] = useState<GitHubRepo[] | null>(cachedRepos);
+  // The organization's repositories, or every one the user can reach: services from elsewhere are welcome too.
+  const [scope, setScope] = useState<string | null>(owner);
+  const cacheKey = scope ?? '';
+  const ticking = preselect && scope !== null && scope === owner;
+  const [repos, setRepos] = useState<GitHubRepo[] | null>(cachedRepos.get(cacheKey) ?? null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Set<string>>(() => (repos && ticking ? ticked(repos, linkedUrls) : new Set()));
+  // Ticked for the user until they tick or untick one themselves.
+  const touched = useRef(false);
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
@@ -36,17 +55,21 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
   useEffect(() => {
     if (!connected) return;
     let current = true;
-    api.gitHubRepos().then(
+    setRepos(cachedRepos.get(cacheKey) ?? null);
+    (scope ? api.gitHubOwnerRepos(scope) : api.gitHubRepos()).then(
       (list) => {
-        cachedRepos = list;
-        if (current) setRepos(list);
+        cachedRepos.set(cacheKey, list);
+        if (!current) return;
+        setRepos(list);
+        if (ticking && !touched.current) setPicked(ticked(list, linkedUrls));
       },
       (e: unknown) => current && setError(errorMessage(e)),
     );
     return () => {
       current = false;
     };
-  }, [connected, attempt]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the added ones are read when the list comes
+  }, [connected, attempt, scope, cacheKey, ticking]);
 
   function retry() {
     setError(null);
@@ -59,6 +82,7 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
   }, [repos, query]);
 
   function toggle(url: string) {
+    touched.current = true;
     setPicked((set) => {
       const next = new Set(set);
       if (next.has(url)) next.delete(url);
@@ -68,7 +92,12 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
   }
 
   async function add() {
-    const services = (repos ?? []).filter((r) => picked.has(r.url)).map((r) => ({ name: r.name, repoUrl: r.url }));
+    // Picked in either list: the organization's and all of the user's.
+    const known = new Map([...cachedRepos.values(), repos ?? []].flat().map((r) => [r.url, r]));
+    const services = [...picked].flatMap((url) => {
+      const r = known.get(url);
+      return r ? [{ name: r.name, repoUrl: r.url }] : [];
+    });
     setAdding(true);
     const ok = await onAdd(services);
     setAdding(false);
@@ -89,11 +118,22 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
             <input
               autoFocus
               aria-label="Search repositories"
-              placeholder="Search repositories"
+              placeholder={scope ? `Search the repositories of ${scope}` : 'Search repositories'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="h-full flex-1 bg-transparent text-sm focus:outline-none focus-visible:outline-none"
             />
+            {owner && (
+              <Tabs
+                label="Whose repositories"
+                value={scope ?? ''}
+                options={[
+                  { id: owner, label: owner },
+                  { id: '', label: 'All' },
+                ]}
+                onChange={(id) => setScope(id || null)}
+              />
+            )}
           </div>
 
           <div className="h-[360px] overflow-y-auto p-1.5">
@@ -133,6 +173,8 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
                         <span className="font-medium">{repo.name}</span>
                       </span>
                       {repo.private && <Lock className="size-3.5 shrink-0 text-faint" aria-label="Private" />}
+                      {repo.archived && <Tag>Archived</Tag>}
+                      {repo.fork && <Tag>Fork</Tag>}
                     </span>
                     {repo.description && <span className="truncate text-xs text-muted">{repo.description}</span>}
                   </span>
@@ -145,6 +187,7 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
           <div className="flex h-12 items-center gap-2 border-t border-border px-4">
             <span className="text-muted tabular-nums">
               {picked.size === 0 ? 'Each repository becomes a service named after it.' : `${picked.size} selected`}
+              {ticking && picked.size > 0 && <span className="text-faint"> · archived and forks left out</span>}
             </span>
             <Button variant="ghost" className="ml-auto" onClick={onClose}>
               Cancel
@@ -169,6 +212,17 @@ export function RepoPicker({ linkedUrls, onAdd, onClose, onOpenSettings, connect
         </div>
       )}
     </dialog>
+  );
+}
+
+/** Every repository but the archived ones, the forks and those already added. */
+function ticked(repos: GitHubRepo[], linked: Set<string>): Set<string> {
+  return new Set(repos.filter((r) => !r.archived && !r.fork && !linked.has(r.url)).map((r) => r.url));
+}
+
+function Tag({ children }: { children: string }) {
+  return (
+    <span className="shrink-0 rounded-chip bg-hover px-1.5 text-[11px] leading-[18px] text-muted">{children}</span>
   );
 }
 

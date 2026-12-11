@@ -254,9 +254,9 @@ export function Choices<T extends string>({
   value: T;
   options: readonly Choice<T>[];
   onChange: (value: T) => void;
-  columns?: 2 | 3 | 4;
+  columns?: 1 | 2 | 3 | 4;
 }) {
-  const grid = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4' }[columns];
+  const grid = { 1: '', 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4' }[columns];
   return (
     <div role="radiogroup" aria-label={label} className={`grid gap-2.5 ${grid}`}>
       {options.map((option) => {
