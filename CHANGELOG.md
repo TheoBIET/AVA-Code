@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0-exp.39 (2026-12-11)
+
+- **AVA Code on Linux (Ubuntu, x86_64)**: every release now ships an `.AppImage` and a `.deb`, and Linux copies update themselves. Shortcuts show Ctrl, files open with the system's apps and terminal, the window is opaque instead of glass. Not on Linux yet: dictation (unless `whisper-cli` is installed), integration keys (macOS keychain), iOS simulators; the folder picker needs `zenity`.
+
 ## 0.4.0-exp.38 (2026-12-11)
 
 - **Nicer scrollbars**: thin and rounded, with no grey track, quiet until you hover them; a side column that sticks while you scroll (Overview, Hermes, profile) shows no second bar.
