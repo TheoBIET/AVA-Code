@@ -18,10 +18,13 @@ import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
 import { baseName } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { clonedServices } from '@/lib/repos';
+import type { ProjectActions } from '@/lib/useProjects';
 
 import { CommitBox } from './CommitBox';
 import { FileIcon } from './FileExplorer';
 import { useOverlay } from './Overlay';
+import { RepoSwitcher } from './RepoTools';
 import { Skeleton } from './Skeleton';
 import { IconButton } from './ui';
 
@@ -88,6 +91,7 @@ function unstaging(scm: Scm, paths: string[]): Scm {
  */
 export function SourceControl({
   project,
+  actions,
   refreshKey,
   pickBranch,
   onChanged,
@@ -96,6 +100,7 @@ export function SourceControl({
   onMenu,
 }: {
   project: Project;
+  actions: ProjectActions;
   /** Changes whenever the folder or its git state may have moved: the view reads git again. */
   refreshKey: unknown;
   /** Changes when the branch picker is asked for (the status bar's branch). */
@@ -118,7 +123,10 @@ export function SourceControl({
   const load = useCallback(() => {
     api.scmStatus(project.id).then(setScm, () => setScm(null));
   }, [project.id]);
-  useEffect(() => load(), [load, refreshKey]);
+  // One repository at a time, picked here; a session open is its own repository.
+  const switcher = project.workspace ? null : <RepoSwitcher project={project} actions={actions} />;
+  // Read again when another repository is picked, in a project of several.
+  useEffect(() => load(), [load, refreshKey, project.repoFocus]);
 
   /**
    * Runs a git action, then reads the state again. Staging, unstaging and discarding show at once (`guess`); a failure
@@ -173,7 +181,16 @@ export function SourceControl({
 
   if (scm === undefined) return null;
   if (scm === null) {
-    return <p className="px-3 py-2 text-xs text-muted">This folder is not a git repository.</p>;
+    return (
+      <div className="flex flex-col gap-1.5 px-2">
+        {switcher}
+        <p className="px-1 py-2 text-xs text-muted">
+          {project.parentFolder && clonedServices(project).length === 0
+            ? 'None of the project’s repositories is on this Mac yet: clone them from the overview.'
+            : 'This folder is not a git repository.'}
+        </p>
+      </div>
+    );
   }
 
   const total = scm.staged.length + scm.changes.length + scm.conflicts.length;
@@ -233,6 +250,7 @@ export function SourceControl({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {switcher && <div className="shrink-0 overflow-x-auto px-2 pb-1.5">{switcher}</div>}
       <div className="relative flex shrink-0 items-center gap-1 px-2 pb-1.5">
         <button
           type="button"

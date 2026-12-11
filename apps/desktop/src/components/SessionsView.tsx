@@ -195,7 +195,7 @@ export function useSessionTools(project: Project): {
 }
 
 /** A dialog on the glass, as the confirmations are; Escape or a click beside it closes it. */
-function Sheet({
+export function Sheet({
   title,
   onClose,
   onSubmit,
@@ -307,8 +307,24 @@ function NewSessionDialog({
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
-  const [base, setBase] = useState(data.branch ?? data.branches[0] ?? '');
   const [taskId, setTaskId] = useState('');
+  // A project of several repositories asks which one: the task's service's, else the last used, else the first.
+  const repos = data.repos ?? [];
+  const lastKey = `ava.session.repo.${project.id}`;
+  const [pickedRepo, setRepo] = useState<string | null>(null);
+  const taskService = project.tasks.find((t) => t.id === taskId)?.serviceIds ?? [];
+  const repo =
+    repos.find((r) => r.serviceId !== null && r.serviceId === pickedRepo) ??
+    repos.find((r) => r.serviceId !== null && taskService.includes(r.serviceId)) ??
+    repos.find((r) => r.serviceId !== null && r.serviceId === localStorage.getItem(lastKey)) ??
+    repos[0] ??
+    null;
+  const branches = repo?.branches ?? data.branches;
+  const [pickedBase, setBase] = useState<string | null>(null);
+  const base =
+    pickedBase !== null && branches.includes(pickedBase)
+      ? pickedBase
+      : (repo?.branch ?? data.branch ?? branches[0] ?? '');
   // The first agent installed until one is picked: the list may come after the dialog opens.
   const [picked, setAgent] = useState<AgentKind | null | undefined>(undefined);
   const agent = picked === undefined ? (agents[0] ?? null) : picked;
@@ -319,7 +335,9 @@ function NewSessionDialog({
   async function submit() {
     if (busy) return;
     setBusy(true);
-    const ok = await onCreate({ name: name.trim(), base: base || null, taskId: taskId || null, agent });
+    const serviceId = repos.length > 1 ? (repo?.serviceId ?? null) : null;
+    if (serviceId) localStorage.setItem(lastKey, serviceId);
+    const ok = await onCreate({ name: name.trim(), base: base || null, taskId: taskId || null, agent, serviceId });
     setBusy(false);
     if (ok) onClose();
   }
@@ -352,10 +370,34 @@ function NewSessionDialog({
           onChange={(e) => setName(e.target.value)}
         />
       </label>
+      {repos.length > 1 && (
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1.5 text-xs text-muted">Repository</legend>
+          <div className={`grid gap-1.5 ${repos.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            {repos.map((r) => (
+              <button
+                key={r.path}
+                type="button"
+                aria-pressed={r === repo}
+                title={r.path}
+                onClick={() => setRepo(r.serviceId)}
+                className={`flex h-8 min-w-0 press items-center justify-center gap-1.5 rounded-control border px-2 text-[13px] transition-colors duration-100 ${
+                  r === repo
+                    ? 'border-accent bg-accent/10 text-foreground'
+                    : 'border-border text-muted hover:bg-hover hover:text-foreground'
+                }`}
+              >
+                <GitBranch className="size-3.5 shrink-0" />
+                <span className="truncate">{r.name}</span>
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <label className="flex flex-col gap-1.5">
         <span className="text-xs text-muted">Start from</span>
         <select value={base} onChange={(e) => setBase(e.target.value)} className={`${field} font-mono`}>
-          {data.branches.map((b) => (
+          {branches.map((b) => (
             <option key={b} value={b}>
               {b}
             </option>
@@ -388,7 +430,7 @@ function NewSessionDialog({
         <span>
           Creates the branch <span className="font-mono text-foreground">{branch}</span> in{' '}
           <span className="font-mono text-foreground">
-            {shortPath(data.root)}/{branch}
+            {shortPath(repo?.root ?? data.root)}/{branch}
           </span>
           {agent && `, then opens ${agentName(agent)} there in Terminal${task ? ' with the task' : ''}`}.
         </span>

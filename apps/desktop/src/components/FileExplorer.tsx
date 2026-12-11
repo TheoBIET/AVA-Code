@@ -918,6 +918,7 @@ export function FileExplorer({
       {view === 'changes' && root && (
         <SourceControl
           project={project}
+          actions={actions}
           refreshKey={status}
           onChanged={refresh}
           pickBranch={request?.branches ? request.at : null}

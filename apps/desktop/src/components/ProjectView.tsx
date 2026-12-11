@@ -215,13 +215,15 @@ export function ProjectView({
     void api.scmStatus(project.id).then(
       (scm) =>
         live &&
-        setBranchStatus(scm && { branch: scm.branch, upstream: scm.upstream, ahead: scm.ahead, behind: scm.behind }),
+        setBranchStatus(
+          scm && { branch: scm.branch, upstream: scm.upstream, ahead: scm.ahead, behind: scm.behind, repo: scm.repo },
+        ),
       () => live && setBranchStatus(null),
     );
     return () => {
       live = false;
     };
-  }, [active, project.id, project.path, project.workspace, gitRead]);
+  }, [active, project.id, project.path, project.workspace, project.repoFocus, gitRead]);
   useEffect(() => {
     if (!active || !project.path) return undefined;
     const again = () => setGitRead((n) => n + 1);

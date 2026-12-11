@@ -92,7 +92,7 @@ pub async fn generate_commit_message(
     if !matches!(agent, AgentKind::Claude | AgentKind::Codex | AgentKind::Cursor) {
         return Err(format!("{} cannot write commit messages.", agent.name()));
     }
-    let dir = crate::files::root(&store, &project_id)?;
+    let dir = crate::repos::focus(&store, &project_id)?.root;
     let (program, env) = agents::launch_for(&store, agent, Some(&project_id))?;
     crate::github::blocking(move || {
         let (diff, _) = changes(&dir)?;

@@ -1,7 +1,16 @@
 import { useSyncExternalStore } from 'react';
 
-/** The shown project's branch and its sync with the upstream, for the status bar; null outside a repository. */
-export type BranchStatus = { branch: string | null; upstream: string | null; ahead: number; behind: number };
+/**
+ * The shown project's branch and its sync with the upstream, for the status bar; null outside a repository. `repo`
+ * names the repository in a project of several.
+ */
+export type BranchStatus = {
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  repo?: string | null;
+};
 
 let current: BranchStatus | null = null;
 const listeners = new Set<() => void>();
@@ -12,6 +21,7 @@ export function setBranchStatus(status: BranchStatus | null) {
     (current &&
       status &&
       current.branch === status.branch &&
+      current.repo === status.repo &&
       current.upstream === status.upstream &&
       current.ahead === status.ahead &&
       current.behind === status.behind);

@@ -6,10 +6,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { type Project, type ServiceRelease, type Task, api, errorMessage } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { focusedService, hasSeveralRepos, repoServices } from '@/lib/repos';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { AssigneesProvider } from './Assignees';
 import { PriorityIcon } from './PriorityIcon';
+import { RepoSwitcher } from './RepoTools';
 import { Skeleton } from './Skeleton';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TaskModal } from './TaskModal';
@@ -26,7 +28,7 @@ type Version = {
 };
 
 /** Every version the project names, from its services' GitHub releases and its tasks, newest first. */
-function versionsOf(project: Project, releases: ServiceRelease[]): Version[] {
+function versionsOf(tasks: Task[], releases: ServiceRelease[]): Version[] {
   const byName = new Map<string, Version>();
   const entry = (name: string) => {
     const key = bare(name);
@@ -42,7 +44,7 @@ function versionsOf(project: Project, releases: ServiceRelease[]): Version[] {
     v.releases.push(r);
     if (r.publishedAt && (!v.publishedAt || r.publishedAt > v.publishedAt)) v.publishedAt = r.publishedAt;
   }
-  for (const t of project.tasks) if (t.version) entry(t.version).tasks.push(t);
+  for (const t of tasks) if (t.version) entry(t.version).tasks.push(t);
   // Not released yet first, by number; then the releases, newest first.
   return [...byName.values()].sort((a, b) => {
     if (!a.publishedAt || !b.publishedAt) {
@@ -71,7 +73,26 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
     );
   }, [project.id, key]);
 
-  const versions = useMemo(() => versionsOf(project, releases ?? []), [project, releases]);
+  // A project of several repositories shows one at a time: its releases, and the tasks of its service or of none.
+  const github = repoServices(project).filter((s) => s.repo?.provider === 'github');
+  const oneAtATime = (project.parentFolder || hasSeveralRepos(project)) && github.length > 1;
+  const focus = project.repoFocus ?? focusedService(project)?.id;
+  const repo = oneAtATime ? (github.find((s) => s.id === focus) ?? github[0] ?? null) : null;
+  const versions = useMemo(
+    () =>
+      repo
+        ? versionsOf(
+            project.tasks.filter((t) => t.serviceIds.length === 0 || t.serviceIds.includes(repo.id)),
+            (releases ?? []).filter((r) => r.serviceId === repo.id),
+          )
+        : versionsOf(project.tasks, releases ?? []),
+    [project.tasks, releases, repo],
+  );
+  const switcher = repo && (
+    <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2">
+      <RepoSwitcher project={project} actions={actions} services={github} />
+    </div>
+  );
   const [picked, setPicked] = useState<string | null>(null);
   const shown = versions.find((v) => v.version === picked) ?? versions[0];
   const [openId, setOpenId] = useState<string | null>(null);
@@ -87,14 +108,17 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
   }
   if (versions.length === 0) {
     return (
-      <div className="grid h-full place-items-center p-8">
-        <div className="flex max-w-sm flex-col items-center gap-2 text-center">
-          <Rocket className="size-6 text-faint" />
-          <p className="font-medium">No release yet</p>
-          <p className="text-[13px] text-muted">
-            Releases published on GitHub by the project's services show here, with the tasks that set their version.
-            {error ? ` Could not read GitHub: ${error}` : ''}
-          </p>
+      <div className="flex h-full flex-col">
+        {switcher}
+        <div className="grid flex-1 place-items-center p-8">
+          <div className="flex max-w-sm flex-col items-center gap-2 text-center">
+            <Rocket className="size-6 text-faint" />
+            <p className="font-medium">No release yet</p>
+            <p className="text-[13px] text-muted">
+              Releases published on GitHub by the project's services show here, with the tasks that set their version.
+              {error ? ` Could not read GitHub: ${error}` : ''}
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -102,7 +126,8 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
 
   return (
     <AssigneesProvider project={project}>
-      <div className="flex h-full min-h-0">
+      {switcher}
+      <div className="flex min-h-0 flex-1">
         <nav
           aria-label="Versions"
           className="flex w-64 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2"
