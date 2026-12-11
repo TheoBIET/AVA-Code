@@ -3,6 +3,7 @@ import { Ban, FileText } from 'lucide-react';
 import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
+import { MACHINE } from '@/lib/platform';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
 import {
@@ -153,7 +154,7 @@ export function AgentSettings({ agents }: { agents: Agents }) {
       <InterfaceSettings />
       <Section
         title="Installed agents"
-        detail="The coding agents found on this Mac. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex."
+        detail={`The coding agents found on this ${MACHINE}. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex.`}
       >
         <AgentList agents={agents} />
       </Section>

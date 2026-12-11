@@ -5,6 +5,7 @@ import { api, type FolderPlan, type GitHubRepo, type Project } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import { notify } from '@/lib/notify';
+import { MACHINE } from '@/lib/platform';
 import { clonedServices, focusedService, missingClones } from '@/lib/repos';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -75,7 +76,7 @@ export function FolderPlanDialog({
           </div>
           <ul className="flex flex-col rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] [&>*+*]:shadow-[0_-1px_0_var(--color-border)]">
             {plan.repos.map((r) => {
-              let where = 'Not on this Mac: clone it in later';
+              let where = `Not on this ${MACHINE}: clone it in later`;
               if (r.folder !== null) {
                 where = `Stays in ${shortPath(r.folder)}${r.folder.startsWith(`${target}/`) ? '' : ', outside'}`;
               }

@@ -84,6 +84,7 @@ import {
 } from 'simple-icons';
 
 import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
+import { MACHINE } from './platform';
 
 export type BlockGroup = 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
 
@@ -618,7 +619,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   agents: {
     label: 'Agents at work',
-    description: 'The agents running on this Mac: where, and what they do now.',
+    description: `The agents running on this ${MACHINE}: where, and what they do now.`,
     icon: Bot,
     group: 'Home',
     w: 4,

@@ -29,6 +29,7 @@ import { baseName, formatAgo } from '@/lib/format';
 import { dockerAction, onBrowserEvent } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { MACHINE } from '@/lib/platform';
 
 import type { AgentState } from './AgentMark';
 import { BrowserPane } from './BrowserPane';
@@ -593,7 +594,7 @@ export function HermesDashboard() {
         <p className="text-muted">
           {install.oldDashboard
             ? 'Hermes still runs its old dashboard, which it replaced by the Webapp. Setting it up for AVA moves it, on the same port.'
-            : 'Hermes’s dashboard is not published on this Mac. Setting it up for AVA publishes its Webapp.'}
+            : `Hermes’s dashboard is not published on this ${MACHINE}. Setting it up for AVA publishes its Webapp.`}
         </p>
         <button
           type="button"

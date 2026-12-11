@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 
 import { type AgentKind, api, type Resources } from '@/lib/api';
 import { baseName, formatBytes, formatDuration } from '@/lib/format';
+import { MACHINE } from '@/lib/platform';
 
 import { Metric, Sparkline } from '../DockerMonitor';
 import { ProviderIcon } from '../ProviderIcon';
@@ -147,7 +148,9 @@ function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUp
             label="Memory"
             value={formatBytes(memory)}
             detail={
-              mac ? `${((memory / mac) * 100).toFixed(1)}% of the Mac's ${formatBytes(mac)}` : 'AVA Code and its agents'
+              mac
+                ? `${((memory / mac) * 100).toFixed(1)}% of the ${MACHINE}'s ${formatBytes(mac)}`
+                : 'AVA Code and its agents'
             }
           >
             <Sparkline series={[total.memory]} fit hover={hover} onHover={setHover} />

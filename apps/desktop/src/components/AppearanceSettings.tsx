@@ -24,7 +24,7 @@ import {
 } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
-import { isMac } from '@/lib/platform';
+import { isMac, SYSTEM } from '@/lib/platform';
 
 import { AppIconImage } from './AppIconImage';
 import { FontPicker } from './FontPicker';
@@ -60,17 +60,17 @@ export function AppearanceSettings() {
         <Card>
           {appearance.theme === 'system' && (
             <>
-              <Row label="When macOS is light" detail="The theme System shows in the day.">
+              <Row label={`When ${SYSTEM} is light`} detail="The theme System shows in the day.">
                 <PreferredTheme
-                  label="When macOS is light"
+                  label={`When ${SYSTEM} is light`}
                   scheme="light"
                   value={appearance.lightTheme}
                   onChange={(lightTheme) => set({ lightTheme })}
                 />
               </Row>
-              <Row label="When macOS is dark" detail="And the one it shows at night.">
+              <Row label={`When ${SYSTEM} is dark`} detail="And the one it shows at night.">
                 <PreferredTheme
-                  label="When macOS is dark"
+                  label={`When ${SYSTEM} is dark`}
                   scheme="dark"
                   value={appearance.darkTheme}
                   onChange={(darkTheme) => set({ darkTheme })}

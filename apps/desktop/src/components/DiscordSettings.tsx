@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
 import { loadSettings, useSettingsFile } from '@/lib/appearance';
+import { MACHINE } from '@/lib/platform';
 import { PRESENCE_DEFAULTS } from '@/lib/presence';
 
 import { Card, Row, Section, Toggle } from './SettingsParts';
@@ -78,7 +79,7 @@ export function DiscordSettings() {
     <>
       <Section
         title="Discord status"
-        detail="Shows what you're working on in your Discord profile, like the vscord extension does for VS Code. The Discord app must be open on this Mac."
+        detail={`Shows what you're working on in your Discord profile, like the vscord extension does for VS Code. The Discord app must be open on this ${MACHINE}.`}
       >
         <Card>
           {toggle('discord.enabled', 'Show my activity on Discord')}

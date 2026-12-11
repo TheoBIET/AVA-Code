@@ -71,7 +71,7 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
-import { keyLabel, modKey, FILE_MANAGER } from '@/lib/platform';
+import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
@@ -2253,7 +2253,7 @@ function ServerStatus({
   return (
     <button
       type="button"
-      title={`No ${session.name} on this Mac: runs “${session.install}” in a terminal; reopen the file after`}
+      title={`No ${session.name} on this ${MACHINE}: runs “${session.install}” in a terminal; reopen the file after`}
       onClick={() => onInstall(session.name, session.install)}
       className="text-accent-text hover:underline"
     >

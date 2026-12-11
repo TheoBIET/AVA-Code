@@ -11,6 +11,7 @@ import {
   errorMessage,
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
+import { MACHINE } from '@/lib/platform';
 import { connecting, useShared } from '@/lib/shared';
 
 import { Button, IconButton, Input } from './ui';
@@ -288,8 +289,8 @@ export function JoinSharedDialog({
         )}
         {step === 'copy' && copy && (
           <p className="text-[13px] text-muted">
-            {copy.name}, on this Mac, has {tasks(copy.openTasks)}. Copy them to the shared board, so the team sees them
-            too?
+            {copy.name}, on this {MACHINE}, has {tasks(copy.openTasks)}. Copy them to the shared board, so the team sees
+            them too?
           </p>
         )}
         {result?.warning && <p className="text-[13px] text-muted">{result.warning}</p>}
