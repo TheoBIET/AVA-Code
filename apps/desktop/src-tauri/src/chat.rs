@@ -1090,6 +1090,7 @@ pub fn chat_open(
     model: Option<String>,
     effort: Option<String>,
     events: Channel<ChatEvent>,
+    ticket: Option<u64>,
 ) -> Result<u32> {
     if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
         return Err(format!("{} has no chat yet.", agent.name()));
@@ -1139,7 +1140,7 @@ pub fn chat_open(
         }
         _ => vec!["app-server".into()],
     };
-    let launch = crate::terminal::agent_command(&app, &store, &project_id, agent, None, extra.clone())?;
+    let launch = crate::terminal::agent_command(&app, &store, &project_id, agent, None, extra.clone(), ticket)?;
     let mut command = Command::new(&launch.program);
     command
         .args(&launch.args)

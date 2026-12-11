@@ -20,7 +20,7 @@ import type { Agents } from '@/lib/useAgents';
 import { AgentList } from './AgentsView';
 import { MarkdownEditor } from './MarkdownEditor';
 import { ProviderIcon } from './ProviderIcon';
-import { Card, type Choice, Choices, Row, Section, Toggle, save } from './SettingsParts';
+import { Card, type Choice, Choices, Row, Section, Stepper, Toggle, save } from './SettingsParts';
 import { Tabs } from './Tabs';
 import { Button } from './ui';
 
@@ -268,8 +268,77 @@ export function SessionSettings() {
           </Row>
         </Card>
       </Section>
+      <WatchdogSettings />
       <ResumeSettings />
     </>
+  );
+}
+
+/** The resource watchdog (watchdog.rs): when agent starts wait in line. */
+function WatchdogSettings() {
+  const enabled = useSettingValue('watchdog.enabled') !== false;
+  const max = useSettingValue('watchdog.maxAgents');
+  const memory = useSettingValue('watchdog.memoryPercent');
+  const cpu = useSettingValue('watchdog.cpuPercent');
+  const most = typeof max === 'number' && max > 0 ? max : 0;
+  return (
+    <Section
+      title="Resource watchdog"
+      detail={`When your ${MACHINE} runs short of memory or CPU, new agents wait in line and start one by one once it has room. You can always start one anyway.`}
+    >
+      <Card>
+        <Row
+          label="Hold agent starts when resources run short"
+          detail="Memory pressure, memory used with swap growing, or CPU pinned for 30 seconds."
+        >
+          <Toggle
+            label="Hold agent starts when resources run short"
+            on={enabled}
+            onChange={(on) => save('watchdog.enabled', on ? null : false)}
+          />
+        </Row>
+        {enabled && (
+          <>
+            <Row
+              label="Most agents at once"
+              detail={most ? 'Starts past this wait for one to end.' : 'No limit: only the machine decides.'}
+            >
+              <Stepper
+                label="most agents at once"
+                value={most}
+                min={0}
+                max={32}
+                step={1}
+                unit={most ? '' : '(none)'}
+                onChange={(next) => save('watchdog.maxAgents', next || null)}
+              />
+            </Row>
+            <Row label="Memory threshold" detail="Critical past this much memory used, while swap keeps growing.">
+              <Stepper
+                label="memory threshold"
+                value={typeof memory === 'number' ? memory : 92}
+                min={70}
+                max={99}
+                step={1}
+                unit="%"
+                onChange={(next) => save('watchdog.memoryPercent', next === 92 ? null : next)}
+              />
+            </Row>
+            <Row label="CPU threshold" detail="Critical when every core is this busy for 30 seconds.">
+              <Stepper
+                label="CPU threshold"
+                value={typeof cpu === 'number' ? cpu : 95}
+                min={60}
+                max={100}
+                step={1}
+                unit="%"
+                onChange={(next) => save('watchdog.cpuPercent', next === 95 ? null : next)}
+              />
+            </Row>
+          </>
+        )}
+      </Card>
+    </Section>
   );
 }
 

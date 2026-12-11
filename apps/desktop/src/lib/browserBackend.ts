@@ -55,6 +55,9 @@ import {
   type SharedState,
   type ChatEvent,
   type HermesSession,
+  type WatchdogLevel,
+  type WatchdogStatus,
+  type WatchdogWaiting,
 } from './api';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { newBlock } from './profile';
@@ -2422,6 +2425,30 @@ const sampleBackend: Backend = {
       })),
     };
   },
+  watchdogStatus: async () => watchdogStatus(),
+  watchdogAdmit: async (projectId, label) => {
+    const dog = demoWatchdog;
+    const ticket = ++dog.next;
+    if (dog.level === 'critical' || dog.queue.length) {
+      dog.queue.push({ ticket, label, projectId, since: Date.now() });
+      return { ticket, queued: true };
+    }
+    dog.admitted.push(ticket);
+    return { ticket, queued: false };
+  },
+  watchdogStartAnyway: async (ticket) => {
+    const dog = demoWatchdog;
+    if (dog.queue.some((w) => w.ticket === ticket)) {
+      dog.queue = dog.queue.filter((w) => w.ticket !== ticket);
+      dog.admitted.push(ticket);
+    }
+    return watchdogStatus();
+  },
+  watchdogCancel: async (ticket) => {
+    demoWatchdog.queue = demoWatchdog.queue.filter((w) => w.ticket !== ticket);
+    return watchdogStatus();
+  },
+  stopAgentProcess: async () => {},
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
@@ -2732,6 +2759,68 @@ const WRITES =
  * With `?fail` in the address, every save fails after a short wait, as on a full disk: to see the optimistic changes
  * go back and the error toasts (`pnpm dev:web`, then http://localhost:1430/?fail).
  */
+/**
+ * The resource watchdog's demo: a calm machine, or one short of memory with `?watchdog=critical` (`busy` too), so the
+ * waiting sessions and the status bar's states can be shown. A start waits while it is critical.
+ */
+const demoWatchdog = (() => {
+  const asked = new URLSearchParams(window.location.search).get('watchdog');
+  const level: WatchdogLevel = asked === 'critical' || asked === 'busy' ? asked : 'ok';
+  const queue: WatchdogWaiting[] =
+    level === 'critical'
+      ? [
+          {
+            ticket: 1,
+            label: 'Reviewer (Codex) on “Partial refunds from the admin”',
+            projectId: 'sample-checkout',
+            since: Date.now() - 96_000,
+          },
+        ]
+      : [];
+  return { level, queue, admitted: [] as number[], next: 1, released: Date.now() };
+})();
+
+function watchdogStatus(): WatchdogStatus {
+  const dog = demoWatchdog;
+  const total = 24 * 2 ** 30;
+  const shares = { ok: 0.58, busy: 0.86, critical: 0.94 } as const;
+  // Calm again: the queue lets one start go every few seconds.
+  if (dog.level !== 'critical' && dog.queue.length && Date.now() - dog.released > 4000) {
+    const [first, ...rest] = dog.queue;
+    dog.queue = rest;
+    if (first) dog.admitted.push(first.ticket);
+    dog.released = Date.now();
+  }
+  const agentsMemory = sampleAgents.reduce((sum, a) => sum + a.memory, 0);
+  const reasons = {
+    ok: null,
+    busy: 'Memory 86 % used, swap 2.4 GB',
+    critical: 'Memory 94 % used, swap 6.1 GB, pressure critical',
+  } as const;
+  return {
+    enabled: true,
+    level: dog.level,
+    reason: reasons[dog.level],
+    sample: {
+      cpu: dog.level === 'ok' ? 23 : 71,
+      cores: 12,
+      memoryUsed: total * shares[dog.level],
+      memoryTotal: total,
+      swapUsed: { ok: 0, busy: 2.4, critical: 6.1 }[dog.level] * 1e9,
+      pressure: ({ ok: 'normal', busy: 'warning', critical: 'critical' } as const)[dog.level],
+      agents: sampleAgents.length,
+      agentsMemory,
+      agentsCpu: sampleAgents.reduce((sum, a) => sum + a.cpu, 0),
+    },
+    hold: dog.level === 'critical' ? reasons.critical : null,
+    queue: dog.queue,
+    admitted: dog.admitted,
+    maxAgents: 0,
+    memoryThreshold: 92,
+    cpuThreshold: 95,
+  };
+}
+
 export const browserBackend: Backend = new URLSearchParams(location.search).has('fail')
   ? new Proxy(sampleBackend, {
       get(target, name, receiver) {

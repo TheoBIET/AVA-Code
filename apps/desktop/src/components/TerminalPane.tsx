@@ -23,7 +23,9 @@ import {
 } from '@/lib/native';
 import { isMac, keyLabel } from '@/lib/platform';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
+import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
+import { LaunchWaiting } from './LaunchWaiting';
 import { useOverlay } from './Overlay';
 
 type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
@@ -176,6 +178,7 @@ export function TerminalPane({
   const fit = useRef<FitAddon | null>(null);
   const id = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<LaunchWait | null>(null);
   const search = useRef<SearchAddon | null>(null);
   const [finding, setFinding] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -357,14 +360,25 @@ export function TerminalPane({
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
     });
-    // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
-    const stopDemo = native
-      ? null
-      : playDemoTerminal((text) => {
+    // An agent asks the watchdog first: it may wait in line while the machine is short of resources.
+    const launch =
+      agent || member ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting) : null;
+    const gate: Promise<LaunchGate> = launch ? launch.gate : Promise.resolve({ go: true, ticket: null });
+    let stopDemo: (() => void) | null = null;
+    void gate.then((decided) => {
+      if (run.closed) return;
+      if (!decided.go) {
+        terminal.write('\x1b[2m[Start cancelled]\x1b[0m\r\n');
+        return;
+      }
+      // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
+      if (!native) {
+        stopDemo = playDemoTerminal((text) => {
           terminal.write(text);
           if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
         }, agent);
-    if (native) {
+        return;
+      }
       terminalOpen(
         projectId,
         command,
@@ -377,6 +391,7 @@ export function TerminalPane({
           if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
         },
         member,
+        decided.ticket,
       ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
@@ -387,7 +402,7 @@ export function TerminalPane({
         },
         (e: unknown) => setError(String(e)),
       );
-    }
+    });
     const input = terminal.onData((data) => {
       if (id.current !== null) void terminalWrite(id.current, data);
     });
@@ -426,6 +441,7 @@ export function TerminalPane({
 
     return () => {
       run.closed = true;
+      launch?.cancel();
       if (tab) processes.delete(tab);
       stopDemo?.();
       resize.disconnect();
@@ -550,6 +566,7 @@ export function TerminalPane({
           />
         )}
         {agent && !finding && <DictateButton onFocus={() => term.current?.focus()} />}
+        {waiting && <LaunchWaiting wait={waiting} />}
       </div>
     </div>
   );

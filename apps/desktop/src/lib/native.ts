@@ -22,11 +22,13 @@ export async function terminalOpen(
   onData: (bytes: Uint8Array) => void,
   /** A team member: it runs on its own runtime, as itself. */
   member: string | null = null,
+  /** An agent's start: the watchdog's ticket (`lib/watchdog.ts`). */
+  ticket: number | null = null,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output });
+  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket });
 }
 
 /** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
@@ -62,6 +64,8 @@ export type ChatStart = {
   /** The model and reasoning effort picked in the chat; null leaves the agent's own. */
   model: string | null;
   effort: string | null;
+  /** The watchdog's ticket (`lib/watchdog.ts`). */
+  ticket: number | null;
 };
 
 export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {

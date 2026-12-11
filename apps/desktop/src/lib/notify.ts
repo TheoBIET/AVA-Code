@@ -44,6 +44,15 @@ export const notify = {
   info(title: string, detail?: string, { id }: Options = {}) {
     return toast.info(title, { id, description: detail });
   },
+  /** Something worth a look, with what to do about it: the watchdog's critical state. */
+  warning(
+    title: string,
+    detail: string | undefined,
+    action: { label: string; onClick: () => void },
+    { id }: Options = {},
+  ) {
+    return toast.warning(title, { id, description: detail, action, duration: 12_000 });
+  },
   /** A spinner until a `success` or an `error` with the id it returns takes its place. */
   loading(title: string, detail?: string) {
     return toast.loading(title, { description: detail });

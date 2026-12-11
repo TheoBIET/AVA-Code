@@ -128,7 +128,8 @@ fn assemble_args(
 }
 
 /// An agent's program, arguments (`command` being the ones after AVA's own) and environment, for the project (a team
-/// `member` runs on its own runtime, as itself).
+/// `member` runs on its own runtime, as itself). Every agent start comes here, so the watchdog's gate is here too:
+/// `ticket` is the one `watchdog_admit` gave.
 pub(crate) fn agent_command(
     app: &AppHandle,
     store: &Store,
@@ -136,6 +137,7 @@ pub(crate) fn agent_command(
     kind: crate::agents::AgentKind,
     member: Option<&str>,
     command: Vec<String>,
+    ticket: Option<u64>,
 ) -> Result<AgentCommand> {
     // The project's orchestrator session is no team member: the project's agent, told it leads the board and team.
     let orchestrator = member == Some(crate::bots::ORCHESTRATOR);
@@ -201,6 +203,7 @@ pub(crate) fn agent_command(
             .map(|l| l.member.as_str())
             .or(orchestrator.then_some(crate::bots::ORCHESTRATOR)),
     ));
+    crate::watchdog::pass(app, ticket)?;
     Ok(AgentCommand {
         kind,
         program: program.to_string_lossy().into_owned(),
@@ -226,6 +229,7 @@ pub fn terminal_open(
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
+    ticket: Option<u64>,
 ) -> Result<u32> {
     // No project: a terminal of the Home (Hermes's console), in the home folder.
     let root = if project_id.is_empty() {
@@ -260,6 +264,7 @@ pub fn terminal_open(
             kind.unwrap_or(crate::agents::AgentKind::Claude),
             member,
             command.clone().unwrap_or_default(),
+            ticket,
         )?),
     };
     let agent = agent_cmd.as_ref().map(|c| c.kind);

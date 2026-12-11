@@ -15,6 +15,7 @@ export function Segment({
   buttonClass = 'h-6',
   plain = false,
   className = '',
+  openSignal,
 }: {
   /** The panel's accessible name and the button's tooltip. */
   label: string;
@@ -31,8 +32,15 @@ export function Segment({
   plain?: boolean;
   /** Classes for the item's own box. */
   className?: string;
+  /** Opens the panel each time it changes (a toast's action). */
+  openSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [signal, setSignal] = useState(openSignal);
+  if (openSignal !== signal) {
+    setSignal(openSignal);
+    setOpen(true);
+  }
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

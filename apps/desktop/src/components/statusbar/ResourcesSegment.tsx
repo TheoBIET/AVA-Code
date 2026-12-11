@@ -1,36 +1,68 @@
-import { ArrowDown, Cpu, Layers, MemoryStick, RotateCw } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ArrowDown, Cpu, Hourglass, Layers, MemoryStick, RotateCw, Square, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
-import { type AgentKind, api, type Resources } from '@/lib/api';
+import { type AgentKind, api, type Resources, type WatchdogStatus } from '@/lib/api';
 import { baseName, formatBytes, formatDuration } from '@/lib/format';
+import { notify } from '@/lib/notify';
 import { MACHINE } from '@/lib/platform';
+import { cancelLaunch, LEVEL_LABELS, startAnyway, useWatchdog } from '@/lib/watchdog';
 
 import { Metric, Sparkline } from '../DockerMonitor';
+import { useOverlay } from '../Overlay';
 import { ProviderIcon } from '../ProviderIcon';
 import { SkeletonList } from '../Skeleton';
+import { Button, IconButton } from '../ui';
 import { PanelHeader, Segment, useInterval } from './Segment';
 
-/** Memory and CPU of AVA Code and of each running agent, grouped by project. */
+const TONES = { ok: '', busy: 'text-warning', critical: 'text-danger' } as const;
+const DOTS = { ok: 'bg-success', busy: 'bg-warning', critical: 'bg-danger' } as const;
+
+/**
+ * Memory and CPU of AVA Code and of each running agent, and the watchdog's state: amber when the machine is busy, coral
+ * when it is critical and agent starts wait. Entering critical shows one quiet toast, to see the heaviest agents.
+ */
 export function ResourcesSegment() {
-  const [resources, setResources] = useState<Resources | null>(null);
-  useInterval(() => void api.resources().then(setResources, () => {}), 30_000);
-  const agentsMemory = resources?.agents.reduce((sum, a) => sum + a.load.memory, 0) ?? 0;
+  const dog = useWatchdog();
+  const level = dog?.enabled ? dog.level : 'ok';
+  const [signal, setSignal] = useState(0);
+  const before = useRef(level);
+  const reason = dog?.reason ?? undefined;
+  useEffect(() => {
+    const was = before.current;
+    before.current = level;
+    if (level !== 'critical' || was === 'critical') return;
+    notify.warning(
+      'New agents wait for resources',
+      reason ? `${reason}.` : `Your ${MACHINE} is short of resources.`,
+      { label: 'Show agents', onClick: () => setSignal((n) => n + 1) },
+      { id: 'watchdog' },
+    );
+  }, [level, reason]);
+  const waiting = dog?.queue.length ?? 0;
+  const agents = dog?.sample.agents ?? 0;
 
   return (
     <Segment
       label="Resources"
+      title={level === 'ok' ? 'Resources' : `Resources: ${LEVEL_LABELS[level].toLowerCase()}. ${reason ?? ''}`}
       align="right"
       width={560}
+      openSignal={signal}
       button={
         <>
-          <MemoryStick className="size-3.5" />
-          {resources && resources.agents.length > 0 && (
-            <span className="tabular-nums">{formatBytes(agentsMemory)}</span>
+          <MemoryStick className={`size-3.5 ${TONES[level]}`} />
+          {level !== 'ok' && <span className={TONES[level]}>{LEVEL_LABELS[level]}</span>}
+          {agents > 0 && <span className="tabular-nums">{formatBytes(dog?.sample.agentsMemory ?? 0)}</span>}
+          {waiting > 0 && (
+            <span className="flex items-center gap-1 text-warning tabular-nums">
+              <Hourglass className="size-3" />
+              {waiting}
+            </span>
           )}
         </>
       }
     >
-      {() => <ResourcesPanel initial={resources} onUpdate={setResources} />}
+      {() => <ResourcesPanel dog={dog} />}
     </Segment>
   );
 }
@@ -45,6 +77,8 @@ type Sort = 'memory' | 'cpu';
 /** One line of the list: AVA Code itself or an agent with everything it started. */
 type Row = {
   key: string;
+  /** An agent's own process, which Stop ends; null for AVA Code. */
+  pid: number | null;
   kind: AgentKind | null;
   name: string;
   detail: string;
@@ -55,8 +89,8 @@ type Row = {
 
 const push = (values: number[] | undefined, value: number) => [...(values ?? []), value].slice(-SAMPLES);
 
-function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUpdate: (r: Resources) => void }) {
-  const [resources, setResources] = useState(initial);
+function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
+  const [resources, setResources] = useState<Resources | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [sort, setSort] = useState<Sort>('memory');
   const [hover, setHover] = useState<number | null>(null);
@@ -84,7 +118,6 @@ function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUp
         history.current.set('total', { cpu: push(before?.cpu, total.cpu), memory: push(before?.memory, total.memory) });
         for (const key of history.current.keys()) if (key !== 'total' && !seen.has(key)) history.current.delete(key);
         setResources(r);
-        onUpdate(r);
         setRefreshing(false);
       },
       () => setRefreshing(false),
@@ -105,6 +138,7 @@ function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUp
     ? [
         {
           key: 'app',
+          pid: null,
           kind: null,
           name: 'AVA Code',
           detail: 'this app',
@@ -114,6 +148,7 @@ function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUp
         },
         ...resources.agents.map((a) => ({
           key: String(a.pid),
+          pid: a.pid,
           kind: a.kind,
           name: a.folder ? baseName(a.folder) : 'Unknown folder',
           detail: formatDuration(a.elapsed),
@@ -142,6 +177,7 @@ function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUp
       </PanelHeader>
 
       <div className="overflow-y-auto">
+        {dog && <Machine dog={dog} />}
         <div className="grid grid-cols-2 gap-1.5 border-b border-border p-3">
           <Metric
             icon={MemoryStick}
@@ -181,11 +217,12 @@ function ResourcesPanel({ initial, onUpdate }: { initial: Resources | null; onUp
           </div>
         </div>
 
-        <div className="sticky top-0 z-10 grid grid-cols-[1fr_72px_60px_96px] items-center gap-3 border-b border-border bg-panel px-3 py-1.5 text-[11px] text-muted">
+        <div className="sticky top-0 z-10 grid grid-cols-[1fr_72px_60px_96px_24px] items-center gap-3 border-b border-border bg-panel px-3 py-1.5 text-[11px] text-muted">
           <span>Process</span>
           <span />
           <SortButton label="CPU" active={sort === 'cpu'} onClick={() => setSort('cpu')} />
           <SortButton label="Memory" active={sort === 'memory'} onClick={() => setSort('memory')} />
+          <span />
         </div>
         {resources === null && <SkeletonList dense rows={3} label="Reading processes" />}
         {resources?.agents.length === 0 && (
@@ -216,9 +253,23 @@ function SortButton({ label, active, onClick }: { label: string; active: boolean
 const noHover = () => {};
 
 function ProcessRow({ row, peak, series }: { row: Row; peak: number; series: Series | undefined }) {
+  const { confirm } = useOverlay();
+  async function stop(pid: number) {
+    const sure = await confirm({
+      title: `Stop ${row.kind ? 'this agent' : 'this process'}?`,
+      body: `${row.name} (pid ${pid}) ends now, with everything it started. Its conversation can be resumed later.`,
+      confirmLabel: 'Stop',
+      danger: true,
+    });
+    if (!sure) return;
+    api.stopAgentProcess(pid).then(
+      () => notify.success('Agent stopped', row.name),
+      (e: unknown) => notify.error('Couldn’t stop the agent', e),
+    );
+  }
   return (
     <div
-      className="grid grid-cols-[1fr_72px_60px_96px] items-center gap-3 px-3 py-1.5 transition-colors duration-100 hover:bg-hover"
+      className="group/row grid grid-cols-[1fr_72px_60px_96px_24px] items-center gap-3 px-3 py-1.5 transition-colors duration-100 hover:bg-hover"
       title={row.title}
     >
       <span className="flex min-w-0 items-center gap-2">
@@ -234,6 +285,86 @@ function ProcessRow({ row, peak, series }: { row: Row; peak: number; series: Ser
           <span className="block h-full rounded-full bg-accent" style={{ width: `${(row.memory / peak) * 100}%` }} />
         </span>
       </span>
+      {row.pid === null ? (
+        <span />
+      ) : (
+        <IconButton
+          size="sm"
+          label="Stop this agent"
+          className="opacity-0 group-hover/row:opacity-100 hover:text-danger focus-visible:opacity-100"
+          onClick={() => void stop(row.pid ?? 0)}
+        >
+          <Square className="size-3! fill-current" />
+        </IconButton>
+      )}
     </div>
   );
+}
+
+/** The watchdog's reading: the state and why, CPU, memory, swap, the agents' share, and the starts waiting. */
+function Machine({ dog }: { dog: WatchdogStatus }) {
+  const s = dog.sample;
+  const level = dog.enabled ? dog.level : 'ok';
+  const memory = s.memoryTotal ? (s.memoryUsed / s.memoryTotal) * 100 : 0;
+  const share = s.memoryTotal ? (s.agentsMemory / s.memoryTotal) * 100 : 0;
+  let summary = `Agents start as soon as you ask.`;
+  if (!dog.enabled) summary = 'The watchdog is off: agents always start at once.';
+  else if (dog.hold) summary = `${dog.hold}. New agents wait in line.`;
+  else if (dog.reason) summary = `${dog.reason}. Agents still start.`;
+  const stats: [string, string, string][] = [
+    ['CPU', `${Math.round(s.cpu)}%`, `all ${s.cores} cores`],
+    ['Memory', `${Math.round(memory)}%`, `${formatBytes(s.memoryUsed)} of ${formatBytes(s.memoryTotal)}`],
+    [
+      'Swap',
+      s.swapUsed ? formatBytes(s.swapUsed) : 'None',
+      s.pressure === 'normal' ? 'pressure normal' : `pressure ${s.pressure}`,
+    ],
+    ['Agents', String(s.agents), `${Math.round(share)}% of memory · ${Math.round(s.agentsCpu)}% CPU`],
+  ];
+  return (
+    <div className="flex flex-col gap-2.5 border-b border-border p-3">
+      <div className="flex items-center gap-2">
+        <span className={`size-2 shrink-0 rounded-full ${DOTS[level]}`} />
+        <span className={`font-medium ${TONES[level]}`}>{dog.enabled ? LEVEL_LABELS[level] : 'Off'}</span>
+        <span className="min-w-0 truncate text-xs text-muted" title={summary}>
+          {summary}
+        </span>
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {stats.map(([label, value, detail]) => (
+          <div key={label} className="flex min-w-0 flex-col gap-0.5 rounded-md bg-window/60 px-2.5 py-1.5">
+            <span className="text-[11px] text-muted">{label}</span>
+            <span className="font-medium tabular-nums">{value}</span>
+            <span className="truncate text-[10px] text-faint tabular-nums" title={detail}>
+              {detail}
+            </span>
+          </div>
+        ))}
+      </div>
+      {dog.queue.length > 0 && (
+        <div className="flex flex-col">
+          <span className="pb-1 text-[11px] text-muted">Waiting to start · first in, first out</span>
+          {dog.queue.map((w, i) => (
+            <div key={w.ticket} className="flex h-8 items-center gap-2 rounded-md px-1 hover:bg-hover">
+              <Hourglass className="size-3.5 shrink-0 text-warning" />
+              <span className="w-4 shrink-0 text-xs text-faint tabular-nums">{i + 1}</span>
+              <span className="min-w-0 flex-1 truncate">{w.label}</span>
+              <span className="shrink-0 text-xs text-faint tabular-nums">{waitedFor(w.since)}</span>
+              <Button className="h-6 px-2 text-xs" onClick={() => startAnyway(w.ticket)}>
+                Start anyway
+              </Button>
+              <IconButton size="sm" label="Cancel this start" onClick={() => cancelLaunch(w.ticket)}>
+                <X className="size-3.5" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function waitedFor(since: number): string {
+  const seconds = Math.max(0, Math.round((Date.now() - since) / 1000));
+  return seconds < 60 ? `${seconds}s` : formatDuration(seconds);
 }

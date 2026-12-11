@@ -1501,6 +1501,40 @@ export type Resources = {
   /** The Mac's physical memory in bytes, 0 when unknown. */
   totalMemory: number;
 };
+/** The resource watchdog's state (watchdog.rs): ok, busy, critical. */
+export type WatchdogLevel = 'ok' | 'busy' | 'critical';
+/** One reading of the machine: `cpu` over all cores (0 to 100, smoothed), bytes elsewhere. */
+export type WatchdogSample = {
+  cpu: number;
+  cores: number;
+  memoryUsed: number;
+  memoryTotal: number;
+  swapUsed: number;
+  pressure: 'normal' | 'warning' | 'critical';
+  agents: number;
+  agentsMemory: number;
+  /** Percent of one core, summed. */
+  agentsCpu: number;
+};
+/** An agent start waiting for resources. `since` in milliseconds since 1970. */
+export type WatchdogWaiting = { ticket: number; label: string; projectId: string; since: number };
+export type WatchdogStatus = {
+  enabled: boolean;
+  level: WatchdogLevel;
+  /** What the readings say when busy or critical: "Memory 94 % used, swap 6.1 GB". */
+  reason: string | null;
+  sample: WatchdogSample;
+  /** Why a start would wait now, if it would. */
+  hold: string | null;
+  queue: WatchdogWaiting[];
+  /** Tickets free to start. */
+  admitted: number[];
+  /** 0 for no limit. */
+  maxAgents: number;
+  memoryThreshold: number;
+  cpuThreshold: number;
+};
+export type WatchdogAdmission = { ticket: number; queued: boolean };
 export type Port = {
   port: number;
   pid: number;
@@ -1960,6 +1994,13 @@ export type Backend = CloudflareBackend & {
   /** Runs the CLI's own update in Terminal. */
   cliUpdate: (kind: AgentKind) => Promise<void>;
   resources: () => Promise<Resources>;
+  watchdogStatus: () => Promise<WatchdogStatus>;
+  /** A ticket to start an agent: free to go, or queued until the machine has room. */
+  watchdogAdmit: (projectId: string, label: string) => Promise<WatchdogAdmission>;
+  watchdogStartAnyway: (ticket: number) => Promise<WatchdogStatus>;
+  watchdogCancel: (ticket: number) => Promise<WatchdogStatus>;
+  /** Asks an agent's process to end; refused for anything that is not an agent. */
+  stopAgentProcess: (pid: number) => Promise<void>;
   listeningPorts: () => Promise<Port[]>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
@@ -2334,6 +2375,11 @@ const tauriBackend: Backend = {
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),
   resources: () => invoke('resources'),
+  watchdogStatus: () => invoke('watchdog_status'),
+  watchdogAdmit: (projectId, label) => invoke('watchdog_admit', { projectId, label }),
+  watchdogStartAnyway: (ticket) => invoke('watchdog_start_anyway', { ticket }),
+  watchdogCancel: (ticket) => invoke('watchdog_cancel', { ticket }),
+  stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),

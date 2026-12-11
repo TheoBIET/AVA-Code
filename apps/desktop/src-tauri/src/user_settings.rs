@@ -53,6 +53,7 @@ fn defaults() -> Value {
         "browser.homePage": "https://duckduckgo.com",
         "browser.searchEngine": "duckduckgo",
         "browser.openTerminalLinks": "builtin",
+        "watchdog.enabled": true,
         "zoom": 1
     })
 }
@@ -156,6 +157,11 @@ fn default_map() -> Map<String, Value> {
         Value::Object(map) => map,
         _ => Map::new(),
     }
+}
+
+/// Every setting the file has; none when it is missing or does not parse.
+pub(crate) fn values(path: &PathBuf) -> Map<String, Value> {
+    read(path).ok().flatten().unwrap_or_default()
 }
 
 /// One setting as the file has it, `None` when unset or unreadable.

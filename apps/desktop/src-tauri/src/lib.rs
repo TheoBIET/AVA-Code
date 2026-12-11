@@ -65,6 +65,7 @@ mod updates;
 mod usage;
 mod user_settings;
 mod watch;
+mod watchdog;
 mod website;
 mod workforce;
 
@@ -234,6 +235,8 @@ pub fn run() {
             app.manage(lsp::Servers::default());
             app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
+            let settings_file = app.state::<user_settings::SettingsPath>().0.clone();
+            app.manage(watchdog::Watchdog::start(app.handle().clone(), settings_file));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -330,6 +333,11 @@ pub fn run() {
             status::cli_update,
             status::resources,
             status::listening_ports,
+            watchdog::watchdog_status,
+            watchdog::watchdog_admit,
+            watchdog::watchdog_start_anyway,
+            watchdog::watchdog_cancel,
+            watchdog::stop_agent_process,
             cover::set_project_banner,
             cover::search_covers,
             repo_overview::repo_overview,

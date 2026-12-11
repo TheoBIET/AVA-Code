@@ -13,6 +13,7 @@ import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { agentAsking, agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
+import { gateLaunch, type LaunchWait, launchLabel } from '@/lib/watchdog';
 import { useMemberBot } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
@@ -28,6 +29,7 @@ import {
   permissionModes,
   useMachineName,
 } from './chat/ComposerParts';
+import { LaunchWaiting } from './LaunchWaiting';
 import { plainText } from './MarkdownEditor';
 import { useSessionsWithAgent } from './room/useRoomAgents';
 import { type TabOption, Tabs } from './Tabs';
@@ -133,6 +135,7 @@ export function ChatPane({
   const files = useAttachments();
   // The process id, as state too: the side panel reads its processes.
   const [processId, setProcessId] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState<LaunchWait | null>(null);
   const process = useRef<number | null>(null);
   const demo = useRef<DemoChat | null>(null);
   const visibleRef = useRef(visible);
@@ -200,6 +203,8 @@ export function ChatPane({
     };
     setStopped(false);
     setReady(false);
+    // The agent asks the watchdog first: it may wait in line while the machine is short of resources.
+    const launch = gateLaunch(projectId, launchLabel(agent, null, latest.current.workspace), setWaiting);
     void (async () => {
       const history =
         generation === 0 || buffered.current.length === 0
@@ -207,6 +212,12 @@ export function ChatPane({
           : [];
       if (cancelled) return;
       if (generation === 0) setChat(replayChat(history));
+      const decided = await launch.gate;
+      if (cancelled) return;
+      if (!decided.go) {
+        onEvent({ type: 'exit', error: 'Start cancelled: the agent did not start.' });
+        return;
+      }
       if (!native) {
         setChat(emptyChat);
         demo.current = playDemoChat(agent, onEvent);
@@ -224,6 +235,7 @@ export function ChatPane({
           notice: generation === 0 ? notice : null,
           model: latest.current.picks.model,
           effort: latest.current.picks.effort,
+          ticket: decided.ticket,
         },
         onEvent,
       ).catch((e: unknown) => {
@@ -240,6 +252,7 @@ export function ChatPane({
     })();
     return () => {
       cancelled = true;
+      launch.cancel();
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       demo.current?.stop();
@@ -363,7 +376,8 @@ export function ChatPane({
   const shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1">
+      {waiting && <LaunchWaiting wait={waiting} />}
       <ChatThread
         who={who}
         rows={chat.rows}

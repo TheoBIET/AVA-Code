@@ -855,6 +855,20 @@ fn run_member(
         return Ok("This member already runs: send it a message (send_message), or restart it (restart).".into());
     }
     app.emit(MEMBER_RUN_EVENT, &run).map_err(|e| e.to_string())?;
+    // The start goes through the watchdog like any other: when it will wait, the caller hears it now.
+    if run.action != RunAction::Stop
+        && let Some((why, ahead)) = crate::watchdog::would_wait(app)
+    {
+        let line = match ahead {
+            0 => "first in line".to_owned(),
+            1 => "1 start before it".to_owned(),
+            n => format!("{n} starts before it"),
+        };
+        return Ok(format!(
+            "{said}\n\nQueued, not started yet: {why}. It waits in AVA's queue ({line}) and starts on its own when \
+             the machine has room; the user can start it anyway."
+        ));
+    }
     Ok(said)
 }
 
