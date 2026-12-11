@@ -1,106 +1,141 @@
 <div align="center">
-  <img src="site/icon.png" width="96" alt="AVA Code" />
+  <a href="https://meetava.dev"><img src="site/icon.png" width="104" alt="AVA Code" /></a>
   <h1>AVA Code</h1>
-  <p><strong>Run your projects with coding agents.</strong></p>
-  <p>A git worktree and an agent for every task, a board they move as they work, a team of bots and one memory they<br />share. One calm Mac app, lit by the project you are in.</p>
-  <p><a href="https://theobiet.github.io/AVA-Code/">Website</a> · <a href="https://github.com/TheoBIET/AVA-Code/releases/latest">Download</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><strong>The collaborative agentic OS.</strong></p>
+  <p>Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in a<br />worktree of its own and comes back for your review. Hermes leads them all, even from your phone.</p>
+  <p><a href="https://meetava.dev"><b>meetava.dev</b></a> · <a href="https://github.com/TheoBIET/AVA-Code/releases/latest">Download</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/TheoBIET/AVA-Code/releases">Releases</a></p>
 
 [![Latest release](https://img.shields.io/github/v/release/TheoBIET/AVA-Code?label=release&color=5a5fe4)](https://github.com/TheoBIET/AVA-Code/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20silicon%20%C2%B7%20Intel-17181c)](https://github.com/TheoBIET/AVA-Code/releases/latest)
-[![Built with Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db)](https://v2.tauri.app)
-[![Built by AI](https://img.shields.io/badge/built%20by-AI%20agents-84858e)](#built-by-ai)
+[![Linux](https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20.deb-17181c)](https://github.com/TheoBIET/AVA-Code/releases/latest)
+[![Built with AVA](https://img.shields.io/badge/built%20with-AVA%20Code-84858e)](#built-with-ava)
 
 </div>
 
-<p align="center"><img src="docs/media/tour.webp" width="900" alt="A tour of AVA Code: the home, a task board, a task, Claude Code at work in a session, its chat, the code and the team" /></p>
+<p align="center"><a href="docs/media/demo-board-to-agents.mp4"><img src="docs/media/demo-board-to-agents.webp" width="900" alt="A task written on the board, given to an agent, worked in its own session and back for review" /></a></p>
+<p align="center"><sub><a href="docs/media/demo-board-to-agents.mp4">Watch the clip</a> · try the board yourself, live in the browser, on <a href="https://meetava.dev">meetava.dev</a>.</sub></p>
 
-## What it is
+## Why AVA
 
-Orca, Linear and Jira are built around developers and tickets. AVA Code starts from the person running the projects:
-a project, the services it is made of, what is being worked on, and which agents are doing it.
+- **Any agent, no lock-in.** Claude Code, Codex, Cursor, Kilo and Antigravity, with your own accounts and
+  subscriptions. Give each task to the agent that does it best.
+- **The board is the interface.** Write a task; an agent takes it, works in a git worktree on a branch of its own,
+  moves its card through AVA's MCP server and comes back with a pull request.
+- **One memory.** An Obsidian vault with a folder per project, read by every agent: what one learns, the next one
+  already knows.
+- **A chief for all your projects.** Hermes runs beside AVA, works across every board and answers on Telegram and
+  Discord.
+- **Built with itself.** AVA Code's own backlog is a board in AVA Code; its agents ship an experimental build every few
+  hours.
 
-- **Sessions.** A git worktree per task, on a branch of its own, with Claude Code, Codex or Cursor in it, as a
-  terminal or a chat. The sidebar shows each one as a creature whose eyes say working, waiting for you or done.
-- **Boards.** From backlog to done, as a board or a list. Agents read and move the tasks through AVA's MCP server;
-  a sync server shares a board with your team.
-- **Code.** Editors, terminals and a browser in tabs, source control, the project's linters and language servers.
-  Claude Code run in AVA sees the open file and selection, and its edits are accepted or rejected under each change.
-- **Team.** Bots for each role (a Developer, a Reviewer, a QA engineer) that any agent can run, and that tell each
-  other what they did and what blocks them. [Hermes Agent](https://github.com/NousResearch/hermes-agent), in Docker,
-  can lead them.
-- **Memory.** An Obsidian vault with a folder per project, synced with a private GitHub repository and kept by the
-  agents.
-- **And** usage and plan limits, agent skills and MCP servers, your GitHub page, a 3D room where the agents' pets
-  follow their work, dictation, themes.
+## What it does
 
-## A look inside
-
-Screenshots of [the demo projects](apps/showcase): Halden, a made-up company, and the four projects its product
-manager runs. They follow GitHub's light or dark theme.
+Each picture opens its clip, recorded end to end in the app on the demo projects.
 
 <table>
   <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/home-light.webp" /><img src="docs/media/home.webp" alt="The home: the agents at work, what needs you, the projects" /></picture><br /><sub><b>Home</b>: the agents at work and what waits for you, across every project.</sub></td>
-    <td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/overview-light.webp" /><img src="docs/media/overview.webp" alt="A project: tasks in flight, services, README, time, release and team" /></picture><br /><sub><b>Project</b>: what is in flight, its services, README and next release.</sub></td>
+    <td width="42%"><h3>Write a task. An agent takes it.</h3>Drop a card in To do and give it to an agent. It works in its own worktree, moves its card itself and comes back to In review with a pull request.<br /><br /><a href="https://meetava.dev/#features">See them all on the site</a></td>
+    <td><a href="docs/media/demo-board-to-agents.mp4"><img src="docs/media/demo-board-to-agents.webp" alt="A product owner writes a task, gives it to agents, and the agent's session brings it back for review" /></a></td>
   </tr>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/board-light.webp" /><img src="docs/media/board.webp" alt="The task board, from backlog to done, with the agent on each card" /></picture><br /><sub><b>Board</b>: types, estimates, blockers, pull requests and the agent on each card.</sub></td>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/task-light.webp" /><img src="docs/media/task.webp" alt="A task: checklist, sub-tasks, people and bots, its session" /></picture><br /><sub><b>Task</b>: Markdown, sub-tasks, dependencies, people and bots, its session.</sub></td>
+    <td><h3>An orchestrator per project, or one for all.</h3>Each project gets an Orchestrator session on main. It creates and gives tasks, and starts, stops and restarts the team members who work them.</td>
+    <td><a href="docs/media/demo-orchestrator.mp4"><img src="docs/media/demo-orchestrator.webp" alt="A project's orchestrator starting team members on several tasks at once" /></a></td>
   </tr>
   <tr>
-    <td><img src="docs/media/clip-agent.webp" alt="Claude Code at work in a session, moving its task on the board" /><br /><sub><b>Sessions</b>: Claude Code in the task's worktree, moving the task as it goes.</sub></td>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/chat-light.webp" /><img src="docs/media/chat.webp" alt="An agent as a chat: tool calls folded, a permission answered" /></picture><br /><sub><b>Chat</b>: the same agent as a chat, its tool calls folded.</sub></td>
+    <td><h3>Hermes, chief of all your projects.</h3><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> runs in Docker beside AVA, keeps the memory and leads the teams. Ask it from the app, Telegram or Discord.</td>
+    <td><a href="docs/media/demo-hermes.mp4"><img src="docs/media/demo-hermes.webp" alt="Hermes, asked what blocks this week, answering for every project" /></a></td>
   </tr>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/code-light.webp" /><img src="docs/media/code.webp" alt="A code session: explorer, git changes, an editor" /></picture><br /><sub><b>Code</b>: the worktree's files and changes, linters, language servers.</sub></td>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/team-light.webp" /><img src="docs/media/team.webp" alt="The project's team of bots and their messages" /></picture><br /><sub><b>Team</b>: bots for each role, who is working or blocked, their messages.</sub></td>
+    <td><h3>A real editor when you want one.</h3>Explorer, source control, language servers, your linters. <kbd>Ctrl</kbd> <kbd>K</kbd> edits a selection in place; Claude Code's edits arrive as diffs you accept or reject.</td>
+    <td><a href="docs/media/demo-code-ctrlk.mp4"><img src="docs/media/demo-code-ctrlk.webp" alt="Ctrl+K editing a selection, a diff to accept, then a commit" /></a></td>
   </tr>
   <tr>
-    <td><img src="docs/media/clip-palette.webp" alt="The command palette finding files and tasks as it is typed" /><br /><sub><b>Command palette</b>: every command, project, file and task behind ⌘K.</sub></td>
-    <td><img src="docs/media/usage.webp" alt="Usage and costs per day, agent, project and model" /><br /><sub><b>Usage</b>: what the agents cost, by day, project, model and account.</sub></td>
-  </tr>
-  <tr>
-    <td><picture><source media="(prefers-color-scheme: light)" srcset="docs/media/profile-light.webp" /><img src="docs/media/profile.webp" alt="The user's page: a GitHub profile in blocks" /></picture><br /><sub><b>Your page</b>: a GitHub profile in blocks you arrange.</sub></td>
-    <td><img src="docs/media/hermes.webp" alt="Hermes Agent: persona, configuration, connectors" /><br /><sub><b>Hermes</b>: an agent in Docker that leads the teams and keeps the memory.</sub></td>
+    <td><h3>One memory. One harness.</h3>The vault every agent reads, plus AVA's skills and MCP servers (the board, the IDE, your project's own) so each agent knows the task, the conventions and the open file.</td>
+    <td><a href="docs/media/demo-memory-skills.mp4"><img src="docs/media/demo-memory-skills.webp" alt="The memory vault's notes, the project's skills and its MCP servers" /></a></td>
   </tr>
 </table>
 
-## How it works
+And usage and plan limits per agent, project and model, a command palette, boards shared with your team, Docker,
+dictation, your GitHub page, themes.
 
-```mermaid
-flowchart LR
-  you["You"] --> app["AVA Code<br/>(Tauri: Rust + React)"]
-  app --> data[("ava.json<br/>projects, tasks")]
-  app --> gh["GitHub CLI<br/>(gh auth token)"]
-  app -->|git worktree| s1["Session<br/>branch + worktree"]
-  s1 --> agent["Claude Code · Codex · Cursor"]
-  agent -->|MCP, 127.0.0.1:9130| board["AVA's task boards"]
-  agent -->|IDE protocol| app
-  board --> data
-```
+## Who it is for
 
-AVA keeps its data in one JSON file on your Mac and stores no token: GitHub calls take one from `gh auth token` each
-time. Agents launched by AVA carry their project, so they write to its board (and the boards you link it to), and
-Claude Code talks to AVA as to an IDE: the open file, the selection, and diffs for its edits.
+The same app at three depths; open what you need, the rest stays out of the way.
+
+- **Developers** get an IDE with agents built in: <kbd>Ctrl</kbd> <kbd>K</kbd>, autocomplete, language servers, source
+  control, GitHub, terminals and a browser.
+- **Product owners** never open a file: they write tasks on the board, give them to agents, read what came back and
+  merge.
+- **Everyone used to Claude Desktop** gets each agent as a chat, its tool calls folded, permissions answered in one
+  click, and Hermes on their phone.
+
+## Supported agents
+
+| Agent                                                        | What AVA runs  |
+| ------------------------------------------------------------ | -------------- |
+| [Claude Code](https://claude.com/claude-code)                | `claude`       |
+| [Codex](https://github.com/openai/codex)                     | `codex`        |
+| [Cursor](https://cursor.com/cli)                             | `cursor-agent` |
+| [Kilo](https://kilo.ai)                                      | `kilo`         |
+| [Antigravity](https://antigravity.google)                    | `agy`          |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | in Docker      |
+
+AVA finds them where they are installed, with several accounts each; Claude Code's and Codex's plan limits, usage
+and estimated costs show per project and model. GitHub goes through the [GitHub CLI](https://cli.github.com) (`gh auth
+login`); AVA stores no token.
+
+## Built with AVA
+
+AVA Code is made in AVA Code. Its backlog is a board in the app; [Claude Code](https://claude.com/claude-code) and
+Codex take the tasks, move the cards through AVA's MCP server and open the pull requests. The maintainer decides what
+gets built and reviews, and an experimental build ships every few hours, straight from the board: see
+[the releases](https://github.com/TheoBIET/AVA-Code/releases) and [`CHANGELOG.md`](CHANGELOG.md). Stable releases
+reach `main` once the experimental builds have been tried.
+
+<p align="center"><a href="docs/media/demo-built-with-ava.mp4"><img src="docs/media/demo-built-with-ava.webp" width="760" alt="AVA's own board building AVA: tasks, an experimental release and its patch notes" /></a></p>
 
 ## Install
 
-Download the `.dmg` of the [latest release](https://github.com/TheoBIET/AVA-Code/releases/latest), for Apple silicon
-or Intel.
+**macOS**: download the `.dmg` of the [latest release](https://github.com/TheoBIET/AVA-Code/releases/latest), for Apple
+silicon or Intel.
 
 > [!NOTE]
 > Builds are not notarized yet: the first time, open AVA Code, then System Settings → Privacy & Security →
 > **Open Anyway**.
 
-**Install on Linux** (x86_64, Ubuntu 22.04 or newer): download the `.AppImage`, `chmod +x` it and run it, or the
-`.deb` and `sudo apt install ./AVA.Code_*.deb`. Both update themselves. Not on Linux yet: dictation's one-click
-whisper.cpp install (put `whisper-cli` on your PATH instead), the integrations' keys (kept in the macOS keychain), the
-Dock icon, macOS permissions and iOS simulators. The glass is solid; "Open in Terminal" uses `x-terminal-emulator`, the
-folder picker `zenity`.
+**Linux** (x86_64, Ubuntu 22.04 or newer): download the `.AppImage`, `chmod +x` it and run it, or the `.deb` and
+`sudo apt install ./AVA.Code_*.deb`. Both update themselves. Not on Linux yet: dictation's one-click whisper.cpp
+install (put `whisper-cli` on your PATH instead), the Dock icon, macOS permissions and iOS simulators. The glass is
+solid; "Open in Terminal" uses `x-terminal-emulator`, the folder picker `zenity`.
 
-AVA Code reads your GitHub account through the [GitHub CLI](https://cli.github.com) (`gh auth login`) and finds Claude
-Code, Codex and Cursor where they are installed. It updates itself from the status bar; Settings → Updates switches to
-the experimental channel, for the newest work before it reaches a stable release.
+**Check your download**: each release's notes list its installers' MD5 and SHA-256 checksums, the MD5 linked to the
+file's [VirusTotal](https://www.virustotal.com) report.
+
+AVA Code reads your GitHub account through the [GitHub CLI](https://cli.github.com) (`gh auth login`) and finds your
+agents where they are installed. It updates itself from the status bar; Settings → Updates switches to the
+experimental channel, for the newest work before it reaches a stable release.
+
+## How it works
+
+```mermaid
+flowchart LR
+  you["You<br/>board, editor, chat"] --> app["AVA Code<br/>(Tauri: Rust + React)"]
+  phone["Telegram · Discord"] --> hermes["Hermes<br/>(Docker)"]
+  hermes -->|MCP| board
+  app --> data[("ava.json<br/>projects, tasks")]
+  app -->|git worktree| s1["Session<br/>branch + worktree"]
+  orch["Orchestrator<br/>per project"] -->|starts members| s1
+  s1 --> agent["Claude Code · Codex · Cursor · Kilo · Antigravity"]
+  agent -->|MCP, 127.0.0.1:9130| board["AVA's task boards"]
+  agent -->|IDE protocol| app
+  agent --> vault[("Memory<br/>Obsidian vault")]
+  hermes --> vault
+  board --> data
+```
+
+AVA keeps its data in one JSON file on your machine and stores no token: GitHub calls take one from `gh auth token`
+each time. Agents launched by AVA carry their project, so they write to its board (and the boards you link it to), and
+Claude Code talks to AVA as to an IDE: the open file, the selection, and diffs for its edits.
 
 ## Build from source
 
@@ -154,12 +189,6 @@ site/                  the website, published to GitHub Pages
 skills/                AVA's own agent skills (board, memory, drafts)
 docs/                  handoff notes and media
 ```
-
-## Built by AI
-
-AVA Code is developed by AI agents ([Claude Code](https://claude.com/claude-code)), managed from AVA Code itself: its
-backlog is a board in the app, which the agents read and move through AVA's MCP server. The maintainer decides what
-gets built and tries every release on the experimental channel before it goes stable.
 
 ## Star History
 

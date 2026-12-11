@@ -3,24 +3,26 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AVA Code: run your projects with coding agents</title>
+    <title>AVA Code: the collaborative agentic OS</title>
     <meta
       name="description"
-      content="A Mac app to run software projects with Claude Code, Codex and Cursor: a git worktree and an agent per task, a board your agents read and move, a team of bots, and one shared memory."
+      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in its own worktree and comes back for your review. Hermes leads them all. For macOS and Linux."
     />
+    <link rel="canonical" href="https://meetava.dev/" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon.png" />
     <link rel="icon" type="image/png" sizes="256x256" href="icon.png" />
     <link rel="apple-touch-icon" href="icon.png" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1013" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f2f4" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="AVA Code: run your projects with coding agents" />
+    <meta property="og:site_name" content="AVA Code" />
+    <meta property="og:title" content="AVA Code: the collaborative agentic OS" />
     <meta
       property="og:description"
-      content="A worktree and an agent per task, a board your agents read and move, a team of bots. One calm Mac app."
+      content="Any agent, one board, one memory. Give a task to Claude Code, Codex, Cursor or Kilo; it works in its own worktree and comes back for your review."
     />
-    <meta property="og:url" content="https://theobiet.github.io/AVA-Code/" />
-    <meta property="og:image" content="https://theobiet.github.io/AVA-Code/media/card.png" />
+    <meta property="og:url" content="https://meetava.dev/" />
+    <meta property="og:image" content="https://meetava.dev/media/card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -39,7 +41,7 @@
         font-display: swap;
       }
 
-      /* The light of the view on screen: registered, so a change cross-fades instead of cutting. */
+      /* The light of the part on screen: registered, so a change cross-fades instead of cutting, as in the app. */
       @property --project {
         syntax: '<color>';
         inherits: true;
@@ -64,10 +66,12 @@
         --accent-soft: light-dark(rgb(90 95 228 / 0.1), rgb(140 145 255 / 0.14));
         --success: light-dark(#15875a, #56c592);
         --warning: light-dark(#a8670a, #eeb04f);
+        --danger: light-dark(#cc3a3a, #ff7a72);
         --claude: #d97757;
         --codex: #10a37f;
-        --eye: #ffffff;
-        --pupil: #1b1410;
+        --cursor: light-dark(#2b2c31, #c9cad1);
+        --kilo: #e3b341;
+        --antigravity: #3d7bf5;
 
         --glass: light-dark(rgb(255 255 255 / 0.62), rgb(30 31 37 / 0.6));
         --rim: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.16));
@@ -76,20 +80,25 @@
         --depth: light-dark(rgb(30 34 48 / 0.16), rgb(0 0 0 / 0.5));
         --contact: light-dark(rgb(16 18 24 / 0.05), rgb(0 0 0 / 0.3));
 
-        /* Iris on Home and on your page, Halden Store's teal in a project. */
+        /* The project lights: iris on Home, Halden Store's teal, Hermes's amber, the vault's violet, mint. */
         --iris: #6e73f0;
         --teal: #14a394;
+        --amber: #e39a2d;
+        --violet: #8b5cf6;
+        --blue: #3d8bfd;
+        --mint: #2fb67c;
         --project: var(--iris);
-        --light: 40%;
+        --light: 34%;
 
         --font: 'Geist', ui-sans-serif, system-ui, sans-serif;
         --mono: 'Geist Mono', ui-monospace, monospace;
         --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
         --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+        --gutter: 48px;
       }
       @media (prefers-color-scheme: light) {
         :root {
-          --light: 44%;
+          --light: 30%;
         }
       }
 
@@ -100,33 +109,37 @@
       }
       html {
         -webkit-text-size-adjust: 100%;
-        scroll-behavior: smooth;
         scroll-padding-top: 88px;
         scrollbar-color: var(--line-strong) transparent;
-        transition: --project 700ms var(--ease-out);
+        transition: --project 900ms var(--ease-out);
       }
       body {
         margin: 0;
         background: var(--ground);
         color: var(--fg);
         font:
-          15px/1.6 var(--font),
+          16px/1.6 var(--font),
           sans-serif;
         font-feature-settings: 'ss01', 'cv11';
         -webkit-font-smoothing: antialiased;
-        overflow-x: hidden;
+        overflow-x: clip;
       }
       a {
         color: inherit;
         text-underline-offset: 3px;
+        text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+      }
+      a:hover {
+        text-decoration-color: currentColor;
       }
       img,
-      video {
+      video,
+      svg {
         display: block;
         max-width: 100%;
       }
       ::selection {
-        background: color-mix(in oklab, var(--accent) 32%, transparent);
+        background: color-mix(in oklab, var(--accent) 34%, transparent);
       }
       :focus-visible {
         outline: 2px solid var(--accent);
@@ -152,9 +165,21 @@
       .num {
         font-variant-numeric: tabular-nums;
       }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .icon {
+        width: 1em;
+        height: 1em;
+        flex: none;
+      }
       @media (prefers-reduced-motion: reduce) {
         html {
-          scroll-behavior: auto;
           transition: none;
         }
         *,
@@ -166,31 +191,25 @@
       }
 
       .wrap {
-        width: min(1180px, 100% - 48px);
+        width: min(1200px, 100% - var(--gutter));
         margin-inline: auto;
       }
 
-      /* The window's light: the view's colour, washed over the top left as in the app. */
-      .lit {
-        position: relative;
-        isolation: isolate;
-      }
-      .lit::before {
-        content: '';
-        position: absolute;
-        inset: 0 0 auto;
-        height: 900px;
+      /* The window's light, fixed behind the page: the colour of the part on screen, washed from the top corners. */
+      .ambient {
+        position: fixed;
+        inset: 0;
         z-index: -1;
         pointer-events: none;
         background:
           radial-gradient(
-            1000px 640px at -6% -10%,
+            1100px 720px at -8% -12%,
             color-mix(in oklab, var(--project) var(--light), transparent),
             transparent 70%
           ),
           radial-gradient(
-            760px 400px at 40% -20%,
-            color-mix(in oklab, var(--project) calc(var(--light) * 0.45), transparent),
+            900px 560px at 108% -18%,
+            color-mix(in oklab, var(--project) calc(var(--light) * 0.5), transparent),
             transparent 72%
           );
       }
@@ -236,7 +255,7 @@
       header {
         position: sticky;
         top: 0;
-        z-index: 10;
+        z-index: 20;
         padding-top: 10px;
       }
       header .bar {
@@ -244,7 +263,7 @@
         align-items: center;
         gap: 20px;
         height: 52px;
-        padding: 0 8px 0 14px;
+        padding: 0 8px 0 10px;
         border-radius: 16px;
         transition:
           background-color 200ms var(--ease-out),
@@ -268,13 +287,14 @@
         text-decoration: none;
       }
       .brand img {
-        width: 28px;
-        height: 28px;
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
       }
       header nav {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 2px;
         margin-left: auto;
         font-size: 13.5px;
       }
@@ -293,7 +313,7 @@
       }
       header nav .button {
         height: 32px;
-        margin-left: 6px;
+        margin-left: 8px;
         padding: 0 12px;
         font-size: 13px;
       }
@@ -302,72 +322,78 @@
       .button {
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 8px;
-        height: 42px;
+        height: 44px;
         padding: 0 18px;
         border: 0;
-        border-radius: 10px;
+        border-radius: 11px;
         background: light-dark(var(--plate), rgb(255 255 255 / 0.06));
         box-shadow:
           inset 0 0 0 1px var(--line-strong),
           0 1px 2px var(--contact);
         color: var(--fg);
         font: inherit;
-        font-size: 14px;
+        font-size: 14.5px;
         font-weight: 500;
         text-decoration: none;
+        white-space: nowrap;
         cursor: pointer;
         transition:
           background-color 120ms var(--ease-out),
           transform 160ms var(--ease-spring);
       }
       .button:hover {
-        background: light-dark(var(--plate-2), rgb(255 255 255 / 0.09));
+        background: light-dark(var(--plate-2), rgb(255 255 255 / 0.1));
       }
       .button:active {
         transform: scale(0.97);
       }
       .button.primary {
-        background: linear-gradient(180deg, rgb(255 255 255 / 0.14), transparent 60%), var(--accent);
+        background: linear-gradient(180deg, rgb(255 255 255 / 0.16), transparent 60%), var(--accent);
         box-shadow:
-          inset 0 1px 0 rgb(255 255 255 / 0.18),
+          inset 0 1px 0 rgb(255 255 255 / 0.2),
           0 1px 2px rgb(16 18 60 / 0.3),
-          0 8px 20px -8px color-mix(in oklab, var(--accent) 70%, transparent);
+          0 10px 24px -10px color-mix(in oklab, var(--accent) 80%, transparent);
         color: #fff;
       }
       .button.primary:hover {
-        background: linear-gradient(180deg, rgb(255 255 255 / 0.2), transparent 60%), var(--accent);
+        background: linear-gradient(180deg, rgb(255 255 255 / 0.24), transparent 60%), var(--accent);
       }
-      .button svg {
+      .button .icon {
         width: 16px;
         height: 16px;
-        flex: none;
       }
 
-      /* Hero */
-      .hero {
-        padding: 96px 0 0;
-      }
-      h1 {
+      /* Type: Geist, set large and tight for the few lines that carry the page. */
+      h1,
+      h2,
+      h3 {
         margin: 0;
-        max-width: 13ch;
-        font-size: clamp(44px, 6.6vw, 84px);
-        line-height: 1;
         font-weight: 600;
-        letter-spacing: -0.038em;
         text-wrap: balance;
       }
-      .hero-row {
-        display: grid;
-        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-        gap: 48px;
-        align-items: end;
+      h1 {
+        font-size: clamp(44px, 7vw, 92px);
+        line-height: 0.98;
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        max-width: 17ch;
+        font-size: clamp(34px, 4.8vw, 62px);
+        line-height: 1.02;
+        letter-spacing: -0.034em;
+      }
+      h3 {
+        font-size: clamp(24px, 2.4vw, 32px);
+        line-height: 1.12;
+        letter-spacing: -0.025em;
       }
       .lede {
-        margin: 0;
-        max-width: 46ch;
+        margin: 22px 0 0;
+        max-width: 56ch;
         color: var(--muted);
-        font-size: 18px;
+        font-size: clamp(17px, 1.5vw, 20px);
         line-height: 1.55;
         text-wrap: pretty;
       }
@@ -375,11 +401,84 @@
         color: var(--fg);
         font-weight: 500;
       }
+
+      section {
+        padding-top: clamp(112px, 14vw, 184px);
+      }
+      .head {
+        margin-bottom: clamp(40px, 5vw, 64px);
+      }
+      .head.center {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+
+      /* Hero: AVA, the line, the actions, then the app itself, live. */
+      .hero {
+        padding-top: clamp(32px, 4vw, 52px);
+        text-align: center;
+      }
+      .mascot {
+        position: relative;
+        width: clamp(76px, 7vw, 96px);
+        margin: 0 auto 22px;
+        aspect-ratio: 989 / 930;
+        animation: float 6s ease-in-out infinite;
+      }
+      .mascot::before {
+        content: '';
+        position: absolute;
+        inset: 18% 8% -10%;
+        z-index: -1;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, color-mix(in oklab, var(--violet) 45%, transparent), transparent);
+        filter: blur(18px);
+      }
+      .mascot img,
+      .mascot .ava-anim {
+        width: 100%;
+        height: 100%;
+        transform: translate(var(--lx, 0), var(--ly, 0));
+        transition: transform 600ms var(--ease-out);
+      }
+      /* The animation takes the picture's place once it has drawn; happy shows over idle while it plays. */
+      .mascot .ava-anim {
+        position: absolute;
+        inset: -8% -6% -4%;
+        width: auto;
+        height: auto;
+        opacity: 0;
+      }
+      .mascot.animated img {
+        opacity: 0;
+      }
+      .mascot.animated .ava-anim:first-of-type,
+      .mascot.happy .ava-anim:last-of-type {
+        opacity: 1;
+      }
+      .mascot.happy .ava-anim:first-of-type {
+        opacity: 0;
+      }
+      @keyframes float {
+        50% {
+          transform: translateY(-6px) rotate(-1.5deg);
+        }
+      }
+      .hero h1 {
+        max-width: 13ch;
+        margin-inline: auto;
+      }
+      .hero .lede {
+        margin-inline: auto;
+      }
       .actions {
         display: flex;
         flex-wrap: wrap;
+        justify-content: center;
         gap: 10px;
-        margin-top: 28px;
+        margin-top: 32px;
       }
       .note {
         margin: 14px 0 0;
@@ -387,16 +486,16 @@
         font-size: 13px;
       }
 
-      /* The app's window: a plate with a hairline and a deep, soft shadow. */
+      /* The app's window: an opaque plate with a hairline and a deep, soft shadow. */
       .window {
         position: relative;
-        border-radius: 14px;
+        border-radius: 16px;
         overflow: hidden;
-        background: var(--plate);
+        background: var(--ground);
         box-shadow:
           0 1px 1px var(--contact),
-          0 30px 80px -28px var(--depth),
-          0 8px 24px -12px var(--depth);
+          0 40px 100px -36px var(--depth),
+          0 10px 30px -14px var(--depth);
       }
       .window::after {
         content: '';
@@ -413,39 +512,608 @@
         aspect-ratio: 16 / 10;
         object-fit: cover;
         object-position: top left;
-      }
-      .stage {
-        margin-top: 64px;
-      }
-      .play {
-        position: absolute;
-        right: 14px;
-        bottom: 14px;
-        z-index: 1;
-        display: grid;
-        place-items: center;
-        width: 36px;
-        height: 36px;
-        border: 0;
-        border-radius: 12px;
-        color: var(--fg);
-        cursor: pointer;
-      }
-      .play svg {
-        width: 14px;
-        height: 14px;
+        background: var(--plate);
       }
 
+      /* The live demo flattens out of a tilt as the page scrolls, lit from behind. */
+      .stage {
+        --p: 1;
+        position: relative;
+        margin-top: clamp(44px, 5vw, 64px);
+        perspective: 2200px;
+        text-align: left;
+      }
+      .stage::before {
+        content: '';
+        position: absolute;
+        inset: -6% 8% 30%;
+        z-index: -1;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, color-mix(in oklab, var(--iris) 42%, transparent), transparent);
+        filter: blur(40px);
+        opacity: calc(0.5 + var(--p) * 0.5);
+      }
+      .stage .app {
+        transform-origin: 50% 0;
+        transform: rotateX(calc((1 - var(--p)) * 16deg)) scale(calc(0.93 + var(--p) * 0.07));
+        will-change: transform;
+      }
+      .hint {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        margin: 18px 0 0;
+        color: var(--faint);
+        font-size: 13.5px;
+        text-align: center;
+      }
+      .hint .live {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 9px 2px 7px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent-text);
+        font-weight: 500;
+      }
+      .hint .live::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      /* ---- The live app: a stub of AVA's board, an agent picker and a session ---- */
+      .app {
+        display: grid;
+        grid-template-columns: 56px minmax(0, 1fr) minmax(300px, 0.5fr);
+        height: 600px;
+        font-size: 13px;
+        line-height: 18px;
+        user-select: none;
+        -webkit-user-select: none;
+        isolation: isolate;
+      }
+      .app::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        background: radial-gradient(
+          700px 420px at -4% -10%,
+          color-mix(in oklab, var(--teal) calc(var(--light) * 0.9), transparent),
+          transparent 70%
+        );
+      }
+      .rail {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0 8px 8px;
+        padding: 40px 0 10px;
+        border-radius: 14px;
+      }
+      .dots {
+        position: absolute;
+        top: 14px;
+        left: 14px;
+        display: flex;
+        gap: 6px;
+      }
+      .dots i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #ff5f57;
+      }
+      .dots i:nth-child(2) {
+        background: #febc2e;
+      }
+      .dots i:nth-child(3) {
+        background: #28c840;
+      }
+      .rail .proj {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .rail .proj.on {
+        box-shadow:
+          0 0 0 2px var(--ground),
+          0 0 0 3.5px var(--teal);
+      }
+      .rail hr {
+        width: 22px;
+        margin: 4px 0;
+        border: 0;
+        border-top: 1px solid var(--line-strong);
+      }
+      .rail .ava {
+        width: 30px;
+        height: 30px;
+        margin-top: auto;
+      }
+
+      .board-pane {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        padding: 10px 6px 0 14px;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 32px;
+        margin-bottom: 12px;
+        white-space: nowrap;
+      }
+      .crumb {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 600;
+      }
+      .crumb .logo {
+        display: grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 6px;
+        background: var(--teal);
+        color: #fff;
+        font-size: 10px;
+      }
+      .crumb span:last-child {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .picker {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        margin-left: auto;
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--hover);
+      }
+      .picker > span {
+        padding: 0 6px 0 4px;
+        color: var(--faint);
+        font-size: 12px;
+      }
+      .picker button {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        cursor: pointer;
+        opacity: 0.8;
+        transition:
+          opacity 120ms,
+          background-color 120ms;
+      }
+      .picker button:hover {
+        opacity: 0.9;
+      }
+      .picker button[aria-pressed='true'] {
+        background: var(--plate);
+        box-shadow:
+          0 1px 2px var(--contact),
+          inset 0 0 0 1px var(--line);
+        opacity: 1;
+      }
+
+      .columns {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+        flex: 1;
+        min-height: 0;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+        padding: 6px;
+        margin: -6px;
+        border-radius: 14px;
+        transition: background-color 160ms var(--ease-out);
+      }
+      .col.target {
+        background: var(--accent-soft);
+        box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent);
+      }
+      .col-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        height: 26px;
+        padding: 0 4px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .col-head .count {
+        color: var(--faint);
+        font-weight: 400;
+      }
+      .status {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+
+      .card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 10px 11px;
+        border-radius: 12px;
+        background: var(--plate);
+        box-shadow:
+          inset 0 0 0 1px var(--line),
+          0 1px 2px var(--contact);
+        cursor: grab;
+        touch-action: none;
+      }
+      .card.ghost {
+        position: fixed;
+        font-size: 13px;
+        line-height: 18px;
+        z-index: 50;
+        width: var(--w);
+        margin: 0;
+        pointer-events: none;
+        cursor: grabbing;
+        box-shadow:
+          inset 0 0 0 1px var(--line-strong),
+          0 24px 48px -16px var(--depth);
+        transform: rotate(-2deg) scale(1.03);
+      }
+      .card.lifted {
+        opacity: 0.35;
+      }
+      .card[data-col='progress'],
+      .card[data-col='review'],
+      .card[data-col='done'] {
+        cursor: default;
+        touch-action: auto;
+      }
+      .card-top {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--faint);
+        font-size: 12px;
+      }
+      .card-top .type {
+        width: 13px;
+        height: 13px;
+        color: var(--accent-text);
+      }
+      .card-top .mark {
+        margin-left: auto;
+      }
+      .card-title {
+        margin: 0;
+        font-weight: 500;
+        text-wrap: pretty;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 6px;
+        border-radius: 6px;
+        background: var(--hover);
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+      .chip.pr {
+        color: var(--success);
+      }
+      .card-foot {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0 -11px -10px;
+        padding: 7px 11px;
+        border-top: 1px solid var(--line);
+        border-radius: 0 0 12px 12px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .card-foot b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .card-act {
+        align-self: flex-start;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 7px;
+        background: var(--hover);
+        color: var(--fg);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 120ms;
+      }
+      .card-act:hover {
+        background: var(--active);
+      }
+      .card-act.go {
+        background: var(--accent);
+        color: #fff;
+      }
+      .card-act.invite {
+        animation: invite 2.4s var(--ease-out) 2;
+      }
+      @keyframes invite {
+        30% {
+          box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent) 30%, transparent);
+        }
+      }
+      .new-task {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 10px;
+        border-radius: 10px;
+        box-shadow: inset 0 0 0 1px var(--line);
+        color: var(--faint);
+      }
+      .new-task input {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+      }
+      .new-task input::placeholder {
+        color: var(--faint);
+      }
+      .new-task:focus-within {
+        box-shadow: inset 0 0 0 1.5px var(--accent);
+      }
+
+      /* An agent's mark: its provider's logo on a squircle tinted with its colour, a dot for its state. */
+      .mark {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        flex: none;
+        border-radius: 6px;
+        background: color-mix(in oklab, var(--c) 18%, transparent);
+        color: var(--c);
+      }
+      .mark svg,
+      .mark img,
+      .mark .kilo {
+        width: 13px;
+        height: 13px;
+      }
+      .mark img {
+        border-radius: 3px;
+      }
+      .kilo {
+        display: block;
+        background: currentColor;
+        mask: url('agents/kilo.png') center / contain no-repeat;
+        -webkit-mask: url('agents/kilo.png') center / contain no-repeat;
+      }
+      .mark[data-state]::after {
+        content: '';
+        position: absolute;
+        right: -2px;
+        bottom: -2px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        box-shadow: 0 0 0 2px var(--plate);
+        background: var(--accent);
+      }
+      .mark[data-state='done']::after {
+        background: var(--success);
+      }
+      .mark[data-state='waiting']::after {
+        background: var(--warning);
+      }
+      .mark[data-state='working']::after {
+        animation: breathe 1.6s ease-in-out infinite;
+      }
+      @keyframes breathe {
+        50% {
+          opacity: 0.45;
+        }
+      }
+      .m-claude {
+        --c: var(--claude);
+      }
+      .m-codex {
+        --c: var(--codex);
+        color: var(--fg);
+      }
+      .m-cursor {
+        --c: var(--cursor);
+      }
+      .m-kilo {
+        --c: var(--kilo);
+      }
+      .m-antigravity {
+        --c: var(--antigravity);
+      }
+
+      /* The session: a terminal-like plate on the right, where the agent's lines arrive. */
+      .session {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        margin: 8px;
+        border-radius: 14px;
+        background: var(--plate);
+        box-shadow: inset 0 0 0 1px var(--line);
+        overflow: hidden;
+      }
+      .tabs {
+        display: flex;
+        gap: 2px;
+        min-height: 40px;
+        padding: 6px 6px 0;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--line);
+        scrollbar-width: none;
+      }
+      .tabs button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 170px;
+        height: 30px;
+        padding: 0 9px 0 6px;
+        border: 0;
+        border-radius: 8px 8px 0 0;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 12px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .tabs button span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tabs button[aria-selected='true'] {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .tabs .mark {
+        width: 18px;
+        height: 18px;
+      }
+      .term {
+        flex: 1;
+        margin: 0;
+        padding: 12px 14px 16px;
+        overflow-y: auto;
+        font: 12px/19px var(--mono);
+        white-space: pre-wrap;
+        word-break: break-word;
+        scrollbar-width: thin;
+      }
+      .term .empty {
+        display: grid;
+        place-items: center;
+        height: 100%;
+        padding: 0 18px;
+        color: var(--faint);
+        font-family: var(--font);
+        font-size: 13px;
+        line-height: 1.5;
+        text-align: center;
+        white-space: normal;
+      }
+      .term .empty img {
+        width: 64px;
+        height: 60px;
+        margin: 0 auto 12px;
+        opacity: 0.9;
+      }
+      .ln {
+        display: block;
+        animation: line 260ms var(--ease-out);
+      }
+      @keyframes line {
+        from {
+          opacity: 0;
+          transform: translateY(3px);
+        }
+      }
+      .ln.dim {
+        color: var(--faint);
+      }
+      .ln.out {
+        padding-left: 2ch;
+        color: var(--muted);
+      }
+      .ln .dot {
+        color: var(--c, var(--accent));
+      }
+      .ln .board {
+        color: var(--accent-text);
+      }
+      .ln .ok {
+        color: var(--success);
+      }
+      .ln .del {
+        color: var(--danger);
+      }
+      .ln.say {
+        margin-top: 6px;
+        color: var(--fg);
+        font-family: var(--font);
+        font-size: 13px;
+      }
+      .caret {
+        display: inline-block;
+        width: 7px;
+        height: 14px;
+        vertical-align: -2px;
+        background: var(--muted);
+        animation: caret 1s steps(1) infinite;
+      }
+      @keyframes caret {
+        50% {
+          opacity: 0;
+        }
+      }
+
+      /* ---- Works with ---- */
       .with {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 12px 30px;
-        margin-top: 40px;
+        justify-content: center;
+        gap: 10px 30px;
+        margin-top: 56px;
         color: var(--muted);
         font-size: 14px;
+        font-weight: 500;
       }
-      .with > b {
+      .with b {
         color: var(--faint);
         font-weight: 400;
       }
@@ -454,377 +1122,633 @@
         align-items: center;
         gap: 8px;
       }
-      .with svg {
+      .with .icon,
+      .with img,
+      .with .kilo {
         width: 18px;
         height: 18px;
       }
+      .with img {
+        border-radius: 4px;
+      }
 
-      /* Sections */
-      section {
-        padding: 140px 0 0;
+      /* ---- Features: the text scrolls, the window stays and plays the clip of the step on screen ---- */
+      .scenes {
+        display: grid;
+        grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+        gap: clamp(32px, 5vw, 72px);
       }
-      h2 {
-        margin: 0;
-        max-width: 18ch;
-        font-size: clamp(30px, 3.9vw, 46px);
-        line-height: 1.06;
-        font-weight: 600;
-        letter-spacing: -0.032em;
-        text-wrap: balance;
+      .steps {
+        display: flex;
+        flex-direction: column;
       }
-      .section-lede {
-        margin: 18px 0 0;
-        max-width: 56ch;
+      .step {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-height: 78vh;
+        padding: 40px 0;
+        opacity: 0.32;
+        transition: opacity 400ms var(--ease-out);
+      }
+      .step:first-child {
+        min-height: 62vh;
+        justify-content: flex-start;
+        padding-top: 18vh;
+      }
+      .step.on {
+        opacity: 1;
+      }
+      .step p {
+        margin: 16px 0 0;
+        max-width: 44ch;
         color: var(--muted);
-        font-size: 16.5px;
+        font-size: 17px;
         text-wrap: pretty;
       }
-      .head {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 24px 48px;
-        align-items: end;
+      .step p strong {
+        color: var(--fg);
+        font-weight: 500;
       }
-      .head .section-lede {
-        margin: 0;
+      .step .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 18px;
+        color: var(--muted);
+        font-size: 14px;
       }
-
-      /* The tour: a segmented control over one window; the page takes the view's light. */
-      .tour {
-        padding-top: 120px;
+      .step .tag i {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        background: var(--c);
       }
-      .tour::before {
-        top: 0;
-        mask-image: linear-gradient(180deg, transparent, #000 260px);
-      }
-      .segmented {
-        position: relative;
-        display: flex;
-        gap: 2px;
-        width: fit-content;
-        max-width: 100%;
-        margin: 40px 0 20px;
-        padding: 3px;
-        border-radius: 11px;
-        background: var(--hover);
-        box-shadow: inset 0 0 0 1px var(--line);
-        overflow-x: auto;
-        scrollbar-width: none;
-      }
-      .segmented::-webkit-scrollbar {
+      .step .clip {
         display: none;
       }
-      .segmented .pill {
-        position: absolute;
-        top: 3px;
-        bottom: 3px;
-        left: 0;
-        border-radius: 8px;
-        background: light-dark(#fff, rgb(255 255 255 / 0.1));
-        box-shadow:
-          0 1px 2px light-dark(rgb(16 18 24 / 0.12), rgb(0 0 0 / 0.3)),
-          inset 0 0 0 1px light-dark(transparent, rgb(255 255 255 / 0.08));
-        transition:
-          transform 300ms var(--ease-spring),
-          width 300ms var(--ease-spring);
-        pointer-events: none;
+      .pin {
+        position: sticky;
+        top: max(84px, calc(50vh - (min(1200px, 100vw - var(--gutter)) * 0.4 + 40px) / 2));
+        align-self: start;
       }
-      .segmented button {
+      .screens {
         position: relative;
-        flex: none;
-        height: 32px;
-        padding: 0 14px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--muted);
-        font: inherit;
-        font-size: 13.5px;
-        font-weight: 500;
-        cursor: pointer;
-        transition: color 120ms var(--ease-out);
-      }
-      .segmented button:hover,
-      .segmented button[aria-selected='true'] {
-        color: var(--fg);
-      }
-      .tour-panel {
         display: grid;
-        grid-template-columns: minmax(0, 1fr);
       }
-      .tour-panel figure {
+      .screens figure {
         grid-area: 1 / 1;
         margin: 0;
         opacity: 0;
-        visibility: hidden;
+        transform: scale(0.97) translateY(10px);
+        filter: blur(6px);
         transition:
-          opacity 260ms var(--ease-out),
-          visibility 0s 260ms;
+          opacity 600ms var(--ease-out),
+          transform 700ms var(--ease-out),
+          filter 600ms var(--ease-out);
       }
-      .tour-panel figure.on {
+      .screens figure.on {
         opacity: 1;
-        visibility: visible;
-        transition: opacity 260ms var(--ease-out);
+        transform: none;
+        filter: none;
       }
-      .tour-panel figcaption {
-        margin: 18px 0 0;
-        max-width: 70ch;
-        color: var(--muted);
-        font-size: 14.5px;
-      }
-      .tour-panel figcaption b {
-        color: var(--fg);
-        font-weight: 500;
-      }
-
-      /* Text beside a window */
-      .split {
-        display: grid;
-        grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
-        gap: 64px;
-        align-items: center;
-      }
-      .split.flip {
-        grid-template-columns: minmax(0, 8fr) minmax(0, 5fr);
-      }
-      .split.flip > .window {
-        order: -1;
-      }
-      .points {
-        display: grid;
-        gap: 12px;
-        margin: 28px 0 0;
-        padding: 0;
-        list-style: none;
-      }
-      .points li {
-        display: grid;
-        grid-template-columns: 18px 1fr;
-        gap: 12px;
-        color: var(--muted);
-        font-size: 14.5px;
-      }
-      .points svg {
-        width: 16px;
-        height: 16px;
-        margin-top: 3px;
-        color: var(--accent-text);
-      }
-      .points strong {
-        color: var(--fg);
-        font-weight: 500;
-      }
-
-      /* Agents are creatures: their eyes say what they do. */
-      .creatures {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin: 28px 0 0;
-        padding: 0;
-        list-style: none;
-      }
-      .creatures li {
+      .pin-caption {
         display: flex;
         align-items: center;
         gap: 10px;
-        height: 44px;
-        padding: 0 14px 0 8px;
-        border-radius: 12px;
-        background: var(--plate);
-        box-shadow: inset 0 0 0 1px var(--line);
-        font-size: 13.5px;
-        font-weight: 500;
+        margin-top: 16px;
+        color: var(--faint);
+        font-size: 13px;
       }
-      .creature {
-        position: relative;
-        width: 28px;
-        height: 28px;
-        flex: none;
+      .ticks {
+        display: flex;
+        gap: 6px;
+        margin-left: auto;
       }
-      .creature svg {
-        width: 100%;
-        height: 100%;
-        overflow: visible;
+      .ticks i {
+        width: 18px;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--line-strong);
+        transition:
+          background-color 300ms,
+          width 300ms var(--ease-out);
       }
-      .creature i {
-        position: absolute;
-        right: -3px;
-        bottom: -3px;
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        box-shadow: 0 0 0 2px var(--plate);
-      }
-      .creature .working {
+      .ticks i.on {
+        width: 32px;
         background: var(--accent);
       }
-      .creature .waiting {
-        background: var(--warning);
-        animation: breathe 2.4s ease-in-out infinite;
-      }
-      .creature .done {
-        background: var(--success);
-      }
-      @keyframes breathe {
-        50% {
-          transform: scale(1.3);
-          opacity: 0.7;
-        }
-      }
 
-      /* The rest: one plate, two columns of rows with hairlines. */
-      .rest {
+      /* ---- The stack: AVA's layers, apart as you scroll ---- */
+      .stack-section {
+        --p: 0.75;
+        position: relative;
+        height: 260vh;
+        padding-top: 0;
+        margin-top: clamp(112px, 14vw, 184px);
+      }
+      .stack-sticky {
+        position: sticky;
+        top: 0;
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        margin: 44px 0 0;
-        padding: 0 24px;
-        list-style: none;
-        border-radius: 16px;
-        background: var(--plate);
-        box-shadow: inset 0 0 0 1px var(--line);
-        column-gap: 48px;
+        grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+        align-items: center;
+        gap: 40px;
+        height: 100vh;
+        min-height: 640px;
       }
-      .rest li {
-        display: grid;
-        grid-template-columns: 20px minmax(0, 1fr);
-        gap: 14px;
-        padding: 20px 0;
-        border-top: 1px solid var(--line);
-      }
-      .rest li:nth-child(-n + 2) {
-        border-top: 0;
-      }
-      .rest svg {
-        width: 18px;
-        height: 18px;
-        margin-top: 2px;
-        color: var(--muted);
-      }
-      .rest h3 {
-        margin: 0 0 2px;
-        font-size: 14.5px;
-        font-weight: 500;
-        letter-spacing: -0.005em;
-      }
-      .rest p {
-        margin: 0;
-        color: var(--muted);
-        font-size: 14px;
-      }
-
-      /* How it goes: three steps on one plate. */
-      .steps {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        margin: 44px 0 0;
+      .layers {
+        margin: 30px 0 0;
         padding: 0;
         list-style: none;
-        border-radius: 16px;
-        background: var(--plate);
-        box-shadow: inset 0 0 0 1px var(--line);
-        counter-reset: step;
       }
-      .steps li {
-        counter-increment: step;
-        padding: 26px 28px 30px;
+      .layers li {
+        display: grid;
+        grid-template-columns: 12px 1fr;
+        gap: 4px 14px;
+        padding: 11px 0;
+        border-top: 1px solid var(--line);
+        opacity: 0.45;
+        transition: opacity 300ms var(--ease-out);
       }
-      .steps li + li {
-        border-left: 1px solid var(--line);
+      .layers li.on {
+        opacity: 1;
       }
-      .steps li::before {
-        content: counter(step);
+      .layers li i {
+        width: 10px;
+        height: 10px;
+        margin-top: 7px;
+        border-radius: 3px;
+        background: var(--c);
+      }
+      .layers b {
+        font-weight: 600;
+      }
+      .layers span {
+        grid-column: 2;
+        color: var(--muted);
+        font-size: 14.5px;
+        line-height: 1.5;
+      }
+      .scene {
         display: grid;
         place-items: center;
+        height: min(80vh, 680px);
+        perspective: 2000px;
+      }
+      .tower {
+        position: relative;
+        width: min(400px, 80%);
+        aspect-ratio: 3 / 2;
+        transform-style: preserve-3d;
+        transform: rotateX(57deg) rotateZ(-36deg) translateZ(calc(var(--p) * -150px));
+      }
+      .slab {
+        --gap: calc(14px + var(--p) * 62px);
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 12px;
+        padding: 20px 22px;
+        border-radius: 22px;
+        background:
+          linear-gradient(135deg, color-mix(in oklab, var(--c) 26%, transparent), transparent 65%), var(--plate);
+        box-shadow:
+          inset 0 0 0 1px color-mix(in oklab, var(--c) 40%, var(--line-strong)),
+          0 30px 50px -20px var(--depth);
+        transform: translateZ(calc(var(--i) * var(--gap)));
+        transition:
+          box-shadow 300ms,
+          background-color 300ms;
+      }
+      .slab.on {
+        background:
+          linear-gradient(135deg, color-mix(in oklab, var(--c) 42%, transparent), transparent 70%), var(--plate);
+        box-shadow:
+          inset 0 0 0 1.5px var(--c),
+          0 30px 50px -20px var(--depth);
+      }
+      .slab b {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .slab .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .slab .row span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 9px;
+        border-radius: 8px;
+        background: var(--hover);
+        color: var(--muted);
+        font-size: 12.5px;
+        font-weight: 500;
+      }
+      .slab .row .mark {
         width: 26px;
         height: 26px;
-        margin-bottom: 20px;
         border-radius: 8px;
-        background: var(--accent-soft);
-        color: var(--accent-text);
-        font-size: 13px;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
+        padding: 0;
       }
-      .steps h3 {
-        margin: 0 0 6px;
-        font-size: 15.5px;
-        font-weight: 600;
-        letter-spacing: -0.01em;
+      .slab .row .mark svg,
+      .slab .row .mark img,
+      .slab .row .mark .kilo {
+        width: 16px;
+        height: 16px;
       }
-      .steps p {
-        margin: 0;
-        color: var(--muted);
-        font-size: 14px;
+      .slab img.face {
+        width: 44px;
       }
 
-      /* The close: a plate lit by the light it began with. */
-      .download {
+      /* ---- For everyone: one app, three depths ---- */
+      .segmented {
         position: relative;
-        isolation: isolate;
-        margin-top: 140px;
-        padding: 80px 32px 64px;
-        border-radius: 22px;
+        display: inline-flex;
+        gap: 2px;
+        padding: 4px;
+        border-radius: 14px;
+        background: var(--hover);
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .segmented .pill {
+        position: absolute;
+        top: 4px;
+        bottom: 4px;
+        left: 0;
+        border-radius: 10px;
+        background: var(--plate);
+        box-shadow:
+          0 1px 2px var(--contact),
+          inset 0 0 0 1px var(--line);
+        transition:
+          transform 420ms var(--ease-spring),
+          width 420ms var(--ease-spring);
+      }
+      .segmented button {
+        position: relative;
+        height: 38px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 14.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: color 160ms;
+      }
+      .segmented button[aria-selected='true'] {
+        color: var(--fg);
+      }
+      .persona {
+        display: grid;
+        grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+        align-items: center;
+        gap: clamp(32px, 5vw, 72px);
+        margin-top: 44px;
+      }
+      .persona-text {
+        display: grid;
+      }
+      .persona-text > div {
+        grid-area: 1 / 1;
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(8px);
+        transition:
+          opacity 380ms var(--ease-out),
+          transform 480ms var(--ease-out),
+          visibility 0s 380ms;
+      }
+      .persona-text > div.on {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+        transition-delay: 0s;
+      }
+      .persona-text p {
+        margin: 14px 0 0;
+        color: var(--muted);
+        font-size: 17px;
+        text-wrap: pretty;
+      }
+      .persona-text ul {
+        margin: 22px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .persona-text li {
+        display: flex;
+        gap: 10px;
+        padding: 9px 0;
+        border-top: 1px solid var(--line);
+        font-size: 15px;
+      }
+      .persona-text li svg {
+        width: 16px;
+        height: 16px;
+        margin-top: 3px;
+        flex: none;
+        color: var(--accent-text);
+      }
+      .tilt {
+        perspective: 1600px;
+      }
+      .tilt > .window {
+        transform: rotateX(var(--ry, 0deg)) rotateY(var(--rx, 0deg));
+        transition: transform 500ms var(--ease-out);
+      }
+      .persona-shots {
+        display: grid;
+      }
+      .persona-shots picture {
+        grid-area: 1 / 1;
+        opacity: 0;
+        transition: opacity 450ms var(--ease-out);
+      }
+      .persona-shots picture.on {
+        opacity: 1;
+      }
+
+      /* ---- Every agent ---- */
+      .agents {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .agent {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 30px 12px 24px;
+        border-radius: 18px;
         background: var(--plate);
         box-shadow: inset 0 0 0 1px var(--line);
         text-align: center;
-        overflow: hidden;
+        transition:
+          transform 300ms var(--ease-spring),
+          box-shadow 300ms;
       }
-      .download::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        z-index: -1;
-        background: radial-gradient(
-          700px 420px at 50% -30%,
-          color-mix(in oklab, var(--iris) calc(var(--light) * 0.8), transparent),
-          transparent 70%
-        );
+      .agent:hover {
+        transform: translateY(-3px);
+        box-shadow:
+          inset 0 0 0 1px color-mix(in oklab, var(--c) 45%, var(--line)),
+          0 18px 36px -22px var(--depth);
       }
-      .download img.icon {
-        width: 84px;
-        height: 84px;
-        margin: 0 auto 20px;
+      .agent .mark {
+        width: 64px;
+        height: 64px;
+        border-radius: 20px;
       }
-      .download h2,
-      .download .section-lede {
-        margin-inline: auto;
+      .agent .mark svg,
+      .agent .mark img,
+      .agent .mark .kilo {
+        width: 34px;
+        height: 34px;
       }
-      .download .actions {
-        justify-content: center;
+      .agent .mark img {
+        border-radius: 8px;
       }
-      .download ol {
+      .agent b {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .agent code {
+        padding: 0;
+        background: none;
+        color: var(--faint);
+        font-size: 12px;
+      }
+      .agents-note {
         display: flex;
         flex-wrap: wrap;
         justify-content: center;
         gap: 8px 28px;
-        margin: 36px 0 0;
+        margin-top: 28px;
+        color: var(--muted);
+        font-size: 14.5px;
+      }
+      .agents-note span {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .agents-note svg {
+        width: 16px;
+        height: 16px;
+        color: var(--success);
+      }
+
+      /* ---- AVA builds itself ---- */
+      .itself {
+        display: grid;
+        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+        align-items: start;
+        gap: clamp(32px, 5vw, 72px);
+      }
+      .itself .window {
+        margin-top: 8px;
+      }
+      .feed {
+        margin: 32px 0 0;
         padding: 0;
         list-style: none;
-        color: var(--muted);
-        font-size: 13.5px;
+        border-radius: 16px;
+        background: var(--plate);
+        box-shadow: inset 0 0 0 1px var(--line);
+        overflow: hidden;
       }
-      .download ol b {
-        color: var(--fg);
+      .feed li + li {
+        border-top: 1px solid var(--line);
+      }
+      .feed a {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 48px;
+        padding: 0 16px;
+        text-decoration: none;
+        transition: background-color 120ms;
+      }
+      .feed a:hover {
+        background: var(--hover);
+      }
+      .feed .tagname {
+        font: 500 13px var(--mono);
+      }
+      .feed .kind {
+        padding: 1px 7px;
+        border-radius: 6px;
+        background: var(--accent-soft);
+        color: var(--accent-text);
+        font-size: 12px;
         font-weight: 500;
+      }
+      .feed .kind.stable {
+        background: color-mix(in oklab, var(--success) 14%, transparent);
+        color: var(--success);
+      }
+      .feed time {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 13px;
+      }
+      .pulse {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 28px;
+        margin-top: 22px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .pulse b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 28px;
+      }
+
+      /* ---- Download ---- */
+      .download {
+        position: relative;
+        margin-top: clamp(112px, 14vw, 184px);
+        padding: clamp(64px, 8vw, 104px) 24px clamp(56px, 7vw, 88px);
+        border-radius: 28px;
+        background: var(--plate);
+        box-shadow: inset 0 0 0 1px var(--line);
+        overflow: hidden;
+        isolation: isolate;
+        text-align: center;
+      }
+      .download::before {
+        content: '';
+        position: absolute;
+        inset: auto -10% -60% -10%;
+        height: 120%;
+        z-index: -1;
+        background: radial-gradient(
+          closest-side,
+          color-mix(in oklab, var(--iris) 30%, transparent),
+          color-mix(in oklab, var(--violet) 12%, transparent) 55%,
+          transparent
+        );
+      }
+      .download .mascot {
+        width: 96px;
+      }
+      .download h2 {
+        max-width: none;
+      }
+      .platforms {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 340px));
+        justify-content: center;
+        margin-top: 44px;
+        text-align: left;
+      }
+      .platform {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 4px 28px;
+      }
+      .platform + .platform {
+        border-left: 1px solid var(--line-strong);
+      }
+      .platform h3 {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 20px;
+      }
+      .platform h3 svg {
+        width: 20px;
+        height: 20px;
+      }
+      .platform p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .platform .button {
+        align-self: flex-start;
+        margin-top: 6px;
+      }
+
+      /* ---- Questions ---- */
+      .faq {
+        max-width: 820px;
+        margin-inline: auto;
+      }
+      .faq details {
+        border-top: 1px solid var(--line);
+      }
+      .faq details:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+      .faq summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 20px 0;
+        font-size: 18px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        cursor: pointer;
+        list-style: none;
+      }
+      .faq summary::-webkit-details-marker {
+        display: none;
+      }
+      .faq summary::after {
+        content: '';
+        width: 10px;
+        height: 10px;
+        flex: none;
+        border-right: 1.5px solid var(--faint);
+        border-bottom: 1.5px solid var(--faint);
+        transform: translateY(-3px) rotate(45deg);
+        transition: transform 240ms var(--ease-out);
+      }
+      .faq details[open] summary::after {
+        transform: translateY(2px) rotate(-135deg);
+      }
+      .faq details p {
+        margin: -6px 0 22px;
+        max-width: 64ch;
+        color: var(--muted);
       }
 
       footer {
-        margin-top: 96px;
+        margin-top: clamp(96px, 10vw, 140px);
+        padding: 28px 0 40px;
         border-top: 1px solid var(--line);
         color: var(--faint);
-        font-size: 13px;
+        font-size: 13.5px;
       }
       footer .wrap {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px 22px;
         align-items: center;
-        min-height: 76px;
-        padding-block: 16px;
+        gap: 10px 22px;
       }
       footer a {
-        color: var(--muted);
         text-decoration: none;
       }
       footer a:hover {
@@ -834,88 +1758,179 @@
         margin-left: auto;
       }
 
-      /* A screenshot full size, on a glass sheet. */
-      dialog {
-        width: min(1600px, 96vw);
-        max-height: 94vh;
-        padding: 8px;
-        border: 0;
-        border-radius: 22px;
-        color: inherit;
-        overflow: hidden;
+      /* Arrivals: once, as a block first scrolls into view; visible by default without script or motion. */
+      .motion [data-reveal] {
+        opacity: 0;
+        transform: translateY(18px);
+        filter: blur(4px);
+        transition:
+          opacity 700ms var(--ease-out),
+          transform 900ms var(--ease-out),
+          filter 700ms var(--ease-out);
+        transition-delay: calc(var(--d, 0) * 70ms);
       }
-      dialog[open] {
-        animation: rise 340ms var(--ease-out);
-      }
-      dialog::backdrop {
-        background: light-dark(rgb(16 18 24 / 0.3), rgb(0 0 0 / 0.55));
-      }
-      dialog img {
-        width: 100%;
-        height: auto;
-        border-radius: 14px;
-      }
-      @keyframes rise {
-        from {
-          opacity: 0;
-          transform: translateY(8px) scale(0.98);
-        }
-      }
-      [data-zoom] {
-        cursor: zoom-in;
+      .motion [data-reveal].in {
+        opacity: 1;
+        transform: none;
+        filter: none;
       }
 
-      @media (max-width: 960px) {
-        .hero-row,
-        .head {
-          grid-template-columns: 1fr;
-          gap: 24px;
+      @media (max-width: 1080px) {
+        .app {
+          grid-template-columns: 56px minmax(0, 1fr);
+          height: auto;
         }
-        .split,
-        .split.flip {
-          grid-template-columns: 1fr;
-          gap: 36px;
+        .session {
+          grid-column: 1 / -1;
+          height: 300px;
+          margin-top: 14px;
         }
-        .split.flip > .window {
-          order: 1;
+        .columns {
+          min-height: 380px;
         }
-        .rest {
-          grid-template-columns: 1fr;
-        }
-        .rest li:nth-child(2) {
-          border-top: 1px solid var(--line);
-        }
-        .steps {
-          grid-template-columns: 1fr;
-        }
-        .steps li + li {
-          border-left: 0;
-          border-top: 1px solid var(--line);
+        .agents {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
         }
       }
-      @media (max-width: 600px) {
-        .wrap {
-          width: calc(100% - 32px);
-        }
-        .hero {
-          padding-top: 56px;
+      @media (max-width: 900px) {
+        :root {
+          --gutter: 32px;
         }
         header nav .optional {
           display: none;
         }
-        section,
-        .tour {
-          padding-top: 96px;
+        .scenes,
+        .persona,
+        .itself,
+        .stack-sticky {
+          grid-template-columns: minmax(0, 1fr);
         }
-        .stage {
-          margin-top: 44px;
+        .pin {
+          display: none;
         }
-        .rest {
-          padding: 0 18px;
+        .step,
+        .step:first-child {
+          min-height: 0;
+          padding: 0 0 72px;
+          opacity: 1;
         }
-        .download {
-          margin-top: 96px;
-          padding: 56px 20px 44px;
+        .step .clip {
+          display: block;
+          order: 3;
+          margin: 28px 0 0;
+        }
+        .stack-section {
+          height: auto;
+        }
+        .stack-sticky {
+          position: static;
+          height: auto;
+          min-height: 0;
+        }
+        .scene {
+          height: 440px;
+          order: 2;
+        }
+        .layers li {
+          opacity: 1;
+        }
+        .persona-shots {
+          order: -1;
+        }
+      }
+      @media (max-width: 680px) {
+        :root {
+          --gutter: 40px;
+        }
+        .toolbar {
+          flex-wrap: wrap;
+          height: auto;
+          padding-right: 12px;
+        }
+        .picker {
+          margin-left: 0;
+        }
+        .agents {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 8px;
+        }
+        .agent {
+          flex-direction: row;
+          padding: 14px 16px;
+          text-align: left;
+        }
+        .agent .mark {
+          width: 44px;
+          height: 44px;
+          border-radius: 14px;
+        }
+        .agent .mark svg,
+        .agent .mark img,
+        .agent .mark .kilo {
+          width: 24px;
+          height: 24px;
+        }
+        .agent code {
+          margin-left: auto;
+        }
+        header nav a:not(.button) {
+          display: none;
+        }
+        .app {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .rail {
+          display: none;
+        }
+        .board-pane {
+          padding: 44px 0 0 12px;
+        }
+        .picker > span {
+          display: none;
+        }
+        .columns {
+          grid-template-columns: repeat(4, 76%);
+          overflow-x: auto;
+          scroll-snap-type: x mandatory;
+          padding: 6px 12px 10px 6px;
+          margin: -6px 0 0 -6px;
+          scrollbar-width: none;
+        }
+        .col {
+          margin: 0;
+          scroll-snap-align: start;
+        }
+        .crumb span:last-child {
+          display: none;
+        }
+        .platforms {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 28px;
+        }
+        .platform {
+          padding: 0;
+        }
+        .platform + .platform {
+          padding-top: 28px;
+          border-top: 1px solid var(--line-strong);
+          border-left: 0;
+        }
+        .scene {
+          height: 360px;
+        }
+        .tower {
+          width: 260px;
+        }
+        .slab {
+          padding: 14px 16px;
+          border-radius: 16px;
+        }
+        .slab b {
+          font-size: 17px;
+        }
+        .segmented button {
+          padding: 0 10px;
+          font-size: 13.5px;
         }
         footer .spacer {
           margin-left: 0;
@@ -923,15 +1938,18 @@
       }
     </style>
   </head>
-  <body class="lit">
+  <body>
+    <div class="ambient" aria-hidden="true"></div>
+
     <header id="header">
       <div class="wrap">
         <div class="bar glass">
-          <a class="brand" href="./"><img src="icon.png" alt="" width="28" height="28" />AVA Code</a>
+          <a class="brand" href="./"><img src="brand.png" alt="" width="30" height="30" />AVA Code</a>
           <nav aria-label="Site">
-            <a class="optional" href="#tour">Tour</a>
-            <a class="optional" href="#sessions">Sessions</a>
-            <a class="optional" href="#more">Features</a>
+            <a class="optional" href="#features">Features</a>
+            <a class="optional" href="#stack">How it works</a>
+            <a href="#agents">Agents</a>
+            <a href="#itself">Releases</a>
             <a href="https://github.com/TheoBIET/AVA-Code">GitHub</a>
             <a class="button primary" href="#download">Download</a>
           </nav>
@@ -940,950 +1958,751 @@
     </header>
 
     <main>
-      <div class="hero wrap">
-        <div class="hero-row">
-          <h1>Run your projects with coding agents.</h1>
-          <div>
-            <p class="lede">
-              <strong>A worktree and an agent for every task</strong>, a board they move as they work, a team of bots
-              and one memory they share. AVA Code keeps it all in one calm window on your Mac, lit by the project you
-              are in.
-            </p>
-            <div class="actions">
-              <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path
-                    d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1ZM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5Z"
-                  />
-                </svg>
-                Download for Mac
-              </a>
-              <a class="button" href="https://github.com/TheoBIET/AVA-Code">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path
-                    d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"
-                  />
-                </svg>
-                Star on GitHub
-              </a>
-            </div>
-            <p class="note">Free · macOS, Apple silicon and Intel · Updates itself<span data-version hidden></span></p>
-          </div>
+      <div class="hero wrap" data-light="iris">
+        <!-- AVA, the mascot. A Lottie animation can take this slot's place later. -->
+        <div class="mascot" data-ava>
+          <img src="ava.svg" alt="AVA, a soft violet creature with big starry eyes" width="128" height="120" />
         </div>
+        <h1>The collaborative agentic&nbsp;OS.</h1>
+        <p class="lede">
+          <strong>Any agent, one board, one memory.</strong> Put a task on the board: Claude Code, Codex, Cursor or Kilo
+          picks it up in a worktree of its own and comes back for your review. Hermes leads them all, even from your
+          phone.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#i-apple" /></svg>
+            Download for Mac
+          </a>
+          <a class="button" href="#download">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#i-linux" /></svg>
+            Linux
+          </a>
+          <a class="button" href="https://github.com/TheoBIET/AVA-Code">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#i-github" /></svg>
+            Star on GitHub
+          </a>
+        </div>
+        <p class="note">
+          Free. macOS and Linux. Uses your own agents and subscriptions<span data-version hidden></span>
+        </p>
 
-        <div class="stage">
-          <div class="window">
-            <video
-              id="hero-video"
-              src="media/tour.mp4"
-              poster="media/home.webp"
-              autoplay
-              muted
-              loop
-              playsinline
-              preload="metadata"
-              aria-label="A tour of AVA Code: the home, a task board, a task, Claude Code at work in a session, its chat, the code and the team"
-            ></video>
-            <button class="play glass" type="button" aria-label="Pause the video">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M7 4h4v16H7zM13 4h4v16h-4z" />
-              </svg>
-            </button>
+        <!-- The live demo: a stub of AVA's board, scripted, no backend. -->
+        <div class="stage" id="try" data-progress="hero">
+          <div class="window app" id="demo" role="group" aria-label="A live demo of AVA Code's board">
+            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <nav class="rail glass" aria-hidden="true">
+              <span class="proj on" style="background: var(--teal)">H</span>
+              <span class="proj" style="background: #e2683c">T</span>
+              <span class="proj" style="background: #3d8bfd">D</span>
+              <span class="proj" style="background: #8b5cf6">R</span>
+              <hr />
+              <span class="mark m-claude" data-state="done"
+                ><svg aria-hidden="true"><use href="icons.svg#i-claude" /></svg
+              ></span>
+              <span class="mark m-codex" data-state="working"
+                ><svg aria-hidden="true"><use href="icons.svg#i-openai" /></svg
+              ></span>
+              <img class="ava" src="ava.svg" alt="" />
+            </nav>
+
+            <div class="board-pane">
+              <div class="toolbar">
+                <div class="crumb"><span class="logo">H</span>Halden Store<span>› Tasks</span></div>
+                <div class="picker" role="group" aria-label="The agent that takes the next task">
+                  <span>Agent</span>
+                  <button type="button" data-agent="claude" aria-pressed="true" aria-label="Claude Code">
+                    <span class="mark m-claude"
+                      ><svg aria-hidden="true"><use href="icons.svg#i-claude" /></svg
+                    ></span>
+                  </button>
+                  <button type="button" data-agent="codex" aria-pressed="false" aria-label="Codex">
+                    <span class="mark m-codex"
+                      ><svg aria-hidden="true"><use href="icons.svg#i-openai" /></svg
+                    ></span>
+                  </button>
+                  <button type="button" data-agent="cursor" aria-pressed="false" aria-label="Cursor">
+                    <span class="mark m-cursor"><img src="agents/cursor.png" alt="" /></span>
+                  </button>
+                  <button type="button" data-agent="kilo" aria-pressed="false" aria-label="Kilo">
+                    <span class="mark m-kilo"><i class="kilo"></i></span>
+                  </button>
+                  <button type="button" data-agent="antigravity" aria-pressed="false" aria-label="Antigravity">
+                    <span class="mark m-antigravity"><img src="agents/antigravity.png" alt="" /></span>
+                  </button>
+                </div>
+              </div>
+              <div class="columns">
+                <div class="col" data-col="todo">
+                  <div class="col-head">
+                    <svg class="status" viewBox="0 0 14 14" aria-hidden="true">
+                      <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--muted)" stroke-width="1.5" />
+                    </svg>
+                    To do <span class="count num">0</span>
+                  </div>
+                  <form class="new-task" autocomplete="off">
+                    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                    </svg>
+                    <label class="sr" for="new-task">New task</label>
+                    <input id="new-task" maxlength="70" placeholder="New task, then Enter" />
+                  </form>
+                </div>
+                <div class="col" data-col="progress">
+                  <div class="col-head">
+                    <svg class="status" viewBox="0 0 14 14" aria-hidden="true">
+                      <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--warning)" stroke-width="1.5" />
+                      <path d="M7 3.5a3.5 3.5 0 0 1 0 7Z" fill="var(--warning)" />
+                    </svg>
+                    In progress <span class="count num">0</span>
+                  </div>
+                </div>
+                <div class="col" data-col="review">
+                  <div class="col-head">
+                    <svg class="status" viewBox="0 0 14 14" aria-hidden="true">
+                      <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--accent)" stroke-width="1.5" />
+                      <path d="M7 3.5a3.5 3.5 0 1 1-3.5 3.5H7Z" fill="var(--accent)" />
+                    </svg>
+                    In review <span class="count num">0</span>
+                  </div>
+                </div>
+                <div class="col" data-col="done">
+                  <div class="col-head">
+                    <svg class="status" viewBox="0 0 14 14" aria-hidden="true">
+                      <circle cx="7" cy="7" r="6.25" fill="var(--success)" />
+                      <path
+                        d="m4.4 7.2 1.8 1.8 3.5-3.7"
+                        fill="none"
+                        stroke="var(--plate)"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    Done <span class="count num">0</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="session" aria-label="Agent sessions">
+              <div class="tabs" role="tablist" aria-label="Sessions"></div>
+              <pre
+                class="term"
+                aria-live="polite"
+              ><span class="empty"><span><img src="ava.svg" alt="" />No session yet. Drag a task to In progress, or press its Start button: the agent you picked opens one here.</span></span></pre>
+            </div>
           </div>
+          <p class="hint">
+            <span class="live">Live</span> Try it: drag a task to In progress, pick another agent, or write your own.
+          </p>
         </div>
 
         <div class="with" aria-label="Works with">
           <b>Works with</b>
-
           <span
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="var(--claude)"
-                d="m4.7 15.6 4.7-2.6.1-.2-.1-.2h-.2l-.8-.1-2.7-.1-2.3-.1-2.3-.1-.6-.1L0 11.4v-.3l.5-.3h.7l1.5.1 2.3.2 1.7.1 2.5.3h.4v-.2l-.1-.1-.1-.1-2.4-1.6-2.6-1.7-1.4-1-.7-.5-.4-.5-.2-1 .7-.7.9.1.2.1.9.7 1.9 1.5 2.5 1.8.4.3.1-.1v-.1l-.2-.3-1.3-2.5-1.5-2.6-.7-1-.2-.6c0-.3-.1-.5-.1-.7l.8-1L7.1 0l1 .1.4.4.6 1.4 1 2.2 1.5 3 .5.9.2.8.1.2h.1v-.2l.1-1.7.3-2 .2-2.7.1-.8.4-.9.7-.5.6.3.5.7v.4l-.3 1.9-.6 3-.4 2h.2l.3-.3 1.1-1.4 1.8-2.3.8-.9 1-1 .6-.5h1.2l.9 1.3-.4 1.4-1.2 1.6-1 1.3-1.5 2-.9 1.5.1.1h.2l3.3-.7 1.8-.3 2.1-.4 1 .4.1.4-.4.9-2.3.6-2.7.5-4 1-.1.1.1.1 1.8.2.8.1h1.9l3.6.3.9.6.6.8-.1.6-1.5.7-1.9-.5-4.5-1.1-1.5-.4h-.2v.1l1.3 1.3 2.4 2.1 3 2.8.2.7-.4.5-.4-.1-2.5-1.9-1-.9-2.2-1.8h-.1v.2l.5.7 2.6 4 .1 1.2-.2.4-.7.2-.7-.1-1.6-2.2-1.6-2.4-1.3-2.2-.1.1-.8 8.2-.4.4-.8.3-.7-.5-.4-.8.4-1.8.5-2.3.4-1.8.3-2.3.2-.8v-.1l-.2.1-1.8 2.5-2.8 3.8-2.2 2.3-.5.2-.9-.5.1-.8.5-.7 3-3.8 1.8-2.4 1.2-1.4v-.2h-.1l-8 5.2-1.4.2-.6-.6.1-.9.3-.3 2.4-1.7Z"
-              /></svg
-            >Claude Code</span
+            ><svg class="icon" style="color: var(--claude)"><use href="icons.svg#i-claude" /></svg>Claude Code</span
           >
           <span
-            ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path
-                d="M22.3 9.8a6 6 0 0 0-.5-4.9 6.1 6.1 0 0 0-6.5-2.9A6 6 0 0 0 10.7 0a6.1 6.1 0 0 0-5.8 4.2 6 6 0 0 0-4 2.9 6.1 6.1 0 0 0 .7 7.1 6 6 0 0 0 .6 4.9 6.1 6.1 0 0 0 6.5 2.9 6 6 0 0 0 4.6 2 6.1 6.1 0 0 0 5.8-4.2 6 6 0 0 0 4-2.9 6.1 6.1 0 0 0-.7-7.1ZM13.3 22.4a4.5 4.5 0 0 1-2.9-1l.1-.1 4.8-2.8a.8.8 0 0 0 .4-.7v-6.8l2 1.2v5.6a4.5 4.5 0 0 1-4.5 4.5ZM3.6 18.3a4.5 4.5 0 0 1-.5-3l.1.1 4.8 2.8a.8.8 0 0 0 .8 0l5.9-3.4V17l-4.9 2.8a4.5 4.5 0 0 1-6.2-1.6ZM2.3 7.9a4.5 4.5 0 0 1 2.4-2v5.7a.8.8 0 0 0 .4.7l5.8 3.4-2 1.2-4.9-2.8a4.5 4.5 0 0 1-1.7-6.2Zm16.6 3.9-5.9-3.4 2-1.2 4.9 2.8a4.5 4.5 0 0 1-.7 8.1v-5.7a.8.8 0 0 0-.4-.7Zm2-3-.1-.1-4.8-2.8a.8.8 0 0 0-.8 0L9.4 9.3V7l4.9-2.8a4.5 4.5 0 0 1 6.7 4.6ZM8.3 12.9l-2-1.2V6.1a4.5 4.5 0 0 1 7.4-3.5l-.1.1-4.8 2.8a.8.8 0 0 0-.4.7Zm1.1-2.4L12 9l2.6 1.5v3L12 15l-2.6-1.5Z"
-              /></svg
-            >Codex</span
+            ><svg class="icon"><use href="icons.svg#i-openai" /></svg>Codex</span
+          >
+          <span><img src="agents/cursor.png" alt="" />Cursor</span>
+          <span><i class="kilo" style="color: var(--kilo)"></i>Kilo</span>
+          <span><img src="agents/antigravity.png" alt="" />Antigravity</span>
+          <span
+            ><svg class="icon"><use href="icons.svg#i-github" /></svg>GitHub</span
           >
           <span
-            ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M11.9 0 1.6 6v12l10.3 6 10.4-6V6L11.9 0Zm8.3 6.9L12 21.2V12L3.8 7l16.4-.1Z" /></svg
-            >Cursor</span
+            ><svg class="icon" style="color: #7c3aed"><use href="icons.svg#i-obsidian" /></svg>Obsidian</span
           >
           <span
-            ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path
-                d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"
-              /></svg
-            >GitHub</span
-          >
-          <span
-            ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path
-                d="m23.6 9.6-.04-.09L20.3.98a.85.85 0 0 0-1.6.08l-2.2 6.74H7.5L5.3 1.06A.85.85 0 0 0 3.7.98L.44 9.5l-.03.09a6.05 6.05 0 0 0 2 7l.01.01.03.02 4.97 3.72 2.46 1.86 1.5 1.13a1 1 0 0 0 1.22 0l1.5-1.13 2.46-1.86 5-3.75.02-.01a6.05 6.05 0 0 0 2-6.99Z"
-              /></svg
-            >GitLab</span
-          >
-          <span
-            ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path
-                d="M19.4 16.9c-.6 1.6-3 3.4-4.8 4.5-.7.5-1.6 1-2.6 1.3a3.2 3.2 0 0 1-2.4-.4l-.1-.1c-1-.6-2.2-1.6-3.4-2.4-1-.6-1.6-1.8-1.6-3L4.4 9a3 3 0 0 1 .7-2L9.8 1.5c.6-.7 1.6-1 2.5-.6l.3.1c.9.4 1.5 1.2 1.8 2.1l1.9 6.4c.2.7.7 1.3 1.3 1.6.7.4 1.3 1 1.6 1.8.4 1.2.4 2.6.2 4Z"
-              /></svg
-            >Obsidian</span
+            ><svg class="icon" style="color: #26a5e4"><use href="icons.svg#i-telegram" /></svg>Telegram</span
           >
         </div>
       </div>
 
-      <section id="tour" class="tour lit" aria-labelledby="tour-title">
-        <div class="wrap">
-          <div class="head">
-            <h2 id="tour-title">Every project, the same calm window.</h2>
-            <p class="section-lede">
-              Screenshots of the demo: Halden, a made-up company, and the four projects its product manager runs with
-              Claude Code and Codex. Each project lights the window in its own colour.
-            </p>
+      <!-- The features, each with its end-to-end clip. A clip that is not recorded yet falls back to a screenshot. -->
+      <section id="features" class="wrap" aria-labelledby="features-title">
+        <div class="head center" data-reveal>
+          <h2 id="features-title">Hand over the work. Keep the say.</h2>
+          <p class="lede">
+            Five things AVA does that a terminal and a chat window cannot. Each clip is the app, start to finish, on the
+            demo projects of Halden, a made-up company.
+          </p>
+        </div>
+        <div class="scenes">
+          <div class="steps">
+            <article class="step" data-light="iris" data-step="0">
+              <span class="tag"><i style="--c: var(--iris)"></i>The board</span>
+              <h3>Write a task. An agent takes it.</h3>
+              <p>
+                Drop a card in To do and give it to the agent you like. It works in a git worktree on a branch of its
+                own, <strong>moves its card itself</strong> through AVA's board server, and comes back to In review with
+                a pull request.
+              </p>
+            </article>
+            <article class="step" data-light="teal" data-step="1">
+              <span class="tag"><i style="--c: var(--teal)"></i>Orchestrators</span>
+              <h3>An orchestrator per project, or one for all.</h3>
+              <p>
+                Each project gets an Orchestrator session on main. It leads the board and the team:
+                <strong>creates and gives tasks</strong>, starts, stops and restarts the members who work them, and
+                writes to other boards only where you allow it.
+              </p>
+            </article>
+            <article class="step" id="hermes" data-light="amber" data-step="2">
+              <span class="tag"><i style="--c: var(--amber)"></i>Hermes</span>
+              <h3>Hermes, chief of all your projects.</h3>
+              <p>
+                Hermes Agent runs in Docker beside AVA, works across every board and keeps the memory. Ask it
+                <strong>from the app, Telegram or Discord</strong>: what moved, what is blocked, start the next task.
+                Your sidekick, or your associate.
+              </p>
+            </article>
+            <article class="step" data-light="blue" data-step="3">
+              <span class="tag"><i style="--c: var(--blue)"></i>Code</span>
+              <h3>A real editor when you want one.</h3>
+              <p>
+                Explorer, tabs, source control, language servers and your own linters. <kbd>Ctrl</kbd> <kbd>K</kbd>
+                rewrites a selection in place; Claude Code sees the open file, and its edits arrive as
+                <strong>diffs you accept or reject</strong>.
+              </p>
+            </article>
+            <article class="step" data-light="violet" data-step="4">
+              <span class="tag"><i style="--c: var(--violet)"></i>Memory and skills</span>
+              <h3>One memory. One harness.</h3>
+              <p>
+                An Obsidian vault with a folder per project, kept by Hermes and read by every agent: what one learns,
+                the next one already knows. AVA's skills and MCP servers keep each agent on the rails:
+                <strong>the task, the conventions, the open file</strong>.
+              </p>
+            </article>
           </div>
-          <div class="segmented" role="tablist" aria-label="Views of AVA Code">
+          <div class="pin" aria-hidden="true">
+            <div class="screens">
+              <figure class="window on" data-clip="demo-board-to-agents" data-fallback="clip-agent">
+                <video muted loop playsinline preload="none"></video>
+              </figure>
+              <figure class="window" data-clip="demo-orchestrator" data-fallback="team">
+                <video muted loop playsinline preload="none"></video>
+              </figure>
+              <figure class="window" data-clip="demo-hermes" data-fallback="hermes">
+                <video muted loop playsinline preload="none"></video>
+              </figure>
+              <figure class="window" data-clip="demo-code-ctrlk" data-fallback="code">
+                <video muted loop playsinline preload="none"></video>
+              </figure>
+              <figure class="window" data-clip="demo-memory-skills" data-fallback="overview">
+                <video muted loop playsinline preload="none"></video>
+              </figure>
+            </div>
+            <div class="pin-caption">
+              <span data-caption>The board: a task becomes a pull request</span>
+              <span class="ticks"><i class="on"></i><i></i><i></i><i></i><i></i></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- The layers of the OS, apart as the page scrolls. -->
+      <section id="stack" class="stack-section" data-light="violet" data-progress="stack" aria-labelledby="stack-title">
+        <div class="stack-sticky wrap">
+          <div>
+            <h2 id="stack-title">An operating system for your agents.</h2>
+            <p class="lede">
+              Six layers in one window, so each agent knows the task, the rules and what the last one learned.
+            </p>
+            <ol class="layers">
+              <li data-layer="5">
+                <i style="--c: var(--fg)"></i><b>You</b
+                ><span>Write a task, read a diff, or text Hermes from your phone.</span>
+              </li>
+              <li data-layer="4">
+                <i style="--c: var(--amber)"></i><b>Hermes</b
+                ><span>The chief of all your projects, on Telegram and Discord too.</span>
+              </li>
+              <li data-layer="3">
+                <i style="--c: var(--teal)"></i><b>Orchestrators</b
+                ><span>One per project, or one for everything. They give out the work.</span>
+              </li>
+              <li data-layer="2">
+                <i style="--c: var(--claude)"></i><b>Agents</b
+                ><span>Any vendor, each in a worktree and a session of its own.</span>
+              </li>
+              <li data-layer="1">
+                <i style="--c: var(--iris)"></i><b>The harness</b
+                ><span>The board and IDE servers, AVA's skills, your project's skills and MCP servers.</span>
+              </li>
+              <li data-layer="0">
+                <i style="--c: var(--violet)"></i><b>Memory</b
+                ><span>One Obsidian vault, a folder per project, synced to a private GitHub repository.</span>
+              </li>
+            </ol>
+          </div>
+          <div class="scene" aria-hidden="true">
+            <div class="tower">
+              <div class="slab" style="--i: 0; --c: var(--violet)">
+                <b>Memory</b>
+                <div class="row">
+                  <span
+                    ><svg class="icon" style="color: #7c3aed"><use href="icons.svg#i-obsidian" /></svg>Vault</span
+                  >
+                  <span>projects/halden-store</span><span>MEMORY.md</span>
+                </div>
+              </div>
+              <div class="slab" style="--i: 1; --c: var(--iris)">
+                <b>The harness</b>
+                <div class="row">
+                  <span
+                    ><svg class="icon"><use href="icons.svg#i-mcp" /></svg>Board MCP</span
+                  >
+                  <span>IDE MCP</span><span>Skills</span><span>MCP servers</span>
+                </div>
+              </div>
+              <div class="slab" style="--i: 2; --c: var(--claude)">
+                <b>Agents</b>
+                <div class="row">
+                  <span class="mark m-claude"
+                    ><svg><use href="icons.svg#i-claude" /></svg
+                  ></span>
+                  <span class="mark m-codex"
+                    ><svg><use href="icons.svg#i-openai" /></svg
+                  ></span>
+                  <span class="mark m-cursor"><img src="agents/cursor.png" alt="" /></span>
+                  <span class="mark m-kilo"><i class="kilo"></i></span>
+                  <span class="mark m-antigravity"><img src="agents/antigravity.png" alt="" /></span>
+                </div>
+              </div>
+              <div class="slab" style="--i: 3; --c: var(--teal)">
+                <b>Orchestrators</b>
+                <div class="row"><span>Halden Store</span><span>Tide</span><span>Docs</span><span>Global</span></div>
+              </div>
+              <div class="slab" style="--i: 4; --c: var(--amber)">
+                <b>Hermes</b>
+                <div class="row">
+                  <span
+                    ><svg class="icon" style="color: #26a5e4"><use href="icons.svg#i-telegram" /></svg>Telegram</span
+                  >
+                  <span
+                    ><svg class="icon" style="color: #5865f2"><use href="icons.svg#i-discord" /></svg>Discord</span
+                  >
+                  <span
+                    ><svg class="icon" style="color: #2496ed"><use href="icons.svg#i-docker" /></svg>Docker</span
+                  >
+                </div>
+              </div>
+              <div class="slab" style="--i: 5; --c: var(--fg)">
+                <b>You</b>
+                <img class="face" src="ava.svg" alt="" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- The three people AVA is made for, and how the same app fits each. -->
+      <section id="everyone" class="wrap" data-light="teal" aria-labelledby="everyone-title">
+        <div class="head center" data-reveal>
+          <h2 id="everyone-title">Made for whoever runs the project.</h2>
+          <p class="lede">
+            The same app at three depths. Open the whole IDE, only the board, or just a conversation: AVA is modular,
+            and the rest stays out of your way.
+          </p>
+        </div>
+        <div class="center head" style="margin-bottom: 0" data-reveal>
+          <div class="segmented" role="tablist" aria-label="Who you are">
             <span class="pill" aria-hidden="true"></span>
-            <button role="tab" aria-selected="true" aria-controls="tour-panel">Home</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Project</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Board</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Task</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Chat</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Code</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Team</button>
-            <button role="tab" aria-selected="false" aria-controls="tour-panel" tabindex="-1">Your page</button>
-          </div>
-          <div class="tour-panel" id="tour-panel" role="tabpanel" aria-label="Screenshot">
-            <figure class="on" data-light="iris">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/home-light.webp" />
-                  <img
-                    src="media/home.webp"
-                    alt="The home: the agents at work, what needs you, the projects and the week's activity."
-                    width="2880"
-                    height="1800"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>Home</b>: the agents at work right now and where, what waits for you, every project and the week's
-                activity.
-              </figcaption>
-            </figure>
-            <figure data-light="teal">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/overview-light.webp" />
-                  <img
-                    src="media/overview.webp"
-                    alt="Halden Store's overview: the tasks in flight, its services, the README, time, release and team."
-                    width="2880"
-                    height="1800"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>A project</b>: what is in flight and who is on it, its services and repositories, the README, the
-                next release.
-              </figcaption>
-            </figure>
-            <figure data-light="teal">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/board-light.webp" />
-                  <img
-                    src="media/board.webp"
-                    alt="Halden Store's board, from backlog to done, the sidebar folded into a rail."
-                    width="3680"
-                    height="2300"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>The board</b>, from backlog to done: types, estimates, blockers, pull requests, and the agent working
-                on each card.
-              </figcaption>
-            </figure>
-            <figure data-light="teal">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/task-light.webp" />
-                  <img
-                    src="media/task.webp"
-                    alt="A task: its description, sub-tasks, assignees from people and bots, and its session."
-                    width="3360"
-                    height="2100"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>A task</b> in Markdown: its checklist, sub-tasks, dependencies, the people and bots on it, and its
-                session.
-              </figcaption>
-            </figure>
-            <figure data-light="teal">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/chat-light.webp" />
-                  <img
-                    src="media/chat.webp"
-                    alt="Claude Code in a session as a chat: tool calls folded, a permission answered, the tests run."
-                    width="2880"
-                    height="1800"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>Chat</b>: an agent in one centred column, its tool calls folded, its permissions a click away.
-              </figcaption>
-            </figure>
-            <figure data-light="teal">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/code-light.webp" />
-                  <img
-                    src="media/code.webp"
-                    alt="The code session: explorer with git changes, CheckoutForm.tsx open."
-                    width="2880"
-                    height="1800"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>Code</b>: the session's worktree in an editor, its git changes, the project's linters and language
-                servers.
-              </figcaption>
-            </figure>
-            <figure data-light="teal">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/team-light.webp" />
-                  <img
-                    src="media/team.webp"
-                    alt="Halden Store's team of bots and their messages."
-                    width="2880"
-                    height="1800"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>Team</b>: the project's bots, who is working or blocked, and what they tell each other.
-              </figcaption>
-            </figure>
-            <figure data-light="iris">
-              <div class="window">
-                <picture>
-                  <source media="(prefers-color-scheme: light)" srcset="media/profile-light.webp" />
-                  <img
-                    src="media/profile.webp"
-                    alt="Your page: a GitHub profile in blocks."
-                    width="2880"
-                    height="1800"
-                    loading="lazy"
-                    data-zoom
-                  />
-                </picture>
-              </div>
-              <figcaption>
-                <b>Your page</b>: your GitHub profile, contributions and what you are working on, in blocks you arrange.
-              </figcaption>
-            </figure>
+            <button role="tab" id="tab-dev" aria-selected="true" aria-controls="persona">Developers</button>
+            <button role="tab" id="tab-po" aria-selected="false" aria-controls="persona" tabindex="-1">
+              Product owners
+            </button>
+            <button role="tab" id="tab-chat" aria-selected="false" aria-controls="persona" tabindex="-1">
+              Everyone else
+            </button>
           </div>
         </div>
+        <div class="persona" id="persona" role="tabpanel" aria-labelledby="tab-dev">
+          <div class="persona-text">
+            <div class="on">
+              <h3>An IDE with agents built in.</h3>
+              <p>
+                For the developer who lives in an editor: everything VS Code taught your hands, with the agents beside
+                it.
+              </p>
+              <ul>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span><kbd>Ctrl</kbd>&nbsp;<kbd>K</kbd>&nbsp;inline edits, autocomplete, language servers</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Source control, branches, GitHub pull requests</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Terminals, a browser, Docker, the Run view</span>
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h3>A board, and agents to work it.</h3>
+              <p>For the product owner who never opens a file: write what you want, read what came back, merge.</p>
+              <ul>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Tasks in Markdown, sub-tasks, blockers, estimates</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>A team of bots: Developer, Reviewer, QA engineer</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Boards shared with your team, releases and costs</span>
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h3>A conversation that gets things done.</h3>
+              <p>
+                For anyone used to Claude Desktop: ask in plain words, and AVA's agents do the work in the right place.
+              </p>
+              <ul>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Every agent as a chat, its tool calls folded away</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Permissions answered with one click</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  ><span>Dictation, and Hermes on your phone</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <div class="tilt" data-tilt>
+            <div class="window persona-shots">
+              <picture class="on">
+                <source media="(prefers-color-scheme: light)" srcset="media/code-light.webp" />
+                <img
+                  src="media/code.webp"
+                  alt="The Code tab: explorer, editor and source control"
+                  loading="lazy"
+                  width="1600"
+                  height="1000"
+                />
+              </picture>
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="media/board-light.webp" />
+                <img
+                  src="media/board.webp"
+                  alt="The board, from backlog to done, with the agent on each card"
+                  loading="lazy"
+                  width="1600"
+                  height="1000"
+                />
+              </picture>
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="media/chat-light.webp" />
+                <img
+                  src="media/chat.webp"
+                  alt="An agent as a chat, its tool calls folded"
+                  loading="lazy"
+                  width="1600"
+                  height="1000"
+                />
+              </picture>
+            </div>
+          </div>
+        </div>
       </section>
 
-      <section id="sessions" class="wrap split flip" aria-labelledby="sessions-title">
-        <div class="window">
-          <video
-            src="media/clip-agent.mp4"
-            poster="media/terminal.webp"
-            autoplay
-            muted
-            loop
-            playsinline
-            preload="none"
-            aria-label="Claude Code at work in a session's worktree, moving its task on the board."
-          ></video>
-        </div>
-        <div>
-          <h2 id="sessions-title">A worktree per task, an agent in each.</h2>
-          <p class="section-lede">
-            Start a session from a task: AVA makes a git worktree on a branch of its own and opens Claude Code, Codex or
-            Cursor in it, as a terminal or as a chat. Run several side by side; nothing steps on anything.
+      <!-- Every agent, no lock-in. -->
+      <section id="agents" class="wrap" data-light="iris" aria-labelledby="agents-title">
+        <div class="head center" data-reveal>
+          <h2 id="agents-title">Bring every agent you pay for.</h2>
+          <p class="lede">
+            AVA finds them where they are installed and runs them with your own accounts. No vendor lock-in: give each
+            task to the agent that does it best.
           </p>
-          <ul class="creatures" aria-label="What the sidebar's creatures say">
-            <li>
-              <span class="creature"
-                ><svg viewBox="0 0 32 32" aria-hidden="true">
-                  <path d="M16 -1.6v5.2M13.6 .8h4.8" stroke="var(--claude)" stroke-width="2.2" stroke-linecap="round" />
-                  <path d="M16 2C27.2 2 30 5 30 17S27.2 31 16 31 2 28.2 2 17 4.8 2 16 2Z" fill="var(--claude)" />
-                  <ellipse
-                    cx="10"
-                    cy="7.4"
-                    rx="5"
-                    ry="2.2"
-                    fill="var(--eye)"
-                    opacity=".22"
-                    transform="rotate(-18 10 7.4)"
-                  />
-                  <rect x="8.6" y="10" width="6.4" height="8.6" rx="3.2" fill="var(--eye)" />
-                  <rect x="17" y="10" width="6.4" height="8.6" rx="3.2" fill="var(--eye)" />
-                  <circle cx="12.8" cy="15.1" r="1.9" fill="var(--pupil)" />
-                  <circle cx="21.2" cy="15.1" r="1.9" fill="var(--pupil)" /></svg
-                ><i class="working"></i></span
-              >Working
-            </li>
-            <li>
-              <span class="creature"
-                ><svg viewBox="0 0 32 32" aria-hidden="true">
-                  <circle cx="8.6" cy="4.6" r="3.4" fill="var(--codex)" />
-                  <circle cx="23.4" cy="4.6" r="3.4" fill="var(--codex)" />
-                  <path d="M16 2C27.2 2 30 5 30 17S27.2 31 16 31 2 28.2 2 17 4.8 2 16 2Z" fill="var(--codex)" />
-                  <ellipse
-                    cx="10"
-                    cy="7.4"
-                    rx="5"
-                    ry="2.2"
-                    fill="var(--eye)"
-                    opacity=".22"
-                    transform="rotate(-18 10 7.4)"
-                  />
-                  <rect x="8.6" y="10" width="6.4" height="8.6" rx="3.2" fill="var(--eye)" />
-                  <rect x="17" y="10" width="6.4" height="8.6" rx="3.2" fill="var(--eye)" />
-                  <circle cx="11.8" cy="12.9" r="1.9" fill="var(--pupil)" />
-                  <circle cx="20.2" cy="12.9" r="1.9" fill="var(--pupil)" />
-                  <circle cx="16" cy="23.2" r="1.5" fill="var(--pupil)" opacity=".55" /></svg
-                ><i class="waiting"></i></span
-              >Waiting for you
-            </li>
-            <li>
-              <span class="creature"
-                ><svg viewBox="0 0 32 32" aria-hidden="true">
-                  <path d="M16 -1.6v5.2M13.6 .8h4.8" stroke="var(--claude)" stroke-width="2.2" stroke-linecap="round" />
-                  <path d="M16 2C27.2 2 30 5 30 17S27.2 31 16 31 2 28.2 2 17 4.8 2 16 2Z" fill="var(--claude)" />
-                  <ellipse
-                    cx="10"
-                    cy="7.4"
-                    rx="5"
-                    ry="2.2"
-                    fill="var(--eye)"
-                    opacity=".22"
-                    transform="rotate(-18 10 7.4)"
-                  />
-                  <path
-                    d="M9.5 15.5q2.5-3 5 0M17.5 15.5q2.5-3 5 0"
-                    fill="none"
-                    stroke="var(--eye)"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                  /></svg
-                ><i class="done"></i></span
-              >Done
-            </li>
-          </ul>
-          <ul class="points">
-            <li>
-              <svg
-                viewBox="0 0 24 24"
+        </div>
+        <div class="agents">
+          <div class="agent m-claude" data-reveal style="--d: 0">
+            <span class="mark"
+              ><svg aria-hidden="true"><use href="icons.svg#i-claude" /></svg
+            ></span>
+            <b>Claude Code</b><code>claude</code>
+          </div>
+          <div class="agent m-codex" data-reveal style="--d: 1">
+            <span class="mark"
+              ><svg aria-hidden="true"><use href="icons.svg#i-openai" /></svg
+            ></span>
+            <b>Codex</b><code>codex</code>
+          </div>
+          <div class="agent m-cursor" data-reveal style="--d: 2">
+            <span class="mark"><img src="agents/cursor.png" alt="" /></span>
+            <b>Cursor</b><code>cursor-agent</code>
+          </div>
+          <div class="agent m-kilo" data-reveal style="--d: 3">
+            <span class="mark"><i class="kilo"></i></span>
+            <b>Kilo</b><code>kilo</code>
+          </div>
+          <div class="agent m-antigravity" data-reveal style="--d: 4">
+            <span class="mark"><img src="agents/antigravity.png" alt="" /></span>
+            <b>Antigravity</b><code>agy</code>
+          </div>
+        </div>
+        <div class="agents-note" data-reveal>
+          <span
+            ><svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="m3.5 8.5 3 3 6-7"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="2"
+                stroke-width="1.6"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span
-                ><strong>Chat or terminal</strong>: folded tool calls, permissions to grant, the agent's
-                processes.</span
-              >
-            </li>
-            <li>
-              <svg
-                viewBox="0 0 24 24"
+              /></svg
+            >Several accounts per agent</span
+          >
+          <span
+            ><svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="m3.5 8.5 3 3 6-7"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="2"
+                stroke-width="1.6"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span><strong>Resumed after a crash</strong>: agents cut off pick their conversation up again.</span>
-            </li>
-          </ul>
+              /></svg
+            >Plan limits and costs per project and model</span
+          >
+          <span
+            ><svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="m3.5 8.5 3 3 6-7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              /></svg
+            >No token stored: GitHub through <code>gh</code></span
+          >
         </div>
       </section>
 
-      <section class="wrap split" aria-labelledby="board-title">
-        <div>
-          <h2 id="board-title">A board your agents read and move.</h2>
-          <p class="section-lede">
-            Agents started by AVA know their project. Through AVA's MCP server they read its board, create tasks and
-            move them as the work goes, on the boards you allow.
-          </p>
-          <ul class="points">
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span><strong>Board or list</strong>: sub-tasks, blockers, estimates that roll up, saved views.</span>
-            </li>
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span><strong>The agent at work</strong> at the foot of each card, its pull request beside it.</span>
-            </li>
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span
-                ><strong>Shared with your team</strong> through a sync server: everyone sees the same tasks, live.</span
-              >
-            </li>
-          </ul>
-        </div>
-        <div class="window">
-          <picture>
-            <source media="(prefers-color-scheme: light)" srcset="media/board-light.webp" />
-            <img
-              src="media/board.webp"
-              alt="The task board of Halden Store, from backlog to done, with the agents working on the cards."
-              width="3680"
-              height="2300"
-              loading="lazy"
-              data-zoom
-            />
-          </picture>
-        </div>
-      </section>
-
-      <section class="wrap split flip" aria-labelledby="code-title">
-        <div class="window">
-          <picture>
-            <source media="(prefers-color-scheme: light)" srcset="media/code-light.webp" />
-            <img
-              src="media/code.webp"
-              alt="The Code tab: the explorer with git changes, CheckoutForm.tsx open, the project's sessions in the sidebar."
-              width="2880"
-              height="1800"
-              loading="lazy"
-              data-zoom
-            />
-          </picture>
-        </div>
-        <div>
-          <h2 id="code-title">The code, right next to the agent.</h2>
-          <p class="section-lede">
-            Claude Code run in AVA sees the open file and your selection, as in an IDE. Its edits show under each
-            change, to accept with <kbd>⌘</kbd><kbd>↵</kbd> or reject.
-          </p>
-          <ul class="points">
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span><strong>Editors, terminals and a browser</strong> in tabs and splits.</span>
-            </li>
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span><strong>Source control</strong>: stage, diff, branches, and commit messages an agent writes.</span>
-            </li>
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span
-                ><strong>The project's own tools</strong>: its linters, formatter, language servers and scripts.</span
-              >
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="wrap split" aria-labelledby="team-title">
-        <div>
-          <h2 id="team-title">A team of bots for every project.</h2>
-          <p class="section-lede">
-            Make a Developer, a Reviewer, a QA engineer once, with their instructions and the agents that may run them.
-            Start one on a task: it works in a session of its own and tells the team what it did, what it needs and what
-            blocks it.
-          </p>
-          <ul class="points">
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span><strong>Who is working, waiting or blocked</strong>, across every project, at a glance.</span>
-            </li>
-            <li>
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span
-                ><strong>Hermes leads them</strong> if you want: an agent in Docker that also answers on Telegram.</span
-              >
-            </li>
-          </ul>
-        </div>
-        <div class="window">
-          <picture>
-            <source media="(prefers-color-scheme: light)" srcset="media/team-light.webp" />
-            <img
-              src="media/team.webp"
-              alt="Halden Store's team: a Developer, a Code Reviewer, a QA Engineer and a Payments Specialist, and their messages."
-              width="2880"
-              height="1800"
-              loading="lazy"
-              data-zoom
-            />
-          </picture>
-        </div>
-      </section>
-
-      <section id="more" class="wrap" aria-labelledby="more-title">
-        <div class="head">
-          <h2 id="more-title">And what fills the rest of the day.</h2>
-          <p class="section-lede">Small things, each where you would look for it.</p>
-        </div>
-        <ul class="rest">
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2Z" />
-              <path d="M4 17a2 2 0 0 1 2-2h13" />
-            </svg>
-            <div>
-              <h3>Memory</h3>
-              <p>
-                An Obsidian vault with a folder per project, synced with a private GitHub repository, read and kept by
-                the agents.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="4" y="8" width="16" height="12" rx="4" />
-              <path d="M12 4v4M9.5 13.5v1M14.5 13.5v1" />
-            </svg>
-            <div>
-              <h3>Hermes</h3>
-              <p>
-                An optional Hermes Agent in Docker: it leads the teams, tidies the memory each night, answers on
-                Telegram and Discord.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="9" cy="8" r="3.5" />
-              <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6a6.5 6.5 0 0 1 3.5 5.4" />
-            </svg>
-            <div>
-              <h3>Shared projects</h3>
-              <p>
-                A project's board on a sync server of your own: teammates join with a link, you let them in as members
-                or viewers.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M3 21h18M5 21V8l7-5 7 5v13" />
-              <path d="M9.5 21v-5h5v5" />
-            </svg>
-            <div>
-              <h3>The room</h3>
-              <p>
-                A 3D office per project where the agents' pets follow their work: the desks while editing, the lab while
-                testing.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 21a8 8 0 0 1 16 0" />
-            </svg>
-            <div>
-              <h3>Your page</h3>
-              <p>
-                Your GitHub profile as blocks you arrange: contributions, pinned repositories, what you are working on
-                now.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />
-            </svg>
-            <div>
-              <h3>Usage and limits</h3>
-              <p>
-                What Claude Code and Codex spend per day, project and model at API rates, and how close each plan is to
-                its limits.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="m12 3 2.4 5.6L20 9.3l-4.3 3.9 1.2 5.8L12 16l-4.9 3 1.2-5.8L4 9.3l5.6-.7Z" />
-            </svg>
-            <div>
-              <h3>Skills and MCP servers</h3>
-              <p>
-                The project's agent skills, with their skills.sh audits, and its <code>.mcp.json</code> checked for
-                leaked tokens.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-            <div>
-              <h3>Command palette</h3>
-              <p>
-                Every command, project, file and task behind <kbd>⌘</kbd><kbd>K</kbd>, and shortcuts in
-                <code>keybindings.json</code>.
-              </p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-            </svg>
-            <div>
-              <h3>Dictation</h3>
-              <p>Talk to an agent: a Whisper model on your Mac types what you say at its prompt.</p>
-            </div>
-          </li>
-          <li>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
-            </svg>
-            <div>
-              <h3>Yours to tune</h3>
-              <p>
-                Light or dark, an accent, glass or solid, fonts and density; every setting in a
-                <code>settings.json</code>.
-              </p>
-            </div>
-          </li>
-        </ul>
-      </section>
-
-      <section id="how" class="wrap" aria-labelledby="how-title">
-        <div class="head">
-          <h2 id="how-title">From an idea to a merged pull request.</h2>
-          <p class="section-lede">AVA stores no token: GitHub calls borrow the GitHub CLI's, every time.</p>
-        </div>
-        <ol class="steps">
-          <li>
-            <h3>Gather the project</h3>
-            <p>Add its services from your GitHub or GitLab repositories and point it at its folder on your Mac.</p>
-          </li>
-          <li>
-            <h3>Start a session from a task</h3>
-            <p>A worktree and a branch for the task, an agent or a bot in it. Run as many as you like.</p>
-          </li>
-          <li>
-            <h3>Follow, review, merge</h3>
-            <p>
-              The agent moves its task as it goes; you read the diff, commit, open the pull request and watch it land.
+      <!-- AVA builds itself: its board, its agents, its releases. -->
+      <section id="itself" class="wrap" data-light="mint" aria-labelledby="itself-title">
+        <div class="itself">
+          <div data-reveal>
+            <h2 id="itself-title">AVA builds itself.</h2>
+            <p class="lede">
+              AVA Code is made in AVA Code. Its backlog is a board in the app; Claude Code and Codex take the tasks,
+              move the cards and open the pull requests. The maintainer decides and reviews, and
+              <strong>an experimental build ships every few hours</strong>, straight from the board.
             </p>
-          </li>
-        </ol>
+            <div class="pulse" data-pulse hidden></div>
+            <ul class="feed" data-feed>
+              <li>
+                <a href="https://github.com/TheoBIET/AVA-Code/releases">
+                  <span>Every release, with its notes and checksums</span><time>GitHub</time>
+                </a>
+              </li>
+            </ul>
+            <div class="links">
+              <a class="button" href="https://github.com/TheoBIET/AVA-Code/releases">All releases</a>
+              <a class="button" href="https://github.com/TheoBIET/AVA-Code/blob/main/CHANGELOG.md">Changelog</a>
+            </div>
+          </div>
+          <figure class="window" style="margin: 0" data-clip="demo-built-with-ava" data-fallback="board" data-reveal>
+            <video
+              muted
+              loop
+              playsinline
+              preload="none"
+              aria-label="AVA's own board building AVA: tasks, an experimental release, its patch notes"
+            ></video>
+          </figure>
+        </div>
       </section>
 
-      <div id="download" class="wrap">
-        <div class="download">
-          <img class="icon" src="icon.png" alt="" width="84" height="84" />
-          <h2>Try AVA Code.</h2>
-          <p class="section-lede">Free, for macOS on Apple silicon and Intel. It updates itself.</p>
-          <div class="actions">
-            <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest"
-              >Download the latest release</a
-            >
-            <a class="button" href="https://github.com/TheoBIET/AVA-Code/blob/main/CHANGELOG.md">What's new</a>
+      <!-- Download -->
+      <section class="wrap" style="padding-top: 0" aria-labelledby="download-title">
+        <div class="download" id="download" data-light="iris" data-reveal>
+          <div class="mascot"><img src="ava.svg" alt="" width="96" height="90" /></div>
+          <h2 id="download-title">Meet AVA.</h2>
+          <p class="lede" style="margin-inline: auto">
+            Free, and it updates itself. Switch to the experimental channel in Settings for the newest work first.
+          </p>
+          <div class="platforms">
+            <div class="platform">
+              <h3>
+                <svg aria-hidden="true"><use href="icons.svg#i-apple" /></svg>macOS
+              </h3>
+              <p>
+                The <code>.dmg</code>, Apple silicon or Intel. Not notarized yet: the first time, System Settings ›
+                Privacy &amp; Security › <b>Open Anyway</b>.
+              </p>
+              <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest">Download for Mac</a>
+            </div>
+            <div class="platform">
+              <h3>
+                <svg aria-hidden="true"><use href="icons.svg#i-linux" /></svg>Linux
+              </h3>
+              <p>
+                x86_64, Ubuntu 22.04 or newer: the <code>.AppImage</code> (<code>chmod +x</code>, then run it) or the
+                <code>.deb</code>.
+              </p>
+              <a class="button" href="https://github.com/TheoBIET/AVA-Code/releases/latest">Download for Linux</a>
+            </div>
           </div>
-          <ol>
-            <li><b>1.</b> Open the <code>.dmg</code>, drag AVA Code to Applications</li>
-            <li><b>2.</b> Not notarized yet: System Settings › Privacy &amp; Security › <b>Open Anyway</b></li>
-            <li><b>3.</b> <code>gh auth login</code> for your GitHub account</li>
-          </ol>
+          <p class="note">
+            Every release lists its files' checksums, each linked to its VirusTotal report. AVA reads GitHub through the
+            <a href="https://cli.github.com">GitHub CLI</a>.
+          </p>
         </div>
-      </div>
+      </section>
+
+      <section id="faq" class="wrap" aria-labelledby="faq-title">
+        <div class="head center" data-reveal>
+          <h2 id="faq-title">Questions.</h2>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Is it free? Do I need an API key?</summary>
+            <p>
+              AVA Code is free. It runs the agents you already have, Claude Code, Codex, Cursor, Kilo or Antigravity,
+              signed in with your own accounts, so they use your subscriptions. AVA stores no token: GitHub calls take
+              one from <code>gh auth token</code> each time.
+            </p>
+          </details>
+          <details>
+            <summary>How is it different from running Claude Code in a terminal?</summary>
+            <p>
+              The agent is the same. Around it, AVA gives every task a worktree and a session, a board the agents move
+              themselves, a memory they share, skills and MCP servers that tell them how the project works, and an
+              orchestrator to hand out the work. You see every agent at once and what each one waits for.
+            </p>
+          </details>
+          <details>
+            <summary>Does my code leave my computer?</summary>
+            <p>
+              AVA keeps its data in one JSON file on your Mac or Linux machine. Your code goes where your agents send
+              it, as it would without AVA. The memory vault syncs to a private GitHub repository only if you set one.
+            </p>
+          </details>
+          <details>
+            <summary>What is Hermes?</summary>
+            <p>
+              <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>, by Nous Research, is an agent
+              that remembers and runs on its own. AVA installs it in Docker, mounts the memory vault, connects it to
+              your boards, Telegram and Discord, and lets it lead the teams of every project.
+            </p>
+          </details>
+          <details>
+            <summary>Can someone who does not code use it?</summary>
+            <p>
+              Yes: that is who the board is for. Write tasks, give them to agents, read their summaries and approve
+              their pull requests. The editor is there the day you want it.
+            </p>
+          </details>
+          <details>
+            <summary>Windows?</summary>
+            <p>macOS and Linux for now.</p>
+          </details>
+        </div>
+      </section>
     </main>
 
     <footer>
       <div class="wrap">
-        <span>AVA Code</span>
+        <a class="brand" href="./"
+          ><img src="brand.png" alt="" width="24" height="24" style="width: 24px; height: 24px" />AVA Code</a
+        >
         <a href="https://github.com/TheoBIET/AVA-Code">GitHub</a>
         <a href="https://github.com/TheoBIET/AVA-Code/releases">Releases</a>
         <a href="https://github.com/TheoBIET/AVA-Code/blob/main/CHANGELOG.md">Changelog</a>
         <a href="https://github.com/TheoBIET/AVA-Code/issues">Issues</a>
-        <span class="spacer">Made for the Mac, by agents.</span>
+        <span class="spacer">Built with AVA Code, by its own agents.</span>
       </div>
     </footer>
 
-    <dialog id="zoom" class="glass" aria-label="Screenshot"></dialog>
-
-    <script>
-      // The header turns to glass once the page runs under it.
-      const header = document.getElementById('header');
-      const onScroll = () => header.classList.toggle('scrolled', scrollY > 8);
-      addEventListener('scroll', onScroll, { passive: true });
-      onScroll();
-
-      // Pause and play the hero video.
-      const video = document.getElementById('hero-video');
-      const play = document.querySelector('.play');
-      const sync = () => {
-        play.querySelector('svg').innerHTML = video.paused
-          ? '<path d="M7 4v16l13-8Z" />'
-          : '<path d="M7 4h4v16H7zM13 4h4v16h-4z" />';
-        play.setAttribute('aria-label', video.paused ? 'Play the video' : 'Pause the video');
-      };
-      play.addEventListener('click', () => (video.paused ? video.play() : video.pause()));
-      video.addEventListener('play', sync);
-      video.addEventListener('pause', sync);
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) video.pause();
-
-      // The tour: the pill slides to the chosen view, and the page takes that view's light, as AVA does.
-      const root = document.documentElement;
-      const tabs = [...document.querySelectorAll('.segmented [role="tab"]')];
-      const pill = document.querySelector('.segmented .pill');
-      const figures = [...document.querySelectorAll('.tour-panel figure')];
-      let current = 0;
-      const place = () => {
-        const tab = tabs[current];
-        pill.style.width = `${tab.offsetWidth}px`;
-        pill.style.transform = `translateX(${tab.offsetLeft}px)`;
-      };
-      const select = (i) => {
-        current = i;
-        tabs.forEach((t, j) => {
-          t.setAttribute('aria-selected', String(i === j));
-          t.tabIndex = i === j ? 0 : -1;
-        });
-        figures.forEach((f, j) => f.classList.toggle('on', i === j));
-        root.style.setProperty('--project', `var(--${figures[i].dataset.light})`);
-        place();
-      };
-      tabs.forEach((tab, i) => {
-        tab.addEventListener('click', () => select(i));
-        tab.addEventListener('keydown', (e) => {
-          const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-          if (!step) return;
-          const j = (i + step + tabs.length) % tabs.length;
-          tabs[j].focus();
-          select(j);
-        });
-      });
-      addEventListener('resize', place);
-      document.fonts.ready.then(place);
-      place();
-      // Back at the top, the window is Home's again.
-      new IntersectionObserver(([entry]) => {
-        const light = entry.isIntersecting ? 'iris' : figures[current].dataset.light;
-        root.style.setProperty('--project', `var(--${light})`);
-      }).observe(document.querySelector('.hero h1'));
-
-      // Screenshots open full size, in the scheme they are shown in.
-      const zoom = document.getElementById('zoom');
-      const full = zoom.appendChild(document.createElement('img'));
-      document.addEventListener('click', (e) => {
-        const img = e.target.closest('[data-zoom]');
-        if (img) {
-          full.src = img.currentSrc || img.src;
-          full.alt = img.alt;
-          zoom.showModal();
-        } else if (e.target.closest('#zoom')) zoom.close();
-      });
-
-      // The latest release's version, after the note.
-      fetch('https://api.github.com/repos/TheoBIET/AVA-Code/releases/latest')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((release) => {
-          if (!release?.tag_name) return;
-          const version = document.querySelector('[data-version]');
-          version.textContent = ` · ${release.tag_name}`;
-          version.hidden = false;
-        })
-        .catch(() => {});
-    </script>
+    <script src="main.js" defer></script>
   </body>
 </html>

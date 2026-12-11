@@ -1,7 +1,7 @@
 name: Site
 
-# The website (https://theobiet.github.io/AVA-Code/): `site/` and `docs/media` (made by apps/showcase), published to
-# GitHub Pages from main.
+# The website (https://meetava.dev, the domain in site/CNAME): `site/` and `docs/media` (made by apps/showcase),
+# published to GitHub Pages from main.
 on:
   push:
     branches: [main]

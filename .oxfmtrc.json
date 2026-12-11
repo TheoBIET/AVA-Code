@@ -24,6 +24,8 @@
     "**/src-tauri/gen/**",
     "**/src-tauri/vault/**",
     "**/target/**",
-    "pnpm-lock.yaml"
+    "pnpm-lock.yaml",
+    "site/vendor/**",
+    "site/ava/**"
   ]
 }
