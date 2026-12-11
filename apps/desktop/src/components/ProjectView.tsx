@@ -31,7 +31,7 @@ import {
   resumePrompt,
   takeQueued,
 } from '@/lib/resume';
-import { setSound, SOUND_KEY } from '@/lib/sessionActivity';
+import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { taskFields } from '@/lib/tasks';
 import { useTimeTracking } from '@/lib/timeTracking';
@@ -162,11 +162,19 @@ export function ProjectView({
       session: project.workspace ? (project.workspace.split('/').pop() ?? null) : null,
     });
   }, [tab, project.workspace]);
+  // The session on screen is seen: its bell goes (a question waiting for an answer stays).
+  const onScreen = project.workspace ?? project.path;
+  useEffect(() => {
+    if (active && onScreen) seen(onScreen);
+  }, [active, onScreen]);
   async function chooseWorkspace(path: string | null) {
     // Choosing where one already is brings its agent back, as on main (the project's folder) as in a session.
     if (path === project.workspace) {
       const here = path ?? project.path;
-      if (here) startAgent(here);
+      if (here) {
+        seen(here);
+        startAgent(here);
+      }
       return;
     }
     // Unsaved changes stay with their worktree: they come back with it.

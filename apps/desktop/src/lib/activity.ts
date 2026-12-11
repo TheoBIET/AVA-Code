@@ -84,10 +84,12 @@ function folderActivity({ state, event }: Folder): {
   if (state?.asking) asking = `${chatWho} asks a question`;
   else if (event?.kind === 'waiting' && !IDLE_REMINDER.test(event.detail ?? '') && !state?.working)
     asking = event.detail?.trim() || `${who ?? 'An agent'} asks a question`;
+  // A call for attention the user has seen since (they opened the session) is read; a question stays until answered.
+  const unseen = event !== null && event.at > (state?.seenAt ?? 0);
   let attention: string | null = null;
   if (state?.news) attention = 'Something new from the agent';
-  else if (event?.kind === 'blocked') attention = `${who ?? 'An agent'} is blocked`;
-  else if (event?.kind === 'waiting' && !asking) attention = `${who ?? 'An agent'} waits for you`;
+  else if (event?.kind === 'blocked' && unseen) attention = `${who ?? 'An agent'} is blocked`;
+  else if (event?.kind === 'waiting' && !asking && unseen) attention = `${who ?? 'An agent'} waits for you`;
   const busy = event !== null && !END_EVENTS.includes(event.kind) && !WAIT_EVENTS.includes(event.kind);
   return { asking, attention, working: Boolean(state?.working) || (busy && !state?.news) };
 }
