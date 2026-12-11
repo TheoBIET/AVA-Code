@@ -22,8 +22,9 @@ const TOUR = [
     title: 'A board your agents read and move',
     frames: 120,
     body: <Shot name="board" />,
-    from: { scale: 1.12, x: 30, y: 10 },
-    to: { scale: 1.12, x: 75, y: 10 },
+    // The board is shot wide, every column showing: closer in, so its cards read as large as the other views.
+    from: { scale: 1.28, x: 20, y: 5 },
+    to: { scale: 1.28, x: 80, y: 5 },
   },
   {
     kicker: 'Tasks',

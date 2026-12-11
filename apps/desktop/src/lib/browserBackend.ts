@@ -887,7 +887,8 @@ function sharedAccess(id: string): 'member' | 'requested' | 'none' {
 function sharedChanged(projectId: string) {
   window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'changed', projectId } }));
 }
-let hermesBoards = false;
+// Hermes leads the teams: the boards are connected.
+let hermesBoards = true;
 let hermesVault: string | null = null;
 const sampleConnectors: HermesConnector[] = [
   { id: 'telegram', configured: true, allowed: '123456789', state: 'connected', error: null },
@@ -2851,13 +2852,16 @@ function repoCard(name: string, stars: number, language: string | null, color: s
 }
 
 function sampleGitHubProfile(): GitHubProfile {
+  const today = new Date();
   const start = new Date();
   start.setDate(start.getDate() - 364 - start.getDay());
   const days = Array.from({ length: 371 }, (_, i) => {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
     const weekend = d.getDay() === 0 || d.getDay() === 6;
-    const count = (i * 7919) % 13 > (weekend ? 10 : 4) ? ((i * 31) % 9) + 1 : 0;
+    // The last eight days all have some: a streak going, as on the home.
+    const recent = 364 + today.getDay() - i < 8;
+    const count = recent || (i * 7919) % 13 > (weekend ? 10 : 4) ? ((i * 31) % 9) + 1 : 0;
     return { date: d.toISOString().slice(0, 10), count };
   }).filter((d) => d.date <= new Date().toISOString().slice(0, 10));
   const storeWeb = repoCard('store-web', 312, 'TypeScript', '#3178c6');

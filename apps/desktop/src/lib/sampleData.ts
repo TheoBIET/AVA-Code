@@ -275,6 +275,9 @@ function rawProjects(): Project[] {
           services: ['s1'],
           description: stripeTask,
           pullRequest: 'https://github.com/halden/store-web/pull/231',
+          due: inDays(4),
+          // The Payment Element confirms Payment Intents, not Charges.
+          blockedBy: ['t14'],
         }),
         task('t1a', 'Payment Element in place of the card input', 'done', {
           estimateMinutes: 120,
@@ -384,6 +387,8 @@ function rawProjects(): Project[] {
         }),
         task('t11', 'Klarna in Germany and Sweden', 'backlog', {
           estimateMinutes: 960,
+          // Klarna comes as a payment method of the Payment Element.
+          blockedBy: ['t1'],
           version: '2.6.0',
           services: ['s2'],
         }),

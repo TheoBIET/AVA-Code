@@ -344,8 +344,13 @@ export function TerminalPane({
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
     });
-    // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead.
-    const stopDemo = native ? null : playDemoTerminal((text) => terminal.write(text), agent);
+    // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
+    const stopDemo = native
+      ? null
+      : playDemoTerminal((text) => {
+          terminal.write(text);
+          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+        }, agent);
     if (native) {
       terminalOpen(
         projectId,

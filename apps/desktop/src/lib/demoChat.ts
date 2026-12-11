@@ -14,8 +14,7 @@ export type DemoChat = {
   interrupt: () => void;
 };
 
-const ASK =
-  'The invoice totals are one cent off when a coupon applies. Fix the rounding in the billing service, then run its tests.';
+const ASK = 'Wire Stripe Elements into the checkout form, as the task on the board says. Keep the coupon field.';
 
 const reply = (agent: string) => (agent === 'codex' ? 'gpt-5.2-codex' : 'claude-opus-5-5');
 
@@ -190,58 +189,60 @@ export function playDemoChat(agent: string, emit: (event: ChatEvent) => void): D
     emit({ type: 'user', text: ASK });
     await pause(500);
     if (!alive()) return;
-    await say(
-      emit,
-      "I'll start with where the invoice total is computed, then look at how coupons are applied.",
-      pause,
-      alive,
-    );
-    await tool('t1', 'Read', 'apps/api/src/billing/invoice.ts', 'Read 96 lines');
+    await say(emit, "I'll read the checkout form and the payment helper first, then move the task.", pause, alive);
+    await tool('t1', 'Read', 'apps/web/src/checkout/CheckoutForm.tsx', 'Read 142 lines');
+    await tool('t2', 'Read', 'apps/web/src/checkout/pay.ts', 'Read 38 lines');
     await tool(
-      't2',
-      'Grep',
-      'Math.round',
-      'apps/api/src/billing/invoice.ts:41:  const line = Math.round(item.price * item.quantity * (1 - discount));\napps/api/src/billing/coupons.ts:18:  return Math.round(subtotal * rate);',
+      't3',
+      'mcp__ava-boards__update_task',
+      'STO-1 to In progress',
+      'Moved "Wire Stripe Elements into the checkout form" to In progress',
     );
     if (!alive()) return;
     await say(
       emit,
-      'Found it: each line is rounded after the discount, then the lines are summed, so the cents drift. The total should be rounded once, from the exact sum. I will change that in `invoice.ts`.',
+      'The card field is a plain `CardInput` that posts to our API. I will put the Payment Element in its place, inside `<Elements>`, keep `CouponField` above it, and confirm with `stripe.confirmPayment` so 3-D Secure comes with it.',
       pause,
       alive,
     );
-    await tool('t3', 'Edit', 'apps/api/src/billing/invoice.ts', 'Updated with 6 additions and 4 removals', 900);
+    await tool('t4', 'Edit', 'apps/web/src/checkout/CheckoutForm.tsx', 'Updated with 24 additions and 9 removals', 900);
     if (!alive()) return;
     // The command waits for the click.
-    emit({ type: 'permission', request: 'demo-1', tool: 'Bash', summary: 'pnpm test --filter @halden/billing' });
+    emit({ type: 'permission', request: 'demo-1', tool: 'Bash', summary: 'pnpm --filter @halden/web test checkout' });
     const allowed = await new Promise<boolean>((resolve) => {
       waiting = resolve;
     });
     if (!alive()) return;
     emit({ type: 'answered', request: 'demo-1', allowed });
     if (allowed) {
-      emit({ type: 'tool', id: 't4', name: 'Bash', summary: 'pnpm test --filter @halden/billing', status: 'running' });
+      emit({
+        type: 'tool',
+        id: 't5',
+        name: 'Bash',
+        summary: 'pnpm --filter @halden/web test checkout',
+        status: 'running',
+      });
       await pause(1400);
       if (!alive()) return;
       emit({
         type: 'tool',
-        id: 't4',
+        id: 't5',
         name: '',
         summary: '',
         status: 'done',
         output:
-          ' ✓ src/billing/invoice.test.ts (14 tests)\n ✓ src/billing/coupons.test.ts (6 tests)\n\n Test Files  2 passed (2)\n      Tests  20 passed (20)',
+          ' ✓ src/checkout/CheckoutForm.test.tsx (9 tests)\n ✓ src/checkout/pay.test.ts (5 tests)\n\n Test Files  2 passed (2)\n      Tests  14 passed (14)',
       });
       await say(
         emit,
-        'Totals are now rounded once, from the exact sum. I added a test for the coupon case that was off by a cent, and the 20 tests of the billing service pass.',
+        'The form now takes the card in the Payment Element, the coupon still applies before the payment, and 3-D Secure runs inside `confirmPayment` when the bank asks for it. The 14 checkout tests pass. Next: the Apple Pay button.',
         pause,
         alive,
       );
     } else {
       await say(
         emit,
-        'Understood, I did not run the tests. The change is in `invoice.ts` when you want to check it.',
+        'Understood, I did not run the tests. The change is in `CheckoutForm.tsx` when you want to check it.',
         pause,
         alive,
       );

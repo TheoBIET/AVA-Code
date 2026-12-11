@@ -74,8 +74,12 @@ const claude: Step[] = [
     text: `${say('The form now confirms the payment with 3-D Secure when the bank asks for it. Next: the Apple Pay button.')}`,
     wait: 800,
   },
-  { text: `${orange('✻')} Wiring the Apple Pay button… ${dim('(esc to interrupt)')}${nl}`, wait: 0 },
 ];
+
+/** Claude Code's spinner, still turning once the recording is played: the agent is at work, not done. */
+const SPINNER = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
+const spinning = (frame: number) =>
+  `\r${orange(SPINNER[frame % SPINNER.length] ?? '✻')} Wiring the Apple Pay button… ${dim(`(${Math.floor(frame / 8)}s · esc to interrupt)`)}`;
 
 const codex: Step[] = [
   { text: `${bold('>_ OpenAI Codex')} ${dim('(research preview)')}${nl}${nl}`, wait: 300 },
@@ -107,7 +111,18 @@ export function playDemoTerminal(write: (text: string) => void, agent: string | 
     }
     at += step.wait;
   }
+  let spinner = 0;
+  if (steps === claude) {
+    timers.push(
+      window.setTimeout(() => {
+        let frame = 0;
+        write(spinning(frame));
+        spinner = window.setInterval(() => write(spinning(++frame)), 125);
+      }, at),
+    );
+  }
   return () => {
     for (const timer of timers) window.clearTimeout(timer);
+    window.clearInterval(spinner);
   };
 }
