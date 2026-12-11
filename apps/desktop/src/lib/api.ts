@@ -104,10 +104,71 @@ export type RailwayService = {
   url: string | null;
   /** ISO 8601. */
   deployedAt: string | null;
+  /** The latest deployment: the Overview's Railway plate opens its logs. */
+  deploymentId?: string | null;
 };
 
 export type RailwayEnvironment = { id: string; name: string; services: RailwayService[] };
 export type RailwayOverview = { name: string; environments: RailwayEnvironment[] };
+
+/** A volume mounted on a service. */
+export type RailwayVolume = {
+  mountPath: string;
+  sizeMb: number | null;
+  usedMb: number | null;
+  state: string | null;
+};
+
+/** One node of an environment's canvas. Volumes hang under their service (`serviceId`). */
+export type RailwayNode = {
+  id: string;
+  kind: 'service' | 'database' | 'volume';
+  name: string;
+  /** What a database runs: postgres, mysql, mariadb, redis, mongodb, clickhouse, minio. */
+  engine: string | null;
+  image: string | null;
+  /** owner/name on GitHub. */
+  repo: string | null;
+  status: string | null;
+  deploymentId: string | null;
+  deployedAt: string | null;
+  domains: string[];
+  /** The service's variables, by name only: AVA never reads their values. */
+  variables: string[];
+  serviceId: string | null;
+  volume: RailwayVolume | null;
+  /** The automatic layout: its column, and its place in it. */
+  layer: number;
+  row: number;
+};
+
+/** `from` reads `to`'s variables (`${{Postgres.DATABASE_URL}}`), or a volume (`to`) is mounted on `from`. */
+export type RailwayEdge = { from: string; to: string; variables: string[] };
+export type RailwayCanvas = { nodes: RailwayNode[]; edges: RailwayEdge[] };
+
+export type RailwayDeployment = {
+  id: string;
+  /** SUCCESS, FAILED, CRASHED, BUILDING, DEPLOYING, REMOVED… */
+  status: string;
+  createdAt: string;
+  /** When it succeeded or failed, for its duration. */
+  finishedAt: string | null;
+  commitHash: string | null;
+  commitMessage: string | null;
+  author: string | null;
+  branch: string | null;
+  reason: string | null;
+  canRedeploy: boolean;
+  canRollback: boolean;
+};
+export type RailwayDeploymentPage = { deployments: RailwayDeployment[]; next: string | null };
+
+export type RailwayLogLine = { timestamp: string; message: string; severity: 'info' | 'warn' | 'error' | 'debug' };
+export type RailwayLogKind = 'build' | 'deploy';
+export type RailwayAction = 'redeploy' | 'restart' | 'rollback';
+
+/** A service's last 24 hours, one value every half hour. */
+export type RailwayServiceMetrics = { cpu: number[]; memory: number[]; networkRx: number[]; networkTx: number[] };
 
 export type RailwayTotal = {
   kind: 'cpu' | 'memory' | 'network' | 'disk';
@@ -1882,6 +1943,29 @@ export type Backend = {
   railwayOverview: (railwayProjectId: string) => Promise<RailwayOverview>;
   /** Usage over the month so far; the charts follow one environment (all when null). */
   railwayUsage: (railwayProjectId: string, environmentId: string | null) => Promise<RailwayUsage>;
+  /** An environment as a canvas: its services, databases and volumes, and who reads whose variables. */
+  railwayEnvironment: (railwayProjectId: string, environmentId: string) => Promise<RailwayCanvas>;
+  /** A service's deployments, newest first, 20 a page (`after`: the last page's `next`). */
+  railwayDeployments: (
+    railwayProjectId: string,
+    environmentId: string,
+    serviceId: string,
+    after: string | null,
+  ) => Promise<RailwayDeploymentPage>;
+  /** A deployment's build or deploy logs; `since` (ISO 8601) reads only what came after, to follow it. */
+  railwayLogs: (
+    railwayProjectId: string,
+    deploymentId: string,
+    kind: RailwayLogKind,
+    since: string | null,
+  ) => Promise<RailwayLogLine[]>;
+  railwayServiceMetrics: (
+    railwayProjectId: string,
+    environmentId: string,
+    serviceId: string,
+  ) => Promise<RailwayServiceMetrics>;
+  /** Redeploys, restarts or rolls back to a deployment. */
+  railwayDeploymentAction: (railwayProjectId: string, deploymentId: string, action: RailwayAction) => Promise<void>;
   /** Links a Railway project (null unlinks it). */
   setRailwayProject: (projectId: string, railwayProjectId: string | null) => Promise<void>;
   /** The integrations connected for every project. */
@@ -2232,6 +2316,16 @@ const tauriBackend: Backend = {
   railwayOverview: (railwayProjectId) => invoke('railway_overview', { projectId: railwayProjectId }),
   railwayUsage: (railwayProjectId, environmentId) =>
     invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
+  railwayEnvironment: (railwayProjectId, environmentId) =>
+    invoke('railway_environment', { projectId: railwayProjectId, environmentId }),
+  railwayDeployments: (railwayProjectId, environmentId, serviceId, after) =>
+    invoke('railway_deployments', { projectId: railwayProjectId, environmentId, serviceId, after }),
+  railwayLogs: (railwayProjectId, deploymentId, kind, since) =>
+    invoke('railway_logs', { projectId: railwayProjectId, deploymentId, kind, since }),
+  railwayServiceMetrics: (railwayProjectId, environmentId, serviceId) =>
+    invoke('railway_service_metrics', { projectId: railwayProjectId, environmentId, serviceId }),
+  railwayDeploymentAction: (railwayProjectId, deploymentId, action) =>
+    invoke('railway_deployment_action', { projectId: railwayProjectId, deploymentId, action }),
   setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
   integrationsGlobal: () => invoke('integrations_global'),
   integrationConnect: (projectId, id, keys) => invoke('integration_connect', { projectId, id, keys }),

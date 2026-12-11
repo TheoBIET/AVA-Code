@@ -63,7 +63,6 @@ import {
   ICONS,
   SESSIONS,
   sampleAgents,
-  sampleRailway,
   sampleRailwayUsage,
   sampleFiles,
   sampleProjects,
@@ -71,6 +70,13 @@ import {
   sampleTexts,
 } from './sampleData';
 import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
+import {
+  sampleRailway,
+  sampleRailwayCanvas,
+  sampleRailwayDeployments,
+  sampleRailwayLogs,
+  sampleRailwayMetrics,
+} from './sampleRailway';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { staffed } from './tasks';
 import { deriveStates } from './workforce';
@@ -2455,6 +2461,25 @@ const sampleBackend: Backend = {
   railwayUsage: async (_id, environmentId) => {
     await delay();
     return sampleRailwayUsage(environmentId === 'rw-env-staging');
+  },
+  railwayEnvironment: async (_id, environmentId) => {
+    await delay();
+    return sampleRailwayCanvas(environmentId);
+  },
+  railwayDeployments: async (_id, environmentId, serviceId) => {
+    await delay(250);
+    return sampleRailwayDeployments(environmentId, serviceId);
+  },
+  railwayLogs: async (_id, deploymentId, kind, since) => {
+    await delay(since ? 100 : 300);
+    return sampleRailwayLogs(deploymentId, kind, since);
+  },
+  railwayServiceMetrics: async (_id, _environmentId, serviceId) => {
+    await delay(250);
+    return sampleRailwayMetrics(serviceId);
+  },
+  railwayDeploymentAction: async () => {
+    await delay(600);
   },
   setRailwayProject: async (projectId, railwayProjectId) => {
     const next = save({ ...find(projectId), railwayProjectId });

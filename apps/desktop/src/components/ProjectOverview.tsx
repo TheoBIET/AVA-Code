@@ -37,6 +37,7 @@ import { Meter, PLATE, PLATE_ROWS, ROW, SectionHead } from './Plates';
 import { ProjectBanner } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './projectTabs';
+import { RailwayPlate } from './railway/RailwayPlate';
 import { ProjectNameEditor } from './RenameProject';
 import {
   Activity,
@@ -273,6 +274,11 @@ export function ProjectOverview({
                 <Reveal order={2}>
                   <NextRelease project={project} onOpen={() => onTab('releases')} />
                 </Reveal>
+                {project.railwayProjectId && (
+                  <Reveal order={2}>
+                    <RailwayPlate project={project} onOpen={() => onTab('railway')} />
+                  </Reveal>
+                )}
                 <Reveal order={3}>
                   <TeamPlate project={project} onOpen={() => onTab('team')} />
                 </Reveal>

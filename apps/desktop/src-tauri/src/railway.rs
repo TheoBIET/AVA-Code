@@ -53,6 +53,8 @@ pub struct RailwayService {
     pub url: Option<String>,
     /// ISO 8601.
     pub deployed_at: Option<String>,
+    /// The latest deployment, whose logs the Overview's Railway plate opens.
+    pub deployment_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -162,7 +164,7 @@ pub async fn railway_overview(store: State<'_, Store>, project_id: String) -> Re
         &key,
         "query($id: String!) { project(id: $id) { name environments { edges { node { id name serviceInstances { edges { node {
             serviceId serviceName
-            latestDeployment { status createdAt url staticUrl }
+            latestDeployment { id status createdAt url staticUrl }
             domains { serviceDomains { domain } customDomains { domain } }
         } } } } } } } }",
         json!({ "id": project_id }),
@@ -374,6 +376,7 @@ fn parse_overview(project: &Value) -> Overview {
                         status: text(&deployment["status"]),
                         url,
                         deployed_at: text(&deployment["createdAt"]),
+                        deployment_id: text(&deployment["id"]),
                     })
                 })
                 .collect();
@@ -388,6 +391,554 @@ fn parse_overview(project: &Value) -> Overview {
         name: text(&project["name"]).unwrap_or_default(),
         environments,
     }
+}
+
+/// A volume mounted on a service: where, and how full.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeInfo {
+    pub mount_path: String,
+    pub size_mb: Option<f64>,
+    pub used_mb: Option<f64>,
+    /// `READY`, `MIGRATING`, `ERROR`…
+    pub state: Option<String>,
+}
+
+/// One node of an environment's canvas: a service, a database or a volume.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasNode {
+    /// The service's id, or the volume instance's.
+    pub id: String,
+    /// `service`, `database` or `volume`.
+    pub kind: &'static str,
+    pub name: String,
+    /// What a database runs, read from its image: `postgres`, `mysql`, `redis`, `mongodb`…
+    pub engine: Option<String>,
+    pub image: Option<String>,
+    /// `owner/name` on GitHub.
+    pub repo: Option<String>,
+    pub status: Option<String>,
+    pub deployment_id: Option<String>,
+    /// ISO 8601.
+    pub deployed_at: Option<String>,
+    pub domains: Vec<String>,
+    /// The names of the service's own variables, never their values.
+    pub variables: Vec<String>,
+    /// A volume's service.
+    pub service_id: Option<String>,
+    pub volume: Option<VolumeInfo>,
+    /// The automatic layout: the column, then the place in it.
+    pub layer: usize,
+    pub row: usize,
+}
+
+/// A service reading another's variables (`${{Postgres.DATABASE_URL}}`), or a volume's tie to its service.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasEdge {
+    pub from: String,
+    pub to: String,
+    /// The variables of `from` that reference `to`; none for a volume.
+    pub variables: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Canvas {
+    pub nodes: Vec<CanvasNode>,
+    pub edges: Vec<CanvasEdge>,
+}
+
+/// One deployment of a service, with the commit it built.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Deployment {
+    pub id: String,
+    pub status: String,
+    /// ISO 8601.
+    pub created_at: String,
+    /// When it succeeded or failed, for its duration; none while it runs, and for the others.
+    pub finished_at: Option<String>,
+    pub commit_hash: Option<String>,
+    pub commit_message: Option<String>,
+    pub author: Option<String>,
+    pub branch: Option<String>,
+    /// Why it started: `deploy`, `redeploy`, `rollback`, `migrate`…
+    pub reason: Option<String>,
+    pub can_redeploy: bool,
+    pub can_rollback: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeploymentPage {
+    pub deployments: Vec<Deployment>,
+    /// The cursor of the next page, when there is one.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogLine {
+    pub timestamp: String,
+    pub message: String,
+    /// `info`, `warn`, `error`, `debug`.
+    pub severity: String,
+}
+
+/// A service's last day, one value every half hour.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceMetrics {
+    /// vCPU.
+    pub cpu: Vec<f64>,
+    /// GB.
+    pub memory: Vec<f64>,
+    pub network_rx: Vec<f64>,
+    pub network_tx: Vec<f64>,
+}
+
+/// An environment as Railway draws it: its services, databases and volumes, and who reads whose variables.
+#[tauri::command]
+pub async fn railway_environment(
+    store: State<'_, Store>,
+    project_id: String,
+    environment_id: String,
+) -> Result<Canvas> {
+    let key = integration_key(&store, Some(&project_id));
+    let data = gql(
+        &key,
+        "query($id: String!) { environment(id: $id) {
+            serviceInstances { edges { node {
+                serviceId serviceName source { image repo }
+                latestDeployment { id status createdAt }
+                domains { serviceDomains { domain } customDomains { domain } }
+            } } }
+            volumeInstances { edges { node { id serviceId mountPath currentSizeMB sizeMB state volume { name } } } }
+            variables { edges { node { name serviceId references } } }
+        } }",
+        json!({ "id": environment_id }),
+    )
+    .await?;
+    Ok(parse_canvas(&data["environment"]))
+}
+
+/// A service's deployments in an environment, newest first, a page at a time.
+#[tauri::command]
+pub async fn railway_deployments(
+    store: State<'_, Store>,
+    project_id: String,
+    environment_id: String,
+    service_id: String,
+    after: Option<String>,
+) -> Result<DeploymentPage> {
+    let key = integration_key(&store, Some(&project_id));
+    let data = gql(
+        &key,
+        "query($input: DeploymentListInput!, $after: String) { deployments(first: 20, after: $after, input: $input) {
+            pageInfo { hasNextPage endCursor }
+            edges { node { id status createdAt statusUpdatedAt canRedeploy canRollback meta creator { name } } }
+        } }",
+        json!({
+            "input": { "projectId": project_id, "environmentId": environment_id, "serviceId": service_id },
+            "after": after,
+        }),
+    )
+    .await?;
+    Ok(parse_deployments(&data["deployments"]))
+}
+
+/// A deployment's build or deploy logs (`kind`), the last 2000 lines, or those since `since` (ISO 8601) to follow it.
+#[tauri::command]
+pub async fn railway_logs(
+    store: State<'_, Store>,
+    project_id: String,
+    deployment_id: String,
+    kind: String,
+    since: Option<String>,
+) -> Result<Vec<LogLine>> {
+    let key = integration_key(&store, Some(&project_id));
+    let field = if kind == "build" { "buildLogs" } else { "deploymentLogs" };
+    let data = gql(
+        &key,
+        &format!(
+            "query($id: String!, $since: DateTime) {{ {field}(deploymentId: $id, limit: 2000, startDate: $since) {{
+                timestamp message severity attributes {{ key value }} }} }}"
+        ),
+        json!({ "id": deployment_id, "since": since }),
+    )
+    .await?;
+    Ok(parse_logs(&data[field]))
+}
+
+/// CPU, memory and network of a service over the last 24 hours, in one call.
+#[tauri::command]
+pub async fn railway_service_metrics(
+    store: State<'_, Store>,
+    project_id: String,
+    environment_id: String,
+    service_id: String,
+) -> Result<ServiceMetrics> {
+    let key = integration_key(&store, Some(&project_id));
+    let start = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let data = gql(
+        &key,
+        "query($p: String!, $e: String, $s: String, $t: DateTime!) {
+            metrics(projectId: $p, environmentId: $e, serviceId: $s, startDate: $t,
+                sampleRateSeconds: 1800, averagingWindowSeconds: 1800,
+                measurements: [CPU_USAGE, MEMORY_USAGE_GB, NETWORK_RX_GB, NETWORK_TX_GB]) { measurement values { ts value } } }",
+        json!({ "p": project_id, "e": environment_id, "s": service_id, "t": start }),
+    )
+    .await?;
+    let mut metrics = ServiceMetrics::default();
+    for result in data["metrics"].as_array().into_iter().flatten() {
+        let values = daily(&result["values"]);
+        match result["measurement"].as_str() {
+            Some("CPU_USAGE") => metrics.cpu = values,
+            Some("MEMORY_USAGE_GB") => metrics.memory = values,
+            Some("NETWORK_RX_GB") => metrics.network_rx = values,
+            Some("NETWORK_TX_GB") => metrics.network_tx = values,
+            _ => {}
+        }
+    }
+    Ok(metrics)
+}
+
+/// Redeploys, restarts or rolls back to a deployment (`action`): the UI asks first.
+#[tauri::command]
+pub async fn railway_deployment_action(
+    store: State<'_, Store>,
+    project_id: String,
+    deployment_id: String,
+    action: String,
+) -> Result<()> {
+    let key = integration_key(&store, Some(&project_id));
+    let query = match action.as_str() {
+        "redeploy" => "mutation($id: String!) { deploymentRedeploy(id: $id) { id } }",
+        "restart" => "mutation($id: String!) { deploymentRestart(id: $id) }",
+        "rollback" => "mutation($id: String!) { deploymentRollback(id: $id) }",
+        _ => return Err(format!("Unknown Railway action: {action}")),
+    };
+    gql(&key, query, json!({ "id": deployment_id })).await?;
+    Ok(())
+}
+
+/// Images that are databases, by what their name holds, and the engine each one is.
+const ENGINES: [(&str, &str); 10] = [
+    ("postgis", "postgres"),
+    ("timescale", "postgres"),
+    ("postgres", "postgres"),
+    ("mysql", "mysql"),
+    ("mariadb", "mariadb"),
+    ("redis", "redis"),
+    ("valkey", "redis"),
+    ("mongo", "mongodb"),
+    ("clickhouse", "clickhouse"),
+    ("minio", "minio"),
+];
+
+/// The database a service runs: from its image, or from its name when it has neither an image nor a repository (the
+/// old plugins).
+fn engine_of(image: Option<&str>, repo: Option<&str>, name: &str) -> Option<String> {
+    let looked = match (image, repo) {
+        (Some(image), _) => image.rsplit('/').next().unwrap_or(image),
+        (None, None) => name,
+        (None, Some(_)) => return None,
+    }
+    .to_lowercase();
+    ENGINES
+        .iter()
+        .find(|(needle, _)| looked.contains(needle))
+        .map(|(_, engine)| (*engine).to_owned())
+}
+
+fn parse_canvas(environment: &Value) -> Canvas {
+    let mut list: Vec<CanvasNode> = nodes(&environment["serviceInstances"])
+        .filter_map(|s| {
+            let id = text(&s["serviceId"])?;
+            let name = text(&s["serviceName"])?;
+            let image = text(&s["source"]["image"]);
+            let repo = text(&s["source"]["repo"]);
+            let engine = engine_of(image.as_deref(), repo.as_deref(), &name);
+            let deployment = &s["latestDeployment"];
+            let domains = ["customDomains", "serviceDomains"]
+                .iter()
+                .flat_map(|kind| s["domains"][*kind].as_array().into_iter().flatten())
+                .filter_map(|d| text(&d["domain"]))
+                .collect();
+            Some(CanvasNode {
+                id,
+                kind: if engine.is_some() { "database" } else { "service" },
+                name,
+                engine,
+                image,
+                repo,
+                status: text(&deployment["status"]),
+                deployment_id: text(&deployment["id"]),
+                deployed_at: text(&deployment["createdAt"]),
+                domains,
+                variables: Vec::new(),
+                service_id: None,
+                volume: None,
+                layer: 0,
+                row: 0,
+            })
+        })
+        .collect();
+
+    let variables: Vec<(Option<String>, String, Vec<String>)> = nodes(&environment["variables"])
+        .filter_map(|v| {
+            let references = v["references"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(text)
+                .collect();
+            Some((text(&v["serviceId"]), text(&v["name"])?, references))
+        })
+        .collect();
+    let services: Vec<(String, String)> = list.iter().map(|n| (n.id.clone(), n.name.clone())).collect();
+    let mut edges = reference_edges(&services, &variables);
+    for node in &mut list {
+        node.variables = variables
+            .iter()
+            .filter(|(service, ..)| service.as_deref() == Some(node.id.as_str()))
+            .map(|(_, name, _)| name.clone())
+            .collect();
+        node.variables.sort();
+        node.variables.dedup();
+    }
+
+    for v in nodes(&environment["volumeInstances"]) {
+        let (Some(id), Some(mount_path)) = (text(&v["id"]), text(&v["mountPath"])) else {
+            continue;
+        };
+        let service_id = text(&v["serviceId"]);
+        if let Some(service) = &service_id {
+            edges.push(CanvasEdge {
+                from: service.clone(),
+                to: id.clone(),
+                variables: Vec::new(),
+            });
+        }
+        list.push(CanvasNode {
+            id,
+            kind: "volume",
+            name: text(&v["volume"]["name"]).unwrap_or_else(|| mount_path.clone()),
+            engine: None,
+            image: None,
+            repo: None,
+            status: None,
+            deployment_id: None,
+            deployed_at: None,
+            domains: Vec::new(),
+            variables: Vec::new(),
+            service_id,
+            volume: Some(VolumeInfo {
+                mount_path,
+                size_mb: v["sizeMB"].as_f64(),
+                used_mb: v["currentSizeMB"].as_f64(),
+                state: text(&v["state"]),
+            }),
+            layer: 0,
+            row: 0,
+        });
+    }
+
+    let index = |id: &str| list.iter().position(|n| n.id == id);
+    let places: Vec<Place> = list
+        .iter()
+        .map(|n| Place {
+            name: &n.name,
+            // An unmounted volume sits with the databases.
+            last: n.kind == "database" || (n.kind == "volume" && n.service_id.is_none()),
+            on: n.service_id.as_deref().and_then(index),
+        })
+        .collect();
+    let links: Vec<(usize, usize)> = edges
+        .iter()
+        .filter(|e| !e.variables.is_empty())
+        .filter_map(|e| Some((index(&e.from)?, index(&e.to)?)))
+        .collect();
+    let spots = layout(&places, &links);
+    for (node, (layer, row)) in list.iter_mut().zip(spots) {
+        node.layer = layer;
+        node.row = row;
+    }
+    Canvas { nodes: list, edges }
+}
+
+/// Who reads whose variables. A reference is `<serviceId>.<VARIABLE>` (Railway resolves the names typed as
+/// `${{Postgres.DATABASE_URL}}`), or `Postgres.DATABASE_URL` as typed; a bare `VARIABLE` is the service's own.
+fn reference_edges(
+    services: &[(String, String)],
+    variables: &[(Option<String>, String, Vec<String>)],
+) -> Vec<CanvasEdge> {
+    let mut found = std::collections::BTreeMap::<(String, String), std::collections::BTreeSet<String>>::new();
+    for (from, name, references) in variables {
+        let Some(from) = from else { continue };
+        for reference in references {
+            let reference = reference.trim().trim_start_matches("${{").trim_end_matches("}}").trim();
+            let Some((target, _)) = reference.split_once('.') else {
+                continue;
+            };
+            let Some((to, _)) = services.iter().find(|(id, n)| id == target || n == target) else {
+                continue;
+            };
+            if to != from {
+                found
+                    .entry((from.clone(), to.clone()))
+                    .or_default()
+                    .insert(name.clone());
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|((from, to), names)| CanvasEdge {
+            from,
+            to,
+            variables: names.into_iter().collect(),
+        })
+        .collect()
+}
+
+/// What the layout needs of a node: its name (ties), whether it goes in the last column, the node it hangs under.
+struct Place<'a> {
+    name: &'a str,
+    last: bool,
+    on: Option<usize>,
+}
+
+/// A layered layout: `(column, row)` per place. Columns by the longest path from what nobody references, so readers
+/// sit left of what they read, and databases in the last column; rows by the mean row of what points at them, then
+/// by name. A place hung `on` another takes the rows right under it.
+fn layout(places: &[Place], edges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let n = places.len();
+    let free: Vec<bool> = places.iter().map(|p| p.on.is_none()).collect();
+    let mut layer = vec![0usize; n];
+    // Relaxed n times at most, and never past n - 1, so a cycle of references cannot loop.
+    for _ in 0..n {
+        let mut changed = false;
+        for &(a, b) in edges {
+            if a != b && free[a] && free[b] && layer[b] < layer[a] + 1 && layer[a] + 1 < n {
+                layer[b] = layer[a] + 1;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let apps = (0..n).any(|i| free[i] && !places[i].last);
+    let deepest = (0..n)
+        .filter(|&i| free[i])
+        .map(|i| layer[i])
+        .max()
+        .unwrap_or(0)
+        .max(usize::from(apps));
+    for i in 0..n {
+        if free[i] && places[i].last {
+            layer[i] = deepest;
+        }
+    }
+
+    let mut row = vec![0usize; n];
+    for column in 0..=deepest {
+        let mean = |i: usize, row: &[usize]| {
+            let from: Vec<usize> = edges
+                .iter()
+                .filter(|&&(a, b)| b == i && free[a] && layer[a] < column)
+                .map(|&(a, _)| row[a])
+                .collect();
+            if from.is_empty() {
+                f64::INFINITY
+            } else {
+                from.iter().sum::<usize>() as f64 / from.len() as f64
+            }
+        };
+        let mut members: Vec<usize> = (0..n).filter(|&i| free[i] && layer[i] == column).collect();
+        let keys: Vec<f64> = members.iter().map(|&i| mean(i, &row)).collect();
+        let mut keyed: Vec<(f64, usize)> = keys.into_iter().zip(members.drain(..)).collect();
+        keyed.sort_by(|(ka, a), (kb, b)| {
+            ka.total_cmp(kb)
+                .then_with(|| places[*a].name.to_lowercase().cmp(&places[*b].name.to_lowercase()))
+        });
+        let mut next = 0;
+        for (_, i) in keyed {
+            row[i] = next;
+            next += 1;
+            let mut hung: Vec<usize> = (0..n).filter(|&j| places[j].on == Some(i)).collect();
+            hung.sort_by_key(|&j| places[j].name.to_lowercase());
+            for j in hung {
+                layer[j] = column;
+                row[j] = next;
+                next += 1;
+            }
+        }
+    }
+    layer.into_iter().zip(row).collect()
+}
+
+fn parse_deployments(connection: &Value) -> DeploymentPage {
+    let deployments = nodes(connection)
+        .filter_map(|d| {
+            let status = text(&d["status"])?;
+            let meta = &d["meta"];
+            Some(Deployment {
+                id: text(&d["id"])?,
+                finished_at: matches!(status.as_str(), "SUCCESS" | "FAILED")
+                    .then(|| text(&d["statusUpdatedAt"]))
+                    .flatten(),
+                status,
+                created_at: text(&d["createdAt"])?,
+                commit_hash: text(&meta["commitHash"]),
+                commit_message: text(&meta["commitMessage"]),
+                author: text(&meta["commitAuthor"]).or_else(|| text(&d["creator"]["name"])),
+                branch: text(&meta["branch"]),
+                reason: text(&meta["reason"]),
+                can_redeploy: d["canRedeploy"].as_bool().unwrap_or(false),
+                can_rollback: d["canRollback"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+    let page = &connection["pageInfo"];
+    DeploymentPage {
+        deployments,
+        next: page["hasNextPage"]
+            .as_bool()
+            .unwrap_or(false)
+            .then(|| text(&page["endCursor"]))
+            .flatten(),
+    }
+}
+
+fn parse_logs(lines: &Value) -> Vec<LogLine> {
+    lines
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|line| {
+            let level = line["attributes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|a| a["key"] == "level")
+                .and_then(|a| text(&a["value"]));
+            let severity = text(&line["severity"]).or(level).unwrap_or_else(|| "info".to_owned());
+            Some(LogLine {
+                timestamp: text(&line["timestamp"])?,
+                message: line["message"].as_str()?.to_owned(),
+                severity: match severity.to_lowercase().as_str() {
+                    "err" | "error" | "fatal" | "critical" => "error",
+                    "warn" | "warning" => "warn",
+                    "debug" | "trace" => "debug",
+                    _ => "info",
+                }
+                .to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// The nodes of a GraphQL connection (`edges { node }`); none when the field is missing.
@@ -522,6 +1073,178 @@ mod tests {
         let totals = totals_of(&used, &Default::default());
         assert!((totals[0].cost - 20.0).abs() < 1e-9);
         assert_eq!(totals[1].used, 0.0);
+    }
+
+    /// An environment as Railway's API answers it (ids shortened): web reads api, api and worker read Postgres,
+    /// worker reads Redis by the name typed in Railway, Postgres has a volume.
+    fn recorded_environment() -> Value {
+        json!({
+            "serviceInstances": { "edges": [
+                { "node": { "serviceId": "svc-web", "serviceName": "web", "source": { "image": null, "repo": "halden/store-web" },
+                    "latestDeployment": { "id": "dep-web", "status": "SUCCESS", "createdAt": "2026-12-10T09:00:00Z" },
+                    "domains": { "serviceDomains": [{ "domain": "web-production.up.railway.app" }], "customDomains": [{ "domain": "store.halden.dev" }] } } },
+                { "node": { "serviceId": "svc-api", "serviceName": "api", "source": { "image": null, "repo": "halden/store-api" },
+                    "latestDeployment": { "id": "dep-api", "status": "SUCCESS", "createdAt": "2026-12-10T08:00:00Z" },
+                    "domains": { "serviceDomains": [], "customDomains": [] } } },
+                { "node": { "serviceId": "svc-worker", "serviceName": "worker", "source": { "image": null, "repo": "halden/store-api" },
+                    "latestDeployment": { "id": "dep-worker", "status": "FAILED", "createdAt": "2026-12-11T07:00:00Z" },
+                    "domains": { "serviceDomains": [], "customDomains": [] } } },
+                { "node": { "serviceId": "svc-pg", "serviceName": "Postgres", "source": { "image": "ghcr.io/railwayapp-templates/postgres-ssl:17", "repo": null },
+                    "latestDeployment": { "id": "dep-pg", "status": "SUCCESS", "createdAt": "2026-10-01T08:00:00Z" },
+                    "domains": { "serviceDomains": [], "customDomains": [] } } },
+                { "node": { "serviceId": "svc-redis", "serviceName": "Redis", "source": { "image": "redis:8.2.9", "repo": null },
+                    "latestDeployment": null, "domains": { "serviceDomains": [], "customDomains": [] } } },
+            ] },
+            "volumeInstances": { "edges": [
+                { "node": { "id": "vol-pg", "serviceId": "svc-pg", "mountPath": "/var/lib/postgresql/data",
+                    "currentSizeMB": 876.3, "sizeMB": 5000, "state": "READY", "volume": { "name": "postgres-volume" } } },
+            ] },
+            "variables": { "edges": [
+                { "node": { "name": "API_URL", "serviceId": "svc-web", "references": ["svc-api.RAILWAY_PRIVATE_DOMAIN", "svc-api.PORT"] } },
+                { "node": { "name": "DATABASE_URL", "serviceId": "svc-api", "references": ["svc-pg.DATABASE_URL"] } },
+                { "node": { "name": "DATABASE_URL", "serviceId": "svc-worker", "references": ["svc-pg.DATABASE_URL"] } },
+                { "node": { "name": "REDIS_URL", "serviceId": "svc-worker", "references": ["${{Redis.REDIS_URL}}"] } },
+                { "node": { "name": "PGHOST", "serviceId": "svc-pg", "references": ["RAILWAY_PRIVATE_DOMAIN"] } },
+                { "node": { "name": "SENTRY_DSN", "serviceId": "svc-api", "references": [] } },
+                { "node": { "name": "SHARED_SECRET", "serviceId": null, "references": [] } },
+            ] },
+        })
+    }
+
+    #[test]
+    fn reads_an_environment_as_a_canvas() {
+        let canvas = parse_canvas(&recorded_environment());
+        let node = |id: &str| canvas.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node("svc-web").kind, "service");
+        assert_eq!(
+            node("svc-web").domains,
+            ["store.halden.dev", "web-production.up.railway.app"]
+        );
+        assert_eq!(node("svc-pg").kind, "database");
+        assert_eq!(node("svc-pg").engine.as_deref(), Some("postgres"));
+        assert_eq!(node("svc-redis").engine.as_deref(), Some("redis"));
+        assert_eq!(node("svc-redis").status, None);
+        assert_eq!(node("svc-worker").deployment_id.as_deref(), Some("dep-worker"));
+        assert_eq!(node("svc-api").variables, ["DATABASE_URL", "SENTRY_DSN"]);
+        let volume = node("vol-pg");
+        assert_eq!(volume.kind, "volume");
+        assert_eq!(volume.name, "postgres-volume");
+        assert_eq!(volume.service_id.as_deref(), Some("svc-pg"));
+        assert_eq!(volume.volume.as_ref().and_then(|v| v.used_mb), Some(876.3));
+        // Values never travel: the payload holds names and references only.
+        assert!(!serde_json::to_string(&canvas).unwrap().contains("REDIS_URL\":\""));
+    }
+
+    #[test]
+    fn draws_edges_from_references() {
+        let canvas = parse_canvas(&recorded_environment());
+        let edge = |from: &str, to: &str| canvas.edges.iter().find(|e| e.from == from && e.to == to);
+        assert_eq!(edge("svc-web", "svc-api").unwrap().variables, ["API_URL"]);
+        assert_eq!(edge("svc-api", "svc-pg").unwrap().variables, ["DATABASE_URL"]);
+        assert_eq!(edge("svc-worker", "svc-redis").unwrap().variables, ["REDIS_URL"]);
+        assert!(edge("svc-pg", "vol-pg").unwrap().variables.is_empty());
+        // Postgres's own `RAILWAY_PRIVATE_DOMAIN` is no edge.
+        assert_eq!(canvas.edges.len(), 5);
+    }
+
+    #[test]
+    fn references_to_unknown_or_own_services_make_no_edge() {
+        let services = [("a".to_owned(), "web".to_owned()), ("b".to_owned(), "api".to_owned())];
+        let variables = [
+            (Some("a".to_owned()), "X".to_owned(), vec!["a.PORT".to_owned()]),
+            (
+                Some("a".to_owned()),
+                "Y".to_owned(),
+                vec!["gone.URL".to_owned(), "PORT".to_owned()],
+            ),
+            (
+                Some("a".to_owned()),
+                "Z".to_owned(),
+                vec!["api.URL".to_owned(), "b.HOST".to_owned()],
+            ),
+            (Some("a".to_owned()), "W".to_owned(), vec!["b.PORT".to_owned()]),
+            (None, "SHARED".to_owned(), vec!["b.URL".to_owned()]),
+        ];
+        let edges = reference_edges(&services, &variables);
+        assert_eq!(
+            edges,
+            [CanvasEdge {
+                from: "a".into(),
+                to: "b".into(),
+                variables: vec!["W".into(), "Z".into()]
+            }]
+        );
+    }
+
+    #[test]
+    fn lays_readers_left_of_what_they_read() {
+        let canvas = parse_canvas(&recorded_environment());
+        let spot = |id: &str| {
+            let n = canvas.nodes.iter().find(|n| n.id == id).unwrap();
+            (n.layer, n.row)
+        };
+        // web → api → Postgres; worker → Postgres and Redis. Databases share the last column.
+        assert_eq!(spot("svc-web"), (0, 0));
+        assert_eq!(spot("svc-worker"), (0, 1));
+        assert_eq!(spot("svc-api"), (1, 0));
+        assert_eq!(spot("svc-pg"), (2, 0));
+        assert_eq!(spot("vol-pg"), (2, 1));
+        assert_eq!(spot("svc-redis"), (2, 2));
+    }
+
+    #[test]
+    fn lays_out_cycles_and_lone_databases() {
+        let place = |name, last| Place { name, last, on: None };
+        // A cycle ends within n columns.
+        let spots = layout(&[place("a", false), place("b", false)], &[(0, 1), (1, 0)]);
+        assert!(spots.iter().all(|&(layer, _)| layer < 2));
+        // Databases alone stay in the first column, by name.
+        assert_eq!(
+            layout(&[place("redis", true), place("pg", true)], &[]),
+            [(0, 1), (0, 0)]
+        );
+        // A database nobody reads still goes right of the services.
+        assert_eq!(layout(&[place("web", false), place("pg", true)], &[]), [(0, 0), (1, 0)]);
+    }
+
+    #[test]
+    fn reads_deployments_with_their_commit() {
+        let page = parse_deployments(&json!({
+            "pageInfo": { "hasNextPage": true, "endCursor": "R1BDOlM6MTQ3" },
+            "edges": [
+                { "node": { "id": "d1", "status": "FAILED", "createdAt": "2026-12-10T12:42:40.326Z",
+                    "statusUpdatedAt": "2026-12-10T12:42:54.553Z", "canRedeploy": false, "canRollback": false,
+                    "creator": { "name": "dav" },
+                    "meta": { "branch": "main", "commitAuthor": "TheoBIET", "commitHash": "302edeacf4f40caba2d231362d007e0f282c241e",
+                        "commitMessage": "📦 use pnpm", "reason": "redeploy", "repo": "TheoBIET/theobiet.dev" } } },
+                { "node": { "id": "d2", "status": "REMOVED", "createdAt": "2026-05-01T10:34:31.837Z",
+                    "statusUpdatedAt": "2026-05-02T10:36:24.078Z", "canRedeploy": true, "canRollback": true,
+                    "creator": { "name": "dav" }, "meta": null } },
+            ],
+        }));
+        assert_eq!(page.next.as_deref(), Some("R1BDOlM6MTQ3"));
+        let [failed, removed] = &page.deployments[..] else {
+            panic!()
+        };
+        assert_eq!(failed.commit_message.as_deref(), Some("📦 use pnpm"));
+        assert_eq!(failed.author.as_deref(), Some("TheoBIET"));
+        assert_eq!(failed.finished_at.as_deref(), Some("2026-12-10T12:42:54.553Z"));
+        assert_eq!(removed.author.as_deref(), Some("dav"));
+        assert_eq!(removed.finished_at, None);
+        assert!(removed.can_rollback);
+    }
+
+    #[test]
+    fn reads_log_lines_and_their_level() {
+        let lines = parse_logs(&json!([
+            { "timestamp": "2026-12-10T12:42:47.714589976Z", "message": "unpacking archive", "severity": "info", "attributes": [] },
+            { "timestamp": "2026-12-10T12:42:48.051998821Z", "message": "error TS2345: Argument of type", "severity": "error", "attributes": [] },
+            { "timestamp": "2026-12-10T12:42:49Z", "message": "deprecated", "severity": null, "attributes": [{ "key": "level", "value": "warning" }] },
+            { "timestamp": "2026-12-10T12:42:50Z", "message": "", "severity": null, "attributes": [] },
+        ]));
+        let levels: Vec<&str> = lines.iter().map(|l| l.severity.as_str()).collect();
+        assert_eq!(levels, ["info", "error", "warn", "info"]);
+        assert_eq!(lines[3].message, "");
     }
 
     /// Live check with the Railway CLI's login: `cargo test -- --ignored`.

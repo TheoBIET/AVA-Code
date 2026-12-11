@@ -2,18 +2,7 @@
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
-import type {
-  Banner,
-  Project,
-  RailwayOverview,
-  RailwayUsage,
-  Repo,
-  Service,
-  Session,
-  Task,
-  TaskPriority,
-  TaskStatus,
-} from './api';
+import type { Banner, Project, RailwayUsage, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -786,58 +775,6 @@ export const sampleFiles = [
   'skills-lock.json',
   'turbo.json',
 ];
-
-/** Halden Store's Railway project: production and staging, three services. */
-export function sampleRailway(): RailwayOverview {
-  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
-  return {
-    name: 'halden-store',
-    environments: [
-      {
-        id: 'rw-env-production',
-        name: 'production',
-        services: [
-          {
-            id: 'rw-web',
-            name: 'web',
-            status: 'SUCCESS',
-            url: 'https://store.halden.dev',
-            deployedAt: ago(5),
-          },
-          {
-            id: 'rw-payments',
-            name: 'payments-api',
-            status: 'SUCCESS',
-            url: 'https://payments-api-production.up.railway.app',
-            deployedAt: ago(30),
-          },
-          { id: 'rw-postgres', name: 'postgres', status: 'SUCCESS', url: null, deployedAt: ago(24 * 41) },
-        ],
-      },
-      {
-        id: 'rw-env-staging',
-        name: 'staging',
-        services: [
-          {
-            id: 'rw-web-s',
-            name: 'web',
-            status: 'DEPLOYING',
-            url: 'https://web-staging.up.railway.app',
-            deployedAt: ago(0.2),
-          },
-          {
-            id: 'rw-payments-s',
-            name: 'payments-api',
-            status: 'FAILED',
-            url: 'https://payments-api-staging.up.railway.app',
-            deployedAt: ago(3),
-          },
-          { id: 'rw-postgres-s', name: 'postgres', status: 'SUCCESS', url: null, deployedAt: ago(24 * 41) },
-        ],
-      },
-    ],
-  };
-}
 
 /** Eight days into the month, one value per day. */
 export function sampleRailwayUsage(staging: boolean): RailwayUsage {
