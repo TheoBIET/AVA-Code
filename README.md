@@ -92,13 +92,19 @@ or Intel.
 > Builds are not notarized yet: the first time, open AVA Code, then System Settings → Privacy & Security →
 > **Open Anyway**.
 
+**Install on Linux** (x86_64, Ubuntu 22.04 or newer): download the `.AppImage`, `chmod +x` it and run it, or the
+`.deb` and `sudo apt install ./AVA.Code_*.deb`. Both update themselves. Not on Linux yet: dictation's one-click
+whisper.cpp install (put `whisper-cli` on your PATH instead), the integrations' keys (kept in the macOS keychain), the
+Dock icon, macOS permissions and iOS simulators. The glass is solid; "Open in Terminal" uses `x-terminal-emulator`, the
+folder picker `zenity`.
+
 AVA Code reads your GitHub account through the [GitHub CLI](https://cli.github.com) (`gh auth login`) and finds Claude
 Code, Codex and Cursor where they are installed. It updates itself from the status bar; Settings → Updates switches to
 the experimental channel, for the newest work before it reaches a stable release.
 
 ## Build from source
 
-**Prerequisites**: macOS, [Node.js](https://nodejs.org) (version in [`.nvmrc`](.nvmrc)), [pnpm](https://pnpm.io),
+**Prerequisites**: macOS or Linux, [Node.js](https://nodejs.org) (version in [`.nvmrc`](.nvmrc)), [pnpm](https://pnpm.io),
 [Rust](https://rustup.rs) and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh

@@ -4,6 +4,16 @@
 
 ### Latest (December 2026)
 
+- Linux (x86_64, for a tester on Ubuntu 24.04). Releases and branch builds have a `build-linux` job (ubuntu-22.04,
+  `--bundles deb,appimage`, same signing key); the publish job adds `linux-x86_64` (AppImage), `-appimage` and `-deb`
+  to latest.json. `tauri.linux.conf.json` holds the Linux bundle. macOS-only calls are gated with `cfg(target_os)`:
+  `xdg-open`, `x-terminal-emulator` (then gnome-terminal, konsole…), `gio trash`, `zenity`/`kdialog` for the folder
+  picker, `fc-list` for fonts, `systemd-inhibit` to keep awake, /proc for memory and agents' folders, ~/.config for
+  Cursor. No menu bar on Linux, solid glass (`reduce_transparency` is true). UI: `lib/platform.ts` (`isMac`,
+  `keyLabel` writes ⌘ as Ctrl, `FILE_MANAGER`); no traffic-light padding; macOS permissions, App icon and
+  Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only: integrations' keychain,
+  whisper.cpp install, Dock icon, iOS simulators. Checked in an arm64 ubuntu:24.04 container (clippy, tests, bundle).
+
 - Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
   `projects/ava-code/notes/multi-agent-workforce-design.md`). **Bots** are identities independent of their runtime
   (`bots.rs`: global in `Data::workforce.bots`, or private in `Project::team.bots`); a project's **team** has
