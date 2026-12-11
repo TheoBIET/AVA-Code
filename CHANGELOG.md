@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.2 (2026-12-11)
+
+- **Integrations: no more password in every terminal**: the keys live in `~/.ava/config.json`, readable by you only, instead of the macOS keychain; keys saved before move there the first time they are read (the keychain asks one last time). Integration keys now work on Linux too.
+- **README and website**: new screenshots and clips of 0.4.0.
+
 ## 0.5.0-exp.1 (2026-12-11)
 
 - **Sessions**: opening a session clears its bell (a question still waits for its answer); in a project of several repositories, each session shows which repository it is on.
