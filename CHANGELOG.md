@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.6 (2026-12-11)
+
+- **Team**: a member the orchestrator starts works in its own session, on its task: it no longer ran on main, where its state showed as needing you. Started without a task, it reads its messages and gets to work instead of waiting at an empty prompt. The orchestrator always opens on main, whichever session is on screen.
+- **Chat**: a Claude Code conversation moved from the terminal to the chat shows everything said in the terminal.
+
 ## 0.5.0-exp.5 (2026-12-11)
 
 - **Code: the full height**: no more "Project > Code" bar; the tab strip is the top row, level with the sidebar, and the right-panel toggle and ⋯ menu sit at its end. The window still drags from the strip's empty part.
