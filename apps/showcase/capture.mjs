@@ -71,11 +71,18 @@ async function open(
 ) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme });
   const page = await context.newPage();
-  await page.clock.setFixedTime(NOW);
+  // Starts at NOW and runs on: the chat's tool calls and turns take the time they take.
+  await page.clock.install({ time: NOW });
   const page_ = { projectId: null, home: true, profile: false, tab: 'overview', ...state };
   const extra = {
     ...storage,
-    'ava.sample.settings': JSON.stringify({ 'appearance.theme': scheme, 'companion.enabled': companion, ...values }),
+    // No GitHub star card when an agent finishes a turn.
+    'ava.sample.settings': JSON.stringify({
+      'appearance.theme': scheme,
+      'companion.enabled': companion,
+      'nudges.githubStar': 'starred',
+      ...values,
+    }),
   };
   await page.addInitScript(
     ([pageState, extra]) => {
@@ -169,6 +176,8 @@ async function openSession(page, name) {
 
 /** The board without the explorer, so every column shows. */
 const closed = { 'ava.explorer': 'closed' };
+/** The sidebar folded into its rail: the current project alone, the room for the content. */
+const rail = { 'ava.sidebar': 'rail' };
 
 /** Each job gets the scheme to shoot in and the suffix of its file name (`-light` in light). */
 const jobs = {
@@ -183,12 +192,13 @@ const jobs = {
     await shot(`overview${suffix}`, page);
     await context.close();
   },
+  /** 16:10 as the website shows it, the sidebar in its rail: every column, Done folded at the end. */
   async board({ scheme, suffix }) {
     const { page, context } = await open(project('sample-checkout', 'tasks'), {
-      width: 1680,
-      height: 1000,
+      width: 1840,
+      height: 1150,
       scheme,
-      storage: closed,
+      storage: { ...closed, ...rail },
     });
     await shot(`board${suffix}`, page);
     await context.close();
@@ -196,7 +206,7 @@ const jobs = {
   async task({ scheme, suffix }) {
     const { page, context } = await open(project('sample-checkout', 'tasks'), {
       width: 1680,
-      height: 1000,
+      height: 1050,
       scheme,
       storage: closed,
     });
@@ -229,6 +239,11 @@ const jobs = {
       storage: closed,
       values: { 'agents.interface': 'chat' },
     });
+    // The project's own folder plays the same chat: answered and read to its end too, so only Partial refunds waits
+    // for you.
+    await openSession(page, 'halden-store');
+    await page.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 20_000 });
+    await page.waitForTimeout(9000);
     await openSession(page, 'Stripe Elements');
     await page.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 20_000 });
     await page.waitForTimeout(9000);
