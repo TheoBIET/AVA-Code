@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.7 (2026-12-11)
+
+- **AVA app icons**: Settings › Appearance › App icon has AVA, the mascot, in 30 ready-made icons (Pearl, Night shift, Hacker, Royal, Star cadet…) and a builder: pick the background, the body (colours, gradients, holographic, glass, chrome, galaxy, pixel…), the eyes, and accessories (t-shirt, hoodie, cap, beanie, crown, headphones, glasses, scarf, laptop…), with a live preview and Randomize. The Dock icon changes at once and stays at the next launch.
+
 ## 0.5.0-exp.6 (2026-12-11)
 
 - **Team**: a member the orchestrator starts works in its own session, on its task: it no longer ran on main, where its state showed as needing you. Started without a task, it reads its messages and gets to work instead of waiting at an empty prompt. The orchestrator always opens on main, whichever session is on screen.
