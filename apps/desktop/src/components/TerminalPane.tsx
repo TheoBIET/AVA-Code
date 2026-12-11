@@ -61,6 +61,19 @@ export async function stopTerminal(tab: string): Promise<void> {
   });
 }
 
+/** What types into the terminal tabs, by tab: for text sent to an agent from elsewhere (the browser's notes). */
+const inputs = new Map<string, (text: string) => void>();
+
+/**
+ * Sends a message to the agent of a terminal tab: pasted at its prompt, as one block, then Enter. False when the tab
+ * has no terminal open.
+ */
+export function sendToTerminal(tab: string, text: string): boolean {
+  const send = inputs.get(tab);
+  send?.(text);
+  return send !== undefined;
+}
+
 /** The terminal last focused, for the palette's terminal commands. */
 let focusedTerminal: { clear: () => void; find: () => void } | null = null;
 
@@ -383,6 +396,19 @@ export function TerminalPane({
       if (event instanceof CustomEvent && typeof event.detail === 'string') terminal.paste(event.detail);
     };
     root.addEventListener(DICTATION_EVENT, dictated);
+    if (tab)
+      inputs.set(tab, (text) => {
+        // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
+        if (!native) {
+          terminal.write(`\r\n\x1b[1m>\x1b[0m ${text.trimEnd().replace(/\n/g, '\r\n  ')}\r\n`);
+          return;
+        }
+        terminal.paste(text);
+        // After the paste has landed, or the agent's prompt takes the Enter as a new line of it.
+        window.setTimeout(() => {
+          if (id.current !== null) void terminalWrite(id.current, '\r');
+        }, 150);
+      });
     terminal.onResize(({ cols, rows }) => {
       if (id.current !== null) void terminalResize(id.current, cols, rows);
     });
@@ -410,6 +436,7 @@ export function TerminalPane({
       if (focusedTerminal === api) focusedTerminal = null;
       input.dispose();
       root.removeEventListener(DICTATION_EVENT, dictated);
+      if (tab) inputs.delete(tab);
       void exits.then((stop) => stop());
       if (id.current !== null) void terminalClose(id.current);
       terminal.dispose();

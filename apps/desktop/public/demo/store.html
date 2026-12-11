@@ -1,0 +1,191 @@
+<!doctype html>
+<!-- The Halden store's checkout as its dev server would show it: what a local address opens in the preview's browser
+     (`pnpm dev:web`), so notes on its elements can be tried and shown. Its elements say which component renders
+     them, as React's dev builds do. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Checkout · Halden</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'Inter',
+          system-ui,
+          sans-serif;
+        color: #1f2328;
+        background: #faf8f5;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 40px;
+        border-bottom: 1px solid #ebe6df;
+        background: #fff;
+      }
+      .logo {
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+      nav a {
+        margin-left: 22px;
+        color: #57606a;
+        text-decoration: none;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 1fr 340px;
+        gap: 32px;
+        max-width: 980px;
+        margin: 36px auto;
+        padding: 0 32px;
+      }
+      h1 {
+        margin: 0 0 20px;
+        font-size: 26px;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 15px;
+      }
+      .card {
+        margin-bottom: 18px;
+        padding: 20px;
+        border: 1px solid #ebe6df;
+        border-radius: 12px;
+        background: #fff;
+      }
+      label {
+        display: block;
+        margin: 10px 0 4px;
+        color: #57606a;
+        font-size: 13px;
+      }
+      input {
+        width: 100%;
+        height: 40px;
+        padding: 0 12px;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        font: inherit;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .pay {
+        width: 100%;
+        height: 46px;
+        border: 0;
+        border-radius: 10px;
+        background: #8c959f;
+        color: #fff;
+        font: 600 15px/1 inherit;
+        font-family: inherit;
+        cursor: pointer;
+      }
+      .line {
+        display: flex;
+        justify-content: space-between;
+        padding: 6px 0;
+      }
+      .total {
+        margin-top: 8px;
+        padding-top: 12px;
+        border-top: 1px solid #ebe6df;
+        font-weight: 600;
+      }
+      .coupon {
+        display: flex;
+        gap: 8px;
+      }
+      .coupon button {
+        padding: 0 14px;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        background: #fff;
+        font: inherit;
+      }
+      .muted {
+        color: #8c959f;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <header data-component="SiteHeader" data-source="apps/web/src/app/layout.tsx:18">
+      <span class="logo">HALDEN</span>
+      <nav><a href="#">Lamps</a><a href="#">Chairs</a><a href="#">Journal</a><a href="#">Cart (2)</a></nav>
+    </header>
+    <main>
+      <form class="checkout" data-component="CheckoutForm" data-source="apps/web/src/checkout/CheckoutForm.tsx:41">
+        <h1>Checkout</h1>
+        <section class="card">
+          <h2>Contact</h2>
+          <label for="email">Email</label>
+          <input id="email" type="email" placeholder="you@example.com" />
+        </section>
+        <section class="card">
+          <h2>Payment</h2>
+          <label for="card">Card number</label>
+          <input id="card" placeholder="1234 1234 1234 1234" />
+          <div class="row">
+            <div>
+              <label for="expiry">Expiry</label>
+              <input id="expiry" placeholder="MM / YY" />
+            </div>
+            <div>
+              <label for="cvc">CVC</label>
+              <input id="cvc" placeholder="123" />
+            </div>
+          </div>
+        </section>
+        <button
+          class="pay"
+          type="submit"
+          data-testid="pay"
+          data-component="PayButton"
+          data-source="apps/web/src/checkout/CheckoutForm.tsx:88"
+        >
+          Pay 214,00 €
+        </button>
+        <p class="muted">Payments are processed by Stripe. Your card is never stored on our servers.</p>
+      </form>
+      <aside data-component="OrderSummary" data-source="apps/web/src/app/page.tsx:24">
+        <section class="card">
+          <h2>Your order</h2>
+          <div class="line"><span>Aurora table lamp</span><span>149,00 €</span></div>
+          <div class="line"><span>Linen shade, sand</span><span>65,00 €</span></div>
+          <div class="line muted"><span>Shipping</span><span>Free</span></div>
+          <div class="line total"><span>Total</span><span>214,00 €</span></div>
+        </section>
+        <section class="card" data-component="CouponField" data-source="apps/web/src/checkout/CouponField.tsx:12">
+          <label for="coupon">Coupon</label>
+          <div class="coupon">
+            <input id="coupon" placeholder="SPRING25" />
+            <button type="button">Apply</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+    <script>
+      // A React dev build keeps each element's component on it; the demo says the same through data-* attributes,
+      // innermost component first.
+      for (const el of [...document.querySelectorAll('[data-component]')].reverse()) {
+        const [file, line] = el.dataset.source.split(':');
+        const owner = { type: { name: el.dataset.component }, _debugSource: { fileName: file, lineNumber: line } };
+        for (const node of [el, ...el.querySelectorAll('*')]) {
+          if (!node.__reactFiber$demo) node.__reactFiber$demo = { type: node.tagName.toLowerCase(), return: owner };
+        }
+      }
+      document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+  </body>
+</html>

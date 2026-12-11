@@ -2319,6 +2319,28 @@ const sampleBackend: Backend = {
       );
     return save({ ...project, tasks });
   },
+  // The Rust side (annotate.rs) groups several pages and quotes code with backticks; one page is enough here.
+  annotationsMessage: async (annotations) => {
+    const first = annotations[0];
+    if (!first) return '';
+    const items = annotations.map((a, i) => {
+      const tag = `${a.tag}${
+        a.elementId
+          ? `#${a.elementId}`
+          : a.classes
+              .slice(0, 3)
+              .map((c) => `.${c}`)
+              .join('')
+      }`;
+      const element = `${a.component ? `<${a.component}> ` : ''}\`${tag}\`${a.text ? ` "${a.text}"` : ''}`;
+      const lines = [`${i + 1}. ${a.note}`, `   - Element: ${element}`, `   - Selector: \`${a.selector}\``];
+      if (a.source) lines.push(`   - Source: \`${a.source}\``);
+      lines.push(`   - Box: ${a.rect.width}×${a.rect.height} at ${a.rect.x}, ${a.rect.y} (page pixels)`);
+      return lines.join('\n');
+    });
+    const page = first.title ? `${first.url} (${first.title})` : first.url;
+    return `Changes to make, picked on ${page} in AVA's browser:\n\n${items.join('\n\n')}\n`;
+  },
   agentsOverview: async () => {
     await delay();
     return structuredClone(agents);

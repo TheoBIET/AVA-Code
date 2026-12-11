@@ -114,6 +114,24 @@ export const browserGo = (label: string, action: BrowserAction, url?: string) =>
   invoke<void>('browser_go', { label, action, url: url ?? null });
 export const browserClose = (label: string) => (native ? invoke<void>('browser_close', { label }) : Promise.resolve());
 
+/**
+ * Runs `body`, the body of a function, in a browser tab's page and gives back what it returns (through JSON; null when
+ * the page did not answer). In a plain browser the tab is an iframe: only a page of this app's own can be reached.
+ */
+export async function browserEval<T>(label: string, body: string): Promise<T | { error: string } | null> {
+  if (native) return invoke<T | { error: string } | null>('browser_eval', { label, body });
+  const page = document.querySelector<HTMLIFrameElement>(`iframe[data-browser="${CSS.escape(label)}"]`)?.contentWindow;
+  try {
+    const evaluate: unknown = page && Reflect.get(page, 'eval');
+    if (typeof evaluate !== 'function') return null;
+    const value: unknown = evaluate.call(page, `(() => { ${body}\n})()`);
+    const parsed: T | null = JSON.parse(JSON.stringify(value ?? null));
+    return parsed;
+  } catch (e) {
+    return { error: String(e) };
+  }
+}
+
 export function onBrowserEvent(handler: (event: BrowserEvent) => void): Promise<UnlistenFn> {
   if (!native) return Promise.resolve(() => {});
   return listen<BrowserEvent>('browser', (e) => handler(e.payload));

@@ -78,6 +78,7 @@ import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
+import { agentName } from '@/lib/shared';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -94,7 +95,7 @@ import { useMemberBot } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { AvaBot } from './AvaBot';
-import { BrowserPane } from './BrowserPane';
+import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
@@ -769,6 +770,17 @@ export function CodeView({
     const at = groups.findIndex((g) => g.active === path);
     return at >= 0 ? at : groups.findIndex((g) => g.paths.includes(path));
   };
+  // The session's agents in terminals, where notes on a browser page go; the ones on screen first.
+  const agentTargets: AgentTarget[] = tabs
+    .filter((t) => t.kind === 'terminal' && t.agent)
+    .map((t) => ({
+      tab: t.path,
+      name: agentName(t.agent ?? ''),
+      hint: t.title,
+      shown: groups.some((g) => g.active === t.path),
+    }))
+    .sort((a, b) => Number(b.shown) - Number(a.shown))
+    .map(({ tab, name, hint }) => ({ tab, name, hint }));
   // A tab dragged over a group: dropped in the middle it moves there; at the right or bottom edge it opens a new
   // group beside it, as in VS Code. Capture phase, so the editor (CodeMirror takes text drops) never sees it.
   const [dropping, setDropping] = useState<{ at: number; zone: DropZone } | null>(null);
@@ -1063,6 +1075,8 @@ export function CodeView({
                 visible={shown}
                 onDescribe={(info) => editor.describe(tab.path, info)}
                 onNewTab={(url) => editor.openBrowser(url)}
+                agents={agentTargets}
+                focused={at === editor.focus}
               />
             );
           }

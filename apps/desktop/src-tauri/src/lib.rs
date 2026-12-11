@@ -2,6 +2,7 @@
 
 mod agents;
 mod ai;
+mod annotate;
 mod app_icon;
 mod assignees;
 mod ava_skills;
@@ -391,6 +392,8 @@ pub fn run() {
             browser::browser_bounds,
             browser::browser_go,
             browser::browser_close,
+            browser::browser_eval,
+            annotate::annotations_message,
             browser::serve_file,
             docker::docker_overview,
             docker::docker_stats,

@@ -27,7 +27,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
   `user_settings.rs`: `settings.json`, the user's settings as a file, and the Mac's fonts, `terminal.rs`: terminals
-  (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `docker.rs`: Docker containers and stats,
+  (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
+  `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
   plus `ask`, the one-shot headless agent call, `inline_edit.rs`: Ctrl+K in the Code tab, `complete.rs`: autocomplete
   from a local Ollama model, `ai.rs`: the Code tab's AI providers (capabilities, accounts; see `docs/AI_PROVIDERS.md`),

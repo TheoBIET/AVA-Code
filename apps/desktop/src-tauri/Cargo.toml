@@ -16,8 +16,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
-# Timeouts on the shared boards' event streams (tokio is Tauri's runtime already).
-tokio = { version = "1", features = ["time"] }
+# Timeouts on the shared boards' event streams and on scripts run in browser tabs (tokio is Tauri's runtime already).
+tokio = { version = "1", features = ["time", "sync"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 # unstable: child webviews, for the browser tabs. macos-private-api: the desktop pet's transparent window.
 tauri = { version = "2.12.7", features = ["unstable", "devtools", "macos-private-api"] }

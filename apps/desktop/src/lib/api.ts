@@ -1512,6 +1512,26 @@ export type Port = {
   external: boolean;
 };
 
+/** An element picked in a page of the built-in browser, and what should change about it (`lib/annotator.js`). */
+export type Annotation = {
+  id: string;
+  url: string;
+  title: string;
+  note: string;
+  selector: string;
+  tag: string;
+  elementId: string | null;
+  classes: string[];
+  text: string | null;
+  /** role, aria-label, href, data-testid…, when the element has them. */
+  attributes: Record<string, string>;
+  /** In page pixels. */
+  rect: { x: number; y: number; width: number; height: number };
+  /** The component that renders it and where it is written (`src/Card.tsx:42`), when the page says so. */
+  component: string | null;
+  source: string | null;
+};
+
 export type Backend = CloudflareBackend & {
   listProjects: () => Promise<Project[]>;
   projectRail: () => Promise<RailEntry[]>;
@@ -1917,6 +1937,8 @@ export type Backend = CloudflareBackend & {
   deleteTaskComment: (projectId: string, taskId: string, commentId: string) => Promise<Project>;
   saveTaskView: (projectId: string, view: TaskView) => Promise<Project>;
   deleteTaskView: (projectId: string, viewId: string) => Promise<Project>;
+  /** The annotations of browser pages as one Markdown message for an agent. */
+  annotationsMessage: (annotations: Annotation[]) => Promise<string>;
   agentsOverview: () => Promise<AgentsOverview>;
   /** Adds an account and opens Terminal on its sign-in. */
   addAgentAccount: (kind: AgentKind, label: string) => Promise<null>;
@@ -2295,6 +2317,7 @@ const tauriBackend: Backend = {
   deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),
   saveTaskView: (projectId, view) => invoke('save_task_view', { projectId, view }),
   deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
+  annotationsMessage: (annotations) => invoke('annotations_message', { annotations }),
   agentsOverview: () => invoke('agents_overview'),
   addAgentAccount: (kind, label) => invoke('agent_add_account', { kind, label }),
   agentSignIn: (accountId) => invoke('agent_sign_in', { accountId }),

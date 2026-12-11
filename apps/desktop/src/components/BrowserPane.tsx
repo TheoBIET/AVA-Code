@@ -1,12 +1,47 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ArrowLeft, ArrowRight, Bug, ExternalLink, Globe, Lock, RotateCw, X } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bug,
+  Copy,
+  ExternalLink,
+  Globe,
+  Lock,
+  RotateCw,
+  SquareDashedMousePointer,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
+import { type PickerEvent, elementLabel, pickerEvents, samePage, syncPicker } from '@/lib/annotations';
+import { type Annotation, api } from '@/lib/api';
 import { pageScale, useSettingValue } from '@/lib/appearance';
 import { resolveBrowserUrl, searchEngineId } from '@/lib/browserNav';
+import { commandShortcut, useCommand } from '@/lib/commands';
 import { type Bounds, browserBounds, browserClose, browserGo, browserOpen, native, onBrowserEvent } from '@/lib/native';
+import { notify } from '@/lib/notify';
 
-import { IconButton } from './ui';
+import { useOverlay } from './Overlay';
+import { sendToTerminal } from './TerminalPane';
+import { Button, IconButton, Input } from './ui';
+
+/** An agent running in a terminal tab of the session, that notes on the page can go to. */
+export type AgentTarget = {
+  tab: string;
+  name: string;
+  /** The terminal's title, to tell two agents apart. */
+  hint?: string;
+};
+
+/** The preview (`pnpm dev:web`) has no dev servers: a local address shows a page of the demo store instead. */
+const DEMO_PAGE = '/demo/store.html';
+
+function frameSource(url: string): string {
+  if (native) return url;
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url) && !url.startsWith(location.origin);
+  return local ? DEMO_PAGE : url;
+}
 
 /** Menus, dialogs and the palette open over the page: the native view hides meanwhile, or it would cover them. */
 const COVERS = '[role="dialog"], [role="menu"], [role="alertdialog"], [data-covers-browser]';
@@ -24,10 +59,19 @@ export function BrowserPane({
   onNewTab,
   bare = false,
   radius,
+  agents,
+  focused = true,
 }: {
   label: string;
   url: string;
   visible: boolean;
+  /**
+   * The agents of the session, for notes on the page's elements (Select in the toolbar); none hides Select. Notes go
+   * to the one agent, or the one picked when there are several.
+   */
+  agents?: AgentTarget[];
+  /** The tab's group has the focus: the shortcut to select elements is for this tab. */
+  focused?: boolean;
   /** The page alone, without the address bar: an app shown in a tab of its own. */
   bare?: boolean;
   /** Rounds the page's corners, in pixels: a page on a plate. */
@@ -46,6 +90,26 @@ export function BrowserPane({
   describe.current = onDescribe;
   const newTab = useRef(onNewTab);
   newTab.current = onNewTab;
+  // Notes on the page's elements: picked in the page while selecting, listed beside it until sent.
+  const [selecting, setSelecting] = useState(false);
+  const [notes, setNotes] = useState<Annotation[]>([]);
+  // Each finished load: the picker is put back into the new document.
+  const [loads, setLoads] = useState(0);
+  const markers = useMemo(
+    () =>
+      notes
+        .map((note, i) => ({ n: i + 1, selector: note.selector, url: note.url }))
+        .filter((m) => samePage(m.url, url))
+        .map(({ n, selector }) => ({ n, selector })),
+    [notes, url],
+  );
+  const markersKey = JSON.stringify(markers);
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
+  const urlRef = useRef(url);
+  urlRef.current = url;
+  const picking = agents !== undefined;
+  const pickerShown = useRef(false);
 
   useEffect(() => {
     if (!editing) setAddress(url);
@@ -57,6 +121,7 @@ export function BrowserPane({
       if (event.label !== label) return;
       if (event.kind === 'url') {
         setLoading(event.loading);
+        if (!event.loading) setLoads((n) => n + 1);
         describe.current({ url: event.url });
       } else if (event.kind === 'title') {
         describe.current({ title: event.title });
@@ -110,6 +175,53 @@ export function BrowserPane({
     // The first address only: later ones navigate.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [label, visible]);
+
+  // The picker follows the toolbar's toggle and the notes: markers on the elements annotated on this page.
+  useEffect(() => {
+    if (!picking || loading || (!selecting && markers.length === 0 && !pickerShown.current)) return;
+    void syncPicker(label, selecting, markersRef.current).then((ok) => {
+      if (ok) pickerShown.current = markersRef.current.length > 0 || selecting;
+    });
+  }, [picking, label, selecting, markersKey, loading, loads, markers.length]);
+
+  // While selecting, the notes saved in the page come over; Esc there stops selecting.
+  useEffect(() => {
+    if (!selecting) return;
+    const take = (events: PickerEvent[]) => {
+      for (const event of events) {
+        if (event.kind === 'exit') setSelecting(false);
+        // The preview's demo page stands in for the address typed: that address is the page's.
+        else
+          setNotes((list) => [
+            ...list,
+            { ...event.annotation, url: native ? event.annotation.url : urlRef.current, id: crypto.randomUUID() },
+          ]);
+      }
+    };
+    let busy = false;
+    const timer = window.setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void pickerEvents(label)
+        .then(async (events) => {
+          // A new document (a link followed): the picker goes back in.
+          if (events === null) await syncPicker(label, true, markersRef.current);
+          else take(events);
+        })
+        .finally(() => {
+          busy = false;
+        });
+    }, 300);
+    return () => {
+      window.clearInterval(timer);
+      // A note saved just before selecting stopped still comes over.
+      void pickerEvents(label).then((events) => events && take(events.filter((e) => e.kind === 'add')));
+    };
+  }, [label, selecting]);
+
+  useCommand('selectElements', () => {
+    if (visible && focused && picking) setSelecting((on) => !on);
+  });
 
   function go(event: FormEvent) {
     event.preventDefault();
@@ -173,6 +285,16 @@ export function BrowserPane({
           />
           {local && <span className="shrink-0 text-[11px] text-faint">Served by AVA</span>}
         </label>
+        {picking && (
+          <IconButton
+            label={`Select elements to annotate (${commandShortcut('selectElements') ?? ''})`}
+            aria-pressed={selecting}
+            onClick={() => setSelecting((on) => !on)}
+            className={selecting ? 'bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text' : ''}
+          >
+            <SquareDashedMousePointer className="size-4" />
+          </IconButton>
+        )}
         <IconButton label="Developer tools" onClick={() => void browserGo(label, 'devtools')} disabled={!native}>
           <Bug className="size-4" />
         </IconButton>
@@ -181,13 +303,181 @@ export function BrowserPane({
         </IconButton>
       </form>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
-      <div
-        ref={host}
-        className={`relative min-h-0 flex-1 overflow-hidden ${bare ? '' : 'bg-white'}`}
-        style={radius === undefined ? undefined : { borderRadius: radius }}
-      >
-        {!native && <iframe title={label} src={url} className="size-full border-0" />}
+      <div className="flex min-h-0 flex-1">
+        <div
+          ref={host}
+          className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${bare ? '' : 'bg-white'}`}
+          style={radius === undefined ? undefined : { borderRadius: radius }}
+        >
+          {!native && (
+            <iframe
+              title={label}
+              data-browser={label}
+              src={frameSource(url)}
+              onLoad={() => setLoads((n) => n + 1)}
+              className="size-full border-0"
+            />
+          )}
+        </div>
+        {picking && (selecting || notes.length > 0) && (
+          <NotesPanel
+            notes={notes}
+            selecting={selecting}
+            agents={agents}
+            onChange={setNotes}
+            onSent={() => {
+              setNotes([]);
+              setSelecting(false);
+            }}
+          />
+        )}
       </div>
     </div>
+  );
+}
+
+/** The notes on the page's elements, numbered as their markers: edited, removed, then sent to an agent as one message. */
+function NotesPanel({
+  notes,
+  selecting,
+  agents,
+  onChange,
+  onSent,
+}: {
+  notes: Annotation[];
+  selecting: boolean;
+  agents: AgentTarget[];
+  onChange: (notes: Annotation[]) => void;
+  onSent: () => void;
+}) {
+  const { openMenu } = useOverlay();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+
+  async function send(agent: AgentTarget) {
+    try {
+      const text = await api.annotationsMessage(notes);
+      if (!sendToTerminal(agent.tab, text)) throw new Error(`${agent.name} has no terminal open.`);
+      notify.success(`Sent to ${agent.name}`, notes.length === 1 ? '1 note' : `${notes.length} notes`);
+      onSent();
+    } catch (e) {
+      notify.error('Could not send the notes', e);
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(await api.annotationsMessage(notes));
+      notify.success('Notes copied', 'Paste them where you like.');
+    } catch (e) {
+      notify.error('Could not copy the notes', e);
+    }
+  }
+
+  function pick(event: MouseEvent) {
+    const [only] = agents;
+    if (agents.length === 1 && only) void send(only);
+    else
+      openMenu(
+        event,
+        agents.map((agent) => ({ label: agent.name, hint: agent.hint, onSelect: () => void send(agent) })),
+      );
+  }
+
+  function save(id: string) {
+    const note = draft.trim();
+    if (note) onChange(notes.map((n) => (n.id === id ? { ...n, note } : n)));
+    setEditing(null);
+  }
+
+  const [only] = agents;
+  return (
+    <aside aria-label="Notes on the page" className="flex w-72 shrink-0 flex-col border-l border-border bg-panel">
+      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
+        <span className="text-[13px] font-medium">Notes</span>
+        {notes.length > 0 && <span className="text-[12px] text-faint tabular-nums">{notes.length}</span>}
+        <span className="flex-1" />
+        {notes.length > 0 && (
+          <IconButton label="Remove all notes" size="sm" onClick={() => onChange([])}>
+            <Trash2 className="size-3.5" />
+          </IconButton>
+        )}
+      </header>
+      <ol className="min-h-0 flex-1 overflow-y-auto py-1">
+        {notes.length === 0 && (
+          <li className="px-3 py-3 text-[12px] leading-relaxed text-muted">
+            {selecting
+              ? 'Click an element in the page, type what should change, then Enter. Esc stops selecting.'
+              : 'Turn on Select in the toolbar to annotate the page.'}
+          </li>
+        )}
+        {notes.map((note, i) => (
+          <li key={note.id} className="group/note flex gap-2.5 px-3 py-2 hover:bg-hover">
+            <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-semibold text-on-accent tabular-nums">
+              {i + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              {editing === note.id ? (
+                <Input
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by a click to edit the note
+                  autoFocus
+                  aria-label={`Note ${i + 1}`}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onBlur={() => save(note.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') save(note.id);
+                    if (e.key === 'Escape') setEditing(null);
+                  }}
+                  className="h-7 w-full"
+                />
+              ) : (
+                <button
+                  type="button"
+                  title="Edit the note"
+                  onClick={() => {
+                    setDraft(note.note);
+                    setEditing(note.id);
+                  }}
+                  className="block w-full text-left text-[13px] leading-snug break-words text-foreground"
+                >
+                  {note.note}
+                </button>
+              )}
+              <p className="mt-0.5 truncate text-[12px] text-faint" title={note.selector}>
+                {elementLabel(note)}
+              </p>
+              {note.source && (
+                <p className="truncate font-mono text-[11px] text-faint" title={note.source}>
+                  {note.source.split('/').pop()}
+                </p>
+              )}
+            </div>
+            <IconButton
+              label={`Remove note ${i + 1}`}
+              size="sm"
+              onClick={() => onChange(notes.filter((n) => n.id !== note.id))}
+              className="opacity-0 group-hover/note:opacity-100 focus-visible:opacity-100"
+            >
+              <X className="size-3.5" />
+            </IconButton>
+          </li>
+        ))}
+      </ol>
+      <footer className="flex shrink-0 items-center gap-1.5 border-t border-border p-2">
+        <Button
+          variant="primary"
+          className="min-w-0 flex-1 justify-center"
+          disabled={notes.length === 0 || agents.length === 0}
+          title={agents.length === 0 ? 'No agent runs in this session: copy the notes instead' : undefined}
+          onClick={pick}
+        >
+          <span className="truncate">{agents.length === 1 && only ? `Send to ${only.name}` : 'Send to agent…'}</span>
+        </Button>
+        <IconButton label="Copy the notes as Markdown" disabled={notes.length === 0} onClick={() => void copy()}>
+          <Copy className="size-4" />
+        </IconButton>
+      </footer>
+    </aside>
   );
 }

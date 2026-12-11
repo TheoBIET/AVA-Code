@@ -217,6 +217,39 @@ pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<Str
     result.map_err(|e| e.to_string())
 }
 
+/// Runs `body`, the body of a function, in a browser tab's page and gives back what it returns (as JSON; null for
+/// nothing or a page that did not answer in time). A thrown error comes back as `{ "error": … }`.
+#[tauri::command]
+pub async fn browser_eval(app: AppHandle, label: String, body: String) -> Result<serde_json::Value> {
+    let view = webview(&app, &label)?;
+    // Always a string back: the webview's own conversion fails on values JSON cannot hold.
+    let script = format!(
+        "(() => {{ try {{ const r = (() => {{ {body}\n}})(); return JSON.stringify(r === undefined ? null : r); }} \
+         catch (e) {{ return JSON.stringify({{ error: String(e) }}); }} }})()"
+    );
+    let (send, receive) = tokio::sync::oneshot::channel::<String>();
+    let send = Mutex::new(Some(send));
+    view.eval_with_callback(script, move |raw| {
+        if let Some(send) = send.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = send.send(raw);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    let raw = match tokio::time::timeout(std::time::Duration::from_secs(3), receive).await {
+        Ok(Ok(raw)) => raw,
+        _ => return Ok(serde_json::Value::Null),
+    };
+    Ok(decode_eval(&raw))
+}
+
+/// The page's answer: a JSON string holding the JSON of the value.
+fn decode_eval(raw: &str) -> serde_json::Value {
+    serde_json::from_str::<String>(raw)
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
 #[tauri::command]
 pub fn browser_close(app: AppHandle, label: String) -> Result<()> {
     if let Some(view) = app.get_webview(&label) {
@@ -428,6 +461,16 @@ mod tests {
         assert!(!leaves("http://localhost:1430/"));
         assert!(!leaves("http://127.0.0.1:9129/dashboard"));
         assert!(!leaves("about:blank"));
+    }
+
+    #[test]
+    fn reads_what_a_page_script_returns() {
+        assert_eq!(
+            decode_eval(r#""[{\"kind\":\"exit\"}]""#),
+            serde_json::json!([{ "kind": "exit" }])
+        );
+        assert_eq!(decode_eval(r#""null""#), serde_json::Value::Null);
+        assert_eq!(decode_eval(""), serde_json::Value::Null);
     }
 
     #[test]
