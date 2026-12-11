@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0-exp.5 (2026-12-11)
+
+- **Code: the full height**: no more "Project > Code" bar; the tab strip is the top row, level with the sidebar, and the right-panel toggle and ⋯ menu sit at its end. The window still drags from the strip's empty part.
+- **Code: + after the last tab**, and it stays visible when the tabs overflow.
+- **Code: a launcher when nothing is open**: Go to file, Search in files, new terminal, browser, simulator and each installed agent (Claude Code, Codex, Cursor…), from the same list as the + menu, with their shortcuts.
+
 ## 0.5.0-exp.4 (2026-12-11)
 
 - **Cloudflare tab**: the project's zone (matched from its website, or picked): plan, name servers, registration, traffic over 24 hours or 7 days, SSL/TLS mode, Always use HTTPS, Development mode, cache purge; DNS records (add, edit, delete, proxied); R2 buckets and their files (create, upload by drag and drop, download, delete, public URL); Workers & Pages deployments. Uses the Cloudflare integration's API token.
