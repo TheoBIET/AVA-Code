@@ -20,6 +20,68 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.4.0 (2026-12-11)
+
+Everything tried on the experimental channel since 0.3.0.
+
+### New
+
+- **A new look**: one floating layer of glass over a calm canvas, lit by the project you are in, with Geist type, an
+  iris accent and short motion. Settings › Appearance adds Accent, Project light, Translucency (Glass, Subtle, Solid)
+  and Density, plus a gallery of new app icons.
+- **A new sidebar**: Home is a button of its own, and the selected project is filled with its own colour. Every view of
+  a project is always listed (Overview, Tasks, Code, Releases, Memory, Team, Skills & MCP, Railway). Sessions show as
+  a list or a grid, and the Claude, Codex and Cursor limits are coloured rings with each provider's logo. Fold it
+  (⌥⌘B) to an icon rail that shows only your current project; click it to unfold the others. Red ?, bell and spinner
+  badges tell you which session or project has a question, needs you or is working.
+- **Home as a dashboard**: a greeting with what's up next, today against your goal, streak, level and badges, shipped
+  tasks, agents at work, what needs you, projects in flight, activity, usage and cost, and a heatmap. Customize moves,
+  resizes, adds and removes widgets. The profile page is edited the same way and has more widgets (Map, Music,
+  Video, Post, Booking, stacks you build yourself).
+- **Project Overview**: the cover with motion, a Notion-like icon picker for projects and services, rename by clicking
+  the name, and a Releases tab listing every version with its release notes and the tasks that ship in it.
+- **Projects of several repositories, or a whole GitHub organization**: pick one repository, several or an
+  organization when you create a project, or turn an existing project into one. New repositories of an organization
+  are suggested, missing clones are one click away, and the Overview and Releases can show one repository or all.
+- **Sessions of their own**: each session keeps its own tabs and splits, and shows when its branch is merged or
+  stale. A tab group's + opens your coding agents too (Claude Code, Codex, Cursor, Antigravity, Kilo), and a file
+  dropped on a terminal types its path.
+- **Chat or terminal for agents**: Claude Code and Codex can open as a chat (streamed replies, folded tool calls,
+  permission cards, an Orca-like composer, a side panel with activity, changes and terminal) instead of the CLI.
+- **Bots, Team, Room and pets**: make bots once (a Developer, a Reviewer…) and add them to a project's Team, where
+  each member runs as itself on a task. Agents say what they do, talk to each other and ask for your review; every bot
+  has a face. A 3D Room shows each agent's pet at work, and a petdex.dev companion follows your agents' mood.
+- **Tasks board**: assignees among people and bots, task types, estimates that add up, task keys (`STO-12`), tasks that
+  block others, WIP limits, swimlanes, keyboard navigation, cards that show the agents working on them, and columns
+  that fold. A project's History lists who changed what.
+- **Shared boards**: share a project's board from Settings › Sharing on a sync server. Teammates join with a link and
+  see the same tasks live, agents claim a task before working on it, and the board is read-only when offline or as a
+  viewer. A server can be private, with an admin page, and is set up from its own page with GitHub.
+- **Integrations**: connect Railway, Supabase, Linear, Notion, Stripe and more once with an API key, for all projects or
+  one. Agents get the keys and the services' MCP servers, and Hermes too. A Railway tab shows deployments and cost.
+- **Hermes**: its own tabs in Home (Chat, Dashboard, Automations, Logs, Memory, Configuration), a one-click set-up as
+  the orchestrator of your projects, a first meeting, a live console, providers and integrations.
+- **Code**: Cursor or GitHub Copilot, on your own plan, write ghost text and answer Ctrl+K, which shows its answer as a
+  diff before changing anything. Claude's proposed edits are accepted or rejected under each change.
+- **Usage and settings**: a usage ring in the title bar for every agent, with today's estimated cost; Terminal and
+  Browser settings; a macOS permissions page; a task manager with charts; a Simulator tab for iOS and Android.
+- **Memory like Obsidian**: a folder tree, graph, backlinks, `[[wikilinks]]` and a quick switcher (⌘O).
+- **AVA Code on Linux (Ubuntu)**: an `.AppImage` and a `.deb` that update themselves.
+- **Right-click menus** almost everywhere, and Discord presence on par with vscord.
+
+### Changed
+
+- Changes in Settings, chat, memory, team, the profile and the task window show at once and roll back with a toast if
+  saving fails.
+- Scrollbars are thin and quiet; experimental builds are for Apple silicon only.
+
+### Fixed
+
+- Shared boards no longer refuse comments from GitHub, Hermes or bots, and say why when a change is refused.
+- Hermes's dashboard opens and signs itself in, and installing Hermes no longer fails on Docker's credential helper.
+- A split stays a split when you come back to a session.
+- External links open in your browser, and the profile no longer blanks the app after an update.
+
 ## 0.4.0-exp.42 (2026-12-11)
 
 - **Multi-repo projects: one repository or all of them**: the Overview's header has a repository menu (each repository, or All repositories). On All, the header sums the open pull requests and shows the last push, the side column adds up stars, forks, issues and languages and lists each repository's latest release, and the README is the organization's profile README (`.github/profile/README.md`). Releases opens on All repositories: every repository's releases by date, each labelled with its repository.
