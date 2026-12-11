@@ -370,7 +370,7 @@ impl Db {
 
     /// Applies the fields `login` changed in a task (a new task when the id is new) and returns the task as it is now,
     /// or `None` when it was deleted in the meantime: a deleted task stays deleted. A new comment or activity entry by
-    /// anyone but `login` or its agents is refused (`Err`), with nothing written.
+    /// anyone but `login` or its agents is written as one of `login`'s (`attribute`).
     pub fn update_task(
         &self,
         project: &str,
@@ -378,7 +378,7 @@ impl Db {
         fields: &Map<String, Value>,
         login: &str,
         now: u64,
-    ) -> Result<std::result::Result<Option<Value>, String>> {
+    ) -> Result<Option<Value>> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(sql)?;
         let row: Option<(String, String, bool)> = tx
@@ -390,7 +390,7 @@ impl Db {
             .optional()
             .map_err(sql)?;
         let (mut data, mut stamps) = match row {
-            Some((_, _, true)) => return Ok(Ok(None)),
+            Some((_, _, true)) => return Ok(None),
             Some((data, stamps, false)) => (object(&data), object(&stamps)),
             None => {
                 let mut data = Map::new();
@@ -398,12 +398,9 @@ impl Db {
                 (data, Map::new())
             }
         };
-        if let Some(who) = stranger(&data, &stamps, fields, login) {
-            return Ok(Err(format!(
-                "New comments and activity are by {login} or {login}/<agent>, not by {who}."
-            )));
-        }
-        merge(&mut data, &mut stamps, fields, now);
+        let mut fields = fields.clone();
+        attribute(&data, &stamps, &mut fields, login);
+        merge(&mut data, &mut stamps, &fields, now);
         let task = Value::Object(data);
         tx.execute(
             "INSERT OR REPLACE INTO tasks (project_id, id, data, stamps, deleted) VALUES (?1, ?2, ?3, ?4, 0)",
@@ -411,7 +408,7 @@ impl Db {
         )
         .map_err(sql)?;
         tx.commit().map_err(sql)?;
-        Ok(Ok(Some(task)))
+        Ok(Some(task))
     }
 
     pub fn delete_task(&self, project: &str, id: &str) -> Result<()> {
@@ -571,41 +568,68 @@ fn is_last_owner(conn: &Connection, project: &str, login: &str) -> Result<bool> 
     Ok(owners <= 1)
 }
 
-/// The author of the first comment or activity entry new to the task that is neither `login` nor one of its agents
-/// (`login/claude`). Entries the task already has, or comments deleted from it, keep whatever author they have.
-fn stranger(
-    data: &Map<String, Value>,
-    stamps: &Map<String, Value>,
-    fields: &Map<String, Value>,
-    login: &str,
-) -> Option<String> {
-    let mine = |who: Option<&Value>| {
-        who.and_then(Value::as_str)
-            .map(str::to_lowercase)
-            .is_some_and(|who| who == login || who.strip_prefix(login).is_some_and(|rest| rest.starts_with('/')))
-    };
-    let name = |who: Option<&Value>| who.and_then(Value::as_str).unwrap_or("nobody").to_owned();
+/// Whether `who` is `login` or one of its agents (`login/claude`), whatever the case: the only authors a member may add
+/// to a task's comments and activity, so nobody writes as another member.
+pub fn is_own(who: &str, login: &str) -> bool {
+    let (who, login) = (who.to_lowercase(), login.to_lowercase());
+    who == login || who.strip_prefix(&login).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// `who` as one of `login`'s: kept when it is already, else `login/<slug>` ("Code Reviewer" sent by alice is
+/// `alice/code-reviewer`). AVA does the same before sending (`real_authors` in the desktop app's `sync.rs`).
+pub fn attributed(who: &str, login: &str) -> String {
+    if is_own(who, login) {
+        return who.to_owned();
+    }
+    let mut slug = String::new();
+    for c in who.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    format!("{login}/{}", if slug.is_empty() { "agent" } else { slug })
+}
+
+/// Writes the comments and activity entries new to the task that are by neither `login` nor one of its agents as
+/// `login`'s (`attributed`): a member only ever adds their own. Entries the task already has, or comments deleted from
+/// it, keep whatever author they have. Comments keep their id.
+fn attribute(data: &Map<String, Value>, stamps: &Map<String, Value>, fields: &mut Map<String, Value>, login: &str) {
     let list = |map: &Map<String, Value>, key: &str| -> Vec<Value> {
         map.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
     };
+    let rename = |entry: &mut Map<String, Value>, key: &str| {
+        let who = entry.entry(key).or_insert(Value::Null);
+        let name = who.as_str().unwrap_or_default();
+        if !is_own(name, login) {
+            *who = json!(attributed(name, login));
+        }
+    };
     let deleted: Vec<Value> = [list(stamps, "deletedComments"), list(fields, "deletedComments")].concat();
     let comments = list(data, "comments");
-    for comment in list(fields, "comments") {
-        // A comment without an id is never merged.
-        let Some(id) = comment.get("id") else { continue };
-        let known = deleted.contains(id) || comments.iter().any(|c| c.get("id") == Some(id));
-        if !known && !mine(comment.get("author")) {
-            return Some(name(comment.get("author")));
+    if let Some(Value::Array(sent)) = fields.get_mut("comments") {
+        for comment in sent {
+            // A comment without an id is never merged.
+            let Some(id) = comment.get("id") else { continue };
+            let known = deleted.contains(id) || comments.iter().any(|c| c.get("id") == Some(id));
+            if !known && let Some(comment) = comment.as_object_mut() {
+                rename(comment, "author");
+            }
         }
     }
     // The activity merges by the whole entry, as text: the same test here.
     let activity: Vec<String> = list(data, "activity").iter().map(Value::to_string).collect();
-    for entry in list(fields, "activity") {
-        if !activity.contains(&entry.to_string()) && !mine(entry.get("actor")) {
-            return Some(name(entry.get("actor")));
+    if let Some(Value::Array(sent)) = fields.get_mut("activity") {
+        for entry in sent {
+            if !activity.contains(&entry.to_string())
+                && let Some(entry) = entry.as_object_mut()
+            {
+                rename(entry, "actor");
+            }
         }
     }
-    None
 }
 
 fn object(text: &str) -> Map<String, Value> {
@@ -969,13 +993,11 @@ mod tests {
         let task = db
             .update_task(&id, "t1", &fields(json!({"status": "done"})), "alice", 21)
             .unwrap()
-            .unwrap()
             .unwrap();
         assert_eq!(task["title"], "B", "a change to another field keeps this one");
         assert_eq!(task["status"], "done");
         let stale = db
             .update_task(&id, "t1", &fields(json!({"title": "old"})), "alice", 15)
-            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(stale["title"], "B", "an older write loses");
@@ -1019,7 +1041,6 @@ mod tests {
         db.delete_task(&id, "t1").unwrap();
         assert!(
             db.update_task(&id, "t1", &fields(json!({"title": "B"})), "alice", 2)
-                .unwrap()
                 .unwrap()
                 .is_none()
         );
@@ -1128,17 +1149,37 @@ mod tests {
             .unwrap();
         let mine = json!({"comments": [old, {"id": "c1", "author": "Bob", "createdAt": 2}],
             "activity": [{"at": 2, "actor": "bob/claude", "action": "status"}]});
-        assert!(db.update_task(&id, "t1", &fields(mine), "bob", 2).unwrap().is_ok());
-        let forged = json!({"comments": [{"id": "c2", "author": "alice", "createdAt": 3}]});
-        assert!(db.update_task(&id, "t1", &fields(forged), "bob", 3).unwrap().is_err());
-        let forged = json!({"activity": [{"at": 3, "actor": "bobby/claude", "action": "status"}]});
-        assert!(db.update_task(&id, "t1", &fields(forged), "bob", 3).unwrap().is_err());
+        let task = db.update_task(&id, "t1", &fields(mine), "bob", 2).unwrap().unwrap();
+        assert_eq!(
+            task["comments"][0]["author"], "carol",
+            "an entry already there keeps its author"
+        );
+        assert_eq!(task["comments"][1]["author"], "Bob");
+        assert_eq!(task["activity"][0]["actor"], "bob/claude");
+        // Someone else's name, or a name of AVA's an older version sent as is: written as Bob's.
+        let forged = json!({"comments": [{"id": "c2", "author": "alice", "createdAt": 3}],
+            "activity": [{"at": 3, "actor": "bobby/claude", "action": "status"},
+                {"at": 3, "actor": "Code Reviewer", "action": "status"}, {"at": 3, "action": "status"}]});
+        let task = db.update_task(&id, "t1", &fields(forged), "bob", 3).unwrap().unwrap();
+        assert_eq!(task["comments"][2]["id"], "c2");
+        assert_eq!(task["comments"][2]["author"], "bob/alice");
+        let actors: Vec<&str> = task["activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["actor"].as_str())
+            .collect();
+        assert_eq!(
+            actors,
+            ["bob/claude", "bob/bobby-claude", "bob/code-reviewer", "bob/agent"]
+        );
         db.update_task(&id, "t1", &fields(json!({"deletedComments": ["c0"]})), "carol", 4)
             .unwrap()
             .unwrap();
         let stale = json!({"comments": [old, {"id": "c3", "author": "bob", "createdAt": 5}]});
+        let task = db.update_task(&id, "t1", &fields(stale), "bob", 5).unwrap().unwrap();
         assert!(
-            db.update_task(&id, "t1", &fields(stale), "bob", 5).unwrap().is_ok(),
+            task["comments"].as_array().unwrap().iter().all(|c| c["id"] != "c0"),
             "a comment deleted meanwhile is not new"
         );
     }

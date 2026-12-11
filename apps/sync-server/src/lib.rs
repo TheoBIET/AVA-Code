@@ -807,7 +807,7 @@ struct TaskChange {
 }
 
 /// Applies the fields someone changed in a task (or creates it) and tells every member. New comments and activity
-/// entries must be the caller's (`login`) or their agents' (`login/claude`): others answer 400.
+/// entries are the caller's (`login`) or their agents' (`login/claude`): any other author is written as one of theirs.
 async fn update_task(
     State(s): Shared,
     headers: HeaderMap,
@@ -821,12 +821,11 @@ async fn update_task(
         .update_task(&id, &task, &body.fields, &login, s.now())
         .map_err(ApiError::internal)?
     {
-        Ok(Some(merged)) => {
+        Some(merged) => {
             s.publish(&id, json!({ "kind": "task", "task": merged, "by": login }));
             Ok(Json(json!({ "task": merged })))
         }
-        Ok(None) => Ok(Json(json!({ "deleted": true }))),
-        Err(refused) => Err(ApiError::new(StatusCode::BAD_REQUEST, &refused)),
+        None => Ok(Json(json!({ "deleted": true }))),
     }
 }
 
@@ -1234,18 +1233,24 @@ mod tests {
             "activity": [{ "at": 1, "actor": "bob/claude", "action": "commented" }] } });
         let (status, _) = call(&app, "PUT", &uri, "tb", mine).await;
         assert_eq!(status, StatusCode::OK);
+        // Signed as Alice, or by a name of AVA's ("GitHub") from a version that sent it as is: Bob's all the same.
         let forged = json!({ "fields": { "comments": [
             { "id": "c1", "author": "bob", "createdAt": 1 },
             { "id": "c2", "author": "alice", "createdAt": 2 },
-        ] } });
-        let (status, _) = call(&app, "PUT", &uri, "tb", forged).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
+        ], "activity": [{ "at": 2, "actor": "GitHub", "action": "assignees" }] } });
+        let (status, task) = call(&app, "PUT", &uri, "tb", forged).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(task["task"]["comments"][1]["id"], "c2", "the comment keeps its id");
+        assert_eq!(task["task"]["comments"][1]["author"], "bob/alice");
+        assert_eq!(task["task"]["activity"][1]["actor"], "bob/github");
         let theirs = json!({ "fields": { "comments": [
             { "id": "c1", "author": "bob", "createdAt": 1 },
-            { "id": "c2", "author": "Alice", "createdAt": 2 },
+            { "id": "c3", "author": "Alice", "createdAt": 3 },
         ] } });
-        let (status, _) = call(&app, "PUT", &uri, "ta", theirs).await;
+        let (status, task) = call(&app, "PUT", &uri, "ta", theirs).await;
         assert_eq!(status, StatusCode::OK, "Bob's comment is already there");
+        assert_eq!(task["task"]["comments"][0]["author"], "bob", "and keeps its author");
+        assert_eq!(task["task"]["comments"][2]["author"], "Alice");
     }
 
     #[tokio::test]
