@@ -215,7 +215,13 @@ fn read_session() -> Login {
     {
         return Login::Found(session);
     }
-    let db = home().join("Library/Application Support/Cursor/User/globalStorage/state.vscdb");
+    // The Cursor app's settings folder: Application Support on a Mac, ~/.config on Linux.
+    let config = if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    };
+    let db = home().join(config).join("Cursor/User/globalStorage/state.vscdb");
     if let Some(app) = app_login(&db)
         && let Some(session) = keep(Session::parse(&app.token, app.email, app.plan))
     {

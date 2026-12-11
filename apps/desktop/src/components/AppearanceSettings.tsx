@@ -24,6 +24,7 @@ import {
 } from '@/lib/appIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
+import { isMac } from '@/lib/platform';
 
 import { AppIconImage } from './AppIconImage';
 import { FontPicker } from './FontPicker';
@@ -111,17 +112,19 @@ export function AppearanceSettings() {
               onChange={(projectLight) => set({ projectLight })}
             />
           </Row>
-          <Row
-            label="Translucency"
-            detail="Glass behind the sidebar, menus and this sheet. Solid when macOS reduces transparency."
-          >
-            <Tabs
+          {isMac && (
+            <Row
               label="Translucency"
-              value={appearance.translucency}
-              options={TRANSLUCENCY}
-              onChange={(translucency) => set({ translucency })}
-            />
-          </Row>
+              detail="Glass behind the sidebar, menus and this sheet. Solid when macOS reduces transparency."
+            >
+              <Tabs
+                label="Translucency"
+                value={appearance.translucency}
+                options={TRANSLUCENCY}
+                onChange={(translucency) => set({ translucency })}
+              />
+            </Row>
+          )}
           <Row label="Density" detail="Compact fits more rows in the explorer and in settings.">
             <Tabs
               label="Density"
@@ -203,37 +206,39 @@ export function AppearanceSettings() {
         </div>
       </Section>
 
-      <Section
-        title="App icon"
-        detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
-      >
-        {(
-          [
-            ['Classic', CLASSIC_ICONS],
-            ['Gallery', GALLERY_ICONS],
-          ] as const
-        ).map(([label, icons]) => (
-          <div key={label} className="flex flex-col gap-3">
-            <h3 className="text-[13px] font-medium">{label}</h3>
-            <div
-              role="radiogroup"
-              aria-label={`${label} app icons`}
-              className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
-            >
-              {icons.map((icon) => (
-                <IconChoice
-                  key={icon.id}
-                  name={icon.name}
-                  icon={icon}
-                  selected={appearance.appIcon === icon.id}
-                  onSelect={() => set({ appIcon: icon.id })}
-                />
-              ))}
+      {isMac && (
+        <Section
+          title="App icon"
+          detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
+        >
+          {(
+            [
+              ['Classic', CLASSIC_ICONS],
+              ['Gallery', GALLERY_ICONS],
+            ] as const
+          ).map(([label, icons]) => (
+            <div key={label} className="flex flex-col gap-3">
+              <h3 className="text-[13px] font-medium">{label}</h3>
+              <div
+                role="radiogroup"
+                aria-label={`${label} app icons`}
+                className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+              >
+                {icons.map((icon) => (
+                  <IconChoice
+                    key={icon.id}
+                    name={icon.name}
+                    icon={icon}
+                    selected={appearance.appIcon === icon.id}
+                    onSelect={() => set({ appIcon: icon.id })}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
-        <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
-      </Section>
+          ))}
+          <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
+        </Section>
+      )}
     </>
   );
 }

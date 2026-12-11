@@ -238,7 +238,7 @@ pub fn terminal_open(
         .and_then(|path| crate::user_settings::value(&path.0, "terminal.shell"))
         .and_then(|v| v.as_str().map(str::to_owned))
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()));
+        .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| crate::agents::DEFAULT_SHELL.into()));
     let mut cmd = CommandBuilder::new(&shell);
     // An agent: its program and arguments, and its account's environment (a team member runs on its own runtime).
     let agent_cmd = match (agent, member.as_deref().filter(|m| !m.is_empty())) {

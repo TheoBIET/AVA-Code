@@ -20,6 +20,7 @@ import {
   useInstalledPets,
   usePetFor,
 } from '@/lib/pets';
+import { FILE_MANAGER } from '@/lib/platform';
 import { botOf, useBots } from '@/lib/workforce';
 
 import { Card, Row, Section, Stepper, Toggle } from '../SettingsParts';
@@ -235,9 +236,12 @@ function PetCard({ pet, starred, chosen }: { pet: Pet; starred: boolean; chosen:
             {chosen ? 'Your companion' : 'Make companion'}
           </Button>
           <IconButton
-            label="Show in Finder"
+            label={`Show in ${FILE_MANAGER}`}
             onClick={() =>
-              void optimistic({ call: () => api.petReveal(pet.slug), error: 'Couldn’t show the pet in Finder' })
+              void optimistic({
+                call: () => api.petReveal(pet.slug),
+                error: `Couldn’t show the pet in ${FILE_MANAGER}`,
+              })
             }
           >
             <FolderSearch className="size-3.5" />

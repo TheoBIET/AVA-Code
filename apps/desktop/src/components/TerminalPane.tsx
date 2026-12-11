@@ -21,6 +21,7 @@ import {
   terminalStageDrop,
   terminalWrite,
 } from '@/lib/native';
+import { isMac, keyLabel } from '@/lib/platform';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 
 import { useOverlay } from './Overlay';
@@ -270,6 +271,17 @@ export function TerminalPane({
     if (root.clientWidth > 0) fitAddon.fit();
 
     terminal.attachCustomKeyEventHandler((event) => {
+      // On Linux Ctrl belongs to the shell: Ctrl+Shift copies, pastes and finds, as GNOME Terminal does.
+      if (!isMac && event.type === 'keydown' && event.ctrlKey && event.shiftKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'c' && terminal.hasSelection()) void navigator.clipboard.writeText(terminal.getSelection());
+        else if (key === 'v') void navigator.clipboard.readText().then((text) => terminal.paste(text));
+        else if (key === 'f') findingRef.current(true);
+        if (['c', 'v', 'f'].includes(key)) {
+          event.preventDefault();
+          return false;
+        }
+      }
       if (event.type === 'keydown' && event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         findingRef.current(true);
@@ -444,19 +456,24 @@ export function TerminalPane({
       {
         label: 'Copy',
         icon: Copy,
-        shortcut: '⌘C',
+        shortcut: isMac ? '⌘C' : 'Ctrl+Shift+C',
         disabled: !terminal.hasSelection(),
         onSelect: () => void navigator.clipboard.writeText(terminal.getSelection()),
       },
       {
         label: 'Paste',
         icon: ClipboardPaste,
-        shortcut: '⌘V',
+        shortcut: isMac ? '⌘V' : 'Ctrl+Shift+V',
         onSelect: () => void navigator.clipboard.readText().then((text) => terminal.paste(text)),
       },
-      { label: 'Select all', icon: TextSelect, shortcut: '⌘A', onSelect: () => terminal.selectAll() },
+      {
+        label: 'Select all',
+        icon: TextSelect,
+        shortcut: isMac ? '⌘A' : undefined,
+        onSelect: () => terminal.selectAll(),
+      },
       'separator',
-      { label: 'Find', icon: Search, shortcut: '⌘F', onSelect: () => setFinding(true) },
+      { label: 'Find', icon: Search, shortcut: isMac ? '⌘F' : 'Ctrl+Shift+F', onSelect: () => setFinding(true) },
       { label: 'Clear', icon: Eraser, onSelect: () => terminal.clear() },
     ]);
   }
@@ -515,7 +532,7 @@ function DictateButton({ onFocus }: { onFocus: () => void }) {
     <button
       type="button"
       aria-label={listening ? 'Stop and type what was said' : 'Dictate to the agent'}
-      title={listening ? 'Stop (⌘⇧D)' : 'Dictate (⌘⇧D, hold to talk)'}
+      title={keyLabel(listening ? 'Stop (⌘⇧D)' : 'Dictate (⌘⇧D, hold to talk)')}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
         if (!listening) onFocus();

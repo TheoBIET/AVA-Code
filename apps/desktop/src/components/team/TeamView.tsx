@@ -17,6 +17,7 @@ import {
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
 import type { ProjectActions } from '@/lib/useProjects';
 import {
   BOTS_ARE,
@@ -643,7 +644,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
             onChange={setDraft}
             onSubmit={() => void send()}
             label="Message"
-            placeholder="Write to the team… ⌘↵ sends"
+            placeholder={keyLabel('Write to the team… ⌘↵ sends')}
           />
         </div>
       </div>

@@ -219,7 +219,7 @@ pub async fn scm_discard(store: State<'_, Store>, project_id: String, paths: Vec
             git(&root, &with_paths(&["checkout", "-q"], &tracked))?;
         }
         if !untracked.is_empty() {
-            let output = Command::new("/usr/bin/trash")
+            let output = crate::file_ops::trash()
                 .args(untracked.iter().map(|p| root.join(p)))
                 .output()
                 .map_err(|e| e.to_string())?;

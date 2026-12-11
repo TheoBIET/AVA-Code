@@ -15,7 +15,10 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 const PS: &str = "/bin/ps";
+#[cfg(target_os = "macos")]
 const LSOF: &str = "/usr/sbin/lsof";
+#[cfg(not(target_os = "macos"))]
+const LSOF: &str = "/usr/bin/lsof";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Keep awake
@@ -88,8 +91,7 @@ impl Awake {
             state.caffeinate = None;
         }
         if wanted && state.caffeinate.is_none() {
-            state.caffeinate = Command::new("/usr/bin/caffeinate")
-                .args(["-i", "-w", &std::process::id().to_string()])
+            state.caffeinate = stay_awake()
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -107,6 +109,28 @@ impl Awake {
             mode: state.mode,
             active: state.caffeinate.is_some(),
         }
+    }
+}
+
+/// `caffeinate` on a Mac. On Linux, systemd's inhibitor lock, held by a `tail` that ends with AVA's pid.
+fn stay_awake() -> Command {
+    let pid = std::process::id().to_string();
+    if cfg!(target_os = "macos") {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-i", "-w", &pid]);
+        command
+    } else {
+        let mut command = Command::new("systemd-inhibit");
+        command.args([
+            "--what=idle:sleep",
+            "--who=AVA Code",
+            "--why=Keep awake",
+            "tail",
+            &format!("--pid={pid}"),
+            "-f",
+            "/dev/null",
+        ]);
+        command
     }
 }
 
@@ -269,6 +293,7 @@ pub struct Resources {
 }
 
 /// The Mac's physical memory, read once: it does not change while the app runs.
+#[cfg(target_os = "macos")]
 fn total_memory() -> u64 {
     static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *TOTAL.get_or_init(|| {
@@ -280,6 +305,18 @@ fn total_memory() -> u64 {
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0)
     })
+}
+
+/// The machine's memory on Linux, from `MemTotal` in /proc/meminfo (in kB).
+#[cfg(not(target_os = "macos"))]
+fn total_memory() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        })
+        .map_or(0, |kb| kb * 1024)
 }
 
 /// What the running agents and AVA Code use, each with the processes they started.
@@ -557,7 +594,19 @@ fn is_users_folder(cwd: &str) -> bool {
     path.starts_with(&home) && path != home && !path.starts_with(home.join("Library"))
 }
 
+/// The working folder of each process, from /proc on Linux.
+#[cfg(target_os = "linux")]
+fn cwds(pids: &[u32]) -> HashMap<u32, String> {
+    pids.iter()
+        .filter_map(|pid| {
+            let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+            Some((*pid, path.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
 /// The working folder of each process, from one `lsof` call.
+#[cfg(not(target_os = "linux"))]
 fn cwds(pids: &[u32]) -> HashMap<u32, String> {
     let mut cwds = HashMap::new();
     if pids.is_empty() {

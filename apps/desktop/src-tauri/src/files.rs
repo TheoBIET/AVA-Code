@@ -109,7 +109,7 @@ pub fn open_in_editor(store: State<'_, Store>, project_id: String, path: String)
 pub(crate) fn open_path(target: &Path) -> Result<()> {
     match editor() {
         Some((program, _)) => spawn(Command::new(program).arg(target)),
-        None => spawn(Command::new("/usr/bin/open").arg(target)),
+        None => open_default(target),
     }
 }
 
@@ -117,7 +117,17 @@ pub(crate) fn open_path(target: &Path) -> Result<()> {
 pub fn open_with_default(store: State<'_, Store>, project_id: String, path: String) -> Result<()> {
     let root = root(&store, &project_id)?;
     let target = inside(&root, &path)?;
-    spawn(Command::new("/usr/bin/open").arg(&target))
+    open_default(&target)
+}
+
+/// Opens a file or folder with the app the system picks for it: `open` on a Mac, `xdg-open` on Linux.
+pub(crate) fn open_default(target: &Path) -> Result<()> {
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    spawn(Command::new(program).arg(target))
 }
 
 #[tauri::command]
@@ -129,7 +139,44 @@ pub fn open_in_terminal(store: State<'_, Store>, project_id: String, path: Strin
     } else {
         target.parent().unwrap_or(&root).to_path_buf()
     };
+    open_terminal(&dir)
+}
+
+/// A new terminal window in a folder: Terminal on a Mac.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_terminal(dir: &Path) -> Result<()> {
     spawn(Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(dir))
+}
+
+/// A new terminal window on Linux, in `target` when it is a folder, else running it (an executable script) from its
+/// folder. `x-terminal-emulator` is the terminal Debian and Ubuntu chose; the others are tried when it is missing.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn open_terminal(target: &Path) -> Result<()> {
+    let (dir, script) = if target.is_dir() {
+        (target, None)
+    } else {
+        (target.parent().unwrap_or(Path::new("/")), Some(target))
+    };
+    for name in [
+        "x-terminal-emulator",
+        "gnome-terminal",
+        "konsole",
+        "xfce4-terminal",
+        "xterm",
+    ] {
+        let Some(program) = agents::find_program(name) else {
+            continue;
+        };
+        let mut command = Command::new(program);
+        command.current_dir(dir);
+        if let Some(script) = script {
+            command
+                .arg(if name == "gnome-terminal" { "--" } else { "-e" })
+                .arg(script);
+        }
+        return spawn(&mut command);
+    }
+    Err("No terminal app found: install GNOME Terminal (or set x-terminal-emulator).".into())
 }
 
 /// The editor `open_in_editor` uses, by name, for the menu.

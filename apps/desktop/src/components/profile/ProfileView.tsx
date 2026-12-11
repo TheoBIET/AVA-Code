@@ -27,6 +27,7 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
 import {
   BLOCKS,
   EMPTY_PROFILE,
@@ -237,7 +238,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
           )}
           <span className="mx-1 h-4 w-px bg-border" />
           {!editing && (
-            <Button variant="secondary" onClick={startEditing} title="Edit the page (⌘E)">
+            <Button variant="secondary" onClick={startEditing} title={keyLabel('Edit the page (⌘E)')}>
               <Pencil /> Edit
             </Button>
           )}

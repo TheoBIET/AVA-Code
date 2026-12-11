@@ -374,14 +374,25 @@ const mono = new Set(m.availableFontNamesWithTraits($.NSFixedPitchFontMask).js.m
 }));
 m.availableFontFamilies.js.map((f) => f.js + '\\t' + (mono.has(f.js) ? 1 : 0)).join('\\n')";
 
+/// AppKit through JavaScript for Automation on a Mac; on Linux fontconfig's `fc-list`, in the same `name\tmono` lines
+/// (spacing 100 is monospace).
+fn font_lister() -> Command {
+    if cfg!(target_os = "macos") {
+        let mut command = Command::new("/usr/bin/osascript");
+        command.args(["-l", "JavaScript", "-e", LIST_FONTS]);
+        command
+    } else {
+        let mut command = Command::new("fc-list");
+        command.args([":", "--format", "%{family[0]}\t%{spacing}\n"]);
+        command
+    }
+}
+
 /// The font families installed on this Mac, from AppKit, sorted.
 #[tauri::command]
 pub async fn list_fonts() -> Result<Vec<Font>> {
     crate::github::blocking(|| {
-        let output = Command::new("/usr/bin/osascript")
-            .args(["-l", "JavaScript", "-e", LIST_FONTS])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let output = font_lister().output().map_err(|e| e.to_string())?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
         }
@@ -392,7 +403,7 @@ pub async fn list_fonts() -> Result<Vec<Font>> {
                 let name = name.trim();
                 (!name.is_empty() && !name.starts_with('.')).then(|| Font {
                     name: name.to_string(),
-                    mono: mono.trim() == "1",
+                    mono: matches!(mono.trim(), "1" | "100"),
                 })
             })
             .collect();
@@ -410,8 +421,9 @@ pub fn reduce_transparency() -> bool {
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
     }
+    // Linux: the glass is solid, its blur being slow or missing in WebKitGTK.
     #[cfg(not(target_os = "macos"))]
-    false
+    true
 }
 
 /// The open folder's `.vscode/settings.json` (comments and trailing commas allowed), under the project's own settings.

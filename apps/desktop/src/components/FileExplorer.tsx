@@ -59,6 +59,7 @@ import { baseName } from '@/lib/format';
 import { serveFile } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { FILE_MANAGER, isMac } from '@/lib/platform';
 import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -461,7 +462,7 @@ export function FileExplorer({
     const one = paths.length === 1 ? baseName(paths[0] ?? '') : null;
     const ok = await confirm({
       title: one ? `Move ${one} to the Trash?` : `Move ${paths.length} items to the Trash?`,
-      body: 'You can put them back from the Trash in Finder.',
+      body: `You can put them back from the Trash in ${FILE_MANAGER}.`,
       confirmLabel: 'Move to Trash',
       danger: true,
     });
@@ -659,7 +660,12 @@ export function FileExplorer({
       ...(/\.html?$/i.test(entry.name) ? [item('Open in browser', Globe, () => void openServed(entry.path))] : []),
       ...(entry.dir ? [item('Open in terminal', SquareTerminal, () => onTerminal(null, entry.name, entry.path))] : []),
       { label: 'Open in', icon: ExternalLink, submenu: openInItems(entry.path, entry.dir) },
-      item('Reveal in Finder', FolderSearch, () => void revealItemInDir(absolute), 'mod+alt+r'),
+      item(
+        isMac ? 'Reveal in Finder' : 'Show in Files',
+        FolderSearch,
+        () => void revealItemInDir(absolute),
+        'mod+alt+r',
+      ),
       'separator',
       { ...item('Rename', Pencil, () => setEditing({ kind: 'rename', path: entry.path })), shortcut: '↩' },
       {
@@ -685,7 +691,11 @@ export function FileExplorer({
         ? [{ label: 'Paste', icon: ClipboardPaste, shortcut: shortcutLabel('mod+v'), onSelect: () => paste(null) }]
         : []),
       'separator',
-      { label: 'Reveal in Finder', icon: FolderSearch, onSelect: () => void revealItemInDir(root) },
+      {
+        label: isMac ? 'Reveal in Finder' : 'Show in Files',
+        icon: FolderSearch,
+        onSelect: () => void revealItemInDir(root),
+      },
       { label: 'Open in terminal', icon: SquareTerminal, onSelect: () => onTerminal(null, 'Terminal') },
       {
         label: 'Open in Terminal.app',

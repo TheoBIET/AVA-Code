@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { type VaultGraph as Graph, type VaultNote, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
 import { newNotePath, ownedByHermes, projectSlug, resolveNote } from '@/lib/vaultLinks';
 
 import { FileIcon } from './FileExplorer';
@@ -296,7 +297,7 @@ export function VaultView({ project }: { project?: string }) {
             onClick={() => setSwitching(true)}
             className="flex h-6 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
           >
-            <Search className="size-3" /> Go to a note <kbd className="font-sans text-faint">⌘O</kbd>
+            <Search className="size-3" /> Go to a note <kbd className="font-sans text-faint">{keyLabel('⌘O')}</kbd>
           </button>
           <IconButton
             label={showPanel ? 'Hide the notes' : 'Show the notes'}

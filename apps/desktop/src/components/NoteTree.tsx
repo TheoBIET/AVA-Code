@@ -11,6 +11,7 @@ import {
 } from 'react';
 
 import type { VaultNote } from '@/lib/api';
+import { FILE_MANAGER } from '@/lib/platform';
 
 import { FileIcon, FolderIcon } from './FileExplorer';
 import { type MenuItem, useOverlay } from './Overlay';
@@ -40,7 +41,7 @@ export function noteMenu(root: string, row: NoteRow, onOpen: (path: string) => v
     { label: 'Copy path', onSelect: copy(absolute) },
     { label: 'Copy relative path', onSelect: copy(row.path) },
     'separator',
-    { label: 'Show in Finder', onSelect: () => void revealItemInDir(absolute) },
+    { label: `Show in ${FILE_MANAGER}`, onSelect: () => void revealItemInDir(absolute) },
   ];
 }
 

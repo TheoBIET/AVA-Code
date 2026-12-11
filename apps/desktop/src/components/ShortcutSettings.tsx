@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { api } from '@/lib/api';
 import { COMMANDS, type Command, shortcutLabel } from '@/lib/commands';
+import { keyLabel } from '@/lib/platform';
 
 import { Keys, Section } from './SettingsParts';
 import { Button, Input } from './ui';
@@ -20,7 +21,9 @@ export function ShortcutSettings() {
   return (
     <Section
       title="Keyboard shortcuts"
-      detail="All commands, also in the ⌘K palette. To change a shortcut, edit keybindings.json. AVA applies it when you save."
+      detail={keyLabel(
+        'All commands, also in the ⌘K palette. To change a shortcut, edit keybindings.json. AVA applies it when you save.',
+      )}
       action={
         <Button onClick={() => void api.openKeybindingsFile()}>
           <FileJson className="size-3.5" />

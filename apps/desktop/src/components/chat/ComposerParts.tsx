@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, api, type ChatModel } from '@/lib/api';
 import { toggleDictation, useDictation } from '@/lib/dictation';
+import { keyLabel } from '@/lib/platform';
 import { CLAUDE_MODES, CODEX_MODES } from '@/lib/sessionAgent';
 
 import { IconButton } from '../ui';
@@ -350,7 +351,7 @@ export function MicButton({ onFocusEditor }: { onFocusEditor: () => void }) {
   const busy = dictation.phase === 'transcribing';
   return (
     <IconButton
-      label={listening ? 'Stop dictating (⌘⇧D)' : 'Dictate (⌘⇧D)'}
+      label={keyLabel(listening ? 'Stop dictating (⌘⇧D)' : 'Dictate (⌘⇧D)')}
       aria-pressed={listening}
       disabled={busy}
       // The words go where the focus is: the editor keeps it.

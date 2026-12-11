@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
 
+import { isMac } from './platform';
+
 /**
  * Whether the project around a component is the one on screen. Projects opened once stay mounted, hidden, so their
  * terminals and agents keep running: a hidden one does not answer commands.
@@ -222,8 +224,6 @@ export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId)
   }, [ids, active]);
 }
 
-const isMac = navigator.platform.toLowerCase().includes('mac');
-
 /** The key press as `mod+shift+k`; ⌘ and Ctrl both count as `mod`, and Ctrl alone as `ctrl` too. */
 function chords(event: KeyboardEvent): string[] {
   const key = KEYS[event.key] ?? (event.code.startsWith('Digit') ? event.code.slice(5) : event.key.toLowerCase());
@@ -388,7 +388,8 @@ export function shortcutLabel(keys: string): string {
     enter: '↩',
     ',': ',',
   };
-  const order = ['ctrl', 'alt', 'shift', 'mod'];
+  // The Mac's order (⌃⌥⇧⌘), or Ctrl+Alt+Shift elsewhere.
+  const order = isMac ? ['ctrl', 'alt', 'shift', 'mod'] : ['ctrl', 'mod', 'alt', 'shift'];
   const mods = parts.sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((m) => symbols[m] ?? m);
   return mods.join('') + (names[key] ?? key.toUpperCase());
 }

@@ -298,7 +298,7 @@ pub async fn session_agent(store: State<'_, Store>, project_id: String, path: St
 pub async fn open_session(store: State<'_, Store>, project_id: String, path: String, app: String) -> Result<()> {
     let dir = worktree(&store, &project_id, &path).await?;
     match app.as_str() {
-        "terminal" => crate::files::spawn(Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&dir)),
+        "terminal" => crate::files::open_terminal(&dir),
         _ => crate::files::open_path(&dir),
     }
 }

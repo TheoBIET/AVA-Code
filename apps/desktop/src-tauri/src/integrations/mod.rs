@@ -18,6 +18,7 @@ use crate::store::{Data, Project, Store};
 type Result<T> = std::result::Result<T, String>;
 
 /// The keychain item's service: one item per scope and key.
+#[cfg(target_os = "macos")]
 const SERVICE: &str = "AVA Code integrations";
 
 /// The keychain account of the integrations connected for every project.

@@ -1,6 +1,8 @@
 import { Check, Plus, Undo2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
+import { keyLabel } from '@/lib/platform';
+
 import { Button, IconButton } from '../ui';
 
 /** The sheet over a grid in edit mode: the widget gallery, the page's settings or one block's. */
@@ -193,10 +195,10 @@ export function EditBar({
         </Button>
         {children}
         <span className="mx-1 h-4 w-px bg-border" />
-        <IconButton label="Undo (⌘Z)" onClick={onUndo} disabled={!canUndo}>
+        <IconButton label={keyLabel('Undo (⌘Z)')} onClick={onUndo} disabled={!canUndo}>
           <Undo2 className="size-4" />
         </IconButton>
-        <Button variant="primary" onClick={onDone} title="Done arranging (⌘E)">
+        <Button variant="primary" onClick={onDone} title={keyLabel('Done arranging (⌘E)')}>
           <Check /> Done
         </Button>
       </div>

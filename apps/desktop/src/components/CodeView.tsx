@@ -70,6 +70,7 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
+import { keyLabel, modKey, FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
@@ -633,7 +634,7 @@ export function CodeView({
       { label: 'Copy relative path', onSelect: () => void navigator.clipboard.writeText(path) },
       { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(full) },
       'separator',
-      { label: 'Show in Finder', disabled: !project.path, onSelect: () => void revealItemInDir(full) },
+      { label: `Show in ${FILE_MANAGER}`, disabled: !project.path, onSelect: () => void revealItemInDir(full) },
       ...moving,
     ];
   }
@@ -1954,7 +1955,7 @@ function InlineEdit({
               accept();
             } else if (e.key === 'Enter' && instruction.trim()) {
               e.preventDefault();
-              if (proposal !== null && !e.metaKey) accept();
+              if (proposal !== null && !modKey(e)) accept();
               else void write();
             }
           }}
@@ -1988,7 +1989,7 @@ function InlineEdit({
               Reject <span className="text-faint">Esc</span>
             </Button>
             <Button variant="ghost" onClick={() => void write()}>
-              Regenerate <span className="text-faint">⌘↵</span>
+              Regenerate <span className="text-faint">{keyLabel('⌘↵')}</span>
             </Button>
             <Button variant="primary" onClick={accept}>
               Accept <span className="opacity-70">↵</span>

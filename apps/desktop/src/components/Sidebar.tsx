@@ -25,6 +25,7 @@ import { createPortal } from 'react-dom';
 import { type Activity, useActivity } from '@/lib/activity';
 import type { Project, RailEntry } from '@/lib/api';
 import { commandShortcut } from '@/lib/commands';
+import { isMac } from '@/lib/platform';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
 
@@ -186,7 +187,7 @@ export function Sidebar(props: Props) {
     return (
       <aside
         aria-label="Sidebar"
-        className="glass relative z-20 my-2 mt-11 mr-2 ml-2 flex w-[56px] shrink-0 flex-col items-center rounded-glass pt-1 pb-2"
+        className={`glass relative z-20 my-2 mr-2 ml-2 flex w-[56px] shrink-0 flex-col items-center rounded-glass pt-1 pb-2 ${isMac ? 'mt-11' : ''}`}
       >
         {/* Everything between the switcher and the foot scrolls, so a short window keeps the rings and you. */}
         <div className="flex min-h-0 w-full flex-1 [scrollbar-width:none] flex-col items-center gap-0.5 overflow-y-auto px-1.5 pt-1">
@@ -251,8 +252,12 @@ export function Sidebar(props: Props) {
       aria-label="Sidebar"
       className="glass relative z-20 my-2 mr-2 ml-2 flex w-[248px] shrink-0 flex-col rounded-glass px-2 pb-2"
     >
-      {/* The traffic lights' row: Home on its own, a labelled pill, apart from the projects' squircles. */}
-      <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 pr-1.5 pl-[66px]">
+      {/* The traffic lights' row: Home on its own, a labelled pill, apart from the projects' squircles. Linux has its
+          own title bar above the window, so no lights. */}
+      <div
+        data-tauri-drag-region
+        className={`flex h-11 shrink-0 items-center gap-1 pr-1.5 ${isMac ? 'pl-[66px]' : 'pl-1'}`}
+      >
         <HomeButton current={homeCurrent} folded={false} onClick={props.onHome} tip={tipProps} />
         <div data-tauri-drag-region className="h-full flex-1" />
         <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>

@@ -15,6 +15,7 @@ import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { FILE_MANAGER } from '@/lib/platform';
 
 import { type MenuItem, useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
@@ -455,7 +456,7 @@ export function useSessionMenu(
       disabled: session.missing,
       onSelect: () => void run('Couldn’t open Terminal', () => api.openSession(project.id, session.path, 'terminal')),
     },
-    { label: 'Show in Finder', disabled: session.missing, onSelect: () => void revealItemInDir(session.path) },
+    { label: `Show in ${FILE_MANAGER}`, disabled: session.missing, onSelect: () => void revealItemInDir(session.path) },
     'separator',
     ...(onRename && session.id !== null ? [{ label: 'Rename…', onSelect: () => onRename(session) }] : []),
     { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(session.path) },

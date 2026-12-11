@@ -15,6 +15,7 @@ import {
   quickModel,
 } from '@/lib/gitmoji';
 import { notify } from '@/lib/notify';
+import { keyLabel } from '@/lib/platform';
 
 import { MarkdownEditor, plainText } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
@@ -107,7 +108,7 @@ export function CommitBox({
         <div className="commit-message max-h-48 min-h-14 overflow-y-auto px-2 pt-1.5 pb-7 text-[13px]">
           <MarkdownEditor
             label="Commit message"
-            placeholder="✨ Message (⌘↵ to commit)"
+            placeholder={keyLabel('✨ Message (⌘↵ to commit)')}
             value={message}
             onChange={setMessage}
             onSubmit={() => {

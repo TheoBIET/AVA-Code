@@ -7,6 +7,7 @@ import { type Editor, EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect, useRef } from 'react';
 
+import { modKey } from '@/lib/platform';
 import { wikilinkAt } from '@/lib/vaultLinks';
 
 type Props = {
@@ -143,7 +144,7 @@ export function MarkdownEditor({
       },
       handleClick: (_view, _pos, event) => {
         const link = event.target instanceof Element ? event.target.closest('a') : null;
-        if (!link || !event.metaKey) return false;
+        if (!link || !modKey(event)) return false;
         void openUrl(link.href);
         return true;
       },

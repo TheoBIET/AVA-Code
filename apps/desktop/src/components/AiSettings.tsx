@@ -25,6 +25,7 @@ import {
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
 import { GitHubCopilotIcon, OllamaIcon } from '@/lib/brandIcons';
 import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
 
 import { ProviderIcon } from './ProviderIcon';
 import {
@@ -320,7 +321,9 @@ export function AiSettings() {
 
       <Section
         title="Inline edit (Ctrl+K)"
-        detail="Select code, press Ctrl+K and describe the change. The result shows as a diff: ↵ accepts, ⌘↵ tries again, Esc rejects. ⌘Z undoes an accepted edit."
+        detail={keyLabel(
+          'Select code, press Ctrl+K and describe the change. The result shows as a diff: ↵ accepts, ⌘↵ tries again, Esc rejects. ⌘Z undoes an accepted edit.',
+        )}
       >
         <Card>
           <Row label="Inline edit (Ctrl+K)" detail={editLine}>

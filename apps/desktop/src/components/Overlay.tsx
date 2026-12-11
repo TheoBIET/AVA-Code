@@ -13,6 +13,8 @@ import {
   useState,
 } from 'react';
 
+import { keyLabel } from '@/lib/platform';
+
 import { Button } from './ui';
 
 /** One line of a context menu, or `'separator'`. */
@@ -279,7 +281,7 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
                 {item.hint && <span className="truncate text-xs text-faint">{item.hint}</span>}
               </span>
               {item.shortcut && (
-                <span className="ml-4 shrink-0 text-xs tracking-wider text-faint">{item.shortcut}</span>
+                <span className="ml-4 shrink-0 text-xs tracking-wider text-faint">{keyLabel(item.shortcut)}</span>
               )}
               {sub && <ChevronRight className="ml-2 size-3.5 shrink-0 text-faint" />}
               {item.checked !== undefined && (

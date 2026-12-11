@@ -1,4 +1,6 @@
 //! macOS privacy permissions AVA's features need: status without prompting, and deep links into System Settings.
+//! Elsewhere every status is unknown and the UI hides the page.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::fs::File;
 use std::io::{ErrorKind, Read};
@@ -73,13 +75,13 @@ pub fn open_macos_permission(id: PermissionId) -> Result<()> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn status(_: PermissionId) -> PermissionStatus {
+    PermissionStatus::Unknown
+}
+
+#[cfg(target_os = "macos")]
 fn status(id: PermissionId) -> PermissionStatus {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = id;
-        return PermissionStatus::Unknown;
-    }
-    #[cfg(target_os = "macos")]
     match id {
         PermissionId::Accessibility => accessibility(),
         PermissionId::ScreenRecording => screen_recording(),

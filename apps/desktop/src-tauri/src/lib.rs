@@ -66,6 +66,7 @@ mod website;
 mod workforce;
 
 use tauri::Manager;
+#[cfg(target_os = "macos")]
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
 
 /// Whether files are unsaved in the page, as it last said.
@@ -94,7 +95,8 @@ fn hold_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 }
 
 /// The macOS menu bar, without the default Close Window item: ⌘W closes the open file, as in an editor. Edit keeps
-/// copy and paste working in the web view.
+/// copy and paste working in the web view. Linux gets none: GTK would show it as a menu bar inside the window.
+#[cfg(target_os = "macos")]
 fn menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
     let separator = || PredefinedMenuItem::separator(app);
     let app_menu = Submenu::with_items(
@@ -158,8 +160,10 @@ fn save_window_soon(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .menu(menu)
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(browser::external_links())
         .plugin(tauri_plugin_updater::Builder::new().build())

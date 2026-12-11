@@ -3,6 +3,7 @@ import { Folder, Plus } from 'lucide-react';
 
 import type { Project } from '@/lib/api';
 import { shortPath } from '@/lib/format';
+import { FILE_MANAGER } from '@/lib/platform';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { useOverlay } from './Overlay';
@@ -30,7 +31,7 @@ export function FolderField({ project, actions }: { project: Project; actions: P
         onClick={() => void revealItemInDir(path)}
         onContextMenu={(e) =>
           openMenu(e, [
-            { label: 'Show in Finder', onSelect: () => void revealItemInDir(path) },
+            { label: `Show in ${FILE_MANAGER}`, onSelect: () => void revealItemInDir(path) },
             { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(path) },
             'separator',
             { label: 'Change folder…', onSelect: () => void actions.pickProjectPath(project.id) },

@@ -6,6 +6,7 @@ import { type Activity, useActivity } from '@/lib/activity';
 import { type AgentKind, type Bot, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
+import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
@@ -165,7 +166,7 @@ export function WorkspaceRail({
     'separator',
     ...(project.path
       ? [
-          { label: 'Show in Finder', onSelect: () => void revealItemInDir(project.path ?? '') },
+          { label: `Show in ${FILE_MANAGER}`, onSelect: () => void revealItemInDir(project.path ?? '') },
           'separator' as const,
           { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(project.path ?? '') },
         ]

@@ -59,6 +59,7 @@ import { formatAgo } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { keyLabel, isMac } from '@/lib/platform';
 import {
   AGENT_KEY,
   CLAUDE_MODES,
@@ -790,7 +791,7 @@ function GeneralSettings() {
     <>
       <SettingsFileBanner path={file?.path ?? null} error={file?.error ?? null} />
       <KeepAwakeSettings />
-      <MacosPermissionsSettings />
+      {isMac && <MacosPermissionsSettings />}
     </>
   );
 }
@@ -998,20 +999,32 @@ function DictationSettings() {
     <>
       <Section
         title="Dictation"
-        detail="Press ⌘⇧D, speak, then press ⌘⇧D again: AVA types what you said where the cursor is, in a terminal, the editor or any field. Whisper runs on your Mac, so nothing is sent anywhere."
+        detail={keyLabel(
+          'Press ⌘⇧D, speak, then press ⌘⇧D again: AVA types what you said where the cursor is, in a terminal, the editor or any field. Whisper runs on this computer, so nothing is sent anywhere.',
+        )}
       >
         <Card>
-          <Row label="whisper.cpp" detail={status?.program ?? 'Installs with Homebrew: brew install whisper-cpp.'}>
+          <Row
+            label="whisper.cpp"
+            detail={
+              status?.program ??
+              (isMac
+                ? 'Installs with Homebrew: brew install whisper-cpp.'
+                : 'Not available on Linux yet: build whisper.cpp and put whisper-cli on your PATH.')
+            }
+          >
             {status?.program ? (
               <span className="text-[13px] text-success">Installed</span>
             ) : (
-              <Button
-                onClick={() =>
-                  void optimistic({ call: api.sttInstall, commit: refresh, error: 'Couldn’t install whisper.cpp' })
-                }
-              >
-                Install
-              </Button>
+              isMac && (
+                <Button
+                  onClick={() =>
+                    void optimistic({ call: api.sttInstall, commit: refresh, error: 'Couldn’t install whisper.cpp' })
+                  }
+                >
+                  Install
+                </Button>
+              )
             )}
           </Row>
           <Row label="Language" detail="Picking your language is faster and more accurate than detecting it.">

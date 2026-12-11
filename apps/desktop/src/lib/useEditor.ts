@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, type Encoding, type Eol, errorMessage } from './api';
+import { keyLabel } from './platform';
 
 /**
  * A tab of the Code tab: a file (a preview tab, from one click in the explorer, gives way to the next file opened, as
@@ -734,7 +735,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       if (!buffer || text === null || (text === buffer.saved && !buffer.reformatted)) return true;
       // Changed on disk meanwhile: never overwritten without being asked.
       if (buffer.conflict && !overwrite) {
-        setError(`${path} changed on disk: save it with ⌘S to choose which version to keep.`);
+        setError(`${path} changed on disk: save it with ${keyLabel('⌘S')} to choose which version to keep.`);
         return false;
       }
       try {

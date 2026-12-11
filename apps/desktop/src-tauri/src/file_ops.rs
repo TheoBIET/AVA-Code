@@ -244,14 +244,22 @@ pub fn trash_entries(store: State<'_, Store>, project_id: String, paths: Vec<Str
     if targets.iter().any(|t| t == &root) {
         return Err("The project's folder itself cannot be deleted here.".into());
     }
-    let output = Command::new("/usr/bin/trash")
-        .args(&targets)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let output = trash().args(&targets).output().map_err(|e| e.to_string())?;
     if output.status.success() {
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// macOS's own `trash`; on Linux GLib's `gio trash`, the desktop's Trash too.
+pub(crate) fn trash() -> Command {
+    if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/trash")
+    } else {
+        let mut command = Command::new("gio");
+        command.arg("trash");
+        command
     }
 }
 

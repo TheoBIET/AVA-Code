@@ -15,6 +15,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type Project, type SearchHit, type SearchResult, api, errorMessage } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { baseName } from '@/lib/format';
+import { keyLabel } from '@/lib/platform';
 import type { OpenOptions } from '@/lib/useEditor';
 
 import { FileIcon } from './FileExplorer';
@@ -242,13 +243,17 @@ export function SearchPanel({
                 onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
                 className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs outline-none placeholder:text-faint"
               />
-              <Toggle label="Match case (⌥⌘C)" on={caseSensitive} onClick={() => setCaseSensitive((v) => !v)}>
+              <Toggle
+                label={keyLabel('Match case (⌥⌘C)')}
+                on={caseSensitive}
+                onClick={() => setCaseSensitive((v) => !v)}
+              >
                 <CaseSensitive />
               </Toggle>
-              <Toggle label="Match whole word (⌥⌘W)" on={wholeWord} onClick={() => setWholeWord((v) => !v)}>
+              <Toggle label={keyLabel('Match whole word (⌥⌘W)')} on={wholeWord} onClick={() => setWholeWord((v) => !v)}>
                 <WholeWord />
               </Toggle>
-              <Toggle label="Use regular expression (⌥⌘R)" on={regex} onClick={() => setRegex((v) => !v)}>
+              <Toggle label={keyLabel('Use regular expression (⌥⌘R)')} on={regex} onClick={() => setRegex((v) => !v)}>
                 <Regex />
               </Toggle>
             </div>
@@ -265,7 +270,7 @@ export function SearchPanel({
                   className="h-full min-w-0 flex-1 rounded-control border border-border-strong bg-panel px-2 text-xs outline-none placeholder:text-faint focus:border-accent"
                 />
                 <Toggle
-                  label="Replace all (⌥⌘↩)"
+                  label={keyLabel('Replace all (⌥⌘↩)')}
                   on={false}
                   disabled={!matcher || groups.length === 0}
                   onClick={() => void replace(null, null)}

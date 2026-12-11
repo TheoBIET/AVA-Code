@@ -12,6 +12,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
+import { keyLabel } from '@/lib/platform';
 import {
   BLOCKS,
   EMPTY_PROFILE,
@@ -169,7 +170,12 @@ export function HomeDashboard({
               </span>
             )}
             {!editing && (
-              <Button variant="ghost" className="ml-auto h-7" onClick={startEditing} title="Customize Home (⌘E)">
+              <Button
+                variant="ghost"
+                className="ml-auto h-7"
+                onClick={startEditing}
+                title={keyLabel('Customize Home (⌘E)')}
+              >
                 <Pencil /> Customize
               </Button>
             )}

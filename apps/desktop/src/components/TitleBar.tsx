@@ -1,6 +1,8 @@
 import { type ReactNode, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { isMac } from '@/lib/platform';
+
 const SLOT = 'title-bar-slot';
 
 /**
@@ -12,7 +14,7 @@ export function TitleBar({ sidebar }: { sidebar: boolean }) {
   return (
     <div
       data-tauri-drag-region
-      className={`flex h-[52px] shrink-0 items-center gap-2 pr-4 select-none ${sidebar ? 'pl-1' : 'pl-[84px]'}`}
+      className={`flex h-[52px] shrink-0 items-center gap-2 pr-4 select-none ${sidebar || !isMac ? 'pl-1' : 'pl-[84px]'}`}
     >
       <div id={SLOT} data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-1.5" />
     </div>

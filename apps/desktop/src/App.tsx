@@ -2,6 +2,8 @@ import { listen } from '@tauri-apps/api/event';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useEffect, useState } from 'react';
 
+import { FILE_MANAGER } from '@/lib/platform';
+
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -191,7 +193,7 @@ export function App() {
       'separator',
       ...(project.path
         ? ([
-            { label: 'Show in Finder', onSelect: () => void revealItemInDir(project.path ?? '') },
+            { label: `Show in ${FILE_MANAGER}`, onSelect: () => void revealItemInDir(project.path ?? '') },
             { label: 'Copy path', onSelect: () => void navigator.clipboard.writeText(project.path ?? '') },
           ] satisfies MenuItem[])
         : []),

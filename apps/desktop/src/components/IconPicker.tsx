@@ -35,6 +35,7 @@ import { createPortal } from 'react-dom';
 import type { SimpleIcon } from 'simple-icons';
 
 import type { PickedIcon } from '@/lib/api';
+import { keyLabel } from '@/lib/platform';
 import { logoColor } from '@/lib/techIcons';
 
 import { Skeleton } from './Skeleton';
@@ -702,7 +703,7 @@ function UploadPane({
         <div className="flex flex-col gap-1">
           <p className="font-medium">{dropping ? 'Drop it to use it' : 'Use your own picture'}</p>
           <p className="max-w-[30ch] text-xs text-pretty text-muted">
-            Drop an image here or paste one with ⌘V. It is cropped to a square and kept small.
+            Drop an image here or paste one with {keyLabel('⌘V')}. It is cropped to a square and kept small.
           </p>
         </div>
         <Button onClick={onChoose}>{current ? 'Choose another image…' : 'Choose an image…'}</Button>

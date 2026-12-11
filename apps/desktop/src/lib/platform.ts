@@ -1,0 +1,22 @@
+/** AVA runs on macOS and Linux: the few places that differ ask this. */
+export const isMac = navigator.platform.toLowerCase().includes('mac');
+
+/** ⌘ on a Mac, Ctrl elsewhere: the key a click or a shortcut is modified with. */
+export function modKey(event: { metaKey: boolean; ctrlKey: boolean }): boolean {
+  return isMac ? event.metaKey : event.ctrlKey;
+}
+
+/** Keys as the Mac writes them (⇧⌘K, ⌘ click) as Linux writes them (Ctrl+Shift+K, Ctrl+click); a Mac's unchanged. */
+export function keyLabel(text: string): string {
+  if (isMac) return text;
+  return text.replace(/([⌃⌥⇧⌘]+) ?/g, (_, glyphs: string) => {
+    const names: string[] = [];
+    if (/[⌃⌘]/.test(glyphs)) names.push('Ctrl');
+    if (glyphs.includes('⌥')) names.push('Alt');
+    if (glyphs.includes('⇧')) names.push('Shift');
+    return names.map((name) => `${name}+`).join('');
+  });
+}
+
+/** The system's file manager, for "Show in …". */
+export const FILE_MANAGER = isMac ? 'Finder' : 'Files';

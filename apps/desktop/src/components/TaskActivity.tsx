@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
+import { keyLabel } from '@/lib/platform';
 import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
 import { PRIORITIES, STATUSES, TASK_TYPES, formatDuration } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
@@ -258,7 +259,7 @@ export function TaskActivityFeed({
             onSubmit={() => void send()}
           />
           <div className="flex items-center justify-end gap-2">
-            <span className="text-xs text-faint">⌘↵</span>
+            <span className="text-xs text-faint">{keyLabel('⌘↵')}</span>
             <Button variant="primary" disabled={!draft.trim()} onClick={() => void send()}>
               Comment
             </Button>

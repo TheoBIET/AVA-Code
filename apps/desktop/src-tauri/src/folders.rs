@@ -197,12 +197,41 @@ pub(crate) fn default_root() -> PathBuf {
 }
 
 /// `choose folder` through AppleScript, which needs no plugin.
+#[cfg(target_os = "macos")]
 pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     let script = format!(
         "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
         start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
     );
     let output = Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8(output.stdout).ok()?;
+    let path = path.trim().trim_end_matches('/');
+    (!path.is_empty()).then(|| path.to_owned())
+}
+
+/// GNOME's `zenity` on Linux (KDE's `kdialog` when it is missing), which needs no plugin either.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
+    let start = format!("{}/", start.to_string_lossy());
+    let output = match agents::find_program("zenity") {
+        Some(zenity) => Command::new(zenity)
+            .args(["--file-selection", "--directory", "--title=Choose the project's folder"])
+            .arg(format!("--filename={start}"))
+            .output()
+            .ok()?,
+        None => Command::new(agents::find_program("kdialog")?)
+            .args([
+                "--getexistingdirectory",
+                &start,
+                "--title",
+                "Choose the project's folder",
+            ])
+            .output()
+            .ok()?,
+    };
     if !output.status.success() {
         return None;
     }

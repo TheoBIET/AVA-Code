@@ -807,8 +807,14 @@ fn exec_line(program: &Path, args: &[&str]) -> String {
 
 /// Runs a shell command in a new Terminal window, in the login shell (Homebrew on its PATH).
 pub(crate) fn run_script_in_terminal(data_dir: &Path, command: &str) -> Result<()> {
-    launch(data_dir, &format!("#!/bin/zsh -l\nrm -f \"$0\"\n{command}\n"))
+    launch(data_dir, &format!("#!{LOGIN_SHELL}\nrm -f \"$0\"\n{command}\n"))
 }
+
+/// A login shell every copy of the system has: zsh on a Mac, bash on Linux.
+#[cfg(target_os = "macos")]
+const LOGIN_SHELL: &str = "/bin/zsh -l";
+#[cfg(not(target_os = "macos"))]
+const LOGIN_SHELL: &str = "/bin/bash -l";
 
 /// Writes the script as a `.command` file, which deletes itself, and opens it in Terminal.
 fn launch(data_dir: &Path, script: &str) -> Result<()> {
@@ -825,9 +831,14 @@ fn launch(data_dir: &Path, script: &str) -> Result<()> {
         Ok(())
     };
     write().map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    open_script(&file)
+}
+
+#[cfg(target_os = "macos")]
+fn open_script(file: &Path) -> Result<()> {
     let status = Command::new("/usr/bin/open")
         .args(["-a", "Terminal"])
-        .arg(&file)
+        .arg(file)
         .status()
         .map_err(|e| format!("could not open Terminal: {e}"))?;
     if status.success() {
@@ -835,6 +846,11 @@ fn launch(data_dir: &Path, script: &str) -> Result<()> {
     } else {
         Err("Terminal did not open.".to_owned())
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_script(file: &Path) -> Result<()> {
+    crate::files::open_terminal(file)
 }
 
 /// Single-quotes a word for `sh`.
@@ -908,12 +924,18 @@ fn is_executable(path: &Path) -> bool {
     meta.is_file()
 }
 
+/// The shell when `SHELL` is not set: each system's default.
+#[cfg(target_os = "macos")]
+pub(crate) const DEFAULT_SHELL: &str = "/bin/zsh";
+#[cfg(not(target_os = "macos"))]
+pub(crate) const DEFAULT_SHELL: &str = "/bin/bash";
+
 /// The PATH the user's login shell sets up, read once.
 fn login_path() -> &'static [PathBuf] {
     static PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
         const MARK: &str = "__AVA_PATH__";
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| DEFAULT_SHELL.to_owned());
         let output = run(
             Command::new(shell).args(["-ilc", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")]),
             Duration::from_secs(5),
