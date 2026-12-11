@@ -15,6 +15,7 @@ pub mod admin;
 pub mod console;
 pub mod db;
 pub mod usage;
+pub mod web;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -57,6 +58,8 @@ pub struct Access {
     pub github_web: String,
     /// With fixed tokens: the organisations each login belongs to (tests, trying the allowlist on one Mac).
     pub dev_orgs: HashMap<String, Vec<String>>,
+    /// Serve the web console at `/` (when the build carries it, [`web::built`]) instead of the HTML pages.
+    pub console: bool,
 }
 
 impl Default for Access {
@@ -66,6 +69,7 @@ impl Default for Access {
             client_id: GITHUB_CLIENT_ID.into(),
             github_web: "https://github.com".into(),
             dev_orgs: HashMap::new(),
+            console: false,
         }
     }
 }
@@ -523,9 +527,18 @@ type ApiResult = Result<Json<Value>, ApiError>;
 type Shared = State<Arc<AppState>>;
 
 pub fn router(state: Arc<AppState>) -> Router {
-    Router::new()
+    let pages = if state.access.console {
+        Router::new()
+            .route("/", get(web::index))
+            .route("/console", get(web::index))
+            .route("/console/{*page}", get(web::index))
+            .route("/assets/{*path}", get(web::asset))
+            .route("/{file}", get(web::root_file))
+    } else {
+        Router::new().route("/", get(admin::root))
+    };
+    pages
         .route("/health", get(|| async { "ok" }))
-        .route("/", get(admin::root))
         .route("/join/{id}", get(join_page))
         .route("/projects", post(create_project).get(find_projects))
         .route("/projects/{id}", get(snapshot))
@@ -1371,6 +1384,7 @@ mod tests {
             client_id: "test-client".into(),
             github_web: github_web.into(),
             dev_orgs: HashMap::from([("carol".to_owned(), vec!["Halden".to_owned()])]),
+            console: false,
         };
         AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access)
     }

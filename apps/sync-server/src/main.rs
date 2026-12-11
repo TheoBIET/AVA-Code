@@ -78,9 +78,14 @@ fn access(dev: bool) -> Access {
     if dev {
         eprintln!("ava-sync: open to every account, with no owner (development tokens)");
     }
+    let console = ava_sync::web::built();
+    if !console {
+        eprintln!("ava-sync: built without the web console, serving the plain admin pages");
+    }
     Access {
         open: dev,
         client_id,
+        console,
         ..Access::default()
     }
 }

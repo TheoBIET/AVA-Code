@@ -15,6 +15,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", features = ["json"] }
 sha2 = "0.10"
+rust-embed = "8"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -280,7 +280,7 @@ fn setup_page(status: StatusCode, error: Option<&str>) -> Response {
 }
 
 async fn home(State(s): Shared, headers: HeaderMap) -> Response {
-    if s.access.open || s.setup_code().is_some() {
+    if s.access.open || s.access.console || s.setup_code().is_some() {
         return redirect("/");
     }
     if let Some(session) = session(&s, &headers) {
