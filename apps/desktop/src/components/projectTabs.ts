@@ -1,4 +1,15 @@
-import { Brain, Building2, FileCode2, LayoutGrid, Plug, Rocket, Sparkles, SquareKanban, Users } from 'lucide-react';
+import {
+  Brain,
+  Building2,
+  FileCode2,
+  LayoutGrid,
+  PenTool,
+  Plug,
+  Rocket,
+  Sparkles,
+  SquareKanban,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 
 import type { Project } from '@/lib/api';
@@ -16,6 +27,7 @@ export type ProjectTab =
   | 'cloudflare'
   | 'team'
   | 'code'
+  | 'design'
   | 'memory'
   | 'skills';
 
@@ -27,6 +39,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'code', label: 'Code', icon: FileCode2 },
+  { id: 'design', label: 'Design', icon: PenTool },
   { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'team', label: 'Team', icon: Users },
@@ -38,11 +51,11 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
 /**
  * A project's views as its user arranged them, every one of them: in their order, each listed in the sidebar or not.
  * Until they arrange them, Railway and Cloudflare are listed once the project has one (a linked Railway project, a
- * Cloudflare zone or token). Overview is always listed.
+ * Cloudflare zone or token). Design is hidden until a project turns it on. Overview is always listed.
  */
 export function useProjectViews(project: Project | null): ViewSlot<ProjectTab>[] {
   const cloudflare = useCloudflareShown(project);
-  const auto = new Set<ProjectTab>();
+  const auto = new Set<ProjectTab>(['design']);
   if (!project?.railwayProjectId) auto.add('railway');
   if (!cloudflare) auto.add('cloudflare');
   return arrangeViews(

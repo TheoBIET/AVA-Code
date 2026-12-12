@@ -7,7 +7,8 @@ export type ViewSlot<T extends string = string> = { id: T; shown: boolean };
 
 /**
  * Every view in the user's order, new views after the ones they placed. Without a layout, the default order and what
- * `autoHidden` says; the view they land on (`locked`) is always shown.
+ * `autoHidden` says; with one, a view it does not place yet (added since) follows `autoHidden` too, while the views it
+ * places keep what the user chose. The view they land on (`locked`) is always shown.
  */
 export function arrangeViews<T extends string>(
   all: readonly T[],
@@ -18,9 +19,10 @@ export function arrangeViews<T extends string>(
   const known = new Set<string>(all);
   const placed = (layout?.order ?? []).filter((id): id is T => known.has(id));
   const order = [...new Set([...placed, ...all])];
+  const isPlaced = new Set<string>(placed);
   return order.map((id) => ({
     id,
-    shown: id === locked || (layout ? !layout.hidden.includes(id) : !autoHidden.has(id)),
+    shown: id === locked || (layout && isPlaced.has(id) ? !layout.hidden.includes(id) : !autoHidden.has(id)),
   }));
 }
 

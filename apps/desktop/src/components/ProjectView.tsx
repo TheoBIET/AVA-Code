@@ -45,6 +45,7 @@ import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
 import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
+import { DesignView } from './design/DesignView';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
@@ -491,6 +492,7 @@ export function ProjectView({
       'view.team',
       'view.room',
       'view.code',
+      'view.design',
       'view.skills',
       'view.mcp',
       'newTerminal',
@@ -574,6 +576,7 @@ export function ProjectView({
         else if (id === 'view.overview') onTab('overview');
         else if (id === 'view.tasks') onTab('tasks');
         else if (id === 'view.code') onTab('code');
+        else if (id === 'view.design') onTab('design');
       }
     },
   );
@@ -751,6 +754,7 @@ export function ProjectView({
             )}
             {tab === 'skills' && skillsPart === 'skills' && <SkillsView project={project} actions={actions} />}
             {tab === 'skills' && skillsPart === 'mcp' && <McpView project={project} actions={actions} />}
+            {tab === 'design' && <DesignView project={project} visible={active} />}
             {tab === 'memory' && <MemoryView project={project} showNotes={explorer} />}
 
             <ProjectOverview
