@@ -15,6 +15,7 @@ const SKILLS: &[(&str, &str)] = &[
     ("draft", include_str!("../../../../skills/draft/SKILL.md")),
     ("ava-board", include_str!("../../../../skills/ava-board/SKILL.md")),
     ("ava-memory", include_str!("../../../../skills/ava-memory/SKILL.md")),
+    ("ava-design", include_str!("../../../../skills/ava-design/SKILL.md")),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

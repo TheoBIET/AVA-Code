@@ -4,6 +4,15 @@
 
 ### Latest (December 2026)
 
+- Design view (`design/` in Rust, `components/design/`, `lib/design/`): a canvas of real HTML/CSS screens drawn from
+  `design/*.design.json` in the project's repository, so what you see is what the code produces. Hand editing (select,
+  move, resize, text, layout, fills, strokes, shadows, images, icons) with layers, properties, tokens, history and code
+  panels, undo and redo. Agents draw live through the `design_*` tools of the `ava-boards` MCP server (batches the user
+  sees, with the agent's presence on the canvas, and `design_screenshot` to check their work); the skill
+  `skills/ava-design` teaches them. Colours are the repository's own theme tokens (read from its CSS, `var(--name)`),
+  and a screen exports as React + Tailwind or HTML (`design_code`). It follows the session. Not yet tried in the real
+  Tauri app: the native Edit menu against ⌘Z/⌘C/⌘V in the Design view, WebKit's contentEditable for text editing, the
+  image dialog, html-to-image capture in WKWebView, and a live end-to-end run with an agent.
 - Linux (x86_64, for a tester on Ubuntu 24.04). Releases and branch builds have a `build-linux` job (ubuntu-22.04,
   `--bundles deb,appimage`, same signing key); the publish job adds `linux-x86_64` (AppImage), `-appimage` and `-deb`
   to latest.json. `tauri.linux.conf.json` holds the Linux bundle. macOS-only calls are gated with `cfg(target_os)`:
@@ -240,6 +249,9 @@ the traffic lights sit at (20, 22) in a 44px bar.
 
 ## Next ideas (unordered, to try)
 
+- Design view, phase 2 (after v1 is tried): components (a main and its instances, overriding text and fills only), grid
+  layout, multi-style text, free paths, a "design to code" action that opens a session and implements a screen,
+  comments on nodes.
 - Read repository metadata (default branch, last pipeline, open PRs/MRs) with the linked account.
 - Link a GitLab account too, with the same picker.
 - Service kinds (web, API, worker, DB) and environments.
