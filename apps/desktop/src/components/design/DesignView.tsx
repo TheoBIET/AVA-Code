@@ -114,8 +114,10 @@ export function DesignView({
   if (state) {
     body = (
       <div className="flex min-h-0 flex-1 gap-2">
+        {/* The design's keys (⌘C, ⌘V, ⌘Z…) work on the canvas and the layers only: in the panels, ⌘C copies text. */}
         <aside
           aria-label="Screens and layers"
+          data-command-scope="design"
           className="flex w-60 shrink-0 flex-col overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
         >
           <LayersPanel
@@ -130,7 +132,7 @@ export function DesignView({
             apply={apply}
           />
         </aside>
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        <div data-command-scope="design" className="relative flex min-w-0 flex-1 flex-col">
           <Canvas
             key={state.file}
             state={state}
@@ -229,10 +231,7 @@ export function DesignView({
   }
 
   return (
-    <div
-      data-command-scope="design"
-      className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}
-    >
+    <div className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}>
       {state && (
         <div className="flex h-8 shrink-0 items-center gap-1">
           {files.length > 1 ? (

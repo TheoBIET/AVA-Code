@@ -119,8 +119,8 @@ export type Command = {
   /** In the `mod+shift+k` form: `mod` is ⌘ on a Mac, and Ctrl works too. */
   keys: string[];
   /**
-   * Keys that only count inside an element with `data-command-scope` of this value, and never in a text field: the
-   * Design view's ⌘C, ⌘V and ⌘Z leave copy, paste and undo alone everywhere else.
+   * Keys that only count inside an element with `data-command-scope` of this value, never in a text field and never
+   * while text is selected: the Design view's ⌘C, ⌘V and ⌘Z leave copy, paste and undo alone everywhere else.
    */
   scope?: 'design';
   /** Left out of the palette. */
@@ -323,6 +323,12 @@ export function isTextField(el: Element | null): boolean {
   return el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
+/** Whether text is selected in the page: then ⌘C and friends are the browser's, not a scope's. */
+function hasTextSelected(): boolean {
+  const selection = window.getSelection();
+  return selection !== null && !selection.isCollapsed && selection.toString() !== '';
+}
+
 const byChord = new Map<string, CommandId>();
 for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
 const DEFAULT_KEYS = new Map(COMMANDS.map((c) => [c.id, [...c.keys]]));
@@ -409,7 +415,8 @@ export function useShortcuts() {
       const target = event.target instanceof Element ? event.target : null;
       if (id === 'toggleExplorer' && target?.closest('.ProseMirror')) return;
       const scope = SCOPES.get(id);
-      if (scope && (!target?.closest(`[data-command-scope="${scope}"]`) || isTextField(target))) return;
+      if (scope && (!target?.closest(`[data-command-scope="${scope}"]`) || isTextField(target) || hasTextSelected()))
+        return;
       event.preventDefault();
       runCommand(id);
     };

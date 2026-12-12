@@ -464,6 +464,8 @@ export function Canvas({
     const container = box.current;
     if (!container) return;
     container.focus({ preventScroll: true });
+    // Text selected elsewhere (the code panel, say) would keep ⌘C for itself: a press on the canvas lets it go.
+    window.getSelection()?.removeAllRanges();
     setIconOpen(false);
     const at = local(e);
     if (e.button === 1 || (e.button === 0 && space)) {
