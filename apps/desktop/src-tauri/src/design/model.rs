@@ -379,6 +379,16 @@ impl Doc {
     /// Checks that the links between pages and nodes agree and that the node's own fields make sense. The error names
     /// the node and the problem.
     pub fn validate(&self) -> Result<(), String> {
+        if self.pages.is_empty() {
+            return Err("The design has no pages.".into());
+        }
+        let mut page_ids = BTreeSet::new();
+        for page in &self.pages {
+            if !page_ids.insert(page.id.as_str()) {
+                return Err(format!("Page id \"{}\" is used twice.", page.id));
+            }
+        }
+
         // Every place a node id is listed as a child, page lists included, counted once per listing.
         let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
 
@@ -660,7 +670,22 @@ mod tests {
             }),
             &[],
         );
-        assert!(!err(&d).is_empty());
+        assert!(err(&d).contains("cycle"));
+    }
+
+    #[test]
+    fn validate_rejects_no_pages() {
+        let mut d = Doc::new();
+        d.pages.clear();
+        assert!(err(&d).contains("no pages"));
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_page_ids() {
+        let mut d = Doc::new();
+        d.pages.push(d.pages[0].clone());
+        assert!(err(&d).contains("page-1"));
+        assert!(err(&d).contains("twice"));
     }
 
     #[test]

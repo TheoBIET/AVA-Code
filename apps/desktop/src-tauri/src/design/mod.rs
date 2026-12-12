@@ -4,4 +4,5 @@
 // Later tasks use these types; remove this once every one of them is wired up.
 #![allow(dead_code)]
 
+pub mod change;
 pub mod model;
