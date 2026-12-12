@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.5 (2026-12-12)
+
+- **Settings use their width**: every page fills the wider dialog, its sections side by side when there is room (General, Sessions, Editor, AI completion, Terminal, Git, Browser, Simulator, Dictation, Discord…), one column when the window is small.
+- **The views fill the sidebar again**: since exp.4 the rows of a project's views had shrunk to their text.
+- **No orchestrator opening by itself**: opening a project no longer starts an orchestrator session on main (the setting is gone).
+- **Agents to resume are the ones you left**: AVA kept offering agents of projects you had not opened since, at every launch, even after you dismissed them. The list is read once at launch now.
+
 ## 0.6.0-exp.4 (2026-12-12)
 
 - **Views your way**: drag a project's or Home's views to reorder them (full sidebar or folded rail), hide the ones a project does not need (right-click › Hide, or Customize views: a checkbox and a handle per view, Reset to default). New projects show Railway and Cloudflare once connected. A hidden view still opens from ⌘K.
