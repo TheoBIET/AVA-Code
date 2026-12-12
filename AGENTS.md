@@ -41,10 +41,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   by the UI through the `member-run` event and `lib/memberRuns.ts`),
   `bots.rs`: bots (identities) and project teams of members, `launch.rs`: how a member's agent starts (identity,
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
+  members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
   `design/`: the Design view's backend (`design/*.design.json`: model, changes, diff, documents and history, tokens read
   from the repo's CSS, React/HTML codegen, the `design_*` MCP tools on `127.0.0.1:9130/mcp`, screenshots through the UI),
   its UI in `components/design/` and `lib/design/`, and the agent skill `skills/ava-design`,
-  members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
   `memory.rs`: the agents' shared memory, an Obsidian vault Hermes owns (layout from `src-tauri/vault/`, migrated from
   the old `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told),

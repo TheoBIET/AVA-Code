@@ -32,6 +32,9 @@ direction: row|column, gap, padding: [t,r,b,l], align: start|center|end|stretch,
 blur, spread, color }]`, `opacity`, `text`, `font: { family, size, weight }`, `textAlign`, `src`, `fit`
 (cover|contain|fill), `icon` (a Lucide name, e.g. `search`). A child of a flex frame flows; `absolute: true` with `x`
 and `y` places it by hand (or use `layout.mode: none`). Prefer flex to absolute positions: it is what the code gets.
+Also: `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `visible`, `locked`, `iconStroke`, `font.italic`,
+`font.lineHeight`, `font.letterSpacing`, a shadow's `inset`, a fill's `opacity`. `design_update` refuses an unknown
+attribute and lists the known ones.
 
 ## Draw well
 
