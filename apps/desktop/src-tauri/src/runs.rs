@@ -44,6 +44,8 @@ const KEPT: usize = 40;
 const DEFAULT_TIMEOUT_MINUTES: u32 = 30;
 /// Tries after the first, at most.
 pub const MAX_RETRIES: u32 = 3;
+/// Other accounts or agents a run may go on with after usage limits, at most.
+const MAX_FALLBACKS: usize = 3;
 /// The pause before a failed run is tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(20);
 /// What a final message may weigh in `ava.json`; the transcript has it whole.
@@ -167,6 +169,9 @@ pub struct RunSpec {
     /// Claude Code only (`--max-budget-usd`).
     #[serde(default)]
     pub max_budget_usd: Option<f64>,
+    /// On a usage limit, go on at once with another account or agent (limits.rs) instead of failing.
+    #[serde(default)]
+    pub fallback: bool,
 }
 
 /// A run and how it went.
@@ -183,6 +188,9 @@ pub struct Run {
     pub task_id: Option<String>,
     pub title: String,
     pub agent: AgentKind,
+    /// The account id it runs on, when one was chosen or it fell back on one.
+    #[serde(default)]
+    pub account: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -459,6 +467,13 @@ pub(crate) fn entries_of(agent: AgentKind, line: &str) -> Vec<Entry> {
             return vec![entry("attempt", None, format!("Try {n}"))];
         }
         "ava.error" => return vec![entry("error", None, text(&event, "message"))],
+        "ava.fallback" => {
+            return vec![entry(
+                "attempt",
+                None,
+                format!("{} Going on with {}.", text(&event, "message"), text(&event, "to")),
+            )];
+        }
         _ => {}
     }
     if agent == AgentKind::Claude {
@@ -620,6 +635,7 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
         task_id: new.task_id,
         title: new.title.trim().chars().take(120).collect(),
         agent: new.spec.agent,
+        account: new.spec.account.clone().filter(|a| !a.is_empty()),
         model: new.spec.model.clone().filter(|m| !m.trim().is_empty()),
         place: new.spec.place,
         cwd: new.folder.as_ref().map(|f| f.to_string_lossy().into_owned()),
@@ -665,7 +681,8 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
     Ok(run)
 }
 
-/// The run from queue to end, tries included.
+/// The run from queue to end, tries included. A usage limit is not tried again on the same account: the run goes on
+/// with another account or agent when its spec allows it (`fallback`), else it ends and the inbox offers to continue.
 fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
     let Some(live) = live(id) else { return };
     let store = app.state::<Store>();
@@ -680,13 +697,21 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
     // A run given its folder (a pull request's branch) works there; the others find theirs on the first try.
     let mut cwd: Option<PathBuf> = run.cwd.as_ref().map(PathBuf::from);
     let mut last = None;
-    for attempt in 1..=tries {
+    let mut spec = spec.clone();
+    let mut run = run;
+    // The accounts that hit their limit in this run.
+    let mut limited: Vec<(AgentKind, String)> = Vec::new();
+    let mut failures = 0;
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
         if attempt > 1 {
             update(app, id, |r| {
                 r.status = RunStatus::Queued;
                 r.attempt = attempt;
             });
-            if sleep_unless_cancelled(&live, RETRY_AFTER) {
+            // A fallback goes on at once; a failure waits a little.
+            if limited.is_empty() && sleep_unless_cancelled(&live, RETRY_AFTER) {
                 break;
             }
         }
@@ -694,10 +719,73 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
             &transcript,
             &serde_json::json!({"type": "ava.attempt", "attempt": attempt}),
         );
-        let outcome = attempt_once(app, &store, &run, spec, &live, &transcript, &mut cwd);
+        let outcome = attempt_once(app, &store, &run, &spec, &live, &transcript, &mut cwd);
+        let hit = matches!(outcome.status, RunStatus::Failed)
+            .then(|| usage_limit(&outcome))
+            .flatten();
+        if let Some(message) = hit {
+            let project = run.project_id.as_deref();
+            let account = crate::agents::account_id_for(&store, spec.agent, spec.account.as_deref(), project);
+            limited.push((spec.agent, account.clone()));
+            let next = if spec.fallback && limited.len() <= MAX_FALLBACKS {
+                app.try_state::<crate::usage::UsageState>().and_then(|usage| {
+                    crate::limits::fallbacks(&store, &usage, project, spec.agent, Some(&account))
+                        .into_iter()
+                        .find(|f| !limited.contains(&(f.agent, f.account_id.clone())))
+                })
+            } else {
+                None
+            };
+            let Some(next) = next else {
+                // Nobody to go on with: the inbox offers to continue by hand.
+                if let Some(dir) = &cwd {
+                    crate::limits::record(
+                        app,
+                        run.project_id.clone(),
+                        dir.to_string_lossy().into_owned(),
+                        spec.agent,
+                        None,
+                        Some(account),
+                        message,
+                    );
+                }
+                last = Some(outcome);
+                break;
+            };
+            append(
+                &transcript,
+                &serde_json::json!({
+                    "type": "ava.fallback",
+                    "message": message,
+                    "from": spec.agent,
+                    "agent": next.agent,
+                    "to": next.label,
+                }),
+            );
+            let from = spec.agent.name();
+            if next.agent != spec.agent {
+                // Models and efforts are each agent's own.
+                spec.model = None;
+                spec.effort = None;
+            }
+            spec.agent = next.agent;
+            spec.account = Some(next.account_id.clone());
+            if !run.prompt.contains(crate::limits::RETRY_NOTE_MARK) {
+                run.prompt = crate::limits::retry_prompt(&run.prompt, from);
+            }
+            let (agent, account) = (next.agent, next.account_id);
+            update(app, id, |r| {
+                r.agent = agent;
+                r.account = Some(account);
+                r.model = None;
+            });
+            last = Some(outcome);
+            continue;
+        }
         let again = matches!(outcome.status, RunStatus::Failed | RunStatus::TimedOut) && !outcome.tally.limit;
         last = Some(outcome);
-        if !again {
+        failures += 1;
+        if !again || failures >= tries {
             break;
         }
     }
@@ -731,6 +819,14 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
             Some(status.word().to_owned()),
         );
     }
+}
+
+/// The usage limit a failed try ended on, as the agent said it: in its error, its last message or its stderr.
+fn usage_limit(outcome: &Outcome) -> Option<String> {
+    [outcome.error.as_deref(), outcome.tally.result.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(crate::limits::detect)
 }
 
 /// Sleeps `wait` unless the run is cancelled meanwhile; true when it was.
@@ -1143,10 +1239,34 @@ pub async fn run_transcript(store: State<'_, Store>, id: String) -> Result<Vec<E
         .ok_or("This run is gone.")?;
     let path = transcript_path(&store, &id);
     crate::github::blocking(move || {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        Ok(text.lines().flat_map(|line| entries_of(agent, line)).collect())
+        Ok(transcript_entries(
+            agent,
+            &std::fs::read_to_string(&path).unwrap_or_default(),
+        ))
     })
     .await
+}
+
+/// A transcript's entries, `agent` being the run's last: a run that fell back on another agent reads each part with
+/// the agent that wrote it.
+fn transcript_entries(agent: AgentKind, text: &str) -> Vec<Entry> {
+    let switch = |line: &str, key: &str| {
+        let event = serde_json::from_str::<Value>(line).ok()?;
+        if event.get("type").and_then(Value::as_str) != Some("ava.fallback") {
+            return None;
+        }
+        serde_json::from_value::<AgentKind>(event.get(key)?.clone()).ok()
+    };
+    let mut current = text.lines().find_map(|l| switch(l, "from")).unwrap_or(agent);
+    text.lines()
+        .flat_map(|line| {
+            let entries = entries_of(current, line);
+            if let Some(next) = switch(line, "agent") {
+                current = next;
+            }
+            entries
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1318,6 +1438,7 @@ mod tests {
             task_id: None,
             title: id.into(),
             agent: AgentKind::Claude,
+            account: None,
             model: None,
             place: Place::Project,
             cwd: None,
@@ -1336,6 +1457,34 @@ mod tests {
             turns: None,
             conversation: None,
         }
+    }
+
+    #[test]
+    fn a_run_that_fell_back_reads_each_agents_part() {
+        let text = [
+            r#"{"type":"ava.attempt","attempt":1}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Half done."}]}}"#,
+            r#"{"type":"ava.fallback","message":"You've hit your limit · resets 3pm","from":"claude","agent":"codex","to":"Codex"}"#,
+            r#"{"type":"ava.attempt","attempt":2}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"All done."}}"#,
+        ]
+        .join("\n");
+        let entries = transcript_entries(AgentKind::Codex, &text);
+        let said: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "Try 1",
+                "Half done.",
+                "You've hit your limit · resets 3pm Going on with Codex.",
+                "Try 2",
+                "All done."
+            ]
+        );
+        assert_eq!(
+            crate::limits::detect("Claude AI usage limit reached|1765540800").as_deref(),
+            Some("Claude AI usage limit reached|1765540800")
+        );
     }
 
     #[test]

@@ -1414,6 +1414,7 @@ export function sampleInbox(): InboxItem[] {
     folder: null,
     url: null,
     messageId: null,
+    account: null,
     snoozedUntil: null,
     ...extra,
   });
@@ -1478,6 +1479,19 @@ export function sampleInbox(): InboxItem[] {
         who: agent('codex'),
         folder: `${SESSIONS}/halden-store/partial-refunds`,
         url: 'https://github.com/halden/payments-api/pull/91',
+      },
+    ),
+    item(
+      'limit:idempotency-keys',
+      'limitHit',
+      'sample-checkout',
+      't2',
+      36 * minute,
+      'You’ve hit your limit · resets 6pm (Europe/Paris)',
+      {
+        who: agent('claude'),
+        folder: `${SESSIONS}/halden-store/idempotency-keys`,
+        account: 'claude-default',
       },
     ),
     item(

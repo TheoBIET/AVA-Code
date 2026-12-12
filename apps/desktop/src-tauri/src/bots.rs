@@ -813,6 +813,7 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
             "- Write only in the folders above; other members' memory is yours to read.\n\
              - A fact true for every project: a proposal in inbox/.\n",
         );
+        out.push_str(&format!("- {}\n", crate::memory::OWN_MEMORY_RULE));
     }
     out
 }

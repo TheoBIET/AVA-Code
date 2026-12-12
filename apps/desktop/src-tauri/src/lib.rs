@@ -37,6 +37,7 @@ mod inbox;
 mod inline_edit;
 mod integrations;
 mod launch;
+mod limits;
 mod lint;
 mod logging;
 mod lsp;
@@ -47,6 +48,7 @@ mod manifest;
 mod mcp;
 mod memory;
 mod memory_graph;
+mod memory_import;
 mod pricing;
 mod profile;
 mod projects;
@@ -583,6 +585,10 @@ pub fn run() {
             home_chat::home_chat_delete,
             memory::pick_vault,
             memory::project_memory,
+            memory_import::claude_memories,
+            memory_import::import_claude_memories,
+            limits::limit_fallbacks,
+            limits::limit_handover,
             memory::read_note,
             memory::write_note,
             memory::vault_notes,

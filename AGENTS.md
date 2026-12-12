@@ -51,6 +51,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
   `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
   indexes written by the nightly consolidation, role `curator`),
+  `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limits.rs`: usage limits (detection, the
+  accounts to go on with, the handover prompt),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `home_chat.rs`: Home's chat, the conversations with the lead (the user's own Claude Code or Codex across every

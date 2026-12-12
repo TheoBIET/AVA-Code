@@ -794,6 +794,83 @@ pub fn launch_with(
     }
 }
 
+/// The account id `launch_with` starts the agent on: `account` when still there, else the project's, else the active one.
+pub fn account_id_for(store: &Store, kind: AgentKind, account: Option<&str>, project_id: Option<&str>) -> String {
+    if let Some(id) = account.filter(|id| !id.is_empty())
+        && find_account(store, id).is_ok_and(|a| a.kind == kind)
+    {
+        return id.to_owned();
+    }
+    let key = format!("agents.{}.account", kind.slug());
+    let chosen = project_id.and_then(|id| {
+        store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.settings.get(&key)?.as_str().map(str::to_owned))
+        })
+    });
+    chosen
+        .or_else(|| store.read(|d| d.settings.active_agents.get(kind).cloned()))
+        .filter(|id| find_account(store, id).is_ok())
+        .unwrap_or_else(|| kind.default_account_id().to_owned())
+}
+
+/// Every account of the agents that can take work over (Claude Code, Codex, installed), with its quota's fullest
+/// window: what a usage limit falls back on (limits.rs).
+pub fn fallback_candidates(
+    added: &[AgentAccount],
+    data_dir: &Path,
+    usage: &UsageState,
+) -> Vec<crate::limits::Candidate> {
+    [AgentKind::Claude, AgentKind::Codex]
+        .into_iter()
+        .filter(|&kind| find_command(kind).is_some())
+        .flat_map(|kind| {
+            let accounts = all_accounts(kind, added);
+            let several = accounts.len() > 1;
+            accounts.into_iter().map(move |account| {
+                let quota = match kind {
+                    AgentKind::Claude => quota::claude(data_dir, account.is_default, &account.home),
+                    _ => usage.codex_quota(&account.home),
+                };
+                let identity = match kind {
+                    AgentKind::Claude => claude_identity(&account.home, account.is_default),
+                    _ => codex_identity(&account.home),
+                };
+                let who = identity.email.clone().unwrap_or_else(|| account.label.clone());
+                crate::limits::Candidate {
+                    agent: kind,
+                    label: if several {
+                        format!("{} · {who}", kind.name())
+                    } else {
+                        kind.name().to_owned()
+                    },
+                    account_id: account.id,
+                    signed_in: identity.signed_in,
+                    used_percent: quota.and_then(|q| q.windows.iter().map(|w| w.used_percent).reduce(f64::max)),
+                }
+            })
+        })
+        .collect()
+}
+
+/// Claude Code's config folders: the default one (and `CLAUDE_CONFIG_DIR` when AVA was started with one), then each
+/// added account's. Where its transcripts and its auto-memory are.
+pub fn claude_config_dirs(store: &Store) -> Vec<PathBuf> {
+    let added = store.read(|d| d.settings.agent_accounts.clone());
+    let mut dirs: Vec<PathBuf> = all_accounts(AgentKind::Claude, &added)
+        .into_iter()
+        .map(|a| a.home)
+        .collect();
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+        && !dirs.contains(&dir)
+    {
+        dirs.insert(1, dir);
+    }
+    dirs
+}
+
 /// How to start the agent with each of its accounts, the default one first: for what every account's config needs.
 pub fn every_launch(store: &Store, kind: AgentKind) -> Vec<(PathBuf, Vec<EnvChange>)> {
     let added = store.read(|d| d.settings.agent_accounts.clone());

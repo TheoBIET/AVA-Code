@@ -1,6 +1,7 @@
 import { AGENT_NAMES } from '@ava/ui/types.ts';
 
 import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
+import { type LimitHit, resetsOf } from './limitState';
 import type { SessionState } from './sessionActivity';
 
 /*
@@ -9,7 +10,7 @@ import type { SessionState } from './sessionActivity';
  */
 
 /** The kinds in the order the inbox groups them: what blocks an agent first. */
-export const KINDS: InboxKind[] = ['question', 'blocker', 'ciFailed', 'stopped', 'review', 'mention'];
+export const KINDS: InboxKind[] = ['question', 'blocker', 'limitHit', 'ciFailed', 'stopped', 'review', 'mention'];
 
 export const KIND_LABELS: Record<InboxKind, string> = {
   question: 'Questions',
@@ -18,6 +19,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   review: 'Ready for review',
   mention: 'Mentions',
   ciFailed: 'CI failed',
+  limitHit: 'Usage limits',
 };
 
 export type Grouping = 'project' | 'kind';
@@ -133,6 +135,8 @@ export function headline(item: InboxItem): string {
       return item.messageId ? `${who} wrote to you` : `${who} mentioned you`;
     case 'ciFailed':
       return item.taskKey ? `CI failed on ${item.taskKey}` : 'CI failed on a pull request';
+    case 'limitHit':
+      return `${who} hit its usage limit`;
   }
 }
 
@@ -162,7 +166,23 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   blocker: { label: 'Resolved', detail: 'Tell the bot it can go on' },
   mention: { label: 'Done', detail: 'Mark it handled' },
   ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
+  limitHit: { label: 'Continue', detail: 'Hand the work over to another account or agent, in the same folder' },
 };
+
+/** A usage-limit item as the handover reads it (`lib/limits.ts`). */
+export function limitHitOf(item: InboxItem): LimitHit | null {
+  if (item.kind !== 'limitHit' || !item.folder) return null;
+  return {
+    folder: item.folder,
+    projectId: item.projectId,
+    agent: item.who?.runtime ?? 'claude',
+    account: item.account ?? null,
+    message: item.summary,
+    resets: resetsOf(item.summary),
+    at: item.at,
+    taskId: item.taskId,
+  };
+}
 
 /** Where a task goes once its review is accepted: in review → waiting for merge (with a pull request) or done; work
  * in progress with a pull request opened → in review. */

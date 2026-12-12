@@ -1551,7 +1551,7 @@ function Card({
       )}
       {claim && <ClaimChip claim={claim} />}
       {chips.length > 0 && <span className="flex flex-wrap gap-1">{chips}</span>}
-      {agents.length > 0 && <AgentLine agents={agents} />}
+      {agents.length > 0 && <AgentLine agents={agents} projectId={project.id} />}
       <ProgressEdge progress={progress} />
     </div>
   );

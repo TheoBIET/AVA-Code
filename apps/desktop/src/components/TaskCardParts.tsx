@@ -1,4 +1,4 @@
-import { Check, SlidersHorizontal } from 'lucide-react';
+import { Check, Gauge, SlidersHorizontal } from 'lucide-react';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
 import {
   type AgentProcess,
   type CardField,
@@ -21,6 +22,7 @@ import {
   api,
 } from '@/lib/api';
 import { foregroundInterval } from '@/lib/interval';
+import { limitLabel } from '@/lib/limits';
 import { native } from '@/lib/native';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
@@ -30,6 +32,7 @@ import { useBots, useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { assigneeItems, useEveryone } from './Assignees';
+import { ContinueOnButton } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
 
@@ -200,12 +203,36 @@ const URGENCY: Record<TaskAgentStatus, number> = { waiting: 0, stopped: 1, worki
  * Waiting for you, the line takes the amber tint. With several agents, the most pressing shows and the others count;
  * a click opens its session, or lists them all.
  */
-export function AgentLine({ agents }: { agents: TaskAgent[] }) {
+export function AgentLine({ agents, projectId }: { agents: TaskAgent[]; projectId: string }) {
   const { onOpenAgent } = useCardDisplay();
   const { openMenuAt } = useOverlay();
+  const limits = useLimitHits();
   const sorted = [...agents].sort((a, b) => URGENCY[a.status] - URGENCY[b.status]);
   const lead = sorted[0];
   if (!lead) return null;
+  // An agent stopped by a usage limit: the way on, on the card.
+  const limited = sorted.find((a) => a.path && limits.has(a.path));
+  const hit = limited?.path ? limits.get(limited.path) : undefined;
+  if (limited && hit)
+    return (
+      <div
+        title={hit.message}
+        className="-mx-3 mt-0.5 -mb-[11px] flex min-w-0 items-center gap-2 rounded-b-plate bg-warning/10 py-1.5 pr-1.5 pl-3 text-xs text-warning shadow-[0_-1px_0_var(--color-border)]"
+      >
+        <Gauge className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate" title={limitLabel(hit)}>
+          Limit hit
+        </span>
+        <ContinueOnButton
+          hit={hit}
+          projectId={projectId}
+          taskId={limited.taskId}
+          variant="ghost"
+          label="Continue"
+          className="h-6 shrink-0 px-1.5 text-xs text-foreground"
+        />
+      </div>
+    );
   const since = elapsedLabel(lead.since);
 
   const only = sorted.length === 1 ? lead : null;

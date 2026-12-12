@@ -1090,7 +1090,7 @@ fn name_of(dir: &Path) -> String {
 }
 
 /// `~/ava/sessions/<folder name>`.
-fn sessions_root(root: &Path) -> PathBuf {
+pub(crate) fn sessions_root(root: &Path) -> PathBuf {
     agents::home().join("ava").join("sessions").join(name_of(root))
 }
 

@@ -12,6 +12,13 @@ vault, <vault>"). Without that line there is no memory to keep: skip this skill.
 The vault's `AGENTS.md` and its `vault-memory` skill (`skills/vault-memory/SKILL.md`) are the rules; follow them where
 they say more than this. Your role id is `claude-code` (or `codex`). Everything you write in the vault is in English.
 
+## The vault is your memory
+
+In the sessions AVA starts, your built-in memory is off (Claude Code's auto-memory, Codex's memories): what you learn
+about a project goes to the vault, where every agent and the person read it, and nowhere else. Keep only personal
+preferences about the user (how they like to work, their language, their tools) in your user-level instructions
+(`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`). Never copy a project fact there, and never write one twice.
+
 ## Read
 
 Before large work, read `shared/MEMORY.md` (what holds for every project), then the project's index

@@ -161,5 +161,6 @@ export function defaultSpec(home: boolean): RunSpec {
     retries: 0,
     maxTurns: null,
     maxBudgetUsd: null,
+    fallback: false,
   };
 }
