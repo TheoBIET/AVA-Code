@@ -3,5 +3,5 @@
   "version": "0.0.0",
   "private": true,
   "description": "Shared TypeScript configurations",
-  "license": "UNLICENSED"
+  "license": "FSL-1.1-ALv2"
 }

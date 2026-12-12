@@ -3,7 +3,7 @@
   "version": "0.6.0-exp.2",
   "private": true,
   "description": "Project hub for project managers: projects, their services and the repositories behind them",
-  "license": "UNLICENSED",
+  "license": "FSL-1.1-ALv2",
   "author": "Théo BIET",
   "scripts": {
     "build": "turbo run build",
