@@ -14,7 +14,12 @@ type Props = {
   projectId: string;
   /** The design file, for image URLs. */
   file: string;
+  /** How deep this node is; a corrupt design that loops stops here. */
+  depth?: number;
 };
+
+/** The deepest nesting drawn. */
+const MAX_DEPTH = 64;
 
 /** Image URLs by `src`, kept for the session: the backend answers with the whole file as a data URL. */
 const assetUrls = new Map<string, Promise<string>>();
@@ -39,10 +44,10 @@ const pascal = (name: string) =>
     .join('');
 
 /** Whether `id` and everything below it is the very same objects in both documents. */
-function sameSubtree(a: Doc, b: Doc, id: string): boolean {
+function sameSubtree(a: Doc, b: Doc, id: string, depth = 0): boolean {
   const x = a.nodes[id];
   if (x !== b.nodes[id]) return false;
-  return !x || (x.children ?? []).every((child) => sameSubtree(a, b, child));
+  return !x || depth >= MAX_DEPTH || (x.children ?? []).every((child) => sameSubtree(a, b, child, depth + 1));
 }
 
 /** Whether the node's parent (what its sizing depends on) is the same object in both documents. */
@@ -85,9 +90,9 @@ function Image({
 
 /** One node of a design as a real element with the CSS the exported code would have, and its children below it. */
 export const NodeView = memo(
-  function NodeView({ doc, id, tokens, mode, projectId, file }: Props) {
+  function NodeView({ doc, id, tokens, mode, projectId, file, depth = 0 }: Props) {
     const node = doc.nodes[id];
-    if (!node || node.visible === false) return null;
+    if (!node || node.visible === false || depth > MAX_DEPTH) return null;
     const parent = node.parent ? (doc.nodes[node.parent] ?? null) : null;
     const children = (node.children ?? []).filter((c) => doc.nodes[c]?.visible !== false && doc.nodes[c]);
     const hasAbsolute = children.some((c) => doc.nodes[c]?.absolute);
@@ -113,7 +118,16 @@ export const NodeView = memo(
         return (
           <div data-node-id={id} style={style}>
             {children.map((c) => (
-              <NodeView key={c} doc={doc} id={c} tokens={tokens} mode={mode} projectId={projectId} file={file} />
+              <NodeView
+                key={c}
+                doc={doc}
+                id={c}
+                tokens={tokens}
+                mode={mode}
+                projectId={projectId}
+                file={file}
+                depth={depth + 1}
+              />
             ))}
           </div>
         );

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { fontFamiliesOf } from './fonts';
 import { nodeStyle } from './style';
 import { mergeTokens, resolveValue, type TokenSet } from './tokens';
-import type { Node } from './types';
+import type { Doc, Node } from './types';
 
 const none: TokenSet = { light: {}, dark: {} };
 const frame = (over: Partial<Node> = {}): Node => ({ id: 'f', type: 'frame', ...over });
@@ -180,5 +181,26 @@ describe('nodeStyle', () => {
   it('makes a frame with absolute children a positioning context', () => {
     expect(nodeStyle(frame({ layout: { mode: 'flex' } }), null, none, 'light', true).position).toBe('relative');
     expect(nodeStyle(frame({ layout: { mode: 'flex' } }), null, none, 'light').position).toBeUndefined();
+  });
+});
+
+describe('fontFamiliesOf', () => {
+  const text = (id: string, family: string): Node => ({ id, type: 'text', font: { family, size: 12, weight: 400 } });
+  it('resolves tokens, takes the first family and drops generics', () => {
+    const doc: Doc = {
+      version: 1,
+      pages: [],
+      tokens: { light: {}, dark: {} },
+      nodes: {
+        a: text('a', 'var(--font-sans)'),
+        b: text('b', "'Playfair Display', serif"),
+        c: text('c', 'system-ui'),
+        d: text('d', 'var(--missing)'),
+        e: text('e', 'Inter'),
+        f: { id: 'f', type: 'rect' },
+      },
+    };
+    const t: TokenSet = { light: { 'font-sans': "'Inter', ui-sans-serif, sans-serif" }, dark: {} };
+    expect(fontFamiliesOf(doc, t, 'light')).toEqual(['Inter', 'Playfair Display']);
   });
 });
