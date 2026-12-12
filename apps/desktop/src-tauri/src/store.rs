@@ -14,7 +14,6 @@ use crate::github;
 use crate::manifest::{Manifest, Workspace};
 use crate::profile::Profile;
 use crate::repo::Repo;
-use crate::status::KeepAwake;
 use crate::tasks::Task;
 
 /// What a file holds beyond the fields of the struct reading it.
@@ -66,11 +65,6 @@ pub struct Settings {
     pub agent_accounts: Vec<AgentAccount>,
     #[serde(default)]
     pub active_agents: ActiveAccounts,
-    /// Set when the user turns Claude quota tracking off; it is on by default.
-    #[serde(default)]
-    pub claude_quota_off: bool,
-    #[serde(default)]
-    pub keep_awake: KeepAwake,
     /// The user's page: its layout and the words shown in place of GitHub's.
     #[serde(default)]
     pub profile: Profile,

@@ -21,6 +21,7 @@ import {
 import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
 
 import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
+import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import {
   ESTIMATES,
@@ -160,18 +161,13 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
   { id: 'due', label: 'Due', width: '80px', key: ({ task }) => task.due ?? null },
 ];
 
-const COLUMNS_KEY = 'taskList.columns';
+/** The list's sort, kept on this Mac (the columns are a setting, `TASK_LIST_COLUMNS_KEY`). */
 const SORT_KEY = 'taskList.sort';
 const ALL_COLUMNS = COLUMN_DEFS.map((c) => c.id);
 
-function loadColumns(): ColumnId[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null');
-    if (Array.isArray(saved)) return ALL_COLUMNS.filter((id) => saved.includes(id));
-  } catch {
-    // The defaults.
-  }
-  return ALL_COLUMNS;
+/** The columns settings.json names, in the list's order; all of them when it names none. */
+function columnsOf(saved: unknown): ColumnId[] {
+  return Array.isArray(saved) ? ALL_COLUMNS.filter((id) => saved.includes(id)) : ALL_COLUMNS;
 }
 
 function loadSort(): Sort {
@@ -253,14 +249,13 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
   const picked = project.tasks.filter((t) => selected.has(t.id));
   const readOnly = useReadOnly();
   const { openMenu } = useOverlay();
-  const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
+  const columns = columnsOf(useSettingValue(TASK_LIST_COLUMNS_KEY));
   const [sort, setSort] = useState<Sort>(loadSort);
   const showColumn = (id: ColumnId, on: boolean) =>
-    setColumns((list) => {
-      const next = ALL_COLUMNS.filter((c) => (c === id ? on : list.includes(c)));
-      localStorage.setItem(COLUMNS_KEY, JSON.stringify(next));
-      return next;
-    });
+    void setSetting(
+      TASK_LIST_COLUMNS_KEY,
+      ALL_COLUMNS.filter((c) => (c === id ? on : columns.includes(c))),
+    );
   // Ascending, descending, then the board's order.
   const sortBy = (by: SortId) =>
     setSort((now) => {

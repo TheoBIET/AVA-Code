@@ -141,16 +141,11 @@ pub fn keep_awake_status(awake: State<'_, Awake>) -> KeepAwakeStatus {
 
 #[tauri::command]
 pub fn set_keep_awake(
-    store: State<'_, Store>,
     awake: State<'_, Awake>,
     settings: State<'_, crate::user_settings::SettingsPath>,
     mode: KeepAwake,
 ) -> Result<KeepAwakeStatus> {
-    store.write(|d| {
-        d.settings.keep_awake = mode;
-        Ok(())
-    })?;
-    crate::user_settings::publish(&settings, &store)?;
+    crate::user_settings::save_keep_awake(&settings, mode)?;
     awake.set(mode);
     Ok(awake.status())
 }

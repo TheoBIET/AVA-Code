@@ -221,8 +221,7 @@ pub fn run() {
             let store = store::Store::open(dir.join("ava.json"))?;
             let settings = user_settings::SettingsPath(dir.join("settings.json"));
             // Keep awake, quota tracking and agent accounts live in settings.json: moved there once, then read.
-            let keep_awake =
-                user_settings::migrate(&settings, &store).unwrap_or_else(|| store.read(|d| d.settings.keep_awake));
+            let keep_awake = user_settings::migrate(&settings, &store);
             app.manage(store);
             app.manage(settings);
             app.manage(usage::UsageState::default());
@@ -245,7 +244,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let store = handle.state::<store::Store>();
-                quota::enable_by_default(&store);
+                quota::enable_by_default(&store, &handle.state::<user_settings::SettingsPath>());
                 folders::detect_paths(&store);
                 integrations::forget_claude_servers(&store);
             });

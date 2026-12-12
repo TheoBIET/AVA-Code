@@ -82,6 +82,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - Data lives in one JSON file in the app data dir (`ava.json`). New fields get `#[serde(default)]` so old files load.
 - The Rust backend owns the data; the UI never writes files itself. `ava.json` holds no token: GitHub calls take one
   from `gh auth token` each time, and integrations' keys live in the macOS keychain (`integrations/`).
+- Preferences go in `settings.json` (`setSetting`/`useSettingValue` in `lib/appearance.ts`, starter keys in
+  `user_settings.rs`), a project's overrides of them in `Project.settings`; `ava.json` holds data, not preferences;
+  localStorage only what may be lost without anyone minding (view state, sizes, caches as `lib/cache.ts`).
 - Every multi-line text field is a `MarkdownEditor` (Tiptap), stored as Markdown. No `<textarea>`.
   A note of the vault opens in `NoteEditor`, which keeps its YAML properties out of the editor.
 - Visual identity follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
