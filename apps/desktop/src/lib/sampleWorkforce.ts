@@ -113,6 +113,26 @@ export function withTeams(projects: Project[]): Project[] {
       },
       assignees: { t1b: 'm-dev', t1c: 'm-pay', t2: 'm-review', t3: 'm-pay', t6: 'm-qa', t1c1: 'm-qa' },
     },
+    // AVA Code's own team, in the dogfood demo: Claude builds, Codex reviews.
+    'sample-ava': {
+      team: {
+        bots: [],
+        members: [
+          member('m-ava-dev', 'bot-dev', 'claude', { autonomy: 'full' }),
+          member('m-ava-review', 'bot-review', 'codex'),
+          member('m-ava-qa', 'bot-qa', 'claude'),
+          member('m-ava-arch', 'bot-arch', 'claude', { enabled: false }),
+        ],
+      },
+      assignees: {
+        'ava-1': 'm-ava-dev',
+        'ava-2': 'm-ava-dev',
+        'ava-7': 'm-ava-qa',
+        'ava-8': 'm-ava-qa',
+        'ava-9': 'm-ava-review',
+        'ava-10': 'm-ava-dev',
+      },
+    },
     'sample-tidewater': {
       team: { bots: [], members: [member('m-tide-dev', 'bot-dev', 'codex')] },
       assignees: { 'm-t1': 'm-tide-dev' },

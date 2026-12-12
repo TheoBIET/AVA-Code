@@ -16,6 +16,7 @@ import { keep, peek } from '@/lib/cache';
 import { formatAgo, formatCost } from '@/lib/format';
 import { useCatalog } from '@/lib/integrations';
 import { optimistic } from '@/lib/optimistic';
+import { MACHINE } from '@/lib/platform';
 
 import { Logo, useLogos } from './IntegrationsSettings';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -139,7 +140,7 @@ export function HermesConfiguration() {
               Hermes Agent (Nous Research) can orchestrate every project from here: it owns the agents’ memory vault,
               runs scheduled jobs and answers on Discord or Telegram. AVA Code installs it in Docker, as a pinned
               version, with its data in a volume, the memory vault when one is set (Memory tab), and its dashboard on
-              this Mac only.
+              this {MACHINE} only.
             </p>
             <VersionPicker
               versions={versions}
@@ -254,7 +255,8 @@ function SetUpCard({ install, busy, onSetUp }: { install: HermesInstall; busy: b
           : ''}
         Makes Hermes AVA’s orchestrator: the Webapp, full screen here, with a sign-in of its own; AVA’s persona if it
         still has Hermes’s stock one; a first meeting where it asks you about yourself; its unrelated skills, plugins
-        and kanban off; the GitHub CLI with this Mac’s account. Safe to run again: your own persona and memory stay.
+        and kanban off; the GitHub CLI with this {MACHINE}’s account. Safe to run again: your own persona and memory
+        stay.
       </p>
       <button
         type="button"

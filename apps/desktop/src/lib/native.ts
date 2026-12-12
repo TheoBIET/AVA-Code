@@ -22,11 +22,13 @@ export async function terminalOpen(
   onData: (bytes: Uint8Array) => void,
   /** A team member: it runs on its own runtime, as itself. */
   member: string | null = null,
+  /** An agent's start: the watchdog's ticket (`lib/watchdog.ts`). */
+  ticket: number | null = null,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output });
+  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket });
 }
 
 /** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
@@ -62,6 +64,8 @@ export type ChatStart = {
   /** The model and reasoning effort picked in the chat; null leaves the agent's own. */
   model: string | null;
   effort: string | null;
+  /** The watchdog's ticket (`lib/watchdog.ts`). */
+  ticket: number | null;
 };
 
 export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {
@@ -76,8 +80,22 @@ export const chatAnswer = (id: number, request: string, allow: boolean, always: 
   invoke<void>('chat_answer', { id, request, allow, always });
 export const chatInterrupt = (id: number) => invoke<void>('chat_interrupt', { id });
 export const chatClose = (id: number) => invoke<void>('chat_close', { id });
-export const chatHistory = (chatId: string) =>
-  native ? invoke<ChatEvent[]>('chat_history', { chatId }) : Promise.resolve<ChatEvent[]>([]);
+/**
+ * A chat's transcript. With none yet, a chat continuing a Claude Code conversation (begun in a terminal) gets that
+ * conversation's own log.
+ */
+export const chatHistory = (
+  chatId: string,
+  from: { projectId: string; agent: string; conversation: string | null } | null = null,
+) =>
+  native
+    ? invoke<ChatEvent[]>('chat_history', {
+        chatId,
+        projectId: from?.projectId ?? null,
+        agent: from?.agent ?? null,
+        conversation: from?.conversation ?? null,
+      })
+    : Promise.resolve<ChatEvent[]>([]);
 
 // Browser tabs.
 
@@ -99,6 +117,24 @@ export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' 
 export const browserGo = (label: string, action: BrowserAction, url?: string) =>
   invoke<void>('browser_go', { label, action, url: url ?? null });
 export const browserClose = (label: string) => (native ? invoke<void>('browser_close', { label }) : Promise.resolve());
+
+/**
+ * Runs `body`, the body of a function, in a browser tab's page and gives back what it returns (through JSON; null when
+ * the page did not answer). In a plain browser the tab is an iframe: only a page of this app's own can be reached.
+ */
+export async function browserEval<T>(label: string, body: string): Promise<T | { error: string } | null> {
+  if (native) return invoke<T | { error: string } | null>('browser_eval', { label, body });
+  const page = document.querySelector<HTMLIFrameElement>(`iframe[data-browser="${CSS.escape(label)}"]`)?.contentWindow;
+  try {
+    const evaluate: unknown = page && Reflect.get(page, 'eval');
+    if (typeof evaluate !== 'function') return null;
+    const value: unknown = evaluate.call(page, `(() => { ${body}\n})()`);
+    const parsed: T | null = JSON.parse(JSON.stringify(value ?? null));
+    return parsed;
+  } catch (e) {
+    return { error: String(e) };
+  }
+}
 
 export function onBrowserEvent(handler: (event: BrowserEvent) => void): Promise<UnlistenFn> {
   if (!native) return Promise.resolve(() => {});

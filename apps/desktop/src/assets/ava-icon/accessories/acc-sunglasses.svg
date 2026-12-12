@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Midnight sunglasses</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M159 244L240 252L237 328Q206 367 174 334ZM250 237L341 225L335 328Q293 371 257 328Z" fill="#24233f" stroke="#c7bce9" stroke-width="3"/>
+<path d="M240 257l11 -8M159 249l-12 -6M341 230l10 -5" fill="none" stroke="#302447" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M179 284l24 2M273 285l29 -7" fill="none" stroke="#a1ddeb" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

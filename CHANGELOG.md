@@ -20,6 +20,115 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0 (2026-12-12)
+
+AVA Code is now the collaborative agentic OS: any agent, one board, one memory. Everything tried on the experimental
+channel since 0.4.0. New website: https://meetava.dev.
+
+### New
+
+- **Orchestrators**: each project with a folder gets an Orchestrator session on main that leads its board and team:
+  it creates and gives tasks, and starts, stops and restarts members, each in a session of its own on its task. Agents
+  start members themselves (`start_member`, `stop_member` on the boards' MCP server); a task the orchestrator or
+  Hermes gives starts its member at once.
+- **Annotate the page for your agent**: in the built-in browser, Select (⇧⌘C), click elements, type what should
+  change; the Notes panel shows each element and, on React, Vue or Svelte dev builds, its component and file:line.
+  Send pastes them all in one message into the session's agent.
+- **Resource watchdog**: when CPU or memory is critical, new agents wait in line ("Waiting for resources", Start
+  anyway, Cancel) and start one by one when there is room again. The status bar shows the state and the queue;
+  Settings › Sessions › Resource watchdog sets the limits.
+- **Railway as a canvas**: services, databases and volumes with their references, environments, deployments with
+  failures in red, Build and Deploy logs that follow live, "Copy for an agent", Redeploy, Restart and Roll back,
+  metrics; failing services on the Overview.
+- **Cloudflare tab**: the project's zone (overview, traffic, SSL/TLS, Always use HTTPS, Development mode, cache purge),
+  DNS records, R2 buckets and files, Workers & Pages deployments.
+- **AVA, the mascot**: it breathes, blinks and follows your pointer on Home, sleeps in an empty Code tab and thinks
+  while an icon is drawn. Settings › Appearance › App icon has 30 AVA icons and a builder (background, body, eyes,
+  accessories) for the Dock.
+- **Code tab, full height**: the tab strip is the top row, + follows the last tab, and an empty pane offers Go to file,
+  Search in files, a terminal, the browser, the simulator and every installed agent.
+- **Sync server console**: the sync server's page is a full console for its owner and admins (overview, projects,
+  people, costs, activity, settings). When a server collects it, AVA reports what your agents spend in its shared
+  projects (tokens and estimated cost per day, never what they write).
+
+### Changed
+
+- **Integrations' keys** live in `~/.ava/config.json`, readable by you only, instead of the macOS keychain: no more
+  password in every terminal. Keys saved before move there when first read. They now work on Linux too.
+- **Team**: a member the orchestrator starts works in its own session; started without a task, it reads its messages
+  and gets to work.
+- **Chat**: a conversation moved from the terminal to the chat shows everything said in the terminal; its side panel's
+  Terminal opens again, and files outside the project open read-only.
+- **Sessions**: opening a session clears its bell; in a project of several repositories, each session shows its
+  repository.
+- **Linux**: texts say "this computer" and "the system" where macOS says Mac.
+
+### Fixed
+
+- Resuming many agents after a restart: the list scrolls and its buttons stay in reach (Choose all / none, Esc).
+
+### Removed
+
+- The Open in Cursor button in the project's title bar.
+
+## 0.5.0-exp.11 (2026-12-11)
+
+- **Resuming many agents**: when AVA restarts with a long list of agents at work, the list scrolls and Not now / Resume stay in reach; Choose all / none, and Esc for Not now.
+- **Demo**: the browser demo's agents now take board tasks, work in their own session, open a pull request and move the card to review; the orchestrator starts members; Hermes answers across projects. They play the website's new end-to-end clips.
+- **Website and README**: AVA Code, the collaborative agentic OS, at meetava.dev: a live board demo, end-to-end clips and AVA in the hero.
+
+## 0.5.0-exp.10 (2026-12-11)
+
+- **Sync server console**: the sync server's page is now a full console, in AVA's look, for the server's owner and admins. **Overview**: shared projects, people, open tasks, agents working now and the agents' cost over 30 days, with what is happening, live. **Projects**: each project's members, board by status, who works on what, activity and cost. **People**: everyone on the server, their projects, last activity and cost, and who may use the server. **Costs**: tokens and estimated cost by project, person, agent, model and period. **Activity**: every move on the boards and every access change, filterable. **Settings**: whether the server collects agents' usage, and its admins.
+- **Sharing: agents' usage**: when a sync server collects it, AVA sends it what your agents spend in its shared projects, every hour: tokens and estimated cost per day, never what they write. Settings › Sharing says so.
+
+## 0.5.0-exp.9 (2026-12-11)
+
+- **Annotate the page for your agent**: in the built-in browser, Select (⇧⌘C) outlines the element under the pointer; click it, type what should change, and a numbered marker stays. The Notes panel lists every note with the element and, on React, Vue or Svelte dev builds, its component and file:line. Send to Claude (or Codex…) pastes them all in one message into the session's agent.
+- **Resource watchdog**: AVA watches CPU, memory pressure and swap. When the machine is critical, new agents wait in line ("Waiting for resources", why, their place, Start anyway, Cancel) and start one by one when there is room again; sessions, the board, orchestrators and Hermes all go through it. The status bar turns amber or coral, its panel shows CPU, memory, swap, the agents' share and the queue. Settings › Sessions › Resource watchdog: on/off, most agents at once, thresholds.
+
+## 0.5.0-exp.8 (2026-12-11)
+
+- **AVA comes alive**: the mascot breathes, blinks and follows your pointer next to the Home greeting; it sleeps in the Code tab when nothing is open, looks around when no task matches the filters, and thinks while Codex draws an icon background. Five Lottie animations (idle, look, happy, thinking, sleep), still under reduced motion.
+
+## 0.5.0-exp.7 (2026-12-11)
+
+- **AVA app icons**: Settings › Appearance › App icon has AVA, the mascot, in 30 ready-made icons (Pearl, Night shift, Hacker, Royal, Star cadet…) and a builder: pick the background, the body (colours, gradients, holographic, glass, chrome, galaxy, pixel…), the eyes, and accessories (t-shirt, hoodie, cap, beanie, crown, headphones, glasses, scarf, laptop…), with a live preview and Randomize. The Dock icon changes at once and stays at the next launch.
+
+## 0.5.0-exp.6 (2026-12-11)
+
+- **Team**: a member the orchestrator starts works in its own session, on its task: it no longer ran on main, where its state showed as needing you. Started without a task, it reads its messages and gets to work instead of waiting at an empty prompt. The orchestrator always opens on main, whichever session is on screen.
+- **Chat**: a Claude Code conversation moved from the terminal to the chat shows everything said in the terminal.
+
+## 0.5.0-exp.5 (2026-12-11)
+
+- **Code: the full height**: no more "Project > Code" bar; the tab strip is the top row, level with the sidebar, and the right-panel toggle and ⋯ menu sit at its end. The window still drags from the strip's empty part.
+- **Code: + after the last tab**, and it stays visible when the tabs overflow.
+- **Code: a launcher when nothing is open**: Go to file, Search in files, new terminal, browser, simulator and each installed agent (Claude Code, Codex, Cursor…), from the same list as the + menu, with their shortcuts.
+
+## 0.5.0-exp.4 (2026-12-11)
+
+- **Cloudflare tab**: the project's zone (matched from its website, or picked): plan, name servers, registration, traffic over 24 hours or 7 days, SSL/TLS mode, Always use HTTPS, Development mode, cache purge; DNS records (add, edit, delete, proxied); R2 buckets and their files (create, upload by drag and drop, download, delete, public URL); Workers & Pages deployments. Uses the Cloudflare integration's API token.
+- **Railway: the environment as a canvas**: a node per service, database and volume with the references between them, an environment switcher, pan, zoom and Tidy. A service's panel lists its deployments (failures in red), Build and Deploy logs with search that follow the build live, "Copy for an agent" to hand a failure to Claude or Codex, Redeploy, Restart and Roll back, variable names, domains, volume and 24-hour metrics. The tab header and the Overview show failing services and open the last failure's logs.
+
+## 0.5.0-exp.3 (2026-12-11)
+
+- **Orchestrator**: each project with a folder gets an Orchestrator session on main, opened with the project and back when you close it. It leads the board and the team with every permission: it creates and gives tasks, and starts, stops and restarts members. Its writes to other projects' boards follow Settings › Integrations (who writes where).
+- **Team**: agents start members themselves (`start_member`, `stop_member` on the boards' MCP server), in a session of their own on their task, without taking you away from where you are. A task the orchestrator or Hermes gives starts its member at once.
+- **Tasks**: a card shows when a member stopped before finishing: its session ended while its task is still in progress.
+
+## 0.5.0-exp.2 (2026-12-11)
+
+- **Integrations: no more password in every terminal**: the keys live in `~/.ava/config.json`, readable by you only, instead of the macOS keychain; keys saved before move there the first time they are read (the keychain asks one last time). Integration keys now work on Linux too.
+- **README and website**: new screenshots and clips of 0.4.0.
+
+## 0.5.0-exp.1 (2026-12-11)
+
+- **Sessions**: opening a session clears its bell (a question still waits for its answer); in a project of several repositories, each session shows which repository it is on.
+- **Chat side panel**: its Terminal opens again (it refused every project's folder), and a file the agent changed outside the project's folder opens read-only, labelled with its full path; anything else outside says to add its repository to the project.
+- **Linux**: texts say "this computer" and "the system" where macOS says Mac.
+- **Removed**: the Open in Cursor button in the project's title bar.
+
 ## 0.4.0 (2026-12-11)
 
 Everything tried on the experimental channel since 0.3.0.

@@ -262,9 +262,9 @@ fn is_newer(latest: &str, current: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct Load {
     /// Percent of one core, summed over the process tree.
-    cpu: f64,
+    pub(crate) cpu: f64,
     /// Resident memory in bytes.
-    memory: u64,
+    pub(crate) memory: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -294,7 +294,7 @@ pub struct Resources {
 
 /// The Mac's physical memory, read once: it does not change while the app runs.
 #[cfg(target_os = "macos")]
-fn total_memory() -> u64 {
+pub(crate) fn total_memory() -> u64 {
     static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *TOTAL.get_or_init(|| {
         Command::new("/usr/sbin/sysctl")
@@ -309,7 +309,7 @@ fn total_memory() -> u64 {
 
 /// The machine's memory on Linux, from `MemTotal` in /proc/meminfo (in kB).
 #[cfg(not(target_os = "macos"))]
-fn total_memory() -> u64 {
+pub(crate) fn total_memory() -> u64 {
     std::fs::read_to_string("/proc/meminfo")
         .ok()
         .and_then(|text| {
@@ -334,55 +334,13 @@ pub(crate) fn agent_folders() -> Vec<String> {
 
 fn scan_resources() -> Resources {
     let procs = processes();
-    let by_pid: HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
-    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-    for p in &procs {
-        children.entry(p.ppid).or_default().push(p.pid);
-    }
-    let tree = |root: u32| -> (Load, usize) {
-        let mut load = Load::default();
-        let mut count = 0;
-        let mut stack = vec![root];
-        let mut seen = HashSet::new();
-        while let Some(pid) = stack.pop() {
-            if !seen.insert(pid) {
-                continue;
-            }
-            if let Some(p) = by_pid.get(&pid) {
-                load.cpu += p.cpu;
-                load.memory += p.rss_kb * 1024;
-                count += 1;
-            }
-            stack.extend(children.get(&pid).into_iter().flatten());
-        }
-        (load, count)
-    };
-    // An agent started by another agent counts in its parent's tree.
-    let has_agent_ancestor = |p: &Proc| {
-        let mut pid = p.ppid;
-        for _ in 0..64 {
-            match by_pid.get(&pid) {
-                Some(parent) if parent.pid != parent.ppid => {
-                    if agent_kind(&parent.command).is_some() {
-                        return true;
-                    }
-                    pid = parent.ppid;
-                }
-                _ => return false,
-            }
-        }
-        false
-    };
-    let roots: Vec<(&Proc, AgentKind)> = procs
-        .iter()
-        .filter_map(|p| Some((p, agent_kind(&p.command)?)))
-        .filter(|(p, _)| !has_agent_ancestor(p))
-        .collect();
+    let trees = Trees::new(&procs);
+    let roots = trees.agents(&procs);
     let cwds = cwds(&roots.iter().map(|(p, _)| p.pid).collect::<Vec<_>>());
     let mut agents: Vec<AgentProcess> = roots
         .into_iter()
         .map(|(p, kind)| {
-            let (load, processes) = tree(p.pid);
+            let (load, processes) = trees.load(p.pid);
             AgentProcess {
                 pid: p.pid,
                 kind,
@@ -396,9 +354,92 @@ fn scan_resources() -> Resources {
         .collect();
     agents.sort_by_key(|a| std::cmp::Reverse(a.load.memory));
     Resources {
-        app: tree(std::process::id()).0,
+        app: trees.load(std::process::id()).0,
         agents,
         total_memory: total_memory(),
+    }
+}
+
+/// The agents running and what they use in all, everything they started included: the watchdog's reading, from the
+/// `ps` it already made.
+pub(crate) fn agent_totals(procs: &[Proc]) -> (usize, Load) {
+    let trees = Trees::new(procs);
+    let roots = trees.agents(procs);
+    let total = roots.iter().fold(Load::default(), |sum, (p, _)| {
+        let load = trees.load(p.pid).0;
+        Load {
+            cpu: sum.cpu + load.cpu,
+            memory: sum.memory + load.memory,
+        }
+    });
+    (roots.len(), total)
+}
+
+/// Whether this pid is an agent's own process (not anything else on the machine), for the watchdog's Stop.
+pub(crate) fn is_agent(pid: u32) -> bool {
+    processes()
+        .iter()
+        .any(|p| p.pid == pid && agent_kind(&p.command).is_some())
+}
+
+/// The process tree of one `ps`.
+struct Trees<'a> {
+    by_pid: HashMap<u32, &'a Proc>,
+    children: HashMap<u32, Vec<u32>>,
+}
+
+impl<'a> Trees<'a> {
+    fn new(procs: &'a [Proc]) -> Self {
+        let by_pid = procs.iter().map(|p| (p.pid, p)).collect();
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        for p in procs {
+            children.entry(p.ppid).or_default().push(p.pid);
+        }
+        Self { by_pid, children }
+    }
+
+    /// A process and everything it started.
+    fn load(&self, root: u32) -> (Load, usize) {
+        let mut load = Load::default();
+        let mut count = 0;
+        let mut stack = vec![root];
+        let mut seen = HashSet::new();
+        while let Some(pid) = stack.pop() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if let Some(p) = self.by_pid.get(&pid) {
+                load.cpu += p.cpu;
+                load.memory += p.rss_kb * 1024;
+                count += 1;
+            }
+            stack.extend(self.children.get(&pid).into_iter().flatten());
+        }
+        (load, count)
+    }
+
+    /// The agents' own processes; an agent started by another agent counts in its parent's tree.
+    fn agents(&self, procs: &'a [Proc]) -> Vec<(&'a Proc, AgentKind)> {
+        let has_agent_ancestor = |p: &Proc| {
+            let mut pid = p.ppid;
+            for _ in 0..64 {
+                match self.by_pid.get(&pid) {
+                    Some(parent) if parent.pid != parent.ppid => {
+                        if agent_kind(&parent.command).is_some() {
+                            return true;
+                        }
+                        pid = parent.ppid;
+                    }
+                    _ => return false,
+                }
+            }
+            false
+        };
+        procs
+            .iter()
+            .filter_map(|p| Some((p, agent_kind(&p.command)?)))
+            .filter(|(p, _)| !has_agent_ancestor(p))
+            .collect()
     }
 }
 

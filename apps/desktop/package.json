@@ -1,6 +1,6 @@
 {
   "name": "@ava/desktop",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Ava desktop app (Tauri + React)",
   "license": "UNLICENSED",
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@ava/theme": "workspace:*",
+    "@ava/ui": "workspace:*",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-json": "^6.0.2",
@@ -49,6 +50,7 @@
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.1",
+    "lottie-web": "^5.13.0",
     "lucide-react": "1.77.0",
     "marked": "^18.4.0",
     "material-icon-theme": "5.41.0",

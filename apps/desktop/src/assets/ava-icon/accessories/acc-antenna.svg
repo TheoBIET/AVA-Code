@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Signal antenna</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M214 149V111Q216 99 231 97" fill="none" stroke="#4c426b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="234" cy="95" r="12" fill="#8de6da" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="231" cy="91" r="4" fill="#eafffb" />
+<path d="M204 149Q214 139 224 149Z" fill="#8676ae" />
+<path d="M249 83Q258 96 249 108" fill="none" stroke="#8de6da" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

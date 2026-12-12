@@ -5,6 +5,7 @@ import catalogJson from '../../src-tauri/src/integrations/catalog.json';
  */
 import {
   type AiProvider,
+  type AppRelease,
   type BoardAccess,
   type McpHit,
   type VaultGraph,
@@ -55,22 +56,34 @@ import {
   type SharedState,
   type ChatEvent,
   type HermesSession,
+  type WatchdogLevel,
+  type WatchdogStatus,
+  type WatchdogWaiting,
 } from './api';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
+import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
+import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
   ICONS,
   SESSIONS,
   sampleAgents,
-  sampleRailway,
   sampleRailwayUsage,
   sampleFiles,
+  sampleAvaProject,
   sampleProjects,
   sampleSessions,
   sampleTexts,
 } from './sampleData';
 import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
+import {
+  sampleRailway,
+  sampleRailwayCanvas,
+  sampleRailwayDeployments,
+  sampleRailwayLogs,
+  sampleRailwayMetrics,
+} from './sampleRailway';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { staffed } from './tasks';
 import { deriveStates } from './workforce';
@@ -233,7 +246,11 @@ function railOf(entries: RailEntry[]): RailEntry[] {
 
 let sampleBackgrounds: IconBackground[] = [];
 
-let projects: Project[] = withTeams(sampleProjects());
+// AVA Code's own project joins the demo only when asked for: the website's clip on how AVA builds itself.
+let projects: Project[] = withTeams([
+  ...sampleProjects(),
+  ...(localStorage.getItem('ava.sample.dogfood') === '1' ? [sampleAvaProject()] : []),
+]);
 let bots: Bot[] = sampleBots();
 let messages: TeamMessage[] = sampleMessages();
 const events = sampleEvents();
@@ -264,6 +281,65 @@ window.setInterval(() => {
   });
   if (events.length > 300) events.splice(0, events.length - 300);
 }, 10_000);
+
+/**
+ * What the recorded agents of the demo (lib/demoTerminal.ts) do through AVA, as real ones do through the boards' MCP
+ * server and their hooks: claim and move their task, link its pull request, report what they are doing, start members.
+ */
+export const demoAgents = {
+  /** A task as an agent names it: its key, its title, its session's folder. */
+  task(projectId: string, taskId: string): { key: string; title: string; description: string } | null {
+    const project = projects.find((p) => p.id === projectId);
+    const task = project?.tasks.find((t) => t.id === taskId);
+    if (!project || !task) return null;
+    const key = project.key && task.number ? `${project.key}-${task.number}` : task.id;
+    return { key, title: task.title, description: task.description };
+  },
+  /** A member as the board names it: its bot's name. */
+  name(projectId: string, memberId: string): string {
+    const project = projects.find((p) => p.id === projectId);
+    const member = project?.team?.members.find((m) => m.id === memberId);
+    const bot = [...(project?.team?.bots ?? []), ...bots].find((b) => b.id === member?.botId);
+    return bot?.name ?? 'An agent';
+  },
+  /** A change an agent makes to its task: saved, logged under its name, and the board follows. */
+  update(projectId: string, taskId: string, change: Partial<Pick<Task, 'status' | 'pullRequest'>>, actor: string) {
+    const project = projects.find((p) => p.id === projectId);
+    const task = project?.tasks.find((t) => t.id === taskId);
+    if (!project || !task) return;
+    const logged =
+      change.status && change.status !== task.status
+        ? [{ at: Date.now(), actor, action: 'status' as const, from: task.status, to: change.status }]
+        : [];
+    const next = save({
+      ...project,
+      tasks: project.tasks.map((t) =>
+        t.id === taskId ? staffed({ ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
+      ),
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
+  /** What a member is doing, as its hooks report it: Home's Team, the room and the cards read it. */
+  event(projectId: string, memberId: string, cwd: string, kind: string, detail: string, taskId: string | null = null) {
+    const last = events[events.length - 1];
+    events.push({
+      id: (last?.id ?? 0) + 1,
+      at: Date.now(),
+      projectId,
+      memberId,
+      cwd,
+      runtime: 'claude',
+      kind,
+      detail,
+      taskId,
+      to: null,
+    });
+  },
+  /** The orchestrator starts a member on a task (start_member): the project's view opens its session. */
+  start(projectId: string, memberId: string, taskId: string, by = 'Orchestrator') {
+    queueRun({ projectId, memberId, taskId, action: 'start', by, unlessRunning: false });
+  },
+};
 
 /** A bot from what the UI sends: new when it has no id. */
 function botFrom(input: BotInput, existing: Bot | undefined): Bot {
@@ -677,8 +753,61 @@ function repo(url: string): Repo | null {
   };
 }
 
+/**
+ * AVA Code's own releases, as GitHub has them: an experimental build every few hours from its board, the patch notes
+ * its agents write. Its project's Releases (in the dogfood demo) and Settings → Patch notes both show them.
+ */
+const AVA_RELEASES: AppRelease[] = (
+  [
+    [
+      '0.5.0-exp.6',
+      1,
+      '### Fixed\n\n- Members an agent starts run in a session of their own, on their task, without taking over yours.\n- A chat keeps the conversation its terminal had.',
+    ],
+    [
+      '0.5.0-exp.5',
+      1.6,
+      '### Improved\n\n- Code: the tabs are the top row, with + after the last one; a launcher when nothing is open.',
+    ],
+    [
+      '0.5.0-exp.4',
+      3.1,
+      '### New\n\n- A Cloudflare tab: the project’s zone, DNS, R2 buckets and deployments.\n- Railway: the environment as a canvas, with each deployment and its logs.',
+    ],
+    [
+      '0.5.0-exp.3',
+      3.3,
+      '### New\n\n- Each project has an orchestrator session: give it work, it starts the team’s members on the tasks that are ready.',
+    ],
+    [
+      '0.5.0-exp.2',
+      3.6,
+      '### Fixed\n\n- Integration keys live in `~/.ava/config.json`: no more keychain prompt in every terminal.',
+    ],
+    [
+      '0.5.0-exp.1',
+      7,
+      '### New\n\n- A session shows its repository, in a project of several.\n\n### Fixed\n\n- Opening a session clears its bell.\n- The chat’s side panel reaches the folders its agent worked in.',
+    ],
+    [
+      '0.4.0',
+      7.5,
+      '### New\n\n- Projects of several repositories, or a whole GitHub organization.\n- Sessions, Source control and Releases pick their repository.',
+    ],
+  ] as const
+).map(([version, hours, body]) => ({
+  tag: `v${version}`,
+  name: `AVA Code v${version}`,
+  body,
+  publishedAt: new Date(Date.now() - hours * 3_600_000).toISOString(),
+  prerelease: version.includes('-'),
+  url: `https://github.com/TheoBIET/AVA-Code/releases/tag/v${version}`,
+}));
+
 /** The demo projects' GitHub releases: what their services shipped before the version on the board. */
 function sampleReleases(project: Project): ServiceRelease[] {
+  const ava = project.services.find((s) => s.repo?.path === 'TheoBIET/AVA-Code');
+  if (ava) return AVA_RELEASES.map((r) => ({ ...r, name: r.tag, serviceId: ava.id }));
   const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
   const release = (service: Service, tag: string, days: number, body: string): ServiceRelease => ({
     serviceId: service.id,
@@ -853,6 +982,7 @@ let sampleShared: SharedState = {
   link: 'https://sync.halden.dev/join/halden-store',
   warning: null,
   refused: [],
+  collectsUsage: true,
 };
 
 /** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
@@ -875,6 +1005,7 @@ function soloShared(project: Project): SharedState {
     link: link ? `${link.server}/join/${link.id}` : '',
     warning: null,
     refused: [],
+    collectsUsage: false,
   };
 }
 
@@ -889,12 +1020,13 @@ function sharedChanged(projectId: string) {
 }
 // Hermes leads the teams: the boards are connected.
 let hermesBoards = true;
-let hermesVault: string | null = null;
 const sampleConnectors: HermesConnector[] = [
   { id: 'telegram', configured: true, allowed: '123456789', state: 'connected', error: null },
-  { id: 'discord', configured: false, allowed: '', state: null, error: null },
+  { id: 'discord', configured: true, allowed: '412093847561029632', state: 'connected', error: null },
 ];
 const VAULT = '/Users/jules/Documents/Halden Vault';
+// Hermes owns the demo's vault, mounted at /vault: it keeps the memory every agent shares.
+let hermesVault: string | null = VAULT;
 const vaultHours: [string, number][] = [
   ['journal/2026-12-09.md', 1],
   ['projects/halden-store/log/2026-12-09.md', 2],
@@ -1033,6 +1165,11 @@ const sampleBackend: Backend = {
     sampleText.set(path, text);
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
+  chatFile: async (_chatId, path) => {
+    await delay();
+    const text = sampleSource(path);
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+  },
   chatConfigure: async () => {},
   chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
   machineName: async () => 'Jules’s MacBook Pro',
@@ -1378,11 +1515,11 @@ const sampleBackend: Backend = {
   commitSkill: async () =>
     '# Gitmoji commits\n\n- Subject: `<emoji> <message>`, English, imperative, 50 characters at most.',
   generateCommitMessage: async () => {
-    await delay();
-    return '✨ add saved cards for returning buyers\n\nCards are kept by Stripe; only the last four digits are stored.';
+    await delay(1400);
+    return '💄 checkout: a spinner on the pay button, bank errors in the shopper’s words\n\nThe button keeps its width while paying; a declined card says why, from Stripe’s decline code.';
   },
   inlineEdit: async (_p, _provider, _m, _path, _before, selection, _after, _instruction, onChunk) => {
-    const code = selection ? selection.toUpperCase() : '// written by the provider\n';
+    const code = demoInlineEdit(selection);
     for (const part of code.match(/[\s\S]{1,12}/g) ?? []) {
       await new Promise((r) => setTimeout(r, 60));
       onChunk(part);
@@ -1689,24 +1826,7 @@ const sampleBackend: Backend = {
       url: 'https://github.com/TheoBIET/AVA-Code/releases',
     },
   ],
-  appReleases: async () => [
-    {
-      tag: 'v0.2.0-exp.2',
-      name: 'AVA Code v0.2.0-exp.2',
-      body: '### New\n\n- Dictation with a local Whisper model.\n- Split the editor into groups.\n\n### Fixed\n\n- A terminal’s last line no longer hides under the status bar.',
-      publishedAt: '2026-12-09T03:05:00Z',
-      prerelease: true,
-      url: 'https://github.com/TheoBIET/AVA-Code/releases/tag/v0.2.0-exp.2',
-    },
-    {
-      tag: 'v0.1.1',
-      name: 'AVA Code v0.1.1',
-      body: '### New\n\n- An update channel, in Settings → About → Updates.',
-      publishedAt: '2026-12-09T02:33:00Z',
-      prerelease: false,
-      url: 'https://github.com/TheoBIET/AVA-Code/releases/tag/v0.1.1',
-    },
-  ],
+  appReleases: async () => AVA_RELEASES.map((r) => ({ ...r })),
   sttStatus: async () => ({
     program: '/opt/homebrew/bin/whisper-cli',
     models: [
@@ -2242,6 +2362,16 @@ const sampleBackend: Backend = {
   },
   updateTask: async (projectId, taskId, fields) => {
     const project = find(projectId);
+    // A task given to a bot: the project's orchestrator starts it there, unless it already has a session open (the
+    // member's own start assigns it too).
+    const before = project.tasks.find((t) => t.id === taskId)?.assignees ?? [];
+    for (const id of fields.assignees ?? []) {
+      if (before.includes(id) || !project.team?.members.some((m) => m.id === id && m.enabled)) continue;
+      window.setTimeout(
+        () => queueRun({ projectId, memberId: id, taskId, action: 'start', by: 'Orchestrator', unlessRunning: true }),
+        1500,
+      );
+    }
     const tasks = project.tasks.map((t) =>
       t.id === taskId
         ? staffed({
@@ -2306,6 +2436,28 @@ const sampleBackend: Backend = {
         t.blockedBy?.some((b) => doomed.has(b)) ? { ...t, blockedBy: t.blockedBy.filter((b) => !doomed.has(b)) } : t,
       );
     return save({ ...project, tasks });
+  },
+  // The Rust side (annotate.rs) groups several pages and quotes code with backticks; one page is enough here.
+  annotationsMessage: async (annotations) => {
+    const first = annotations[0];
+    if (!first) return '';
+    const items = annotations.map((a, i) => {
+      const tag = `${a.tag}${
+        a.elementId
+          ? `#${a.elementId}`
+          : a.classes
+              .slice(0, 3)
+              .map((c) => `.${c}`)
+              .join('')
+      }`;
+      const element = `${a.component ? `<${a.component}> ` : ''}\`${tag}\`${a.text ? ` "${a.text}"` : ''}`;
+      const lines = [`${i + 1}. ${a.note}`, `   - Element: ${element}`, `   - Selector: \`${a.selector}\``];
+      if (a.source) lines.push(`   - Source: \`${a.source}\``);
+      lines.push(`   - Box: ${a.rect.width}×${a.rect.height} at ${a.rect.x}, ${a.rect.y} (page pixels)`);
+      return lines.join('\n');
+    });
+    const page = first.title ? `${first.url} (${first.title})` : first.url;
+    return `Changes to make, picked on ${page} in AVA's browser:\n\n${items.join('\n\n')}\n`;
   },
   agentsOverview: async () => {
     await delay();
@@ -2388,6 +2540,30 @@ const sampleBackend: Backend = {
       })),
     };
   },
+  watchdogStatus: async () => watchdogStatus(),
+  watchdogAdmit: async (projectId, label) => {
+    const dog = demoWatchdog;
+    const ticket = ++dog.next;
+    if (dog.level === 'critical' || dog.queue.length) {
+      dog.queue.push({ ticket, label, projectId, since: Date.now() });
+      return { ticket, queued: true };
+    }
+    dog.admitted.push(ticket);
+    return { ticket, queued: false };
+  },
+  watchdogStartAnyway: async (ticket) => {
+    const dog = demoWatchdog;
+    if (dog.queue.some((w) => w.ticket === ticket)) {
+      dog.queue = dog.queue.filter((w) => w.ticket !== ticket);
+      dog.admitted.push(ticket);
+    }
+    return watchdogStatus();
+  },
+  watchdogCancel: async (ticket) => {
+    demoWatchdog.queue = demoWatchdog.queue.filter((w) => w.ticket !== ticket);
+    return watchdogStatus();
+  },
+  stopAgentProcess: async () => {},
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
@@ -2451,8 +2627,40 @@ const sampleBackend: Backend = {
     await delay();
     return sampleRailwayUsage(environmentId === 'rw-env-staging');
   },
+  railwayEnvironment: async (_id, environmentId) => {
+    await delay();
+    return sampleRailwayCanvas(environmentId);
+  },
+  railwayDeployments: async (_id, environmentId, serviceId) => {
+    await delay(250);
+    return sampleRailwayDeployments(environmentId, serviceId);
+  },
+  railwayLogs: async (_id, deploymentId, kind, since) => {
+    await delay(since ? 100 : 300);
+    return sampleRailwayLogs(deploymentId, kind, since);
+  },
+  railwayServiceMetrics: async (_id, _environmentId, serviceId) => {
+    await delay(250);
+    return sampleRailwayMetrics(serviceId);
+  },
+  railwayDeploymentAction: async () => {
+    await delay(600);
+  },
   setRailwayProject: async (projectId, railwayProjectId) => {
     const next = save({ ...find(projectId), railwayProjectId });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+  },
+  ...sampleCloudflare,
+  cloudflareConnected: async (projectId) => resolveSample(projectId).some((i) => i.id === 'cloudflare'),
+  cloudflareZones: async (projectId) => {
+    await delay();
+    const project = find(projectId);
+    const picked = project.cloudflareZoneId ?? null;
+    const zoneId = picked ?? sampleZoneFor(project.website);
+    return { zones: SAMPLE_ZONES, zoneId, matched: !picked && zoneId !== null };
+  },
+  setCloudflareZone: async (projectId, cloudflareZoneId) => {
+    const next = save({ ...find(projectId), cloudflareZoneId });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   integrationsGlobal: async () => {
@@ -2666,6 +2874,68 @@ const WRITES =
  * With `?fail` in the address, every save fails after a short wait, as on a full disk: to see the optimistic changes
  * go back and the error toasts (`pnpm dev:web`, then http://localhost:1430/?fail).
  */
+/**
+ * The resource watchdog's demo: a calm machine, or one short of memory with `?watchdog=critical` (`busy` too), so the
+ * waiting sessions and the status bar's states can be shown. A start waits while it is critical.
+ */
+const demoWatchdog = (() => {
+  const asked = new URLSearchParams(window.location.search).get('watchdog');
+  const level: WatchdogLevel = asked === 'critical' || asked === 'busy' ? asked : 'ok';
+  const queue: WatchdogWaiting[] =
+    level === 'critical'
+      ? [
+          {
+            ticket: 1,
+            label: 'Reviewer (Codex) on “Partial refunds from the admin”',
+            projectId: 'sample-checkout',
+            since: Date.now() - 96_000,
+          },
+        ]
+      : [];
+  return { level, queue, admitted: [] as number[], next: 1, released: Date.now() };
+})();
+
+function watchdogStatus(): WatchdogStatus {
+  const dog = demoWatchdog;
+  const total = 24 * 2 ** 30;
+  const shares = { ok: 0.58, busy: 0.86, critical: 0.94 } as const;
+  // Calm again: the queue lets one start go every few seconds.
+  if (dog.level !== 'critical' && dog.queue.length && Date.now() - dog.released > 4000) {
+    const [first, ...rest] = dog.queue;
+    dog.queue = rest;
+    if (first) dog.admitted.push(first.ticket);
+    dog.released = Date.now();
+  }
+  const agentsMemory = sampleAgents.reduce((sum, a) => sum + a.memory, 0);
+  const reasons = {
+    ok: null,
+    busy: 'Memory 86 % used, swap 2.4 GB',
+    critical: 'Memory 94 % used, swap 6.1 GB, pressure critical',
+  } as const;
+  return {
+    enabled: true,
+    level: dog.level,
+    reason: reasons[dog.level],
+    sample: {
+      cpu: dog.level === 'ok' ? 23 : 71,
+      cores: 12,
+      memoryUsed: total * shares[dog.level],
+      memoryTotal: total,
+      swapUsed: { ok: 0, busy: 2.4, critical: 6.1 }[dog.level] * 1e9,
+      pressure: ({ ok: 'normal', busy: 'warning', critical: 'critical' } as const)[dog.level],
+      agents: sampleAgents.length,
+      agentsMemory,
+      agentsCpu: sampleAgents.reduce((sum, a) => sum + a.cpu, 0),
+    },
+    hold: dog.level === 'critical' ? reasons.critical : null,
+    queue: dog.queue,
+    admitted: dog.admitted,
+    maxAgents: 0,
+    memoryThreshold: 92,
+    cpuThreshold: 95,
+  };
+}
+
 export const browserBackend: Backend = new URLSearchParams(location.search).has('fail')
   ? new Proxy(sampleBackend, {
       get(target, name, receiver) {
@@ -3605,11 +3875,82 @@ function sampleHermesChat(session: string): ChatEvent[] {
   ];
 }
 
+/**
+ * What the demo's AI provider writes for Ctrl+K: the checkout's pay button, made to show its state while paying; any
+ * other selection comes back as it was, with a note.
+ */
+function demoInlineEdit(selection: string): string {
+  if (selection.includes('<button')) {
+    const indent = /^\s*/.exec(selection)?.[0] ?? '';
+    return [
+      `${indent}<button type="submit" disabled={!stripe || paying} aria-busy={paying} className="pay-button">`,
+      `${indent}  {paying ? <Spinner label="Paying…" /> : \`Pay \${cart.total.formatted}\`}`,
+      `${indent}</button>`,
+      '',
+    ].join('\n');
+  }
+  return selection ? `${selection.trimEnd()} // reviewed\n` : '// written by the provider\n';
+}
+
 /** Whether the demo's Hermes turn was stopped: read through a call, as it changes while the turn plays. */
 const hermesTurn = { stopped: false };
 const hermesStopped = () => hermesTurn.stopped;
+/** The demo's tool calls, numbered across turns: a call's id is its own. */
+let hermesCalls = 0;
 
-/** A turn with Hermes in the demo: a look at the boards, then a short answer, streamed. */
+/**
+ * What Hermes does for a message in the demo: the tools it calls (name, summary, output) and its answer. Asked what
+ * blocks, it reads every board and the team's messages; told to send it, it schedules it and posts it; else a look at
+ * the store's board.
+ */
+function hermesAnswer(text: string): { tools: [string, string, string][]; reply: string } {
+  if (/block/i.test(text)) {
+    return {
+      tools: [
+        ['mcp_ava_boards_list_projects', '', '4 projects'],
+        ['mcp_ava_boards_list_tasks', 'Halden Store', '26 tasks, 2 blocked'],
+        ['mcp_ava_boards_list_tasks', 'Tidewater', '7 tasks, 1 waiting on you'],
+        ['mcp_ava_boards_list_tasks', 'Atlas · Relay', '7 tasks, none blocked'],
+        ['mcp_ava_boards_get_messages', 'kind: blocked', '1 blocker reported'],
+        ['read_file', '/vault/projects/halden-store/MEMORY.md', '48 lines'],
+      ],
+      reply: `Three things hold the week back, two of them on you.
+
+| Project | Blocked | Waiting on |
+| --- | --- | --- |
+| Halden Store | **STO-7** Partial refunds | **You**: the \`refunds:write\` role in Stripe |
+| Halden Store | **STO-12** Load test at 5× the peak | **STO-6** Idempotency keys, in review |
+| Tidewater | **TID-4** App Store screenshots | **You**: the privacy labels, due in 9 days |
+
+Atlas and Relay are clear: search v2 and the preview environments are moving.
+
+### Needs you
+
+- [ ] Grant the Payments Specialist \`refunds:write\` in Stripe (2 min)
+- [ ] Answer the App Store’s privacy questions for Tidewater
+
+Want this every Monday morning?`,
+    };
+  }
+  if (/telegram|discord|monday|yes/i.test(text)) {
+    return {
+      tools: [
+        ['cronjob', 'create · Blockers of the week · 0 9 * * 1', 'Scheduled, next run Monday 09:00'],
+        ['send_message', 'telegram · Jules', 'Sent'],
+        ['send_message', 'discord · #halden-eng', 'Sent'],
+      ],
+      reply:
+        'Done. You get it on **Telegram** every Monday at 9:00, and today’s is already there. I posted the two Halden Store blockers in **#halden-eng** on Discord, so Tomasz sees STO-6 holds the load test.',
+    };
+  }
+  return {
+    tools: [['mcp_ava_boards_list_tasks', 'Halden Store', '26 tasks, 6 in progress']],
+    reply:
+      'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.',
+  };
+}
+
+/** A turn with Hermes in the demo: a look at the boards, then an answer, streamed. */
 async function playHermesTurn(
   session: string | null,
   text: string,
@@ -3633,15 +3974,19 @@ async function playHermesTurn(
     });
   }
   emit({ type: 'ready', conversation: id, model: 'claude-opus-5-5' });
-  emit({ type: 'tool', id: 'd1', name: 'mcp_ava_boards_list_tasks', summary: 'Halden Store', status: 'running' });
-  await pause(900);
-  emit({ type: 'tool', id: 'd1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress' });
-  const reply =
-    'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.';
+  const { tools, reply } = hermesAnswer(text);
+  for (const [name, summary, output] of tools) {
+    if (hermesStopped()) break;
+    const call = `d${++hermesCalls}`;
+    emit({ type: 'tool', id: call, name, summary, status: 'running' });
+    await pause(650);
+    emit({ type: 'tool', id: call, name: '', summary: '', status: 'done', output });
+    await pause(150);
+  }
   for (const word of reply.split(/(?<= )/)) {
     if (hermesStopped()) break;
     emit({ type: 'delta', text: word });
-    await pause(45);
+    await pause(28);
   }
   if (!hermesStopped()) emit({ type: 'message', text: reply });
   emit({ type: 'turnEnd' });

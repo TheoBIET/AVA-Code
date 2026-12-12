@@ -12,6 +12,8 @@ export type SessionState = {
   news: boolean;
   /** The agent of a chat that asks something (a permission), until it is answered. */
   asking?: AgentKind | null;
+  /** When the user last opened or looked at it: an agent's call for attention from before is read. */
+  seenAt?: number;
 };
 
 export const SOUND_KEY = 'sessions.sound';
@@ -37,7 +39,13 @@ function changed() {
 function set(workspace: string, next: Partial<SessionState>) {
   const before = states.get(workspace);
   const state: SessionState = { working: false, news: false, ...before, ...next };
-  if (before?.working === state.working && before.news === state.news && before.asking === state.asking) return;
+  if (
+    before?.working === state.working &&
+    before.news === state.news &&
+    before.asking === state.asking &&
+    before.seenAt === state.seenAt
+  )
+    return;
   states.set(workspace, state);
   changed();
 }
@@ -75,10 +83,9 @@ export function onAgentFinished(listener: () => void): () => void {
   return () => finished.delete(listener);
 }
 
-/** The user looks at the session: its news is read. */
+/** The user opens or looks at the session: its news, and what its agents called them for until now, are read. */
 export function seen(workspace: string) {
-  const state = states.get(workspace);
-  if (state?.news) set(workspace, { ...state, news: false });
+  set(workspace, { news: false, seenAt: Date.now() });
 }
 
 /** The agent's process ended. */

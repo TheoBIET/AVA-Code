@@ -2,6 +2,7 @@ import { Boxes, FolderOpen, GitBranch } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { api, errorMessage, type GitHubOwner } from '@/lib/api';
+import { MACHINE } from '@/lib/platform';
 
 import { GitHubMark } from './GitHubMark';
 import { Choices } from './SettingsParts';
@@ -15,7 +16,7 @@ const KINDS = [
   {
     id: 'repo',
     label: 'A repository',
-    detail: 'A new folder made a git repository, or a folder already on this Mac.',
+    detail: `A new folder made a git repository, or a folder already on this ${MACHINE}.`,
     icon: <GitBranch className="size-4" />,
   },
   {

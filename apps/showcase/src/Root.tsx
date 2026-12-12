@@ -1,13 +1,17 @@
 // Remotion's bundler compiles JSX to React.createElement.
 // oxlint-disable-next-line no-unused-vars
 import React from 'react';
-import { Composition, Still } from 'remotion';
+import { Composition, staticFile, Still } from 'remotion';
 
 import {
   BoardPan,
   Card,
   Clip,
+  Demo,
+  DEMOS,
+  demoLength,
   FPS,
+  type Marks,
   SCREEN_TOUR_FRAMES,
   ScreenClip,
   ScreenTour,
@@ -16,6 +20,9 @@ import {
 } from './compositions';
 
 /** The compositions `render.mjs` turns into the README's and the website's media. */
+const isMarks = (value: unknown): value is Marks =>
+  typeof value === 'object' && value !== null && 'duration' in value && 'marks' in value;
+
 export function Root() {
   return (
     <>
@@ -65,6 +72,24 @@ export function Root() {
         defaultProps={{ src: 'clips/terminal.mp4', frames: 330, startFrom: 20 }}
       />
       <Still id="card" component={Card} width={1200} height={630} />
+      {/* The website's end-to-end clips: as long as their recording, from what capture.mjs marked in it. */}
+      {Object.keys(DEMOS).map((id) => (
+        <Composition
+          key={id}
+          id={id}
+          component={Demo}
+          durationInFrames={300}
+          fps={FPS}
+          width={1680}
+          height={1050}
+          defaultProps={{ id, recording: { duration: 10, marks: {} } }}
+          calculateMetadata={async ({ props }) => {
+            const recording: unknown = await fetch(staticFile(`clips/${id}.json`)).then((r) => r.json());
+            if (!isMarks(recording)) throw new Error(`clips/${id}.json is not a recording's marks`);
+            return { durationInFrames: Math.round(demoLength(recording) * FPS), props: { ...props, recording } };
+          }}
+        />
+      ))}
     </>
   );
 }

@@ -235,7 +235,8 @@ export function ChatSidePanel({
                     <FileIcon name={baseName(change.path)} className="size-4 shrink-0" />
                     <span className="shrink-0">{baseName(change.path)}</span>
                     <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint" dir="rtl">
-                      {change.path.split('/').slice(0, -1).join('/')}
+                      {/* Its own direction kept: an absolute path's first slash stays first. */}
+                      <bdi>{change.path.split('/').slice(0, -1).join('/')}</bdi>
                     </span>
                     {change.edits > 1 && <span className="num shrink-0 text-[11.5px] text-faint">×{change.edits}</span>}
                   </button>

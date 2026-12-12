@@ -1090,6 +1090,7 @@ pub fn chat_open(
     model: Option<String>,
     effort: Option<String>,
     events: Channel<ChatEvent>,
+    ticket: Option<u64>,
 ) -> Result<u32> {
     if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
         return Err(format!("{} has no chat yet.", agent.name()));
@@ -1139,7 +1140,7 @@ pub fn chat_open(
         }
         _ => vec!["app-server".into()],
     };
-    let launch = crate::terminal::agent_command(&app, &store, &project_id, agent, None, extra.clone())?;
+    let launch = crate::terminal::agent_command(&app, &store, &project_id, agent, None, extra.clone(), ticket)?;
     let mut command = Command::new(&launch.program);
     command
         .args(&launch.args)
@@ -1609,14 +1610,169 @@ pub fn chat_close(chats: State<'_, Chats>, id: u32) -> Result<()> {
     Ok(())
 }
 
-/// What a chat has said so far, from its transcript: events with the time they happened (`at`), when known.
+/// What a chat has said so far, from its transcript: events with the time they happened (`at`), when known. A chat
+/// with no transcript yet that continues a Claude Code conversation (begun in a terminal) starts from that
+/// conversation's own log, so what was said there shows.
 #[tauri::command]
-pub fn chat_history(app: AppHandle, chat_id: String) -> Result<Vec<Value>> {
+pub fn chat_history(
+    app: AppHandle,
+    store: State<'_, Store>,
+    chat_id: String,
+    project_id: Option<String>,
+    agent: Option<AgentKind>,
+    conversation: Option<String>,
+) -> Result<Vec<Value>> {
     let path = log_path(&app, &chat_id)?;
-    let Ok(text) = std::fs::read_to_string(path) else {
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && !text.trim().is_empty()
+    {
+        return Ok(text.lines().filter_map(history_line).collect());
+    }
+    let (Some(AgentKind::Claude), Some(conversation)) = (agent, conversation) else {
         return Ok(Vec::new());
     };
-    Ok(text.lines().filter_map(history_line).collect())
+    let Some(log) = claude_log(&store, project_id.as_deref(), &conversation) else {
+        return Ok(Vec::new());
+    };
+    let events = claude_import(&std::fs::read_to_string(log).unwrap_or_default());
+    if !events.is_empty() {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let lines: String = events.iter().map(|e| format!("{e}\n")).collect();
+        let _ = std::fs::write(&path, lines);
+    }
+    Ok(events)
+}
+
+/// Where Claude Code keeps a conversation (`<config>/projects/<folder>/<id>.jsonl`), in the project's account or the
+/// default one.
+fn claude_log(store: &Store, project_id: Option<&str>, conversation: &str) -> Option<PathBuf> {
+    if conversation.is_empty() || !conversation.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = crate::agents::launch_for(store, AgentKind::Claude, project_id)
+        .ok()
+        .and_then(|(_, env)| {
+            env.into_iter()
+                .find(|(variable, _)| variable == "CLAUDE_CONFIG_DIR")
+                .and_then(|(_, value)| value.map(PathBuf::from))
+        })
+        .into_iter()
+        .collect();
+    dirs.push(crate::agents::home().join(".claude"));
+    let file = format!("{conversation}.jsonl");
+    dirs.iter().find_map(|dir| {
+        std::fs::read_dir(dir.join("projects"))
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path().join(&file))
+            .find(|path| path.is_file())
+    })
+}
+
+/// What the user typed in a Claude Code log line, as the chat shows it: a slash command as `/name args`; nothing for
+/// what Claude Code adds itself (tool results, reminders, notifications, interruptions, summaries).
+fn claude_user_text(frame: &Value) -> Option<String> {
+    if frame.get("isMeta").and_then(Value::as_bool) == Some(true)
+        || frame.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    let content = frame.pointer("/message/content")?;
+    let text = match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => {
+            if blocks
+                .iter()
+                .any(|b| b.get("type").and_then(Value::as_str) != Some("text"))
+            {
+                return None;
+            }
+            blocks
+                .iter()
+                .filter_map(|b| text_of(b.get("text")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        _ => return None,
+    };
+    let text = text.trim();
+    let tag = |name: &str| {
+        let open = format!("<{name}>");
+        let start = text.find(&open)? + open.len();
+        let end = text[start..].find(&format!("</{name}>"))? + start;
+        Some(text[start..end].trim().to_owned())
+    };
+    if let Some(command) = tag("command-name") {
+        let args = tag("command-args").unwrap_or_default();
+        return Some(format!("{command} {args}").trim().to_owned());
+    }
+    let added = ["<", "[Request interrupted", "Caveat:"];
+    (!text.is_empty() && !added.iter().any(|a| text.starts_with(a))).then(|| text.to_owned())
+}
+
+/// A Claude Code conversation's log as chat events, each with its time: the user's messages, what the agent said,
+/// thought and ran, a turn's end before each new message. A subagent's lines stay out, as in a chat.
+fn claude_import(text: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut turn = false;
+    let mut push = |event: ChatEvent, at: Option<i64>| {
+        if let Ok(mut value) = serde_json::to_value(event) {
+            if let Some(at) = at {
+                value["at"] = json!(at);
+            }
+            out.push(value);
+        }
+    };
+    let end = || ChatEvent::TurnEnd {
+        error: None,
+        cost: None,
+    };
+    for line in text.lines() {
+        let Ok(frame) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if frame.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let at = frame
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp_millis());
+        match frame.get("type").and_then(Value::as_str) {
+            Some("user") => {
+                if let Some(text) = claude_user_text(&frame) {
+                    if turn {
+                        push(end(), at);
+                    }
+                    turn = false;
+                    push(
+                        ChatEvent::User {
+                            text,
+                            attachments: Vec::new(),
+                        },
+                        at,
+                    );
+                    continue;
+                }
+            }
+            Some("assistant") => turn = true,
+            _ => continue,
+        }
+        for incoming in parse_claude(line) {
+            if let Incoming::Event(event) = incoming
+                && !matches!(event, ChatEvent::Usage { .. })
+            {
+                push(event, at);
+            }
+        }
+    }
+    if turn {
+        push(end(), None);
+    }
+    out
 }
 
 /// A transcript line the page can read: a known event, its `at` kept.
@@ -1626,9 +1782,75 @@ fn history_line(line: &str) -> Option<Value> {
     Some(value)
 }
 
+/// A file this chat's agent read or wrote, read only: how the chat's side panel shows one outside the project's folder.
+/// Any other path is refused, so the page cannot read the disk through it.
+#[tauri::command]
+pub async fn chat_file(app: AppHandle, chat_id: String, path: String) -> Result<crate::code::FileContent> {
+    let log = log_path(&app, &chat_id)?;
+    crate::github::blocking(move || {
+        let transcript = std::fs::read_to_string(log).unwrap_or_default();
+        if !touched(&transcript, &path) {
+            return Err(format!(
+                "{path} is outside the project's folder, and this chat's agent did not open it. Add its repository to \
+                 the project to work on it here."
+            ));
+        }
+        crate::code::read_content(std::path::Path::new(&path), &path)
+    })
+    .await
+}
+
+/// Whether the transcript has the agent reading or writing that file (an absolute path, as the tool was given it).
+fn touched(transcript: &str, path: &str) -> bool {
+    let file = std::path::Path::new(path);
+    let plain = file.components().all(|c| !matches!(c, std::path::Component::ParentDir));
+    file.is_absolute()
+        && plain
+        && transcript
+            .lines()
+            .filter_map(|line| serde_json::from_str::<ChatEvent>(line).ok())
+            .any(|event| match event {
+                ChatEvent::Tool { name, summary, .. } => summary == path && file_tool(&name),
+                _ => false,
+            })
+}
+
+/// A tool that reads or writes a file (Read, Edit, Write, MultiEdit, NotebookEdit, Codex's file changes).
+fn file_tool(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), "read" | "view" | "cat" | "read_file")
+        || ["edit", "write", "patch", "notebook"].iter().any(|k| name.contains(k))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_only_the_files_the_agent_touched() {
+        let tool = |name: &str, summary: &str| {
+            serde_json::to_string(&ChatEvent::Tool {
+                id: "t".into(),
+                name: name.into(),
+                summary: summary.into(),
+                status: ToolStatus::Done,
+                output: None,
+                input: None,
+            })
+            .unwrap()
+        };
+        let transcript = [
+            tool("Edit", "/Users/jules/ui-lib/src/Button.tsx"),
+            tool("Read", "/Users/jules/ui-lib/package.json"),
+            tool("Bash", "/Users/jules/secrets.sh"),
+        ]
+        .join("\n");
+        assert!(touched(&transcript, "/Users/jules/ui-lib/src/Button.tsx"));
+        assert!(touched(&transcript, "/Users/jules/ui-lib/package.json"));
+        assert!(!touched(&transcript, "/Users/jules/secrets.sh"));
+        assert!(!touched(&transcript, "/Users/jules/ui-lib/README.md"));
+        assert!(!touched(&transcript, "src/Button.tsx"));
+    }
 
     fn events(incoming: Vec<Incoming>) -> Vec<ChatEvent> {
         incoming
@@ -1998,6 +2220,38 @@ mod tests {
             vec![(10, 0), (11, 1), (12, 2), (13, 1)]
         );
         assert_eq!(tree[0].memory, 2048);
+    }
+
+    #[test]
+    fn a_terminal_conversation_becomes_the_chat_s_history() {
+        let log = [
+            r#"{"type":"permission-mode","permissionMode":"default"}"#,
+            r#"{"type":"user","timestamp":"2026-12-11T10:00:00.000Z","message":{"role":"user","content":"Fix the login"}}"#,
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>x</local-command-caveat>"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:00:01.000Z","message":{"content":[{"type":"text","text":"Looking."}],"usage":{"input_tokens":3}}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/a/login.ts"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"A subagent"}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<command-message>draft</command-message>\n<command-name>/draft</command-name>\n<command-args>an idea</command-args>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+            "not json",
+        ]
+        .join("\n");
+        let events = claude_import(&log);
+        let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            ["user", "message", "tool", "tool", "turnEnd", "user"],
+            "{events:?}"
+        );
+        assert_eq!(events[0]["text"], "Fix the login");
+        assert_eq!(events[0]["at"], 1_796_983_200_000_i64);
+        assert_eq!(events[5]["text"], "/draft an idea");
+        // The page reads them back as its own transcript.
+        for line in events.iter().map(Value::to_string) {
+            assert!(history_line(&line).is_some(), "{line}");
+        }
     }
 
     #[test]

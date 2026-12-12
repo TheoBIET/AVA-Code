@@ -18,5 +18,11 @@ export function keyLabel(text: string): string {
   });
 }
 
+/** The machine as its owner calls it, for "this Mac" and "your Mac": a computer on Linux. */
+export const MACHINE = isMac ? 'Mac' : 'computer';
+
+/** The operating system by name, for "When macOS is dark": the system on Linux. */
+export const SYSTEM = isMac ? 'macOS' : 'the system';
+
 /** The system's file manager, for "Show in …". */
 export const FILE_MANAGER = isMac ? 'Finder' : 'Files';

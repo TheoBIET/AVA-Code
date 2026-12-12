@@ -18,6 +18,7 @@ import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
 import { baseName } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { MACHINE } from '@/lib/platform';
 import { clonedServices } from '@/lib/repos';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -186,7 +187,7 @@ export function SourceControl({
         {switcher}
         <p className="px-1 py-2 text-xs text-muted">
           {project.parentFolder && clonedServices(project).length === 0
-            ? 'None of the project’s repositories is on this Mac yet: clone them from the overview.'
+            ? `None of the project’s repositories is on this ${MACHINE} yet: clone them from the overview.`
             : 'This folder is not a git repository.'}
         </p>
       </div>

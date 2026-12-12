@@ -221,6 +221,8 @@ pub struct MemberFields {
 /// Who `hermes` and `you` are in messages and activity.
 pub const HERMES: &str = "hermes";
 pub const YOU: &str = "you";
+/// The project's orchestrator session: the agent on main that leads the project's board and team.
+pub const ORCHESTRATOR: &str = "orchestrator";
 
 // ---- Reading -------------------------------------------------------------------------------------------------------
 
@@ -265,6 +267,7 @@ pub(crate) fn runtime(member: &Member, bot: Option<&Bot>) -> AgentKind {
 pub(crate) fn display_name(data: &Data, project: &Project, who: &str) -> String {
     match who {
         HERMES => "Hermes".into(),
+        ORCHESTRATOR => "Orchestrator".into(),
         YOU => "You".into(),
         id => project
             .team
@@ -612,6 +615,7 @@ pub(crate) fn recipient(data: &Data, project: &Project, to: &str) -> Result<Stri
     match to {
         YOU | "user" => return Ok(YOU.into()),
         HERMES => return Ok(HERMES.into()),
+        ORCHESTRATOR => return Ok(ORCHESTRATOR.into()),
         "team" | "all" => return Ok("team".into()),
         _ => {}
     }
@@ -967,7 +971,8 @@ pub(crate) fn told(app: &AppHandle, message: &Message) {
         MessageKind::Result => "result",
         MessageKind::Message => "message",
     };
-    let member = (message.from != YOU && message.from != HERMES).then(|| message.from.clone());
+    let member =
+        (message.from != YOU && message.from != HERMES && message.from != ORCHESTRATOR).then(|| message.from.clone());
     let mut detail: String = message.body.chars().take(140).collect();
     if detail.len() < message.body.len() {
         detail.push('…');

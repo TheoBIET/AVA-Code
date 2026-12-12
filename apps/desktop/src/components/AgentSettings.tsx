@@ -3,6 +3,7 @@ import { Ban, FileText } from 'lucide-react';
 import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
+import { MACHINE } from '@/lib/platform';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
 import {
@@ -19,7 +20,7 @@ import type { Agents } from '@/lib/useAgents';
 import { AgentList } from './AgentsView';
 import { MarkdownEditor } from './MarkdownEditor';
 import { ProviderIcon } from './ProviderIcon';
-import { Card, type Choice, Choices, Row, Section, Toggle, save } from './SettingsParts';
+import { Card, type Choice, Choices, Row, Section, Stepper, Toggle, save } from './SettingsParts';
 import { Tabs } from './Tabs';
 import { Button } from './ui';
 
@@ -138,11 +139,11 @@ export function AgentSettings({ agents }: { agents: Agents }) {
         {agent !== 'none' && (
           <Card>
             <Row
-              label="Start it when a project opens"
-              detail="The first time you open a project after AVA starts, its agent starts on main, or on the session you left."
+              label="Start the orchestrator when a project opens"
+              detail="The first time you open a project after AVA starts, its orchestrator starts on main: an agent that leads the board and the team, starts members on their tasks, and never asks for permission. It comes back when you close it."
             >
               <Toggle
-                label="Start it when a project opens"
+                label="Start the orchestrator when a project opens"
                 on={openOnStart}
                 onChange={(on) => save('sessions.openOnProjectOpen', on ? null : false)}
               />
@@ -153,7 +154,7 @@ export function AgentSettings({ agents }: { agents: Agents }) {
       <InterfaceSettings />
       <Section
         title="Installed agents"
-        detail="The coding agents found on this Mac. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex."
+        detail={`The coding agents found on this ${MACHINE}. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex.`}
       >
         <AgentList agents={agents} />
       </Section>
@@ -267,8 +268,77 @@ export function SessionSettings() {
           </Row>
         </Card>
       </Section>
+      <WatchdogSettings />
       <ResumeSettings />
     </>
+  );
+}
+
+/** The resource watchdog (watchdog.rs): when agent starts wait in line. */
+function WatchdogSettings() {
+  const enabled = useSettingValue('watchdog.enabled') !== false;
+  const max = useSettingValue('watchdog.maxAgents');
+  const memory = useSettingValue('watchdog.memoryPercent');
+  const cpu = useSettingValue('watchdog.cpuPercent');
+  const most = typeof max === 'number' && max > 0 ? max : 0;
+  return (
+    <Section
+      title="Resource watchdog"
+      detail={`When your ${MACHINE} runs short of memory or CPU, new agents wait in line and start one by one once it has room. You can always start one anyway.`}
+    >
+      <Card>
+        <Row
+          label="Hold agent starts when resources run short"
+          detail="Memory pressure, memory used with swap growing, or CPU pinned for 30 seconds."
+        >
+          <Toggle
+            label="Hold agent starts when resources run short"
+            on={enabled}
+            onChange={(on) => save('watchdog.enabled', on ? null : false)}
+          />
+        </Row>
+        {enabled && (
+          <>
+            <Row
+              label="Most agents at once"
+              detail={most ? 'Starts past this wait for one to end.' : 'No limit: only the machine decides.'}
+            >
+              <Stepper
+                label="most agents at once"
+                value={most}
+                min={0}
+                max={32}
+                step={1}
+                unit={most ? '' : '(none)'}
+                onChange={(next) => save('watchdog.maxAgents', next || null)}
+              />
+            </Row>
+            <Row label="Memory threshold" detail="Critical past this much memory used, while swap keeps growing.">
+              <Stepper
+                label="memory threshold"
+                value={typeof memory === 'number' ? memory : 92}
+                min={70}
+                max={99}
+                step={1}
+                unit="%"
+                onChange={(next) => save('watchdog.memoryPercent', next === 92 ? null : next)}
+              />
+            </Row>
+            <Row label="CPU threshold" detail="Critical when every core is this busy for 30 seconds.">
+              <Stepper
+                label="CPU threshold"
+                value={typeof cpu === 'number' ? cpu : 95}
+                min={60}
+                max={100}
+                step={1}
+                unit="%"
+                onChange={(next) => save('watchdog.cpuPercent', next === 95 ? null : next)}
+              />
+            </Row>
+          </>
+        )}
+      </Card>
+    </Section>
   );
 }
 

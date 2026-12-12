@@ -52,7 +52,8 @@ everything that takes **the project's folder** (`Project.path`) to be **the repo
 4. **Sessions.** A project's repositories for sessions are its folder (when a repository) and its services' clones.
    `ProjectSessions.repos` lists them with their branches; New session asks which one when there are several
    (default: the task's service, else the last used, kept in the browser's storage); `Session.service_id` remembers it. Removing, opening and
-   switching to a session look for the worktree in every repository.
+   switching to a session look for the worktree in every repository. The sidebar shows each session's repository (its
+   service's icon, and its name in the list), only in a project of several.
 5. **New project.** First choice: "A repository" (the flow of before), "Several repositories" (a parent folder, then
    the repository picker), "A GitHub organization" (pick from `gh`'s account and its organizations, then the
    organization's repositories, the active ones ticked).
@@ -67,7 +68,6 @@ everything that takes **the project's folder** (`Project.path`) to be **the repo
 
 - Pull requests per repository: there is no pull request view yet.
 - "Open an existing folder" on a parent folder could make a service of each repository in it.
-- The sidebar's sessions do not show their repository (the session's name and branch do).
 - GitLab groups (only GitHub owners can be followed).
 - A clone outside the project's folder is not seen by the explorer and agents (the preview says so).
 - Releases show every repository (each release with its repository) or one; the versions in the board are not yet per

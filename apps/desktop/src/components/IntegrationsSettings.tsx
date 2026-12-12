@@ -173,13 +173,14 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
           {project ? (
             <>
               The services {project.name} is connected to. It inherits those connected for all projects, and can use
-              keys of its own instead. Its agents get the keys in their terminals. Keys stay in your Mac’s keychain.
+              keys of its own instead. Its agents get the keys in their terminals. Keys stay in ~/.ava/config.json,
+              readable by you only.
             </>
           ) : (
             <>
               Connect a service once for all your projects, with its API key: every project inherits it, and its agents
-              get the key in their terminals. A project can still use a key of its own. Keys stay in your Mac’s
-              keychain.
+              get the key in their terminals. A project can still use a key of its own. Keys stay in ~/.ava/config.json,
+              readable by you only.
             </>
           )}
         </p>
@@ -338,9 +339,9 @@ function Detail({
 
   async function remove() {
     const revert = source === 'override';
-    let body = `Its keys leave the keychain.`;
-    if (revert) body = `${project?.name} uses the keys for all projects again; its own leave the keychain.`;
-    else if (!project) body = 'Its keys leave the keychain. Projects lose it, unless they have keys of their own.';
+    let body = `Its keys are removed.`;
+    if (revert) body = `${project?.name} uses the keys for all projects again; its own are removed.`;
+    else if (!project) body = 'Its keys are removed. Projects lose it, unless they have keys of their own.';
     const ok = await confirm({
       title: revert ? `Revert ${item.name} to global?` : `Disconnect ${item.name}?`,
       body,
@@ -419,8 +420,8 @@ function Detail({
         ))}
         <p className="text-[12.5px] text-faint">
           {project ? `${project.name}’s terminals get ` : 'Every project’s terminals get '}
-          {names(item.keys.map((k) => k.name))}, for the agents and the service’s CLI. The keys stay in your Mac’s
-          keychain; showing or copying one asks for Touch ID or your password.
+          {names(item.keys.map((k) => k.name))}, for the agents and the service’s CLI. The keys stay in
+          ~/.ava/config.json, readable by you only; showing or copying one asks for Touch ID or your password.
         </p>
         {item.note && <p className="text-[12.5px] text-faint">{item.note}</p>}
       </section>

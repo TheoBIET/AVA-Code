@@ -63,9 +63,16 @@ impl Caller {
         self.member.as_deref() == Some(crate::bots::HERMES)
     }
 
-    /// The team member's id, Hermes aside.
+    /// The project's orchestrator session (`X-AVA-Member: orchestrator`): it leads its project's board and team.
+    pub fn orchestrator(&self) -> bool {
+        self.project.is_some() && self.member.as_deref() == Some(crate::bots::ORCHESTRATOR)
+    }
+
+    /// The team member's id, Hermes and the orchestrator aside.
     pub fn member_id(&self) -> Option<&str> {
-        self.member.as_deref().filter(|m| *m != crate::bots::HERMES)
+        self.member
+            .as_deref()
+            .filter(|m| *m != crate::bots::HERMES && *m != crate::bots::ORCHESTRATOR)
     }
 }
 
@@ -1008,6 +1015,9 @@ pub(crate) fn may_write(data: &Data, caller: &Caller, target: &str) -> bool {
 pub(crate) fn actor(data: &Data, caller: &Caller) -> String {
     if caller.hermes() {
         return "Hermes".into();
+    }
+    if caller.orchestrator() {
+        return "Orchestrator".into();
     }
     caller
         .member_id()

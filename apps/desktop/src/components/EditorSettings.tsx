@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
+import { MACHINE, isMac } from '@/lib/platform';
 
 import { Card, FieldSelect, NumberSetting, Row, Section, Stepper, Toggle, ToggleRow, save } from './SettingsParts';
 import { type TabOption, Tabs } from './Tabs';
@@ -303,11 +304,13 @@ export function EditorSettings() {
 
       <Section
         title="Open in another editor"
-        detail="Open in editor uses the first one found on this Mac: Cursor, VS Code, Zed, Sublime Text, then IntelliJ IDEA."
+        detail={`Open in editor uses the first one found on this ${MACHINE}: Cursor, VS Code, Zed, Sublime Text, then IntelliJ IDEA.`}
       >
         <Card>
           <Row label="Editor">
-            <span className="text-muted">{editor === undefined ? 'Looking…' : (editor ?? "macOS's default app")}</span>
+            <span className="text-muted">
+              {editor === undefined ? 'Looking…' : (editor ?? `${isMac ? "macOS's" : "The system's"} default app`)}
+            </span>
           </Row>
         </Card>
       </Section>

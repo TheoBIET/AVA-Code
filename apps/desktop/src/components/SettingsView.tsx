@@ -59,7 +59,7 @@ import { formatAgo, shortPath } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
-import { keyLabel, isMac } from '@/lib/platform';
+import { keyLabel, isMac, MACHINE, SYSTEM } from '@/lib/platform';
 import { repoServices } from '@/lib/repos';
 import {
   AGENT_KEY,
@@ -156,12 +156,14 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'general',
         label: 'General',
-        detail: 'Where your settings live, keeping this Mac awake, and the access AVA needs.',
+        detail: `Where your settings live, keeping this ${MACHINE} awake, and the access AVA needs.`,
         icon: Settings2,
         keywords: 'settings.json mac system',
         settings: [
-          'Keep this Mac awake|sleep caffeinate awake',
-          'macOS permissions|accessibility screen recording microphone full disk access automation privacy tcc',
+          `Keep this ${MACHINE} awake|sleep caffeinate awake`,
+          ...(isMac
+            ? ['macOS permissions|accessibility screen recording microphone full disk access automation privacy tcc']
+            : []),
         ],
       },
       {
@@ -177,8 +179,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
         wide: true,
         settings: [
           'Theme|dark light mode colours colors system',
-          'When macOS is light|preferred theme',
-          'When macOS is dark|preferred theme',
+          `When ${SYSTEM} is light|preferred theme`,
+          `When ${SYSTEM} is dark|preferred theme`,
           'Editor themes|github dracula nord catppuccin monokai solarized tokyo',
           'Accent|colour color highlight',
           'Project light|wash glow tint project colour',
@@ -224,7 +226,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'agents',
         label: 'Agents',
-        detail: 'The coding agents on this Mac, the one a session starts with, and how it shows.',
+        detail: `The coding agents on this ${MACHINE}, the one a session starts with, and how it shows.`,
         icon: Bot,
         keywords: 'claude code codex cursor antigravity kilo coding agents',
         settings: [
@@ -238,14 +240,19 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'sessions',
         label: 'Sessions',
-        detail: 'What agents may do without asking, and what happens after a crash.',
+        detail: 'What agents may do without asking, when they wait for resources, and what happens after a crash.',
         icon: SquareTerminal,
-        keywords: 'worktree',
+        keywords: 'worktree watchdog',
         settings: [
           'Permissions|approvals ask yolo bypass dangerously',
           'Claude Code permissions',
           'Codex permissions|approvals sandbox',
           'Play a sound when an agent finishes|chime notification sound',
+          'Resource watchdog|cpu memory ram swap queue overload',
+          'Hold agent starts when resources run short|watchdog queue',
+          'Most agents at once|concurrent limit max',
+          'Memory threshold|ram watchdog',
+          'CPU threshold|watchdog',
           'After a crash or restart|resume restart',
           'Resume message|prompt',
         ],
@@ -321,7 +328,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Provider|cursor copilot claude codex',
           'Backup provider|fallback',
           'Accounts|sign in copilot cursor',
-          'What leaves your Mac|privacy data',
+          `What leaves your ${MACHINE}|privacy data`,
         ],
       },
       {
@@ -395,7 +402,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'dictation',
         label: 'Dictation',
-        detail: 'Speech to text on this Mac, with whisper.cpp.',
+        detail: `Speech to text on this ${MACHINE}, with whisper.cpp.`,
         icon: Mic,
         keywords: 'voice speech to text stt microphone',
         settings: ['Dictation|whisper', 'whisper.cpp|install homebrew', 'Language', 'Speech model|whisper model'],
@@ -930,10 +937,10 @@ function KeepAwakeSettings() {
   }, []);
   return (
     <Section
-      title="Keep this Mac awake"
-      detail="Agents stop working when the Mac goes to sleep. AVA can keep it awake; the screen still turns off as usual."
+      title={`Keep this ${MACHINE} awake`}
+      detail={`Agents stop working when the ${MACHINE} goes to sleep. AVA can keep it awake; the screen still turns off as usual.`}
     >
-      <div role="radiogroup" aria-label="Keep this Mac awake" className="grid gap-2.5 sm:grid-cols-3">
+      <div role="radiogroup" aria-label={`Keep this ${MACHINE} awake`} className="grid gap-2.5 sm:grid-cols-3">
         {MODES.map(({ mode, label, detail }) => (
           <button
             key={mode}
@@ -1684,7 +1691,7 @@ function RepositorySettings({
           detail={
             repos.length === 0
               ? 'None yet.'
-              : `${repos.length === 1 ? 'One repository' : `${repos.length} repositories`}, ${cloned} on this Mac.`
+              : `${repos.length === 1 ? 'One repository' : `${repos.length} repositories`}, ${cloned} on this ${MACHINE}.`
           }
         >
           <Button onClick={() => onRepos(project.id, 'addRepos')}>Add repositories…</Button>
@@ -1794,7 +1801,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
   async function leave() {
     const ok = await confirm({
       title: `Leave ${project.name}?`,
-      body: 'It goes from AVA, with its shared board; its folder stays on this Mac.',
+      body: `It goes from AVA, with its shared board; its folder stays on this ${MACHINE}.`,
       confirmLabel: 'Leave',
       danger: true,
     });
@@ -1859,6 +1866,14 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </Row>
+        {shared?.collectsUsage && (
+          <Row
+            label="Agents’ usage"
+            detail="The server’s admins see what your agents spend in this project: tokens and estimated cost per day, never what they write. AVA sends it every hour."
+          >
+            <span className="text-[13px] text-muted">Shared</span>
+          </Row>
+        )}
         {owner && (
           <Row label="Let people in at once" detail="Anyone who can push to the repository joins without approval.">
             <Toggle

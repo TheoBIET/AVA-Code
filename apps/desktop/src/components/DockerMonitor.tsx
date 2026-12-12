@@ -20,6 +20,7 @@ import { type MouseEvent, useCallback, useEffect, useState } from 'react';
 import { formatMemory, formatRate, type Sample, useDockerStats } from '@/lib/dockerStats';
 import { type DockerContainer, type DockerKind, type DockerOverview, dockerAction, dockerOverview } from '@/lib/native';
 import { optimistic } from '@/lib/optimistic';
+import { MACHINE } from '@/lib/platform';
 
 import { type MenuItem, useOverlay } from './Overlay';
 import { Skeleton } from './Skeleton';
@@ -475,7 +476,9 @@ export function DockerDashboard({ projectId, opener }: { projectId: string; open
         <div className="flex items-center gap-3">
           <h2 className="text-[15px] font-semibold">Containers</h2>
           <span className="text-[13px] text-muted">
-            {everything ? 'Everything on this Mac' : `From the project's ${data.scope?.files.length ?? 0} Docker files`}
+            {everything
+              ? `Everything on this ${MACHINE}`
+              : `From the project's ${data.scope?.files.length ?? 0} Docker files`}
           </span>
           <button
             type="button"

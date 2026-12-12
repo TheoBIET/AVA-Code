@@ -13,6 +13,7 @@ import {
   simulatorOpenApp,
   simulatorOverview,
 } from '@/lib/native';
+import { MACHINE } from '@/lib/platform';
 
 import { Card, FieldSelect, Row, Section, TextSetting, save } from './SettingsParts';
 import { Button } from './ui';
@@ -68,7 +69,7 @@ export function SimulatorSettings() {
   return (
     <>
       <Section
-        title="Tools on this Mac"
+        title={`Tools on this ${MACHINE}`}
         detail="The Simulator tab shows iPhone and iPad simulators from Xcode, and Android emulators from the Android SDK."
         action={
           <Button onClick={check} disabled={checking}>
@@ -118,7 +119,7 @@ export function SimulatorSettings() {
           </Row>
           <Row
             label="Address to open"
-            detail="Filled in the tab's address bar. Android emulators reach your Mac's localhost as 10.0.2.2, AVA swaps it for you."
+            detail={`Filled in the tab's address bar. Android emulators reach your ${MACHINE}'s localhost as 10.0.2.2, AVA swaps it for you.`}
           >
             <TextSetting
               settingKey={SIMULATOR_ADDRESS_KEY}

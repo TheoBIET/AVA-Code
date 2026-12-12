@@ -1,13 +1,8 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { type SettingsFile, api } from './api';
-import { APP_ICONS, type AppIconId, BACKGROUND_PREFIX, applyAppIcon } from './appIcon';
-
-function appIconOf(value: unknown): AppIconId {
-  if (typeof value === 'string' && value.startsWith(BACKGROUND_PREFIX))
-    return `bg:${value.slice(BACKGROUND_PREFIX.length)}`;
-  return APP_ICONS.find((i) => i.id === value)?.id ?? 'default';
-}
+import type { AppIconChoice } from './appIcon';
+import { appIconOf, applyIcon } from './avaIcon';
 import { loadKeybindings } from './keybindings';
 import { optimistic } from './optimistic';
 
@@ -74,8 +69,8 @@ export type Appearance = {
   ligatures: boolean;
   /** ⌘+ and ⌘−, on top of the text size: 1 is 100%. */
   zoom: number;
-  /** The icon in the Dock while AVA runs. */
-  appIcon: AppIconId;
+  /** The icon in the Dock while AVA runs: an icon's id, an AVA preset's, or an AVA recipe. */
+  appIcon: AppIconChoice;
   /** One of `ACCENTS` in place of the theme's own accent; '' keeps the theme's. */
   accent: string;
   /** Glass behind what floats, a denser frost (`subtle`), or every pane solid, as macOS's Reduce transparency does. */
@@ -242,7 +237,7 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
   root.dataset.projectLight = appearance.projectLight ? 'on' : 'off';
   root.dataset.density = appearance.density;
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
-  void applyAppIcon(appearance.appIcon);
+  void applyIcon(appearance.appIcon);
 }
 
 /** An accent in place of the theme's: its hover one step deeper, its text tone readable in light and dark. */

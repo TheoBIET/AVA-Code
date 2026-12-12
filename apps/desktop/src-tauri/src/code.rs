@@ -132,44 +132,46 @@ fn join_eol(text: &str, eol: Eol) -> String {
 #[tauri::command]
 pub async fn read_file(store: State<'_, Store>, project_id: String, path: String) -> Result<FileContent> {
     let file = inside(&root(&store, &project_id)?, &path)?;
-    crate::github::blocking(move || {
-        let size = fs::metadata(&file)
-            .map_err(|e| format!("Could not read {path}: {e}"))?
-            .len();
-        if size > MAX_SIZE {
-            return Ok(FileContent {
-                text: None,
+    crate::github::blocking(move || read_content(&file, &path)).await
+}
+
+/// A file's text as the editor takes it, or why it has none (binary, too large); `path` names it in errors.
+pub(crate) fn read_content(file: &Path, path: &str) -> Result<FileContent> {
+    let size = fs::metadata(file)
+        .map_err(|e| format!("Could not read {path}: {e}"))?
+        .len();
+    if size > MAX_SIZE {
+        return Ok(FileContent {
+            text: None,
+            size,
+            binary: false,
+            too_large: true,
+            encoding: None,
+            eol: None,
+        });
+    }
+    let bytes = fs::read(file).map_err(|e| format!("Could not read {path}: {e}"))?;
+    Ok(match decode(&bytes) {
+        Some((text, encoding)) => {
+            let (text, eol) = split_eol(&text);
+            FileContent {
+                text: Some(text),
                 size,
                 binary: false,
-                too_large: true,
-                encoding: None,
-                eol: None,
-            });
-        }
-        let bytes = fs::read(&file).map_err(|e| format!("Could not read {path}: {e}"))?;
-        Ok(match decode(&bytes) {
-            Some((text, encoding)) => {
-                let (text, eol) = split_eol(&text);
-                FileContent {
-                    text: Some(text),
-                    size,
-                    binary: false,
-                    too_large: false,
-                    encoding: Some(encoding),
-                    eol: Some(eol),
-                }
-            }
-            None => FileContent {
-                text: None,
-                size,
-                binary: true,
                 too_large: false,
-                encoding: None,
-                eol: None,
-            },
-        })
+                encoding: Some(encoding),
+                eol: Some(eol),
+            }
+        }
+        None => FileContent {
+            text: None,
+            size,
+            binary: true,
+            too_large: false,
+            encoding: None,
+            eol: None,
+        },
     })
-    .await
 }
 
 /// An image of the project's folder as a `data:` URL, for the Markdown preview.

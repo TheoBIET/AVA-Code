@@ -52,24 +52,7 @@ export function recipientName(project: Project, bots: Bot[], to: string): string
   return to;
 }
 
-export const PRESENCE_LABEL: Record<Presence | 'disabled', string> = {
-  working: 'Working',
-  waiting: 'Waiting for you',
-  blocked: 'Blocked',
-  idle: 'Idle',
-  offline: 'Offline',
-  disabled: 'Off here',
-};
-
-/** The dot's colour: tokens only. */
-export const PRESENCE_DOT: Record<Presence | 'disabled', string> = {
-  working: 'bg-accent',
-  waiting: 'bg-warning',
-  blocked: 'bg-danger',
-  idle: 'bg-faint',
-  offline: 'bg-border-strong',
-  disabled: 'bg-border-strong',
-};
+export { PRESENCE_DOT, PRESENCE_LABEL } from '@ava/ui/types.ts';
 
 /** What an event says, after the member's name. */
 export function describeEvent(event: AgentEvent): string {

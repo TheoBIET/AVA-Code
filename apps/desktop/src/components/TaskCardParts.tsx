@@ -105,6 +105,7 @@ const STATUS_LABELS: Record<TaskAgentStatus, string> = {
   working: 'working',
   waiting: 'waiting for you',
   done: 'done',
+  stopped: 'stopped before finishing',
 };
 
 /** One agent on a card: its provider's logo, or its bot's face, with its state. */
@@ -182,8 +183,8 @@ export function AgentsPill({
 export const CHIP =
   'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-chip bg-hover px-1.5 text-[11.5px] whitespace-nowrap text-muted [&_svg]:size-3 [&_svg]:shrink-0';
 
-/** The most pressing first: an agent waiting for you, then one at work, then one done. */
-const URGENCY: Record<TaskAgentStatus, number> = { waiting: 0, working: 1, done: 2 };
+/** The most pressing first: an agent waiting for you, one stopped before finishing, one at work, then one done. */
+const URGENCY: Record<TaskAgentStatus, number> = { waiting: 0, stopped: 1, working: 2, done: 3 };
 
 /**
  * The agent on a card, at its foot: its mark, its name and what it does, on a line of its own under a hairline.
@@ -224,6 +225,7 @@ export function AgentLine({ agents }: { agents: TaskAgent[] }) {
     waiting: 'bg-warning/10 text-warning hover:bg-warning/15',
     working: 'text-foreground hover:bg-hover',
     done: 'text-muted hover:bg-hover hover:text-foreground',
+    stopped: 'bg-danger/10 text-danger hover:bg-danger/15',
   }[lead.status];
   return (
     <button

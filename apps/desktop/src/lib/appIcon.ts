@@ -60,6 +60,12 @@ export type AppIconId = (typeof APP_ICONS)[number]['id'] | `bg:${string}`;
 
 export type AppIcon = { id: string; ground: readonly string[]; mark: string; bar: string; image?: string };
 
+/** AVA the character, put together in Settings › Appearance from the parts in `assets/ava-icon` (see `avaIcon.ts`). */
+export type AvaRecipe = { background: string; body: string; eyes: string; accessories: string[] };
+
+/** What `appIcon` holds in settings.json: one of the icons above, a preset of AVA's kit (its id), or an AVA recipe. */
+export type AppIconChoice = string | AvaRecipe;
+
 export const BACKGROUND_PREFIX = 'bg:';
 
 /** The icon for a generated ground: its image as the ground, a white mark. */
@@ -99,15 +105,41 @@ export function resolveAppIcon(id: string): AppIcon {
   return APP_ICONS.find((i) => i.id === id) ?? APP_ICONS[0];
 }
 
-/** The icon an id names, drawn again once the generated grounds are known (read once, at first use). */
-export function useResolvedAppIcon(id: string): AppIcon {
+/** The icon a choice names, drawn again once the generated grounds are known; an AVA icon gives the default here. */
+export function useResolvedAppIcon(choice: AppIconChoice): AppIcon {
+  const id = typeof choice === 'string' ? choice : 'default';
+  useGeneratedGrounds(id.startsWith(BACKGROUND_PREFIX));
+  return resolveAppIcon(id);
+}
+
+/** Follows the generated grounds, listed once at first use when `needed`. */
+export function useGeneratedGrounds(needed: boolean) {
   useSyncExternalStore(subscribe, () => backgrounds);
   useEffect(() => {
-    if (listed || !id.startsWith(BACKGROUND_PREFIX)) return;
+    if (listed || !needed) return;
     listed = true;
     void api.iconBackgrounds().then(rememberBackgrounds, () => {});
-  }, [id]);
-  return resolveAppIcon(id);
+  }, [needed]);
+}
+
+/** A picture to use as a ground: a gallery icon's or a generated one (`bg:<id>`), if known. */
+export function groundImage(id: string): string | undefined {
+  if (id.startsWith(BACKGROUND_PREFIX)) return backgrounds.get(id);
+  return GALLERY_ICONS.find((i) => i.id === id)?.image;
+}
+
+/** The generated grounds' ids (`bg:<id>`), as last listed. */
+export function generatedGroundIds(): string[] {
+  return [...backgrounds.keys()];
+}
+
+/** Lists the generated grounds again, so a `bg:` ground not yet known can be drawn (at launch, say). */
+export async function loadGeneratedGrounds() {
+  try {
+    rememberBackgrounds(await api.iconBackgrounds());
+  } catch {
+    // Drawn without it.
+  }
 }
 
 /**
@@ -141,64 +173,87 @@ export function appIconUrl(icon: AppIcon, markOnly = false): string {
   return `data:image/svg+xml,${encodeURIComponent(appIconSvg(icon, markOnly))}`;
 }
 
-/** The icon drawn at 1024 px, as base64 PNG: what the Dock takes. */
-async function png(icon: AppIcon): Promise<string> {
+/** Draws a picture over the canvas's macOS icon square, cropped to a square and cut to `shape`. */
+export async function drawGround(context: CanvasRenderingContext2D, url: string, shape: Path2D) {
+  const ground = new Image();
+  ground.src = url;
+  await ground.decode();
+  const side = Math.min(ground.naturalWidth, ground.naturalHeight) || 1;
+  context.save();
+  context.clip(shape);
+  context.drawImage(
+    ground,
+    (ground.naturalWidth - side) / 2,
+    (ground.naturalHeight - side) / 2,
+    side,
+    side,
+    100,
+    100,
+    824,
+    824,
+  );
+  context.restore();
+}
+
+/** A 1024 px canvas: `draw` paints on it, the result comes back as base64 PNG, what the Dock takes. */
+export async function canvasPng(draw: (context: CanvasRenderingContext2D) => Promise<void>): Promise<string> {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1024;
   const context = canvas.getContext('2d');
   if (!context) return '';
-  // A generated ground is drawn here, not inside the SVG: an SVG with an image in it can taint the canvas.
-  if (icon.image) {
-    const ground = new Image();
-    ground.src = icon.image;
-    await ground.decode();
-    const side = Math.min(ground.naturalWidth, ground.naturalHeight) || 1;
-    context.save();
-    context.beginPath();
-    context.roundRect(100, 100, 824, 824, 185);
-    context.clip();
-    context.drawImage(
-      ground,
-      (ground.naturalWidth - side) / 2,
-      (ground.naturalHeight - side) / 2,
-      side,
-      side,
-      100,
-      100,
-      824,
-      824,
-    );
-    context.restore();
-  }
-  const mark = new Image();
-  mark.src = appIconUrl(icon, !!icon.image);
-  await mark.decode();
-  context.drawImage(mark, 0, 0, 1024, 1024);
+  await draw(context);
   return canvas.toDataURL('image/png').split(',')[1] ?? '';
 }
 
-let applied: string = 'default';
-let requested = 0;
+/** Draws an SVG (a data URL) over the whole canvas. */
+export async function drawSvg(context: CanvasRenderingContext2D, url: string) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  context.drawImage(image, 0, 0, 1024, 1024);
+}
 
-/** Shows the icon in the Dock; the default is the app bundle's own icon. */
-export async function applyAppIcon(id: string) {
-  const request = ++requested;
-  if (id === applied) return;
-  if (id.startsWith(BACKGROUND_PREFIX) && !backgrounds.has(id)) {
-    try {
-      rememberBackgrounds(await api.iconBackgrounds());
-    } catch {
-      // The default icon, below.
+/** The icon drawn at 1024 px, as base64 PNG. */
+function png(icon: AppIcon): Promise<string> {
+  return canvasPng(async (context) => {
+    // A generated ground is drawn here, not inside the SVG: an SVG with an image in it can taint the canvas.
+    if (icon.image) {
+      const square = new Path2D();
+      square.roundRect(100, 100, 824, 824, 185);
+      await drawGround(context, icon.image, square);
     }
-  }
-  const icon = resolveAppIcon(id);
+    await drawSvg(context, appIconUrl(icon, !!icon.image));
+  });
+}
+
+let applied = 'default';
+/** The icon last asked for: shown, or on its way. */
+let wanted = 'default';
+
+/**
+ * Shows an icon in the Dock: `draw` makes its PNG, null puts back the app bundle's own. `key` names the icon, so the
+ * one shown or being drawn is not drawn again.
+ */
+export async function showInDock(key: string, draw: () => Promise<string | null>) {
+  if (key === wanted) return;
+  wanted = key;
   try {
-    const data = icon.id === 'default' ? null : await png(icon);
+    const data = await draw();
     // A slower image decode must not replace a more recently picked icon.
-    if (request !== requested) return;
+    if (key !== wanted) return;
     await api.setAppIcon(data);
-    applied = id;
+    applied = key;
   } catch (e) {
+    if (key === wanted) wanted = applied;
     console.warn('app icon', e);
   }
+}
+
+/** Shows one of `APP_ICONS` or a generated ground in the Dock; the default is the app bundle's own icon. */
+export function applyAppIcon(id: string) {
+  return showInDock(id, async () => {
+    if (id.startsWith(BACKGROUND_PREFIX) && !backgrounds.has(id)) await loadGeneratedGrounds();
+    const icon = resolveAppIcon(id);
+    return icon.id === 'default' ? null : png(icon);
+  });
 }

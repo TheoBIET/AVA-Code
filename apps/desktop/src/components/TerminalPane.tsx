@@ -10,7 +10,7 @@ import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, use
 
 import { useSettingValue } from '@/lib/appearance';
 import { terminalLinksInBrowser } from '@/lib/browserNav';
-import { playDemoTerminal } from '@/lib/demoTerminal';
+import { type DemoTerminal, playDemoTerminal } from '@/lib/demoTerminal';
 import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation';
 import {
   native,
@@ -23,7 +23,9 @@ import {
 } from '@/lib/native';
 import { isMac, keyLabel } from '@/lib/platform';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
+import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
+import { LaunchWaiting } from './LaunchWaiting';
 import { useOverlay } from './Overlay';
 
 type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
@@ -59,6 +61,19 @@ export async function stopTerminal(tab: string): Promise<void> {
     });
     terminalClose(id).catch(done);
   });
+}
+
+/** What types into the terminal tabs, by tab: for text sent to an agent from elsewhere (the browser's notes). */
+const inputs = new Map<string, (text: string) => void>();
+
+/**
+ * Sends a message to the agent of a terminal tab: pasted at its prompt, as one block, then Enter. False when the tab
+ * has no terminal open.
+ */
+export function sendToTerminal(tab: string, text: string): boolean {
+  const send = inputs.get(tab);
+  send?.(text);
+  return send !== undefined;
 }
 
 /** The terminal last focused, for the palette's terminal commands. */
@@ -163,6 +178,7 @@ export function TerminalPane({
   const fit = useRef<FitAddon | null>(null);
   const id = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<LaunchWait | null>(null);
   const search = useRef<SearchAddon | null>(null);
   const [finding, setFinding] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -344,14 +360,29 @@ export function TerminalPane({
       terminal.write(`\r\n\x1b[2m[Process ended${code === null ? '' : ` with code ${code}`}]\x1b[0m\r\n`);
       id.current = null;
     });
-    // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
-    const stopDemo = native
-      ? null
-      : playDemoTerminal((text) => {
-          terminal.write(text);
-          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
-        }, agent);
-    if (native) {
+    // An agent asks the watchdog first: it may wait in line while the machine is short of resources.
+    const launch =
+      agent || member ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting) : null;
+    const gate: Promise<LaunchGate> = launch ? launch.gate : Promise.resolve({ go: true, ticket: null });
+    let demo: DemoTerminal | null = null;
+    void gate.then((decided) => {
+      if (run.closed) return;
+      if (!decided.go) {
+        terminal.write('\x1b[2m[Start cancelled]\x1b[0m\r\n');
+        return;
+      }
+      // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
+      if (!native) {
+        demo = playDemoTerminal(
+          (text) => {
+            terminal.write(text);
+            if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+          },
+          agent,
+          { projectId, member, command, folder: workspace ?? dir },
+        );
+        return;
+      }
       terminalOpen(
         projectId,
         command,
@@ -364,6 +395,7 @@ export function TerminalPane({
           if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
         },
         member,
+        decided.ticket,
       ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
@@ -374,15 +406,29 @@ export function TerminalPane({
         },
         (e: unknown) => setError(String(e)),
       );
-    }
+    });
     const input = terminal.onData((data) => {
       if (id.current !== null) void terminalWrite(id.current, data);
+      else demo?.input(data);
     });
     // Dictated text, typed as a paste at the prompt.
     const dictated = (event: Event) => {
       if (event instanceof CustomEvent && typeof event.detail === 'string') terminal.paste(event.detail);
     };
     root.addEventListener(DICTATION_EVENT, dictated);
+    if (tab)
+      inputs.set(tab, (text) => {
+        // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
+        if (!native) {
+          terminal.write(`\r\n\x1b[1m>\x1b[0m ${text.trimEnd().replace(/\n/g, '\r\n  ')}\r\n`);
+          return;
+        }
+        terminal.paste(text);
+        // After the paste has landed, or the agent's prompt takes the Enter as a new line of it.
+        window.setTimeout(() => {
+          if (id.current !== null) void terminalWrite(id.current, '\r');
+        }, 150);
+      });
     terminal.onResize(({ cols, rows }) => {
       if (id.current !== null) void terminalResize(id.current, cols, rows);
     });
@@ -400,8 +446,9 @@ export function TerminalPane({
 
     return () => {
       run.closed = true;
+      launch?.cancel();
       if (tab) processes.delete(tab);
-      stopDemo?.();
+      demo?.stop();
       resize.disconnect();
       restyle.disconnect();
       links.dispose();
@@ -410,6 +457,7 @@ export function TerminalPane({
       if (focusedTerminal === api) focusedTerminal = null;
       input.dispose();
       root.removeEventListener(DICTATION_EVENT, dictated);
+      if (tab) inputs.delete(tab);
       void exits.then((stop) => stop());
       if (id.current !== null) void terminalClose(id.current);
       terminal.dispose();
@@ -523,6 +571,7 @@ export function TerminalPane({
           />
         )}
         {agent && !finding && <DictateButton onFocus={() => term.current?.focus()} />}
+        {waiting && <LaunchWaiting wait={waiting} />}
       </div>
     </div>
   );

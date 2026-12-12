@@ -25,6 +25,7 @@
     "**/src-tauri/vault/**",
     "**/target/**",
     "pnpm-lock.yaml",
+    "apps/desktop/src/assets/ava/*.json",
     "site/vendor/**",
     "site/ava/**"
   ]

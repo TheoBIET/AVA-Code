@@ -27,7 +27,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
   `user_settings.rs`: `settings.json`, the user's settings as a file, and the Mac's fonts, `terminal.rs`: terminals
-  (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `docker.rs`: Docker containers and stats,
+  (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
+  `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
   plus `ask`, the one-shot headless agent call, `inline_edit.rs`: Ctrl+K in the Code tab, `complete.rs`: autocomplete
   from a local Ollama model, `ai.rs`: the Code tab's AI providers (capabilities, accounts; see `docs/AI_PROVIDERS.md`),
@@ -35,7 +36,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   ghost text, ACP for Ctrl+K), `ide.rs`: AVA as Claude Code's IDE (lock file in `~/.claude/ide`, WebSocket MCP:
   open file, selection, diagnostics, ⌥⌘K @-mentions, and `openDiff`: Claude's edits shown as a diff tab to accept or reject;
   the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); an agent sends its project as a
-  bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings,
+  bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings;
+  the project's orchestrator session runs as `AVA_MEMBER_ID=orchestrator` and starts members (`start_member`, handled
+  by the UI through the `member-run` event and `lib/memberRuns.ts`),
   `bots.rs`: bots (identities) and project teams of members, `launch.rs`: how a member's agent starts (identity,
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
   members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
@@ -59,7 +62,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
 - `docs/HANDOFF.md`: current state and next ideas. Read it first when you pick up the work.
 - `DESIGN.md`: the visual direction (glass over a calm graphite canvas, lit by the project). Read it before touching the UI.
-- `packages/theme/theme.css`: colour tokens, light and dark.
+- `packages/theme/theme.css`: colour tokens, light and dark; `kit.css`: glass, squircle, press and motion utilities.
+- `packages/ui` (`@ava/ui`): the components the desktop app and the sync server's console share (buttons, plates,
+  agent marks, bot faces, status icons, skeletons).
+- `apps/sync-server` (`ava-sync`): the shared boards' server; `apps/console`: its admin console (React), built into it.
 - `pnpm dev:web`: the UI alone in a browser, on an in-memory sample backend (`lib/browserBackend.ts`), for fast UI
   iteration without rebuilding Rust.
   Its data are the demo projects of `lib/sampleData.ts` (Halden, a made-up company): keep them believable, they are

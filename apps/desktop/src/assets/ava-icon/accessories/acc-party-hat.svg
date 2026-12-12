@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Confetti party hat</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<g transform="translate(0,12)">
+<path d="M160 156L208 75L258 154Q212 169 160 156Z" fill="#f5c46e" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M176 127L230 108L240 125L167 143Z" fill="#ed8cbd" />
+<circle cx="208" cy="74" r="9" fill="#c495e9" />
+<polygon points="211.00,138.00 212.93,143.07 218.00,145.00 212.93,146.93 211.00,152.00 209.07,146.93 204.00,145.00 209.07,143.07" fill="#fff4d8"/>
+</g>
+</g>
+</svg>

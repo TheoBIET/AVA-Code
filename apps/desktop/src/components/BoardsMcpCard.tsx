@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AGENT_NAMES, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
+import { MACHINE } from '@/lib/platform';
 
 type Agent = 'claude' | 'codex';
 const AGENTS: Agent[] = ['claude', 'codex'];
@@ -63,7 +64,7 @@ export function BoardsMcpCard() {
             <h3 className="text-[17px] font-semibold tracking-[-0.015em]">Task boards</h3>
             <p className="max-w-[62ch] text-muted">
               Agents list the projects, read a board, create tasks and move them as they work. The board follows live.
-              Only this Mac reaches it, while AVA runs.
+              Only this {MACHINE} reaches it, while AVA runs.
             </p>
           </div>
         </div>

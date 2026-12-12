@@ -39,6 +39,9 @@ limit (`wipLimits` in `list_projects`): when a reply says a column is over it, f
 - `assignees` is everyone on a task, people and bots alike, the whole list: `you` for the user, a teammate by name
   (`"Lucas"`, added to the project when new), a team bot by its name, someone's bot as `"Bot (Owner)"`. `list_projects`
   gives each project's `people`; `list_tasks` shows each task's assignees by name. Team bots given a task are told.
+- To get a team bot working, call `start_member` (its name, and the task): AVA starts it now in a session of its own,
+  where it claims the task. `stop_member` stops it; `start_member` with `restart` starts it again. A task given by the
+  project's orchestrator or by Hermes starts its bot by itself. Team bots do not start each other.
 - A task in progress always has someone on it. Moved there (or created there) with no one, it gets you when you run as
   a team bot, else the user (`you`); whoever is already on it stays. Set `assignees` in the same call to give it to
   someone else, and never empty the list of a task in progress: someone is put back.

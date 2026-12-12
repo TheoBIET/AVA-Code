@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type Agent, type HermesUsage, type Project, type UsageGroup, type UsageReport, api } from '@/lib/api';
 import { projectForFolder } from '@/lib/folders';
 import { baseName, formatCost, formatCount, formatWhole } from '@/lib/format';
+import { MACHINE } from '@/lib/platform';
 import { useUsage } from '@/lib/useAgents';
 
 import { ProjectLogo } from './ProjectLogo';
@@ -28,8 +29,8 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
         <div className="flex flex-1 flex-col gap-1">
           <h2 className="text-lg font-semibold tracking-[-0.01em]">Usage</h2>
           <p className="max-w-[65ch] text-muted">
-            Claude Code and Codex, read from their logs on this Mac and priced at API list rates: what the same work
-            would cost on the API, not what a subscription bills. Hermes, below, counts apart.
+            Claude Code and Codex, read from their logs on this {MACHINE} and priced at API list rates: what the same
+            work would cost on the API, not what a subscription bills. Hermes, below, counts apart.
           </p>
         </div>
         <div role="radiogroup" aria-label="Range" className="flex gap-0.5 rounded-md bg-window p-0.5">

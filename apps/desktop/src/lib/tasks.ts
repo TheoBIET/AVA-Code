@@ -20,14 +20,7 @@ export const PRIORITIES: { id: TaskPriority; label: string }[] = [
   { id: 'low', label: 'Low' },
 ];
 
-/** What a task can be, the default (feature) first. Icons and colours: `TaskTypeIcon`. */
-export const TASK_TYPES: { id: TaskType; label: string }[] = [
-  { id: 'feature', label: 'Feature' },
-  { id: 'bug', label: 'Bug' },
-  { id: 'improvement', label: 'Improvement' },
-  { id: 'chore', label: 'Chore' },
-  { id: 'epic', label: 'Epic' },
-];
+export { TASK_TYPES } from '@ava/ui/types.ts';
 
 export const typeOf = (task: Task): TaskType => task.type ?? 'feature';
 

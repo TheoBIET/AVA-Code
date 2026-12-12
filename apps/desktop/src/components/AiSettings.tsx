@@ -25,7 +25,7 @@ import {
 import { AUTOCOMPLETE_KEY, useSettingValue } from '@/lib/appearance';
 import { GitHubCopilotIcon, OllamaIcon } from '@/lib/brandIcons';
 import { optimistic } from '@/lib/optimistic';
-import { keyLabel } from '@/lib/platform';
+import { keyLabel, MACHINE } from '@/lib/platform';
 
 import { ProviderIcon } from './ProviderIcon';
 import {
@@ -288,7 +288,7 @@ export function AiSettings() {
               </Row>
               <Row
                 label="Ollama model"
-                detail="A local model for completions that never leave your Mac. Get one with ollama pull qwen2.5-coder:1.5b."
+                detail={`A local model for completions that never leave your ${MACHINE}. Get one with ollama pull qwen2.5-coder:1.5b.`}
               >
                 <TextSetting
                   settingKey={AUTOCOMPLETE_KEY}
@@ -379,7 +379,7 @@ export function AiSettings() {
         </Card>
       </Section>
 
-      <Section title="What leaves your Mac">
+      <Section title={`What leaves your ${MACHINE}`}>
         <ul className="flex flex-col gap-1.5 text-[13px] text-muted">
           {providers.map((p) => (
             <li key={p.id}>

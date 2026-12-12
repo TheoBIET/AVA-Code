@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Golden crown</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M158 122L185 140L211 109L239 140L268 122L257 167Q211 177 169 166Z" fill="#f6cf70" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M171 157Q211 164 257 157" fill="none" stroke="#bb8439" stroke-width="3"/>
+<circle cx="211" cy="145" r="7" fill="#ac78dc" />
+<circle cx="158" cy="122" r="4" fill="#fff0b6" />
+<circle cx="268" cy="122" r="4" fill="#fff0b6" />
+</g>
+</svg>

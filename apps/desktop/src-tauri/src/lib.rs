@@ -2,6 +2,7 @@
 
 mod agents;
 mod ai;
+mod annotate;
 mod app_icon;
 mod assignees;
 mod ava_skills;
@@ -9,6 +10,7 @@ mod board;
 mod bots;
 mod browser;
 mod chat;
+mod cloudflare;
 mod code;
 mod commit;
 mod complete;
@@ -63,6 +65,7 @@ mod updates;
 mod usage;
 mod user_settings;
 mod watch;
+mod watchdog;
 mod website;
 mod workforce;
 
@@ -232,6 +235,8 @@ pub fn run() {
             app.manage(lsp::Servers::default());
             app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
+            let settings_file = app.state::<user_settings::SettingsPath>().0.clone();
+            app.manage(watchdog::Watchdog::start(app.handle().clone(), settings_file));
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -328,6 +333,11 @@ pub fn run() {
             status::cli_update,
             status::resources,
             status::listening_ports,
+            watchdog::watchdog_status,
+            watchdog::watchdog_admit,
+            watchdog::watchdog_start_anyway,
+            watchdog::watchdog_cancel,
+            watchdog::stop_agent_process,
             cover::set_project_banner,
             cover::search_covers,
             repo_overview::repo_overview,
@@ -381,6 +391,7 @@ pub fn run() {
             chat::chat_interrupt,
             chat::chat_close,
             chat::chat_history,
+            chat::chat_file,
             chat::chat_processes,
             chat::chat_configure,
             chat::chat_stage_file,
@@ -389,6 +400,8 @@ pub fn run() {
             browser::browser_bounds,
             browser::browser_go,
             browser::browser_close,
+            browser::browser_eval,
+            annotate::annotations_message,
             browser::serve_file,
             docker::docker_overview,
             docker::docker_stats,
@@ -396,7 +409,30 @@ pub fn run() {
             railway::railway_projects,
             railway::railway_overview,
             railway::railway_usage,
+            railway::railway_environment,
+            railway::railway_deployments,
+            railway::railway_logs,
+            railway::railway_service_metrics,
+            railway::railway_deployment_action,
             railway::set_railway_project,
+            cloudflare::cloudflare_connected,
+            cloudflare::cloudflare_zones,
+            cloudflare::set_cloudflare_zone,
+            cloudflare::cloudflare_zone,
+            cloudflare::cloudflare_analytics,
+            cloudflare::cloudflare_set_setting,
+            cloudflare::cloudflare_purge,
+            cloudflare::cloudflare_dns,
+            cloudflare::cloudflare_dns_save,
+            cloudflare::cloudflare_dns_delete,
+            cloudflare::cloudflare_buckets,
+            cloudflare::cloudflare_bucket_create,
+            cloudflare::cloudflare_bucket_url,
+            cloudflare::cloudflare_objects,
+            cloudflare::cloudflare_object_upload,
+            cloudflare::cloudflare_object_download,
+            cloudflare::cloudflare_object_delete,
+            cloudflare::cloudflare_workers,
             discord::discord_presence,
             commit::commit_skill,
             commit::generate_commit_message,

@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
 import { BUNDLED_FONTS, fontStack, previewFont } from '@/lib/appearance';
+import { MACHINE } from '@/lib/platform';
 
 import { SkeletonList } from './Skeleton';
 
@@ -59,10 +60,10 @@ export function FontPicker({
     const ordered: Option[] =
       kind === 'code'
         ? [
-            ...mac.filter((f) => f.mono).map((f) => ({ name: f.name, section: 'Monospaced on this Mac' })),
-            ...mac.filter((f) => !f.mono).map((f) => ({ name: f.name, section: 'Other fonts on this Mac' })),
+            ...mac.filter((f) => f.mono).map((f) => ({ name: f.name, section: `Monospaced on this ${MACHINE}` })),
+            ...mac.filter((f) => !f.mono).map((f) => ({ name: f.name, section: `Other fonts on this ${MACHINE}` })),
           ]
-        : mac.map((f) => ({ name: f.name, section: 'On this Mac', note: f.mono ? 'Mono' : undefined }));
+        : mac.map((f) => ({ name: f.name, section: `On this ${MACHINE}`, note: f.mono ? 'Mono' : undefined }));
     const all = [
       ...(emptyLabel ? [{ name: '', note: emptyLabel, section: 'Default' } satisfies Option] : []),
       ...bundled,
@@ -194,7 +195,7 @@ export function FontPicker({
                 </div>
               );
             })}
-            {fonts === null && <SkeletonList rows={6} dense icon={false} label="Listing this Mac’s fonts" />}
+            {fonts === null && <SkeletonList rows={6} dense icon={false} label={`Listing this ${MACHINE}’s fonts`} />}
           </div>
         </div>
       )}

@@ -2,13 +2,14 @@ import { Coffee } from 'lucide-react';
 import { useState } from 'react';
 
 import { api, type KeepAwakeMode, type KeepAwakeStatus } from '@/lib/api';
+import { MACHINE } from '@/lib/platform';
 
 import { PanelHeader, Segment, useInterval } from './Segment';
 
 export const MODES: { mode: KeepAwakeMode; label: string; detail: string }[] = [
-  { mode: 'on', label: 'On', detail: 'Keep this Mac awake while AVA Code is open' },
+  { mode: 'on', label: 'On', detail: `Keep this ${MACHINE} awake while AVA Code is open` },
   { mode: 'agent', label: 'While an agent works', detail: 'Stay awake while Claude Code or Codex runs' },
-  { mode: 'off', label: 'Off', detail: 'Let the Mac sleep as usual' },
+  { mode: 'off', label: 'Off', detail: `Let the ${MACHINE} sleep as usual` },
 ];
 
 /** Keeps the Mac from sleeping, always or while an agent runs. */
@@ -23,7 +24,7 @@ export function KeepAwakeSegment() {
 
   return (
     <Segment
-      label="Keep this Mac awake"
+      label={`Keep this ${MACHINE} awake`}
       align="right"
       width={320}
       button={

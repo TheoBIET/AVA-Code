@@ -1,22 +1,27 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Activity, ArrowDownUp, Cpu, DollarSign, ExternalLink, Link2, MemoryStick } from 'lucide-react';
+import { Activity, ArrowDownUp, ChevronRight, Cpu, DollarSign, Link2, MemoryStick } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
   type Project,
+  type RailwayCanvas as Canvas,
   type RailwayCliStatus,
   type RailwayOverview,
   type RailwayProject,
-  type RailwayService,
   type RailwayUsage,
   api,
   errorMessage,
 } from '@/lib/api';
 import { RailwayIcon } from '@/lib/brandIcons';
 import { keep, peek } from '@/lib/cache';
+import { notify } from '@/lib/notify';
+import { type LogsRequest, glanceOf, takeRailwayRequest } from '@/lib/railway';
 import { timeAgo } from '@/lib/time';
 
 import { Metric, Sparkline } from './DockerMonitor';
+import { PLATE } from './Plates';
+import { type Positions, RailwayCanvas } from './railway/RailwayCanvas';
+import { RailwayPanel } from './railway/RailwayPanel';
 import { Skeleton } from './Skeleton';
 import { Tabs } from './Tabs';
 import { Button, Select } from './ui';
@@ -24,31 +29,30 @@ import { Button, Select } from './ui';
 const money = (n: number) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
 const gb = (n: number) => `${n < 10 ? n.toFixed(2) : n.toFixed(1)} GB`;
 
-/** The words and colour of a deployment status; Railway's own names, lower-cased. */
-function statusOf(status: string | null): { label: string; dot: string } {
-  switch (status) {
-    case 'SUCCESS':
-      return { label: 'Deployed', dot: 'bg-success shadow-[0_0_0_3px] shadow-success/20' };
-    case 'DEPLOYING':
-    case 'BUILDING':
-    case 'INITIALIZING':
-    case 'QUEUED':
-    case 'WAITING':
-      return { label: status === 'BUILDING' ? 'Building' : 'Deploying', dot: 'bg-warning animate-pulse' };
-    case 'FAILED':
-    case 'CRASHED':
-      return { label: status === 'FAILED' ? 'Failed' : 'Crashed', dot: 'bg-danger/70' };
-    case 'SLEEPING':
-      return { label: 'Sleeping', dot: 'bg-faint' };
-    case 'REMOVED':
-    case 'REMOVING':
-      return { label: 'Removed', dot: 'bg-faint' };
-    default:
-      return { label: status ? status.toLowerCase() : 'Not deployed', dot: 'bg-faint' };
+/** The project setting that keeps the nodes dragged by hand: `{ [environmentId]: { [nodeId]: [x, y] } }`. */
+const POSITIONS_KEY = 'railway.canvas';
+type AllPositions = Record<string, Positions>;
+
+function allPositions(value: unknown): AllPositions {
+  if (!value || typeof value !== 'object') return {};
+  const out: AllPositions = {};
+  for (const [env, nodes] of Object.entries(value)) {
+    if (!nodes || typeof nodes !== 'object') continue;
+    const kept: Positions = {};
+    for (const [id, point] of Object.entries(nodes)) {
+      if (Array.isArray(point) && typeof point[0] === 'number' && typeof point[1] === 'number') {
+        kept[id] = [point[0], point[1]];
+      }
+    }
+    out[env] = kept;
   }
+  return out;
 }
 
-/** A linked Railway project: its environments and services, and what it used and cost this month. */
+/**
+ * A linked Railway project: an environment as a canvas of its services, databases and volumes, a service's
+ * deployments and their logs in a side panel; what fails at a glance in the header; this month's usage and cost.
+ */
 export function RailwayView({ project }: { project: Project }) {
   const railwayId = project.railwayProjectId ?? null;
   const [cli, setCli] = useState<RailwayCliStatus | null>(null);
@@ -56,7 +60,12 @@ export function RailwayView({ project }: { project: Project }) {
     railwayId ? peek<RailwayOverview>(`railway:${railwayId}`) : null,
   );
   const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
+  // The Overview may have asked for a deployment's logs on its way here.
+  const [request] = useState<LogsRequest | null>(takeRailwayRequest);
+  const [picked, setPicked] = useState<string | null>(request?.environmentId ?? null);
+  const [selected, setSelected] = useState<string | null>(request?.serviceId ?? null);
+  const [openDeployment, setOpenDeployment] = useState<string | null>(request?.deploymentId ?? null);
+  const [mode, setMode] = useState<'canvas' | 'usage'>('canvas');
   const [checks, setChecks] = useState(0);
 
   useEffect(() => {
@@ -121,55 +130,233 @@ export function RailwayView({ project }: { project: Project }) {
     );
   }
   const environment = overview.environments.find((e) => e.id === picked) ?? overview.environments[0];
+  const glance = glanceOf(overview, environment?.id);
+  const pick = (id: string) => {
+    setPicked(id);
+    setSelected(null);
+    setOpenDeployment(null);
+  };
+  // A pull request's environment is named after the project: its own part is enough.
+  const label = (name: string) => (name.startsWith(`${overview.name}-`) ? name.slice(overview.name.length + 1) : name);
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col gap-6 overflow-y-auto p-6">
-      <header className="flex items-center gap-3">
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <header className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
         <RailwayIcon className="size-4 text-faint" />
         <h2 className="font-medium">{overview.name}</h2>
-        <Tabs
-          label="Environments"
-          value={environment?.id ?? ''}
-          options={overview.environments.map((e) => ({ id: e.id, label: e.name }))}
-          onChange={setPicked}
-          compact
-          className="ml-auto"
-        />
+        {glance.failing > 0 && (
+          <span className="flex items-center gap-1.5 text-xs text-danger">
+            <span className="size-1.5 rounded-full bg-danger" />
+            <span className="num">{glance.failing}</span> failing
+          </span>
+        )}
+        {glance.building > 0 && (
+          <span className="flex items-center gap-1.5 text-xs text-warning">
+            <span className="size-1.5 animate-pulse rounded-full bg-warning motion-reduce:animate-none" />
+            <span className="num">{glance.building}</span> building
+          </span>
+        )}
+        {glance.failing === 0 && glance.building === 0 && environment && environment.services.length > 0 && (
+          <span className="text-xs text-faint">All services up</span>
+        )}
+        {glance.last && (
+          <button
+            type="button"
+            onClick={() => {
+              const last = glance.last;
+              if (!last) return;
+              setMode('canvas');
+              setSelected(last.serviceId);
+              setOpenDeployment(last.deploymentId);
+            }}
+            className="flex min-w-0 items-center gap-1 rounded-control px-1.5 py-0.5 text-xs text-muted hover:bg-hover hover:text-foreground"
+          >
+            <span className="truncate">
+              Last failure: <span className="font-medium text-foreground">{glance.last.service}</span>
+              {glance.last.at ? `, ${timeAgo(glance.last.at)}` : ''}
+            </span>
+            <ChevronRight className="size-3.5 shrink-0" />
+          </button>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {overview.environments.length > 3 ? (
+            <Select
+              aria-label="Environment"
+              className="h-7 max-w-52 border-border! bg-window px-2"
+              value={environment?.id ?? ''}
+              onChange={(e) => pick(e.target.value)}
+            >
+              {overview.environments.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {label(e.name)}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Tabs
+              label="Environments"
+              value={environment?.id ?? ''}
+              options={overview.environments.map((e) => ({ id: e.id, label: label(e.name) }))}
+              onChange={pick}
+            />
+          )}
+          <Tabs
+            label="View"
+            value={mode}
+            options={[
+              { id: 'canvas', label: 'Canvas' },
+              { id: 'usage', label: 'Usage' },
+            ]}
+            onChange={setMode}
+          />
+        </div>
       </header>
-      {error && <p className="text-xs text-warning">Could not refresh: {error}</p>}
-      {environment && environment.services.length > 0 ? (
-        <section aria-label="Services" className="rounded-lg border border-border">
-          {environment.services.map((s) => (
-            <ServiceRow key={s.id} service={s} />
-          ))}
-        </section>
-      ) : (
-        <p className="text-[13px] text-muted">No service in this environment.</p>
+      {error && <p className="px-4 pb-1 text-xs text-warning">Could not refresh: {error}</p>}
+      {mode === 'canvas' && environment && (
+        <EnvironmentCanvas
+          key={environment.id}
+          project={project}
+          railwayId={railwayId}
+          projectName={overview.name}
+          environment={environment}
+          selected={selected}
+          onSelect={(id) => {
+            setSelected(id);
+            setOpenDeployment(null);
+          }}
+          openDeployment={openDeployment}
+          onOpenDeployment={setOpenDeployment}
+        />
       )}
-      {railwayId && <UsageSection railwayId={railwayId} environmentId={environment?.id ?? null} />}
+      {mode === 'usage' && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-4xl p-6 pt-2">
+            <UsageSection railwayId={railwayId} environmentId={environment?.id ?? null} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function ServiceRow({ service: s }: { service: RailwayService }) {
-  const status = statusOf(s.status);
+/** The environment's canvas, and the panel of the node opened on it. */
+function EnvironmentCanvas({
+  project,
+  railwayId,
+  projectName,
+  environment,
+  selected,
+  onSelect,
+  openDeployment,
+  onOpenDeployment,
+}: {
+  project: Project;
+  railwayId: string;
+  projectName: string;
+  environment: {
+    id: string;
+    name: string;
+    services: { id: string; status: string | null; deploymentId?: string | null }[];
+  };
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  openDeployment: string | null;
+  onOpenDeployment: (id: string | null) => void;
+}) {
+  const cacheKey = `railway-canvas:${railwayId}:${environment.id}`;
+  const [canvas, setCanvas] = useState<Canvas | null>(() => peek<Canvas>(cacheKey));
+  const [error, setError] = useState<string | null>(null);
+  // Dragged positions show at once; the project's setting follows behind.
+  const saved = allPositions(project.settings?.[POSITIONS_KEY]);
+  const [moved, setMoved] = useState<AllPositions | null>(null);
+  const all = moved ?? saved;
+  const positions = all[environment.id] ?? {};
+  // The overview's statuses change before the canvas is read again: they are its cue.
+  const pulse = environment.services.map((s) => `${s.id}:${s.status}:${s.deploymentId ?? ''}`).join(',');
+
+  useEffect(() => {
+    let gone = false;
+    const load = () =>
+      void api.railwayEnvironment(railwayId, environment.id).then(
+        (c) => {
+          if (gone) return;
+          setError(null);
+          setCanvas(keep(cacheKey, c));
+        },
+        (e: unknown) => !gone && setError(errorMessage(e)),
+      );
+    load();
+    const timer = window.setInterval(() => document.hasFocus() && load(), 15_000);
+    return () => {
+      gone = true;
+      window.clearInterval(timer);
+    };
+  }, [railwayId, environment.id, cacheKey, pulse]);
+
+  const save = (next: AllPositions) => {
+    setMoved(next);
+    void api
+      .setProjectSetting(project.id, POSITIONS_KEY, Object.keys(next).length ? next : null)
+      .catch((e: unknown) => {
+        setMoved(null);
+        notify.error('Couldn’t keep the canvas layout', e);
+      });
+  };
+
+  if (!canvas) {
+    return error ? (
+      <p className="p-6 text-[13px] text-danger">{error}</p>
+    ) : (
+      <div className="flex flex-1 items-center justify-center gap-6 p-8">
+        <Skeleton className="h-22 w-60 rounded-plate" />
+        <Skeleton className="h-22 w-60 rounded-plate" />
+        <Skeleton className="h-22 w-60 rounded-plate" />
+      </div>
+    );
+  }
+  const node = canvas.nodes.find((n) => n.id === selected && n.kind !== 'volume') ?? null;
   return (
-    <div className="flex min-h-11 items-center gap-3 border-b border-border px-4 py-2 last:border-b-0">
-      <span className={`size-2 shrink-0 rounded-full ${status.dot}`} />
-      <span className="font-medium">{s.name}</span>
-      <span className="text-[13px] text-muted">{status.label}</span>
-      {s.url && (
-        <button
-          type="button"
-          onClick={() => s.url && void openUrl(s.url)}
-          className="flex min-w-0 items-center gap-1 truncate text-[13px] text-muted transition-colors duration-100 hover:text-foreground"
+    <div className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+      <div className="relative min-w-0 flex-1">
+        {canvas.nodes.length === 0 ? (
+          <p className="grid h-full place-items-center text-[13px] text-muted">No service in this environment.</p>
+        ) : (
+          <RailwayCanvas
+            canvas={canvas}
+            positions={positions}
+            selected={node?.id ?? null}
+            onSelect={onSelect}
+            onMove={(id, point) => save({ ...all, [environment.id]: { ...positions, [id]: point } })}
+            onTidy={() => {
+              const { [environment.id]: _gone, ...rest } = all;
+              save(rest);
+            }}
+            fitKey={environment.id}
+          />
+        )}
+        {error && (
+          <p className="absolute top-2 left-1/2 -translate-x-1/2 rounded-control bg-panel px-2 py-1 text-xs text-warning shadow-[inset_0_0_0_1px_var(--color-border)]">
+            Could not refresh: {error}
+          </p>
+        )}
+      </div>
+      {node && (
+        <aside
+          aria-label={node.name}
+          className={`${PLATE} min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out ${openDeployment ? 'w-[min(760px,62%)]' : 'w-[380px]'}`}
         >
-          <span className="truncate">{s.url.replace(/^https?:\/\//, '')}</span>
-          <ExternalLink className="size-3 shrink-0" />
-        </button>
+          <RailwayPanel
+            key={node.id}
+            railwayId={railwayId}
+            project={projectName}
+            environment={environment}
+            node={node}
+            volumes={canvas.nodes.filter((n) => n.kind === 'volume' && n.serviceId === node.id)}
+            openDeployment={openDeployment}
+            onOpenDeployment={onOpenDeployment}
+            onClose={() => onSelect(null)}
+          />
+        </aside>
       )}
-      <span className="ml-auto shrink-0 text-xs text-faint tabular-nums">
-        {s.deployedAt ? `Deployed ${timeAgo(s.deployedAt)}` : ''}
-      </span>
     </div>
   );
 }

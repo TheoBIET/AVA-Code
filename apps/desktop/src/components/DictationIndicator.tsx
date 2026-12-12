@@ -2,7 +2,7 @@ import { Mic } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { useDictation } from '@/lib/dictation';
-import { keyLabel } from '@/lib/platform';
+import { keyLabel, MACHINE } from '@/lib/platform';
 
 /** A pill at the bottom while dictating: listening, then transcribing; an error shows a moment. */
 export function DictationIndicator() {
@@ -30,7 +30,7 @@ export function DictationIndicator() {
       {dictation.phase === 'transcribing' && (
         <>
           <Mic className="size-3.5 animate-pulse text-accent" aria-hidden />
-          Transcribing on this Mac…
+          Transcribing on this {MACHINE}…
         </>
       )}
       {dictation.phase === 'error' && <span className="text-warning">{dictation.error}</span>}

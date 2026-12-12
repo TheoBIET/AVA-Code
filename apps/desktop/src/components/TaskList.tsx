@@ -53,6 +53,7 @@ import {
   useEveryone,
   useTaskAssignees,
 } from './Assignees';
+import { AvaBot } from './AvaBot';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -391,7 +392,12 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
           </section>
         );
       })}
-      {groups.length === 0 && <p className="py-16 text-center text-muted">No task matches these filters.</p>}
+      {groups.length === 0 && (
+        <div className="flex flex-col items-center gap-3 py-14 text-muted">
+          <AvaBot animation="look" size={56} />
+          No task matches these filters.
+        </div>
+      )}
       {picked.length > 0 && !readOnly && (
         <BulkBar project={project} actions={actions} tasks={picked} onDone={() => setSelected(new Set())} />
       )}

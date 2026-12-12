@@ -11,7 +11,7 @@
   picker, `fc-list` for fonts, `systemd-inhibit` to keep awake, /proc for memory and agents' folders, ~/.config for
   Cursor. No menu bar on Linux, solid glass (`reduce_transparency` is true). UI: `lib/platform.ts` (`isMac`,
   `keyLabel` writes ⌘ as Ctrl, `FILE_MANAGER`); no traffic-light padding; macOS permissions, App icon and
-  Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only: integrations' keychain,
+  Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only:
   whisper.cpp install, Dock icon, iOS simulators. Checked in an arm64 ubuntu:24.04 container (clippy, tests, bundle).
 
 - Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
@@ -23,10 +23,19 @@
   session worktree. Memory: `agents/<bot>/` (global bots), `projects/<slug>/agents/<bot>/` (the member),
   `projects/<slug>/` (the project). Agents report through Claude Code hooks and Codex `notify` to `/events`
   (`events.rs`, a JSONL per day in the app data dir), never by reading terminals; states are derived from events.
-  `workforce.rs` adds 9 tools to `ava-boards`, few and general on purpose (see the vault note on harness design):
+  `workforce.rs` adds 11 tools to `ava-boards`, few and general on purpose (see the vault note on harness design):
   `whoami`, `list_team`, `claim_task`, `send_message` (its `kind` does reviews, handoffs, blockers, results),
-  `get_messages`, and for Hermes and the user's agents only `list_bots`, `save_bot`, `add_to_team`, `update_member`;
-  giving a task is `create_task`/`update_task` `assignee`, which tells the member. A member cannot move a task to done
+  `get_messages`, and for Hermes, orchestrators and the user's agents only `list_bots`, `save_bot`, `add_to_team`,
+  `update_member`, `start_member`, `stop_member`; giving a task is `create_task`/`update_task` `assignee`, which tells
+  the member. Starting or stopping is the UI's (terminals are tabs): the backend emits `member-run`, `App.tsx` mounts
+  the project's view in the background if needed and queues it (`lib/memberRuns.ts`), `ProjectView` starts the member
+  on its task in its own session without switching the user's. A task given by Hermes or the orchestrator starts the
+  member too, unless it already has a tab open. Each project with a folder has an **orchestrator** session: a
+  terminal on main, `AVA_MEMBER_ID=orchestrator` (`Caller::orchestrator`, `bots::ORCHESTRATOR`), Claude in
+  `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it opens with the project
+  (`sessions.openOnProjectOpen`), comes back when closed, is not resumed after a restart (a fresh one starts), reads
+  the messages to it and to Hermes in its project, and writes to other boards as the links ("who writes where") allow.
+  A card shows a member **stopped before finishing** when its session ended while its task is still in progress. A member cannot move a task to done
   unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says
   `X-AVA-Member: hermes` and leads with the vault skill `skills/team-lead`. UI: Home › Team (`WorkforceView`: blocked,
   at work, bots, activity), the project's Team tab (`TeamView`), a task's Member. Not yet: AVA starting agents on its
@@ -81,9 +90,9 @@
   connection to a service by its API key, never an MCP server by itself. Connected for every project (Settings →
   Integrations → Services, `Data.integrations`) or for one (Settings → project → Integrations, `Project.integrations`).
   A project inherits every global one and can override it with keys of its own (badges Inherited, Overrides global,
-  Project; inherited keys are read-only; Override, Revert to global). Keys go to the login keychain (service
-  `AVA Code integrations`, account `*:<VARIABLE>` global, `<project id>:<VARIABLE>` for a project), `ava.json` keeps
-  only their names; Show and Copy go through `integration_reveal` (LocalAuthentication: Touch ID or the password),
+  Project; inherited keys are read-only; Override, Revert to global). Keys go to `~/.ava/config.json` (0600, `integrations`: `*:<VARIABLE>` global, `<project id>:<VARIABLE>` for a
+  project; keys an older version left in the login keychain, service `AVA Code integrations`, move there when first
+  read, since the keychain asked for the password in every terminal), `ava.json` keeps only their names; Show and Copy go through `integration_reveal` (LocalAuthentication: Touch ID or the password),
   shown for 30 s. The terminals get the keys as variables. The settings pages never talk of MCP.
 - A project's MCP tab has "From your integrations" (`IntegrationServers.tsx`, `servers.rs`): the servers of the
   integrations that apply, added to `.mcp.json` with `${VARIABLE}` placeholders (Add, Added, "Already in this project

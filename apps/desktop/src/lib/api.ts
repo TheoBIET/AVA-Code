@@ -1,10 +1,16 @@
+import type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
+import type { CloudflareBackend } from './cloudflare';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
+
+// The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
+export { AGENT_NAMES } from '@ava/ui/types.ts';
+export type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
 /** What an AI provider of the Code tab can do (`ai.rs`): the editor offers only these. */
@@ -104,10 +110,71 @@ export type RailwayService = {
   url: string | null;
   /** ISO 8601. */
   deployedAt: string | null;
+  /** The latest deployment: the Overview's Railway plate opens its logs. */
+  deploymentId?: string | null;
 };
 
 export type RailwayEnvironment = { id: string; name: string; services: RailwayService[] };
 export type RailwayOverview = { name: string; environments: RailwayEnvironment[] };
+
+/** A volume mounted on a service. */
+export type RailwayVolume = {
+  mountPath: string;
+  sizeMb: number | null;
+  usedMb: number | null;
+  state: string | null;
+};
+
+/** One node of an environment's canvas. Volumes hang under their service (`serviceId`). */
+export type RailwayNode = {
+  id: string;
+  kind: 'service' | 'database' | 'volume';
+  name: string;
+  /** What a database runs: postgres, mysql, mariadb, redis, mongodb, clickhouse, minio. */
+  engine: string | null;
+  image: string | null;
+  /** owner/name on GitHub. */
+  repo: string | null;
+  status: string | null;
+  deploymentId: string | null;
+  deployedAt: string | null;
+  domains: string[];
+  /** The service's variables, by name only: AVA never reads their values. */
+  variables: string[];
+  serviceId: string | null;
+  volume: RailwayVolume | null;
+  /** The automatic layout: its column, and its place in it. */
+  layer: number;
+  row: number;
+};
+
+/** `from` reads `to`'s variables (`${{Postgres.DATABASE_URL}}`), or a volume (`to`) is mounted on `from`. */
+export type RailwayEdge = { from: string; to: string; variables: string[] };
+export type RailwayCanvas = { nodes: RailwayNode[]; edges: RailwayEdge[] };
+
+export type RailwayDeployment = {
+  id: string;
+  /** SUCCESS, FAILED, CRASHED, BUILDING, DEPLOYING, REMOVED… */
+  status: string;
+  createdAt: string;
+  /** When it succeeded or failed, for its duration. */
+  finishedAt: string | null;
+  commitHash: string | null;
+  commitMessage: string | null;
+  author: string | null;
+  branch: string | null;
+  reason: string | null;
+  canRedeploy: boolean;
+  canRollback: boolean;
+};
+export type RailwayDeploymentPage = { deployments: RailwayDeployment[]; next: string | null };
+
+export type RailwayLogLine = { timestamp: string; message: string; severity: 'info' | 'warn' | 'error' | 'debug' };
+export type RailwayLogKind = 'build' | 'deploy';
+export type RailwayAction = 'redeploy' | 'restart' | 'rollback';
+
+/** A service's last 24 hours, one value every half hour. */
+export type RailwayServiceMetrics = { cpu: number[]; memory: number[]; networkRx: number[]; networkTx: number[] };
 
 export type RailwayTotal = {
   kind: 'cpu' | 'memory' | 'network' | 'disk';
@@ -308,7 +375,7 @@ export type HermesCronJob = {
   lastError: string | null;
 };
 
-/** A connected integration (the catalog's id), for every project or for one; its keys' values are in the keychain. */
+/** A connected integration (the catalog's id), for every project or for one; its keys' values are in ~/.ava/config.json. */
 export type ProjectIntegration = {
   id: string;
   keys: string[];
@@ -361,16 +428,6 @@ export type HermesOverview = {
   model: string | null;
   pendingSkills: { id: string; action: string; summary: string }[];
 };
-
-export type TaskStatus =
-  | 'backlog'
-  | 'draft'
-  | 'todo'
-  | 'inProgress'
-  | 'inTesting'
-  | 'inReview'
-  | 'waitingForMerge'
-  | 'done';
 
 /** Seconds by language, by file (from the project's folder) and by branch. */
 export type TimeDetail = {
@@ -522,10 +579,6 @@ export type NewPerson = { name: string; login?: string | null; avatarUrl?: strin
 /** A GitHub account seen on the project's repositories. */
 export type GitHubPerson = { login: string; name: string | null; avatarUrl: string };
 
-export type TaskType = 'epic' | 'feature' | 'bug' | 'chore' | 'improvement';
-
-export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
-
 /** Mirrors `tasks::MAX_DEPTH` in the backend. */
 export const MAX_TASK_DEPTH = 2;
 
@@ -573,7 +626,7 @@ export type Project = {
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
-  /** Its integrations; their keys are in the keychain, only their names here. */
+  /** Its integrations; their keys are in ~/.ava/config.json, only their names here. */
   integrations?: ProjectIntegration[];
   /** Services of its `.mcp.json` it was told to connect in AVA, and said no. */
   dismissedIntegrations?: string[];
@@ -607,6 +660,8 @@ export type Project = {
   repoFocus?: string | null;
   /** Its folder holds the clones of its repositories (a project of several), rather than being one of them. */
   parentFolder?: boolean;
+  /** The Cloudflare zone picked in its Cloudflare tab; absent or null matches one from its website. */
+  cloudflareZoneId?: string | null;
 };
 
 /** An identity independent of the agent that runs it: a Developer, a Reviewer… */
@@ -701,6 +756,8 @@ export type SharedState = {
   warning: string | null;
   /** The changes the server refuses, each with why. */
   refused: RefusedChange[];
+  /** The server's admins collect the agents' usage in its projects (numbers only): AVA sends it hourly. */
+  collectsUsage: boolean;
 };
 
 /** A task's change the sync server refused for good. */
@@ -767,8 +824,6 @@ export type AgentEvent = {
   taskId: string | null;
   to: string | null;
 };
-
-export type Presence = 'working' | 'waiting' | 'blocked' | 'idle' | 'offline';
 
 export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
 
@@ -1297,16 +1352,6 @@ export type ChatProcess = {
   depth: number;
 };
 
-export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
-
-export const AGENT_NAMES: Record<AgentKind, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  antigravity: 'Antigravity',
-  kilo: 'Kilo',
-};
-
 /** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
 export const tracksUsage = (kind: AgentKind) => kind === 'claude' || kind === 'codex';
 
@@ -1437,6 +1482,40 @@ export type Resources = {
   /** The Mac's physical memory in bytes, 0 when unknown. */
   totalMemory: number;
 };
+/** The resource watchdog's state (watchdog.rs): ok, busy, critical. */
+export type WatchdogLevel = 'ok' | 'busy' | 'critical';
+/** One reading of the machine: `cpu` over all cores (0 to 100, smoothed), bytes elsewhere. */
+export type WatchdogSample = {
+  cpu: number;
+  cores: number;
+  memoryUsed: number;
+  memoryTotal: number;
+  swapUsed: number;
+  pressure: 'normal' | 'warning' | 'critical';
+  agents: number;
+  agentsMemory: number;
+  /** Percent of one core, summed. */
+  agentsCpu: number;
+};
+/** An agent start waiting for resources. `since` in milliseconds since 1970. */
+export type WatchdogWaiting = { ticket: number; label: string; projectId: string; since: number };
+export type WatchdogStatus = {
+  enabled: boolean;
+  level: WatchdogLevel;
+  /** What the readings say when busy or critical: "Memory 94 % used, swap 6.1 GB". */
+  reason: string | null;
+  sample: WatchdogSample;
+  /** Why a start would wait now, if it would. */
+  hold: string | null;
+  queue: WatchdogWaiting[];
+  /** Tickets free to start. */
+  admitted: number[];
+  /** 0 for no limit. */
+  maxAgents: number;
+  memoryThreshold: number;
+  cpuThreshold: number;
+};
+export type WatchdogAdmission = { ticket: number; queued: boolean };
 export type Port = {
   port: number;
   pid: number;
@@ -1448,7 +1527,27 @@ export type Port = {
   external: boolean;
 };
 
-export type Backend = {
+/** An element picked in a page of the built-in browser, and what should change about it (`lib/annotator.js`). */
+export type Annotation = {
+  id: string;
+  url: string;
+  title: string;
+  note: string;
+  selector: string;
+  tag: string;
+  elementId: string | null;
+  classes: string[];
+  text: string | null;
+  /** role, aria-label, href, data-testid…, when the element has them. */
+  attributes: Record<string, string>;
+  /** In page pixels. */
+  rect: { x: number; y: number; width: number; height: number };
+  /** The component that renders it and where it is written (`src/Card.tsx:42`), when the page says so. */
+  component: string | null;
+  source: string | null;
+};
+
+export type Backend = CloudflareBackend & {
   listProjects: () => Promise<Project[]>;
   projectRail: () => Promise<RailEntry[]>;
   /** Saves the rail; the projects take its order. */
@@ -1740,6 +1839,8 @@ export type Backend = {
   listFiles: (projectId: string) => Promise<string[]>;
   /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
   chatProcesses: (id: number) => Promise<ChatProcess[]>;
+  /** A file outside the project's folder that the chat's agent read or wrote (an absolute path), read only. */
+  chatFile: (chatId: string, path: string) => Promise<FileContent>;
   /** The composer's pickers: the model, effort or permission mode of a running chat; null leaves one as it is. */
   chatConfigure: (id: number, model: string | null, effort: string | null, mode: string | null) => Promise<void>;
   /** A file dropped or pasted in the composer, kept in a temporary folder: its path, to send with the message. */
@@ -1851,6 +1952,8 @@ export type Backend = {
   deleteTaskComment: (projectId: string, taskId: string, commentId: string) => Promise<Project>;
   saveTaskView: (projectId: string, view: TaskView) => Promise<Project>;
   deleteTaskView: (projectId: string, viewId: string) => Promise<Project>;
+  /** The annotations of browser pages as one Markdown message for an agent. */
+  annotationsMessage: (annotations: Annotation[]) => Promise<string>;
   agentsOverview: () => Promise<AgentsOverview>;
   /** Adds an account and opens Terminal on its sign-in. */
   addAgentAccount: (kind: AgentKind, label: string) => Promise<null>;
@@ -1872,6 +1975,13 @@ export type Backend = {
   /** Runs the CLI's own update in Terminal. */
   cliUpdate: (kind: AgentKind) => Promise<void>;
   resources: () => Promise<Resources>;
+  watchdogStatus: () => Promise<WatchdogStatus>;
+  /** A ticket to start an agent: free to go, or queued until the machine has room. */
+  watchdogAdmit: (projectId: string, label: string) => Promise<WatchdogAdmission>;
+  watchdogStartAnyway: (ticket: number) => Promise<WatchdogStatus>;
+  watchdogCancel: (ticket: number) => Promise<WatchdogStatus>;
+  /** Asks an agent's process to end; refused for anything that is not an agent. */
+  stopAgentProcess: (pid: number) => Promise<void>;
   listeningPorts: () => Promise<Port[]>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
@@ -1880,13 +1990,36 @@ export type Backend = {
   railwayOverview: (railwayProjectId: string) => Promise<RailwayOverview>;
   /** Usage over the month so far; the charts follow one environment (all when null). */
   railwayUsage: (railwayProjectId: string, environmentId: string | null) => Promise<RailwayUsage>;
+  /** An environment as a canvas: its services, databases and volumes, and who reads whose variables. */
+  railwayEnvironment: (railwayProjectId: string, environmentId: string) => Promise<RailwayCanvas>;
+  /** A service's deployments, newest first, 20 a page (`after`: the last page's `next`). */
+  railwayDeployments: (
+    railwayProjectId: string,
+    environmentId: string,
+    serviceId: string,
+    after: string | null,
+  ) => Promise<RailwayDeploymentPage>;
+  /** A deployment's build or deploy logs; `since` (ISO 8601) reads only what came after, to follow it. */
+  railwayLogs: (
+    railwayProjectId: string,
+    deploymentId: string,
+    kind: RailwayLogKind,
+    since: string | null,
+  ) => Promise<RailwayLogLine[]>;
+  railwayServiceMetrics: (
+    railwayProjectId: string,
+    environmentId: string,
+    serviceId: string,
+  ) => Promise<RailwayServiceMetrics>;
+  /** Redeploys, restarts or rolls back to a deployment. */
+  railwayDeploymentAction: (railwayProjectId: string, deploymentId: string, action: RailwayAction) => Promise<void>;
   /** Links a Railway project (null unlinks it). */
   setRailwayProject: (projectId: string, railwayProjectId: string | null) => Promise<void>;
   /** The integrations connected for every project. */
   integrationsGlobal: () => Promise<ProjectIntegration[]>;
   /**
    * Connects an integration for a project, or for every project when `projectId` is null; or updates it: an empty key
-   * keeps the one in the keychain. Gives back that scope's integrations.
+   * keeps the one saved. Gives back that scope's integrations.
    */
   integrationConnect: (
     projectId: string | null,
@@ -2127,6 +2260,7 @@ const tauriBackend: Backend = {
     invoke('write_file', { projectId, path, text, encoding: encoding ?? null, eol: eol ?? null }),
   listFiles: (projectId) => invoke('list_files', { projectId }),
   chatProcesses: (id) => invoke('chat_processes', { id }),
+  chatFile: (chatId, path) => invoke('chat_file', { chatId, path }),
   chatConfigure: (id, model, effort, mode) => invoke('chat_configure', { id, model, effort, mode }),
   chatStageFile: async (file) =>
     invoke('chat_stage_file', await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } }),
@@ -2205,6 +2339,7 @@ const tauriBackend: Backend = {
   deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),
   saveTaskView: (projectId, view) => invoke('save_task_view', { projectId, view }),
   deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
+  annotationsMessage: (annotations) => invoke('annotations_message', { annotations }),
   agentsOverview: () => invoke('agents_overview'),
   addAgentAccount: (kind, label) => invoke('agent_add_account', { kind, label }),
   agentSignIn: (accountId) => invoke('agent_sign_in', { accountId }),
@@ -2221,6 +2356,11 @@ const tauriBackend: Backend = {
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),
   resources: () => invoke('resources'),
+  watchdogStatus: () => invoke('watchdog_status'),
+  watchdogAdmit: (projectId, label) => invoke('watchdog_admit', { projectId, label }),
+  watchdogStartAnyway: (ticket) => invoke('watchdog_start_anyway', { ticket }),
+  watchdogCancel: (ticket) => invoke('watchdog_cancel', { ticket }),
+  stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),
@@ -2229,7 +2369,44 @@ const tauriBackend: Backend = {
   railwayOverview: (railwayProjectId) => invoke('railway_overview', { projectId: railwayProjectId }),
   railwayUsage: (railwayProjectId, environmentId) =>
     invoke('railway_usage', { projectId: railwayProjectId, environmentId }),
+  railwayEnvironment: (railwayProjectId, environmentId) =>
+    invoke('railway_environment', { projectId: railwayProjectId, environmentId }),
+  railwayDeployments: (railwayProjectId, environmentId, serviceId, after) =>
+    invoke('railway_deployments', { projectId: railwayProjectId, environmentId, serviceId, after }),
+  railwayLogs: (railwayProjectId, deploymentId, kind, since) =>
+    invoke('railway_logs', { projectId: railwayProjectId, deploymentId, kind, since }),
+  railwayServiceMetrics: (railwayProjectId, environmentId, serviceId) =>
+    invoke('railway_service_metrics', { projectId: railwayProjectId, environmentId, serviceId }),
+  railwayDeploymentAction: (railwayProjectId, deploymentId, action) =>
+    invoke('railway_deployment_action', { projectId: railwayProjectId, deploymentId, action }),
   setRailwayProject: (projectId, railwayProjectId) => invoke('set_railway_project', { projectId, railwayProjectId }),
+  cloudflareConnected: (projectId) => invoke('cloudflare_connected', { projectId }),
+  cloudflareZones: (projectId) => invoke('cloudflare_zones', { projectId }),
+  setCloudflareZone: (projectId, zoneId) => invoke('set_cloudflare_zone', { projectId, zoneId }),
+  cloudflareZone: (projectId, zoneId) => invoke('cloudflare_zone', { projectId, zoneId }),
+  cloudflareAnalytics: (projectId, zoneId, days) => invoke('cloudflare_analytics', { projectId, zoneId, days }),
+  cloudflareSetSetting: (projectId, zoneId, setting, value) =>
+    invoke('cloudflare_set_setting', { projectId, zoneId, setting, value }),
+  cloudflarePurge: (projectId, zoneId, urls) => invoke('cloudflare_purge', { projectId, zoneId, urls }),
+  cloudflareDns: (projectId, zoneId) => invoke('cloudflare_dns', { projectId, zoneId }),
+  cloudflareDnsSave: (projectId, zoneId, record) => invoke('cloudflare_dns_save', { projectId, zoneId, record }),
+  cloudflareDnsDelete: (projectId, zoneId, recordId) =>
+    invoke('cloudflare_dns_delete', { projectId, zoneId, recordId }),
+  cloudflareBuckets: (projectId, accountId) => invoke('cloudflare_buckets', { projectId, accountId }),
+  cloudflareBucketCreate: (projectId, accountId, name, location) =>
+    invoke('cloudflare_bucket_create', { projectId, accountId, name, location }),
+  cloudflareBucketUrl: (projectId, accountId, bucket) =>
+    invoke('cloudflare_bucket_url', { projectId, accountId, bucket }),
+  cloudflareObjects: (projectId, accountId, bucket, prefix, cursor) =>
+    invoke('cloudflare_objects', { projectId, accountId, bucket, prefix, cursor }),
+  cloudflareObjectUpload: (projectId, accountId, bucket, key, data, contentType) =>
+    invoke('cloudflare_object_upload', { projectId, accountId, bucket, key, data, contentType }),
+  cloudflareObjectDownload: (projectId, accountId, bucket, key) =>
+    invoke('cloudflare_object_download', { projectId, accountId, bucket, key }),
+  cloudflareObjectDelete: (projectId, accountId, bucket, key) =>
+    invoke('cloudflare_object_delete', { projectId, accountId, bucket, key }),
+  cloudflareWorkers: (projectId, accountId, zoneId, zoneName) =>
+    invoke('cloudflare_workers', { projectId, accountId, zoneId, zoneName }),
   integrationsGlobal: () => invoke('integrations_global'),
   integrationConnect: (projectId, id, keys) => invoke('integration_connect', { projectId, id, keys }),
   integrationDisconnect: (projectId, id) => invoke('integration_disconnect', { projectId, id }),

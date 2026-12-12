@@ -401,7 +401,7 @@ function describe(
   return { agent, project, session, bot, folder, branch, state, doing, waitingSince };
 }
 
-const URGENCY: Record<AgentState, number> = { waiting: 0, working: 1, done: 2, idle: 3 };
+const URGENCY: Record<AgentState, number> = { waiting: 0, stopped: 1, working: 2, done: 3, idle: 4 };
 
 /**
  * The agents worth a tile: those in a project (an agent at the root of the Mac or in a folder AVA does not know is a

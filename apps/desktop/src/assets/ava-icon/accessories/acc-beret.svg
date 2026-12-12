@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Artist beret</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M150 147Q136 128 169 113Q202 100 248 115Q276 128 268 145L252 158L171 161Z" fill="#c47788" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M205 110l5 -12l7 2l-5 12" fill="#65455f" />
+<path d="M164 151Q212 143 262 148L257 163L168 168Z" fill="#a65e78" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+</g>
+</svg>

@@ -11,7 +11,7 @@
 //! written anywhere). Comments and activity get real authors: "you" becomes the GitHub login, "agent" the login's
 //! agent, any other name AVA writes ("GitHub", a bot's) one of the login's (`real_authors`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -107,6 +107,8 @@ pub struct SharedState {
     pub warning: Option<String>,
     /// The changes the server refuses, each with why.
     pub refused: Vec<RefusedChange>,
+    /// The server keeps its projects' agent usage (numbers only), so AVA reports it. Older servers do not say: no.
+    pub collects_usage: bool,
 }
 
 /// A task's change the sync server refused for good.
@@ -287,7 +289,104 @@ pub fn start(app: AppHandle) {
         eprintln!("ava sync: AVA_SYNC_TOKEN is set, the shared boards use it instead of gh's token");
     }
     let (tx, rx) = mpsc::channel();
+    let reporter = app.clone();
     std::thread::spawn(move || run(app, tx, rx));
+    std::thread::spawn(move || report_usage(&reporter));
+}
+
+/// How often AVA sends the sync servers its agents' usage, and how many days back each report goes (resent whole: the
+/// server keeps the highest figure of each day, so a report never counts twice).
+const USAGE_EVERY: Duration = Duration::from_secs(3600);
+const USAGE_DAYS: u32 = 35;
+
+/// Sends each shared project's agent usage to its server, when the server collects it: at launch, then hourly.
+fn report_usage(app: &AppHandle) {
+    std::thread::sleep(Duration::from_secs(90));
+    loop {
+        send_usage(app);
+        std::thread::sleep(USAGE_EVERY);
+    }
+}
+
+fn send_usage(app: &AppHandle) {
+    let collecting: HashSet<String> = live()
+        .iter()
+        .filter(|(_, l)| l.state.online && l.state.collects_usage)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if collecting.is_empty() {
+        return;
+    }
+    let (targets, accounts) = app.store().read(|d| {
+        let targets: Vec<(String, SharedLink, Vec<String>)> = d
+            .projects
+            .iter()
+            .filter(|p| collecting.contains(&p.id))
+            .filter_map(|p| {
+                let link = p.shared.clone()?;
+                let folders = p
+                    .path
+                    .iter()
+                    .cloned()
+                    .chain(p.services.iter().filter_map(|s| s.path.clone()))
+                    .chain(p.sessions.iter().map(|s| s.path.clone()))
+                    .collect();
+                Some((p.id.clone(), link, folders))
+            })
+            .collect();
+        (targets, d.settings.agent_accounts.clone())
+    });
+    let sources = crate::agents::usage_sources(&accounts);
+    let folders: Vec<(String, Vec<String>)> = targets
+        .iter()
+        .map(|(id, _, folders)| (id.clone(), folders.clone()))
+        .collect();
+    let usage = app.state::<crate::usage::UsageState>().inner().clone();
+    let mut days = usage.project_days(&sources, &folders, USAGE_DAYS);
+    let device = device_id();
+    for (id, link, _) in targets {
+        let Some(rows) = days.remove(&id) else {
+            continue;
+        };
+        let path = format!("/projects/{}/usage", link.id);
+        let _ = http(
+            reqwest::Method::PUT,
+            &link.server,
+            &path,
+            Some(json!({ "device": device, "days": rows })),
+        );
+    }
+}
+
+/// This Mac, as the sync server tells its reports apart: a hash of its hardware UUID (else of its name), never the
+/// UUID itself.
+fn device_id() -> String {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let uuid = std::process::Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()
+            .and_then(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .find(|l| l.contains("IOPlatformUUID"))
+                    .and_then(|l| l.split('"').nth(3).map(str::to_owned))
+            });
+        let seed = uuid.unwrap_or_else(|| {
+            std::process::Command::new("hostname")
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default()
+        });
+        Sha256::digest(format!("ava-device:{seed}").as_bytes())
+            .iter()
+            .take(12)
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    })
+    .clone()
 }
 
 fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
@@ -595,6 +694,7 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         s.members = snapshot["members"].as_array().cloned().unwrap_or_default();
         s.requests = snapshot["requests"].as_array().cloned().unwrap_or_default();
         s.claims = snapshot["claims"].as_array().cloned().unwrap_or_default();
+        s.collects_usage = snapshot["collectsUsage"].as_bool().unwrap_or(false);
         let old = std::mem::take(&mut entry.mirror);
         entry.mirror = server
             .iter()

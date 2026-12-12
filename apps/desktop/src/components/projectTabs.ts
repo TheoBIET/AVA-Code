@@ -1,12 +1,21 @@
 import { Brain, Building2, FileCode2, LayoutGrid, Plug, Rocket, Sparkles, SquareKanban, Users } from 'lucide-react';
 import { useState } from 'react';
 
-import { RailwayIcon } from '@/lib/brandIcons';
+import { CloudflareIcon, RailwayIcon } from '@/lib/brandIcons';
 import type { CommandId } from '@/lib/commands';
 
 import type { TabOption } from './Tabs';
 
-export type ProjectTab = 'overview' | 'tasks' | 'releases' | 'railway' | 'team' | 'code' | 'memory' | 'skills';
+export type ProjectTab =
+  | 'overview'
+  | 'tasks'
+  | 'releases'
+  | 'railway'
+  | 'cloudflare'
+  | 'team'
+  | 'code'
+  | 'memory'
+  | 'skills';
 
 /** A project's views, in the order ⌘⇧] and ⌘⇧[ go through them. */
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
@@ -14,6 +23,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
   { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'railway', label: 'Railway', icon: RailwayIcon },
+  { id: 'cloudflare', label: 'Cloudflare', icon: CloudflareIcon },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'memory', label: 'Memory', icon: Brain },

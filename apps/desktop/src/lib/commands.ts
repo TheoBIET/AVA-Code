@@ -55,6 +55,7 @@ export type CommandId =
   | 'clearTerminal'
   | 'findInTerminal'
   | 'newBrowser'
+  | 'selectElements'
   | 'showFiles'
   | 'showChanges'
   | 'search'
@@ -160,6 +161,12 @@ export const COMMANDS: Command[] = [
   { id: 'clearTerminal', label: 'Clear the terminal', group: 'Editor', keys: [] },
   { id: 'findInTerminal', label: 'Find in the terminal', group: 'Editor', keys: [] },
   { id: 'newBrowser', label: 'New browser tab', group: 'Editor', keys: ['mod+alt+o'] },
+  {
+    id: 'selectElements',
+    label: 'Select elements in the browser to annotate',
+    group: 'Editor',
+    keys: ['mod+shift+c'],
+  },
   { id: 'runTask', label: 'Run a script or task', group: 'Files', keys: [] },
   { id: 'gitCommit', label: 'Git: commit', group: 'Files', keys: [] },
   { id: 'gitSwitchBranch', label: 'Git: switch or create a branch', group: 'Files', keys: [] },

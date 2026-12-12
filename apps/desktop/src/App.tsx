@@ -29,6 +29,7 @@ import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
+import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
 import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
@@ -243,6 +244,16 @@ export function App() {
   // The projects opened since launch: they stay mounted, so their terminals outlive a visit elsewhere.
   const [opened, setOpened] = useState<string[]>([]);
   if (selected && !home && !opened.includes(selected.id)) setOpened([...opened, selected.id]);
+  // A member an agent starts or stops (start_member, or a task the orchestrator gives): its project's view does it,
+  // mounted in the background when it was not open yet.
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    const stop = listen<MemberRun>(MEMBER_RUN_EVENT, ({ payload }) => {
+      setOpened((list) => (list.includes(payload.projectId) ? list : [...list, payload.projectId]));
+      queueRun(payload);
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
 
   useShortcuts();
   const [palette, setPalette] = useState<PaletteMode | null>(null);
@@ -384,7 +395,12 @@ export function App() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TitleBar sidebar={Boolean(projects)} />
+        {/* The Code tab's tab strip is its top row: the bar shrinks to the sidebar's top margin there. */}
+        <TitleBar
+          sidebar={Boolean(projects)}
+          compact={Boolean(projects) && !home && !profile && selected !== null && projectTab === 'code'}
+          rail={rail}
+        />
         {/* No panel: the views sit on the window's ground, their content on plates. */}
         <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${projects ? 'mr-2' : 'mx-2'}`}>
           {profile && projects && (

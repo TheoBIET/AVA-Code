@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Lilac baseball cap</title>
+<defs>
+</defs>
+<g transform="translate(-155,-181.8) scale(2.62)">
+<path d="M159 153Q160 109 211 105Q261 101 282 147Z" fill="#6261ae" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M153 148Q215 133 287 148Q308 152 310 160Q241 166 171 162Z" fill="#a3a0e9" stroke="#302447" stroke-width="3" stroke-linejoin="round"/>
+<path d="M215 108Q231 124 233 145" fill="none" stroke="#d4cfff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="203.00,119.00 205.48,125.52 212.00,128.00 205.48,130.48 203.00,137.00 200.52,130.48 194.00,128.00 200.52,125.52" fill="#eeebff"/>
+</g>
+</svg>

@@ -3,7 +3,15 @@ import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type Activity, useActivity } from '@/lib/activity';
-import { type AgentKind, type Bot, type Project, type ProjectSessions, type Session, api } from '@/lib/api';
+import {
+  type AgentKind,
+  type Bot,
+  type Project,
+  type ProjectSessions,
+  type Service,
+  type Session,
+  api,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
@@ -15,6 +23,7 @@ import { useMemberBot } from '@/lib/workforce';
 import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
 import { type MenuItem } from './Overlay';
+import { ServiceIconView } from './ServiceIcon';
 import { SessionGrid, SessionTile } from './SessionGrid';
 import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
 import { Input } from './ui';
@@ -195,6 +204,14 @@ export function WorkspaceRail({
   const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
 
   const folderName = project.path?.split('/').pop() ?? project.name;
+  // In a project of several repositories, each session says which one it is a worktree of.
+  const repos = data?.repos ?? [];
+  const repoOf = (session: Session): Repo | null => {
+    if (repos.length < 2) return null;
+    const repo = repos.find((r) => r.serviceId === (session.serviceId ?? null));
+    if (!repo) return null;
+    return { name: repo.name, service: project.services.find((s) => s.id === repo.serviceId) ?? null };
+  };
 
   return (
     <SessionGrid
@@ -264,6 +281,7 @@ export function WorkspaceRail({
         if (renaming === session.path) {
           return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
         }
+        const repo = repoOf(session);
         const counts = [
           session.changes > 0 ? `${session.changes} changed` : '',
           session.ahead > 0 ? `↑${session.ahead}` : '',
@@ -279,7 +297,10 @@ export function WorkspaceRail({
             name={session.name}
             branch={session.branch ?? 'detached'}
             branchState={state}
-            title={[session.name, session.branch ?? 'detached', state.title, ...counts].filter(Boolean).join(' · ')}
+            repo={repo}
+            title={[session.name, repo?.name, session.branch ?? 'detached', state.title, ...counts]
+              .filter(Boolean)
+              .join(' · ')}
             status={status(session.path)}
             activity={activity.folder(session.path)}
             menu={() => [
@@ -294,6 +315,9 @@ export function WorkspaceRail({
   );
 }
 
+/** The repository a session is on, in a project of several: its service's name and icon. */
+type Repo = { name: string; service: Service | null };
+
 function Item({
   selected,
   onSelect,
@@ -303,11 +327,14 @@ function Item({
   name,
   branch,
   branchState,
+  repo = null,
   title,
   status,
   activity,
   menu,
 }: {
+  /** The repository it is on, in a project of several. */
+  repo?: Repo | null;
   status: Status;
   /** What its agents ask or need, on a corner of its mark. */
   activity: Activity | null;
@@ -374,11 +401,31 @@ function Item({
       onSelect={onSelect}
       mark={mark}
       name={name}
-      detail={<span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>}
+      detail={
+        <>
+          {repo && (
+            <>
+              {repo.service && <RepoIcon service={repo.service} />}
+              {repo.name} ·{' '}
+            </>
+          )}
+          <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>
+        </>
+      }
+      tag={repo?.service ? <RepoIcon service={repo.service} /> : null}
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}
     />
+  );
+}
+
+/** A repository's icon in a line of text, small and quiet. */
+function RepoIcon({ service }: { service: Service }) {
+  return (
+    <span className="mr-1 inline-block align-[-2px] opacity-75">
+      <ServiceIconView service={service} className="size-3" />
+    </span>
   );
 }
 

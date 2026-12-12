@@ -13,8 +13,11 @@ import type { SessionState } from './sessionActivity';
 import { subTasks } from './tasks';
 import { botOf, runtimeOf } from './workforce';
 
-/** Working now, waiting for the user (a question, a permission, a blocker), or done with its turn. */
-export type TaskAgentStatus = 'working' | 'waiting' | 'done';
+/**
+ * Working now, waiting for the user (a question, a permission, a blocker), done with its turn, or stopped: its session
+ * ended while its task is still in progress, without saying it was done.
+ */
+export type TaskAgentStatus = 'working' | 'waiting' | 'done' | 'stopped';
 
 /** An agent on a task, as the board's cards show it. */
 export type TaskAgent = {
@@ -95,6 +98,9 @@ export function taskAgents({
       )
         status = 'working';
     }
+    const task = project.tasks.find((t) => t.id === session.taskId);
+    if (status === 'done' && member && task?.status === 'inProgress' && last?.kind === 'ended' && !process)
+      status = 'stopped';
     const kind = session.agent ?? (member ? runtimeOf(member, bot) : (process?.kind ?? null));
     if (member) covered.add(`${member.id}|${session.taskId}`);
     add({
@@ -135,6 +141,8 @@ export function taskAgents({
     let status: TaskAgentStatus = 'done';
     if (state.state === 'working') status = 'working';
     else if (state.state === 'waiting' || state.state === 'blocked') status = 'waiting';
+    else if (run[0]?.kind === 'ended' && project.tasks.find((t) => t.id === taskId)?.status === 'inProgress')
+      status = 'stopped';
     const cwd = run[0]?.cwd ?? null;
     add({
       key: `member:${member.id}`,
@@ -151,7 +159,7 @@ export function taskAgents({
   return out;
 }
 
-const RANK: Record<TaskAgentStatus, number> = { waiting: 0, working: 1, done: 2 };
+const RANK: Record<TaskAgentStatus, number> = { waiting: 0, stopped: 1, working: 2, done: 3 };
 
 /** The agents on a task and on its sub-tasks, the ones that need the user first, then the working ones. */
 export function agentsOn(agents: Map<string, TaskAgent[]>, tasks: Task[], id: string): TaskAgent[] {
