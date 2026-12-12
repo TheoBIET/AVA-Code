@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  colorFromInput,
   colorTokens,
   fontChoices,
   isColorValue,
   parseNumber,
+  pickerHex,
   patchEach,
   relativeTime,
   setEach,
@@ -105,5 +107,22 @@ describe('relativeTime', () => {
     expect(relativeTime(0, 5 * 60_000)).toBe('5 min ago');
     expect(relativeTime(0, 3 * 3_600_000)).toBe('3 h ago');
     expect(relativeTime(0, 2 * 86_400_000)).toBe('2 d ago');
+  });
+});
+
+describe('pickerHex and colorFromInput', () => {
+  it('keeps all the digits of a hex colour', () => {
+    expect(pickerHex('#d4d4d8')).toBe('#d4d4d8');
+    expect(pickerHex('#ff0000')).toBe('#ff0000');
+    expect(pickerHex('#fff')).toBe('#ffffff');
+    expect(pickerHex('#11223344')).toBe('#112233');
+    expect(pickerHex('oklch(0.5 0 0)')).toBe('#000000');
+    expect(pickerHex(null)).toBe('#000000');
+  });
+  it('turns a token name into var()', () => {
+    expect(colorFromInput('destructive', ['destructive'])).toBe('var(--destructive)');
+    expect(colorFromInput('--x', ['x'])).toBe('var(--x)');
+    expect(colorFromInput(' #123456 ', ['x'])).toBe('#123456');
+    expect(colorFromInput('unknown', ['x'])).toBe('unknown');
   });
 });

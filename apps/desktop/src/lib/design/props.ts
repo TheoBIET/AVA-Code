@@ -106,3 +106,19 @@ export function relativeTime(at: number, now: number): string {
   if (hours < 24) return `${hours} h ago`;
   return `${Math.round(hours / 24)} d ago`;
 }
+
+/** The `#rrggbb` the native colour picker shows for a resolved colour: hex of 3, 6 or 8 digits (alpha dropped), else black. */
+export function pickerHex(value: string | null): string {
+  const m = value ? /^#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})$/i.exec(value.trim()) : null;
+  const hex = m?.[1];
+  if (!hex) return '#000000';
+  if (hex.length === 3) return `#${[...hex].map((c) => c + c).join('')}`.toLowerCase();
+  return `#${hex.slice(0, 6)}`.toLowerCase();
+}
+
+/** What a colour field stores for typed text: a bare token name (or `--name`) becomes `var(--name)`, else as typed. */
+export function colorFromInput(input: string, tokenNames: string[]): string {
+  const typed = input.trim();
+  const bare = typed.replace(/^--/, '');
+  return tokenNames.includes(bare) ? `var(--${bare})` : typed;
+}

@@ -1,19 +1,11 @@
 import { useRef, useState } from 'react';
 
-import { colorTokens, tokenOf } from '@/lib/design/props';
+import { colorFromInput, colorTokens, pickerHex, tokenOf } from '@/lib/design/props';
 import { resolveValue, type TokenSet } from '@/lib/design/tokens';
 import type { Mode } from '@/lib/design/types';
 
 import { Input } from '../ui';
 import { useOutside } from './props/Fields';
-
-/** A hex colour for the native picker: the resolved value when it is one, else black. */
-function pickerValue(resolved: string | null): string {
-  const m = resolved && /^#([0-9a-f]{3}|[0-9a-f]{6})/i.exec(resolved);
-  if (!m) return '#000000';
-  const hex = m[1] ?? '000';
-  return hex.length === 3 ? `#${[...hex].map((c) => c + c).join('')}` : `#${hex}`;
-}
 
 /**
  * A colour of a design: a token from the list (stored `var(--name)`) or a literal typed in or picked (hex, rgb(),
@@ -67,8 +59,13 @@ export function ColorField({
         placeholder={mixed ? 'Mixed' : 'None'}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => {
-          if (draft !== null && e.target.value.trim() && e.target.value.trim() !== value)
-            onChange(e.target.value.trim());
+          // A token's name, as shown, keeps the token: it is stored as `var(--name)`.
+          const typed = e.target.value.trim();
+          const next = colorFromInput(
+            typed,
+            list.map((t) => t.name),
+          );
+          if (draft !== null && typed && next !== value) onChange(next);
           setDraft(null);
         }}
         onKeyDown={(e) => {
@@ -85,7 +82,7 @@ export function ColorField({
         type="color"
         aria-label={`${label}: pick a colour`}
         disabled={disabled}
-        value={pickerValue(resolved)}
+        value={pickerHex(resolved)}
         onChange={(e) => onChange(e.target.value)}
         className="size-7 shrink-0 cursor-pointer rounded-control border-0 bg-transparent p-0.5 disabled:opacity-50"
       />
