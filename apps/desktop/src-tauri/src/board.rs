@@ -648,6 +648,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     version: None,
                     kind: text("type").map(|k| parse::<TaskType>(&k)).transpose()?,
                     starter: starter(p, caller),
+                    ..Default::default()
                 };
                 tasks::create(p, task, crate::projects::now(), &actor)?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();

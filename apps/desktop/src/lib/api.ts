@@ -591,6 +591,10 @@ export type NewTask = {
   priority?: TaskPriority;
   version?: string;
   type?: TaskType;
+  description?: string;
+  tags?: string[];
+  assignees?: string[];
+  estimateMinutes?: number;
 };
 
 export type TaskFields = Pick<

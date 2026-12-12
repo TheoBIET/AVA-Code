@@ -46,6 +46,7 @@ export type CommandId =
   | 'view.9'
   | 'view.overview'
   | 'view.tasks'
+  | 'newTask'
   | 'view.sessions'
   | 'view.team'
   | 'view.room'
@@ -174,6 +175,7 @@ export const COMMANDS: Command[] = [
   // keybindings.json files naming them still work.
   { id: 'view.overview', label: 'Show overview', group: 'Views', keys: [], hidden: true },
   { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: [], hidden: true },
+  { id: 'newTask', label: 'New task', group: 'Views', keys: [] },
   // Sessions are in the sidebar now: kept so keybindings.json files naming it still work.
   { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: [], hidden: true },
   { id: 'view.team', label: 'Show team', group: 'Views', keys: [], hidden: true },

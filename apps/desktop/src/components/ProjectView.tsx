@@ -149,6 +149,7 @@ export function ProjectView({
     return () => window.removeEventListener('blur', blur);
   }, [autoSave, saveAll]);
   const [explorerRequest, setExplorerRequest] = useState<ExplorerRequest | null>(null);
+  const [newTaskRequest, setNewTaskRequest] = useState(false);
   // settings.json's explorer.side: the files on the right (default) or the left, on every tab.
   const explorerSide = useSettingValue('explorer.side') === 'left' ? 'left' : 'right';
   // The sessions on the left of the Code tab.
@@ -529,6 +530,7 @@ export function ProjectView({
       ...VIEW_SLOTS,
       'view.overview',
       'view.tasks',
+      'newTask',
       'view.sessions',
       'newSession',
       'importSessions',
@@ -552,6 +554,11 @@ export function ProjectView({
       // The Sessions tab is gone: its key shows the sessions in the sidebar.
       if (id === 'view.sessions') {
         if (!rail) toggleRail();
+        return;
+      }
+      if (id === 'newTask') {
+        onTab('tasks');
+        setNewTaskRequest(true);
         return;
       }
       if (id === 'newSession') {
@@ -746,6 +753,8 @@ export function ProjectView({
               <TaskBoard
                 project={project}
                 actions={actions}
+                newTaskRequest={newTaskRequest}
+                onNewTaskTaken={() => setNewTaskRequest(false)}
                 onOpenSession={(path) => {
                   void chooseWorkspace(path);
                   onTab('code');

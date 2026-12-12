@@ -2340,7 +2340,10 @@ const sampleBackend: Backend = {
     services.splice(last + 1, 0, ...added);
     return save({ ...project, services });
   },
-  createTask: async (projectId, { title, parentId, status, serviceId, priority, version, type }) => {
+  createTask: async (
+    projectId,
+    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, estimateMinutes },
+  ) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
     if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
@@ -2357,6 +2360,10 @@ const sampleBackend: Backend = {
       priority: priority ?? null,
       version: version ?? null,
       type: type ?? 'feature',
+      description: description ?? '',
+      tags: tags ?? [],
+      assignees: assignees ?? [],
+      estimateMinutes: estimateMinutes ?? null,
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
     };
     return save({ ...project, tasks: [...project.tasks, staffed(created)] });

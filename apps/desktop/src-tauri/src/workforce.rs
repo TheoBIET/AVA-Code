@@ -1288,6 +1288,7 @@ mod tests {
                 version: None,
                 kind: None,
                 starter: None,
+                ..Default::default()
             };
             tasks::create(p, task, 1, "you").unwrap();
         }

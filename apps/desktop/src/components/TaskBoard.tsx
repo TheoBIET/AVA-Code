@@ -46,6 +46,7 @@ import {
   type CardField,
   type Project,
   type SharedClaim,
+  type NewTask,
   type Task,
   type TaskFilter,
   type TaskGroupBy,
@@ -106,6 +107,7 @@ import {
   useTaskAgents,
   useTaskMenu,
 } from './TaskCardParts';
+import { TaskCreate } from './TaskCreate';
 import { openBlockers } from './TaskLinks';
 import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
@@ -157,22 +159,43 @@ export function TaskBoard({
   project,
   actions,
   onOpenSession,
+  newTaskRequest,
+  onNewTaskTaken,
 }: Props & {
   /** Opens a session's folder (null: the project's) where its agent runs. */
   onOpenSession?: (path: string | null) => void;
+  /** The command palette asked for a new task: the board opens the dialog and says it took the request. */
+  newTaskRequest?: boolean;
+  onNewTaskTaken?: () => void;
 }) {
   const shared = useShared(project);
   const readOnly = readOnlyOf(project, shared);
   return (
     <SharedContext value={{ state: shared, readOnly }}>
       <AssigneesProvider project={project}>
-        <Board project={project} actions={actions} onOpenSession={onOpenSession} />
+        <Board
+          project={project}
+          actions={actions}
+          onOpenSession={onOpenSession}
+          newTaskRequest={newTaskRequest}
+          onNewTaskTaken={onNewTaskTaken}
+        />
       </AssigneesProvider>
     </SharedContext>
   );
 }
 
-function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (path: string | null) => void }) {
+function Board({
+  project,
+  actions,
+  onOpenSession,
+  newTaskRequest,
+  onNewTaskTaken,
+}: Props & {
+  onOpenSession?: (path: string | null) => void;
+  newTaskRequest?: boolean;
+  onNewTaskTaken?: () => void;
+}) {
   // Loads the bots once for the cards' assignees (they read them from the cache).
   useBots();
   const readOnly = useReadOnly();
@@ -270,13 +293,20 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
         })),
   );
 
-  // New task (the toolbar's button, or C): a title field in the first lane's Todo column, or the list's group.
-  const [newTask, setNewTask] = useState(0);
-  function addTask() {
+  // New task (the toolbar's button, C, a column's or group's +, ⌘K): the creation dialog, from the status it was
+  // asked from, else Todo.
+  const [creating, setCreating] = useState<Omit<NewTask, 'title'> | null>(null);
+  function addTask(defaults: Omit<NewTask, 'title'> = {}) {
     if (readOnly) return;
-    fold('todo', false);
-    setNewTask((n) => n + 1);
+    setCreating(defaults);
   }
+  // ⌘K's New task, from any tab: the request is taken once.
+  useEffect(() => {
+    if (!newTaskRequest) return;
+    addTask();
+    onNewTaskTaken?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when asked
+  }, [newTaskRequest]);
   // Once cards run under the column headers, the headers float on glass. Without lanes each column scrolls on its own
   // and knows it; with lanes the board scrolls as a whole, and this says so for all of them.
   const [scrolled, setScrolled] = useState(false);
@@ -322,7 +352,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
 
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target;
-    if (open) return;
+    if (open || creating) return;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const key = event.key;
     if (event.metaKey || event.ctrlKey) {
@@ -489,7 +519,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
       onFold={(on) => fold(status.id, on)}
       scrolled={scrolled}
       ownScroll={!laned}
-      newTask={lane.id === laneList[0]?.id && status.id === 'todo' ? newTask : 0}
+      onNewTask={readOnly ? null : () => addTask({ status: status.id })}
       project={project}
       actions={actions}
       lane={lane.id}
@@ -522,7 +552,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
           changed={changed}
           onSelect={select}
           onChange={change}
-          onNewTask={readOnly ? null : addTask}
+          onNewTask={readOnly ? null : () => addTask()}
         />
         {draft.layout === 'list' ? (
           <TaskList
@@ -531,7 +561,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
             tasks={boardTasks}
             groupBy={draft.groupBy}
             onOpen={setOpenId}
-            newTask={newTask}
+            onNewTask={readOnly ? null : addTask}
           />
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
@@ -609,6 +639,18 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
               </div>
             )}
           </div>
+        )}
+        {creating && (
+          <TaskCreate
+            project={project}
+            actions={actions}
+            defaults={creating}
+            onOpen={setOpenId}
+            onClose={() => {
+              setCreating(null);
+              region.current?.focus({ preventScroll: true });
+            }}
+          />
         )}
         {open && (
           <TaskModal
@@ -1112,8 +1154,8 @@ type ColumnProps = Props & {
   scrolled: boolean;
   /** The column scrolls on its own, under its header (a board without lanes). */
   ownScroll: boolean;
-  /** Asks for the title field when it changes (the toolbar's New task); 0 never does. */
-  newTask: number;
+  /** Opens the creation dialog on this column's status; null on a board that takes no change. */
+  onNewTask: (() => void) | null;
   onOpen: (id: string) => void;
   onDragStart: (id: string) => void;
   onDragOver: (drop: Drop) => void;
@@ -1137,20 +1179,14 @@ function Column({
   onFold,
   scrolled,
   ownScroll,
-  newTask,
+  onNewTask,
   onCardClick,
   ...handlers
 }: ColumnProps) {
   const list = useRef<HTMLUListElement>(null);
-  const [adding, setAdding] = useState(false);
   // Its own cards run under its header.
   const [underHeader, setUnderHeader] = useState(false);
   const glass = ownScroll ? underHeader : scrolled;
-  const [asked, setAsked] = useState(newTask);
-  if (asked !== newTask) {
-    setAsked(newTask);
-    if (newTask > 0) setAdding(true);
-  }
   const { openMenu } = useOverlay();
   const readOnly = useReadOnly();
   const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: handlers.onOpen });
@@ -1189,7 +1225,7 @@ function Column({
       });
     };
     openMenu(event, [
-      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => setAdding(true) }]),
+      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => onNewTask?.() }]),
       { label: 'Fold the column', icon: FoldHorizontal, onSelect: () => onFold(true) },
       'separator',
       {
@@ -1290,8 +1326,8 @@ function Column({
         >
           <Ellipsis />
         </IconButton>
-        {!readOnly && (
-          <IconButton label={`Add a task to ${label}`} size="sm" onClick={() => setAdding(true)}>
+        {onNewTask && (
+          <IconButton label={`Add a task to ${label}`} size="sm" onClick={onNewTask}>
             <Plus />
           </IconButton>
         )}
@@ -1317,12 +1353,6 @@ function Column({
         ))}
         {drop && drop.beforeId === null && indicator}
       </ul>
-      {!readOnly && adding && (
-        <NewTaskInput
-          onSubmit={(title) => actions.createTask(project.id, { title, status })}
-          onDone={() => setAdding(false)}
-        />
-      )}
     </section>
   );
 }

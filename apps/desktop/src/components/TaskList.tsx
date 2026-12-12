@@ -59,7 +59,7 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
-import { ClaimChip, NewTaskInput } from './TaskBoard';
+import { ClaimChip } from './TaskBoard';
 import { AgentsPill, useCardDisplay, useTaskMenu } from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 import { IconButton } from './ui';
@@ -71,8 +71,8 @@ type Props = {
   tasks: Task[];
   groupBy: TaskGroupBy;
   onOpen: (id: string) => void;
-  /** Asks for a title field in the Todo group (or the first) when it changes: the toolbar's New task. */
-  newTask?: number;
+  /** Opens the creation dialog with what the group starts its tasks with; null on a board that takes no change. */
+  onNewTask: ((defaults: Omit<NewTask, 'title'>) => void) | null;
 };
 
 export type Group = {
@@ -216,9 +216,8 @@ function sortTasks(tasks: Task[], sort: Sort, rowOf: (task: Task) => Row): Task[
 }
 
 /** The tasks as rows, ClickUp-like: in collapsible groups, sub-tasks folded under their task. */
-export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0 }: Props) {
+export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }: Props) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
-  const [adding, setAdding] = useState<string | null>(null);
   const toggle = (id: string) =>
     setFolded((set) => {
       const next = new Set(set);
@@ -228,19 +227,6 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
     });
   const nameOf = useAssigneeOf(project);
   const groups = groupsOf(project, tasks, groupBy, nameOf);
-  const [asked, setAsked] = useState(newTask);
-  if (asked !== newTask) {
-    setAsked(newTask);
-    const target = groups.find((g) => g.add.status === 'todo') ?? groups[0];
-    if (target) {
-      setAdding(target.id);
-      setFolded((set) => {
-        const next = new Set(set);
-        next.delete(target.id);
-        return next;
-      });
-    }
-  }
   // Tasks ticked for a change to all of them at once.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const select = (id: string) =>
@@ -328,18 +314,18 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
                 <span className="num font-normal text-faint">{group.tasks.length}</span>
                 {estimate !== null && <span className="num font-normal text-faint">{formatDuration(estimate)}</span>}
               </button>
-              {!readOnly && (
+              {onNewTask && (
                 <IconButton
                   label={`Add a task to ${group.label}`}
                   size="sm"
-                  onClick={() => setAdding(group.id)}
+                  onClick={() => onNewTask(group.add)}
                   className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
                 >
                   <Plus />
                 </IconButton>
               )}
             </header>
-            {!closed && (group.tasks.length > 0 || adding === group.id) && (
+            {!closed && group.tasks.length > 0 && (
               <div
                 role="table"
                 aria-label={group.label}
@@ -379,14 +365,6 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
                     onSelect={select}
                   />
                 ))}
-                {adding === group.id && !readOnly && (
-                  <div className="p-1.5 pl-8">
-                    <NewTaskInput
-                      onSubmit={(title) => actions.createTask(project.id, { title, ...group.add })}
-                      onDone={() => setAdding(null)}
-                    />
-                  </div>
-                )}
               </div>
             )}
           </section>
