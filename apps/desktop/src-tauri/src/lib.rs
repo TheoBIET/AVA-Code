@@ -21,6 +21,7 @@ mod copilot;
 mod cover;
 mod cursor;
 mod cursor_usage;
+mod delegations;
 mod discord;
 mod docker;
 mod editorconfig;
@@ -288,6 +289,7 @@ pub fn run() {
             app.manage(watchdog::Watchdog::start(app.handle().clone(), settings_file));
             // Runs left unfinished by the last launch end; the scheduler starts automations from now on.
             runs::recover(&app.state::<store::Store>());
+            delegations::recover(&app.state::<store::Store>());
             automations::start(app.handle().clone());
             // The checks of the pull requests agents work on.
             ci::start(app.handle().clone());
@@ -324,6 +326,10 @@ pub fn run() {
             runs::start_run,
             runs::cancel_run,
             runs::run_transcript,
+            delegations::list_delegations,
+            delegations::cancel_delegation,
+            delegations::verify_delegation,
+            delegations::approve_delegation,
             automations::list_automations,
             automations::save_automation,
             automations::set_automation_enabled,

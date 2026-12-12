@@ -1073,6 +1073,9 @@ pub async fn ci_fix_run(app: AppHandle, url: String, prompt: String) -> Result<r
             },
             folder: Some(folder),
             branch: Some(pull.branch.clone()),
+            member_id: None,
+            delegation_id: None,
+            review: false,
         },
     )?;
     record_fix(&store, &pull.url, &pull.head_sha, false)?;

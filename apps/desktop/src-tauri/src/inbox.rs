@@ -50,6 +50,8 @@ pub enum Kind {
     Mention,
     /// The checks of an agent's pull request failed (ci.rs).
     CiFailed,
+    /// A delegation hit a cap (review rounds, handoffs between agents): the user decides (delegations.rs).
+    Delegation,
 }
 
 /// Who an item comes from: a member (its bot's face), a plain agent (its provider's logo), the lead or a person.
@@ -86,6 +88,8 @@ pub struct Item {
     pub url: Option<String>,
     /// The team message it comes from.
     pub message_id: Option<String>,
+    /// The delegation it is about.
+    pub delegation_id: Option<String>,
     /// Set on a snoozed item: when it comes back.
     pub snoozed_until: Option<u64>,
 }
@@ -129,7 +133,15 @@ pub(crate) struct Context<'a> {
 type Source = fn(&Context) -> Vec<Item>;
 
 /// Every source, in no particular order: the items are sorted after.
-const SOURCES: &[Source] = &[questions, stopped, reviews, messages, mentions, ci_failures];
+const SOURCES: &[Source] = &[
+    questions,
+    stopped,
+    reviews,
+    messages,
+    mentions,
+    ci_failures,
+    delegations,
+];
 
 /// Every item the sources give, snoozed and dismissed ones included, newest first.
 pub(crate) fn derive(ctx: &Context) -> Vec<Item> {
@@ -292,6 +304,7 @@ fn item(kind: Kind, id: String, project: &Project, task: Option<&Task>, at: u64,
         folder: None,
         url: None,
         message_id: None,
+        delegation_id: None,
         snoozed_until: None,
     }
 }
@@ -336,7 +349,16 @@ fn questions(ctx: &Context) -> Vec<Item> {
             let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
             let member = e.member_id.as_deref();
             let task = task_of(project, session, e.task_id.as_deref(), member);
-            let who = who(ctx.data, project, member, e.runtime);
+            let mut who = who(ctx.data, project, member, e.runtime);
+            // A delegation's child asks through its lead: the user sees who asked it.
+            if let Some(child) = e
+                .cwd
+                .as_deref()
+                .and_then(|cwd| crate::delegations::child_at(ctx.data, cwd))
+                && let Some(w) = who.as_mut()
+            {
+                w.name = format!("{} (via {})", w.name, child.lead_name);
+            }
             let name = who.as_ref().map_or("An agent", |w| w.name.as_str());
             let summary = e
                 .detail
@@ -622,6 +644,44 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
             out.url = Some(pull.url.clone());
             if task.is_none() {
                 out.task_title = Some(pull.title.clone()).filter(|t| !t.is_empty());
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// Delegations past a cap: the agents may not go on handing the work to each other without the user.
+fn delegations(ctx: &Context) -> Vec<Item> {
+    ctx.data
+        .delegations
+        .iter()
+        .filter(|d| d.status == crate::delegations::Status::NeedsYou)
+        .filter_map(|d| {
+            let project = ctx.data.projects.iter().find(|p| p.id == d.project_id)?;
+            let task = d
+                .task_id
+                .as_deref()
+                .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
+            let at = d.paused_at.unwrap_or(d.created_at);
+            let mut out = item(
+                Kind::Delegation,
+                format!("delegation:{}:{at}", d.id),
+                project,
+                task,
+                at,
+                d.reason
+                    .clone()
+                    .unwrap_or_else(|| format!("“{}” waits for you", d.title)),
+            );
+            let mut child = who(ctx.data, project, d.member_id.as_deref(), Some(d.agent));
+            if let Some(w) = child.as_mut() {
+                w.name = format!("{} (via {})", w.name, d.lead_name);
+            }
+            out.who = child;
+            out.folder.clone_from(&d.path);
+            out.delegation_id = Some(d.id.clone());
+            if task.is_none() {
+                out.task_title = Some(d.title.clone());
             }
             Some(out)
         })

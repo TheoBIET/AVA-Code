@@ -11,6 +11,16 @@ export type MemberRun = {
   by: string;
   /** Started by an assignment: not when the member already has an agent open. */
   unlessRunning: boolean;
+  /** A delegation's child to run in a terminal in its worktree, or to stop (delegations.rs). */
+  delegation?: {
+    id: string;
+    workspace: string;
+    agent: 'claude' | 'codex';
+    model: string | null;
+    access: 'readOnly' | 'edit' | 'full';
+    prompt: string;
+    title: string;
+  };
 };
 
 export const MEMBER_RUN_EVENT = 'member-run';

@@ -257,6 +257,7 @@ export function SessionSettings() {
         </Card>
       </Section>
       <RunSettings />
+      <DelegationSettings />
       <WatchdogSettings />
       <ResumeSettings />
     </>
@@ -280,6 +281,65 @@ function RunSettings() {
             label="Use an API key when one is set"
             on={useKey}
             onChange={(on) => save('runs.useApiKey', on ? true : null)}
+          />
+        </Row>
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * Settings › Sessions › Delegations (delegations.rs): the review by the other model family, and the caps that stop
+ * agents handing work to each other without you.
+ */
+function DelegationSettings() {
+  const review = useSettingValue('team.crossReview') !== false;
+  const roundsSet = useSettingValue('team.maxReviewRounds');
+  const handoffsSet = useSettingValue('team.maxHandoffs');
+  const rounds = typeof roundsSet === 'number' ? roundsSet : 2;
+  const handoffs = typeof handoffsSet === 'number' ? handoffsSet : 3;
+  return (
+    <Section
+      title="Delegations"
+      detail="When an agent hands work to a child agent (delegate_task), AVA checks its brief when it stops: the files it changed, then the command that says it is done."
+    >
+      <Card>
+        <Row
+          label="Review by the other family"
+          detail="When the checks pass, Codex reviews Claude Code's work and Claude Code reviews Codex's, read-only; its verdict joins the result."
+        >
+          <Toggle
+            label="Review by the other family"
+            on={review}
+            onChange={(on) => save('team.crossReview', on ? null : false)}
+          />
+        </Row>
+        <Row
+          label="Review rounds"
+          detail="How many times a reviewer may send the work back to the child before you decide, in the inbox."
+        >
+          <Stepper
+            label="review rounds"
+            value={rounds}
+            min={0}
+            max={5}
+            step={1}
+            unit=""
+            onChange={(next) => save('team.maxReviewRounds', next === 2 ? null : next)}
+          />
+        </Row>
+        <Row
+          label="Handoffs without you"
+          detail="Agent-to-agent handoffs in a row (a delegation, a child delegating, a round of fixes) before the work waits for you in the inbox."
+        >
+          <Stepper
+            label="handoffs"
+            value={handoffs}
+            min={1}
+            max={10}
+            step={1}
+            unit=""
+            onChange={(next) => save('team.maxHandoffs', next === 3 ? null : next)}
           />
         </Row>
       </Card>

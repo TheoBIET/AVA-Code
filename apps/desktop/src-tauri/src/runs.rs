@@ -222,6 +222,14 @@ pub struct Run {
     /// The CLI's conversation id, to resume it in a terminal.
     #[serde(default)]
     pub conversation: Option<String>,
+    /// The team member it runs as (a delegation to a member).
+    #[serde(default)]
+    pub member_id: Option<String>,
+    /// The delegation it works for (delegations.rs): its child's run, or the review of its work (`review`).
+    #[serde(default)]
+    pub delegation_id: Option<String>,
+    #[serde(default)]
+    pub review: bool,
 }
 
 /// A run to start.
@@ -236,6 +244,11 @@ pub(crate) struct NewRun {
     pub folder: Option<PathBuf>,
     /// The branch checked out in `folder`.
     pub branch: Option<String>,
+    /// The team member it runs as: its identity, memory and runtime.
+    pub member_id: Option<String>,
+    /// The delegation it works for, told when it ends; `review`: it reviews the delegation's work.
+    pub delegation_id: Option<String>,
+    pub review: bool,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -637,6 +650,9 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
         output_tokens: None,
         turns: None,
         conversation: None,
+        member_id: new.member_id,
+        delegation_id: new.delegation_id,
+        review: new.review,
     };
     let store = app.state::<Store>();
     let dropped = store.write(|d| {
@@ -730,6 +746,7 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
             Some(run.title.clone()),
             Some(status.word().to_owned()),
         );
+        crate::delegations::run_finished(app, &run);
     }
 }
 
@@ -785,14 +802,16 @@ fn attempt_once(
     if cancelled() {
         return Outcome::ended(RunStatus::Cancelled, None);
     }
+    let mut branch = run.branch.clone();
     let dir = match cwd.clone() {
         Some(dir) => dir,
         None => match folder(app, store, run, spec) {
-            Ok((dir, branch)) => {
+            Ok((dir, made)) => {
                 let shown = dir.to_string_lossy().into_owned();
+                branch.clone_from(&made);
                 update(app, &run.id, |r| {
                     r.cwd = Some(shown);
-                    r.branch = branch;
+                    r.branch = made;
                 });
                 *cwd = Some(dir.clone());
                 dir
@@ -813,8 +832,12 @@ fn attempt_once(
     if spec.agent == AgentKind::Codex {
         args.push("-".into());
     }
-    // A run of Home in the home folder is the lead's, across every project; the vault's (the consolidation) is not.
-    let member = (run.project_id.is_none() && spec.place == Place::Home).then_some(crate::bots::LEAD);
+    // A run of Home in the home folder is the lead's, across every project; the vault's (the consolidation) is not. A
+    // delegation to a team member runs as that member.
+    let member = run
+        .member_id
+        .as_deref()
+        .or((run.project_id.is_none() && spec.place == Place::Home).then_some(crate::bots::LEAD));
     let command = crate::terminal::agent_command_as(
         app,
         store,
@@ -830,6 +853,12 @@ fn attempt_once(
         Err(error) => return Outcome::ended(RunStatus::Failed, Some(error)),
     };
     billing_env(&mut command.env, use_api_key());
+    // Its branch, as AVA's terminals say it: a delegation's child that delegates in turn is known by it.
+    if let Some(branch) = branch {
+        command
+            .env
+            .push((crate::board::BRANCH_VARIABLE.to_owned(), Some(branch)));
+    }
     update(app, &run.id, |r| {
         r.status = RunStatus::Running;
         r.started_at.get_or_insert_with(now);
@@ -1112,6 +1141,9 @@ pub fn start_run(
             spec,
             folder: None,
             branch: None,
+            member_id: None,
+            delegation_id: None,
+            review: false,
         },
     )
 }
@@ -1335,6 +1367,9 @@ mod tests {
             output_tokens: None,
             turns: None,
             conversation: None,
+            member_id: None,
+            delegation_id: None,
+            review: false,
         }
     }
 

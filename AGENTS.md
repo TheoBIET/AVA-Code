@@ -43,6 +43,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `bots.rs`: bots (identities) and project teams of members, `launch.rs`: how a member's agent starts (identity,
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
   members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
+  `delegations.rs`: `delegate_task`, `list_delegations`, `cancel_delegation` on the boards' server: a child agent
+  (any provider, or a member) in a session of its own with a brief (OWNS, MUST NOT TOUCH, DONE MEANS, RETURNS TO)
+  that AVA checks with git and by running DONE MEANS, a review by the other model family, caps in `team.*`,
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
   `runs.rs`: headless runs of the user's Claude Code (`claude -p`) or Codex (`codex exec`): stream into a record and a
   transcript (`runs/<id>.jsonl`), timeout, retries, cancel, API keys stripped so the subscription is billed,
