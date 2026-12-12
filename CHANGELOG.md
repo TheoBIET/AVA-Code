@@ -20,6 +20,28 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.7 (2026-12-12)
+
+### Breaking
+
+- **Shared boards: sign in to the sync server once.** AVA no longer sends your GitHub token to the server: a shared board asks you to sign in with GitHub (a code to enter on github.com), and the server keeps its own session. Servers updated with this version refuse older AVAs (0.5 and earlier 0.6 pre-releases).
+- **Agents outside AVA**: AVA's boards and editor tools now need a local key. AVA adds it to Claude Code's and Codex's settings at launch; restart a Claude Code or Codex session that was already open. Another MCP client copies the header from Settings › Agents.
+
+### New
+
+- **Task sizes**: estimates are T-shirt sizes, XS to XL, instead of hours; a parent adds up its sub-tasks' sizes as points, shown in the column headers. Existing estimates became sizes.
+- **Progress on the card's edge**: sub-tasks and checklist progress is a thin bar along the bottom of cards and list rows (the numbers on hover).
+- **Agents fill in tasks**: they are told what a task is missing (size, tags, assignees…), take the tasks they start, and sub-tasks get their parent's tags.
+
+### Improved
+
+- **Your data is safer**: AVA keeps a backup of its data every day (a week of them); a damaged file comes back from the latest backup; two AVAs open at once (the app and a dev build) no longer overwrite each other's changes; fields from a newer AVA are kept.
+- **A part that breaks stays in its corner**: an error in one view or tab shows a "Try again" there instead of a blank window.
+- **A log for when things go wrong**: `~/Library/Logs/dev.theobiet.ava/ava.log`, with errors that used to vanish; a few failures you trigger (opening a link, Simulator, Finder) now say so.
+- **Quieter in the background**: status bar readings, Docker, usage and other live views pause while AVA is not in front; shared boards stay idle while nothing changes.
+- **Shared boards** keep the changes the server refused, and everything they need, across a restart.
+- Markdown view, the list's columns and the Simulator's device are now settings (settings.json), kept with your other preferences.
+
 ## 0.6.0-exp.6 (2026-12-12)
 
 - **AVA pets**: every agent has its own AVA, dressed from the 3D kit in its Team page (an AVA tab with Customize and Another, or an uploaded image). One not dressed yet gets a look of its own that stays. The Codex pets, Petdex and the Face and Emoji avatars are gone.
