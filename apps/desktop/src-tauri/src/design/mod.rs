@@ -189,8 +189,49 @@ pub async fn design_code(
 /// The UI's answer to a screenshot an agent asked for (`ava://design-capture`): the PNG as base64, or why it could not
 /// take it.
 #[tauri::command]
-pub fn design_capture_done(request_id: String, png: Option<String>, error: Option<String>) -> Result<()> {
-    capture::done(&request_id, png, error)
+pub fn design_capture_done(
+    request_id: String,
+    png: Option<String>,
+    error: Option<String>,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<()> {
+    capture::done(&request_id, png, error, width, height)
+}
+
+/// What the UI needs to render a node for a screenshot: the open design and the repository's theme it names.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureSource {
+    pub state: DesignState,
+    pub repo_tokens: tokens::RepoTokens,
+}
+
+/// The repository root of a design file: `<root>/design/<name>.design.json`.
+fn root_of_file(file: &std::path::Path) -> Result<&std::path::Path> {
+    file.parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| "That design isn't in a design/ folder.".to_owned())
+}
+
+/// The design at `path` and its repository's theme, when it is one of the open designs.
+fn capture_source(designs: &Designs, path: &std::path::Path) -> Result<CaptureSource> {
+    if !designs.is_open(path) {
+        return Err("That design isn't open.".into());
+    }
+    let state = designs.open(path)?;
+    let repo_tokens = tokens::read_repo_tokens(root_of_file(path)?, &state.doc.theme_files);
+    Ok(CaptureSource { state, repo_tokens })
+}
+
+/// The design file at an absolute path, for a screenshot an agent asked for. Only designs already open in `Designs`
+/// (the backend asked about one, so it is) can be read this way.
+#[tauri::command]
+pub async fn design_open_path(app: AppHandle, file: String) -> Result<CaptureSource> {
+    with_designs(app, move |_, designs| {
+        capture_source(designs, std::path::Path::new(&file))
+    })
+    .await
 }
 
 /// The system's file picker for an image to put in a design, opened in the view's copy of the project; `None` when
@@ -258,14 +299,27 @@ fn asset_data_url(root: &std::path::Path, src: &str) -> Result<String> {
 }
 
 /// An image node's file as a `data:` URL the webview can show (the app has no asset protocol). `src` is the node's
-/// `src`, below the root of the view's copy; `file` is the design it belongs to.
+/// `src`, below the root of the view's copy; `file` is the design it belongs to. With an empty `project_id`, `file` is
+/// the absolute path of an open design instead (screenshots).
 #[tauri::command]
 pub async fn design_asset_url(
+    app: AppHandle,
     store: State<'_, Store>,
     project_id: String,
     file: Option<String>,
     src: String,
 ) -> Result<String> {
+    // A screenshot is rendered without a project: it names the design by its absolute path, which must be an open one.
+    if project_id.is_empty() {
+        let path = PathBuf::from(file.ok_or("That design isn't open.")?);
+        return with_designs(app, move |_, designs| {
+            if !designs.is_open(&path) {
+                return Err("That design isn't open.".into());
+            }
+            asset_data_url(root_of_file(&path)?, &src)
+        })
+        .await;
+    }
     let root = ui_root(&store, &project_id)?;
     file_path(&root, file.as_deref())?;
     blocking(move || asset_data_url(&root, &src)).await
@@ -294,5 +348,21 @@ mod asset_tests {
         );
         assert!(asset_data_url(&dir, "design/assets/a.txt").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn capture_source_refuses_a_design_that_is_not_open() {
+        let designs = Designs::default();
+        let path = std::env::temp_dir().join("nowhere/design/x.design.json");
+        assert_eq!(capture_source(&designs, &path).unwrap_err(), "That design isn't open.");
+        assert_eq!(
+            root_of_file(&path).unwrap(),
+            std::env::temp_dir().join("nowhere").as_path()
+        );
     }
 }

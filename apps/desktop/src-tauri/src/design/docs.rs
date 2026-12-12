@@ -167,6 +167,11 @@ pub fn list(root: &Path) -> Vec<DesignFile> {
 }
 
 impl Designs {
+    /// Whether `path` is one of the open design files.
+    pub fn is_open(&self, path: &Path) -> bool {
+        self.lock().contains_key(path)
+    }
+
     /// Opens a design file (or reads it again when it changed on disk). A missing file is `Err("No design yet")`.
     pub fn open(&self, path: &Path) -> Result<DesignState> {
         let mut map = self.lock();

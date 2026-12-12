@@ -584,6 +584,7 @@ pub fn run() {
             design::design_repo_tokens,
             design::design_code,
             design::design_capture_done,
+            design::design_open_path,
             design::design_add_asset,
             design::design_pick_image,
             design::design_asset_url,

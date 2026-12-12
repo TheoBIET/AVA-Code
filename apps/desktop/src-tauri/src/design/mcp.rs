@@ -11,6 +11,7 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
+use super::capture::Shot;
 use super::change::{ATTRS, Change, Mode};
 use super::codegen::{self, Format};
 use super::docs::{self, Designs};
@@ -36,7 +37,7 @@ pub struct Ctx<'a> {
     pub designs: &'a Designs,
     pub caller: &'a Caller,
     /// Takes a PNG of `node` in the design file at the path, through the UI.
-    pub capture: &'a dyn Fn(&Path, &str) -> Result<Vec<u8>>,
+    pub capture: &'a dyn Fn(&Path, &str) -> Result<Shot>,
     /// The user's home folder: `design_add_image` only copies files from inside it. `None` refuses every path.
     pub home: Option<PathBuf>,
     /// Tells the view about each batch; tests pass none.
@@ -96,9 +97,17 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
         "design_screenshot" => {
             let node = required(args, "node")?;
             let doc = target.doc(ctx)?;
-            let name = doc.nodes.get(node).ok_or_else(|| missing(node))?.name.clone();
-            let png = (ctx.capture)(&target.path, node)?;
-            let (w, h) = png_size(&png).ok_or("The screenshot is not a PNG.")?;
+            let found = doc.nodes.get(node).ok_or_else(|| missing(node))?;
+            let name = found.name.clone();
+            let shot = (ctx.capture)(&target.path, node)?;
+            let png = shot.png;
+            let pixels = png_size(&png).ok_or("The screenshot is not a PNG.")?;
+            // The size the design gives the node: what the UI measured, else the document's, else the PNG's own.
+            let (w, h) = shot
+                .size
+                .or_else(|| found.width.zip(found.height))
+                .unwrap_or((f64::from(pixels.0), f64::from(pixels.1)));
+            let ratio = f64::from(pixels.0) / w.max(1.0);
             let label = if name.is_empty() { node } else { &name };
             Ok(vec![
                 json!({
@@ -106,7 +115,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
                     "data": base64::engine::general_purpose::STANDARD.encode(&png),
                     "mimeType": "image/png",
                 }),
-                json!({ "type": "text", "text": format!("{label} {w}×{h}") }),
+                json!({ "type": "text", "text": format!("{label} {}×{} (PNG at {}×)", css(w), css(h), css(ratio)) }),
             ])
         }
         "design_code" => {
@@ -455,6 +464,15 @@ fn merged_tokens(doc: &Doc, repo: &tokens::RepoTokens) -> Vec<Value> {
             entry
         })
         .collect()
+}
+
+/// A size in CSS pixels or a pixel ratio as text: whole numbers without decimals, others to one decimal.
+fn css(value: f64) -> String {
+    if (value - value.round()).abs() < 0.05 {
+        format!("{}", value.round())
+    } else {
+        format!("{value:.1}")
+    }
 }
 
 /// A PNG's width and height, from its IHDR chunk.
@@ -851,7 +869,7 @@ mod tests {
         }
     }
 
-    fn no_capture(_: &Path, _: &str) -> Result<Vec<u8>> {
+    fn no_capture(_: &Path, _: &str) -> Result<Shot> {
         Err("no capture in tests".into())
     }
 
@@ -1033,7 +1051,10 @@ mod tests {
         let asked = std::sync::Mutex::new(None);
         let capture = |file: &Path, node: &str| {
             *asked.lock().unwrap() = Some((file.to_path_buf(), node.to_owned()));
-            Ok(png_header(390, 844))
+            Ok(Shot {
+                png: png_header(780, 1688),
+                size: Some((390.0, 844.0)),
+            })
         };
         let c = Ctx {
             capture: &capture,
@@ -1045,11 +1066,25 @@ mod tests {
         let data = base64::engine::general_purpose::STANDARD
             .decode(out[0]["data"].as_str().unwrap())
             .unwrap();
-        assert_eq!(data, png_header(390, 844));
-        assert_eq!(out[1]["text"], "Login 390×844");
+        assert_eq!(data, png_header(780, 1688));
+        assert_eq!(out[1]["text"], "Login 390×844 (PNG at 2×)");
         let (file, node) = asked.lock().unwrap().clone().unwrap();
         assert_eq!(file, store_path(&store));
         assert_eq!(node, ids[0].as_str().unwrap());
+
+        // Without a measured size the document's is reported.
+        let bare = |_: &Path, _: &str| {
+            Ok(Shot {
+                png: png_header(390, 844),
+                size: None,
+            })
+        };
+        let c1 = Ctx {
+            capture: &bare,
+            ..ctx(&store, &designs, &caller)
+        };
+        let out = run("design_screenshot", &json!({ "node": ids[0] }), &c1).unwrap();
+        assert_eq!(out[1]["text"], "Login 390×844 (PNG at 1×)");
 
         let e = run("design_screenshot", &json!({ "node": "nope" }), &c).unwrap_err();
         assert!(e.contains("nope"), "{e}");
