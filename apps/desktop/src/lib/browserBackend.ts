@@ -60,6 +60,7 @@ import {
   type WatchdogStatus,
   type WatchdogWaiting,
 } from './api';
+import { browserDesign } from './design/browserDesign';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
@@ -2572,6 +2573,18 @@ const sampleBackend: Backend = {
     return watchdogStatus();
   },
   stopAgentProcess: async () => {},
+  designFiles: (projectId) => browserDesign.files(projectId),
+  designOpen: (projectId, file) => browserDesign.open(projectId, file),
+  designCreate: (projectId, name) => browserDesign.create(projectId, name),
+  designApply: (projectId, file, label, changes) => browserDesign.apply(projectId, file, label, changes),
+  designUndo: (projectId, file) => browserDesign.undo(projectId, file),
+  designRedo: (projectId, file) => browserDesign.redo(projectId, file),
+  designRefresh: (projectId, file) => browserDesign.refresh(projectId, file),
+  designHistory: (projectId, file) => browserDesign.history(projectId, file),
+  designRepoTokens: () => browserDesign.repoTokens(),
+  designCode: () => browserDesign.code(),
+  designAddAsset: () => browserDesign.addAsset(),
+  designCaptureDone: async () => {},
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),

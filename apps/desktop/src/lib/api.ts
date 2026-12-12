@@ -3,6 +3,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { CloudflareBackend } from './cloudflare';
+import type { Change, CodeFormat, DesignFile, DesignState, HistoryItem, RepoTokens } from './design/types';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
@@ -1993,6 +1994,25 @@ export type Backend = CloudflareBackend & {
   /** Asks an agent's process to end; refused for anything that is not an agent. */
   stopAgentProcess: (pid: number) => Promise<void>;
   listeningPorts: () => Promise<Port[]>;
+  /** The project's design files (`design/*.design.json`) with their screen counts. */
+  designFiles: (projectId: string) => Promise<DesignFile[]>;
+  /** Opens a design; `file` is project-relative (`design/app.design.json` by default). Fails with "No design yet". */
+  designOpen: (projectId: string, file: string | null) => Promise<DesignState>;
+  designCreate: (projectId: string, name: string) => Promise<DesignState>;
+  /** Applies a batch made by hand, all or nothing. The whole new state also arrives as `ava://design`. */
+  designApply: (projectId: string, file: string | null, label: string, changes: Change[]) => Promise<DesignState>;
+  designUndo: (projectId: string, file: string | null) => Promise<DesignState>;
+  designRedo: (projectId: string, file: string | null) => Promise<DesignState>;
+  /** Reads the file again if it changed on disk. */
+  designRefresh: (projectId: string, file: string | null) => Promise<DesignState>;
+  designHistory: (projectId: string, file: string | null) => Promise<HistoryItem[]>;
+  /** The repository's own theme (CSS variables and Tailwind classes). */
+  designRepoTokens: (projectId: string, file: string | null) => Promise<RepoTokens>;
+  designCode: (projectId: string, file: string | null, node: string, format: CodeFormat) => Promise<string>;
+  /** Copies an image into `design/assets/` and returns the `src` for an image node. */
+  designAddAsset: (projectId: string, file: string | null, sourcePath: string) => Promise<string>;
+  /** Answers a screenshot the backend asked for (`ava://design-capture`). */
+  designCaptureDone: (requestId: string, png: string | null, error: string | null) => Promise<void>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
   railwayStatus: () => Promise<RailwayCliStatus>;
@@ -2373,6 +2393,18 @@ const tauriBackend: Backend = {
   watchdogCancel: (ticket) => invoke('watchdog_cancel', { ticket }),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
+  designFiles: (projectId) => invoke('design_files', { projectId }),
+  designOpen: (projectId, file) => invoke('design_open', { projectId, file }),
+  designCreate: (projectId, name) => invoke('design_create', { projectId, name }),
+  designApply: (projectId, file, label, changes) => invoke('design_apply', { projectId, file, label, changes }),
+  designUndo: (projectId, file) => invoke('design_undo', { projectId, file }),
+  designRedo: (projectId, file) => invoke('design_redo', { projectId, file }),
+  designRefresh: (projectId, file) => invoke('design_refresh', { projectId, file }),
+  designHistory: (projectId, file) => invoke('design_history', { projectId, file }),
+  designRepoTokens: (projectId, file) => invoke('design_repo_tokens', { projectId, file }),
+  designCode: (projectId, file, node, format) => invoke('design_code', { projectId, file, node, format }),
+  designAddAsset: (projectId, file, sourcePath) => invoke('design_add_asset', { projectId, file, sourcePath }),
+  designCaptureDone: (requestId, png, error) => invoke('design_capture_done', { requestId, png, error }),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),
   railwayStatus: () => invoke('railway_status'),

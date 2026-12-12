@@ -1,8 +1,9 @@
+import type { Banner, Project, RailwayUsage, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
 /*
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
-import type { Banner, Project, RailwayUsage, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
+import type { Doc, Node } from './design/types';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -993,4 +994,155 @@ export function sampleRailwayUsage(staging: boolean): RailwayUsage {
       { kind: 'disk', used: 3600, cost: 0.01, estimated: 13400, estimatedCost: 0.05 },
     ],
   };
+}
+
+/** The design file of the Halden Store demo project, the one the browser's Design view opens. */
+export const SAMPLE_DESIGN_PROJECT = 'sample-checkout';
+export const SAMPLE_DESIGN_FILE = 'design/app.design.json';
+
+/** The shadcn "neutral" theme, as `default_tokens()` in the backend's model.rs has it. */
+const sampleTokens = (): Doc['tokens'] => {
+  const shared = { radius: '0.625rem', 'font-sans': 'ui-sans-serif, system-ui, sans-serif' };
+  return {
+    light: {
+      background: 'oklch(1 0 0)',
+      foreground: 'oklch(0.145 0 0)',
+      primary: 'oklch(0.205 0 0)',
+      'primary-foreground': 'oklch(0.985 0 0)',
+      muted: 'oklch(0.97 0 0)',
+      'muted-foreground': 'oklch(0.556 0 0)',
+      border: 'oklch(0.922 0 0)',
+      accent: 'oklch(0.97 0 0)',
+      destructive: 'oklch(0.577 0.245 27.325)',
+      ...shared,
+    },
+    dark: {
+      background: 'oklch(0.145 0 0)',
+      foreground: 'oklch(0.985 0 0)',
+      primary: 'oklch(0.922 0 0)',
+      'primary-foreground': 'oklch(0.205 0 0)',
+      muted: 'oklch(0.269 0 0)',
+      'muted-foreground': 'oklch(0.708 0 0)',
+      border: 'oklch(1 0 0 / 10%)',
+      accent: 'oklch(0.269 0 0)',
+      destructive: 'oklch(0.704 0.191 22.216)',
+      ...shared,
+    },
+  };
+};
+
+/** Halden's checkout flow as three iPhone screens: Cart, Checkout and Order confirmed. */
+export function sampleDesign(): Doc {
+  const nodes: Record<string, Node> = {};
+  const top: string[] = [];
+  const put = (node: Node, parent: string | null) => {
+    nodes[node.id] = { ...node, parent };
+    const holder = parent ? nodes[parent] : undefined;
+    if (holder) (holder.children ??= []).push(node.id);
+    else top.push(node.id);
+    return node.id;
+  };
+  const font = (size: number, weight: number) => ({ family: 'ui-sans-serif, system-ui, sans-serif', size, weight });
+  const color = (name: string) => [{ color: `var(--${name})` }];
+  const frame = (id: string, name: string, parent: string | null, extra: Partial<Node>) =>
+    put({ id, type: 'frame', name, layout: { mode: 'flex', direction: 'column' }, ...extra }, parent);
+  const text = (id: string, parent: string, value: string, size: number, weight: number, fg = 'foreground') =>
+    put({ id, type: 'text', name: value, text: value, font: font(size, weight), fills: color(fg) }, parent);
+  const icon = (id: string, parent: string, name: string, size: number, fg = 'foreground') =>
+    put({ id, type: 'icon', name, icon: name, width: size, height: size, iconStroke: 2, fills: color(fg) }, parent);
+  const screen = (id: string, name: string, x: number) =>
+    frame(id, name, null, {
+      x,
+      y: 0,
+      width: 390,
+      height: 844,
+      fills: color('background'),
+      layout: { mode: 'flex', direction: 'column', gap: 16, padding: [64, 20, 32, 20] },
+    });
+  const header = (id: string, parent: string, title: string, glyph: string) => {
+    frame(id, 'Header', parent, {
+      sizing: { h: 'fill' },
+      layout: { mode: 'flex', direction: 'row', align: 'center', justify: 'between' },
+    });
+    text(`${id}-title`, id, title, 24, 700);
+    icon(`${id}-icon`, id, glyph, 24);
+  };
+  const row = (id: string, parent: string, left: string, right: string, weight = 500) => {
+    frame(id, left, parent, {
+      sizing: { h: 'fill' },
+      layout: { mode: 'flex', direction: 'row', align: 'center', justify: 'between' },
+    });
+    text(`${id}-l`, id, left, 16, weight);
+    text(`${id}-r`, id, right, 16, weight, weight > 500 ? 'foreground' : 'muted-foreground');
+  };
+  const button = (id: string, parent: string, label: string) => {
+    frame(id, 'Primary button', parent, {
+      sizing: { h: 'fill' },
+      height: 48,
+      radius: [10, 10, 10, 10],
+      fills: color('primary'),
+      layout: { mode: 'flex', direction: 'row', align: 'center', justify: 'center' },
+    });
+    text(`${id}-label`, id, label, 16, 600, 'primary-foreground');
+  };
+  const field = (id: string, parent: string, label: string, value: string) => {
+    frame(id, label, parent, { sizing: { h: 'fill' }, layout: { mode: 'flex', direction: 'column', gap: 6 } });
+    text(`${id}-label`, id, label, 13, 500, 'muted-foreground');
+    frame(`${id}-input`, `${label} input`, id, {
+      sizing: { h: 'fill' },
+      height: 44,
+      radius: [8, 8, 8, 8],
+      strokes: [{ color: 'var(--border)', width: 1 }],
+      layout: { mode: 'flex', direction: 'row', align: 'center', padding: [0, 12, 0, 12] },
+    });
+    text(`${id}-value`, `${id}-input`, value, 15, 400);
+  };
+  const divider = (id: string, parent: string) =>
+    put({ id, type: 'rect', name: 'Divider', height: 1, sizing: { h: 'fill' }, fills: color('border') }, parent);
+
+  screen('cart', 'Cart', 0);
+  header('cart-header', 'cart', 'Cart', 'shopping-cart');
+  row('cart-1', 'cart', 'Halden wool throw, 130 x 180', '89,00 €');
+  row('cart-2', 'cart', 'Oak serving board', '42,00 €');
+  row('cart-3', 'cart', 'Linen napkins, set of 4', '28,00 €');
+  divider('cart-divider', 'cart');
+  row('cart-shipping', 'cart', 'Shipping', 'Free');
+  row('cart-total', 'cart', 'Total', '159,00 €', 700);
+  button('cart-button', 'cart', 'Go to checkout');
+
+  screen('checkout', 'Checkout', 470);
+  header('checkout-header', 'checkout', 'Checkout', 'credit-card');
+  field('checkout-email', 'checkout', 'Email', 'mara.lindqvist@example.com');
+  field('checkout-card', 'checkout', 'Card number', '4242 4242 4242 4242');
+  frame('checkout-split', 'Expiry and CVC', 'checkout', {
+    sizing: { h: 'fill' },
+    layout: { mode: 'flex', direction: 'row', gap: 12 },
+  });
+  field('checkout-expiry', 'checkout-split', 'Expiry', '04 / 28');
+  field('checkout-cvc', 'checkout-split', 'CVC', '123');
+  button('checkout-button', 'checkout', 'Pay 159,00 €');
+
+  screen('confirmed', 'Order confirmed', 940);
+  frame('confirmed-body', 'Body', 'confirmed', {
+    sizing: { h: 'fill', v: 'fill' },
+    layout: { mode: 'flex', direction: 'column', gap: 16, align: 'center', justify: 'center' },
+  });
+  icon('confirmed-icon', 'confirmed-body', 'circle-check', 64);
+  text('confirmed-title', 'confirmed-body', 'Order confirmed', 24, 700);
+  put(
+    {
+      id: 'confirmed-note',
+      type: 'text',
+      name: 'Note',
+      text: 'Order HS-20418 is on its way. A receipt is in your inbox.',
+      font: font(15, 400),
+      textAlign: 'center',
+      width: 280,
+      fills: color('muted-foreground'),
+    },
+    'confirmed-body',
+  );
+  button('confirmed-button', 'confirmed', 'Back to the store');
+
+  return { version: 1, pages: [{ id: 'page-1', name: 'Checkout', children: top }], nodes, tokens: sampleTokens() };
 }
