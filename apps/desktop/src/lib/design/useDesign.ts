@@ -4,6 +4,7 @@ import { api } from '../api';
 import { watchFolder } from '../folderWatch';
 import { notify } from '../notify';
 import { onDesignState } from './events';
+import { shareNodes } from './share';
 import { NO_DESIGN_YET, type Change, type DesignFile, type DesignState } from './types';
 
 const DEFAULT_FILE = 'design/app.design.json';
@@ -64,7 +65,8 @@ export function useDesign(projectId: string, requested: string | null = null) {
       relative.current = next.relative;
       setMissing(false);
       setError(null);
-      setState(next);
+      // Nodes a batch left alone keep their objects, so the canvas redraws only what changed.
+      setState((prev) => ({ ...next, doc: shareNodes(prev?.doc ?? null, next.doc) }));
     };
     api.designOpen(projectId, file).then(show, (e) => {
       if (!live) return;

@@ -754,7 +754,7 @@ export function ProjectView({
             )}
             {tab === 'skills' && skillsPart === 'skills' && <SkillsView project={project} actions={actions} />}
             {tab === 'skills' && skillsPart === 'mcp' && <McpView project={project} actions={actions} />}
-            {tab === 'design' && <DesignView project={project} visible={active} />}
+            {tab === 'design' && <DesignView project={project} actions={actions} visible={active} />}
             {tab === 'memory' && <MemoryView project={project} showNotes={explorer} />}
 
             <ProjectOverview

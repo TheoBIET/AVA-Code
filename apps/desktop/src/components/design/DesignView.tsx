@@ -1,23 +1,175 @@
-import { PenTool } from 'lucide-react';
+import { Moon, PenTool, Redo2, Sun, TriangleAlert, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
-import type { Project } from '@/lib/api';
+import { type Project, api } from '@/lib/api';
+import { fontFamiliesOf } from '@/lib/design/fonts';
+import { mergeTokens } from '@/lib/design/tokens';
+import type { Mode, RepoTokens } from '@/lib/design/types';
+import { useDesign } from '@/lib/design/useDesign';
+import { useDesignFonts } from '@/lib/design/useDesignFonts';
+import type { ProjectActions } from '@/lib/useProjects';
+
+import { FolderField } from '../FolderField';
+import { Tabs } from '../Tabs';
+import { Button, IconButton, Select } from '../ui';
+import { Canvas, type Selection } from './Canvas';
+
+const MODES = [
+  { id: 'light' as const, label: 'Light', icon: Sun },
+  { id: 'dark' as const, label: 'Dark', icon: Moon },
+];
+
+/** The view's message when there is no canvas to show: no design yet, no folder, or an error. */
+function Notice({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="grid flex-1 place-items-center p-8">
+      <div className="flex max-w-sm flex-col items-center gap-2 text-center">
+        <PenTool className="size-6 text-faint" />
+        <p className="font-medium">{title}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /**
- * A project's designs: a canvas an agent draws on and the user adjusts. For now only its place among the views; the
- * canvas comes in the next steps.
+ * A project's designs: app screens an agent draws, shown as real HTML and CSS on a canvas to look around and select
+ * in, the screens and layers on the left, properties on the right (both filled in the next steps).
  */
-export function DesignView({ visible }: { project: Project; visible: boolean }) {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" hidden={!visible}>
-      <div className="grid flex-1 place-items-center p-8">
-        <div className="flex max-w-sm flex-col items-center gap-2 text-center">
-          <PenTool className="size-6 text-faint" />
-          <p className="font-medium">No design yet</p>
-          <p className="text-[13px] text-muted">
-            Designs an agent draws for this project will show here, ready to adjust and hand back to the code.
-          </p>
+export function DesignView({
+  project,
+  actions,
+  visible,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  visible: boolean;
+}) {
+  const { state, missing, error, files, setFile, create, undo, redo, apply } = useDesign(project.id);
+  const [mode, setMode] = useState<Mode>('light');
+  const [selection, setSelection] = useState<{ file: string; ids: Selection }>({ file: '', ids: [] });
+  const [repo, setRepo] = useState<{ key: string; tokens: RepoTokens } | null>(null);
+
+  // The repository's theme, read again when the file or the theme files it names change.
+  const relative = state?.relative ?? null;
+  const themeKey = `${project.id}\n${relative}\n${JSON.stringify(state?.doc.themeFiles ?? [])}`;
+  useEffect(() => {
+    if (relative === null) return;
+    let live = true;
+    api.designRepoTokens(project.id, relative).then(
+      (tokens) => live && setRepo({ key: themeKey, tokens }),
+      () => live && setRepo(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.id, relative, themeKey]);
+
+  const doc = state?.doc ?? null;
+  const docTokens = doc?.tokens;
+  const repoTokens = repo?.key === themeKey ? repo.tokens : null;
+  const tokens = useMemo(() => mergeTokens(docTokens ?? { light: {}, dark: {} }, repoTokens), [docTokens, repoTokens]);
+  useDesignFonts(useMemo(() => (doc ? fontFamiliesOf(doc, tokens, mode) : []), [doc, tokens, mode]));
+
+  // The selection belongs to its file, and keeps only the nodes the document still has.
+  const ids = useMemo(
+    () => (state && selection.file === state.file ? selection.ids.filter((id) => state.doc.nodes[id]) : []),
+    [state, selection],
+  );
+
+  let body: React.ReactNode;
+  if (state) {
+    body = (
+      <div className="flex min-h-0 flex-1 gap-2">
+        <aside
+          aria-label="Screens and layers"
+          className="w-60 shrink-0 rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
+        />
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <Canvas
+            key={state.file}
+            state={state}
+            tokens={tokens}
+            mode={mode}
+            projectId={project.id}
+            selection={ids}
+            onSelect={(next) => setSelection({ file: state.file, ids: next })}
+            readOnly={state.broken !== null}
+            apply={apply}
+          />
+          {state.broken !== null && (
+            <div
+              role="status"
+              className="absolute top-2 left-1/2 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-control px-3 py-1.5 text-[13px] glass-strong"
+            >
+              <TriangleAlert className="size-4 shrink-0 text-warning" />
+              <span className="min-w-0 truncate" title={state.broken}>
+                <span className="font-medium">Read-only.</span> {state.broken}
+              </span>
+            </div>
+          )}
         </div>
+        <aside
+          aria-label="Properties"
+          className="w-70 shrink-0 rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
+        />
       </div>
+    );
+  } else if (missing) {
+    body = (
+      <Notice title="No design yet">
+        <p className="text-[13px] text-muted">
+          An agent can draw this project&rsquo;s screens here, or start one yourself, ready to adjust and hand back to
+          the code.
+        </p>
+        <Button variant="primary" className="mt-2" onClick={() => void create('app')}>
+          Create design
+        </Button>
+      </Notice>
+    );
+  } else if (error) {
+    body = (
+      <Notice title={project.path ? 'The design could not be opened' : 'No folder on this Mac'}>
+        <p className="text-[13px] text-muted">{error}</p>
+        {!project.path && <FolderField project={project} actions={actions} />}
+      </Notice>
+    );
+  } else {
+    body = <div className="flex-1" />;
+  }
+
+  return (
+    <div className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}>
+      {state && (
+        <div className="flex h-8 shrink-0 items-center gap-1">
+          {files.length > 1 ? (
+            <Select
+              aria-label="Design file"
+              value={state.relative}
+              onChange={(e) => setFile(e.target.value)}
+              className="max-w-64"
+            >
+              {files.map((f) => (
+                <option key={f.relative} value={f.relative}>
+                  {f.relative}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <span className="truncate px-1.5 font-mono text-xs text-muted">{state.relative}</span>
+          )}
+          <div className="ml-auto flex items-center gap-1">
+            <IconButton label="Undo" disabled={!state.canUndo || state.broken !== null} onClick={undo}>
+              <Undo2 />
+            </IconButton>
+            <IconButton label="Redo" disabled={!state.canRedo || state.broken !== null} onClick={redo}>
+              <Redo2 />
+            </IconButton>
+            <Tabs label="The design's theme" value={mode} options={MODES} onChange={setMode} compact />
+          </div>
+        </div>
+      )}
+      {body}
     </div>
   );
 }
