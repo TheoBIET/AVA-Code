@@ -26,10 +26,19 @@ window.addEventListener('error', (event) => {
   logUiError(`Uncaught error: ${event.message}${where}${stack}`);
 });
 window.addEventListener('unhandledrejection', (event) => {
-  const reason: unknown = event.reason;
-  const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
-  logUiError(`Unhandled rejection: ${detail}`);
+  logUiError(`Unhandled rejection: ${describe(event.reason as unknown)}`);
 });
+
+/** A rejection's reason in words: Tauri rejects with plain objects (a command's error), written out as JSON. */
+function describe(reason: unknown): string {
+  if (reason instanceof Error) return reason.stack ?? reason.message;
+  if (typeof reason !== 'object' || reason === null) return String(reason);
+  try {
+    return JSON.stringify(reason);
+  } catch {
+    return Object.prototype.toString.call(reason);
+  }
+}
 
 const root = document.getElementById('root');
 if (!root) throw new Error('missing #root element');
