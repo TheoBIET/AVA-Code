@@ -150,7 +150,15 @@ impl Gen<'_> {
                 } else {
                     "p"
                 };
-                let text = escape(node.text.as_deref().unwrap_or(""), react);
+                // JSX collapses a line break in text into a space, so React gets `<br />`; HTML keeps it for `pre-line`.
+                let lines: Vec<String> = node
+                    .text
+                    .as_deref()
+                    .unwrap_or("")
+                    .split('\n')
+                    .map(|l| escape(l, react))
+                    .collect();
+                let text = lines.join(if react { "<br />" } else { "\n" });
                 Ok(format!("{pad}<{tag}{}>{text}</{tag}>", self.attrs(&style)))
             }
             NodeType::Image => {
@@ -558,7 +566,7 @@ impl Gen<'_> {
         }
     }
 
-    /// The `<style>` block of an HTML export: the tokens the body uses, as their light values, and border-box sizing
+    /// The `<style>` block of an HTML export: the tokens the body uses, as their light values, zero margins and border-box sizing
     /// (what Tailwind's preflight does for the React export).
     fn style_block(&self, body: &str) -> String {
         let mut names = BTreeSet::new();
@@ -576,7 +584,7 @@ impl Gen<'_> {
                 vars.push_str(&format!("--{name}:{v};"));
             }
         }
-        format!("<style>:root{{{vars}}}*{{box-sizing:border-box}}</style>")
+        format!("<style>:root{{{vars}}}*{{margin:0;box-sizing:border-box}}</style>")
     }
 }
 
@@ -801,6 +809,30 @@ export function Login() {
         assert!(out.contains("border-[2px] border-[color:var(--ring)]"), "{out}");
         assert!(out.contains("text-primary/50"), "{out}");
         assert!(out.contains("a &lt; b &amp; {'{'}c{'}'}"), "{out}");
+    }
+
+    fn hello_doc() -> Doc {
+        doc(
+            json!({
+                "a": { "id": "a", "type": "frame", "children": ["t"] },
+                "t": { "id": "t", "type": "text", "parent": "a", "text": "Hello\nworld" }
+            }),
+            &["a"],
+        )
+    }
+
+    #[test]
+    fn html_resets_margins() {
+        let out = generate(&hello_doc(), "a", &tokens(), Format::Html).unwrap();
+        assert!(out.contains("*{margin:0;box-sizing:border-box}"), "{out}");
+    }
+
+    #[test]
+    fn react_keeps_newlines() {
+        let out = generate(&hello_doc(), "a", &tokens(), Format::React).unwrap();
+        assert!(out.contains(">Hello<br />world</p>"), "{out}");
+        let html = generate(&hello_doc(), "a", &tokens(), Format::Html).unwrap();
+        assert!(html.contains(">Hello\nworld</p>"), "{html}");
     }
 
     #[test]
