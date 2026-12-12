@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.4 (2026-12-12)
+
+- **Views your way**: drag a project's or Home's views to reorder them (full sidebar or folded rail), hide the ones a project does not need (right-click › Hide, or Customize views: a checkbox and a handle per view, Reset to default). New projects show Railway and Cloudflare once connected. A hidden view still opens from ⌘K.
+- **^1…^9 follow the sidebar**: they open the 1st…9th view as listed, in a project and on Home; each row shows its shortcut; next / previous tab follow the same order.
+- **New task opens the dialog**: the toolbar button, C, a column's or group's + and ⌘K › New task open a creation dialog with every field (title, description, status, type, assignees, priority, estimate, parent, tags, service). "Create another" (remembered) keeps it open, clears the title and description and keeps the rest, with a "Created STO-22" link.
+
 ## 0.6.0-exp.3 (2026-12-12)
 
 - **Settings, wider**: the Settings dialog uses up to 1280 × 860 px.
