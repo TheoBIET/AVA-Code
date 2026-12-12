@@ -21,7 +21,7 @@ function message(e: unknown): string {
  * and the new state comes back as an event. `requested` is a project-relative file; none opens `design/app.design.json`,
  * or the first design file when that one does not exist. `files` and `setFile` serve the file picker.
  */
-export function useDesign(projectId: string, requested: string | null = null) {
+export function useDesign(projectId: string, requested: string | null = null, copy?: unknown) {
   // Both are stored with the project they belong to and ignored once `projectId` moves on, so a late list or a choice
   // from the previous project never leaks into this one.
   const [listed, setListed] = useState<{ projectId: string; files: DesignFile[] } | null>(null);
@@ -82,6 +82,13 @@ export function useDesign(projectId: string, requested: string | null = null) {
         setMissing(true);
       } else setError(message(e));
     };
+    // The view's copy moved while asking (a session or a repository was picked and the backend stored it in between):
+    // the design opens again there, instead of showing the old copy or nothing.
+    const reopen = () => live && setReload((n) => n + 1);
+    const answered = (next: DesignState) => {
+      if (live && path.current !== null && path.current !== next.file) reopen();
+      else show(next);
+    };
     // A design file of this copy the picker does not list yet (an agent made it) has the list read again.
     const unlisted = (absolute: string) => {
       const root = path.current ? rootOfFile(path.current) : null;
@@ -90,18 +97,21 @@ export function useDesign(projectId: string, requested: string | null = null) {
     };
     api.designPath(projectId, file).then(
       (absolute) => {
-        if (live && path.current === null) path.current = absolute;
+        if (!live) return;
+        if (path.current === null) path.current = absolute;
+        else if (path.current !== absolute) reopen();
       },
       () => {},
     );
-    api.designOpen(projectId, file).then(show, failed);
+    api.designOpen(projectId, file).then(answered, failed);
     const off = onDesignState((next) => {
       if (next.file === path.current) show(next);
       if (unlisted(next.file)) refreshFiles();
     });
     const unwatch = watchFolder(projectId, (change) => {
       const hits = change.paths.map((p) => `${change.root}/${p}`);
-      if (path.current !== null && hits.includes(path.current)) api.designRefresh(projectId, file).then(show, failed);
+      if (path.current !== null && hits.includes(path.current))
+        api.designRefresh(projectId, file).then(answered, failed);
       if (hits.some(unlisted)) refreshFiles();
     });
     return () => {
@@ -111,14 +121,33 @@ export function useDesign(projectId: string, requested: string | null = null) {
     };
   }, [projectId, file, reload, refreshFiles]);
 
-  /** Runs a hand edit with the file the view shows; a refusal is told, and a moved copy opens the design again. */
+  // A new `copy` (the project as the app stores it: a switch of session or repository the backend has now stored)
+  // checks where the design is; when that is another copy than the one shown, the design opens again there.
+  useEffect(() => {
+    if (copy === undefined) return;
+    let live = true;
+    api.designPath(projectId, file).then(
+      (absolute) => {
+        if (live && path.current !== null && path.current !== absolute) setReload((n) => n + 1);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [copy, projectId, file]);
+
+  /**
+   * Runs a hand edit with the file the view shows; a refusal is told. When the view's copy moved, the design just
+   * opens again there, without a word: the edit was meant for a copy no longer shown.
+   */
   const edit = useCallback(async (title: string, run: (expected: string) => Promise<DesignState>) => {
     try {
       await run(path.current ?? '');
       return true;
     } catch (e) {
       if (message(e) === DESIGN_MOVED) setReload((n) => n + 1);
-      notify.error(title, message(e));
+      else notify.error(title, message(e));
       return false;
     }
   }, []);

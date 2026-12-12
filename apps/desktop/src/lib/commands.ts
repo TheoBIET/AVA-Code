@@ -119,10 +119,11 @@ export type Command = {
   /** In the `mod+shift+k` form: `mod` is ⌘ on a Mac, and Ctrl works too. */
   keys: string[];
   /**
-   * Keys that only count inside an element with `data-command-scope` of this value, never in a text field and never
-   * while text is selected: the Design view's ⌘C, ⌘V and ⌘Z leave copy, paste and undo alone everywhere else.
+   * Keys that only count inside an element with `data-command-scope` of this value and never in a text field, so the
+   * Design view's ⌘C, ⌘V and ⌘Z leave copy, paste and undo alone everywhere else. `design` is the canvas and the
+   * layers, and also gives way while text is selected; `designView` is the whole view (undo and redo).
    */
-  scope?: 'design';
+  scope?: 'design' | 'designView';
   /** Left out of the palette. */
   hidden?: boolean;
 };
@@ -250,8 +251,8 @@ export const COMMANDS: Command[] = [
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
   { id: 'dictate', label: 'Start or stop dictation', group: 'General', keys: ['mod+shift+d'] },
-  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], scope: 'design' },
-  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], scope: 'design' },
+  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], scope: 'designView' },
+  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], scope: 'designView' },
   { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], scope: 'design' },
   { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], scope: 'design' },
   { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], scope: 'design' },
@@ -415,7 +416,12 @@ export function useShortcuts() {
       const target = event.target instanceof Element ? event.target : null;
       if (id === 'toggleExplorer' && target?.closest('.ProseMirror')) return;
       const scope = SCOPES.get(id);
-      if (scope && (!target?.closest(`[data-command-scope="${scope}"]`) || isTextField(target) || hasTextSelected()))
+      if (
+        scope &&
+        (!target?.closest(`[data-command-scope="${scope}"]`) ||
+          isTextField(target) ||
+          (scope === 'design' && hasTextSelected()))
+      )
         return;
       event.preventDefault();
       runCommand(id);

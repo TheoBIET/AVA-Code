@@ -2,6 +2,7 @@ import { Moon, PenTool, Redo2, Sun, TriangleAlert, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
+import { isTextField } from '@/lib/commands';
 import { useTouched } from '@/lib/design/activity';
 import { fontFamiliesOf } from '@/lib/design/fonts';
 import { chainOf } from '@/lib/design/selection';
@@ -60,7 +61,8 @@ export function DesignView({
   actions: ProjectActions;
   visible: boolean;
 }) {
-  const { state, missing, error, files, setFile, create, undo, redo, apply } = useDesign(project.id);
+  // The project itself is passed for its identity: a new one (a switch stored by the backend) checks the copy again.
+  const { state, missing, error, files, setFile, create, undo, redo, apply } = useDesign(project.id, null, project);
   const [mode, setMode] = useState<Mode>('light');
   const [selection, setSelection] = useState<{ file: string; ids: Selection }>({ file: '', ids: [] });
   const [panel, setPanel] = useState<(typeof PANELS)[number]['id']>('design');
@@ -114,10 +116,15 @@ export function DesignView({
   if (state) {
     body = (
       <div className="flex min-h-0 flex-1 gap-2">
-        {/* The design's keys (⌘C, ⌘V, ⌘Z…) work on the canvas and the layers only: in the panels, ⌘C copies text. */}
+        {/* ⌘C, ⌘V and ⌘D work on the canvas and the layers only: in the panels, ⌘C copies text. ⌘Z works in the
+            whole view. A press on a layer lets go of text selected elsewhere, as the canvas does (WebKit keeps it on a
+            button). */}
         <aside
           aria-label="Screens and layers"
           data-command-scope="design"
+          onPointerDown={(e) => {
+            if (!isTextField(e.target instanceof Element ? e.target : null)) window.getSelection()?.removeAllRanges();
+          }}
           className="flex w-60 shrink-0 flex-col overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
         >
           <LayersPanel
@@ -231,7 +238,10 @@ export function DesignView({
   }
 
   return (
-    <div className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}>
+    <div
+      data-command-scope="designView"
+      className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}
+    >
       {state && (
         <div className="flex h-8 shrink-0 items-center gap-1">
           {files.length > 1 ? (
