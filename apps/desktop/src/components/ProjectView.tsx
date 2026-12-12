@@ -614,14 +614,16 @@ export function ProjectView({
   // the title bar's place.
   const viewTools = (
     <>
-      <IconButton
-        label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
-        aria-pressed={explorer}
-        className={explorer ? 'text-foreground' : ''}
-        onClick={() => setExplorer(!explorer)}
-      >
-        <ExplorerIcon side={explorerSide} open={explorer} />
-      </IconButton>
+      {tab !== 'design' && (
+        <IconButton
+          label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
+          aria-pressed={explorer}
+          className={explorer ? 'text-foreground' : ''}
+          onClick={() => setExplorer(!explorer)}
+        >
+          <ExplorerIcon side={explorerSide} open={explorer} />
+        </IconButton>
+      )}
       <IconButton
         label="Project actions"
         onClick={(e) => {
@@ -822,9 +824,12 @@ function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean })
   return open ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />;
 }
 
-/** Where the explorer stands: hidden behind the Memory tab's notes, else first (left) or last (right). */
+/**
+ * Where the explorer stands: hidden behind the Memory tab's notes and the Design tab's own panels, else first (left) or
+ * last (right).
+ */
 function explorerPlace(tab: ProjectTab, side: 'left' | 'right'): string {
-  if (tab === 'memory') return 'hidden';
+  if (tab === 'memory' || tab === 'design') return 'hidden';
   return side === 'left' ? 'order-first flex shrink-0' : 'contents';
 }
 

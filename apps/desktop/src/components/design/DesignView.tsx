@@ -13,7 +13,21 @@ import { FolderField } from '../FolderField';
 import { Tabs } from '../Tabs';
 import { Button, IconButton, Select } from '../ui';
 import { Canvas, type Selection } from './Canvas';
+import { CodePanel } from './CodePanel';
+import { HistoryPanel } from './HistoryPanel';
+import { LayersPanel } from './LayersPanel';
+import { PropertiesPanel } from './PropertiesPanel';
+import { TokensPanel } from './TokensPanel';
 import { useDesignCommands } from './useDesignCommands';
+
+const PANELS = [
+  { id: 'design' as const, label: 'Design' },
+  { id: 'code' as const, label: 'Code' },
+  { id: 'tokens' as const, label: 'Tokens' },
+  { id: 'history' as const, label: 'History' },
+];
+
+const NO_BUSY = new Set<string>();
 
 const MODES = [
   { id: 'light' as const, label: 'Light', icon: Sun },
@@ -35,7 +49,7 @@ function Notice({ title, children }: { title: string; children?: React.ReactNode
 
 /**
  * A project's designs: app screens an agent draws, shown as real HTML and CSS on a canvas to look around, select and
- * edit by hand in, the screens and layers on the left, properties on the right (both filled in the next steps).
+ * edit by hand in, the pages, screens and layers on the left, properties, code, tokens and history on the right.
  */
 export function DesignView({
   project,
@@ -49,6 +63,9 @@ export function DesignView({
   const { state, missing, error, files, setFile, create, undo, redo, apply } = useDesign(project.id);
   const [mode, setMode] = useState<Mode>('light');
   const [selection, setSelection] = useState<{ file: string; ids: Selection }>({ file: '', ids: [] });
+  const [panel, setPanel] = useState<(typeof PANELS)[number]['id']>('design');
+  const [page, setPage] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [repo, setRepo] = useState<{ key: string; tokens: RepoTokens } | null>(null);
 
   // The repository's theme, read again when the file or the theme files it names change.
@@ -87,8 +104,20 @@ export function DesignView({
       <div className="flex min-h-0 flex-1 gap-2">
         <aside
           aria-label="Screens and layers"
-          className="w-60 shrink-0 rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
-        />
+          className="flex w-60 shrink-0 flex-col overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
+        >
+          <LayersPanel
+            doc={state.doc}
+            page={page}
+            onPage={setPage}
+            selection={ids}
+            onSelect={select}
+            onFocus={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
+            busy={NO_BUSY}
+            readOnly={state.broken !== null}
+            apply={apply}
+          />
+        </aside>
         <div className="relative flex min-w-0 flex-1 flex-col">
           <Canvas
             key={state.file}
@@ -96,6 +125,8 @@ export function DesignView({
             tokens={tokens}
             mode={mode}
             projectId={project.id}
+            page={page}
+            focus={focus}
             selection={ids}
             onSelect={select}
             readOnly={state.broken !== null}
@@ -115,8 +146,50 @@ export function DesignView({
         </div>
         <aside
           aria-label="Properties"
-          className="w-70 shrink-0 rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
-        />
+          className="flex w-70 shrink-0 flex-col overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]"
+        >
+          <div className="shrink-0 border-b border-border p-2">
+            <Tabs
+              label="Panel"
+              value={panel}
+              options={PANELS}
+              onChange={setPanel}
+              className="w-full [&>button]:flex-1"
+            />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {panel === 'design' && (
+              <PropertiesPanel
+                doc={state.doc}
+                ids={ids}
+                tokens={tokens}
+                mode={mode}
+                readOnly={state.broken !== null}
+                apply={apply}
+              />
+            )}
+            {panel === 'code' && (
+              <CodePanel
+                projectId={project.id}
+                file={state.relative}
+                node={ids.length === 1 ? (ids[0] ?? null) : null}
+                revision={state.revision}
+              />
+            )}
+            {panel === 'tokens' && (
+              <TokensPanel
+                tokens={state.doc.tokens}
+                themeFiles={state.doc.themeFiles ?? []}
+                repo={repoTokens}
+                readOnly={state.broken !== null}
+                apply={apply}
+              />
+            )}
+            {panel === 'history' && (
+              <HistoryPanel projectId={project.id} file={state.relative} revision={state.revision} />
+            )}
+          </div>
+        </aside>
       </div>
     );
   } else if (missing) {

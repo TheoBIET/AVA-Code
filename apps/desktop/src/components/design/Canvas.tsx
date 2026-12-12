@@ -56,6 +56,8 @@ export type CanvasProps = {
   projectId: string;
   /** The page shown; the first one when null. */
   page?: string | null;
+  /** Brings a screen into view when `n` changes (the screens list asks for it). */
+  focus?: { id: string; n: number } | null;
   selection: Selection;
   onSelect: (ids: Selection) => void;
   /** The file could not be read as a design: it is shown, selectable, but not edited. */
@@ -170,6 +172,7 @@ export function Canvas({
   mode,
   projectId,
   page = null,
+  focus = null,
   selection,
   onSelect,
   readOnly,
@@ -279,6 +282,14 @@ export function Canvas({
     },
     [fitTo, screens, viewport],
   );
+
+  // A screen picked in the list comes into view.
+  const focused = useRef(focus?.n ?? 0);
+  useLayoutEffect(() => {
+    if (!focus || focus.n === focused.current || viewport.width === 0) return;
+    focused.current = focus.n;
+    fitTo([focus.id], 1);
+  }, [focus, fitTo, viewport]);
 
   // A design seen for the first time this session opens with all its screens in view, at 100 % at most.
   useLayoutEffect(() => {
