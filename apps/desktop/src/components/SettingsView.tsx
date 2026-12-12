@@ -89,13 +89,13 @@ import { EditorSettings } from './EditorSettings';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubMark } from './GitHubMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
+import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
 import { useOverlay } from './Overlay';
 import { ProjectHistory } from './ProjectHistory';
 import { ProjectLogo } from './ProjectLogo';
 import { RailwayLink } from './RailwayView';
 import { Card, FieldSelect, Row, Section, Toggle, ToggleRow, save } from './SettingsParts';
-import { ShortcutSettings } from './ShortcutSettings';
 import { SimulatorSettings } from './SimulatorSettings';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
@@ -219,11 +219,14 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'shortcuts',
-        label: 'Shortcuts',
-        detail: 'Every command and its keys. Saved in keybindings.json.',
+        label: 'Keyboard',
+        detail: 'Every command and its keys, VS Code’s keymap imported. Saved in keybindings.json.',
         icon: Keyboard,
-        keywords: 'keybindings hotkeys keys keyboard',
-        settings: ['Keyboard shortcuts|keybindings.json'],
+        keywords: 'keybindings hotkeys keys keyboard shortcuts vscode cursor keymap when record conflicts',
+        settings: [
+          'Keyboard shortcuts|keybindings.json record change remove reset conflicts',
+          'Import from VS Code|cursor windsurf keybindings.json keymap',
+        ],
       },
     ],
   },
@@ -798,7 +801,7 @@ export function SettingsModal({
                 {section === 'general' && <GeneralSettings />}
                 {section === 'appearance' && <AppearanceSettings />}
                 {section === 'companion' && <CompanionSettings projects={projects} />}
-                {section === 'shortcuts' && <ShortcutSettings />}
+                {section === 'shortcuts' && <KeyboardSettings />}
                 {section === 'agents' && <AgentSettings agents={agents} />}
                 {section === 'sessions' && <SessionSettings />}
                 {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}

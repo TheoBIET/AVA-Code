@@ -402,10 +402,10 @@ fn keybindings_path(settings: &SettingsPath) -> PathBuf {
     settings.0.with_file_name("keybindings.json")
 }
 
-const KEYBINDINGS_TEMPLATE: &str = r#"// AVA's keyboard shortcuts, read as you save. Each entry gives a command a key; the key leaves any other command.
-// Keys: mod (⌘, Ctrl works too), ctrl, alt (⌥), shift, then the key: "mod+shift+t", "ctrl+`", "alt+z".
-// "-command" takes a command's key away: { "key": "mod+t", "command": "-goToWorkspaceSymbol" }.
-// The command ids are in AVA's palette (⇧⌘P): hover a command, or see lib/commands.ts.
+const KEYBINDINGS_TEMPLATE: &str = r#"// AVA's keyboard shortcuts, read as you save (Settings › Keyboard writes here too). The last entry wins.
+// Keys: mod (⌘, Ctrl works too), ctrl (⌃), alt (⌥), shift, then the key: "mod+shift+t", two presses "mod+k mod+c".
+// Commands: AVA's ids (palette, ⇧⌘P) or VS Code's. "-command" takes a key away; "when" says where, as in VS Code:
+// { "key": "mod+shift+d", "command": "editor.action.copyLinesDownAction", "when": "editorTextFocus" }.
 [
   // { "key": "mod+shift+t", "command": "reopenClosedEditor" },
 ]
@@ -441,6 +441,89 @@ pub fn open_keybindings_file(path: State<'_, SettingsPath>) -> Result<()> {
         fs::write(&file, KEYBINDINGS_TEMPLATE).map_err(|e| e.to_string())?;
     }
     crate::files::open_path(&file).map_err(|e| e.to_string())
+}
+
+/// The comment keybindings.json starts with when AVA writes it.
+const KEYBINDINGS_HEADER: &str = "// AVA's keyboard shortcuts, read as you save (Settings › Keyboard writes here too). The last entry wins.\n\
+// Keys: mod (⌘, Ctrl works too), ctrl (⌃), alt (⌥), shift, then the key: \"mod+shift+t\", two presses \"mod+k mod+c\".\n\
+// Commands: AVA's ids (palette, ⇧⌘P) or VS Code's. \"-command\" takes a key away; \"when\" says where, as in VS Code.\n";
+
+/// Writes keybindings.json: Settings › Keyboard's changes and imports. A file that does not parse is never written over.
+#[tauri::command]
+pub fn save_keybindings(path: State<'_, SettingsPath>, entries: Vec<Value>) -> Result<KeybindingsFile> {
+    let file = keybindings_path(&path);
+    if let Ok(text) = fs::read_to_string(&file)
+        && !matches!(serde_json::from_str::<Value>(&strip_jsonc(&text)), Ok(Value::Array(_)))
+    {
+        return Err("keybindings.json does not parse: fix it first, AVA leaves it as it is.".into());
+    }
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(&file, keybindings_text(&entries)).map_err(|e| e.to_string())?;
+    Ok(keybindings_file(path))
+}
+
+/// The file's text: the header, then one entry per line.
+fn keybindings_text(entries: &[Value]) -> String {
+    let lines: Vec<String> = entries
+        .iter()
+        .map(|e| format!("  {}", serde_json::to_string(e).unwrap_or_default()))
+        .collect();
+    if lines.is_empty() {
+        return format!("{KEYBINDINGS_HEADER}[]\n");
+    }
+    format!("{KEYBINDINGS_HEADER}[\n{}\n]\n", lines.join(",\n"))
+}
+
+/// Another editor's keybindings.json, to import: VS Code's or Cursor's.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorKeybindings {
+    /// `code` or `cursor`.
+    app: String,
+    name: String,
+    path: String,
+    entries: Vec<Value>,
+    error: Option<String>,
+}
+
+/// Where VS Code and Cursor keep the user's keybindings.json, on this system.
+fn editor_keybinding_paths() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let home = crate::agents::home();
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.join(".config")
+    };
+    vec![
+        ("code", "VS Code", base.join("Code/User/keybindings.json")),
+        ("cursor", "Cursor", base.join("Cursor/User/keybindings.json")),
+        ("windsurf", "Windsurf", base.join("Windsurf/User/keybindings.json")),
+    ]
+}
+
+/// The keybindings.json files of VS Code, Cursor and Windsurf found on this Mac, read.
+#[tauri::command]
+pub fn editor_keybindings() -> Vec<EditorKeybindings> {
+    editor_keybinding_paths()
+        .into_iter()
+        .filter_map(|(app, name, path)| {
+            let text = fs::read_to_string(&path).ok()?;
+            let (entries, error) = match serde_json::from_str::<Value>(&strip_jsonc(&text)) {
+                Ok(Value::Array(entries)) => (entries, None),
+                Ok(_) => (vec![], Some("It does not hold a list.".to_owned())),
+                Err(e) => (vec![], Some(e.to_string())),
+            };
+            Some(EditorKeybindings {
+                app: app.into(),
+                name: name.into(),
+                path: path.display().to_string(),
+                entries,
+                error,
+            })
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -585,6 +668,20 @@ mod tests {
         assert_eq!(migrate(&path, &store), crate::status::KeepAwake::Off);
         assert!(!read(&path.0).unwrap().unwrap().contains_key(KEEP_AWAKE));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn written_keybindings_parse_back() {
+        let entries = vec![
+            json!({ "key": "mod+shift+t", "command": "reopenClosedEditor" }),
+            json!({ "key": "mod+k mod+c", "command": "editor.addComment", "when": "editorTextFocus" }),
+        ];
+        let text = keybindings_text(&entries);
+        assert!(text.starts_with("// AVA's keyboard shortcuts"));
+        let back: Value = serde_json::from_str(&strip_jsonc(&text)).unwrap();
+        assert_eq!(back, Value::Array(entries));
+        let empty: Value = serde_json::from_str(&strip_jsonc(&keybindings_text(&[]))).unwrap();
+        assert_eq!(empty, json!([]));
     }
 
     #[test]

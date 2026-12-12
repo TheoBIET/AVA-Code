@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { COMMANDS, applyKeybindings, commandFor, commandShortcut, normalizeKey, shortcutLabel } from './commands';
+import {
+  COMMANDS,
+  applyKeybindings,
+  commandFor,
+  commandShortcut,
+  conflictsOf,
+  normalizeKey,
+  shortcutLabel,
+} from './commands';
+import './vscodeKeymap';
 
 // `platform.ts` reads the platform when it loads (this runs before the imports): the Mac's shortcuts, whatever
 // machine runs the tests.
@@ -34,15 +43,28 @@ describe('normalizeKey', () => {
     expect(normalizeKey('Control+Tab')).toBe('ctrl+tab');
   });
 
-  it('writes modifiers in one order, and Ctrl with ⌥ as mod', () => {
+  it('writes modifiers in one order, ⌘ and ⌃ apart', () => {
     expect(normalizeKey('shift+alt+cmd+p')).toBe('mod+alt+shift+p');
-    expect(normalizeKey('ctrl+alt+p')).toBe('mod+alt+p');
+    expect(normalizeKey('ctrl+alt+p')).toBe('ctrl+alt+p');
+    expect(normalizeKey('ctrl+cmd+shift+right')).toBe('mod+ctrl+shift+right');
+  });
+
+  it('reads VS Code’s key names, scan codes and two-chord keys', () => {
+    expect(normalizeKey('cmd+k cmd+c')).toBe('mod+k mod+c');
+    expect(normalizeKey('ctrl+shift+[Backquote]')).toBe('ctrl+shift+`');
+    expect(normalizeKey('cmd+[KeyP]')).toBe('mod+p');
+    expect(normalizeKey('shift+alt+DownArrow')).toBeNull();
+    expect(normalizeKey('shift+alt+down')).toBe('alt+shift+down');
+    expect(normalizeKey('Escape')).toBe('escape');
+    expect(normalizeKey('shift+F12')).toBe('shift+f12');
+    expect(normalizeKey('cmd++')).toBe('mod++');
   });
 
   it('refuses unknown modifiers and empty parts', () => {
     expect(normalizeKey('hyper+k')).toBeNull();
-    expect(normalizeKey('cmd++')).toBeNull();
+    expect(normalizeKey('cmd+')).toBeNull();
     expect(normalizeKey('')).toBeNull();
+    expect(normalizeKey('a b c')).toBeNull();
   });
 });
 
@@ -99,6 +121,31 @@ describe('commandFor', () => {
     expect(commandFor(press('y', { shift: true }))).toBeNull();
   });
 
+  it('tells ⌘ from ⌃ when a binding says ctrl', () => {
+    applyKeybindings([{ key: 'ctrl+alt+j', command: 'palette' }]);
+    expect(commandFor({ ...press('j', { ctrl: true, alt: true }), key: '∆' })).toBe('palette');
+    expect(commandFor({ ...press('j', { meta: true, alt: true }), key: '∆' })).toBeNull();
+  });
+
+  it('runs a binding only where its when clause holds', () => {
+    applyKeybindings([{ key: 'mod+shift+y', command: 'palette', when: 'terminalFocus' }]);
+    expect(commandFor(press('y', { meta: true, shift: true }))).toBeNull();
+    expect(commandFor(press('y', { meta: true, shift: true }), { terminalFocus: true })).toBe('palette');
+  });
+
+  it('keeps the editor’s commands to editors', () => {
+    expect(commandFor(press('d', { meta: true }))).toBeNull();
+    expect(commandFor(press('d', { meta: true }), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
+  });
+
+  it('lets the last entry win, VS Code’s ids too', () => {
+    applyKeybindings([
+      { key: 'mod+shift+y', command: 'palette' },
+      { key: 'mod+shift+y', command: 'workbench.action.quickOpen' },
+    ]);
+    expect(commandFor(press('y', { meta: true, shift: true }))).toBe('quickOpen');
+  });
+
   it('reads the physical key for ⌥ chords on a Mac', () => {
     applyKeybindings([{ key: 'mod+alt+j', command: 'palette' }]);
     // ⌥J types ∆ on a Mac keyboard: the code still says J.
@@ -106,7 +153,22 @@ describe('commandFor', () => {
   });
 });
 
+describe('conflictsOf', () => {
+  it('finds two commands on one key in the same place', () => {
+    applyKeybindings([{ key: 'mod+p', command: 'palette' }]);
+    expect(conflictsOf('palette')).toEqual([{ key: 'mod+p', others: ['quickOpen'] }]);
+    // An editor command on an app command's key is no conflict: the editor's wins in editors only.
+    expect(conflictsOf('editor.addCursorAbove')).toEqual([]);
+  });
+});
+
 describe('shortcutLabel', () => {
+  it('writes two-chord keys and named keys', () => {
+    expect(shortcutLabel('mod+; a')).toBe('⌘; A');
+    expect(shortcutLabel('mod++')).toBe('⌘+');
+    expect(shortcutLabel('shift+f12')).toBe('⇧F12');
+  });
+
   it('writes keys as the Mac does, modifiers in its order', () => {
     expect(shortcutLabel('mod+shift+k')).toBe('⇧⌘K');
     expect(shortcutLabel('mod+alt+shift+p')).toBe('⌥⇧⌘P');

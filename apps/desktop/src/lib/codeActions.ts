@@ -442,7 +442,6 @@ export function codeActions(): Extension {
     menu,
     watcher,
     menuKeys,
-    keymap.of([{ key: 'Mod-.', run: openCodeActions, preventDefault: true }]),
     gutter({
       class: 'cm-ava-bulb-gutter',
       markers: (view) => {

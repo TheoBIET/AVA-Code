@@ -87,6 +87,32 @@
   an **Outline** section (`Outline.tsx`: the open file's symbols, from `documentSymbols`, refreshed as it changes).
   Left: sticky scroll, minimap toggle, peek definition (⌥F12); blame for an unsaved buffer; a merge editor for rebases that
   names the sides better than "HEAD"/the commit.
+- Code tab, "Switch from VS Code" tier 2 (keymap, themes, tests). **Keymap**: every editor command is in
+  `lib/commands.ts` now (`editor.*`, group Editing, `scope: 'editor'`, a default `when`); CodeMirror keeps only its
+  leftover defaults (typing, arrows…), each wrapped by `yielding()` (`lib/editorCommands.ts`) so a user binding on that
+  key wins, and the window's resolver runs everything else (sequences `mod+; a` with a 900 ms wait, `when` through
+  `lib/when.ts`: `!`, `&&`, `||`, `==`/`!=`, `=~`, `in`, context keys editorTextFocus, editorFocus,
+  editorHasSelection, editorLangId, resourceExtname, terminalFocus, inputFocus…). keybindings.json takes VS Code's
+  format (`key`, `command`, `when`, `-command`, `args`) and its command ids (`lib/vscodeKeymap.ts`, ~150 mapped; the
+  last entry wins, as in VS Code). Settings › Keyboard (`KeyboardSettings.tsx`): search, Changed/Conflicts filters,
+  click a key to record another (two-chord too; writes `-command` for a replaced default, `save_keybindings` in
+  user_settings.rs refuses to overwrite a file that does not parse), Import from VS Code, Cursor or Windsurf
+  (`editor_keybindings`), listing the commands AVA has no equivalent of. **Themes**: `themes.rs` lists the colour
+  themes VS Code, Cursor and Windsurf have (their extensions and the apps' built-ins, nls labels) and imports one (or a
+  .json) into `themes/<slug>.json` beside settings.json, `include`s merged. `lib/vscodeTheme.ts` maps workbench colours
+  to `--ava-*` tokens and TextMate scopes to `--ava-syntax-*` (TextMate's specificity: longest prefix, then the latest
+  rule), set as inline CSS variables over `github-dark`/`github-light`; `settings.json` names it `vscode:<id>`, cached
+  in localStorage for the first paint. CodeEditor reads finer tokens (tag, attribute, constant, operator, regexp…) and
+  the editor's selection, line, gutter and cursor with fallbacks. No theme bundled: the 20 bundled already cover the
+  popular MIT ones. **Tests**: `testing.rs` finds the runners (Vitest/Jest by package.json, pytest by its config,
+  cargo by Cargo.toml, three levels down) and their tests: `vitest list --filesOnly --json` / `jest --listTests --json`
+  then the files' `describe`/`it` by indentation, `pytest --collect-only -q` (else the sources), cargo statically
+  (`cargo metadata` + the module tree: `cargo test -- --list` compiles everything). Cached per project until refresh.
+  `test_run` streams output through a Channel and kills the process group on Stop; reports: Vitest/Jest JSON to a temp
+  file, pytest `-rA`, libtest's plain output (`lib/testResults.ts` parses them). Explorer › Tests (`TestPanel.tsx`),
+  ▶/status marks in the gutter (`lib/testGutter.ts`), commands Run all (⌘; A), Re-run failed (⌘; E), file (⌘; F), at
+  the cursor (⌘; C). Not done: debugging tests, coverage, watch mode, pytest-json-report (`-rA` is enough so far),
+  Go/PHPUnit runners, a theme's semantic token colours.
 - Code tab, "Switch from VS Code" tier 1 (first share). **Language servers**: `lsp_servers.rs` knows TypeScript/JS,
   Rust, Python, Go, HTML, CSS/SCSS/Less, JSON (SchemaStore's catalog as `json.schemas`, cached a week in `servers/`),
   YAML (its schema store), PHP (intelephense), C/C++ (clangd, the Command Line Tools' one first), Java (jdtls) and C#
