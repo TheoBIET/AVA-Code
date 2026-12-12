@@ -122,6 +122,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
             ])
         }
         "design_create_file" => {
+            target.writable(ctx)?;
             let slug = crate::projects::slug(required(args, "name")?);
             if slug.is_empty() {
                 return Err("Name the design.".into());
@@ -131,6 +132,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
             text(json!({ "file": state.relative }))
         }
         "design_add" => {
+            target.writable(ctx)?;
             // Another call may create the file in between; then it simply exists.
             if !target.path.exists()
                 && let Err(e) = ctx.designs.create(&target.path)
@@ -218,6 +220,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
             text(json!({ "removed": ids.len() }))
         }
         "design_add_image" => {
+            target.writable(ctx)?;
             let name = str_arg(args, "name");
             let src = match (str_arg(args, "path"), str_arg(args, "url")) {
                 (Some(path), None) => {
@@ -294,8 +297,38 @@ impl Target {
         Ok(ctx.designs.open(&self.path)?.doc)
     }
 
-    /// Applies one batch in the caller's name.
+    /// Whether the caller may change this project's designs: the boards' rules (a disabled team member may not, nor
+    /// an agent of another project unless the user linked them, nor an agent from outside AVA when the user said so).
+    /// Every write checks it before touching a file; reads stay open, as the boards' do.
+    fn writable(&self, ctx: &Ctx) -> Result<()> {
+        let caller = ctx.caller;
+        ctx.store.read(|d| {
+            crate::board::check_member(d, caller)?;
+            if crate::board::may_write(d, caller, &self.project) {
+                return Ok(());
+            }
+            if caller.hermes() {
+                return Err(
+                    "Hermes may not change designs: the user turned it off in AVA, Settings, Integrations.".into(),
+                );
+            }
+            let name_of = |id: &str| d.projects.iter().find(|p| p.id == id).map(|p| p.name.clone());
+            let target = name_of(&self.project).unwrap_or_else(|| self.project.clone());
+            Err(match caller.project.as_deref().and_then(name_of) {
+                Some(from) => format!(
+                    "You work in {from}: you may change its designs, not {target}'s. The user links projects in AVA, \
+                     Settings, Integrations."
+                ),
+                None => format!(
+                    "Only agents launched from a project in AVA may change designs; {target}'s are read-only here."
+                ),
+            })
+        })
+    }
+
+    /// Applies one batch in the caller's name, if it may write.
     fn apply(&self, ctx: &Ctx, label: &str, changes: Vec<Change>) -> Result<()> {
+        self.writable(ctx)?;
         let author = author(ctx, &self.project);
         ctx.designs
             .apply(ctx.app, &self.path, &author, label, changes)
@@ -1050,6 +1083,87 @@ mod tests {
         run("design_add", &named, &ctx(&store, &designs, &nobody)).unwrap();
         let path = main.join("design/app.design.json");
         assert_eq!(designs.history(&path)[0].author, "Agent");
+    }
+
+    #[test]
+    fn writes_follow_board_access() {
+        let (store, main, _) = setup("access");
+        let other = main.parent().unwrap().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let home = scratch("access-home");
+        std::fs::write(home.join("logo.png"), b"png").unwrap();
+        store
+            .write(|d| {
+                let p2: crate::store::Project = serde_json::from_value(json!({
+                    "id": "p2", "name": "Other", "createdAt": 0, "path": other.to_string_lossy(),
+                }))
+                .unwrap();
+                d.projects.push(p2);
+                d.projects[0].team = serde_json::from_value(json!({ "members": [
+                    { "id": "m-off", "botId": "b", "createdAt": 1, "enabled": false }
+                ]}))
+                .unwrap();
+                d.settings.board_access.outside = false;
+                Ok(())
+            })
+            .unwrap();
+        let designs = Designs::default();
+        let caller = claude();
+        let c = Ctx {
+            home: Some(home.clone()),
+            ..ctx(&store, &designs, &caller)
+        };
+        let screen = json!({ "type": "frame", "name": "A" });
+
+        // An agent of p1 may not write into p2, which is not linked: no file, no asset, nothing created.
+        let into_p2 = |extra: Value| {
+            let mut args = json!({ "project": "p2" });
+            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            args
+        };
+        for (tool, extra) in [
+            ("design_add", json!({ "nodes": [screen.clone()] })),
+            ("design_create_file", json!({ "name": "Checkout" })),
+            (
+                "design_add_image",
+                json!({ "path": home.join("logo.png").to_string_lossy() }),
+            ),
+            (
+                "design_set_tokens",
+                json!({ "mode": "light", "tokens": { "brand": "red" } }),
+            ),
+        ] {
+            let e = run(tool, &into_p2(extra), &c).unwrap_err();
+            assert!(e.contains("You work in Halden") && e.contains("Other"), "{tool}: {e}");
+        }
+        assert!(!other.join("design").exists(), "a refused write leaves nothing behind");
+
+        // Reads stay open.
+        assert!(run("design_list_files", &into_p2(json!({})), &c).is_ok());
+
+        // Its own project, it may.
+        run("design_add", &json!({ "nodes": [screen.clone()] }), &c).unwrap();
+        assert!(main.join("design/app.design.json").is_file());
+
+        // An agent from outside AVA, with `outside` off, may not.
+        let outside = Caller::default();
+        let args = json!({ "project": "p1", "nodes": [screen.clone()] });
+        let e = run("design_add", &args, &ctx(&store, &designs, &outside)).unwrap_err();
+        assert!(e.contains("Only agents launched from a project"), "{e}");
+
+        // A team member the user disabled may not either.
+        let disabled = Caller {
+            member: Some("m-off".into()),
+            ..claude()
+        };
+        let e = run(
+            "design_add",
+            &json!({ "nodes": [screen] }),
+            &ctx(&store, &designs, &disabled),
+        )
+        .unwrap_err();
+        assert!(e.contains("disabled"), "{e}");
+        assert_eq!(designs.history(&main.join("design/app.design.json")).len(), 1);
     }
 
     #[test]
