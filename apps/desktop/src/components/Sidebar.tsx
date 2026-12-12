@@ -749,7 +749,7 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
       aria-current={entry.current ? 'page' : undefined}
       disabled={entry.disabled}
       onClick={(e) => entry.onClick(e.currentTarget)}
-      className={`group flex h-[30px] press items-center gap-2.5 rounded-control px-2 text-left disabled:pointer-events-none disabled:opacity-40 ${
+      className={`group flex h-[30px] w-full press items-center gap-2.5 rounded-control px-2 text-left disabled:pointer-events-none disabled:opacity-40 ${
         entry.current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
