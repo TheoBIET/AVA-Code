@@ -72,7 +72,7 @@ renderer, its plugin-sandbox MCP (agents running arbitrary JS).
 - A design is a JSON file **in the project's repository**: `design/<name>.design.json` (default `design/app.design.json`),
   images in `design/assets/`. Versioned with git, visible in sessions (worktrees), readable by agents directly.
   A project whose folder holds several repositories (not itself a git repo): the file goes in the repository the
-  project focuses on (`repo_focus`), else the first one; its CSS is read for the theme. *(Spec writer's call.)*
+  project focuses on (`repo_focus`), else the first one; its CSS is read for the theme. _(Spec writer's call.)_
   A project without a folder on this Mac: the Design view says so and offers to pick one.
 - **Sessions: the design follows the session**, like the Code tab (the user's choice). The view opens the copy in the
   folder picked on the left (`Project.workspace`, `files::root`); documents in `design.rs` are keyed by file path. An
@@ -87,15 +87,38 @@ renderer, its plugin-sandbox MCP (agents running arbitrary JS).
   "version": 1,
   "pages": [{ "id": "p1", "name": "App", "children": ["s1", "s2"] }],
   "nodes": {
-    "s1": { "id": "s1", "type": "frame", "name": "Login", "parent": null,
-            "x": 0, "y": 0, "width": 390, "height": 844,          // top-level frames: position on the canvas
-            "layout": { "mode": "flex", "direction": "column", "gap": 16, "padding": [24,24,24,24],
-                        "align": "stretch", "justify": "start", "wrap": false },
-            "fills": [{ "color": "var(--background)" }], "radius": [0,0,0,0], "children": ["t1"] },
-    "t1": { "id": "t1", "type": "text", "parent": "s1", "text": "Welcome back",
-            "font": { "family": "var(--font-sans)", "size": 24, "weight": 600, "lineHeight": 1.2 },
-            "fills": [{ "color": "var(--foreground)" }], "sizing": { "h": "fill", "v": "hug" } }
-  }
+    "s1": {
+      "id": "s1",
+      "type": "frame",
+      "name": "Login",
+      "parent": null,
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 844, // top-level frames: position on the canvas
+      "layout": {
+        "mode": "flex",
+        "direction": "column",
+        "gap": 16,
+        "padding": [24, 24, 24, 24],
+        "align": "stretch",
+        "justify": "start",
+        "wrap": false,
+      },
+      "fills": [{ "color": "var(--background)" }],
+      "radius": [0, 0, 0, 0],
+      "children": ["t1"],
+    },
+    "t1": {
+      "id": "t1",
+      "type": "text",
+      "parent": "s1",
+      "text": "Welcome back",
+      "font": { "family": "var(--font-sans)", "size": 24, "weight": 600, "lineHeight": 1.2 },
+      "fills": [{ "color": "var(--foreground)" }],
+      "sizing": { "h": "fill", "v": "hug" },
+    },
+  },
 }
 ```
 
@@ -127,7 +150,7 @@ renderer, its plugin-sandbox MCP (agents running arbitrary JS).
   the file change. The backend first flushes any pending write of its own, then diffs the old and new node maps per
   node id (added, removed, changed node → `add` / `remove` / whole-node `set`) and applies that as one batch authored
   "on disk", so it shows live and stays undoable; nothing the user did is lost. The flat node map makes this diff
-  cheap. *(Spec writer's call.)* The skill still tells agents to use the tools, not write the JSON.
+  cheap. _(Spec writer's call.)_ The skill still tells agents to use the tools, not write the JSON.
 
 ### Agents: MCP tools
 
@@ -154,7 +177,7 @@ renderer, its plugin-sandbox MCP (agents running arbitrary JS).
 - **Tokens live in the design file** (`"tokens": { "light": {...}, "dark": {...} }`, names without `--`), so a new app
   has a theme too. A new file starts with a small default set (background, foreground, primary, muted, border,
   radius, font-sans…, shadcn-style names, since that's what most React + Tailwind apps use). Tokens are edited in a
-  Tokens panel in v1. *(Spec writer's call.)*
+  Tokens panel in v1. _(Spec writer's call.)_
 - For an existing app, the backend also reads the repository's CSS variables (`:root` / `.dark` / Tailwind 4 `@theme` in the project's CSS
   files; detection of which files is the builder's call, with a way for the user to pick them) and offers them as
   **tokens**: colours, radii, font families, spacing. Repo tokens are read-only in the canvas and take precedence over

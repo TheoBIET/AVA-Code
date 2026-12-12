@@ -58,6 +58,7 @@ backend sends the whole document instead of the batch (one apply implementation)
 ### Task 1: Worktree, vitest and the Design view slot
 
 **Files:**
+
 - Modify: `apps/desktop/src/components/projectTabs.ts` (add `'design'` to `ProjectTab` and `PROJECT_TABS`, after
   `code`, icon `PenTool` from lucide-react, label `Design`; `useProjectViews` always auto-hides it)
 - Modify: `apps/desktop/src/lib/viewLayout.ts` (`arrangeViews`)
@@ -68,6 +69,7 @@ backend sends the whole document instead of the batch (one apply implementation)
 - Modify: `apps/desktop/package.json` (devDependency `vitest`, script `"test": "vitest run"`), root `package.json` (`"test"` runs cargo then `pnpm --filter @ava/desktop test`)
 
 **Interfaces:**
+
 - Produces: `ProjectTab` includes `'design'`; `DesignView({ project: Project; visible: boolean })`.
 
 - [ ] **Step 1: Create the worktree.** `git fetch origin && git worktree add -b task/design-tab ~/ava/sessions/ava-agent/design-tab origin/experimental`, then `pnpm install` there.
@@ -75,11 +77,25 @@ backend sends the whole document instead of the batch (one apply implementation)
 
 ```ts
 test('a view added after the user saved a layout stays hidden when auto-hidden', () => {
-  const slots = arrangeViews(['overview', 'code', 'design'], { order: ['code', 'overview'], hidden: [] }, new Set(['design']), 'overview');
-  expect(slots).toEqual([{ id: 'code', shown: true }, { id: 'overview', shown: true }, { id: 'design', shown: false }]);
+  const slots = arrangeViews(
+    ['overview', 'code', 'design'],
+    { order: ['code', 'overview'], hidden: [] },
+    new Set(['design']),
+    'overview',
+  );
+  expect(slots).toEqual([
+    { id: 'code', shown: true },
+    { id: 'overview', shown: true },
+    { id: 'design', shown: false },
+  ]);
 });
 test('a view the user placed and showed stays shown even if auto-hidden', () => {
-  const slots = arrangeViews(['overview', 'design'], { order: ['design', 'overview'], hidden: [] }, new Set(['design']), 'overview');
+  const slots = arrangeViews(
+    ['overview', 'design'],
+    { order: ['design', 'overview'], hidden: [] },
+    new Set(['design']),
+    'overview',
+  );
   expect(slots[0]).toEqual({ id: 'design', shown: true });
 });
 ```
@@ -92,10 +108,12 @@ test('a view the user placed and showed stays shown even if auto-hidden', () => 
 ### Task 2: The design document model (Rust)
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/mod.rs` (module root, re-exports, Tauri commands added in Task 5), `design/model.rs`
 - Modify: `apps/desktop/src-tauri/src/lib.rs` (`mod design;`)
 
 **Interfaces:**
+
 - Produces (all `#[serde(rename_all = "camelCase")]`, JSON as in the spec):
   - `pub struct Doc { version: u32 /* 1 */, pages: Vec<Page>, nodes: BTreeMap<String, Node>, tokens: Tokens, #[serde(default)] theme_files: Vec<String> }`
   - `pub struct Page { id: String, name: String, children: Vec<String> }`
@@ -119,9 +137,11 @@ test('a view the user placed and showed stays shown even if auto-hidden', () => 
 ### Task 3: Changes and their inverses
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/change.rs`
 
 **Interfaces:**
+
 - Consumes: `Doc`, `Node` (Task 2).
 - Produces:
   - `#[serde(tag = "op", rename_all = "camelCase")] pub enum Change { Add { node: Node, parent: Option<String>, page: Option<String>, index: Option<usize> }, Set { id: String, attr: String, value: Value }, Remove { id: String }, Move { id: String, parent: Option<String>, page: Option<String>, index: Option<usize> }, Put { node: Node }, Delete { id: String }, SetPages { pages: Vec<Page> }, SetToken { mode: Mode, name: String, value: Option<String> }, SetThemeFiles { files: Vec<String> } }` — `Put`/`Delete`/`SetPages` are raw (no tree upkeep), used by inverses and the disk diff; `Mode { Light, Dark }`.
@@ -144,9 +164,11 @@ moved node's subtree and a non-frame target.
 ### Task 4: The disk diff
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/diff.rs`
 
 **Interfaces:**
+
 - Produces: `pub fn diff(old: &Doc, new: &Doc) -> Vec<Change>` — `Put` for each added or changed node, `Delete` for each removed one, `SetPages` when pages differ, `SetToken` per changed token, `SetThemeFiles` when they differ. Applying it to `old` with `apply_batch` gives `new`.
 
 - [ ] **Step 1: Failing tests:** `diff_of_equal_is_empty`; `diff_applied_gives_new` (old/new differing by an added screen, a removed rect, a changed text, a renamed page, a changed token, new theme files); `inverse_of_diff_gives_old`.
@@ -156,10 +178,12 @@ moved node's subtree and a non-frame target.
 ### Task 5: Open documents, history, routing and the Tauri commands
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/docs.rs`
 - Modify: `apps/desktop/src-tauri/src/design/mod.rs` (commands), `apps/desktop/src-tauri/src/lib.rs` (manage `Designs`, register commands), `apps/desktop/src-tauri/src/repos.rs` (add `pub(crate) fn main_root(store: &Store, project_id: &str) -> Result<PathBuf>`: the focused repository ignoring the open session, else the project's folder)
 
 **Interfaces:**
+
 - Consumes: Tasks 2–4; `repos::focus(store, project_id)` (`.root`: the open session's worktree, else the focused repo).
 - Produces:
   - `#[derive(Default)] pub struct Designs(Mutex<HashMap<PathBuf, Open>>)`; `Open { doc: Doc, broken: Option<String>, hash: [u8; 32] /* sha2 of the bytes last read or written */, history: Vec<Entry>, cursor: usize }`; `Entry { author: String, label: String, redo: Vec<Change>, undo: Vec<Change>, at: u64 }`; history capped at 200 entries.
@@ -183,9 +207,11 @@ hash updated. `open` of a missing file returns `Err("No design yet")` (the UI of
 ### Task 6: The repository's theme tokens
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/tokens.rs`; modify `design/mod.rs` (`design_repo_tokens(project_id, file) -> RepoTokens`)
 
 **Interfaces:**
+
 - Produces:
   - `pub struct RepoTokens { light: BTreeMap<String, String>, dark: BTreeMap<String, String>, files: Vec<String> /* relative CSS files read */, classes: BTreeMap<String, String> /* token → Tailwind colour suffix */ }`
   - `pub fn read_repo_tokens(root: &Path, theme_files: &[String]) -> RepoTokens` — `theme_files` empty → auto-detect: walk `root` (skip `node_modules`, `.git`, `dist`, `build`, `target`, `.next`; depth ≤ 6; ≤ 400 `.css` files) for files containing `:root`, `@theme` or `.dark`.
@@ -201,12 +227,15 @@ hash updated. `open` of a missing file returns `Err("No design yet")` (the UI of
 ### Task 7: Design to code
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/codegen.rs`; modify `design/mod.rs` (`design_code(project_id, file, node, format) -> String`)
 
 **Interfaces:**
+
 - Produces: `pub enum Format { React, Html }`; `pub fn generate(doc: &Doc, node: &str, tokens: &RepoTokens, format: Format) -> Result<String, String>`.
 
 Mapping (React + Tailwind; Html is the same tree with inline `style`):
+
 - frame with flex → `flex` + `flex-col` (column) + `gap-N` + `p…` + `items-*` + `justify-*` (`between` → `justify-between`) + `flex-wrap`; no layout or `none` → `relative`; absolute child → `absolute left-[Xpx] top-[Ypx]`.
 - spacing values divisible by 4 → scale classes (`gap-4` for 16), else arbitrary (`gap-[18px]`).
 - sizing: fixed → `w-[390px]`; hug → `w-fit`; fill → `flex-1` on the parent's main axis, `self-stretch` on the cross axis (and `w-full` when the parent has no layout). Same for height.
@@ -223,10 +252,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 8: MCP tools and screenshots (backend)
 
 **Files:**
+
 - Create: `apps/desktop/src-tauri/src/design/mcp.rs`, `apps/desktop/src-tauri/src/design/capture.rs`
 - Modify: `apps/desktop/src-tauri/src/board.rs` (`tools/list` appends `crate::design::mcp::tools()`; in `tools/call`, names starting with `design_` go to `crate::design::mcp::call` and its content blocks are returned as is), `design/mod.rs` (`design_capture_done`, `design_add_asset`)
 
 **Interfaces:**
+
 - Consumes: `board::Caller` (`project`, `branch`, `agent`, `member`), `board::resolve` for an explicit `project` arg, `Designs`, Tasks 5–7.
 - Produces:
   - `pub fn tools() -> Vec<Value>`; `pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<Vec<Value>, String>` (MCP content blocks).
@@ -243,10 +274,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 9: Frontend data layer and the browser sample
 
 **Files:**
+
 - Create: `apps/desktop/src/lib/design/types.ts` (TS mirrors of `Doc`, `Node`, `Change`, `DesignState`, `RepoTokens`, `HistoryItem`, `DesignFile`), `apps/desktop/src/lib/design/useDesign.ts`, `apps/desktop/src/lib/design/browserDesign.ts`, `apps/desktop/src/lib/design/browserDesign.test.ts`
 - Modify: `apps/desktop/src/lib/api.ts` (Backend: `designFiles`, `designOpen`, `designCreate`, `designApply`, `designUndo`, `designRedo`, `designRefresh`, `designHistory`, `designRepoTokens`, `designCode`, `designAddAsset`, `designCaptureDone`), `apps/desktop/src/lib/browserBackend.ts` (delegates to `browserDesign.ts`), `apps/desktop/src/lib/sampleData.ts` (a Halden design: `sample-checkout` gets `design/app.design.json` with a Checkout, Cart and Order confirmed screen on its tokens)
 
 **Interfaces:**
+
 - Produces:
   - `useDesign(projectId: string, file: string | null): { state: DesignState | null; missing: boolean; error: string | null; apply(label: string, changes: Change[]): Promise<boolean>; undo(): void; redo(): void; create(name: string): Promise<void> }` — subscribes to `ava://design` (matching `state.file`), calls `designRefresh` when `watchFolder` reports the file's relative path, `apply` resolves `false` and shows a `sonner` toast on a backend error.
   - `browserDesign`: an in-memory store with a TS `applyBrowser(doc, changes): Doc` supporting `add`, `set`, `remove`, `move`, `setToken` (no validation beyond what the demo needs), snapshot-based undo/redo, and a dispatch of the same `ava://design`-shaped state to `useDesign` subscribers.
@@ -258,9 +291,11 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 10: Rendering nodes as HTML/CSS
 
 **Files:**
+
 - Create: `apps/desktop/src/lib/design/tokens.ts`, `apps/desktop/src/lib/design/style.ts`, `apps/desktop/src/lib/design/style.test.ts`, `apps/desktop/src/components/design/NodeView.tsx`
 
 **Interfaces:**
+
 - Produces:
   - `type TokenSet = { light: Record<string,string>; dark: Record<string,string> }`; `mergeTokens(file: Tokens, repo: RepoTokens | null): TokenSet` (repo wins); `resolveValue(value: string, tokens: TokenSet, mode: 'light'|'dark'): string | null` (same chain rule as Task 6: ≤16 hops, `null` on loop or miss).
   - `nodeStyle(node: Node, parent: Node | null, tokens: TokenSet, mode): React.CSSProperties` — the CSS counterpart of Task 7's mapping (flex, sizing fixed/hug/fill, absolute, fills/gradients, strokes as `box-shadow: inset` for inside / `outline` for outside / `border` for center, radius, shadows, opacity, text styles, image `object-fit`); unresolved colour → `transparent`.
@@ -275,10 +310,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 11: The canvas (navigate and select)
 
 **Files:**
+
 - Create: `apps/desktop/src/components/design/Canvas.tsx`, `apps/desktop/src/lib/design/geometry.ts`, `apps/desktop/src/lib/design/geometry.test.ts`
 - Modify: `apps/desktop/src/components/design/DesignView.tsx` (three columns: left panel slot, canvas, right panel slot; a top toolbar; file picker; empty state "No design yet — Create design" calling `create`; the `broken` banner with the error and read-only state; a light/dark toggle for the design's tokens)
 
 **Interfaces:**
+
 - Produces:
   - `type Camera = { x: number; y: number; zoom: number }`; `screenToWorld(p, camera)`, `worldToScreen(p, camera)`, `zoomAt(camera, point, factor): Camera` (zoom clamped 0.05–8), `fitCamera(bounds, viewport, padding = 80): Camera`.
   - `type Selection = string[]`; `Canvas` props: `{ state: DesignState; tokens: TokenSet; mode: 'light'|'dark'; selection: Selection; onSelect(ids: Selection): void; readOnly: boolean; apply: ... }` (manipulation added in Task 12).
@@ -293,10 +330,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 12: Editing by hand on the canvas
 
 **Files:**
+
 - Modify: `apps/desktop/src/components/design/Canvas.tsx`, `apps/desktop/src/lib/design/geometry.ts` (+ tests), `apps/desktop/src/lib/commands.ts`
 - Create: `apps/desktop/src/components/design/Toolbar.tsx`, `apps/desktop/src/components/design/IconPicker.tsx`, `apps/desktop/src/lib/design/edits.ts` (+ `edits.test.ts`)
 
 **Interfaces:**
+
 - Produces:
   - `geometry.ts`: `reorderIndex(siblings: Rect[], direction: 'row'|'column', pointer: Point): number`; `snap(moving: Rect, others: Rect[], threshold: number): { dx: number; dy: number; guides: Guide[] }`; `resizeRect(rect, handle, pointer, keepRatio): Rect`.
   - `edits.ts` (pure, returns `Change[]`): `insertNode(doc, kind: 'frame'|'rect'|'ellipse'|'text'|'image'|'icon', at: { parent: string | null; index?: number; x?: number; y?: number }, props?)`, `newScreen(doc, preset: 'iphone'|'android'|'tablet'|'desktop')` (390×844, 412×915, 834×1194, 1440×900), `duplicate(doc, ids)`, `wrapInFrame(doc, ids)` (a column flex frame at the first node's place), `removeNodes(ids)`, `pasteNodes(doc, clipboard, target)` (fresh ids).
@@ -315,10 +354,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 13: Panels
 
 **Files:**
+
 - Create: `apps/desktop/src/components/design/LayersPanel.tsx`, `PropertiesPanel.tsx`, `TokensPanel.tsx`, `CodePanel.tsx`, `HistoryPanel.tsx`, `ColorField.tsx` (all under `components/design/`)
 - Modify: `apps/desktop/src/components/design/DesignView.tsx`
 
 **Interfaces:**
+
 - Consumes: `useDesign().apply`, `mergeTokens`, `api.designCode`, `api.designHistory`, `api.designRepoTokens`.
 - Behaviour:
   - Left: pages (rename, add), then the screens list (click to focus the camera; a dot on a screen an agent is editing, Task 14) and the layers tree of the selection's screen: drag to reorder/reparent (`move`), rename on double-click, eye (visible), lock.
@@ -337,10 +378,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 14: Live presence and screenshots for agents
 
 **Files:**
+
 - Create: `apps/desktop/src/components/design/CaptureHost.tsx`, `apps/desktop/src/lib/design/activity.ts`
 - Modify: `apps/desktop/src/App.tsx` (mount `<CaptureHost />` once), `apps/desktop/src/components/design/Canvas.tsx`, `apps/desktop/src/components/design/LayersPanel.tsx`, `apps/desktop/src/components/Sidebar.tsx` (dot on a session row whose root had design activity in the last 5 s), `apps/desktop/package.json` (`html-to-image`)
 
 **Interfaces:**
+
 - Produces:
   - `activity.ts`: `recordActivity(file: string, author: string, touched: string[])` fed by every `ava://design` event whose author isn't `you`; `useDesignActivity(root: string): { author: string; at: number } | null`; `useTouched(file: string): Map<string, { author: string; at: number }>`.
   - `CaptureHost`: listens to `ava://design-capture`, loads the document with `designOpen` (by absolute file → it needs `designOpenPath(file)`: add a Tauri command `design_open_path(file)` restricted to files already open in `Designs`), renders `NodeView` off-screen (`position: fixed; left: -100000px`) with the merged tokens (light), waits for `document.fonts.ready` and images, `toPng` at pixel ratio 2 (capped so the long side ≤ 2400 px), then `designCaptureDone(requestId, base64, null)`; any failure → `designCaptureDone(requestId, null, message)`.
@@ -353,10 +396,12 @@ Mapping (React + Tailwind; Html is the same tree with inline `style`):
 ### Task 15: The `ava-design` skill and docs
 
 **Files:**
+
 - Create: `skills/ava-design/SKILL.md`
 - Modify: `apps/desktop/src-tauri/src/ava_skills.rs` (`("ava-design", include_str!("../../../../skills/ava-design/SKILL.md"))`), `AGENTS.md` (the `design/` module in "Where things are"), `docs/HANDOFF.md` (the Design view, what's next: Phase 2 list from the spec)
 
 **Interfaces:**
+
 - The skill (frontmatter `name: ava-design`, a description that triggers on "design", "mockup", "maquette", "screen", "prototype" in an AVA project): when to use the tools; the node model (types, sizing fixed/hug/fill, flex settings, absolute); always read `design_tokens` first and use `var(--token)` colours; screen presets; build a whole screen in one `design_add` with nested nodes; name nodes like components (`Header`, `PrimaryButton`); `design_screenshot` after each screen and fix what looks wrong; for an existing app, read its components and pages first and redraw them faithfully; never write the `.design.json` by hand; `design_code` as the starting point when asked to implement a screen, then adapt to the repo's components.
 
 - [ ] **Step 1: Write the skill and register it;** `cargo test` (ava_skills tests still pass), clippy.
