@@ -141,8 +141,9 @@ Each project has two tabs. Overview holds the description and services. Tasks is
 levels deep at most (`tasks::MAX_DEPTH`, mirrored as `MAX_TASK_DEPTH`); it shows in its parent's side panel, not on the
 board. Removing a service unlinks its tasks; deleting a task deletes its sub-tasks.
 
-The app is named AVA Code; the logo is `apps/desktop/brand/logo.svg` (icons regenerated from `brand/logo-1024.png`
-with `pnpm tauri icon`). The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
+The app is named AVA Code; its icon is AVA, the character: `apps/desktop/brand/ava-icone-perle-entier.svg` (the
+designer's app icon; the icons are regenerated from a 1024 PNG of it on the macOS grid with `pnpm tauri icon`), and
+`brand/ava-personnage.svg` alone for small marks such as the Home button. There is no other logo. The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
 
 A project's website is set on its overview; `website.rs` fetches the favicon (the largest touch icon or icon link,
 else `/favicon.ico`) once and stores it as a `data:` URL in `Project::icon`. The banner (`ProjectBanner`) is drawn from

@@ -3,12 +3,10 @@ import { useEffect, useSyncExternalStore } from 'react';
 import manifest from '@/assets/ava-icon/manifest.json';
 
 import {
-  APP_ICONS,
   type AppIconChoice,
   type AvaRecipe,
   BACKGROUND_PREFIX,
   GALLERY_ICONS,
-  applyAppIcon,
   canvasPng,
   drawGround,
   drawSvg,
@@ -19,8 +17,14 @@ import {
 
 /**
  * AVA the character as an app icon: the designer's kit in `assets/ava-icon` (backgrounds, bodies, eyes and
- * accessories on one 1024 canvas, and preset recipes in `manifest.json`), stacked into one SVG here.
+ * accessories on one 1024 canvas, and preset recipes in `manifest.json`), stacked into one SVG here. Every app icon is
+ * AVA: the default is the designer's own drawing of it, the one the app is bundled with.
  */
+
+/** The default app icon: the designer's AVA (`brand/ava-icone-perle-entier.svg`), the app bundle's own icon. */
+export const DEFAULT_ICON = 'default';
+/** That drawing, served from `public/`: it fills its 1024 canvas, without the macOS margin. */
+export const DEFAULT_ICON_URL = '/icon.svg';
 
 export type AvaLayer = 'background' | 'body' | 'eyes' | 'accessory';
 
@@ -90,19 +94,22 @@ export function isKitBackground(id: string): boolean {
   return PARTS.get(id)?.layer === 'background';
 }
 
+/** The kit's presets; the one that is the original AVA stands for the default, the designer's drawing of it. */
 export const AVA_PRESETS: AvaPreset[] = manifest.presets.map((preset) => {
   const of = (layer: AvaLayer) => preset.parts.find((id) => isPart(id, layer));
-  return {
-    id: preset.id,
-    label: preset.label,
-    recipe: {
-      background: of('background') ?? ORIGINAL_AVA.background,
-      body: of('body') ?? ORIGINAL_AVA.body,
-      eyes: of('eyes') ?? ORIGINAL_AVA.eyes,
-      accessories: accessoriesOf(preset.parts),
-    },
+  const recipe = {
+    background: of('background') ?? ORIGINAL_AVA.background,
+    body: of('body') ?? ORIGINAL_AVA.body,
+    eyes: of('eyes') ?? ORIGINAL_AVA.eyes,
+    accessories: accessoriesOf(preset.parts),
   };
+  return { id: choiceKey(recipe) === choiceKey(ORIGINAL_AVA) ? DEFAULT_ICON : preset.id, label: preset.label, recipe };
 });
+
+/** A gallery picture or a generated ground, as the original AVA on it. */
+function isPictureGround(id: string): boolean {
+  return id.startsWith(BACKGROUND_PREFIX) || GALLERY_ICONS.some((i) => i.id === id);
+}
 
 /** A recipe as settings.json holds it, each part checked; null when it is not one. */
 function recipeFrom(value: unknown): AvaRecipe | null {
@@ -115,19 +122,24 @@ function recipeFrom(value: unknown): AvaRecipe | null {
   return { background, body, eyes, accessories: Array.isArray(accessories) ? accessoriesOf(accessories) : [] };
 }
 
-/** `appIcon` from settings.json: an icon's id, a generated ground, an AVA preset or recipe; the default else. */
+/**
+ * `appIcon` from settings.json: an AVA preset, a gallery picture, a generated ground or a recipe; the default else.
+ * The icons of before AVA (`default`, the classic grounds) and the original preset all give the default.
+ */
 export function appIconOf(value: unknown): AppIconChoice {
   if (typeof value === 'string') {
-    if (value.startsWith(BACKGROUND_PREFIX) || AVA_PRESETS.some((p) => p.id === value)) return value;
-    return APP_ICONS.find((i) => i.id === value)?.id ?? 'default';
+    if (isPictureGround(value) || AVA_PRESETS.some((p) => p.id === value)) return value;
+    return DEFAULT_ICON;
   }
-  return recipeFrom(value) ?? 'default';
+  const recipe = recipeFrom(value);
+  return recipe ? choiceOf(recipe) : DEFAULT_ICON;
 }
 
-/** The AVA a choice draws: a preset's recipe, or the recipe itself; null for the other icons. */
-export function avaRecipeOf(choice: AppIconChoice): AvaRecipe | null {
+/** The AVA a choice draws: a preset's recipe, the original AVA on a picture ground, or the recipe itself. */
+export function avaRecipeOf(choice: AppIconChoice): AvaRecipe {
   if (typeof choice !== 'string') return choice;
-  return AVA_PRESETS.find((p) => p.id === choice)?.recipe ?? null;
+  if (isPictureGround(choice)) return { ...ORIGINAL_AVA, background: choice };
+  return AVA_PRESETS.find((p) => p.id === choice)?.recipe ?? ORIGINAL_AVA;
 }
 
 /** A name for a choice, to compare two of them. */
@@ -136,10 +148,15 @@ export function choiceKey(choice: AppIconChoice): string {
   return ['ava', choice.background, choice.body, choice.eyes, ...choice.accessories].join(':');
 }
 
-/** What to save for a recipe: the preset it matches, or the recipe. */
+/** What to save for a recipe: the preset it matches, the picture ground the original AVA stands on, or the recipe. */
 export function choiceOf(recipe: AvaRecipe): AppIconChoice {
   const key = choiceKey(recipe);
-  return AVA_PRESETS.find((p) => choiceKey(p.recipe) === key)?.id ?? recipe;
+  const preset = AVA_PRESETS.find((p) => choiceKey(p.recipe) === key);
+  if (preset) return preset.id;
+  if (isPictureGround(recipe.background) && key === choiceKey({ ...ORIGINAL_AVA, background: recipe.background })) {
+    return recipe.background;
+  }
+  return recipe;
 }
 
 /** The recipe with `id` worn, in place of what was in its slot; worn already, it comes off. */
@@ -195,12 +212,12 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** The parts once loaded, null before. */
-export function useAvaParts(): PartSvgs | null {
+/** The parts once loaded, null before; loaded at first use when `needed`. */
+export function useAvaParts(needed = true): PartSvgs | null {
   const loaded = useSyncExternalStore(subscribe, () => parts);
   useEffect(() => {
-    if (!loaded) void loadAvaParts();
-  }, [loaded]);
+    if (!loaded && needed) void loadAvaParts();
+  }, [loaded, needed]);
   return loaded;
 }
 
@@ -227,6 +244,14 @@ export function avaSvg(recipe: AvaRecipe, svgs: PartSvgs, imageGround: boolean):
 ${layers}
 </g>
 </svg>`;
+}
+
+/** AVA alone, without the ground: the small mark of a chosen icon (the Home button). */
+export function avaMarkSvg(recipe: AvaRecipe, svgs: PartSvgs): string {
+  const layers = [recipe.body, recipe.eyes, ...accessoriesOf(recipe.accessories)]
+    .map((id) => `<g>${svgs.get(id) ?? ''}</g>`)
+    .join('\n');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">\n${layers}\n</svg>`;
 }
 
 const urls = new Map<string, string>();
@@ -269,9 +294,8 @@ async function avaPng(recipe: AvaRecipe): Promise<string> {
   });
 }
 
-/** Shows the chosen icon in the Dock: an AVA drawn from its parts, or one of the other icons. */
+/** Shows the chosen icon in the Dock: an AVA drawn from its parts; the default is the app bundle's own icon. */
 export function applyIcon(choice: AppIconChoice) {
-  const recipe = avaRecipeOf(choice);
-  if (!recipe) return applyAppIcon(typeof choice === 'string' ? choice : 'default');
-  return showInDock(choiceKey(choice), () => avaPng(recipe));
+  if (choice === DEFAULT_ICON) return showInDock(DEFAULT_ICON, () => Promise.resolve(null));
+  return showInDock(choiceKey(choice), () => avaPng(avaRecipeOf(choice)));
 }

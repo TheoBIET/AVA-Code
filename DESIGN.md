@@ -140,8 +140,8 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 ## The shell
 
 - **Sidebar**: a 248 px glass pane floating 8 px from the window's edges. From the top: the traffic lights' row with
-  **Home**, a labelled pill with the app icon picked in Appearance cut round (never one more squircle among the
-  projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
+  **Home**, a labelled pill with AVA, the character, alone, without a ground (the AVA picked in Appearance; never one
+  more squircle among the projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
   One size scale for every mark of the sidebar and the rail (`styles.css`, `MARK` in `SidebarSlot.tsx`): `mark-sm`,
   28 px on a 34 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
   list, the rings, the New project tile, you); `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus

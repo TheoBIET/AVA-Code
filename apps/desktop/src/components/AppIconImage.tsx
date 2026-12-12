@@ -2,33 +2,16 @@ import { Check, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { useAppearance } from '@/lib/appearance';
+import { type AppIconChoice, type AvaRecipe, BACKGROUND_PREFIX, groundImage, useGeneratedGrounds } from '@/lib/appIcon';
 import {
-  type AppIcon,
-  type AvaRecipe,
-  BACKGROUND_PREFIX,
-  appIconUrl,
-  groundImage,
-  useGeneratedGrounds,
-  useResolvedAppIcon,
-} from '@/lib/appIcon';
-import { avaRecipeOf, avaUrl, isKitBackground, outlineMask, useAvaParts } from '@/lib/avaIcon';
-
-/** Keep the image outside the SVG: browsers do not load external images inside an SVG img. */
-export function AppIconImage({ icon, className = '' }: { icon: AppIcon; className?: string }) {
-  return (
-    <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
-      {icon.image && (
-        <img
-          src={icon.image}
-          alt=""
-          draggable={false}
-          className="absolute inset-[9.765625%] size-[80.46875%] rounded-[22.45%] object-cover"
-        />
-      )}
-      <img src={appIconUrl(icon, !!icon.image)} alt="" draggable={false} className="relative size-full max-w-none" />
-    </span>
-  );
-}
+  DEFAULT_ICON,
+  DEFAULT_ICON_URL,
+  avaRecipeOf,
+  avaUrl,
+  isKitBackground,
+  outlineMask,
+  useAvaParts,
+} from '@/lib/avaIcon';
 
 /** AVA put together from the kit's parts; a picture ground (gallery, generated) is an image under it, cut the same. */
 export function AvaIconImage({ recipe, className = '' }: { recipe: AvaRecipe; className?: string }) {
@@ -54,16 +37,33 @@ export function AvaIconImage({ recipe, className = '' }: { recipe: AvaRecipe; cl
   );
 }
 
+/** The designer's AVA, the default icon: its drawing fills its canvas, so it gets the macOS margin here. */
+export function DefaultIconImage({ className = '' }: { className?: string }) {
+  return (
+    <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
+      <img
+        src={DEFAULT_ICON_URL}
+        alt=""
+        draggable={false}
+        className="absolute inset-[9.765625%] size-[80.46875%] max-w-none"
+      />
+    </span>
+  );
+}
+
+/** The icon a choice names: the designer's AVA for the default, else AVA put together from the kit. */
+export function ChoiceImage({ choice, className = '' }: { choice: AppIconChoice; className?: string }) {
+  return choice === DEFAULT_ICON ? (
+    <DefaultIconImage className={className} />
+  ) : (
+    <AvaIconImage recipe={avaRecipeOf(choice)} className={className} />
+  );
+}
+
 /** The selected Dock artwork in About and update notices, including custom backgrounds and AVA. */
 export function SelectedAppIcon({ className = '' }: { className?: string }) {
   const [appearance] = useAppearance();
-  const icon = useResolvedAppIcon(appearance.appIcon);
-  const recipe = avaRecipeOf(appearance.appIcon);
-  return recipe ? (
-    <AvaIconImage recipe={recipe} className={className} />
-  ) : (
-    <AppIconImage icon={icon} className={className} />
-  );
+  return <ChoiceImage choice={appearance.appIcon} className={className} />;
 }
 
 /**

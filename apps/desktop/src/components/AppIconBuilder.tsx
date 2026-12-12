@@ -54,7 +54,7 @@ export function AppIconBuilder({
   onApply: (choice: AppIconChoice) => void;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState<AvaRecipe>(() => avaRecipeOf(current) ?? ORIGINAL_AVA);
+  const [draft, setDraft] = useState<AvaRecipe>(() => avaRecipeOf(current));
   const [step, setStep] = useState<Step>('background');
   useGeneratedGrounds(true);
   const applied = choiceKey(choiceOf(draft)) === choiceKey(current);

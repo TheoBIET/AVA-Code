@@ -1,6 +1,6 @@
 # App icon gallery
 
-Generated with the built-in image generation tool, December 2026. Each original is a square image larger than 1024 px, exported as 512 px WebP at quality 82 in `apps/desktop/public/app-icons/`. AVA’s mark is drawn separately by `appIconSvg`.
+Generated with the built-in image generation tool, December 2026. Each original is a square image larger than 1024 px, exported as 512 px WebP at quality 82 in `apps/desktop/public/app-icons/`. AVA, the character, is drawn over them from its kit (`lib/avaIcon.ts`).
 
 ## Prompt set
 

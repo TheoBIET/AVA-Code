@@ -26,21 +26,14 @@ import {
   useAppearance,
   zoom,
 } from '@/lib/appearance';
-import {
-  type AppIconChoice,
-  type AppIconId,
-  CLASSIC_ICONS,
-  GALLERY_ICONS,
-  backgroundIcon,
-  rememberBackgrounds,
-} from '@/lib/appIcon';
-import { AVA_PRESETS } from '@/lib/avaIcon';
+import { type AppIconChoice, GALLERY_ICONS, rememberBackgrounds } from '@/lib/appIcon';
+import { AVA_PRESETS, DEFAULT_ICON, avaRecipeOf } from '@/lib/avaIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { isMac, SYSTEM } from '@/lib/platform';
 
 import { AppIconBuilder } from './AppIconBuilder';
-import { AppIconImage, AvaIconImage, IconChoice } from './AppIconImage';
+import { AvaIconImage, ChoiceImage, IconChoice } from './AppIconImage';
 import { AvaBot } from './AvaBot';
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
@@ -227,32 +220,26 @@ export function AppearanceSettings() {
           detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
         >
           <AvaIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
-          {(
-            [
-              ['Classic', CLASSIC_ICONS],
-              ['Gallery', GALLERY_ICONS],
-            ] as const
-          ).map(([label, icons]) => (
-            <div key={label} className="flex flex-col gap-3">
-              <h3 className="text-[13px] font-medium">{label}</h3>
-              <div
-                role="radiogroup"
-                aria-label={`${label} app icons`}
-                className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
-              >
-                {icons.map((icon) => (
-                  <IconChoice
-                    key={icon.id}
-                    name={icon.name}
-                    selected={appearance.appIcon === icon.id}
-                    onSelect={() => set({ appIcon: icon.id })}
-                  >
-                    <AppIconImage icon={icon} className="size-20" />
-                  </IconChoice>
-                ))}
-              </div>
+          {/* The gallery's pictures, AVA standing on each. */}
+          <div className="flex flex-col gap-3">
+            <h3 className="text-[13px] font-medium">Gallery</h3>
+            <div
+              role="radiogroup"
+              aria-label="Gallery app icons"
+              className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+            >
+              {GALLERY_ICONS.map((icon) => (
+                <IconChoice
+                  key={icon.id}
+                  name={icon.name}
+                  selected={appearance.appIcon === icon.id}
+                  onSelect={() => set({ appIcon: icon.id })}
+                >
+                  <AvaIconImage recipe={avaRecipeOf(icon.id)} className="size-20" />
+                </IconChoice>
+              ))}
             </div>
-          ))}
+          </div>
           <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
         </Section>
       )}
@@ -485,7 +472,7 @@ function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
             selected={selected === preset.id}
             onSelect={() => onSelect(preset.id)}
           >
-            <AvaIconImage recipe={preset.recipe} className="size-20" />
+            <ChoiceImage choice={preset.id} className="size-20" />
           </IconChoice>
         ))}
       </div>
@@ -493,8 +480,8 @@ function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
   );
 }
 
-/** Grounds Codex generates from a description, with AVA's mark over them: only when asked, it takes a minute. */
-function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (id: AppIconId) => void }) {
+/** Grounds Codex generates from a description, with AVA over them: only when asked, it takes a minute. */
+function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (id: AppIconChoice) => void }) {
   const [list, setList] = useState<IconBackground[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -528,7 +515,7 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
     void optimistic({
       apply: () => {
         keep(list.filter((b) => b.id !== id));
-        if (wasSelected) onSelect('default');
+        if (wasSelected) onSelect(DEFAULT_ICON);
       },
       call: () => api.deleteIconBackground(id),
       rollback: () => {
@@ -544,8 +531,7 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
       <div className="flex flex-col gap-1">
         <span className="text-[13px] font-medium">Your own background</span>
         <span className="text-[13px] text-muted">
-          Describe a background and Codex draws it on your Codex account, with AVA's logo on top. It takes about a
-          minute.
+          Describe a background and Codex draws it on your Codex account, with AVA on top. It takes about a minute.
         </span>
       </div>
       {(list.length > 0 || busy) && (
@@ -564,16 +550,16 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
             </div>
           )}
           {list.map((b) => {
-            const icon = backgroundIcon(b.id, b.url);
+            const id = `bg:${b.id}`;
             return (
               <IconChoice
                 key={b.id}
                 name={b.prompt || 'Generated'}
-                selected={selected === icon.id}
-                onSelect={() => onSelect(`bg:${b.id}`)}
+                selected={selected === id}
+                onSelect={() => onSelect(id)}
                 onRemove={() => void remove(b.id)}
               >
-                <AppIconImage icon={icon} className="size-20" />
+                <AvaIconImage recipe={avaRecipeOf(id)} className="size-20" />
               </IconChoice>
             );
           })}

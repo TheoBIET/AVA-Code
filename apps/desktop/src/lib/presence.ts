@@ -76,7 +76,7 @@ function useActivity() {
 
 /** vscord's icons (MIT): one PNG per language or tool, which Discord shows from a link. */
 const ICONS = 'https://raw.githubusercontent.com/leonardssh/vscord/main/assets/icons';
-const LOGO = 'https://raw.githubusercontent.com/TheoBIET/AVA-Code/main/apps/desktop/brand/logo-1024.png';
+const LOGO = 'https://raw.githubusercontent.com/TheoBIET/AVA-Code/main/apps/desktop/brand/ava-icone-perle-entier.png';
 
 /** A file's icon among vscord's, by its name first (package.json, Cargo.toml…), then its extension. */
 const ICON_NAMES: [RegExp, string][] = [

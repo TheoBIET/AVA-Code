@@ -38,7 +38,7 @@ mod dock {
 }
 
 // Grounds for the app icon made by Codex's image generation, from the user's words. Kept in the app data dir
-// (`icon-backgrounds/<id>.<ext>`, the words in `<id>.txt`); the page draws AVA's mark over the chosen one.
+// (`icon-backgrounds/<id>.<ext>`, the words in `<id>.txt`); the page draws AVA over the chosen one.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -177,7 +177,7 @@ pub async fn generate_icon_background(
         let instruction = format!(
             "Use your image generation tool to make one square image, 1024 by 1024: the background of a macOS app \
              icon. {words}\n\nIt fills the whole square, edge to edge, with no border, frame, rounded corners, text, \
-             letters or logo: a white mark goes on top of it, so keep its middle calm enough for that. Then copy the \
+             letters or logo: AVA, a small round character, goes on top of it, so keep its middle calm enough for that. Then copy the \
              image into the current folder as background.png. Do nothing else."
         );
         let mut command = Command::new(&program);

@@ -353,7 +353,7 @@ function HomeButton({
         {...tip(label)}
       >
         <RailPill selected={current} />
-        <Logo round className={`pointer-events-none size-mark-md ${LIFT}`} />
+        <Logo className={`pointer-events-none size-mark-md ${LIFT}`} />
       </button>
     );
   }
@@ -368,7 +368,7 @@ function HomeButton({
       }`}
       {...tip(label)}
     >
-      <Logo round className={`pointer-events-none size-mark-sm ${LIFT}`} />
+      <Logo className={`pointer-events-none size-mark-sm ${LIFT}`} />
       Home
     </button>
   );
@@ -511,7 +511,7 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
             className={`pointer-events-none size-mark-md bg-active text-[14px] ${LIFT}`}
           />
         ) : (
-          <Logo round className={`pointer-events-none size-mark-md ${LIFT}`} />
+          <Logo className={`pointer-events-none size-mark-md ${LIFT}`} />
         )}
         {current?.shared && <SharedBadge />}
         <ActivityBadge activity={doing} size={16} />

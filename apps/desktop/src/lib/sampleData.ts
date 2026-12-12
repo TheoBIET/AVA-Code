@@ -19,7 +19,10 @@ function logo(color: string, mark: string): string {
 
 const stroke = 'fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"';
 export const ICONS = {
-  store: logo('#0f766e', `<path d="M9 22l7-12 7 12" ${stroke}/><path d="M12 17.5h8" ${stroke}/>`),
+  store: logo(
+    '#0f766e',
+    `<path d="M9.5 13h13l-1 10h-11z" ${stroke}/><path d="M13 13v-1.5a3 3 0 0 1 6 0V13" ${stroke}/>`,
+  ),
   tidewater: logo(
     '#2563eb',
     `<path d="M7 19c3-3 6 3 9 0s6 3 9 0" ${stroke}/><path d="M7 13.5c3-3 6 3 9 0s6 3 9 0" ${stroke}/>`,
@@ -29,7 +32,8 @@ export const ICONS = {
     `<circle cx="16" cy="16" r="7.5" ${stroke}/><path d="M8.5 16h15M16 8.5c-3 4-3 11 0 15M16 8.5c3 4 3 11 0 15" ${stroke}/>`,
   ),
   relay: logo('#7c3aed', `<path d="M10 22V10h7a4 4 0 0 1 0 8h-7M16 18l6 4" ${stroke}/>`),
-  ava: logo('#5a5fe4', `<path d="M9.5 23L16 9l6.5 14" ${stroke}/>`),
+  // AVA Code's own project: its website's icon, AVA.
+  ava: '/icon.svg',
 };
 
 function repo(url: string): Repo | null {
