@@ -131,7 +131,7 @@ export const GITMOJIS: Gitmoji[] = [
     emoji: '🚧',
     code: ':construction:',
     description: 'Work in progress',
-    example: 'start the Hermes home page',
+    example: 'start the inbox page',
     semver: null,
   },
   {
@@ -383,7 +383,7 @@ export const GITMOJIS: Gitmoji[] = [
     emoji: '🚩',
     code: ':triangular_flag_on_post:',
     description: 'Add, update, or remove feature flags',
-    example: 'hide the Hermes home behind a flag',
+    example: 'hide the inbox behind a flag',
     semver: 'patch',
   },
   {
@@ -460,7 +460,7 @@ export const GITMOJIS: Gitmoji[] = [
     emoji: '🧱',
     code: ':bricks:',
     description: 'Infrastructure related changes',
-    example: 'add a Hermes container',
+    example: 'add a Postgres container',
     semver: null,
   },
   {

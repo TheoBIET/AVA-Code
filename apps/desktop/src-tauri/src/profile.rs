@@ -1,7 +1,7 @@
 //! The user's page, opened from the avatar: what GitHub knows about the account (bio, status, contributions, pinned
 //! and active repositories, languages, organisations, social accounts) and a layout of blocks the user arranges, in
 //! the spirit of Bento and Linktree. The layout lives in `ava.json`; GitHub's part is read each time, through `gh`.
-//! Home is a dashboard of the same blocks, in a layout of its own that Hermes may one day write.
+//! Home is a dashboard of the same blocks, in a layout of its own that the lead (the user's agent) may one day write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -211,7 +211,7 @@ pub fn save_profile(store: State<'_, Store>, profile: Profile) -> Result<Profile
     })
 }
 
-/// Home's dashboard: the same blocks as the page, on a wider grid. `origin` says who arranged it, so Hermes can one
+/// Home's dashboard: the same blocks as the page, on a wider grid. `origin` says who arranged it, so the lead can one
 /// day lay out the morning's Home and the user still knows it was not them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -220,7 +220,7 @@ pub struct HomeLayout {
     pub origin: Origin,
     #[serde(default = "home_columns")]
     pub columns: u8,
-    /// `None` until the user (or Hermes) arranges it: the UI then shows its default dashboard.
+    /// `None` until the user (or the lead) arranges it: the UI then shows its default dashboard.
     #[serde(default)]
     pub blocks: Option<Vec<Block>>,
 }
@@ -245,7 +245,9 @@ fn home_columns() -> u8 {
 pub enum Origin {
     #[default]
     User,
-    Hermes,
+    /// The user's agent (Hermes, before it was removed).
+    #[serde(alias = "hermes")]
+    Agent,
 }
 
 #[tauri::command]
@@ -1329,7 +1331,7 @@ mod tests {
         assert_eq!(old, HomeLayout::default());
         assert_eq!(old.origin, Origin::User);
         let by_hermes: HomeLayout = serde_json::from_str(r#"{"origin":"hermes"}"#).unwrap();
-        assert_eq!(by_hermes.origin, Origin::Hermes);
+        assert_eq!(by_hermes.origin, Origin::Agent);
     }
 
     /// Live check of the query with the GitHub CLI's token: `cargo test -- --ignored`.

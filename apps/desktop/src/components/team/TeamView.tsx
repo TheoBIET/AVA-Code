@@ -249,8 +249,8 @@ export function TeamView({
             <div className="flex max-w-sm flex-col items-center gap-3">
               <BotIcon className="size-6 text-faint" />
               <p>
-                Members work in sessions of their own, talk through AVA and hand work to each other. Hermes can lead
-                them.
+                Members work in sessions of their own, talk through AVA and hand work to each other. Your agent in
+                Home’s chat can lead them.
               </p>
             </div>
           </div>
@@ -544,7 +544,7 @@ const KIND_LABEL: Record<TeamMessage['kind'], string> = {
   result: 'Result',
 };
 
-/** The team's messages, and a line to write to a member, the team or Hermes. */
+/** The team's messages, and a line to write to a member, the team or the lead. */
 function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
   const { messages, setMessages } = useMessages(project.id);
   const [to, setTo] = useState('team');
@@ -624,7 +624,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
         <div className="flex items-center gap-2">
           <Select value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" className="min-w-0 flex-1">
             <option value="team">The team</option>
-            <option value="hermes">Hermes</option>
+            <option value="lead">The lead (Home’s chat)</option>
             {members.map((m) => (
               <option key={m.id} value={`member:${m.id}`}>
                 {memberName(project, bots, m.id)}

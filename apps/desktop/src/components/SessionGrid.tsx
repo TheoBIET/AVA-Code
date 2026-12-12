@@ -38,7 +38,7 @@ function useLayout(key: string, count: number): [Layout, (layout: Layout) => voi
 /**
  * Sessions as the sidebar shows them: a titled grid of tiles (a mark over its name, then a New tile) or a list of rows
  * (mark, name, a detail, a state in a word), chosen in the header and remembered. Folded into the sidebar's rail, the
- * marks alone, their names in the tooltip. The project's sessions and Hermes's conversations both use it.
+ * marks alone, their names in the tooltip. The project's sessions and Home's chat conversations both use it.
  */
 export function SessionGrid({
   title,
@@ -150,7 +150,7 @@ export function SessionTile({
 }: {
   selected: boolean;
   onSelect: () => void;
-  /** Its mark (an agent's mark, a folder, Hermes), drawn at the look's size. */
+  /** Its mark (an agent's mark, a folder), drawn at the look's size. */
   mark: (size: number) => ReactNode;
   name: string;
   /** The list row's second line: a branch, a date. */

@@ -639,7 +639,7 @@ export type NavEntry = {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   current: boolean;
-  /** Not open yet (Hermes's views while it starts). */
+  /** Not open yet (a view that cannot open yet). */
   disabled?: boolean;
   count?: string;
   /** Quiet words on the right. */

@@ -41,9 +41,6 @@ export function newNotePath(target: string, from: string): string {
   return `${folder}${name}`;
 }
 
-/** Hermes's core memory: only its memory tool writes it (`§`-separated entries). */
-export const ownedByHermes = (path: string) => /^agents\/[^/]+\/(MEMORY|USER)\.md$/.test(path);
-
 /** A note's YAML properties (the `---` block at its top, with the blank lines after it) and its text. */
 export function splitNote(text: string): { properties: string; body: string } {
   const properties = /^---[ \t]*\r?\n(?:.*\r?\n)*?---[ \t]*(?:(?:\r?\n)+|$)/.exec(text)?.[0] ?? '';

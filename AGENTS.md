@@ -20,7 +20,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `integrations/`: connections to services by API key, for every
   project or one (`mod.rs`: keys in the keychain, inherited and overridden, shown after Touch ID; `catalog.json`: the
   services and the MCP server each offers; `servers.rs`: adding them to a project's `.mcp.json` from its MCP tab, and
-  Codex's `-c`; `hermes.rs`: global ones given to Hermes, its server and its terminal's keys), `mcp.rs`: the project's
+  Codex's `-c`), `mcp.rs`: the project's
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
   branch of their own, where agents work),
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
@@ -53,10 +53,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   indexes written by the nightly consolidation, role `curator`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
-  `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers, the memory vault
-  mounted at `/vault` with its nightly consolidation, Telegram and Discord connectors, providers and keys, and AVA's
-  set-up: the Webapp in place of the old dashboard, `src-tauri/hermes/SOUL.md` and the first meeting
-  `src-tauri/hermes/BOOTSTRAP.md`, clutter off, the GitHub CLI), `stt.rs`: dictation
+  `home_chat.rs`: Home's chat, the conversations with the lead (the user's own Claude Code or Codex across every
+  project, `chat.rs` without a project, `X-AVA-Member: lead` on the boards), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`), `lsp_servers.rs`: which server serves
   a language and installing a missing one into the app data's `servers/`, `lsp_edits.rs`: a server's edits to files no
@@ -83,7 +81,6 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - `apps/showcase`: the README's and the website's media. `pnpm --filter @ava/showcase capture` screenshots and records
   the demo projects (Playwright), `render` edits them with Remotion into `docs/media`, `preview` serves the website and
   the README at http://localhost:4321 to review them before they reach main.
-- `docker-compose.yml`: a separate Hermes Agent container (`ava-hermes`), not part of the app build.
 - Commands: root `package.json` scripts; Rust: `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
 - Agent skills are not committed: after cloning, `npx skills install` restores them from `skills-lock.json`.
 

@@ -1,13 +1,13 @@
 /**
  * Members started or stopped by an agent (the board's `start_member` and `stop_member`, or a task the orchestrator or
- * Hermes gives): the backend asks, the project's view opens or closes the terminals, which are the UI's.
+ * the lead gives): the backend asks, the project's view opens or closes the terminals, which are the UI's.
  */
 export type MemberRun = {
   projectId: string;
   memberId: string;
   taskId: string | null;
   action: 'start' | 'stop' | 'restart';
-  /** Who asked: "Orchestrator", "Hermes", an agent. */
+  /** Who asked: "Orchestrator", "Lead", an agent. */
   by: string;
   /** Started by an assignment: not when the member already has an agent open. */
   unlessRunning: boolean;

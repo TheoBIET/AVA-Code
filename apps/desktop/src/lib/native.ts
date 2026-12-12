@@ -66,6 +66,8 @@ export type ChatStart = {
   effort: string | null;
   /** The watchdog's ticket (`lib/watchdog.ts`). */
   ticket: number | null;
+  /** An account id of the agent; the project's (or the active one) when null. */
+  account?: string | null;
 };
 
 export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {

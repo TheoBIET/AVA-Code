@@ -2,7 +2,7 @@
   <a href="https://meetava.dev"><img src="site/icon.png" width="104" alt="AVA Code" /></a>
   <h1>AVA Code</h1>
   <p><strong>The collaborative agentic OS.</strong></p>
-  <p>Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in a<br />worktree of its own and comes back for your review. Hermes leads them all, even from your phone.</p>
+  <p>Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in a<br />worktree of its own and comes back for your review. Chat with your own agent across every project.</p>
   <p><a href="https://meetava.dev"><b>meetava.dev</b></a> · <a href="https://github.com/TheoBIET/AVA-Code/releases/latest">Download</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/TheoBIET/AVA-Code/releases">Releases</a></p>
 
 [![Latest release](https://img.shields.io/github/v/release/TheoBIET/AVA-Code?label=release&color=5a5fe4)](https://github.com/TheoBIET/AVA-Code/releases/latest)
@@ -23,8 +23,8 @@
   moves its card through AVA's MCP server and comes back with a pull request.
 - **One memory.** An Obsidian vault with a folder per project, read by every agent: what one learns, the next one
   already knows.
-- **A chief for all your projects.** Hermes runs beside AVA, works across every board and answers on Telegram and
-  Discord.
+- **Your own agent across every project.** Home's chat runs your Claude Code or Codex over every board and the
+  memory; automations run it headless on a schedule or when a board moves. No Docker, no API key: your subscription.
 - **Built with itself.** AVA Code's own backlog is a board in AVA Code; its agents ship an experimental build every few
   hours.
 
@@ -42,8 +42,8 @@ Each picture opens its clip, recorded end to end in the app on the demo projects
     <td><a href="docs/media/demo-orchestrator.mp4"><img src="docs/media/demo-orchestrator.webp" alt="A project's orchestrator starting team members on several tasks at once" /></a></td>
   </tr>
   <tr>
-    <td><h3>Hermes, chief of all your projects.</h3><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> runs in Docker beside AVA, keeps the memory and leads the teams. Ask it from the app, Telegram or Discord.</td>
-    <td><a href="docs/media/demo-hermes.mp4"><img src="docs/media/demo-hermes.webp" alt="Hermes, asked what blocks this week, answering for every project" /></a></td>
+    <td><h3>Chat with your own agent across every project.</h3>Home's chat runs your Claude Code or Codex across every board and the memory vault. Automations run it headless on a schedule or when a board moves; the nightly memory consolidation is one. No Docker, no API key: your own subscription.</td>
+    <td><a href="docs/media/demo-chat.mp4"><img src="docs/media/demo-chat.webp" alt="Your agent in Home's chat, asked what blocks this week, answering for every project" /></a></td>
   </tr>
   <tr>
     <td><h3>A real editor when you want one.</h3>Explorer, source control, language servers, your linters. <kbd>Ctrl</kbd> <kbd>K</kbd> edits a selection in place; Claude Code's edits arrive as diffs you accept or reject.</td>
@@ -67,18 +67,17 @@ The same app at three depths; open what you need, the rest stays out of the way.
 - **Product owners** never open a file: they write tasks on the board, give them to agents, read what came back and
   merge.
 - **Everyone used to Claude Desktop** gets each agent as a chat, its tool calls folded, permissions answered in one
-  click, and Hermes on their phone.
+  click, and one chat across every project.
 
 ## Supported agents
 
-| Agent                                                        | What AVA runs  |
-| ------------------------------------------------------------ | -------------- |
-| [Claude Code](https://claude.com/claude-code)                | `claude`       |
-| [Codex](https://github.com/openai/codex)                     | `codex`        |
-| [Cursor](https://cursor.com/cli)                             | `cursor-agent` |
-| [Kilo](https://kilo.ai)                                      | `kilo`         |
-| [Antigravity](https://antigravity.google)                    | `agy`          |
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | in Docker      |
+| Agent                                         | What AVA runs  |
+| --------------------------------------------- | -------------- |
+| [Claude Code](https://claude.com/claude-code) | `claude`       |
+| [Codex](https://github.com/openai/codex)      | `codex`        |
+| [Cursor](https://cursor.com/cli)              | `cursor-agent` |
+| [Kilo](https://kilo.ai)                       | `kilo`         |
+| [Antigravity](https://antigravity.google)     | `agy`          |
 
 AVA finds them where they are installed, with several accounts each; Claude Code's and Codex's plan limits, usage
 and estimated costs show per project and model. GitHub goes through the [GitHub CLI](https://cli.github.com) (`gh auth
@@ -120,8 +119,8 @@ experimental channel, for the newest work before it reaches a stable release.
 ```mermaid
 flowchart LR
   you["You<br/>board, editor, chat"] --> app["AVA Code<br/>(Tauri: Rust + React)"]
-  phone["Telegram · Discord"] --> hermes["Hermes<br/>(Docker)"]
-  hermes -->|MCP| board
+  app -->|Home chat, automations| lead["Your agent<br/>Claude Code or Codex"]
+  lead -->|MCP| board
   app --> data[("ava.json<br/>projects, tasks")]
   app -->|git worktree| s1["Session<br/>branch + worktree"]
   orch["Orchestrator<br/>per project"] -->|starts members| s1
@@ -129,7 +128,7 @@ flowchart LR
   agent -->|MCP, 127.0.0.1:9130| board["AVA's task boards"]
   agent -->|IDE protocol| app
   agent --> vault[("Memory<br/>Obsidian vault")]
-  hermes --> vault
+  lead --> vault
   board --> data
 ```
 

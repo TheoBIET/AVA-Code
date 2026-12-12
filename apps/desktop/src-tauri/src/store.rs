@@ -37,15 +37,6 @@ pub struct Data {
     /// The integrations connected for every project; each project has its own as well.
     #[serde(default)]
     pub integrations: Vec<crate::integrations::Integration>,
-    /// Hermes changes AVA could not make yet (it was stopped): made when AVA sees it running.
-    #[serde(default)]
-    pub hermes_pending: Vec<crate::integrations::hermes::Pending>,
-    /// The Hermes installs already cleared of what older versions wrote for integrations.
-    #[serde(default)]
-    pub hermes_migrated: Vec<String>,
-    /// The Hermes installs whose vault is writable and follows the current consolidation rules.
-    #[serde(default)]
-    pub hermes_vaults_refreshed: Vec<String>,
     /// Claude Code's user-scope servers that older versions wrote for global integrations are taken out.
     #[serde(default)]
     pub claude_servers_migrated: bool,
@@ -56,6 +47,9 @@ pub struct Data {
     /// Headless runs of an agent, oldest first: the latest few of each project and of Home are kept.
     #[serde(default)]
     pub runs: Vec<crate::runs::Run>,
+    /// Home's chat: the conversations with the lead, the user's agent across every project.
+    #[serde(default)]
+    pub home_chats: Vec<crate::home_chat::HomeChat>,
     /// The built-in automations AVA made once (`consolidation`): a deleted one is not made again.
     #[serde(default)]
     pub builtins_made: Vec<String>,

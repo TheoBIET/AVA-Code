@@ -1,4 +1,4 @@
-import { Download, Plus, TriangleAlert } from 'lucide-react';
+import { Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage, logFailure } from '@/lib/api';
@@ -24,7 +24,6 @@ import { SkeletonList } from '../Skeleton';
 import { Button } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { BotEditor, blankBot } from './BotEditor';
-import { HermesImport } from './HermesImport';
 
 /**
  * Home › Team: the global bots (made once, on in every project unless a project turns one off) and the orchestration
@@ -42,7 +41,6 @@ export function WorkforceView({
   const events = useAgentEvents(null, null, 40);
   const overlay = useOverlay();
   const [editing, setEditing] = useState<BotInput | Bot | null>(null);
-  const [importing, setImporting] = useState(false);
   const [blockers, setBlockers] = useState<TeamMessage[]>([]);
 
   // Blockers are messages: the unanswered ones of every project.
@@ -168,7 +166,8 @@ export function WorkforceView({
           </h2>
           {active.length === 0 ? (
             <p className="rounded-lg border border-border px-4 py-3 text-muted">
-              No member is at work. Start one from a project’s Team tab, or let Hermes hand out the tasks.
+              No member is at work. Start one from a project’s Team tab, or ask your agent in Home’s chat to hand out
+              the tasks.
             </p>
           ) : (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-3">
@@ -217,9 +216,6 @@ export function WorkforceView({
             <h2 className="flex-1 font-medium">
               Bots <span className="text-muted tabular-nums">{bots?.length ?? ''}</span>
             </h2>
-            <Button onClick={() => setImporting(true)}>
-              <Download /> Import from Hermes…
-            </Button>
             <Button onClick={() => setEditing(blankBot())}>
               <Plus /> New bot
             </Button>
@@ -228,17 +224,12 @@ export function WorkforceView({
           {bots !== null && bots.length === 0 && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-border px-4 py-4 text-muted">
               <p>
-                No bots yet. A bot is a name, a face and a role, such as a reviewer, that any agent can take on. Make
-                one, or bring in the ones you made in Hermes: each is on in every project, with its own memory there.
+                No bots yet. A bot is a name, a face and a role, such as a reviewer, that any agent can take on. Each is
+                on in every project, with its own memory there.
               </p>
-              <div className="flex gap-2">
-                <Button onClick={() => setEditing(blankBot())}>
-                  <Plus /> New bot
-                </Button>
-                <Button onClick={() => setImporting(true)}>
-                  <Download /> Import from Hermes…
-                </Button>
-              </div>
+              <Button onClick={() => setEditing(blankBot())}>
+                <Plus /> New bot
+              </Button>
             </div>
           )}
           {bots !== null && bots.length > 0 && (
@@ -329,7 +320,6 @@ export function WorkforceView({
           onClose={() => setEditing(null)}
         />
       )}
-      {importing && <HermesImport onImported={setBots} onClose={() => setImporting(false)} />}
     </div>
   );
 }

@@ -433,7 +433,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         detail: 'Services every project can connect to.',
         icon: Plug,
         keywords:
-          'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
+          'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens',
         settings: [],
       },
       {
@@ -638,7 +638,7 @@ export function SettingsModal({
               label: 'Integrations',
               detail: 'The services this project connects to, and their keys.',
               icon: Plug,
-              keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes`,
+              keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens`,
               settings: [],
             },
             {

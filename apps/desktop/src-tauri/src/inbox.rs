@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::agents::AgentKind;
-use crate::bots::{HERMES, MessageKind, ORCHESTRATOR, YOU};
+use crate::bots::{LEAD, MessageKind, ORCHESTRATOR, YOU};
 use crate::events::{AgentEvent, Events};
 use crate::sessions::Session;
 use crate::store::{Data, Project, Store};
@@ -50,7 +50,7 @@ pub enum Kind {
     Mention,
 }
 
-/// Who an item comes from: a member (its bot's face), a plain agent (its provider's logo), Hermes or a person.
+/// Who an item comes from: a member (its bot's face), a plain agent (its provider's logo), the lead or a person.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Who {
@@ -223,11 +223,11 @@ fn place<'a>(
         })
 }
 
-/// A member, Hermes, the orchestrator, or a plain agent, as an item shows who it comes from.
+/// A member, the lead, the orchestrator, or a plain agent, as an item shows who it comes from.
 fn who(data: &Data, project: &Project, member: Option<&str>, runtime: Option<AgentKind>) -> Option<Who> {
     match member {
-        Some(HERMES) => Some(Who {
-            name: "Hermes".into(),
+        Some(LEAD) => Some(Who {
+            name: "Lead".into(),
             ..Default::default()
         }),
         Some(ORCHESTRATOR) => Some(Who {
@@ -670,7 +670,7 @@ mod tests {
             "workforce": {
                 "bots": [{ "id": "b-dev", "slug": "developer", "name": "Developer", "createdAt": 1, "runtimes": ["claude"] }],
                 "messages": [
-                    { "id": "m1", "projectId": "p", "at": NOW - HOUR, "from": "mem-dev", "to": "hermes",
+                    { "id": "m1", "projectId": "p", "at": NOW - HOUR, "from": "mem-dev", "to": "lead",
                       "kind": "blocker", "taskId": "t1", "body": "Needs the refunds:write role\nin Stripe." },
                     { "id": "m2", "projectId": "p", "at": NOW - 2 * HOUR, "from": "mem-dev", "to": "team",
                       "kind": "message", "body": "FYI" },

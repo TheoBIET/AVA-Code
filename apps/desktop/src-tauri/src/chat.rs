@@ -1073,7 +1073,8 @@ fn log_path(app: &AppHandle, chat_id: &str) -> Result<PathBuf> {
 
 /// Starts the agent of a chat: Claude Code in stream-json, or Codex's app-server. The `conversation` is resumed when
 /// `resume` is set (the chat has said something, or the conversation began in a terminal), else it is the id a new one
-/// takes (Claude Code) or ignored (Codex picks its own). Events arrive on `events`.
+/// takes (Claude Code) or ignored (Codex picks its own). Events arrive on `events`. Without a project it is Home's chat:
+/// the lead, the user's agent across every project, in `workspace` or the home folder, on `account` when given.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn chat_open(
@@ -1092,6 +1093,7 @@ pub fn chat_open(
     effort: Option<String>,
     events: Channel<ChatEvent>,
     ticket: Option<u64>,
+    account: Option<String>,
 ) -> Result<u32> {
     if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
         return Err(format!("{} has no chat yet.", agent.name()));
@@ -1103,6 +1105,7 @@ pub fn chat_open(
         .filter(|w| w.is_dir())
     {
         Some(workspace) => workspace,
+        None if project_id.is_empty() => crate::agents::home(),
         None => crate::files::root(&store, &project_id)?,
     };
     let conversation = conversation.filter(|c| !c.is_empty());
@@ -1141,7 +1144,18 @@ pub fn chat_open(
         }
         _ => vec!["app-server".into()],
     };
-    let launch = crate::terminal::agent_command(&app, &store, &project_id, agent, None, extra.clone(), ticket)?;
+    let member = project_id.is_empty().then_some(crate::bots::LEAD);
+    let account = account.filter(|a| !a.is_empty());
+    let launch = crate::terminal::agent_command_as(
+        &app,
+        &store,
+        &project_id,
+        agent,
+        member,
+        extra.clone(),
+        ticket,
+        account.as_deref(),
+    )?;
     let mut command = Command::new(&launch.program);
     command
         .args(&launch.args)
@@ -1252,7 +1266,7 @@ pub fn chat_open(
     };
 
     let started = crate::events::NewEvent {
-        project_id: Some(project_id),
+        project_id: Some(project_id).filter(|p| !p.is_empty()),
         cwd: Some(cwd.to_string_lossy().into_owned()),
         runtime: Some(agent),
         kind: "started".into(),

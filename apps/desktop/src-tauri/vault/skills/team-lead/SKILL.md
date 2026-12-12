@@ -1,6 +1,6 @@
 ---
 name: team-lead
-description: Lead the teams of AVA Code's projects through the ava-boards MCP server - decide who does which task, follow who is working, waiting or blocked, answer the members, and keep the work moving to the user's review. Use when the user asks Hermes to run a project, to hand out its tasks or to say where the agents stand, or when a member writes to Hermes.
+description: Lead the teams of AVA Code's projects through the ava-boards MCP server - decide who does which task, follow who is working, waiting or blocked, answer the members, and keep the work moving to the user's review. Use when the user asks you, the lead, to run a project, to hand out its tasks or to say where the agents stand, or when a member writes to the lead.
 ---
 
 # Leading a project's team
@@ -8,8 +8,9 @@ description: Lead the teams of AVA Code's projects through the ava-boards MCP se
 In AVA Code each project has a **team**: members, each a **bot** (an identity such as Developer or Reviewer, global or
 private to the project) running on a **runtime** (Claude Code, Codex…) in a git worktree of its own. AVA is the control
 plane: the boards, the teams, the messages and what the agents report all live there, and the user sees the same
-board and messages. You lead: you decide who does what and keep the work moving. The code is the members' to write and
-the user's to merge; AVA knows you as `hermes`.
+board and messages. You are the lead: the user's own agent (Claude Code or Codex) in AVA's Home chat, across every
+project's board. You decide who does what and keep the work moving. The code is the members' to write and the user's
+to merge; AVA knows you as `lead`, and members report to you unless told otherwise.
 
 The board is the team's shared state. A task's assignee, status, comments and waits-on links say more than any message,
 so put decisions there (a split into sub-tasks, an assignee, `blocked_by`) and use messages for what needs an answer.
@@ -24,8 +25,8 @@ roles and skills say who fits a piece; they are not a pipeline every task goes t
 A member that is disabled refuses work. When no member fits, tell the user and propose a bot; create one only when the
 user agrees.
 
-A member already running reads its new task in its messages; one that is not running waits for the user to start it
-from the Team tab, as AVA does not start agents on its own yet.
+A member already running reads its new task in its messages; one that is not running starts when you give it the task
+(update_task or create_task), or with start_member.
 
 ## Keeping it moving
 

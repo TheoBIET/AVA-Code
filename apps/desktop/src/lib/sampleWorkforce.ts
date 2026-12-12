@@ -186,7 +186,7 @@ export function sampleMessages(): TeamMessage[] {
     message(
       'msg1',
       3 * hour,
-      'hermes',
+      'lead',
       'member:m-dev',
       'delegation',
       'Over to you: “Apple Pay button”. The Payment Element is in: add the wallet button above it.',
@@ -214,7 +214,7 @@ export function sampleMessages(): TeamMessage[] {
       'msg4',
       25 * minute,
       'm-pay',
-      'hermes',
+      'lead',
       'blocker',
       'Partial refunds need the back office role `refunds:write`, which only the user can grant in Stripe.',
       't3',
