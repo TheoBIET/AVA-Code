@@ -117,7 +117,7 @@ export function useDesign(projectId: string, requested: string | null = null) {
         notify.error('Could not create the design', message(e));
       }
     },
-    [projectId, refreshFiles],
+    [projectId, refreshFiles, setFile],
   );
 
   return { state, missing, error, apply, undo, redo, create, files, setFile };
