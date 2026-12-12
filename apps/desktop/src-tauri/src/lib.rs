@@ -415,6 +415,7 @@ pub fn run() {
             sessions::remove_session,
             sessions::set_workspace,
             sessions::import_sessions,
+            sessions::move_worktrees_into_ava,
             sessions::rename_session,
             terminal::terminal_open,
             terminal::terminal_write,

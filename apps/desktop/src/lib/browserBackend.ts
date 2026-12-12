@@ -8,6 +8,7 @@ import {
   type AppRelease,
   type BoardAccess,
   type McpHit,
+  type MoveReport,
   type VaultGraph,
   type VaultHit,
   type McpServer,
@@ -2243,6 +2244,18 @@ const sampleBackend: Backend = {
   importSessions: async (projectId, paths) => {
     await delay();
     for (const s of sessionsOf(find(projectId))) if (paths.includes(s.path)) s.id = crypto.randomUUID();
+  },
+  moveWorktreesIntoAva: async (projectId) => {
+    await delay();
+    const moved: MoveReport['moved'] = [];
+    for (const s of sessionsOf(find(projectId))) {
+      if (!s.misplaced) continue;
+      const to = `${SESSIONS}/${lastFolder(find(projectId).path ?? 'project')}/${lastFolder(s.path)}`;
+      moved.push({ name: s.name, from: s.path, to });
+      s.path = to;
+      s.misplaced = false;
+    }
+    return { moved, skipped: [] };
   },
   renameSession: async (projectId, path, name) => {
     const session = sessionsOf(find(projectId)).find((s) => s.path === path);

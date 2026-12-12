@@ -706,6 +706,7 @@ export function ProjectView({
                   onChoose={(path) => void chooseWorkspace(path)}
                   onNewSession={sessionTools.newSession}
                   onImport={sessionTools.bringIn}
+                  onMove={sessionTools.moveIntoAva}
                   onRemoveMerged={sessionTools.removeMerged}
                   onForgetMissing={sessionTools.forgetMissing}
                 />

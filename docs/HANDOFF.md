@@ -4,6 +4,11 @@
 
 ### Latest (December 2026)
 
+- Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
+  and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
+  and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already
+  made elsewhere show in the sessions list as "N worktrees outside ~/ava": `move_worktrees_into_ava` moves them with
+  `git worktree move` (locked ones and ones a terminal is open in stay, with why) and the sessions and tabs follow.
 - Linux (x86_64, for a tester on Ubuntu 24.04). Releases and branch builds have a `build-linux` job (ubuntu-22.04,
   `--bundles deb,appimage`, same signing key); the publish job adds `linux-x86_64` (AppImage), `-appimage` and `-deb`
   to latest.json. `tauri.linux.conf.json` holds the Linux bundle. macOS-only calls are gated with `cfg(target_os)`:

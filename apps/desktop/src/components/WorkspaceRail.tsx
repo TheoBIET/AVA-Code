@@ -64,6 +64,7 @@ export function WorkspaceRail({
   onChoose,
   onNewSession,
   onImport,
+  onMove,
   onRemoveMerged,
   onForgetMissing,
   agents = new Map(),
@@ -75,6 +76,8 @@ export function WorkspaceRail({
   onNewSession: () => void;
   /** Shows the worktrees made outside AVA, to bring them in. */
   onImport?: () => void;
+  /** Moves the worktrees outside `~/ava` into it. */
+  onMove?: () => void;
   /** Removes the sessions merged into the default branch, asked first. */
   onRemoveMerged?: () => void;
   /** Forgets the sessions whose folder is gone, asked first. */
@@ -170,6 +173,7 @@ export function WorkspaceRail({
     { label: 'Open', onSelect: () => onChoose(null) },
     { label: 'New session…', onSelect: onNewSession },
     ...(outside > 0 && onImport ? [{ label: 'Bring in worktrees started outside AVA…', onSelect: onImport }] : []),
+    ...(misplaced > 0 && onMove ? [{ label: 'Move worktrees into ~/ava…', onSelect: onMove }] : []),
     ...(merged > 0 && onRemoveMerged
       ? [{ label: `Remove merged sessions (${merged})…`, onSelect: onRemoveMerged }]
       : []),
@@ -201,6 +205,8 @@ export function WorkspaceRail({
   // Worktrees AVA did not open stay out until imported, from the banner below or the palette.
   const sessions = visible.filter((s) => s.id !== null);
   const outside = visible.length - sessions.length;
+  // Worktrees an agent made next to the repository: any of them, imported or not, can move into ~/ava.
+  const misplaced = visible.filter((s) => s.misplaced).length;
   const merged = sessions.filter((s) => s.state === 'merged').length;
   const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
 
@@ -237,6 +243,19 @@ export function WorkspaceRail({
                 {outside === 1 ? 'A worktree' : `${outside} worktrees`} outside AVA
               </span>
               <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Bring in</span>
+            </button>
+          )}
+          {misplaced > 0 && onMove && (
+            <button
+              type="button"
+              onClick={onMove}
+              title="Worktrees outside ~/ava/sessions: agents made them next to the repository"
+              className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
+            >
+              <FolderInput className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                Move {misplaced === 1 ? 'a worktree' : `${misplaced} worktrees`} into ~/ava
+              </span>
             </button>
           )}
           {/* Sessions whose folder was deleted outside AVA: as quiet, to forget them. */}

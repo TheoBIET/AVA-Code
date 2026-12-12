@@ -72,6 +72,13 @@ Offline, a shared board is read-only: say so and go on with the code.
 Add what you learned that the next person needs to the description (keep what is there). Create sub-tasks
 (`create_task` with `parent_id`) for real pieces of a large task, not for every step.
 
+## Where to work
+
+- Git worktrees go under `~/ava/sessions/<project folder>/<name>`, where AVA's sessions live: never next to the
+  repository, never in the user's projects folder, and no copies or clones of a repository beside it.
+- Screenshots, scratch files and backups go to `~/ava/var/<project folder>/` (or your own temp dir), never in the
+  repository or its parent.
+
 ## Careful
 
 - Only the board of the project you work in, unless the user asks for another.

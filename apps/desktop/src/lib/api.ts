@@ -1193,8 +1193,16 @@ export type Session = {
   state: 'merged' | 'stale' | 'active';
   /** Its folder is gone. */
   missing: boolean;
+  /** Outside `~/ava/sessions/<folder>`: made by an agent next to the repository, say. */
+  misplaced?: boolean;
   /** The service whose repository it is a worktree of. */
   serviceId?: string | null;
+};
+
+/** What moving the worktrees made elsewhere into `~/ava` did. */
+export type MoveReport = {
+  moved: { name: string; from: string; to: string }[];
+  skipped: { name: string; path: string; reason: string }[];
 };
 
 export type ProjectSessions = {
@@ -1938,6 +1946,8 @@ export type Backend = CloudflareBackend & {
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
+  /** Moves the worktrees outside `~/ava/sessions/<folder>` into it, keeping the sessions. */
+  moveWorktreesIntoAva: (projectId: string) => Promise<MoveReport>;
   /** Another name for a session; its folder and branch keep theirs. */
   renameSession: (projectId: string, path: string, name: string) => Promise<void>;
   /** Chooses the worktree the explorer works in; null is the project's folder. */
@@ -2332,6 +2342,7 @@ const tauriBackend: Backend = {
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
+  moveWorktreesIntoAva: (projectId) => invoke('move_worktrees_into_ava', { projectId }),
   renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
   setWorkspace: (projectId, path) => invoke('set_workspace', { projectId, path }),
   addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
