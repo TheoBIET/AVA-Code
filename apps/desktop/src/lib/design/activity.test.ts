@@ -7,6 +7,7 @@ import {
   forgetActivity,
   getActivity,
   getTouched,
+  hasActivity,
   ingestState,
   recordActivity,
   rootOfFile,
@@ -70,6 +71,14 @@ describe('recordActivity', () => {
     const at = getTouched(FILE).get('a')?.at ?? 0;
     expect(Date.now() - at).toBeLessThan(FLASH_MS);
     expect(FLASH_MS).toBeLessThan(ACTIVITY_MS);
+  });
+
+  it('forgets files that went quiet when another batch lands', () => {
+    recordActivity('/old/design/a.design.json', 'Claude', ['x']);
+    vi.advanceTimersByTime(ACTIVITY_MS + 10);
+    recordActivity(FILE, 'Claude', ['a']);
+    expect(hasActivity('/old/design/a.design.json')).toBe(false);
+    expect(hasActivity(FILE)).toBe(true);
   });
 
   it('does not see other roots', () => {

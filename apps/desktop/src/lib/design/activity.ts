@@ -58,6 +58,8 @@ function changed() {
 /** Notes that `author`'s batch on `file` touched these nodes, and re-renders the readers when each mark runs out. */
 export function recordActivity(file: string, author: string, touched: string[]) {
   const at = Date.now();
+  // Files nobody has touched for a while are forgotten, so the map does not grow over a long session.
+  for (const [other, old] of files) if (at - old.at > ACTIVITY_MS) files.delete(other);
   const entry = files.get(file) ?? { author, at, touched: new Map<string, Presence>() };
   entry.author = author;
   entry.at = at;
@@ -79,6 +81,11 @@ export function ingestState(state: DesignState) {
 export function forgetActivity() {
   files.clear();
   changed();
+}
+
+/** Whether anything is kept for `file`, expired or not. */
+export function hasActivity(file: string): boolean {
+  return files.has(file);
 }
 
 /** The nodes of `file` an agent touched in the last five seconds. */

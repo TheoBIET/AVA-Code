@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core';
+
 import catalogJson from '../../src-tauri/src/integrations/catalog.json';
 /*
  * In-memory backend for `pnpm dev:web`: lets the UI run in a browser without Tauri, for fast UI iteration and
@@ -4018,4 +4020,4 @@ async function playHermesTurn(
 }
 
 // Dev helpers for the design view (an agent's batch, a screenshot request), for `pnpm dev:web` and its Playwright runs.
-Object.assign(window, { __avaDesign: browserDesignDev });
+if (import.meta.env.DEV && !isTauri()) Object.assign(window, { __avaDesign: browserDesignDev });
