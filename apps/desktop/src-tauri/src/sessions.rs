@@ -330,6 +330,48 @@ pub async fn create_session(
     Ok(id)
 }
 
+/// A new session for a headless run (no terminal opens): a worktree on a branch of its own off the folder's branch,
+/// in the repository of the task's service when it has one. Blocking: git runs here.
+pub(crate) fn session_for_run(
+    store: &Store,
+    project_id: &str,
+    name: &str,
+    task_id: Option<&str>,
+    agent: AgentKind,
+) -> Result<Session> {
+    let (roots, _) = roots_of(store, project_id)?;
+    let task_service = task_id.and_then(|id| {
+        store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .and_then(|p| p.tasks.iter().find(|t| t.id == id))
+                .and_then(|t| t.service_ids.first().cloned().or_else(|| t.service_id.clone()))
+        })
+    });
+    let root = pick(&roots, None, task_service.as_deref())?;
+    let (service_id, root) = (root.service_id.clone(), root.path.clone());
+    let (branch, path, base) = add_worktree(&root, &sessions_root(&root), name, None)?;
+    crate::integrations::servers::copy_untracked(&root, &path);
+    let session = Session {
+        id: Uuid::new_v4().to_string(),
+        name: name.to_owned(),
+        path: path.to_string_lossy().into_owned(),
+        branch,
+        base,
+        created_at: now(),
+        task_id: task_id.map(str::to_owned),
+        agent: Some(agent),
+        member_id: None,
+        service_id,
+    };
+    store.write(|d| {
+        find(d, project_id)?.sessions.push(session.clone());
+        Ok(())
+    })?;
+    Ok(session)
+}
+
 /// A new branch off `base` (the folder's branch by default) checked out in its own folder under `sessions_root`, named
 /// after `name`, with `-2`, `-3`… when taken. The branch, the folder and the base.
 fn add_worktree(

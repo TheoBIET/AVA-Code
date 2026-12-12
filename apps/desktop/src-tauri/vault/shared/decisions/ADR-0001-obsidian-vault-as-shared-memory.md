@@ -23,7 +23,8 @@ shared between processes. No Hermes memory provider reads a Markdown folder.
   in Hermes's container at `/vault` and gives its path to the coding agents.
 - Hermes's native memory stays private; AVA links it to `agents/hermes/` so it shows in Obsidian.
 - Shared skills live in the vault's `skills/` folder, loaded by Hermes through `skills.external_dirs`.
-- `hermes` is the sole writer of `shared/` and of the project indexes; a nightly consolidation processes `inbox/`.
+- The nightly consolidation (`curator`; `hermes` before AVA ran it) is the sole writer of `shared/` and of the project
+  indexes, and processes `inbox/`.
 - AVA makes a project's folder when the project is added, and syncs the vault with a private GitHub repository.
 - Every document in the vault is written in English.
 

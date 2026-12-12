@@ -25,8 +25,8 @@ agents AVA starts in a project (Claude Code, Codex) read and write it on the Mac
 | **Private extended memory per agent** | `agents/<role>/journal/`, `agents/<role>/notes/` | That agent only | On demand (the agent reads its recent journal at task start) |
 | **A bot, every project** | `agents/<bot>/` (index `MEMORY.md`) | That bot only, from any project | Index read at task start by a member of a team (global bots only) |
 | **A bot in one project** | `projects/<slug>/agents/<bot>/` (index `MEMORY.md`) | That member only | Index read at task start; the only folder a member of that team writes besides the project's notes and log |
-| **Shared** | `shared/` (index `shared/MEMORY.md`) | `hermes` and the nightly consolidation | Index read at the start of every task |
-| **Project** | `projects/<slug>/` (index `projects/<slug>/MEMORY.md`) | `hermes` for the index; everyone for `notes/` and `log/` | Index read at the start of every task on that project |
+| **Shared** | `shared/` (index `shared/MEMORY.md`) | the nightly consolidation (`curator`), and `hermes` | Index read at the start of every task |
+| **Project** | `projects/<slug>/` (index `projects/<slug>/MEMORY.md`) | `curator` for the index; everyone for `notes/` and `log/` | Index read at the start of every task on that project |
 | **Procedural** | `skills/<name>/SKILL.md` | `hermes`, reviewed by the person | Skill list always in Hermes's prompt, body on demand (`skills.external_dirs`) |
 | **Team journal** | `journal/YYYY-MM-DD.md` | Everyone, append only | Last day read at task start |
 | **Inbox** | `inbox/` | Everyone | Processed by the nightly consolidation |
@@ -73,8 +73,8 @@ vault/
    create a second file on the same subject.
 2. **One owner per file.** An agent never writes into `agents/<other>/`. In journals, append a line
    `- HH:MM [role] …`; never edit someone else's line.
-3. **`shared/` and the project `MEMORY.md` files have a single writer: `hermes`** (directly or through the nightly
-   consolidation). Others propose through `inbox/`, or nominate an index line in a log (`- HH:MM [role] index: …`).
+3. **`shared/` and the project `MEMORY.md` files have a single writer: the nightly consolidation** (`curator`, run
+   by AVA with the user's agent; `hermes` on older installs). Others propose through `inbox/`, or nominate an index line in a log (`- HH:MM [role] index: …`).
    AVA writes a new project's first `MEMORY.md` when the project is added.
 4. **Never hand-edit `agents/hermes/MEMORY.md` or `USER.md`**: `§`-delimited format owned by Hermes's `memory` tool.
    A manual edit triggers a `.bak` backup and a drift error.
@@ -110,7 +110,7 @@ observation ──► journal (team / project / agent)        [everyone, append]
       ▼
   inbox/YYYY-MM-DD-<role>-<slug>.md                     [proposal]
       │
-      ▼  nightly consolidation (Hermes cron "Memory consolidation", 03:00)
+      ▼  nightly consolidation (AVA's automation "Consolidate the memory", 03:00)
   shared/<type>/<slug>.md  +  line in shared/MEMORY.md
   or projects/<slug>/notes/… + line in projects/<slug>/MEMORY.md
       │

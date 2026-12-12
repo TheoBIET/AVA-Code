@@ -10,8 +10,8 @@ tags: [index]
 
 # Shared memory — index
 
-One line per fact, 150 chars max, 200 lines max. Only `hermes` edits this file (directly or through the nightly
-consolidation). What is not listed here does not exist for the agents. Schema: [[_meta/ARCHITECTURE]].
+One line per fact, 150 chars max, 200 lines max. Only the nightly consolidation (`curator`, or `hermes`)
+edits this file. What is not listed here does not exist for the agents. Schema: [[_meta/ARCHITECTURE]].
 
 ## Decisions
 

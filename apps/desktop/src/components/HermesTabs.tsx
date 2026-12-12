@@ -50,7 +50,7 @@ import { TerminalPane } from './TerminalPane';
 import { IconButton, Input } from './ui';
 
 /**
- * The Home's Hermes tabs that fill the page: Chat, Dashboard, Automations and Logs. Each needs a Hermes in Docker:
+ * The Home's Hermes tabs that fill the page: Chat, Dashboard, Hermes jobs and Logs. Each needs a Hermes in Docker:
  * `docker exec` is how AVA reaches it.
  */
 function useDockerHermes() {
@@ -704,7 +704,7 @@ export function HermesAutomations() {
       <div className="mx-auto flex max-w-4xl flex-col gap-6 px-10 py-10">
         <header className="flex items-center gap-3">
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="text-xl font-semibold tracking-[-0.015em]">Automations</h1>
+            <h1 className="text-xl font-semibold tracking-[-0.015em]">Hermes jobs</h1>
             <p className="text-muted">What Hermes does on its own, on a schedule, and where it sends the result.</p>
           </div>
           <button

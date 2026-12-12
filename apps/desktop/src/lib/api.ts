@@ -1532,6 +1532,96 @@ export type WatchdogStatus = {
   cpuThreshold: number;
 };
 export type WatchdogAdmission = { ticket: number; queued: boolean };
+
+/** A headless run (runs.rs): queued for resources or a retry, running, then how it ended. */
+export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timedOut' | 'cancelled';
+/** What a run may do without asking: read only, edit files in its folder, or run commands too. */
+export type RunAccess = 'readOnly' | 'edit' | 'full';
+/** Where a run works: the project's folder, a new session (worktree), the memory vault, the home folder. */
+export type RunPlace = 'project' | 'session' | 'vault' | 'home';
+
+/** What a run does: an automation's action (its prompt a template with `{{placeholders}}`) or a run by hand. */
+export type RunSpec = {
+  agent: AgentKind;
+  /** An account id of the agent; the project's or the active one when null. */
+  account: string | null;
+  model: string | null;
+  effort: string | null;
+  place: RunPlace;
+  access: RunAccess;
+  /** Markdown. */
+  prompt: string;
+  timeoutMinutes: number | null;
+  /** Tries after the first when it fails or times out (3 at most). */
+  retries: number;
+  /** Claude Code only. */
+  maxTurns: number | null;
+  /** Claude Code only. */
+  maxBudgetUsd: number | null;
+};
+
+export type Run = {
+  id: string;
+  /** Null: a run of Home. */
+  projectId: string | null;
+  automationId: string | null;
+  taskId: string | null;
+  title: string;
+  agent: AgentKind;
+  model: string | null;
+  place: RunPlace;
+  cwd: string | null;
+  branch: string | null;
+  status: RunStatus;
+  attempt: number;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  prompt: string;
+  result: string | null;
+  error: string | null;
+  costUsd: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  turns: number | null;
+  conversation: string | null;
+};
+
+/** One entry of a run's transcript: what the agent wrote (Markdown), a tool it called, an error, a new try. */
+export type RunEntry = { kind: 'text' | 'tool' | 'error' | 'attempt'; title?: string; text: string };
+
+/** When an automation starts: a schedule (local time) or something on the project's board. */
+export type AutomationTrigger =
+  | { kind: 'daily'; at: string }
+  /** Days 0 (Monday) to 6 (Sunday). */
+  | { kind: 'weekly'; at: string; days: number[] }
+  | { kind: 'every'; hours: number }
+  | { kind: 'taskEnters'; status: TaskStatus }
+  | { kind: 'pullRequest' }
+  | { kind: 'taskCreated'; tag: string | null }
+  | { kind: 'manual' };
+
+export type AutomationRecord = {
+  id: string;
+  name: string;
+  /** Null: one of Home's. */
+  projectId: string | null;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  action: RunSpec;
+  createdAt: number;
+  lastFired: number | null;
+  /** `consolidation` for the memory's nightly consolidation. */
+  builtin: string | null;
+};
+
+/** An automation as listed: when it runs next (null when off or not scheduled) and its last run. */
+export type Automation = AutomationRecord & { nextRun: number | null; lastRun: Run | null };
+
+export type AutomationInput = Pick<AutomationRecord, 'name' | 'projectId' | 'enabled' | 'trigger' | 'action'> & {
+  /** Null makes one. */
+  id: string | null;
+};
 export type Port = {
   port: number;
   pid: number;
@@ -2001,6 +2091,18 @@ export type Backend = CloudflareBackend & {
   watchdogCancel: (ticket: number) => Promise<WatchdogStatus>;
   /** Asks an agent's process to end; refused for anything that is not an agent. */
   stopAgentProcess: (pid: number) => Promise<void>;
+  /** A project's runs, or every run (null, Home), newest first. */
+  listRuns: (projectId: string | null) => Promise<Run[]>;
+  startRun: (projectId: string | null, taskId: string | null, title: string, spec: RunSpec) => Promise<Run>;
+  cancelRun: (id: string) => Promise<void>;
+  runTranscript: (id: string) => Promise<RunEntry[]>;
+  /** A project's automations, or every one (null, Home: its own first). */
+  listAutomations: (projectId: string | null) => Promise<Automation[]>;
+  saveAutomation: (automation: AutomationInput) => Promise<AutomationRecord>;
+  setAutomationEnabled: (id: string, enabled: boolean) => Promise<void>;
+  deleteAutomation: (id: string) => Promise<void>;
+  /** Starts it now, whatever its trigger (on the task when given). */
+  runAutomationNow: (id: string, taskId: string | null) => Promise<Run>;
   listeningPorts: () => Promise<Port[]>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
@@ -2382,6 +2484,15 @@ const tauriBackend: Backend = {
   watchdogAdmit: (projectId, label) => invoke('watchdog_admit', { projectId, label }),
   watchdogStartAnyway: (ticket) => invoke('watchdog_start_anyway', { ticket }),
   watchdogCancel: (ticket) => invoke('watchdog_cancel', { ticket }),
+  listRuns: (projectId) => invoke('list_runs', { projectId }),
+  startRun: (projectId, taskId, title, spec) => invoke('start_run', { projectId, taskId, title, spec }),
+  cancelRun: (id) => invoke('cancel_run', { id }),
+  runTranscript: (id) => invoke('run_transcript', { id }),
+  listAutomations: (projectId) => invoke('list_automations', { projectId }),
+  saveAutomation: (automation) => invoke('save_automation', { automation }),
+  setAutomationEnabled: (id, enabled) => invoke('set_automation_enabled', { id, enabled }),
+  deleteAutomation: (id) => invoke('delete_automation', { id }),
+  runAutomationNow: (id, taskId) => invoke('run_automation_now', { id, taskId }),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
   gitHubAccount: () => invoke('github_account'),

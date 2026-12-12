@@ -20,7 +20,8 @@ Hermes uses the `obsidian` skill: tools `read_file`, `search_files`, `write_file
 
 **Every file you write in the vault is in English**, even when you talk to the person in another language.
 
-The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `hermes` (the orchestrator), `claude-code` or `codex`.
+The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `claude-code`, `codex`, `curator` (the nightly
+consolidation AVA runs headless) or `hermes` (the orchestrator, on older installs).
 
 ## 1. At the start of every task (orientation, 3 reads)
 
@@ -63,7 +64,7 @@ dumps.
 
 ## 4. Forbidden
 
-- Writing into `shared/` or into a project `MEMORY.md` unless you are `hermes`. Propose through `inbox/`.
+- Writing into `shared/` or into a project `MEMORY.md` unless you are `curator` (or `hermes`). Propose through `inbox/`.
 - Writing into `agents/<other>/`.
 - Hand-editing `agents/hermes/MEMORY.md` or `USER.md` (`§` format of Hermes's `memory` tool; a manual edit breaks the
   file).
@@ -90,14 +91,16 @@ tags: []
 
 Internal links `[[path/without-extension]]`, external URLs `[text](url)`. File names lowercase with hyphens.
 
-## 6. `hermes` only: maintaining the indexes and consolidating
+## 6. `curator` only: maintaining the indexes and consolidating
 
-`hermes` is the sole writer of `shared/` and of the project `MEMORY.md` files. Two moments:
+`curator`, the nightly consolidation AVA runs with the user's own agent, is the sole writer of `shared/` and of the
+project `MEMORY.md` files (`hermes` too, on installs that still have it). Two moments:
 
 **Live**, when a decision is taken with the person: write the file (`shared/decisions/ADR-NNNN-slug.md` with the
 `decision.md` template, or a project note) and add its line to the index: `- [[path]] — summary ≤ 150 chars`.
 
-**Nightly consolidation** (cron "Memory consolidation", `--workdir /vault`):
+**Nightly consolidation** (AVA's automation "Consolidate the memory", run headless in the vault; Hermes's cron
+"Memory consolidation" on older installs):
 
 1. Read `shared/MEMORY.md`, the project `MEMORY.md` files, then everything in `inbox/` (except `_processed/`) and the
    journals (team, projects, agents) of the last two days.
@@ -117,9 +120,10 @@ Internal links `[[path/without-extension]]`, external URLs `[text](url)`. File n
    `supersedes` on the new one), then the index line. Set `status: done` or `rejected` on the proposal and move it to
    `inbox/_processed/` with a line explaining why.
 5. Guard rails: never remove more than 25% of an index's lines in one night; index ≤ 200 lines; an index line pointing
-   to a missing file must be fixed; two files on the same subject must be merged.
+   to a missing file must be fixed; two files on the same subject must be merged; every note of
+   `projects/<slug>/notes/` that still holds has its line in that project's index.
 6. Log in `_meta/DREAMS.md`: date, proposals read, added / merged / superseded / rejected, with paths. Append a line
-   `- HH:MM [hermes] consolidation: …` to the team journal.
+   `- HH:MM [curator] consolidation: …` to the team journal.
 7. Do not commit: AVA commits and syncs the vault with GitHub.
 
 Weekly (same task, on Sundays): list `active` facts whose `updated` is older than 60 days, duplicate titles, and orphan

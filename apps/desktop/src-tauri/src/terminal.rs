@@ -153,6 +153,21 @@ pub(crate) fn agent_command(
     command: Vec<String>,
     ticket: Option<u64>,
 ) -> Result<AgentCommand> {
+    agent_command_as(app, store, project_id, kind, member, command, ticket, None)
+}
+
+/// As `agent_command`, on `account` (an account id of the agent) rather than the project's or the active one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn agent_command_as(
+    app: &AppHandle,
+    store: &Store,
+    project_id: &str,
+    kind: crate::agents::AgentKind,
+    member: Option<&str>,
+    command: Vec<String>,
+    ticket: Option<u64>,
+    account: Option<&str>,
+) -> Result<AgentCommand> {
     // The project's orchestrator session is no team member: the project's agent, told it leads the board and team.
     let orchestrator = member == Some(crate::bots::ORCHESTRATOR);
     let launch = match member.filter(|_| !orchestrator) {
@@ -160,7 +175,7 @@ pub(crate) fn agent_command(
         None => None,
     };
     let kind = launch.as_ref().map_or(kind, |l| l.runtime);
-    let (program, mut env) = crate::agents::launch_for(store, kind, Some(project_id))?;
+    let (program, mut env) = crate::agents::launch_with(store, kind, account, Some(project_id))?;
     let home = env
         .iter()
         .find(|(variable, _)| variable.as_str() == "CODEX_HOME")

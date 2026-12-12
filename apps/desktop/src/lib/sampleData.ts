@@ -2,7 +2,20 @@
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
-import type { Banner, Project, RailwayUsage, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
+import type {
+  AutomationRecord,
+  Banner,
+  Project,
+  RailwayUsage,
+  Repo,
+  Run,
+  RunEntry,
+  Service,
+  Session,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from './api';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -1024,4 +1037,319 @@ export function sampleRailwayUsage(staging: boolean): RailwayUsage {
       { kind: 'disk', used: 3600, cost: 0.01, estimated: 13400, estimatedCost: 0.05 },
     ],
   };
+}
+
+const SAMPLE_VAULT = `${HOME}/Documents/Halden Vault`;
+
+const consolidationPrompt = `You are the curator of the agents' shared memory: the Obsidian vault in this folder ({{vault}}). AVA Code runs you every night, headless: nobody reads you live, so do the whole job, then end with a short summary of what changed.
+
+Your role id is \`curator\`. Read \`AGENTS.md\` and \`skills/vault-memory/SKILL.md\` first: section 6 is your procedure.
+
+Tonight, {{date}}: sort the inbox, fill each project's \`MEMORY.md\` index from its notes and logs, log the run in \`_meta/DREAMS.md\` and in today's journal. Do not commit: AVA syncs the vault.`;
+
+const dependencyPrompt = `Check the dependencies of {{project.name}} (\`pnpm outdated\`, \`pnpm audit\`, \`cargo outdated\` where there is a Cargo.toml).
+
+- A security advisory: a task in **Todo**, priority high, with the advisory's link.
+- A major version behind on Stripe, React or Vite: a task in **Backlog**, with what the upgrade changes.
+- Nothing else. Change no file and open no pull request.
+
+End with one line per finding, or "Nothing to do".`;
+
+const reviewPrompt = `You are the Code Reviewer of {{project.name}}. Review the pull request of {{task.key}}, “{{task.title}}”: {{task.pullRequest}}.
+
+1. Read the diff with \`gh pr diff\` and the task's description.
+2. Check it does what the task asks, and look for bugs, missing tests and anything that loses data.
+3. Comment on the task (\`add_comment\` on the ava-boards server) with what must change, or that it can be merged.
+
+Do not push commits.`;
+
+/** The demo's automations: the memory's consolidation on Home, a nightly check and a reviewer on the Halden Store. */
+export function sampleAutomations(): AutomationRecord[] {
+  return [
+    {
+      id: 'auto-consolidation',
+      name: 'Consolidate the memory',
+      projectId: null,
+      enabled: true,
+      trigger: { kind: 'daily', at: '03:00' },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: null,
+        effort: null,
+        place: 'vault',
+        access: 'edit',
+        prompt: consolidationPrompt,
+        timeoutMinutes: 45,
+        retries: 1,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 20 * day,
+      lastFired: Date.now() - 10 * hour,
+      builtin: 'consolidation',
+    },
+    {
+      id: 'auto-dependencies',
+      name: 'Dependency check',
+      projectId: 'sample-checkout',
+      enabled: true,
+      trigger: { kind: 'weekly', at: '07:30', days: [0, 1, 2, 3, 4] },
+      action: {
+        agent: 'codex',
+        account: null,
+        model: 'gpt-5.5',
+        effort: 'medium',
+        place: 'project',
+        access: 'readOnly',
+        prompt: dependencyPrompt,
+        timeoutMinutes: 20,
+        retries: 1,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 12 * day,
+      lastFired: Date.now() - 6 * hour,
+      builtin: null,
+    },
+    {
+      id: 'auto-review',
+      name: 'Code review',
+      projectId: 'sample-checkout',
+      enabled: true,
+      trigger: { kind: 'taskEnters', status: 'inReview' },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: 'opus',
+        effort: 'high',
+        place: 'project',
+        access: 'full',
+        prompt: reviewPrompt,
+        timeoutMinutes: 30,
+        retries: 0,
+        maxTurns: 40,
+        maxBudgetUsd: 5,
+      },
+      createdAt: Date.now() - 9 * day,
+      lastFired: null,
+      builtin: null,
+    },
+    {
+      id: 'auto-changelog',
+      name: 'Weekly changelog',
+      projectId: 'sample-tidewater',
+      enabled: false,
+      trigger: { kind: 'weekly', at: '16:00', days: [4] },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: 'sonnet',
+        effort: null,
+        place: 'session',
+        access: 'edit',
+        prompt:
+          'Write the week’s changelog of {{project.name}} in `CHANGELOG.md` from the merged pull requests, then commit it on this branch.',
+        timeoutMinutes: 15,
+        retries: 0,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 30 * day,
+      lastFired: Date.now() - 8 * day,
+      builtin: null,
+    },
+  ];
+}
+
+function sampleRun(fields: Partial<Run> & Pick<Run, 'id' | 'title' | 'agent'>, ago: number, minutes: number): Run {
+  const startedAt = Date.now() - ago;
+  return {
+    status: 'done',
+    projectId: null,
+    automationId: null,
+    taskId: null,
+    model: null,
+    place: 'project',
+    cwd: null,
+    branch: null,
+    attempt: 1,
+    createdAt: startedAt - 2_000,
+    startedAt,
+    endedAt: fields.status === 'running' ? null : startedAt + minutes * 60_000,
+    prompt: '',
+    result: null,
+    error: null,
+    costUsd: null,
+    inputTokens: null,
+    outputTokens: null,
+    turns: null,
+    conversation: null,
+    ...fields,
+  };
+}
+
+/** The demo's past runs, newest last as the backend keeps them. */
+export function sampleRuns(): Run[] {
+  const checkout = `${HOME}/dev/halden-store`;
+  return [
+    sampleRun(
+      {
+        id: 'run-c3',
+        title: 'Consolidate the memory',
+        agent: 'claude',
+        automationId: 'auto-consolidation',
+        place: 'vault',
+        cwd: SAMPLE_VAULT,
+        result:
+          'Sorted 3 proposals: 2 added to the Halden Store index, 1 merged into `shared/conventions/payments.md`. Tidewater’s index got its goal and status.',
+        costUsd: 0.74,
+        inputTokens: 412_000,
+        outputTokens: 9_800,
+        turns: 31,
+      },
+      58 * hour,
+      7,
+    ),
+    sampleRun(
+      {
+        id: 'run-c2',
+        title: 'Consolidate the memory',
+        agent: 'claude',
+        automationId: 'auto-consolidation',
+        place: 'vault',
+        cwd: SAMPLE_VAULT,
+        status: 'timedOut',
+        attempt: 2,
+        error: 'Stopped after 45 minutes.',
+        costUsd: 1.12,
+        turns: 64,
+      },
+      34 * hour,
+      45,
+    ),
+    sampleRun(
+      {
+        id: 'run-d1',
+        projectId: 'sample-checkout',
+        title: 'Dependency check',
+        agent: 'codex',
+        model: 'gpt-5.5',
+        automationId: 'auto-dependencies',
+        cwd: checkout,
+        result:
+          '- `stripe` 17.4 → 18.0 (major): task STO-24 in Backlog\n- `vite` advisory GHSA-4r6h: task STO-25 in Todo, high',
+        inputTokens: 186_000,
+        outputTokens: 3_400,
+        turns: 1,
+      },
+      30 * hour,
+      4,
+    ),
+    sampleRun(
+      {
+        id: 'run-r1',
+        projectId: 'sample-checkout',
+        taskId: 't2',
+        title: 'Code review · STO-6',
+        agent: 'claude',
+        model: 'opus',
+        automationId: 'auto-review',
+        cwd: checkout,
+        result:
+          'Two changes before merging: the idempotency key is built from the cart id alone, so a changed cart reuses it; and no test covers a retried request. Commented on STO-6.',
+        costUsd: 1.86,
+        inputTokens: 640_000,
+        outputTokens: 12_400,
+        turns: 22,
+      },
+      26 * hour,
+      9,
+    ),
+    sampleRun(
+      {
+        id: 'run-c1',
+        title: 'Consolidate the memory',
+        agent: 'claude',
+        automationId: 'auto-consolidation',
+        place: 'vault',
+        cwd: SAMPLE_VAULT,
+        result:
+          'Inbox empty. Filled the Atlas and Relay indexes from their notes (9 lines), fixed 2 links to renamed notes.',
+        costUsd: 0.58,
+        inputTokens: 350_000,
+        outputTokens: 7_100,
+        turns: 27,
+      },
+      10 * hour,
+      6,
+    ),
+    sampleRun(
+      {
+        id: 'run-d2',
+        projectId: 'sample-checkout',
+        title: 'Dependency check',
+        agent: 'codex',
+        model: 'gpt-5.5',
+        automationId: 'auto-dependencies',
+        cwd: checkout,
+        status: 'done',
+        result: 'Nothing to do.',
+        inputTokens: 120_000,
+        outputTokens: 900,
+        turns: 1,
+      },
+      6 * hour,
+      3,
+    ),
+    sampleRun(
+      {
+        id: 'run-r2',
+        projectId: 'sample-checkout',
+        taskId: 't2',
+        title: 'Code review · STO-6',
+        agent: 'claude',
+        model: 'opus',
+        automationId: 'auto-review',
+        cwd: checkout,
+        status: 'running',
+      },
+      3 * 60_000,
+      0,
+    ),
+  ];
+}
+
+/** What a sample run's transcript shows. */
+export function sampleTranscript(run: Run): RunEntry[] {
+  if (run.automationId === 'auto-review') {
+    return [
+      { kind: 'attempt', text: 'Try 1' },
+      { kind: 'tool', title: 'Bash', text: 'gh pr diff 231 --repo halden/store-web' },
+      { kind: 'tool', title: 'Read', text: 'src/checkout/payment.ts' },
+      {
+        kind: 'text',
+        text: 'The key is `cart:${cart.id}`: a cart edited after a failed payment would send a **different amount under the same key**, and Stripe answers with the first request’s result.',
+      },
+      { kind: 'tool', title: 'mcp__ava-boards__add_comment', text: 'STO-6' },
+      ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+    ];
+  }
+  if (run.automationId === 'auto-consolidation') {
+    return [
+      { kind: 'attempt', text: 'Try 1' },
+      { kind: 'tool', title: 'Read', text: 'skills/vault-memory/SKILL.md' },
+      { kind: 'tool', title: 'Glob', text: 'inbox/*.md' },
+      { kind: 'tool', title: 'Edit', text: 'projects/halden-store/MEMORY.md' },
+      { kind: 'tool', title: 'Edit', text: '_meta/DREAMS.md' },
+      ...(run.error ? [{ kind: 'error' as const, text: run.error }] : []),
+      ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+    ];
+  }
+  return [
+    { kind: 'attempt', text: 'Try 1' },
+    { kind: 'tool', title: 'Shell', text: 'pnpm outdated --format json' },
+    { kind: 'tool', title: 'Shell', text: 'pnpm audit --json' },
+    ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+  ];
 }

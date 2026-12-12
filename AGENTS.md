@@ -44,8 +44,13 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
   members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
-  `memory.rs`: the agents' shared memory, an Obsidian vault Hermes owns (layout from `src-tauri/vault/`, migrated from
-  the old `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told),
+  `runs.rs`: headless runs of the user's Claude Code (`claude -p`) or Codex (`codex exec`): stream into a record and a
+  transcript (`runs/<id>.jsonl`), timeout, retries, cancel, API keys stripped so the subscription is billed,
+  `automations.rs`: automations (a schedule or a board event starts a headless run; one scheduler thread, no polling),
+  the vault's nightly consolidation the first built-in one,
+  `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
+  `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
+  indexes written by the nightly consolidation, role `curator`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers, the memory vault

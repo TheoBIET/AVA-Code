@@ -18,8 +18,9 @@ tags: [reference, environment]
 | `/opt/data/memories` | `agents/hermes/` | link to Hermes's core memory |
 
 - Hermes runs in the Docker container `ava-hermes`, set up from AVA (Home, Hermes). Its dashboard is on this Mac only.
-- When AVA links the vault, it sets `skills.external_dirs: [/vault/skills]` and a Hermes cron job "Memory
-  consolidation" at 03:00 (`--workdir /vault`, skills `vault-memory` and `obsidian`).
+- When AVA links the vault to Hermes, it sets `skills.external_dirs: [/vault/skills]`.
+- AVA consolidates the memory every night at 03:00 with the user's own agent (Claude Code or Codex), run headless in
+  the vault as `curator` (Home, Automations: "Consolidate the memory").
 - The coding agents (Claude Code, Codex) run on the Mac, in a project's folder or one of its sessions (git worktrees).
   AVA tells Claude Code the vault's path and the project's folder in it (`projects/<slug>/`).
 - Task state lives on AVA's boards, reachable by every agent through the `ava-boards` MCP server.

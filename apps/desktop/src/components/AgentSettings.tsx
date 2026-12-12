@@ -254,9 +254,34 @@ export function SessionSettings() {
           </Row>
         </Card>
       </Section>
+      <RunSettings />
       <WatchdogSettings />
       <ResumeSettings />
     </>
+  );
+}
+
+/** Settings › Sessions › Background runs: what headless runs (automations, the memory's consolidation) are billed to. */
+function RunSettings() {
+  const useKey = useSettingValue('runs.useApiKey') === true;
+  return (
+    <Section
+      title="Background runs"
+      detail="Automations and the memory’s consolidation run your own Claude Code or Codex headless, on this Mac."
+    >
+      <Card>
+        <Row
+          label="Use an API key when one is set"
+          detail="Off: runs drop ANTHROPIC_API_KEY and OPENAI_API_KEY from their environment, so they count against your subscription rather than API credits."
+        >
+          <Toggle
+            label="Use an API key when one is set"
+            on={useKey}
+            onChange={(on) => save('runs.useApiKey', on ? true : null)}
+          />
+        </Row>
+      </Card>
+    </Section>
   );
 }
 

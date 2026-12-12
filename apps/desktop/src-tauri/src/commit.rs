@@ -125,7 +125,10 @@ pub(crate) fn ask(
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         command.current_dir(&scratch);
     }
-    for (key, value) in env {
+    // Billed to the subscription, not to an API key found in the environment (runs.rs).
+    let mut env = env.to_vec();
+    crate::runs::billing_env(&mut env, crate::runs::use_api_key());
+    for (key, value) in &env {
         match value {
             Some(v) => command.env(key, v),
             None => command.env_remove(key),
@@ -134,10 +137,7 @@ pub(crate) fn ask(
     let file = std::env::temp_dir().join(format!("ava-ask-{}.txt", uuid::Uuid::new_v4()));
     match agent {
         AgentKind::Claude => {
-            command.args(["-p", "--output-format", "text"]);
-            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
-                command.args(["--model", m.trim()]);
-            }
+            command.args(headless(agent, model).args());
         }
         AgentKind::Cursor => {
             // `--trust` trusts the empty folder only: without it, a headless run stops to ask.
@@ -151,18 +151,8 @@ pub(crate) fn ask(
             return Err(format!("{} cannot answer headless here.", agent.name()));
         }
         _ => {
-            command.args([
-                "exec",
-                "--skip-git-repo-check",
-                "--sandbox",
-                "read-only",
-                "--output-last-message",
-            ]);
-            command.arg(&file);
-            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
-                command.args(["--model", m.trim()]);
-            }
-            command.arg("-");
+            command.args(headless(agent, model).args());
+            command.arg("--output-last-message").arg(&file).arg("-");
         }
     }
     let mut child = command
@@ -193,6 +183,19 @@ pub(crate) fn ask(
         ));
     }
     Ok(message)
+}
+
+/// The one-shot answer's command line: read only, the answer alone on stdout (Claude Code) or in a file (Codex).
+fn headless(agent: AgentKind, model: Option<&str>) -> crate::runs::Headless<'_> {
+    crate::runs::Headless {
+        agent,
+        model,
+        effort: None,
+        access: crate::runs::Access::ReadOnly,
+        stream: false,
+        max_turns: None,
+        max_budget_usd: None,
+    }
 }
 
 /// The message without fences or quotes an agent may wrap it in.

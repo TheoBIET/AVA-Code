@@ -22,7 +22,8 @@ Entry map of the vault. Agents read [[shared/MEMORY]] first; people can start he
 
 | Role | Who | Memory |
 | --- | --- | --- |
-| hermes | Hermes Agent, the orchestrator, sole writer of `shared/` and the project indexes | `agents/hermes/` |
+| curator | The nightly consolidation AVA runs with your agent, sole writer of `shared/` and the project indexes | none |
+| hermes | Hermes Agent, the orchestrator, on installs that still have it | `agents/hermes/` |
 | claude-code | Claude Code, started by AVA in a project | `agents/claude-code/` |
 | codex | Codex, started by AVA in a project | `agents/codex/` |
 

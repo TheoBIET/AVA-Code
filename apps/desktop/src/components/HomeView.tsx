@@ -39,6 +39,7 @@ import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayo
 import { botOf, useBots } from '@/lib/workforce';
 
 import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
+import { AutomationsView } from './AutomationsView';
 import {
   HermesAutomations,
   HermesChat,
@@ -75,14 +76,24 @@ type HomeProps = {
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
+type HomeTab =
+  | 'overview'
+  | 'team'
+  | 'automations'
+  | 'chat'
+  | 'dashboard'
+  | 'hermesJobs'
+  | 'logs'
+  | 'memory'
+  | 'configuration';
 type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
 const HOME_TABS: HomeTabOption[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'team', label: 'Team', icon: Users },
+  { id: 'automations', label: 'Automations', icon: Workflow },
   { id: 'chat', label: 'Chat', icon: MessagesSquare },
   { id: 'dashboard', label: 'Dashboard', icon: Gauge },
-  { id: 'automations', label: 'Automations', icon: Workflow },
+  { id: 'hermesJobs', label: 'Hermes jobs', icon: CalendarClock },
   { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
@@ -91,7 +102,7 @@ const HOME_TABS: HomeTabOption[] = [
 const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
 const HOME_TAB_KEY = 'ava.home.tab';
 /** The tabs that show a running Hermes: hidden without one, closed while it starts. */
-const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'logs']);
+const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'hermesJobs', 'logs']);
 
 /**
  * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
@@ -187,7 +198,8 @@ export function HomeView(props: HomeProps) {
       {waiting && <HermesStarting state={hermes.state} onStarted={hermes.reload} />}
       {!waiting && shown === 'chat' && <HermesChat />}
       {!waiting && shown === 'dashboard' && <HermesDashboard />}
-      {!waiting && shown === 'automations' && <HermesAutomations />}
+      {shown === 'automations' && <AutomationsView project={null} projects={props.projects} />}
+      {!waiting && shown === 'hermesJobs' && <HermesAutomations />}
       {!waiting && shown === 'logs' && <HermesLogs />}
       {shown === 'memory' && <VaultView project={props.currentProject} />}
       {shown === 'configuration' && <HermesConfiguration />}

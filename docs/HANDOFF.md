@@ -4,6 +4,28 @@
 
 ### Latest (December 2026)
 
+- Headless runs and automations (AVA-458, AVA-459; Hermes's replacement, see PRODUCT.md › Choices). `runs.rs` starts
+  the user's own agent without a terminal: Claude Code `-p --output-format stream-json --verbose --permission-mode
+  <acceptEdits|bypassPermissions> --allowedTools mcp__ava-boards [--model --effort --max-turns --max-budget-usd]`,
+  Codex `exec --skip-git-repo-check --json --sandbox <read-only|workspace-write|danger-full-access> [--model
+  -c model_reasoning_effort=…] -`, the prompt on stdin. It goes through `terminal::agent_command_as` (account, boards
+  env, memory `--add-dir`, placement rule, the watchdog's queue via `watchdog::wait_turn`), in the project's folder, a
+  new session (`sessions::session_for_run`), the vault or home. `runs::billing_env` clears `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY` unless settings.json `runs.useApiKey` (Settings ›
+  Sessions › Background runs); `commit::ask` uses the same command line and rule. A run is a record in
+  `Data::runs` (40 finished kept per project and for Home), its stream in `<app data>/runs/<id>.jsonl`; events
+  `runs-changed`, `automations-changed`; a run on a task logs `run` / `runEnded` on it. Runs a quit left unfinished
+  are marked failed at launch. `automations.rs`: `Data::automations` (not in the project: shared boards would start
+  them on every Mac), triggers daily/weekly/every N hours (local time, caught up once), a task entering a column,
+  getting a PR, created (with a tag), or by hand; `{{task.key}}`-style placeholders. One thread sleeps on
+  `Store::wait_change` (a condvar the store wakes after each save) up to the next due time, 5 minutes at most, and
+  diffs the boards for events. The first built-in one, "Consolidate the memory" (03:00, in the vault, made once when
+  a vault is set: `Data::builtins_made`), runs `resources/consolidation-prompt.md` as `curator`, now the vault's sole
+  writer of `shared/` and the indexes (vault templates and `REWRITTEN` passages in memory.rs, `ava-memory` skill);
+  linking Hermes no longer makes its cron job and removes an old one. UI: Automations in each project's views and on
+  Home (Hermes's cron moved to "Hermes jobs"), `AutomationDialog`, `RunDialog` (transcript). Next: the global chat
+  and orchestrator as headless runs, then Hermes's removal.
+
 - Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
   and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
   and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already

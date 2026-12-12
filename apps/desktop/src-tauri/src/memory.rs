@@ -1,8 +1,8 @@
-//! The agents' shared memory: one Obsidian vault that Hermes owns (AVA mounts it in Hermes's container at `/vault`) and
-//! the coding agents read and write on this Mac. Its layout follows `vault/` at the crate's root: a small curated
+//! The agents' shared memory: one Obsidian vault the coding agents read and write on this Mac (and Hermes, where it is
+//! still installed, at `/vault` in its container). Its layout follows `vault/` at the crate's root: a small curated
 //! `shared/` memory, a folder per project (`projects/<slug>/`: an index, notes and a daily log), journals, an inbox of
-//! proposals that Hermes consolidates every night, and the rules every agent follows (AGENTS.md, the `vault-memory`
-//! skill). AVA lays it out, makes a project's folder when the project is added, and reads and writes the notes.
+//! proposals that the nightly consolidation sorts (automations.rs: the user's agent run headless as `curator`), and the
+//! rules every agent follows (AGENTS.md, the `vault-memory` skill). AVA lays it out, makes a project's folder when the project is added, and reads and writes the notes.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -97,6 +97,91 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
         "_meta/templates/proposal.md",
         "**Evidence**: where it was observed (journal, kanban task, file).\n",
         EVIDENCE,
+    ), // The nightly consolidation runs as `curator`, with the user's own agent, rather than in Hermes (2026-12-12).
+    (
+        "AGENTS.md",
+        "- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is `hermes`,\n  `claude-code` or `codex`.\n",
+        "- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is\n  `claude-code`, `codex`, `curator` (the nightly consolidation AVA runs) or `hermes`.\n",
+    ),
+    (
+        "AGENTS.md",
+        "Only `hermes`\n  writes into `shared/` and into the project `MEMORY.md` files.\n",
+        "Only the\n  nightly consolidation (`curator`, run by AVA with your agent; `hermes` on older installs) writes into `shared/` and\n  into the project `MEMORY.md` files.\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `hermes` (the orchestrator), `claude-code` or `codex`.\n",
+        "The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `claude-code`, `codex`, `curator` (the nightly\nconsolidation AVA runs headless) or `hermes` (the orchestrator, on older installs).\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "- Writing into `shared/` or into a project `MEMORY.md` unless you are `hermes`. Propose through `inbox/`.\n",
+        "- Writing into `shared/` or into a project `MEMORY.md` unless you are `curator` (or `hermes`). Propose through `inbox/`.\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "## 6. `hermes` only: maintaining the indexes and consolidating\n\n`hermes` is the sole writer of `shared/` and of the project `MEMORY.md` files. Two moments:\n",
+        "## 6. `curator` only: maintaining the indexes and consolidating\n\n`curator`, the nightly consolidation AVA runs with the user's own agent, is the sole writer of `shared/` and of the\nproject `MEMORY.md` files (`hermes` too, on installs that still have it). Two moments:\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "**Nightly consolidation** (cron \"Memory consolidation\", `--workdir /vault`):\n",
+        "**Nightly consolidation** (AVA's automation \"Consolidate the memory\", run headless in the vault; Hermes's cron\n\"Memory consolidation\" on older installs):\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "   to a missing file must be fixed; two files on the same subject must be merged.\n",
+        "   to a missing file must be fixed; two files on the same subject must be merged; every note of\n   `projects/<slug>/notes/` that still holds has its line in that project's index.\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "   `- HH:MM [hermes] consolidation: …` to the team journal.\n",
+        "   `- HH:MM [curator] consolidation: …` to the team journal.\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "| `hermes` and the nightly consolidation |",
+        "| the nightly consolidation (`curator`), and `hermes` |",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "| `hermes` for the index; everyone for `notes/` and `log/` |",
+        "| `curator` for the index; everyone for `notes/` and `log/` |",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "3. **`shared/` and the project `MEMORY.md` files have a single writer: `hermes`** (directly or through the nightly\n   consolidation).",
+        "3. **`shared/` and the project `MEMORY.md` files have a single writer: the nightly consolidation** (`curator`, run\n   by AVA with the user's agent; `hermes` on older installs).",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "      ▼  nightly consolidation (Hermes cron \"Memory consolidation\", 03:00)\n",
+        "      ▼  nightly consolidation (AVA's automation \"Consolidate the memory\", 03:00)\n",
+    ),
+    (
+        "_meta/DREAMS.md",
+        "(Hermes cron \"Memory consolidation\")",
+        "(AVA's automation \"Consolidate the memory\")",
+    ),
+    (
+        "shared/MEMORY.md",
+        "Only `hermes` edits this file (directly or through the nightly\nconsolidation).",
+        "Only the nightly consolidation (`curator`, or `hermes`)\nedits this file.",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "- When AVA links the vault, it sets `skills.external_dirs: [/vault/skills]` and a Hermes cron job \"Memory\n  consolidation\" at 03:00 (`--workdir /vault`, skills `vault-memory` and `obsidian`).\n",
+        "- When AVA links the vault to Hermes, it sets `skills.external_dirs: [/vault/skills]`.\n- AVA consolidates the memory every night at 03:00 with the user's own agent (Claude Code or Codex), run headless in\n  the vault as `curator` (Home, Automations: \"Consolidate the memory\").\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "- `hermes` is the sole writer of `shared/` and of the project indexes; a nightly consolidation processes `inbox/`.\n",
+        "- The nightly consolidation (`curator`; `hermes` before AVA ran it) is the sole writer of `shared/` and of the project\n  indexes, and processes `inbox/`.\n",
+    ),
+    (
+        "Home.md",
+        "| hermes | Hermes Agent, the orchestrator, sole writer of `shared/` and the project indexes | `agents/hermes/` |\n",
+        "| curator | The nightly consolidation AVA runs with your agent, sole writer of `shared/` and the project indexes | none |\n| hermes | Hermes Agent, the orchestrator, on installs that still have it | `agents/hermes/` |\n",
     ),
 ];
 
@@ -125,6 +210,9 @@ const FOLDERS: &[&str] = &["journal", "inbox/_processed", "research", "projects"
 const OLD_PROJECTS: &str = "Projects (old layout)";
 
 const PROJECT_INDEX: &str = include_str!("../vault/_meta/templates/project-MEMORY.md");
+/// Who writes a project's index, as older layouts said it and as it is now.
+const OLD_INDEX_WRITER: &str = "Writer: `hermes`; other agents nominate";
+const INDEX_WRITER: &str = "Writer: the nightly consolidation (`curator`); other agents nominate";
 
 /// The rules AVA wrote before this layout: replaced by the new ones when the file still says exactly this.
 const OLD_RULES: &str = "# How agents use this vault
@@ -236,6 +324,13 @@ pub(crate) fn ensure_project(vault: &Path, name: &str) -> Result<PathBuf> {
     )?;
     for sub in ["notes", "log"] {
         fs::create_dir_all(folder.join(sub)).map_err(|e| e.to_string())?;
+    }
+    // An index laid out when Hermes consolidated names the consolidation's writer now.
+    let index = folder.join("MEMORY.md");
+    if let Ok(text) = fs::read_to_string(&index)
+        && text.contains(OLD_INDEX_WRITER)
+    {
+        fs::write(&index, text.replacen(OLD_INDEX_WRITER, INDEX_WRITER, 1)).map_err(|e| e.to_string())?;
     }
     let home = vault.join("Home.md");
     if let Ok(text) = fs::read_to_string(&home)
@@ -415,7 +510,7 @@ pub(crate) fn agent_args(
     let root = vault.display().to_string();
     let slug = slug(&name);
     let prompt = format!(
-        "The project {name} has its memory in the agents' shared Obsidian vault, {root}, owned by Hermes. Follow \
+        "The project {name} has its memory in the agents' shared Obsidian vault, {root}. Follow \
          {root}/AGENTS.md, your role being claude-code: before large work read shared/MEMORY.md and the project's \
          index, projects/{slug}/MEMORY.md; write project notes in projects/{slug}/notes/ and one line per notable \
          action in projects/{slug}/log/YYYY-MM-DD.md; propose facts true for every project in inbox/. Everything you \
