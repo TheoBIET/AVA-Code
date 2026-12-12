@@ -63,6 +63,33 @@ limit (`wipLimits` in `list_projects`): when a reply says a column is over it, f
 - `type` says what kind of work a task is: `feature` (the default), `bug`, `improvement`, `chore`, or `epic` for a large
   task split into sub-tasks. Never use a tag for it.
 
+## Delegating to a child agent
+
+`delegate_task` starts a child agent now, in a session of its own (a worktree on a new branch off yours, or `base`),
+and returns at once with its id. Delegate when a piece of the work is bounded (its files are known, a command says it
+works) and can go on while you do something else; keep it yourself when it is a quick fix or when you would have to
+explain everything you know. One clear outcome per child, and children whose paths do not overlap.
+
+- `agent`: `claude`, `claude:opus`, `codex`, `codex:gpt-5.5`, or a team member's name. Mixing families is fine: the
+  other one reviews.
+- `prompt`: what to do and why, with what it needs to know: the child starts with nothing else.
+- The brief, every time:
+  - OWNS (`owns`): the paths and globs it may change, from the repository's root (`src/checkout/**`, `src/lib/api.ts`;
+    a folder covers what is under it).
+  - MUST NOT TOUCH (`must_not_touch`): what it must leave alone, even inside OWNS.
+  - DONE MEANS (`done_means`): a shell command that must exit 0 in its worktree (`pnpm test checkout`).
+  - RETURNS TO (`returns_to`): `lead` (the default), `orchestrator`, `you`, a member, or `task` (a comment only).
+- `task_id` when it works on a task: the result is commented there. `mode: "interactive"` runs it in a terminal in AVA
+  the user can look into, instead of headless.
+
+When the child stops, AVA checks that every file it changed is inside OWNS and outside MUST NOT TOUCH, runs DONE MEANS
+itself, and, when that passes, has an agent of the other family review the diff (Codex for Claude's work, Claude for
+Codex's), sending it back for fixes when asked. The result comes back as a message of kind `result` (`get_messages`)
+and in `list_delegations` (status, checks, DONE MEANS's last lines, the review's verdict, its branch). Merge or build on
+its branch once it passed; `cancel_delegation` stops one and the children it started. AVA warns when two live children
+own overlapping paths, and past the user's caps (review rounds, handoffs between agents) the delegation waits in the
+user's inbox. A child may delegate in turn; each level counts as a handoff.
+
 ## Shared projects
 
 A team's shared board (its project is shared in AVA) is worked on by several people's agents at once. Call

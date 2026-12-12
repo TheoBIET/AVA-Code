@@ -382,6 +382,33 @@ export function ProjectView({
     if (!background) onTab('code');
   }
 
+  /**
+   * A delegation's child asked to work in a terminal (delegations.rs): its agent in its worktree, its brief as the
+   * first prompt, in the background. `stop` closes it.
+   */
+  function startChild(child: NonNullable<MemberRun['delegation']>, stop: boolean) {
+    if (stop) {
+      for (const t of editorState.tabs) if (t.agent && t.workspace === child.workspace) editorState.close(t.path);
+      return;
+    }
+    const kind = child.agent;
+    const mode = child.access === 'full' ? ['bypassPermissions', 'full-auto'] : ['acceptEdits', 'on-request'];
+    const args = [
+      ...agentArgs(kind, mode[kind === 'claude' ? 0 : 1]),
+      ...(child.model ? ['--model', child.model] : []),
+      child.prompt,
+    ];
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editorState.openTerminal(
+      launch.args,
+      `${AGENT_NAMES[kind]} · ${child.title}`,
+      child.workspace,
+      kind,
+      child.workspace,
+      launch.conversation,
+    );
+  }
+
   /** Closes a member's terminals: its agents stop. */
   function stopMember(memberId: string) {
     for (const t of editorState.tabs) if (t.member === memberId) editorState.close(t.path);
@@ -390,6 +417,10 @@ export function ProjectView({
   // Members an agent starts or stops (lib/memberRuns.ts), done here: the terminals are this view's.
   const runRef = useRef<(run: MemberRun) => Promise<void>>(async () => {});
   runRef.current = async (run) => {
+    if (run.delegation) {
+      startChild(run.delegation, run.action === 'stop');
+      return;
+    }
     const member = project.team?.members.find((m) => m.id === run.memberId);
     if (!member) return;
     if (run.action !== 'start') stopMember(member.id);

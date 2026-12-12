@@ -348,6 +348,9 @@ pub(crate) fn fire(app: &AppHandle, automation: &Automation, task_id: Option<&st
             },
             folder: extra.folder,
             branch: extra.branch,
+            member_id: None,
+            delegation_id: None,
+            review: false,
         },
     )
 }

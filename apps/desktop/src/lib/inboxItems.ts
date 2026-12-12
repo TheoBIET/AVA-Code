@@ -9,7 +9,7 @@ import type { SessionState } from './sessionActivity';
  */
 
 /** The kinds in the order the inbox groups them: what blocks an agent first. */
-export const KINDS: InboxKind[] = ['question', 'blocker', 'ciFailed', 'stopped', 'review', 'mention'];
+export const KINDS: InboxKind[] = ['question', 'blocker', 'delegation', 'ciFailed', 'stopped', 'review', 'mention'];
 
 export const KIND_LABELS: Record<InboxKind, string> = {
   question: 'Questions',
@@ -18,6 +18,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   review: 'Ready for review',
   mention: 'Mentions',
   ciFailed: 'CI failed',
+  delegation: 'Delegations',
 };
 
 export type Grouping = 'project' | 'kind';
@@ -133,6 +134,8 @@ export function headline(item: InboxItem): string {
       return item.messageId ? `${who} wrote to you` : `${who} mentioned you`;
     case 'ciFailed':
       return item.taskKey ? `CI failed on ${item.taskKey}` : 'CI failed on a pull request';
+    case 'delegation':
+      return `${who} waits for you`;
   }
 }
 
@@ -162,6 +165,7 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   blocker: { label: 'Resolved', detail: 'Tell the bot it can go on' },
   mention: { label: 'Done', detail: 'Mark it handled' },
   ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
+  delegation: { label: 'Go on', detail: 'Let the delegation go on past its cap, or accept its work as it is' },
 };
 
 /** Where a task goes once its review is accepted: in review → waiting for merge (with a pull request) or done; work

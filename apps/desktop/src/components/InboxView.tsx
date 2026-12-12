@@ -12,6 +12,7 @@ import {
   type LucideIcon,
   MessageCircleQuestion,
   OctagonAlert,
+  Split,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -57,6 +58,7 @@ const KIND_ICONS: Record<InboxKind, LucideIcon> = {
   review: GitPullRequest,
   mention: AtSign,
   ciFailed: CircleX,
+  delegation: Split,
 };
 
 /** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
@@ -67,6 +69,7 @@ const KIND_TONE: Record<InboxKind, string> = {
   review: 'text-muted',
   mention: 'text-muted',
   ciFailed: 'text-danger',
+  delegation: 'text-warning',
 };
 
 /** The state a mark shows for each kind. */
@@ -77,6 +80,7 @@ const MARK_STATE: Record<InboxKind, AgentState> = {
   review: 'done',
   mention: 'idle',
   ciFailed: 'stopped',
+  delegation: 'waiting',
 };
 
 type Props = {
@@ -213,6 +217,16 @@ export function InboxView({ projects, actions, onOpen }: Props) {
       case 'ciFailed':
         // A new failure, on the agent's next commit, is a new item.
         if (item.url && (await fixCi(item.url))) await dismiss(item);
+        return;
+      case 'delegation':
+        if (!item.delegationId) return;
+        try {
+          await api.approveDelegation(item.delegationId);
+        } catch (e) {
+          notify.error('Couldn’t let the delegation go on', e);
+          return;
+        }
+        void reloadInbox();
     }
   }
 

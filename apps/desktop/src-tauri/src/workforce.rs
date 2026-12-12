@@ -345,7 +345,7 @@ fn calling_member(d: &Data, caller: &Caller, index: usize) -> Result<String> {
 }
 
 /// Who a message from the caller is from.
-fn sender(caller: &Caller) -> String {
+pub(crate) fn sender(caller: &Caller) -> String {
     if caller.lead() {
         LEAD.into()
     } else if caller.orchestrator() {
@@ -799,6 +799,7 @@ pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, 
                     action: RunAction::Start,
                     by: if caller.lead() { "Lead" } else { "Orchestrator" }.into(),
                     unless_running: true,
+                    delegation: None,
                 },
             );
         }
@@ -811,7 +812,10 @@ pub(crate) const ORCHESTRATOR_ROLE: &str = "You are this project's orchestrator 
     to members (giving one starts the member in a session of its own), start, stop and restart members \
     (start_member, stop_member), and write to the other boards the user linked to this one. Members report to you and \
     to the lead: read get_messages. Split the work into tasks, give each to the right member, follow them through, and \
-    leave the code to the members unless asked.";
+    leave the code to the members unless asked. For a well-bounded piece of code, delegate_task starts a child agent \
+    (claude, codex, claude:opus, codex:gpt-5.5, or a member) in a worktree of its own, with a brief: OWNS (the paths it \
+    may change), MUST NOT TOUCH, DONE MEANS (a shell command that must exit 0) and RETURNS TO. AVA checks the brief, \
+    has another model family review the work, and sends you the result; give two children paths that do not overlap.";
 
 /// What the lead is told it is (whoami, and its system prompt in Home's chat and Home's runs).
 pub(crate) const LEAD_ROLE: &str = "You are the user's lead in AVA Code: their own agent, started from AVA's Home, \
@@ -819,7 +823,11 @@ pub(crate) const LEAD_ROLE: &str = "You are the user's lead in AVA Code: their o
     change tasks, bots and teams, give tasks to members (giving one starts the member in a session of its own), start, \
     stop and restart members (start_member, stop_member), and write to every board the user lets you. Members report \
     to you (`lead`): read get_messages. Answer the user, keep the work moving to their review, and leave the code to \
-    the members unless asked.";
+    the members unless asked. For a well-bounded piece of code, delegate_task starts a child agent (claude, codex, \
+    claude:opus, codex:gpt-5.5, or a member) in a worktree of its own off your branch, with a brief: OWNS (the paths it \
+    may change), MUST NOT TOUCH, DONE MEANS (a shell command that must exit 0) and RETURNS TO. AVA checks the brief \
+    when it ends, has another model family review the work, and sends you the result (get_messages, \
+    list_delegations); give two children paths that do not overlap.";
 
 /// The messages the orchestrator reads: the ones to it, and the ones to the lead (members report to the lead by
 /// default).
@@ -849,6 +857,9 @@ pub(crate) struct MemberRun {
     pub by: String,
     /// Started by an assignment: not when the member already has an agent open.
     pub unless_running: bool,
+    /// A delegation's child asked to run in a terminal (delegations.rs), or to stop: the UI opens or closes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<crate::delegations::Open>,
 }
 
 /// Starts, restarts or stops a member, for the lead, an orchestrator or the user's own agents: checked here, done by the
@@ -871,6 +882,10 @@ fn run_member(
         return Ok("This member already runs: send it a message (send_message), or restart it (restart).".into());
     }
     app.emit(MEMBER_RUN_EVENT, &run).map_err(|e| e.to_string())?;
+    // Stopping a lead stops the children it delegated to.
+    if run.action == RunAction::Stop {
+        crate::delegations::cancel_led_by(app, &run.project_id, &run.member_id, "Its lead was stopped.");
+    }
     // The start goes through the watchdog like any other: when it will wait, the caller hears it now.
     if run.action != RunAction::Stop
         && let Some((why, ahead)) = crate::watchdog::would_wait(app)
@@ -911,6 +926,7 @@ fn member_run(
                 action,
                 by: board::actor(d, caller),
                 unless_running: false,
+                delegation: None,
             };
             return Ok((run, format!("Stopping {name}'s agents.")));
         }
@@ -948,6 +964,7 @@ fn member_run(
             action,
             by: board::actor(d, caller),
             unless_running: false,
+            delegation: None,
         };
         Ok((run, said))
     }

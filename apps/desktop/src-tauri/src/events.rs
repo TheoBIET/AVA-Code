@@ -147,6 +147,12 @@ pub fn record(app: &AppHandle, event: NewEvent) {
     let Some(events) = app.try_state::<Events>() else {
         return;
     };
+    // An interactive delegation's child whose agent ends: AVA checks its brief.
+    if event.kind == "ended"
+        && let Some(cwd) = event.cwd.as_deref()
+    {
+        crate::delegations::agent_ended(app, cwd);
+    }
     let event = events.push(event);
     let _ = app.emit("agent-event", &event);
 }

@@ -63,8 +63,11 @@ import {
   type AutomationRecord,
   type PullCi,
   type Run,
+  type Delegation,
+  DELEGATIONS_CHANGED,
 } from './api';
 import { defaultSpec, isScheduled, nextAfter } from './automations';
+import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
@@ -89,6 +92,7 @@ import {
   sampleSessions,
   sampleTexts,
 } from './sampleData';
+import { sampleDelegations } from './sampleDelegations';
 import {
   SAMPLE_EDITOR_KEYBINDINGS,
   SAMPLE_INSTALLED_THEMES,
@@ -1141,6 +1145,12 @@ const sampleScm: Scm = {
 
 let demoAutomations: AutomationRecord[] = sampleAutomations();
 let demoRuns: Run[] = sampleRuns();
+/** The delegations of the preview: Halden Store's lead and its children. */
+let demoDelegations: Delegation[] = sampleDelegations();
+function changeDelegation(id: string, change: (d: Delegation) => Delegation) {
+  demoDelegations = demoDelegations.map((d) => (d.id === id ? change(d) : d));
+  window.dispatchEvent(new Event(DELEGATIONS_CHANGED));
+}
 
 /** An automation as listed: when it is due (as automations.rs says it) and its last run. */
 function automationView(automation: AutomationRecord): Automation {
@@ -2638,6 +2648,19 @@ const sampleBackend: Backend = {
   },
   stopAgentProcess: async () => {},
   listRuns: async (projectId) => demoRuns.filter((r) => projectId === null || r.projectId === projectId).reverse(),
+  listDelegations: async (projectId) => {
+    const list = demoDelegations.filter((d) => projectId === null || d.projectId === projectId);
+    return structuredClone({ delegations: list, stats: delegationStats(list) });
+  },
+  cancelDelegation: async (id) => {
+    changeDelegation(id, (d) => ({ ...d, status: 'cancelled', endedAt: Date.now(), reason: 'Cancelled by you.' }));
+  },
+  verifyDelegation: async (id) => {
+    changeDelegation(id, (d) => ({ ...d, status: 'verifying' }));
+  },
+  approveDelegation: async (id) => {
+    changeDelegation(id, (d) => ({ ...d, status: 'queued', handoffs: 0, reason: null, pausedAt: null }));
+  },
   startRun: async (projectId, taskId, title, spec) =>
     demoRun({ projectId, taskId, automationId: null, title: title || 'Run' }, spec),
   cancelRun: async (id) => {

@@ -14,6 +14,29 @@
   Still open: a teammate's delete wins over unsent local edits of that task; the order PUT replaces the server's
   whole order, so a task added between our pull and push lands last.
 
+- Delegations (board task "delegate_task", learned from T3 Code's software factory; `delegations.rs`,
+  `lib/delegations.ts`, `lib/delegationItems.ts`, `team/DelegationsPanel.tsx`). Three tools on the boards' server for
+  the lead, orchestrators and the user's agents (not members): `delegate_task` (`agent`: `claude`, `claude:opus`,
+  `codex`, `codex:gpt-5.5` or a member; `prompt`; the brief as fields `owns` / `must_not_touch` / `done_means` /
+  `returns_to` or as text `brief`, parsed by `parse_brief`; `task_id`, `base`, `mode` headless|interactive, `access`,
+  `timeout_minutes`), `list_delegations`, `cancel_delegation`. A delegation (`Data::delegations`, 60 finished kept per
+  project, `delegations-changed`) makes a session off the lead's branch (`X-Ava-Branch`, now also set on headless
+  runs; `sessions::session_for_delegation`), records its start commit, and runs the child headless through runs.rs
+  (`NewRun::delegation_id`/`member_id`/`review`; `runs::carry_out` calls `delegations::run_finished`) or opens a
+  terminal through `member-run` (`MemberRun::delegation`, `ProjectView.startChild`; it ends on the agent's `ended`
+  event, or "Check its brief now"). At the end AVA lists changed files (`git diff --name-only <start>` + untracked),
+  checks them against OWNS / MUST NOT TOUCH (`covers`: path-anchored globs, `*`, `?`, `**`, a pattern covers what is
+  under it), runs DONE MEANS (`sh -c`, 20 min, last 40 lines), then, if `team.crossReview` (default on), a read-only
+  review by the other family with the diff in its prompt, ending on `VERDICT: approve|changes`; changes → a fix round
+  in the same worktree. Caps `team.maxReviewRounds` (2) and `team.maxHandoffs` (3: a delegation 1, a child's child
+  +1, a fix round +1) → status `needsYou`, an inbox item (kind `delegation`, Decide "Go on" = `approve_delegation`).
+  The result goes to RETURNS TO as a `result` message and a comment on its task. Overlapping OWNS between live
+  children are warned in the tool's answer and the UI. A child's question in the inbox says "(via <lead>)".
+  `stop_member` cancels the member's children; cancelling cascades to grandchildren. UI: children nest under their
+  lead's session in the sidebar (or under a lead row for Home's lead), with their state; Team › Delegations (numbers,
+  brief, checks, review); Settings › Sessions › Delegations. Not yet: Home chat's stop cancelling its children, a
+  Codex interactive child ending on its own (Codex sends no end event), resuming the child's conversation on a fix
+  round (a fresh run with the findings), merging a passed child's branch from AVA.
 - Hermes removed (2026-12-12; PRODUCT.md › Choices). What it did is the user's own agent now. **Home › Chat**
   (`HomeChat.tsx`, `home_chat.rs`): the lead, Claude Code or Codex picked per conversation with its account and folder
   (the home folder by default), on the projects' chat (`ChatPane` with `home`, `chat_open` with an empty project and an
