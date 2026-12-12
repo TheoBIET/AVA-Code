@@ -247,13 +247,13 @@ fn set(doc: &mut Doc, id: &str, attr: &str, value: &Value) -> Result<Vec<Change>
         "parent" | "children" => {
             return Err(format!(
                 "\"{attr}\" cannot be set; move the node to change where it sits."
-            ))
+            ));
         }
         _ if !ATTRS.contains(&attr) => {
             return Err(format!(
                 "Unknown attribute \"{attr}\". Known attributes: {}.",
                 ATTRS.join(", ")
-            ))
+            ));
         }
         _ => {}
     }
