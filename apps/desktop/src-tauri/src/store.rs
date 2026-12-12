@@ -224,6 +224,8 @@ pub struct ServiceIcon {
 pub struct Store {
     path: PathBuf,
     data: Mutex<Data>,
+    /// Bumped after every successful save: readers tell whether the data changed since they last looked.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Store {
@@ -242,7 +244,13 @@ impl Store {
         Ok(Self {
             path,
             data: Mutex::new(data),
+            generation: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// How many times the data was saved: changes whenever it changes.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The app data folder the file is in.
@@ -260,6 +268,7 @@ impl Store {
         let out = f(&mut data)?;
         self.save(&data)
             .map_err(|e| format!("could not save {}: {e}", self.path.display()))?;
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(out)
     }
 

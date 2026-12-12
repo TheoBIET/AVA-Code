@@ -140,6 +140,9 @@ struct Live {
     refused: BTreeMap<String, (Map<String, Value>, RefusedChange)>,
     /// The server no longer knows the project: listen again only after this.
     gone_until: Option<Instant>,
+    /// The store's generation the last whole push saw, while nothing came from the server since: the board then has
+    /// nothing to send until the store changes, and an idle pass skips the diff.
+    pushed: Option<u64>,
 }
 
 enum Msg {
@@ -571,6 +574,11 @@ fn changed(app: &impl Host, project_id: &str) {
 }
 
 fn handle(app: &impl Host, msg: Msg) {
+    // Whatever the server said may change what there is to send: the next push diffs again.
+    let (Msg::Snapshot(id, _) | Msg::Event(id, _) | Msg::Offline(id, _) | Msg::Gone(id, _) | Msg::Removed(id)) = &msg;
+    if let Some(entry) = live().get_mut(id) {
+        entry.pushed = None;
+    }
     match msg {
         Msg::Snapshot(id, snapshot) => apply_snapshot(app, &id, &snapshot),
         Msg::Event(id, event) => apply_event(app, &id, &event),
@@ -947,6 +955,8 @@ const MAX_CHANGE_BYTES: usize = 2 * 1024 * 1024 - 4096;
 
 /// Sends the board's local changes: changed and new tasks, deleted ones, the order.
 fn push(app: &impl Host, id: &str, link: &SharedLink) {
+    // Read before the tasks: a save in between only means one more diff next time.
+    let generation = app.store().generation();
     let (login, mirror, order, refused) = {
         let map = live();
         let Some(entry) = map.get(id) else { return };
@@ -955,6 +965,10 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             return;
         }
         if entry.push_retry.is_some_and(|(at, _)| Instant::now() < at) {
+            return;
+        }
+        // Nothing changed here or came from the server since the last whole push: nothing to send.
+        if entry.pushed == Some(generation) {
             return;
         }
         (
@@ -1079,6 +1093,7 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         let Some(entry) = map.get_mut(id) else { return };
         entry.push_retry = None;
         entry.refused = still_refused;
+        entry.pushed = Some(generation);
         show_refused(entry)
     };
     if shown {
@@ -2682,5 +2697,29 @@ mod shared_tests {
             refused.starts_with("Already claimed by codex · bob on feat/x"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn an_idle_pass_skips_the_diff() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        push(&host, &id, &link);
+        let task_id = task(&host, &id).unwrap().id;
+        let stale = |title: &str| {
+            live().get_mut(&id).unwrap().mirror.get_mut(&task_id).unwrap()["title"] = json!(title);
+        };
+        let mirrored = || live()[&id].mirror[&task_id]["title"].clone();
+        // A mirror off from the board would be sent, were the board diffed: it is not, nothing changed here.
+        stale("Stale");
+        push(&host, &id, &link);
+        assert_eq!(mirrored(), "Stale", "an idle pass sends nothing");
+        // A save makes the next pass diff again.
+        host.store().write(|_| Ok(())).unwrap();
+        push(&host, &id, &link);
+        assert_eq!(mirrored(), "Cart", "the server's answer");
     }
 }
