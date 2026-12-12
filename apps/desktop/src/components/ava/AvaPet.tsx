@@ -6,7 +6,7 @@ import type { AvaState } from '@/lib/avaState';
 import { AvaRig, type AvaRigHandle } from './AvaRig';
 
 /** Under this size an AVA is a still mark: there is no room to see it move. */
-const ANIMATED_FROM = 44;
+const ANIMATED_FROM = 40;
 
 /** The faces a still mark takes from its state. */
 const FACES: Partial<Record<AvaState, Parameters<typeof expressionEyes>[1]>> = {

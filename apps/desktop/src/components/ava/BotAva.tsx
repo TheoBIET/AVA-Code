@@ -23,7 +23,7 @@ export function BotAvaProvider({ children }: { children: ReactNode }) {
   return (
     <BotAvaContext
       value={(bot, size, activity) => (
-        <AvaPet look={lookOfBot(bot, bot.id)} state={STATES[activity]} size={Math.round(size * 0.9)} />
+        <AvaPet look={lookOfBot(bot, bot.id)} state={STATES[activity]} size={Math.round(size * 0.96)} />
       )}
     >
       {children}
