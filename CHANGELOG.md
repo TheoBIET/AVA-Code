@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.2 (2026-12-12)
+
+- **AVA in 3D, everywhere**: the old flat AVA icons and the Flat / 3D switch are gone. The app icon (Dock, Finder), the Home button, the favicon and the sync console are the 3D AVA; a flat icon you had chosen loads as the 3D AVA.
+- **A much bigger AVA kit**: Settings › Appearance › App icon › Customize has 56 bodies (colours, gradients, patterns, materials), 16 eyes, 20 backgrounds and 103 accessories in seven groups (head, face, ears, neck, torso, in hand, around), colour variants as swatches, and 48 ready-made icons.
+- **Discord shows your AVA**: the rich presence picture is the icon you picked (the original AVA for one you built yourself).
+- **Sidebar**: no more New session button in a project (start one from the sessions' +).
+
 ## 0.6.0-exp.1 (2026-12-12)
 
 - **No more "A" logo**: AVA, the character, is the app's icon (Dock, Finder, every size), the Home button, About, update notices, the console, Discord and the demo. Settings › Appearance › App icon drops the Classic "A" icons; the Gallery pictures and your own backgrounds now carry AVA on top. A saved "A" icon loads as its AVA equivalent.
