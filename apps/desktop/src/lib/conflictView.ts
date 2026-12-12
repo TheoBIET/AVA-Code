@@ -2,13 +2,18 @@ import {
   EditorSelection,
   type EditorState,
   type Extension,
+  Facet,
   type Range,
   StateEffect,
   StateField,
 } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 
+import { runCommand } from './commands';
 import { type Conflict, lineDiff, parseConflicts, type Resolution, resolution } from './conflicts';
+
+/** True in the merge editor's result pane: no button to open the merge editor there. */
+export const inMergeEditor = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
 
 /** The file's conflicts, read again on every edit. */
 const conflictsField = StateField.define<Conflict[]>({
@@ -136,6 +141,14 @@ class Actions extends WidgetType {
         view.dispatch({ effects: toggleCompare.of(this.from) }),
       ),
     );
+    if (!view.state.facet(inMergeEditor)) {
+      bar.append(
+        dot(),
+        button('Open in merge editor', 'Current, result and incoming side by side', () =>
+          runCommand('openMergeEditor'),
+        ),
+      );
+    }
     return bar;
   }
   override ignoreEvent() {

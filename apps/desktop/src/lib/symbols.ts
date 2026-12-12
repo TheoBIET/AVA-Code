@@ -14,6 +14,22 @@ export type FileSymbol = {
 /** A symbol of the whole workspace, from the language server: its file (absolute) and line. */
 export type WorkspaceSymbol = { name: string; kind: string; container: string | null; path: string; line: number };
 
+// Each open file's editor, by path (the last one made, when a file is open in two groups): the Outline reads it.
+const fileViews = new Map<string, EditorView>();
+const viewListeners = new Set<() => void>();
+
+/** A file's editor was made (`view`) or went (null, with the one that went). */
+export function trackFileView(path: string, view: EditorView | null, gone?: EditorView | null) {
+  if (view) fileViews.set(path, view);
+  else if (fileViews.get(path) === gone) fileViews.delete(path);
+  for (const listener of viewListeners) listener();
+}
+export const fileView = (path: string) => fileViews.get(path) ?? null;
+export function onFileViews(listener: () => void): () => void {
+  viewListeners.add(listener);
+  return () => viewListeners.delete(listener);
+}
+
 // The editor last focused: the palette's symbols are this file's.
 let focused: EditorView | null = null;
 export function noteFocus(view: EditorView) {

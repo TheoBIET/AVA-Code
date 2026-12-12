@@ -18,7 +18,7 @@ import {
   openLintPanel,
   setDiagnostics,
 } from '@codemirror/lint';
-import { unifiedMergeView } from '@codemirror/merge';
+import { getChunks, getOriginalDoc, unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, type Extension, Text, Transaction } from '@codemirror/state';
 import {
@@ -34,6 +34,7 @@ import {
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
+import type { LineChange } from '@/lib/api';
 import { codeActions, hasCodeActions, openCodeActionsAt } from '@/lib/codeActions';
 import { mergeConflicts } from '@/lib/conflictView';
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
@@ -45,7 +46,8 @@ import {
   optionExtensions,
 } from '@/lib/editorOptions';
 import { type GhostSource, ghostText } from '@/lib/ghostText';
-import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
+import { type BlameLine, blameCard, gitGutter, inlineBlame } from '@/lib/gitGutter';
+import { chunkLines } from '@/lib/hunks';
 import { installState, type LspSession, languageServer, lspDiagnostics, onInstalls, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
 
@@ -224,6 +226,7 @@ export function CodeEditor({
   complete,
   original,
   controls = 'review',
+  onChunk,
   lsp,
   onLsp,
   options,
@@ -237,8 +240,13 @@ export function CodeEditor({
   text: string;
   /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
   original?: string;
-  /** The buttons on each change of a diff: accept or reject (a proposal), revert only (git), or none. */
-  controls?: 'review' | 'revert' | 'none';
+  /**
+   * The buttons on each change of a diff: accept or reject (a proposal), revert only (git), stage and revert (git's
+   * working tree), unstage (git's staged changes), or none.
+   */
+  controls?: 'review' | 'revert' | 'stage' | 'unstage' | 'none';
+  /** A change's Stage or Unstage button, with the change as lines from the original text to this one. */
+  onChunk?: (view: EditorView, change: LineChange) => void;
   /** The project whose language server this file talks to: hover, definition, completion, live problems. */
   lsp?: string;
   /** What the language server for this file is: running, missing (and how to install it), or none. */
@@ -247,8 +255,16 @@ export function CodeEditor({
   options?: EditorOptions;
   /** What `.editorconfig` says for this file: its indentation wins. */
   editorConfig?: EditorConfig | null;
-  /** Git in the editor: the staged text the gutter compares with, who changed a line, the file's changes. */
-  git?: { base: string | null; blame: ((line: number) => Promise<BlameLine | null>) | null; onChanges: () => void };
+  /**
+   * Git in the editor: the staged text the gutter compares with, who changed a line, the file's changes, and staging
+   * one change of the editor's text (the peek's Stage).
+   */
+  git?: {
+    base: string | null;
+    blame: ((line: number) => Promise<BlameLine | null>) | null;
+    onChanges: () => void;
+    stage: ((change: LineChange, text: string) => Promise<void>) | null;
+  };
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -276,7 +292,13 @@ export function CodeEditor({
     const g = gitRef.current;
     if (!g || readOnly) return [];
     return [
-      g.base === null ? [] : gitGutter(g.base, () => gitRef.current?.onChanges()),
+      blameCard,
+      g.base === null
+        ? []
+        : gitGutter(g.base, () => ({
+            stage: gitRef.current?.stage ?? null,
+            onChanges: () => gitRef.current?.onChanges(),
+          })),
       g.blame ? inlineBlame((line) => gitRef.current?.blame?.(line) ?? Promise.resolve(null)) : [],
     ];
   };
@@ -297,8 +319,8 @@ export function CodeEditor({
       ),
     );
   };
-  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
-  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
+  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete, onChunk });
+  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete, onChunk };
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
@@ -344,7 +366,13 @@ export function CodeEditor({
           : [
               unifiedMergeView({
                 original,
-                mergeControls: { review: true, revert: revertControl, none: false }[controls],
+                mergeControls: {
+                  review: true,
+                  revert: revertControl,
+                  stage: gitControl('Stage', true, (view, change) => callbacks.current.onChunk?.(view, change)),
+                  unstage: gitControl('Unstage', false, (view, change) => callbacks.current.onChunk?.(view, change)),
+                  none: false,
+                }[controls],
                 gutter: true,
                 highlightChanges: true,
               }),
@@ -498,6 +526,39 @@ function revertControl(type: 'accept' | 'reject', action: (e: MouseEvent) => voi
   button.title = 'Revert this change';
   button.onmousedown = action;
   return button;
+}
+
+/**
+ * A git diff's buttons on a change, for staging: Stage (or Unstage) sends the change as lines; Revert, when `revert`,
+ * puts the original text back in the editor.
+ */
+function gitControl(label: string, revert: boolean, run: (view: EditorView, change: LineChange) => void) {
+  return (type: 'accept' | 'reject', action: (e: MouseEvent) => void): HTMLElement => {
+    const button = document.createElement('button');
+    if (type === 'reject') {
+      if (!revert) {
+        button.hidden = true;
+        return button;
+      }
+      button.name = 'reject';
+      button.textContent = 'Revert';
+      button.title = 'Revert this change in the file';
+      button.onmousedown = action;
+      return button;
+    }
+    button.name = 'accept';
+    button.textContent = label;
+    button.title = `${label} this change`;
+    button.onmousedown = (event) => {
+      event.preventDefault();
+      const view = EditorView.findFromDOM(button);
+      if (!view) return;
+      const pos = view.posAtDOM(button);
+      const chunk = getChunks(view.state)?.chunks.find((c) => pos >= c.fromB && pos <= Math.max(c.fromB, c.toB));
+      if (chunk) run(view, chunkLines(chunk, getOriginalDoc(view.state), view.state.doc));
+    };
+    return button;
+  };
 }
 
 /** CodeMirror's keys, less the ones AVA uses: ⇧⌘\ splits the editor down (CodeMirror's is "go to the bracket"). */

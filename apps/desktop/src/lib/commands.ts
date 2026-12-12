@@ -81,6 +81,14 @@ export type CommandId =
   | 'previousConflict'
   | 'acceptAllCurrent'
   | 'acceptAllIncoming'
+  | 'openMergeEditor'
+  | 'nextChange'
+  | 'previousChange'
+  | 'stageSelectedRanges'
+  | 'blameLine'
+  | 'toggleInlineBlame'
+  | 'fileTimeline'
+  | 'gitGraph'
   | 'toggleWordWrap'
   | 'reopenClosedEditor'
   | 'navigateBack'
@@ -231,6 +239,14 @@ export const COMMANDS: Command[] = [
   { id: 'previousConflict', label: 'Go to the previous merge conflict', group: 'Editor', keys: ['alt+shift+f7'] },
   { id: 'acceptAllCurrent', label: 'Merge conflicts: accept all current', group: 'Editor', keys: [] },
   { id: 'acceptAllIncoming', label: 'Merge conflicts: accept all incoming', group: 'Editor', keys: [] },
+  { id: 'openMergeEditor', label: 'Merge conflicts: open in the merge editor', group: 'Editor', keys: [] },
+  { id: 'nextChange', label: 'Go to the next change', group: 'Editor', keys: ['alt+f5'] },
+  { id: 'previousChange', label: 'Go to the previous change', group: 'Editor', keys: ['alt+shift+f5'] },
+  { id: 'stageSelectedRanges', label: 'Git: stage the selected lines', group: 'Editor', keys: [] },
+  { id: 'blameLine', label: 'Git: who changed this line (blame)', group: 'Editor', keys: [] },
+  { id: 'toggleInlineBlame', label: 'Git: show or hide inline blame', group: 'Editor', keys: [] },
+  { id: 'fileTimeline', label: "Git: the file's timeline", group: 'Files', keys: [] },
+  { id: 'gitGraph', label: 'Git: the commit graph', group: 'Files', keys: [] },
   { id: 'toggleWordWrap', label: 'Turn word wrap on or off', group: 'Editor', keys: ['alt+z'] },
   { id: 'reopenClosedEditor', label: 'Reopen closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
