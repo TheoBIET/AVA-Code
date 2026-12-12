@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde::Serialize;
 
@@ -45,7 +45,11 @@ pub fn read_repo_tokens(root: &Path, theme_files: &[String]) -> RepoTokens {
     files.sort();
     files.dedup();
     let mut out = RepoTokens::default();
+    let canonical_root = root.canonicalize().ok();
     for file in files {
+        if !stays_inside(root, canonical_root.as_deref(), &file) {
+            continue;
+        }
         let Ok(css) = fs::read_to_string(root.join(&file)) else {
             continue;
         };
@@ -56,6 +60,22 @@ pub fn read_repo_tokens(root: &Path, theme_files: &[String]) -> RepoTokens {
     }
     out.classes = tailwind_classes(&out.light, &out.dark);
     out
+}
+
+/// Whether `file` is a path below `root`: relative, without `..`, and (symlinks followed) still inside the root. The
+/// design file is writable by agents, so its `theme_files` are not trusted.
+fn stays_inside(root: &Path, canonical_root: Option<&Path>, file: &str) -> bool {
+    let relative = Path::new(file);
+    if !relative
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return false;
+    }
+    match (canonical_root, root.join(relative).canonicalize()) {
+        (Some(base), Ok(path)) => path.starts_with(base),
+        _ => false,
+    }
 }
 
 /// The CSS files below `root` that hold a theme (`:root`, `@theme` or `.dark`), as relative paths.
@@ -132,19 +152,27 @@ fn has_dark_class(selector: &str) -> bool {
     })
 }
 
+/// Whether `selector` is exactly a dark theme switch: `.dark`, `:root.dark`, `html.dark`, `.dark:root` or a
+/// `data-theme` dark attribute, optionally on `:root` / `html`. Descendant selectors (`.dark .card`) are not.
+fn is_dark_selector(selector: &str) -> bool {
+    let rest = selector
+        .strip_prefix(":root")
+        .or_else(|| selector.strip_prefix("html"))
+        .unwrap_or(selector);
+    matches!(
+        rest,
+        ".dark" | ".dark:root" | "[data-theme=\"dark\"]" | "[data-theme='dark']" | "[data-theme=dark]"
+    ) || selector == ".dark:root"
+}
+
 /// The theme a rule's selector list names, if any.
 fn selector_mode(prelude: &str, in_dark_media: bool) -> Option<Mode> {
     let mut mode = None;
     for selector in prelude.split(',').map(str::trim) {
-        let squeezed: String = selector.chars().filter(|c| !c.is_whitespace()).collect();
-        let dark = has_dark_class(&squeezed)
-            || squeezed.contains("[data-theme=\"dark\"]")
-            || squeezed.contains("[data-theme='dark']")
-            || squeezed.contains("[data-theme=dark]");
-        if dark {
+        if is_dark_selector(selector) {
             return Some(Mode::Dark);
         }
-        if squeezed == ":root" || squeezed == "html" || squeezed.starts_with("@theme") {
+        if selector == ":root" || selector == "html" || selector.starts_with("@theme") {
             mode = Some(if in_dark_media { Mode::Dark } else { Mode::Light });
         }
     }
@@ -165,8 +193,26 @@ pub fn parse_css_vars(css: &str) -> (Vars, Vars) {
     let mut stack: Vec<Block> = Vec::new();
     let mut buf = String::new();
     let mut parens = 0usize;
+    // The quote of the string being read, and whether the last character was a backslash inside it.
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
     for c in css.chars() {
+        if let Some(q) = quote {
+            buf.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
         match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                buf.push(c);
+            }
             '(' => {
                 parens += 1;
                 buf.push(c);
@@ -421,5 +467,45 @@ mod tests {
         let picked = read_repo_tokens(&dir, &["node_modules/lib/theme.css".to_string()]);
         assert_eq!(picked.light["primary"], "blue");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_files_outside_root_refused() {
+        let base = std::env::temp_dir().join(format!("ava-tokens-out-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(base.join("x.css"), ":root { --x: 1; }").unwrap();
+        fs::write(root.join("ok.css"), ":root { --y: 2; }").unwrap();
+        let outside = base.join("x.css").to_string_lossy().into_owned();
+        let files = ["../x.css".to_string(), outside, "ok.css".to_string()];
+        let tokens = read_repo_tokens(&root, &files);
+        assert_eq!(tokens.files, vec!["ok.css"]);
+        assert!(!tokens.light.contains_key("x"));
+        assert_eq!(tokens.light["y"], "2");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn strings_do_not_break_blocks() {
+        for css in [
+            ".a{content:\"{\";}\n:root{--x:1}",
+            ".a{content:\"(\";}\n:root{--x:1}",
+            ".a{content:'\\'}';}\n:root{--x:1}",
+        ] {
+            let (light, _) = parse_css_vars(css);
+            assert_eq!(light.get("x").map(String::as_str), Some("1"), "{css}");
+        }
+    }
+
+    #[test]
+    fn dark_descendant_selectors_ignored() {
+        let (light, dark) =
+            parse_css_vars(".dark .card{--c:1}\n.dark\\:bg-x{--d:1}\n:root.dark{--e:2}\nhtml.dark{--f:3}");
+        for name in ["c", "d"] {
+            assert!(!light.contains_key(name) && !dark.contains_key(name));
+        }
+        assert_eq!(dark["e"], "2");
+        assert_eq!(dark["f"], "3");
     }
 }
