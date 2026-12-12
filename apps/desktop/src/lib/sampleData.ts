@@ -795,6 +795,27 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: 'Apple Pay button on the payment step',
       ago: 9 * 60_000,
     }),
+    // The Stripe Elements session's children (lib/sampleDelegations.ts): they nest under it.
+    session('halden-store', '3-D Secure challenge', 'codex', {
+      taskId: 't1c',
+      ahead: 2,
+      subject: '3-D Secure: handleNextAction on requires_action',
+      ago: 80 * 60_000,
+      base: 'stripe-elements',
+    }),
+    session('halden-store', 'Wallet buttons', 'claude', {
+      changes: 4,
+      subject: 'Express Checkout buttons above the Payment Element',
+      ago: 2 * 60_000,
+      base: 'stripe-elements',
+    }),
+    session('halden-store', 'Payment error messages', 'codex', {
+      changes: 3,
+      ahead: 1,
+      subject: 'Decline codes mapped to the design doc copy',
+      ago: 31 * 60_000,
+      base: 'stripe-elements',
+    }),
     session('halden-store', 'Partial refunds', 'codex', {
       taskId: 't3',
       changes: 1,
@@ -1571,6 +1592,7 @@ export function sampleInbox(): InboxItem[] {
     folder: null,
     url: null,
     messageId: null,
+    account: null,
     snoozedUntil: null,
     ...extra,
   });
@@ -1635,6 +1657,19 @@ export function sampleInbox(): InboxItem[] {
         who: agent('codex'),
         folder: `${SESSIONS}/halden-store/partial-refunds`,
         url: 'https://github.com/halden/payments-api/pull/91',
+      },
+    ),
+    item(
+      'limit:idempotency-keys',
+      'limitHit',
+      'sample-checkout',
+      't2',
+      36 * minute,
+      'You’ve hit your limit · resets 6pm (Europe/Paris)',
+      {
+        who: agent('claude'),
+        folder: `${SESSIONS}/halden-store/idempotency-keys`,
+        account: 'claude-default',
       },
     ),
     item(

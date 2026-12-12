@@ -8,6 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
 import { useSettingValue } from '@/lib/appearance';
 import { terminalLinksInBrowser } from '@/lib/browserNav';
 import { type DemoTerminal, playDemoTerminal } from '@/lib/demoTerminal';
@@ -26,6 +27,7 @@ import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
 import { LaunchWaiting } from './LaunchWaiting';
+import { LimitBanner } from './LimitHandover';
 import { useOverlay } from './Overlay';
 
 type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
@@ -162,6 +164,7 @@ export function TerminalPane({
   command,
   agent,
   member = null,
+  account = null,
   tab,
   dir,
   workspace,
@@ -175,6 +178,8 @@ export function TerminalPane({
   agent: string | null;
   /** The team member the agent runs as. */
   member?: string | null;
+  /** The agent's account, when not the project's or the active one. */
+  account?: string | null;
   /** The tab's key, to find its process (stopTerminal). */
   tab?: string;
   dir: string | null;
@@ -235,6 +240,8 @@ export function TerminalPane({
   openLinksRef.current = openLinksInBrowser;
   const titleRef = useRef(onTitle);
   titleRef.current = onTitle;
+  const limits = useLimitHits();
+  const limit = agent && workspace ? limits.get(workspace) : undefined;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   useEffect(() => {
@@ -410,6 +417,7 @@ export function TerminalPane({
         },
         member,
         decided.ticket,
+        account,
       ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
@@ -558,6 +566,7 @@ export function TerminalPane({
 
   return (
     <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
+      {limit && <LimitBanner hit={limit} projectId={projectId} />}
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
       <div

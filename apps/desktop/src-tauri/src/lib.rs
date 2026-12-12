@@ -21,6 +21,7 @@ mod copilot;
 mod cover;
 mod cursor;
 mod cursor_usage;
+mod delegations;
 mod design;
 mod discord;
 mod docker;
@@ -38,6 +39,7 @@ mod inbox;
 mod inline_edit;
 mod integrations;
 mod launch;
+mod limits;
 mod lint;
 mod logging;
 mod lsp;
@@ -48,6 +50,7 @@ mod manifest;
 mod mcp;
 mod memory;
 mod memory_graph;
+mod memory_import;
 mod pricing;
 mod profile;
 mod projects;
@@ -292,6 +295,7 @@ pub fn run() {
             app.manage(watchdog::Watchdog::start(app.handle().clone(), settings_file));
             // Runs left unfinished by the last launch end; the scheduler starts automations from now on.
             runs::recover(&app.state::<store::Store>());
+            delegations::recover(&app.state::<store::Store>());
             automations::start(app.handle().clone());
             // The checks of the pull requests agents work on.
             ci::start(app.handle().clone());
@@ -328,6 +332,10 @@ pub fn run() {
             runs::start_run,
             runs::cancel_run,
             runs::run_transcript,
+            delegations::list_delegations,
+            delegations::cancel_delegation,
+            delegations::verify_delegation,
+            delegations::approve_delegation,
             automations::list_automations,
             automations::save_automation,
             automations::set_automation_enabled,
@@ -596,6 +604,10 @@ pub fn run() {
             home_chat::home_chat_delete,
             memory::pick_vault,
             memory::project_memory,
+            memory_import::claude_memories,
+            memory_import::import_claude_memories,
+            limits::limit_fallbacks,
+            limits::limit_handover,
             memory::read_note,
             memory::write_note,
             memory::vault_notes,

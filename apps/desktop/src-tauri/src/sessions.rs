@@ -339,6 +339,32 @@ pub(crate) fn session_for_run(
     task_id: Option<&str>,
     agent: AgentKind,
 ) -> Result<Session> {
+    session_off(store, project_id, name, task_id, agent, None, None)
+}
+
+/// A new session for a delegation's child (delegations.rs): as `session_for_run`, off `base` (the lead's branch) when
+/// given, and run by `member_id` when the child is a team member. Blocking: git runs here.
+pub(crate) fn session_for_delegation(
+    store: &Store,
+    project_id: &str,
+    name: &str,
+    task_id: Option<&str>,
+    agent: AgentKind,
+    base: Option<String>,
+    member_id: Option<String>,
+) -> Result<Session> {
+    session_off(store, project_id, name, task_id, agent, base, member_id)
+}
+
+fn session_off(
+    store: &Store,
+    project_id: &str,
+    name: &str,
+    task_id: Option<&str>,
+    agent: AgentKind,
+    base: Option<String>,
+    member_id: Option<String>,
+) -> Result<Session> {
     let (roots, _) = roots_of(store, project_id)?;
     let task_service = task_id.and_then(|id| {
         store.read(|d| {
@@ -351,7 +377,7 @@ pub(crate) fn session_for_run(
     });
     let root = pick(&roots, None, task_service.as_deref())?;
     let (service_id, root) = (root.service_id.clone(), root.path.clone());
-    let (branch, path, base) = add_worktree(&root, &sessions_root(&root), name, None)?;
+    let (branch, path, base) = add_worktree(&root, &sessions_root(&root), name, base)?;
     crate::integrations::servers::copy_untracked(&root, &path);
     let session = Session {
         id: Uuid::new_v4().to_string(),
@@ -362,7 +388,7 @@ pub(crate) fn session_for_run(
         created_at: now(),
         task_id: task_id.map(str::to_owned),
         agent: Some(agent),
-        member_id: None,
+        member_id,
         service_id,
     };
     store.write(|d| {
@@ -1090,7 +1116,7 @@ fn name_of(dir: &Path) -> String {
 }
 
 /// `~/ava/sessions/<folder name>`.
-fn sessions_root(root: &Path) -> PathBuf {
+pub(crate) fn sessions_root(root: &Path) -> PathBuf {
     agents::home().join("ava").join("sessions").join(name_of(root))
 }
 
@@ -1143,7 +1169,7 @@ pub async fn git_fetch(store: State<'_, Store>, project_id: String) -> Result<()
     .await
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let program = agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
     let output = Command::new(program)
         .arg("-C")

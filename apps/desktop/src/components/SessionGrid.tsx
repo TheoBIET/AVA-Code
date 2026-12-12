@@ -1,4 +1,4 @@
-import { LayoutGrid, List, Plus } from 'lucide-react';
+import { CornerDownRight, LayoutGrid, List, Plus } from 'lucide-react';
 import { type ReactNode, createContext, useContext, useState } from 'react';
 
 import { type MenuItem, useOverlay } from './Overlay';
@@ -147,7 +147,10 @@ export function SessionTile({
   said = null,
   title,
   menu,
+  depth = 0,
 }: {
+  /** How deep it nests: a delegation's child sits under its lead (1, or 2 for a child's child). */
+  depth?: number;
   selected: boolean;
   onSelect: () => void;
   /** Its mark (an agent's mark, a folder), drawn at the look's size. */
@@ -183,8 +186,15 @@ export function SessionTile({
       <button
         {...shared}
         title={title}
-        className={`flex h-9 press items-center gap-2.5 rounded-control px-1.5 text-left ${chip}`}
+        style={depth > 0 ? { marginLeft: depth * 14 } : undefined}
+        className={`relative flex h-9 press items-center gap-2.5 rounded-control px-1.5 text-left ${chip}`}
       >
+        {depth > 0 && (
+          <span
+            aria-hidden
+            className="absolute top-0 -left-[7px] h-[18px] w-[7px] rounded-bl-[5px] border-b border-l border-border-strong"
+          />
+        )}
         {mark(MARK_SIZE.list)}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate leading-4">{name}</span>
@@ -206,6 +216,9 @@ export function SessionTile({
       {mark(MARK_SIZE[look])}
       {!compact && (
         <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
+          {depth > 0 && (
+            <CornerDownRight aria-label="Delegated" className="mr-0.5 inline size-3 align-[-2px] text-faint" />
+          )}
           {tag}
           {name}
         </span>

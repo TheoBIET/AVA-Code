@@ -41,6 +41,10 @@ import { type MenuItem, useOverlay } from '../Overlay';
 import { StatusIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
 import { BotEditor, blankBot } from './BotEditor';
+import { DelegationsEntry, DelegationsPanel } from './DelegationsPanel';
+
+/** The team's list entry that shows the delegations in place of a member. */
+const DELEGATIONS = 'delegations';
 
 const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
   { id: 'ask', label: 'Asks first', detail: 'Your session settings: it asks before acting as they say.' },
@@ -178,6 +182,11 @@ export function TeamView({
         <p className="border-b border-border px-4 py-2.5 text-xs text-muted">
           {BOTS_ARE} Every bot is on here unless you turn it off.
         </p>
+        <DelegationsEntry
+          project={project}
+          selected={selected === DELEGATIONS}
+          onSelect={() => setSelected(DELEGATIONS)}
+        />
         {members.length === 0 ? (
           <div className="flex flex-col items-start gap-3 p-4 text-muted">
             <p>No bots yet. Make one for every project on Home › Team, or one only this project has.</p>
@@ -199,7 +208,7 @@ export function TeamView({
                   key={m.id}
                   onContextMenu={(e) => overlay.openMenu(e, memberMenu(m))}
                   className={`flex items-center gap-2 pr-4 transition-colors duration-100 ${
-                    member?.id === m.id ? 'bg-active' : 'hover:bg-hover'
+                    member?.id === m.id && selected !== DELEGATIONS ? 'bg-active' : 'hover:bg-hover'
                   }`}
                 >
                   <button
@@ -233,7 +242,8 @@ export function TeamView({
       </div>
 
       <div className="min-w-0 flex-1 overflow-y-auto">
-        {member ? (
+        {selected === DELEGATIONS && <DelegationsPanel project={project} />}
+        {selected !== DELEGATIONS && member && (
           <MemberDetail
             key={member.id}
             project={project}
@@ -244,7 +254,8 @@ export function TeamView({
             onEditBot={(bot) => setEditing({ bot, private: isPrivate(bot.id) })}
             onRemove={() => void takeOut(member)}
           />
-        ) : (
+        )}
+        {selected !== DELEGATIONS && !member && (
           <div className="grid h-full place-items-center p-10 text-center text-muted">
             <div className="flex max-w-sm flex-col items-center gap-3">
               <BotIcon className="size-6 text-faint" />

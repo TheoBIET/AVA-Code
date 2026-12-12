@@ -2,10 +2,11 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type Activity, useActivity } from '@/lib/activity';
+import { type Activity, useActivity, useLimitHits } from '@/lib/activity';
 import {
   type AgentKind,
   type Bot,
+  type Delegation,
   type Project,
   type ProjectSessions,
   type PullCi,
@@ -15,8 +16,10 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { pullOfBranch, pullTitle, usePulls } from '@/lib/ci';
+import { DELEGATION_WORDS, childLabel, isLive, nest, useDelegations } from '@/lib/delegations';
 import { authorColor, useDesignActivity } from '@/lib/design/activity';
 import { foregroundInterval } from '@/lib/interval';
+import { useFallbacks } from '@/lib/limits';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
@@ -28,7 +31,8 @@ import { useMemberBot } from '@/lib/workforce';
 import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
 import { CiDot } from './CiStatus';
-import { type MenuItem } from './Overlay';
+import { continueItems, continueOn } from './LimitHandover';
+import { type MenuItem, useOverlay } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
 import { SessionGrid, SessionTile } from './SessionGrid';
 import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
@@ -55,6 +59,18 @@ const STATUS_STATES: Record<Status, AgentState> = {
   waiting: 'done',
   news: 'waiting',
   stopped: 'idle',
+};
+
+/** The mark's state for a child's delegation, when no terminal of its agent is open. */
+const DELEGATION_STATES: Record<Delegation['status'], AgentState> = {
+  queued: 'idle',
+  running: 'working',
+  verifying: 'working',
+  reviewing: 'working',
+  passed: 'done',
+  failed: 'stopped',
+  needsYou: 'waiting',
+  cancelled: 'idle',
 };
 
 /** The state a list row says in words, in its colour. */
@@ -144,6 +160,53 @@ export function WorkspaceRail({
     await load();
   }
   const { menu: sessionMenu } = useSessionMenu(project, run, (s) => setRenaming(s.path));
+  const delegations = useDelegations(project.id);
+  const { confirm } = useOverlay();
+  // Leads with no session here whose children are folded away.
+  const [folded, setFolded] = useState<string[]>([]);
+
+  /** Stops the live children `of` delegated, asked first. */
+  async function stopChildren(of: Delegation[], leadName: string) {
+    const live = of.filter((d) => isLive(d.status));
+    if (!live.length) return;
+    const ok = await confirm({
+      title: `Stop ${leadName}’s ${live.length === 1 ? 'child' : `${live.length} children`}?`,
+      body: 'Their runs end and their reviews are cancelled. Their worktrees stay.',
+      confirmLabel: 'Stop',
+      danger: true,
+    });
+    if (ok)
+      await optimistic({
+        call: () => Promise.all(live.map((d) => api.cancelDelegation(d.id))),
+        error: 'Couldn’t stop the children',
+      });
+  }
+
+  /** A delegation's own menu items, on its child's session. */
+  const delegationMenu = (d: Delegation): MenuItem[] =>
+    isLive(d.status)
+      ? [
+          ...(d.mode === 'interactive' && d.status === 'running'
+            ? [
+                {
+                  label: 'Check its brief now',
+                  onSelect: () =>
+                    void optimistic({ call: () => api.verifyDelegation(d.id), error: 'Couldn’t check it' }),
+                },
+              ]
+            : []),
+          ...(d.status === 'needsYou'
+            ? [
+                {
+                  label: 'Let it go on',
+                  onSelect: () => void optimistic({ call: () => api.approveDelegation(d.id), error: 'Couldn’t go on' }),
+                },
+              ]
+            : []),
+          { label: 'Stop the delegation…', danger: true, onSelect: () => void stopChildren([d], d.leadName) },
+          'separator' as const,
+        ]
+      : [];
 
   function rename(session: Session, name: string) {
     setRenaming(null);
@@ -210,11 +273,27 @@ export function WorkspaceRail({
   const visible = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
   // Worktrees AVA did not open stay out until imported, from the banner below or the palette.
   const sessions = visible.filter((s) => s.id !== null);
+  // Sessions whose agent hit a usage limit: their menu offers to go on with another account or agent.
+  const limits = useLimitHits();
+  const hits = sessions.flatMap((s) => limits.get(s.path) ?? []);
+  const fallbacks = useFallbacks(hits);
+  const continueMenu = (path: string, taskId: string | null): MenuItem[] => {
+    const hit = limits.get(path);
+    if (!hit) return [];
+    return [
+      ...continueItems(fallbacks.get(path) ?? [], (to) => void continueOn(hit, to, project.id, taskId), true),
+      'separator',
+    ];
+  };
   const outside = visible.length - sessions.length;
   // Worktrees an agent made next to the repository: any of them, imported or not, can move into ~/ava.
   const misplaced = visible.filter((s) => s.misplaced).length;
   const merged = sessions.filter((s) => s.state === 'merged').length;
   const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
+
+  const all = delegations?.delegations ?? [];
+  const nested = nest(sessions, all, data?.branch ?? null);
+  const childrenOf = (branch: string | null) => all.filter((d) => branch !== null && d.leadBranch === branch);
 
   const folderName = project.path?.split('/').pop() ?? project.name;
   // Where an agent draws in the project's main copy: its folder or the repository in focus, one of its clones.
@@ -307,53 +386,125 @@ export function WorkspaceRail({
         )}
         menu={folderMenu}
       />
-      {sessions.map((session) => {
-        const state = sessionState(session, data?.defaultBranch ?? null);
-        if (renaming === session.path) {
-          return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
-        }
-        const repo = repoOf(session);
-        const pull = pullOfBranch(pulls, project.id, session.branch);
-        const counts = [
-          session.changes > 0 ? `${session.changes} changed` : '',
-          session.ahead > 0 ? `↑${session.ahead}` : '',
-          session.behind > 0 ? `↓${session.behind}` : '',
-        ].filter(Boolean);
-        return (
-          <Item
-            key={session.path}
-            roots={[session.path]}
-            selected={current === session.path}
-            onSelect={() => onChoose(session.path)}
-            kind={session.agent ?? agents.get(session.path) ?? null}
-            bot={botOf(session.memberId)}
-            name={session.name}
-            branch={session.branch ?? 'detached'}
-            branchState={state}
-            repo={repo}
-            pull={pull}
-            title={[
-              session.name,
-              repo?.name,
-              session.branch ?? 'detached',
-              state.title,
-              ...counts,
-              pull && pullTitle(pull),
+      {nested.underFolder.map(({ session, delegation }) => sessionItem(session, delegation, 1))}
+      {nested.orphans.map((group) => {
+        const live = group.children.filter((c) => isLive(c.delegation.status)).length;
+        const open = !folded.includes(group.lead);
+        const failed = group.children.filter((c) => c.delegation.status === 'failed').length;
+        return [
+          <SessionTile
+            key={`lead:${group.lead}`}
+            selected={false}
+            onSelect={() => setFolded((f) => (open ? [...f, group.lead] : f.filter((x) => x !== group.lead)))}
+            mark={(size) => (
+              <AgentMark
+                kind={group.children[0]?.delegation.leadAgent ?? null}
+                state={live > 0 ? 'working' : 'idle'}
+                size={size}
+                title={`${group.leadName} · ${live} working`}
+              />
+            )}
+            name={group.leadName}
+            detail={[
+              `${group.children.length} ${group.children.length === 1 ? 'child' : 'children'}`,
+              failed ? `${failed} failed` : '',
             ]
               .filter(Boolean)
               .join(' · ')}
-            status={status(session.path)}
-            activity={activity.folder(session.path)}
+            said={live > 0 ? { word: `${live} working`, tone: 'text-accent-text' } : null}
+            title={`${group.leadName}: the agents it delegated to${open ? '' : ' (folded)'}`}
             menu={() => [
-              { label: 'Open', onSelect: () => onChoose(session.path) },
-              'separator' as const,
-              ...sessionMenu(session),
+              {
+                label: open ? 'Fold its children' : 'Show its children',
+                onSelect: () => setFolded((f) => (open ? [...f, group.lead] : f.filter((x) => x !== group.lead))),
+              },
+              ...(live > 0
+                ? [
+                    'separator' as const,
+                    {
+                      label: 'Stop its children…',
+                      danger: true,
+                      onSelect: () =>
+                        void stopChildren(
+                          group.children.map((c) => c.delegation),
+                          group.leadName,
+                        ),
+                    },
+                  ]
+                : []),
             ]}
-          />
-        );
+          />,
+          ...(open ? group.children.map(({ session, delegation }) => sessionItem(session, delegation, 1)) : []),
+        ];
       })}
+      {nested.rows.map(({ session, delegation, depth }) => sessionItem(session, delegation, depth))}
     </SessionGrid>
   );
+
+  function sessionItem(session: Session, delegation: Delegation | null, depth: number) {
+    const state = sessionState(session, data?.defaultBranch ?? null);
+    if (renaming === session.path) {
+      return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
+    }
+    const repo = repoOf(session);
+    const pull = pullOfBranch(pulls, project.id, session.branch);
+    const counts = [
+      session.changes > 0 ? `${session.changes} changed` : '',
+      session.ahead > 0 ? `↑${session.ahead}` : '',
+      session.behind > 0 ? `↓${session.behind}` : '',
+    ].filter(Boolean);
+    return (
+      <Item
+        key={session.path}
+        roots={[session.path]}
+        selected={current === session.path}
+        onSelect={() => onChoose(session.path)}
+        kind={session.agent ?? agents.get(session.path) ?? null}
+        bot={botOf(session.memberId)}
+        name={session.name}
+        branch={session.branch ?? 'detached'}
+        branchState={state}
+        repo={repo}
+        pull={pull}
+        title={[
+          session.name,
+          delegation &&
+            `${childLabel(delegation)} for ${delegation.leadName}, ${DELEGATION_WORDS[delegation.status].word.toLowerCase()}`,
+          repo?.name,
+          session.branch ?? 'detached',
+          state.title,
+          ...counts,
+          pull && pullTitle(pull),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        status={status(session.path)}
+        activity={activity.folder(session.path)}
+        delegation={delegation}
+        depth={depth}
+        menu={() => {
+          const led = childrenOf(session.branch);
+          return [
+            ...continueMenu(session.path, session.taskId ?? null),
+            { label: 'Open', onSelect: () => onChoose(session.path) },
+            'separator' as const,
+            ...(delegation ? delegationMenu(delegation) : []),
+            ...(led.some((d) => isLive(d.status))
+              ? [
+                  {
+                    label: 'Stop its children…',
+                    danger: true,
+                    onSelect: () => void stopChildren(led, session.name),
+                  },
+                  'separator' as const,
+                ]
+              : []),
+            ...sessionMenu(session),
+          ];
+        }}
+      />
+    );
+  }
 }
 
 /** The repository a session is on, in a project of several: its service's name and icon. */
@@ -375,12 +526,18 @@ function Item({
   status,
   activity,
   menu,
+  delegation = null,
+  depth = 0,
 }: {
   /**
    * The folders it stands for, where an agent's designs are drawn: a dot while one draws there. The project's folder
    * counts its repositories too, since an agent draws in the focused one.
    */
   roots: string[];
+  /** The delegation whose child works in it: its state when no terminal of its agent is open. */
+  delegation?: Delegation | null;
+  /** How deep it nests under its lead. */
+  depth?: number;
   /** The repository it is on, in a project of several. */
   repo?: Repo | null;
   /** The pull request of its branch, with its checks. */
@@ -409,7 +566,10 @@ function Item({
   // A question or a call for attention takes the mark's corner: its badge says it, not the state's dot.
   const call = activity?.kind === 'asking' || activity?.kind === 'attention' ? activity.label : null;
   const called = call !== null;
-  const shown = call ?? STATUS_LABELS[status];
+  // A child with no terminal open (a headless run) shows its delegation's state.
+  const delegated = delegation && status === 'stopped' ? delegation.status : null;
+  const shown = call ?? (delegated ? DELEGATION_WORDS[delegated].word : STATUS_LABELS[status]);
+  const markState: AgentState = delegated ? DELEGATION_STATES[delegated] : STATUS_STATES[status];
   const mark = (size: number) => (
     <span className="relative inline-grid shrink-0">
       {folder && status === 'stopped' ? (
@@ -423,7 +583,7 @@ function Item({
         <AgentMark
           kind={kind}
           bot={bot}
-          state={called ? 'idle' : STATUS_STATES[status]}
+          state={called ? 'idle' : markState}
           size={size}
           pulse={!called && status === 'news'}
           ring={ring}
@@ -449,9 +609,11 @@ function Item({
   // The list row says the agent's state first; with no agent, what git says of the branch.
   let said: { word: string; tone: string } | null = null;
   if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
+  else if (activity?.limit) said = { word: 'Limit hit', tone: 'text-warning' };
   else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
   else if (drawing) said = { word: `${drawing.author} is drawing`, tone: 'text-accent-text' };
   else if (status !== 'stopped') said = STATUS_WORDS[status];
+  else if (delegated) said = DELEGATION_WORDS[delegated];
   else if (pull?.pullState === 'open' && pull.state === 'failing') said = { word: 'CI failing', tone: 'text-danger' };
   else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
   else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
@@ -486,6 +648,7 @@ function Item({
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}
+      depth={depth}
     />
   );
 }

@@ -830,10 +830,20 @@ export type AgentEvent = {
   detail: string | null;
   taskId: string | null;
   to: string | null;
+  /** On a usage limit (`limited`): the account id the agent ran on. */
+  account?: string | null;
 };
 
 /** What an inbox item asks of the user (`inbox.rs`). */
-export type InboxKind = 'question' | 'stopped' | 'review' | 'blocker' | 'mention' | 'ciFailed';
+export type InboxKind =
+  | 'question'
+  | 'stopped'
+  | 'review'
+  | 'blocker'
+  | 'mention'
+  | 'ciFailed'
+  | 'delegation'
+  | 'limitHit';
 
 /** Who an inbox item comes from: a member (its bot's face), a plain agent, the lead or a person. */
 export type InboxWho = {
@@ -861,6 +871,10 @@ export type InboxItem = {
   /** A pull request to review. */
   url: string | null;
   messageId: string | null;
+  /** The delegation it is about (a `delegation` item). */
+  delegationId?: string | null;
+  /** On a usage limit: the account the agent ran on. */
+  account?: string | null;
   /** On a snoozed item: when it comes back. */
   snoozedUntil: number | null;
 };
@@ -1648,6 +1662,8 @@ export type RunSpec = {
   maxTurns: number | null;
   /** Claude Code only. */
   maxBudgetUsd: number | null;
+  /** On a usage limit, go on at once with another account or agent instead of failing. */
+  fallback?: boolean;
 };
 
 export type Run = {
@@ -1658,6 +1674,8 @@ export type Run = {
   taskId: string | null;
   title: string;
   agent: AgentKind;
+  /** The account it runs on, when one was chosen or it fell back on one. */
+  account?: string | null;
   model: string | null;
   place: RunPlace;
   cwd: string | null;
@@ -1675,7 +1693,154 @@ export type Run = {
   outputTokens: number | null;
   turns: number | null;
   conversation: string | null;
+  /** The team member it runs as (a delegation to a member). */
+  memberId?: string | null;
+  /** The delegation it works for: its child's run, or the review of its work (`review`). */
+  delegationId?: string | null;
+  review?: boolean;
 };
+
+/** A delegation's brief: what its child may change, must leave alone, must pass, and who hears how it went. */
+export type Brief = {
+  /** Paths and globs the child may change. */
+  owns: string[];
+  mustNotTouch: string[];
+  /** A shell command, run in the child's worktree, that must exit 0. */
+  doneMeans: string;
+  /** `lead`, `orchestrator`, `you`, `member:<id>`, or `task`. */
+  returnsTo: string;
+};
+
+export type DelegationStatus =
+  | 'queued'
+  | 'running'
+  | 'verifying'
+  | 'reviewing'
+  | 'passed'
+  | 'failed'
+  | 'needsYou'
+  | 'cancelled';
+
+/** What AVA found when the child ended: the files it changed against the brief, and DONE MEANS. */
+export type DelegationCheck = {
+  changed: string[];
+  outside: string[];
+  forbidden: string[];
+  /** DONE MEANS's exit code; null when it did not finish. */
+  code: number | null;
+  /** Its last lines. */
+  tail: string;
+  seconds: number;
+  passed: boolean;
+  at: number;
+};
+
+export type DelegationReview = {
+  agent: AgentKind;
+  runId: string;
+  /** Null while it runs. */
+  verdict: 'approve' | 'changes' | 'unclear' | null;
+  summary: string;
+  round: number;
+  at: number;
+};
+
+/**
+ * Work an agent (the lead) handed to a child agent in a worktree of its own, with a brief AVA checks (delegations.rs):
+ * the `delegate_task` tool of the boards' MCP server.
+ */
+export type Delegation = {
+  id: string;
+  projectId: string;
+  title: string;
+  prompt: string;
+  brief: Brief;
+  /** Who delegated: `lead`, `orchestrator`, a member's id, or `agent`. */
+  lead: string;
+  leadName: string;
+  leadAgent: AgentKind | null;
+  /** The branch the lead works on: its children nest under its session. */
+  leadBranch: string | null;
+  parentId: string | null;
+  taskId: string | null;
+  /** As asked: `codex:gpt-5.5`, a member's name. */
+  target: string;
+  agent: AgentKind;
+  model: string | null;
+  memberId: string | null;
+  mode: 'headless' | 'interactive';
+  access: RunAccess;
+  base: string | null;
+  baseCommit: string | null;
+  branch: string | null;
+  path: string | null;
+  runIds: string[];
+  status: DelegationStatus;
+  /** Why it failed or waits for you, or a note on how it passed. */
+  reason: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  pausedAt: number | null;
+  check: DelegationCheck | null;
+  reviews: DelegationReview[];
+  handoffs: number;
+  rounds: number;
+  /** Other live delegations whose OWNS meets this one's. */
+  overlaps: { delegationId: string; title: string; pairs: string[] }[];
+  /** The child's last word. */
+  result: string | null;
+  timeoutMinutes: number | null;
+};
+
+export type DelegationStats = {
+  total: number;
+  live: number;
+  passed: number;
+  failed: number;
+  needsYou: number;
+  /** Passed out of passed and failed. */
+  doneRate: number | null;
+  medianSeconds: number | null;
+};
+
+export type Delegations = { delegations: Delegation[]; stats: DelegationStats };
+
+/** The event the backend sends a delegation on, after each change. */
+export const DELEGATIONS_CHANGED = 'delegations-changed';
+
+/** An account to go on with after a usage limit (`limits.rs`), best first. */
+export type LimitFallback = {
+  agent: AgentKind;
+  accountId: string;
+  /** "Claude Code · jules@halden.io", "Codex". */
+  label: string;
+  /** Its quota's fullest window, when known. */
+  usedPercent: number | null;
+};
+
+/** A memory Claude Code kept for one of a project's folders (`memory_import.rs`). */
+export type ClaudeMemory = {
+  path: string;
+  name: string;
+  description: string | null;
+  /** Claude Code's `type`: user, feedback, project, reference. */
+  kind: string | null;
+  /** About the user: a personal preference, which stays in Claude Code unless picked. */
+  personal: boolean;
+  /** The working folder it was kept for. */
+  folder: string;
+};
+
+export type ProjectMemories = {
+  projectId: string;
+  projectName: string;
+  /** Where the notes go, from the vault's root. */
+  target: string;
+  files: ClaudeMemory[];
+};
+
+export type MemoryImportResult = { notes: string[]; skipped: number; removed: number };
 
 /** One entry of a run's transcript: what the agent wrote (Markdown), a tool it called, an error, a new try. */
 export type RunEntry = { kind: 'text' | 'tool' | 'error' | 'attempt'; title?: string; text: string };
@@ -1914,6 +2079,14 @@ export type Backend = CloudflareBackend & {
   pickVault: () => Promise<string | null>;
   /** Lays the vault and the project's folder out when missing, and lists its notes. */
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
+  /** The projects whose folders have memories in Claude Code's auto-memory. */
+  claudeMemories: () => Promise<ProjectMemories[]>;
+  /** Copies the picked memories into the project's vault folder; `remove` renames the originals `.moved`. */
+  importClaudeMemories: (projectId: string, paths: string[], remove: boolean) => Promise<MemoryImportResult>;
+  /** The accounts and agents to go on with after a usage limit, best first. */
+  limitFallbacks: (projectId: string | null, agent: AgentKind, account: string | null) => Promise<LimitFallback[]>;
+  /** The prompt for the agent that takes over in `folder`: the task, the changes so far, the last message. */
+  limitHandover: (projectId: string, folder: string, taskId: string | null, from: AgentKind) => Promise<string>;
   readNote: (projectId: string, vault: string, path: string) => Promise<string>;
   writeNote: (projectId: string, vault: string, path: string, text: string) => Promise<void>;
   /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
@@ -2190,6 +2363,14 @@ export type Backend = CloudflareBackend & {
   startRun: (projectId: string | null, taskId: string | null, title: string, spec: RunSpec) => Promise<Run>;
   cancelRun: (id: string) => Promise<void>;
   runTranscript: (id: string) => Promise<RunEntry[]>;
+  /** A project's delegations (every one's for null), newest first, and their numbers. */
+  listDelegations: (projectId: string | null) => Promise<Delegations>;
+  /** Stops a delegation, its runs and the delegations its child started. */
+  cancelDelegation: (id: string) => Promise<void>;
+  /** Checks an interactive child's work now. */
+  verifyDelegation: (id: string) => Promise<void>;
+  /** Lets a delegation that hit a cap go on (or accepts it as it is, after a review asking for changes). */
+  approveDelegation: (id: string) => Promise<void>;
   /** A project's automations, or every one (null, Home: its own first). */
   listAutomations: (projectId: string | null) => Promise<Automation[]>;
   saveAutomation: (automation: AutomationInput) => Promise<AutomationRecord>;
@@ -2434,6 +2615,10 @@ const tauriBackend: Backend = {
   copilotFeedback: (item, accepted) => invoke('copilot_feedback', { item, accepted }),
   pickVault: () => invoke('pick_vault'),
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
+  claudeMemories: () => invoke('claude_memories'),
+  importClaudeMemories: (projectId, paths, remove) => invoke('import_claude_memories', { projectId, paths, remove }),
+  limitFallbacks: (projectId, agent, account) => invoke('limit_fallbacks', { projectId, agent, account }),
+  limitHandover: (projectId, folder, taskId, from) => invoke('limit_handover', { projectId, folder, taskId, from }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
   vaultNotes: (vault) => invoke('vault_notes', { vault }),
@@ -2616,6 +2801,10 @@ const tauriBackend: Backend = {
   startRun: (projectId, taskId, title, spec) => invoke('start_run', { projectId, taskId, title, spec }),
   cancelRun: (id) => invoke('cancel_run', { id }),
   runTranscript: (id) => invoke('run_transcript', { id }),
+  listDelegations: (projectId) => invoke('list_delegations', { projectId }),
+  cancelDelegation: (id) => invoke('cancel_delegation', { id }),
+  verifyDelegation: (id) => invoke('verify_delegation', { id }),
+  approveDelegation: (id) => invoke('approve_delegation', { id }),
   listAutomations: (projectId) => invoke('list_automations', { projectId }),
   saveAutomation: (automation) => invoke('save_automation', { automation }),
   setAutomationEnabled: (id, enabled) => invoke('set_automation_enabled', { id, enabled }),

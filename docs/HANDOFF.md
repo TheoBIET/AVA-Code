@@ -26,6 +26,60 @@
   Still open: a teammate's delete wins over unsent local edits of that task; the order PUT replaces the server's
   whole order, so a task added between our pull and push lands last.
 
+- Delegations (board task "delegate_task", learned from T3 Code's software factory; `delegations.rs`,
+  `lib/delegations.ts`, `lib/delegationItems.ts`, `team/DelegationsPanel.tsx`). Three tools on the boards' server for
+  the lead, orchestrators and the user's agents (not members): `delegate_task` (`agent`: `claude`, `claude:opus`,
+  `codex`, `codex:gpt-5.5` or a member; `prompt`; the brief as fields `owns` / `must_not_touch` / `done_means` /
+  `returns_to` or as text `brief`, parsed by `parse_brief`; `task_id`, `base`, `mode` headless|interactive, `access`,
+  `timeout_minutes`), `list_delegations`, `cancel_delegation`. A delegation (`Data::delegations`, 60 finished kept per
+  project, `delegations-changed`) makes a session off the lead's branch (`X-Ava-Branch`, now also set on headless
+  runs; `sessions::session_for_delegation`), records its start commit, and runs the child headless through runs.rs
+  (`NewRun::delegation_id`/`member_id`/`review`; `runs::carry_out` calls `delegations::run_finished`) or opens a
+  terminal through `member-run` (`MemberRun::delegation`, `ProjectView.startChild`; it ends on the agent's `ended`
+  event, or "Check its brief now"). At the end AVA lists changed files (`git diff --name-only <start>` + untracked),
+  checks them against OWNS / MUST NOT TOUCH (`covers`: path-anchored globs, `*`, `?`, `**`, a pattern covers what is
+  under it), runs DONE MEANS (`sh -c`, 20 min, last 40 lines), then, if `team.crossReview` (default on), a read-only
+  review by the other family with the diff in its prompt, ending on `VERDICT: approve|changes`; changes → a fix round
+  in the same worktree. Caps `team.maxReviewRounds` (2) and `team.maxHandoffs` (3: a delegation 1, a child's child
+  +1, a fix round +1) → status `needsYou`, an inbox item (kind `delegation`, Decide "Go on" = `approve_delegation`).
+  The result goes to RETURNS TO as a `result` message and a comment on its task. Overlapping OWNS between live
+  children are warned in the tool's answer and the UI. A child's question in the inbox says "(via <lead>)".
+  `stop_member` cancels the member's children; cancelling cascades to grandchildren. UI: children nest under their
+  lead's session in the sidebar (or under a lead row for Home's lead), with their state; Team › Delegations (numbers,
+  brief, checks, review); Settings › Sessions › Delegations. Not yet: Home chat's stop cancelling its children, a
+  Codex interactive child ending on its own (Codex sends no end event), resuming the child's conversation on a fix
+  round (a fresh run with the findings), merging a passed child's branch from AVA.
+- The vault is the agents' only memory (2026-12-12). Every launch AVA makes with a vault set turns the CLI's own memory
+  off for that launch only (`memory::own_memory_off`, from `terminal::agent_command_as`, so sessions, chats and runs):
+  Claude Code gets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` (checked on 2.1.346: `claude -p` in a fresh folder no longer
+  sees a `memory/` dir; `--settings '{"autoMemoryEnabled":false}'` does the same), Codex `-c features.memories=false`
+  (0.175.0, beats a config.toml `memories = true`). `~/.claude` and `~/.codex` are never written. The rule
+  (`memory::OWN_MEMORY_RULE`: project facts go to the vault, only personal preferences in `~/.claude/CLAUDE.md` or
+  `~/.codex/AGENTS.md`) is in the memory prompt, the lead's, the members', the vault's AGENTS.md (a REWRITTEN entry
+  adds "## Your built-in memory" to existing vaults) and the `ava-memory` skill. **Move from Claude Code**
+  (`memory_import.rs`, `ClaudeMemoryImport.tsx`): a project's Memory tab and Home › Memory offer "Move N memories into
+  the vault" when `<config dir>/projects/<encoded folder>/memory/*.md` exists for the project's folder, its sessions or
+  `~/ava/sessions/<folder>/*` (account homes and `$CLAUDE_CONFIG_DIR` too). Ticked files are copied into
+  `projects/<slug>/notes/` (frontmatter kept, `source`/`imported`/`scope` added, names never overwritten, identical
+  bodies skipped), listed under "## From Claude Code's memory" in the index, with a line in today's log. "About you"
+  memories (`type: user|feedback`) start unticked. "Remove from Claude Code" renames the originals `.moved` and takes
+  them out of Claude's MEMORY.md; otherwise they stay. Codex's memories are not imported.
+
+- Usage-limit fallback (2026-12-12). `limits.rs` reads the CLI's own message (Claude: "You've hit your limit / session
+  / weekly limit", "Claude usage limit reached"; Codex: "You've hit your usage limit") at the start of a terminal line
+  (`limits::Scanner` in the PTY reader, colours stripped, at most once per 10 min) or in a headless run's error, and
+  writes a `limited` agent event (events.rs, now with the `account`). The folder stays limited until the next `prompt`
+  or `started` there (`lib/limitState.ts`, `useLimitHits`). It shows as "Limit hit" on the session row (with "Continue
+  on …" in its menu), a banner over the terminal, a line on the task card and a **Usage limits** inbox item (inbox.rs
+  `limits` source; Decide = Continue). `limit_fallbacks` lists the other accounts and agent, same agent first, least
+  used (the quota counter), none at 100% or signed out. `limit_handover` builds the prompt: the task, `git status`,
+  `git diff --stat HEAD` and Claude's last assistant message from its transcript; the UI opens a new terminal tab on the
+  chosen account in the same folder (`lib/limits.ts` queue, drained in ProjectView). Automations have "Fall back to
+  another account" (`RunSpec.fallback`): a failed try that reads as a limit goes on at once on the next fallback (up to
+  3), a `ava.fallback` line in the transcript, the prompt told what happened (`limits::retry_prompt`). Not done: the
+  `StopFailure` hook (older CLIs), Codex's last message (no transcript read), a limit spotted from the quota counter
+  alone.
+
 - Hermes removed (2026-12-12; PRODUCT.md › Choices). What it did is the user's own agent now. **Home › Chat**
   (`HomeChat.tsx`, `home_chat.rs`): the lead, Claude Code or Codex picked per conversation with its account and folder
   (the home folder by default), on the projects' chat (`ChatPane` with `home`, `chat_open` with an empty project and an

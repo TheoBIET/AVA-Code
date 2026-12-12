@@ -27,6 +27,7 @@ import { useAgents } from '@/lib/useAgents';
 
 import { AgentMark } from './AgentMark';
 import { MarkdownEditor } from './MarkdownEditor';
+import { Toggle } from './SettingsParts';
 import { Tabs } from './Tabs';
 import { Button, Input } from './ui';
 
@@ -466,6 +467,19 @@ export function AutomationDialog({
               onChange={(maxBudgetUsd) => set({ maxBudgetUsd })}
             />
           </fieldset>
+          <label className="flex items-center justify-between gap-3 text-[13px]">
+            <span className="flex flex-col gap-0.5">
+              <span>Fall back to another account</span>
+              <span className="text-xs text-muted">
+                On a usage limit, go on at once with another account, or the other agent, in the same folder.
+              </span>
+            </span>
+            <Toggle
+              label="Fall back to another account"
+              on={spec.fallback ?? false}
+              onChange={(fallback) => set({ fallback })}
+            />
+          </label>
         </div>
         <footer className="flex items-center gap-2 border-t border-border px-5 py-3">
           <span className="text-xs text-faint">Billed to your subscription, not an API key.</span>

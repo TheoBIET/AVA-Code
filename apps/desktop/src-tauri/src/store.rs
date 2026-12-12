@@ -47,6 +47,9 @@ pub struct Data {
     /// Headless runs of an agent, oldest first: the latest few of each project and of Home are kept.
     #[serde(default)]
     pub runs: Vec<crate::runs::Run>,
+    /// Work an agent handed to a child agent with a brief (delegations.rs), oldest first.
+    #[serde(default)]
+    pub delegations: Vec<crate::delegations::Delegation>,
     /// Home's chat: the conversations with the lead, the user's agent across every project.
     #[serde(default)]
     pub home_chats: Vec<crate::home_chat::HomeChat>,

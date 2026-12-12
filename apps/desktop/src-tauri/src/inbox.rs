@@ -1,6 +1,7 @@
 //! The "needs you" inbox: everything across the projects that waits on the user, newest first. An agent asking a
 //! permission or a question, an agent that stopped before its task was done, work ready for review, a blocker a bot
-//! reported, a message or a comment that names the user, a pull request whose checks failed.
+//! reported, a message or a comment that names the user, a pull request whose checks failed, an agent stopped by a
+//! usage limit.
 //!
 //! Items are derived, never stored: each source reads what AVA already keeps (the agents' events, the tasks, the team's
 //! messages) and says what waits. Only what the user did about them persists, in `Data::inbox`: the items snoozed
@@ -50,6 +51,10 @@ pub enum Kind {
     Mention,
     /// The checks of an agent's pull request failed (ci.rs).
     CiFailed,
+    /// A delegation hit a cap (review rounds, handoffs between agents): the user decides (delegations.rs).
+    Delegation,
+    /// An agent hit a usage limit (limits.rs): it can go on with another account or agent.
+    LimitHit,
 }
 
 /// Who an item comes from: a member (its bot's face), a plain agent (its provider's logo), the lead or a person.
@@ -86,6 +91,10 @@ pub struct Item {
     pub url: Option<String>,
     /// The team message it comes from.
     pub message_id: Option<String>,
+    /// The delegation it is about.
+    pub delegation_id: Option<String>,
+    /// For a usage limit: the account the agent ran on.
+    pub account: Option<String>,
     /// Set on a snoozed item: when it comes back.
     pub snoozed_until: Option<u64>,
 }
@@ -129,7 +138,16 @@ pub(crate) struct Context<'a> {
 type Source = fn(&Context) -> Vec<Item>;
 
 /// Every source, in no particular order: the items are sorted after.
-const SOURCES: &[Source] = &[questions, stopped, reviews, messages, mentions, ci_failures];
+const SOURCES: &[Source] = &[
+    questions,
+    stopped,
+    reviews,
+    messages,
+    mentions,
+    ci_failures,
+    delegations,
+    limits,
+];
 
 /// Every item the sources give, snoozed and dismissed ones included, newest first.
 pub(crate) fn derive(ctx: &Context) -> Vec<Item> {
@@ -292,6 +310,8 @@ fn item(kind: Kind, id: String, project: &Project, task: Option<&Task>, at: u64,
         folder: None,
         url: None,
         message_id: None,
+        delegation_id: None,
+        account: None,
         snoozed_until: None,
     }
 }
@@ -336,7 +356,16 @@ fn questions(ctx: &Context) -> Vec<Item> {
             let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
             let member = e.member_id.as_deref();
             let task = task_of(project, session, e.task_id.as_deref(), member);
-            let who = who(ctx.data, project, member, e.runtime);
+            let mut who = who(ctx.data, project, member, e.runtime);
+            // A delegation's child asks through its lead: the user sees who asked it.
+            if let Some(child) = e
+                .cwd
+                .as_deref()
+                .and_then(|cwd| crate::delegations::child_at(ctx.data, cwd))
+                && let Some(w) = who.as_mut()
+            {
+                w.name = format!("{} (via {})", w.name, child.lead_name);
+            }
             let name = who.as_ref().map_or("An agent", |w| w.name.as_str());
             let summary = e
                 .detail
@@ -398,6 +427,49 @@ fn stopped(ctx: &Context) -> Vec<Item> {
             );
             out.who = who(ctx.data, project, member, e.runtime);
             out.folder = e.cwd.clone();
+            Some(out)
+        })
+        .collect()
+}
+
+/// Agents stopped by a usage limit, until an agent is prompted or started again in their folder.
+fn limits(ctx: &Context) -> Vec<Item> {
+    let mut last: HashMap<&str, &AgentEvent> = HashMap::new();
+    for event in ctx.events {
+        if let Some(cwd) = event.cwd.as_deref()
+            && matches!(event.kind.as_str(), crate::limits::EVENT_KIND | "prompt" | "started")
+        {
+            last.insert(cwd, event);
+        }
+    }
+    let mut hits: Vec<&AgentEvent> = last
+        .into_values()
+        .filter(|e| e.kind == crate::limits::EVENT_KIND && ctx.now.saturating_sub(e.at) < AGENT_WINDOW)
+        .collect();
+    hits.sort_by_key(|e| e.id);
+    hits.into_iter()
+        .filter_map(|e| {
+            let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
+            let member = e.member_id.as_deref();
+            let task = task_of(project, session, e.task_id.as_deref(), member);
+            let who = who(ctx.data, project, member, e.runtime);
+            let summary = e
+                .detail
+                .as_deref()
+                .map(|d| line(d, 160))
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| "Hit its usage limit".to_owned());
+            let mut out = item(
+                Kind::LimitHit,
+                format!("limit:{}:{}", e.at, e.id),
+                project,
+                task,
+                e.at,
+                summary,
+            );
+            out.who = who;
+            out.folder = e.cwd.clone();
+            out.account = e.account.clone();
             Some(out)
         })
         .collect()
@@ -628,6 +700,44 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
         .collect()
 }
 
+/// Delegations past a cap: the agents may not go on handing the work to each other without the user.
+fn delegations(ctx: &Context) -> Vec<Item> {
+    ctx.data
+        .delegations
+        .iter()
+        .filter(|d| d.status == crate::delegations::Status::NeedsYou)
+        .filter_map(|d| {
+            let project = ctx.data.projects.iter().find(|p| p.id == d.project_id)?;
+            let task = d
+                .task_id
+                .as_deref()
+                .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
+            let at = d.paused_at.unwrap_or(d.created_at);
+            let mut out = item(
+                Kind::Delegation,
+                format!("delegation:{}:{at}", d.id),
+                project,
+                task,
+                at,
+                d.reason
+                    .clone()
+                    .unwrap_or_else(|| format!("“{}” waits for you", d.title)),
+            );
+            let mut child = who(ctx.data, project, d.member_id.as_deref(), Some(d.agent));
+            if let Some(w) = child.as_mut() {
+                w.name = format!("{} (via {})", w.name, d.lead_name);
+            }
+            out.who = child;
+            out.folder.clone_from(&d.path);
+            out.delegation_id = Some(d.id.clone());
+            if task.is_none() {
+                out.task_title = Some(d.title.clone());
+            }
+            Some(out)
+        })
+        .collect()
+}
+
 // ---- Commands ------------------------------------------------------------------------------------------------------
 
 fn read(store: &Store, events: &Events) -> Inbox {
@@ -779,6 +889,7 @@ mod tests {
             detail: detail.map(Into::into),
             task_id: None,
             to: None,
+            account: None,
         }
     }
 
@@ -833,6 +944,34 @@ mod tests {
         // A session with no task in progress ends quietly.
         let quiet = vec![event(1, 60_000, "/s/tax", "ended", Some("exit code 0"))];
         assert!(derived(&data, &quiet).iter().all(|i| i.kind != Kind::Stopped));
+    }
+
+    #[test]
+    fn a_usage_limit_waits_until_the_agent_is_prompted_again() {
+        let data = data();
+        let mut hit = event(
+            2,
+            5 * 60_000,
+            "/s/refunds",
+            crate::limits::EVENT_KIND,
+            Some("You've hit your limit · resets 3pm"),
+        );
+        hit.runtime = Some(AgentKind::Claude);
+        hit.account = Some("claude-default".into());
+        let mut events = vec![
+            event(1, 20 * 60_000, "/s/refunds", "started", None),
+            hit,
+            // Claude Code ends its turn after the message: still limited.
+            event(3, 4 * 60_000, "/s/refunds", "idle", None),
+        ];
+        let items = derived(&data, &events);
+        let limit = items.iter().find(|i| i.kind == Kind::LimitHit).expect("a limit");
+        assert_eq!(limit.task_key.as_deref(), Some("STO-1"));
+        assert_eq!(limit.summary, "You've hit your limit · resets 3pm");
+        assert_eq!(limit.account.as_deref(), Some("claude-default"));
+        assert_eq!(limit.folder.as_deref(), Some("/s/refunds"));
+        events.push(event(4, 60_000, "/s/refunds", "prompt", Some("go on")));
+        assert!(derived(&data, &events).iter().all(|i| i.kind != Kind::LimitHit));
     }
 
     #[test]

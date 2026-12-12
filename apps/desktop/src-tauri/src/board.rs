@@ -599,6 +599,9 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
             let mut all = tools();
             // A team member sees its own work; setting up teams and bots is for the lead and the user's agents.
             let member = caller.member_id().is_some();
+            if !member {
+                all.extend(crate::delegations::tools());
+            }
             all.extend(
                 crate::workforce::tools()
                     .into_iter()
@@ -1162,7 +1165,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
             let project = start_claimed(&store, &project.id, &id, &claimer, &actor).map(changed)?;
             Ok(said + &missing_note(&project, &id, true, false))
         }
-        _ => crate::workforce::call(name, args, app, caller)
+        _ => crate::delegations::call(name, args, app, caller)
+            .or_else(|| crate::workforce::call(name, args, app, caller))
             .unwrap_or_else(|| Err(format!("{name} is not a tool of AVA Code's boards."))),
     }
 }

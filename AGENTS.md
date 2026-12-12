@@ -47,6 +47,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `design/`: the Design view's backend (`design/*.design.json`: model, changes, diff, documents and history, tokens read
   from the repo's CSS, React/HTML codegen, the `design_*` MCP tools on `127.0.0.1:9130/mcp`, screenshots through the UI),
   its UI in `components/design/` and `lib/design/`, and the agent skill `skills/ava-design`,
+  `delegations.rs`: `delegate_task`, `list_delegations`, `cancel_delegation` on the boards' server: a child agent
+  (any provider, or a member) in a session of its own with a brief (OWNS, MUST NOT TOUCH, DONE MEANS, RETURNS TO)
+  that AVA checks with git and by running DONE MEANS, a review by the other model family, caps in `team.*`,
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
   `runs.rs`: headless runs of the user's Claude Code (`claude -p`) or Codex (`codex exec`): stream into a record and a
   transcript (`runs/<id>.jsonl`), timeout, retries, cancel, API keys stripped so the subscription is billed,
@@ -55,6 +58,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
   `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
   indexes written by the nightly consolidation, role `curator`),
+  `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limits.rs`: usage limits (detection, the
+  accounts to go on with, the handover prompt),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `home_chat.rs`: Home's chat, the conversations with the lead (the user's own Claude Code or Codex across every

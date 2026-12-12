@@ -8,10 +8,12 @@ import {
   CircleX,
   Clock,
   CornerUpRight,
+  Gauge,
   GitPullRequest,
   type LucideIcon,
   MessageCircleQuestion,
   OctagonAlert,
+  Split,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -25,6 +27,7 @@ import {
   type SnoozeChoice,
   backLabel,
   groupItems,
+  limitHitOf,
   nextStatus,
   reloadInbox,
   setInbox,
@@ -32,6 +35,7 @@ import {
   stepTo,
   useInbox,
 } from '@/lib/inbox';
+import { fallbacksOf } from '@/lib/limits';
 import { notify } from '@/lib/notify';
 import { elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES } from '@/lib/tasks';
@@ -41,6 +45,7 @@ import { useBots } from '@/lib/workforce';
 import { AgentMark, type AgentState } from './AgentMark';
 import { AvaRig } from './ava/AvaRig';
 import { fixCi } from './CiStatus';
+import { continueItems, continueOn } from './LimitHandover';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PLATE_ROWS } from './Plates';
@@ -57,6 +62,8 @@ const KIND_ICONS: Record<InboxKind, LucideIcon> = {
   review: GitPullRequest,
   mention: AtSign,
   ciFailed: CircleX,
+  delegation: Split,
+  limitHit: Gauge,
 };
 
 /** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
@@ -67,6 +74,8 @@ const KIND_TONE: Record<InboxKind, string> = {
   review: 'text-muted',
   mention: 'text-muted',
   ciFailed: 'text-danger',
+  delegation: 'text-warning',
+  limitHit: 'text-warning',
 };
 
 /** The state a mark shows for each kind. */
@@ -77,6 +86,8 @@ const MARK_STATE: Record<InboxKind, AgentState> = {
   review: 'done',
   mention: 'idle',
   ciFailed: 'stopped',
+  delegation: 'waiting',
+  limitHit: 'stopped',
 };
 
 type Props = {
@@ -213,7 +224,38 @@ export function InboxView({ projects, actions, onOpen }: Props) {
       case 'ciFailed':
         // A new failure, on the agent's next commit, is a new item.
         if (item.url && (await fixCi(item.url))) await dismiss(item);
+        return;
+      case 'delegation':
+        if (!item.delegationId) return;
+        try {
+          await api.approveDelegation(item.delegationId);
+        } catch (e) {
+          notify.error('Couldn’t let the delegation go on', e);
+          return;
+        }
+        void reloadInbox();
+        break;
+      case 'limitHit':
+        await continueMenu(item);
     }
+  }
+
+  /** The accounts and agents to go on with, in a menu under the item's Continue. */
+  async function continueMenu(item: InboxItem) {
+    const hit = limitHitOf(item);
+    if (!hit) return;
+    const button = list.current?.querySelector(`[data-item="${CSS.escape(item.id)}"] [data-decide]`);
+    const box = button?.getBoundingClientRect();
+    const fallbacks = await fallbacksOf(hit).catch(() => []);
+    openMenuAt(
+      box?.left ?? window.innerWidth / 2,
+      (box?.bottom ?? window.innerHeight / 3) + 4,
+      continueItems(
+        fallbacks,
+        (to) =>
+          void continueOn(hit, to, item.projectId, item.taskId, () => openSession(item)).then(() => dismiss(item)),
+      ),
+    );
   }
 
   function deferMenu(item: InboxItem, x: number, y: number) {
@@ -514,6 +556,7 @@ function Row({
       </span>
       <span className={`flex shrink-0 items-center gap-1 transition-opacity duration-[120ms] ${actions}`}>
         <Button
+          data-decide
           variant={selected ? 'primary' : undefined}
           className="h-6 w-[5.75rem] justify-center px-2 text-xs"
           title={`${decision.detail} (D)`}

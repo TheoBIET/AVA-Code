@@ -27,6 +27,7 @@ import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest, VIEW_SLOTS } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
+import { type Handover, onHandovers, takeHandovers } from '@/lib/limits';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
@@ -383,6 +384,33 @@ export function ProjectView({
     if (!background) onTab('code');
   }
 
+  /**
+   * A delegation's child asked to work in a terminal (delegations.rs): its agent in its worktree, its brief as the
+   * first prompt, in the background. `stop` closes it.
+   */
+  function startChild(child: NonNullable<MemberRun['delegation']>, stop: boolean) {
+    if (stop) {
+      for (const t of editorState.tabs) if (t.agent && t.workspace === child.workspace) editorState.close(t.path);
+      return;
+    }
+    const kind = child.agent;
+    const mode = child.access === 'full' ? ['bypassPermissions', 'full-auto'] : ['acceptEdits', 'on-request'];
+    const args = [
+      ...agentArgs(kind, mode[kind === 'claude' ? 0 : 1]),
+      ...(child.model ? ['--model', child.model] : []),
+      child.prompt,
+    ];
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editorState.openTerminal(
+      launch.args,
+      `${AGENT_NAMES[kind]} · ${child.title}`,
+      child.workspace,
+      kind,
+      child.workspace,
+      launch.conversation,
+    );
+  }
+
   /** Closes a member's terminals: its agents stop. */
   function stopMember(memberId: string) {
     for (const t of editorState.tabs) if (t.member === memberId) editorState.close(t.path);
@@ -391,6 +419,10 @@ export function ProjectView({
   // Members an agent starts or stops (lib/memberRuns.ts), done here: the terminals are this view's.
   const runRef = useRef<(run: MemberRun) => Promise<void>>(async () => {});
   runRef.current = async (run) => {
+    if (run.delegation) {
+      startChild(run.delegation, run.action === 'stop');
+      return;
+    }
     const member = project.team?.members.find((m) => m.id === run.memberId);
     if (!member) return;
     if (run.action !== 'start') stopMember(member.id);
@@ -405,6 +437,37 @@ export function ProjectView({
     };
     drain();
     return onRuns(drain);
+  }, [project.id]);
+
+  // Work handed over after a usage limit (lib/limits.ts): a new agent tab in the same folder, on the account picked.
+  const handoverRef = useRef<(h: Handover) => Promise<void>>(async () => {});
+  handoverRef.current = async (h) => {
+    // The new tab goes with its session: that session comes on screen first.
+    const workspace = h.folder === project.path ? null : h.folder;
+    if ((project.workspace ?? null) !== workspace) await actions.setWorkspace(project.id, workspace);
+    const mode = h.agent === 'claude' ? claudeMode : codexMode;
+    const args = [...agentArgs(h.agent, mode), h.prompt];
+    const launch = h.agent === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    const name = h.folder.split('/').pop() ?? '';
+    editorState.openTerminal(
+      launch.args,
+      `${h.title} · ${name}`,
+      h.folder,
+      h.agent,
+      h.folder,
+      launch.conversation,
+      null,
+      h.account,
+    );
+    onTab('code');
+  };
+  useEffect(() => {
+    const drain = () => {
+      for (const h of takeHandovers(project.id))
+        void handoverRef.current(h).catch(logFailure('Couldn’t open the agent that takes over'));
+    };
+    drain();
+    return onHandovers(drain);
   }, [project.id]);
 
   // The agents at work, written down so a crash or a restart can resume them.

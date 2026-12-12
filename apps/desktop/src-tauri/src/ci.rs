@@ -1070,9 +1070,13 @@ pub async fn ci_fix_run(app: AppHandle, url: String, prompt: String) -> Result<r
                 retries: 0,
                 max_turns: None,
                 max_budget_usd: None,
+                fallback: false,
             },
             folder: Some(folder),
             branch: Some(pull.branch.clone()),
+            member_id: None,
+            delegation_id: None,
+            review: false,
         },
     )?;
     record_fix(&store, &pull.url, &pull.head_sha, false)?;

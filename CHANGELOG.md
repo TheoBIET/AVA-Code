@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.5 (2026-12-13)
+
+### New
+
+- **Agents delegate**: a lead (Home's chat, or any agent through the boards' `delegate_task`) hands work to a child agent, Claude Code or Codex, in a worktree of its own, with a brief: what it owns, what it must not touch, the command that says it is done. When the child stops, AVA checks its changes stay inside the brief and runs that command itself, then has the other model family review the diff. Children sit under their lead in the sidebar; Team › Delegations shows each one with its checks and review, and the done rate. Caps (review rounds, handoffs) send a delegation to your inbox; Settings › Sessions › Delegations.
+- **Usage limits don't stop the work**: when an agent hits its limit, the session, its task card and the inbox offer **Continue on…** another account or the other agent, in the same folder, with a prompt that hands over the task and what was done. Automations can fall back on their own.
+
+### Improved
+
+- **One memory**: with a vault set, Claude Code's and Codex's own memories are off in what AVA launches, and agents are told the vault is their memory. The Memory view offers to move what Claude Code had kept for a project into its vault folder.
+
 ## 0.7.0-exp.4 (2026-12-12)
 
 ### New
