@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.10 (2026-12-12)
+
+- **Code tab fixed**: since 0.6.0-exp.6 the editor showed its line numbers stacked and no text in the app (the launch screen's styles made the app refuse the editor's own). It is back, and so are the styles other parts add as they load.
+- AVA's log writes out what a failed background call said, instead of "[object Object]".
+
 ## 0.6.0-exp.9 (2026-12-12)
 
 - **The companion lets go**: it showed "Needs you" all the time, kept there by an agent's question from long ago, a blocked member, or a member no agent runs any more. It now asks for you only while a chat asks something or a running agent has just asked, and it naps after twenty quiet minutes.
