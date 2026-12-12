@@ -238,6 +238,9 @@ pub struct Run {
     pub delegation_id: Option<String>,
     #[serde(default)]
     pub review: bool,
+    /// A side question (`/btw`) on the session at this path (aside.rs): its side panel shows it, run lists do not.
+    #[serde(default)]
+    pub aside: Option<String>,
 }
 
 /// A run to start.
@@ -669,6 +672,7 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
         member_id: new.member_id,
         delegation_id: new.delegation_id,
         review: new.review,
+        aside: None,
     };
     let store = app.state::<Store>();
     let dropped = store.write(|d| {
@@ -955,6 +959,8 @@ fn attempt_once(
             .env
             .push((crate::board::BRANCH_VARIABLE.to_owned(), Some(branch)));
     }
+    // In a session, its own ports and database.
+    command.env.extend(crate::isolation::env_for(store, &dir));
     update(app, &run.id, |r| {
         r.status = RunStatus::Running;
         r.started_at.get_or_insert_with(now);
@@ -1204,6 +1210,7 @@ pub fn list_runs(store: State<'_, Store>, project_id: Option<String>) -> Vec<Run
             .iter()
             .rev()
             .filter(|r| project_id.is_none() || r.project_id == project_id)
+            .filter(|r| r.aside.is_none())
             .cloned()
             .collect()
     })
@@ -1491,6 +1498,7 @@ mod tests {
             member_id: None,
             delegation_id: None,
             review: false,
+            aside: None,
         }
     }
 

@@ -15,6 +15,31 @@
   not `inputFocus` nor `textSelected`. Not yet tried in the real Tauri app: the native Edit menu against ⌘Z/⌘C/⌘V in
   the Design view, WebKit's contentEditable for text editing, the image dialog, html-to-image capture in WKWebView,
   and a live end-to-end run with an agent.
+- Sessions: side chats, goals, ports and databases of their own, and an MCP diet (2026-12-13).
+  **Isolation** (isolation.rs): each session gets a slot (`Session::slot`, unique across projects) and a block of 20
+  ports from 41000: `PORT`, `VITE_PORT`, then every other `*_PORT` of `.env.local`/`.env`/`.env.development`/
+  `.env.example` (database and cache ports left alone). A local Postgres/MySQL `DATABASE_URL` (or `*_DATABASE_URL`)
+  gets its own database name (`<db>_<session>`), a SQLite file its own file; a database in docker-compose without a URL
+  in the env files is found from its image and env. Written to `.env.ava` in the worktree (in `.git/info/exclude`) and
+  set in the session's terminals, chats and headless runs (`isolation::env_for`). AVA does not create the database.
+  **Goal** (goals.rs, `Session::goal`): with Claude Code that has `/goal` (detected by a string in its binary or
+  cli.js, cached by mtime; 2.1.x has it) AVA sends `/goal <condition>` and counts checks; otherwise (Codex, older
+  Claude) the first prompt asks to end with GOAL MET and, at each Stop / `agent-turn-complete` event, AVA sends
+  "Continue toward the goal: …" until GOAL MET or the cap (8 by default, 50 at most). The prompts reach the agent
+  through `lib/agentInput.ts`, where the session's terminal or chat registers. `/goal` and `/btw` are AVA's in a
+  session's chat. **Aside** (aside.rs): a question is a read-only run (`Run::aside`, hidden from Automations) with the
+  session's task, goal, diff stat, status, commits, events, the agent's last messages and earlier asides; shown in the
+  session panel (SessionPanel.tsx, from the chat's bar, the session menu, `/btw`). **Nudge** (SessionNudge.tsx): a
+  session working 25 min without input from the user offers Interrupt and re-brief (Escape or Stop, then the brief).
+  **MCP diet**: the Resources popover lists each agent's MCP servers (status.rs: processes under the agent whose
+  command line matches a `.mcp.json` entry or has `mcp` in it); Skills & MCP › MCP servers warns about N servers × M
+  sessions and has "Share between sessions" per stdio server (`Data::mcp_shared`, playwright/browser/shell flagged as
+  stateful); the new-session dialog warns from the third session. mcp_share.rs runs a shared server once (in the
+  project folder, its `.mcp.json` env and integrations), answers `initialize` from cache for later clients, remaps
+  JSON-RPC ids per client, answers the server's own requests (roots, ping). Agents AVA launches get the URL: Claude
+  `--mcp-config` plus `disabledMcpjsonServers` in its `--settings`, Codex `-c mcp_servers.<name>.url`. Nothing in the
+  user's files changes. Limits: server-to-client notifications (list_changed, progress) are dropped; no SSE stream (JSON
+  replies only); servers stop with AVA or when unshared; agents started outside AVA keep their own copies.
 
 - Shared boards lose no unsent change (2026-12-12, sync.rs › "Without a base"). A missing, unreadable or
   other-link mirror, or one set aside because `ava.json` came back from a backup (`Store::restored`,

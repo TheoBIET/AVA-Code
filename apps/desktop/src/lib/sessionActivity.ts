@@ -14,6 +14,8 @@ export type SessionState = {
   asking?: AgentKind | null;
   /** When the user last opened or looked at it: an agent's call for attention from before is read. */
   seenAt?: number;
+  /** While working: when this stretch of work began, in milliseconds. */
+  since?: number;
 };
 
 export const SOUND_KEY = 'sessions.sound';
@@ -39,11 +41,15 @@ function changed() {
 function set(workspace: string, next: Partial<SessionState>) {
   const before = states.get(workspace);
   const state: SessionState = { working: false, news: false, ...before, ...next };
+  // A stretch of work keeps the time it began; it ends with it.
+  if (!state.working) state.since = undefined;
+  else if (before?.working) state.since = before.since ?? state.since;
   if (
     before?.working === state.working &&
     before.news === state.news &&
     before.asking === state.asking &&
-    before.seenAt === state.seenAt
+    before.seenAt === state.seenAt &&
+    before.since === state.since
   )
     return;
   states.set(workspace, state);
@@ -68,7 +74,13 @@ export function agentOutput(workspace: string, onScreen: () => boolean) {
     if (unseen && soundOn) chime();
   }, QUIET);
   bursts.set(workspace, { start, timer });
-  if (Date.now() - start >= WORK) set(workspace, { working: true, news: states.get(workspace)?.news ?? false });
+  if (Date.now() - start >= WORK)
+    set(workspace, { working: true, since: start, news: states.get(workspace)?.news ?? false });
+}
+
+/** For the browser preview: an agent at work in `workspace` since `since`, as its output would say. */
+export function markWorking(workspace: string, since: number) {
+  set(workspace, { working: true, since });
 }
 
 /** A chat's agent asks something of the user (a permission), or no longer does: `kind` null. */

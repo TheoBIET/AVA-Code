@@ -1,6 +1,16 @@
-import { Folder, GitBranch, Laptop, MessageSquare, PanelRight, SquareTerminal } from 'lucide-react';
+import {
+  Folder,
+  GitBranch,
+  Laptop,
+  MessageSquare,
+  MessagesSquare,
+  PanelRight,
+  SquareTerminal,
+  Target,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { GOAL_CHANGED, noteInput, registerAgentInput } from '@/lib/agentInput';
 import { AGENT_NAMES, type AgentKind, api, type ChatEvent, type Project, type ProjectSessions } from '@/lib/api';
 import { useBranchStatus } from '@/lib/branchStatus';
 import { peek } from '@/lib/cache';
@@ -32,6 +42,7 @@ import {
 import { LaunchWaiting } from './LaunchWaiting';
 import { plainText } from './MarkdownEditor';
 import { useSessionsWithAgent } from './room/useRoomAgents';
+import { openSessionPanel } from './SessionPanel';
 import { type TabOption, Tabs } from './Tabs';
 import { IconButton } from './ui';
 
@@ -309,12 +320,72 @@ export function ChatPane({
     // The agent reads plain text: the editor's Markdown escapes (`snake\_case`) are taken out.
     const message = { text: plainText(draft).trim(), attachments: files.attachments };
     if (!message.text && !message.attachments.length) return;
+    // In a session, `/btw …` is asked aside and `/goal …` sets the session's goal (goals.rs).
+    if (session && intercept(message.text)) {
+      setDraft('');
+      return;
+    }
     setDraft('');
     files.clear();
+    if (workspace) noteInput(workspace);
     onSent?.(message.text || message.attachments.map(baseName).join(', '));
+    send(message);
+  }
+
+  /** Sends now, or after the turn in progress. */
+  function send(message: Message) {
     if (running || !ready) setQueue((q) => [...q, message]);
     else doSend(message);
   }
+
+  /** `/btw <question>` and `/goal <text>` (or `/goal clear`) in a session's chat: AVA's, not the agent's. */
+  function intercept(text: string): boolean {
+    if (!workspace) return false;
+    const aside = /^\/btw\b\s*([\s\S]*)$/i.exec(text);
+    if (aside) {
+      openSessionPanel(projectId, workspace, 'aside', aside[1]?.trim() || undefined);
+      return true;
+    }
+    const goal = /^\/goal\b\s*([\s\S]*)$/i.exec(text);
+    if (!goal) return false;
+    const words = goal[1]?.trim() ?? '';
+    // `/goal` alone shows the goal, as Claude Code does.
+    if (!words) {
+      openSessionPanel(projectId, workspace, 'session');
+      return true;
+    }
+    const where = workspace;
+    const told = () => window.dispatchEvent(new CustomEvent(GOAL_CHANGED, { detail: where }));
+    if (words.toLowerCase() === 'clear') {
+      api.clearSessionGoal(projectId, where).then(
+        (say) => {
+          if (say) send({ text: say, attachments: [] });
+          told();
+        },
+        (e: unknown) => notify.error('Couldn’t clear the goal', e),
+      );
+      return true;
+    }
+    api.setSessionGoal(projectId, where, words, agent, null).then(
+      (start) => {
+        send({ text: start.prompt, attachments: [] });
+        told();
+      },
+      (e: unknown) => notify.error('Couldn’t set the goal', e),
+    );
+    return true;
+  }
+
+  // A goal's next prompt or a re-brief reaches this chat's agent (lib/agentInput.ts).
+  const outside = useRef({ send, stop });
+  outside.current = { send, stop };
+  useEffect(() => {
+    if (!workspace || home) return;
+    return registerAgentInput(workspace, {
+      send: (text) => outside.current.send({ text, attachments: [] }),
+      interrupt: () => outside.current.stop(),
+    });
+  }, [workspace, home]);
 
   /** A picker changed: kept for the chat, and told to the agent at once (Codex takes it with its next turn). */
   function pick(change: Partial<Picks>) {
@@ -441,7 +512,33 @@ export function ChatPane({
                 {keyOf(project, task)}
               </span>
             )}
+            {session?.goal && workspace && (
+              <button
+                type="button"
+                onClick={() => openSessionPanel(projectId, workspace, 'session')}
+                title={`Goal: ${session.goal.text}`}
+                className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground @[640px]/chat:inline-flex"
+              >
+                <Target
+                  className={`size-3.5 shrink-0 ${session.goal.status === 'met' ? 'text-success' : 'text-accent-text'}`}
+                />
+                <span className="max-w-40 truncate">{session.goal.text}</span>
+                {!session.goal.native && (
+                  <span className="num shrink-0 text-faint">
+                    {session.goal.turns}/{session.goal.maxTurns}
+                  </span>
+                )}
+              </button>
+            )}
             <span className="flex-1" />
+            {session && workspace && (
+              <IconButton
+                label="Ask aside (/btw): a question about this session, while its agent keeps working"
+                onClick={() => openSessionPanel(projectId, workspace, 'aside')}
+              >
+                <MessagesSquare />
+              </IconButton>
+            )}
             {onSwitch && (
               <Tabs
                 label="Show the agent as"

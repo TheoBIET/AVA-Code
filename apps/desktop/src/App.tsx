@@ -18,6 +18,7 @@ import { projectColor } from './components/ProjectBanner';
 import { toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { ResumeAgents } from './components/ResumeAgents';
+import { useGoalLoop } from './components/SessionPanel';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { JoinSharedDialog } from './components/SharedBanner';
 import { Sidebar } from './components/Sidebar';
@@ -90,6 +91,8 @@ export function App() {
   const github = useGitHub();
   // The inbox's count on the Dock icon, and a notification when something new needs the user while AVA is behind.
   useInboxAlerts(projects ?? NO_PROJECTS);
+  // A session goal's next prompt goes to its agent.
+  useGoalLoop();
   // The page open when AVA last closed, so a relaunch (or a rebuild) lands back on it.
   const [selectedId, setSelectedId] = useState<string | null>(() => lastPage().projectId);
   const [home, setHome] = useState(() => lastPage().home);

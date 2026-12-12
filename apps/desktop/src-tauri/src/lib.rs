@@ -4,6 +4,7 @@ mod agents;
 mod ai;
 mod annotate;
 mod app_icon;
+mod aside;
 mod assignees;
 mod automations;
 mod ava_skills;
@@ -32,12 +33,14 @@ mod files;
 mod folders;
 mod format;
 mod github;
+mod goals;
 mod home_chat;
 mod ide;
 mod imports;
 mod inbox;
 mod inline_edit;
 mod integrations;
+mod isolation;
 mod launch;
 mod limits;
 mod lint;
@@ -48,6 +51,7 @@ mod lsp_servers;
 mod macos_permissions;
 mod manifest;
 mod mcp;
+mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
@@ -468,6 +472,14 @@ pub fn run() {
             sessions::import_sessions,
             sessions::move_worktrees_into_ava,
             sessions::rename_session,
+            isolation::session_isolation,
+            goals::set_session_goal,
+            goals::clear_session_goal,
+            goals::session_goal_turn,
+            aside::session_aside,
+            aside::session_asides,
+            mcp_share::mcp_sharing,
+            mcp_share::set_mcp_shared,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_stage_drop,
@@ -704,11 +716,13 @@ pub fn run() {
             {
                 api.prevent_exit();
             }
-            // Claude Code must not find a lock file of an AVA that is gone.
-            if let tauri::RunEvent::Exit = event
-                && let Some(ide) = app.try_state::<Option<ide::Ide>>().and_then(|s| s.inner().clone())
-            {
-                ide.stop();
+            if let tauri::RunEvent::Exit = event {
+                // The MCP servers shared between sessions go with AVA.
+                mcp_share::stop_all();
+                // Claude Code must not find a lock file of an AVA that is gone.
+                if let Some(ide) = app.try_state::<Option<ide::Ide>>().and_then(|s| s.inner().clone()) {
+                    ide.stop();
+                }
             }
         });
 }

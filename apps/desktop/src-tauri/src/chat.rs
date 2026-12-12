@@ -1165,7 +1165,7 @@ pub fn chat_open(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for (variable, value) in &launch.env {
+    for (variable, value) in launch.env.iter().chain(&crate::isolation::env_for(&store, &cwd)) {
         match value {
             Some(value) => command.env(variable, value),
             None => command.env_remove(variable),

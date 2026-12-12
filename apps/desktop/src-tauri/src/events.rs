@@ -380,18 +380,33 @@ pub(crate) fn posted(app: &AppHandle, body: &Value, project: Option<&str>, membe
     } else {
         Some(AgentKind::Codex)
     };
+    let cwd = body.get("cwd").and_then(Value::as_str).map(str::to_owned);
+    let turn_ended = kind == "idle";
     record(
         app,
         NewEvent {
             project_id: project.map(str::to_owned),
             member_id: member.map(str::to_owned),
-            cwd: body.get("cwd").and_then(Value::as_str).map(str::to_owned),
+            cwd: cwd.clone(),
             runtime,
             kind,
             detail,
             ..Default::default()
         },
     );
+    // A turn ended: a session's goal takes its step (goals.rs), with what the agent said last.
+    if turn_ended && let Some(cwd) = cwd {
+        let said = body
+            .get("last-assistant-message")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| {
+                body.get("transcript_path")
+                    .and_then(Value::as_str)
+                    .and_then(|path| crate::goals::last_claude_message(std::path::Path::new(path)))
+            });
+        crate::goals::on_turn_end(app, project, &cwd, said.as_deref());
+    }
 }
 
 /// The command a hook runs: it posts its payload to AVA, quietly, and never holds the agent up. The token comes from

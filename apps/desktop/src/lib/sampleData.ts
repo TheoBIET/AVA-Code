@@ -785,6 +785,18 @@ export const sampleSessions: Record<string, Session[]> = {
       ahead: 4,
       subject: 'Payment Element in place of the card input',
       ago: 25 * 60_000,
+      // Claude Code's own /goal checks it; AVA counts the checks.
+      goal: {
+        text: 'Checkout e2e passes on Safari and Chrome with the Payment Element',
+        native: true,
+        agent: 'claude',
+        setAt: Date.now() - 48 * 60_000,
+        turns: 3,
+        maxTurns: 8,
+        status: 'active',
+        last: 'Payment Element renders on both; 2 of 9 checkout specs still fail on Safari (3-D Secure frame).',
+        updatedAt: Date.now() - 6 * 60_000,
+      },
     }),
     // The team's Developer works here: its face shows, Claude Code in its badge.
     session('halden-store', 'Apple Pay', 'claude', {
@@ -822,6 +834,18 @@ export const sampleSessions: Record<string, Session[]> = {
       ahead: 6,
       subject: 'Refunds: partial amounts and the webhook',
       ago: 3 * hour,
+      // Codex has no /goal: AVA re-prompts it at each turn's end.
+      goal: {
+        text: 'Refund webhook tests green, including partial refunds over two payouts',
+        native: false,
+        agent: 'codex',
+        setAt: Date.now() - 2 * hour,
+        turns: 4,
+        maxTurns: 8,
+        status: 'active',
+        last: 'Partial refunds split across payouts now; the duplicate-event test still fails.',
+        updatedAt: Date.now() - 11 * 60_000,
+      },
     }),
     session('halden-store', 'Idempotency keys', 'claude', {
       taskId: 't2',
@@ -1523,6 +1547,27 @@ export function sampleRuns(): Run[] {
       },
       3 * 60_000,
       0,
+    ),
+    // A side question (/btw) on the Stripe Elements session, answered while its agent kept working.
+    sampleRun(
+      {
+        id: 'run-aside-1',
+        projectId: 'sample-checkout',
+        title: 'Why does it keep the old CardElement behind a flag?',
+        agent: 'claude',
+        place: 'session',
+        cwd: `${SESSIONS}/halden-store/stripe-elements`,
+        branch: 'stripe-elements',
+        aside: `${SESSIONS}/halden-store/stripe-elements`,
+        result:
+          'The flag is `checkout.paymentElement` in `apps/web/src/flags.ts`. The agent kept `CardElement` behind it so the **saved cards** path still works: `SavedCardPicker.tsx` mounts a `CardElement` for the CVC re-check, and the Payment Element has no CVC-only mode. Its plan (last message) is to drop the flag once saved cards move to `confirmCardPayment` with `payment_method`.',
+        costUsd: 0.04,
+        inputTokens: 21_400,
+        outputTokens: 310,
+        turns: 2,
+      },
+      14 * 60_000,
+      1,
     ),
   ];
 }

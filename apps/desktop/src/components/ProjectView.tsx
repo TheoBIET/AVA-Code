@@ -69,6 +69,8 @@ import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart, usePr
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import { RenameDialog } from './RenameProject';
+import { SessionNudge } from './SessionNudge';
+import { SessionPanelHost } from './SessionPanel';
 import { useSessionTools } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
 import { SidebarSlot } from './SidebarSlot';
@@ -976,6 +978,12 @@ export function ProjectView({
           )}
         </div>
         {sessionTools.dialogs}
+        {active && project.path && (
+          <>
+            <SessionPanelHost project={project} />
+            <SessionNudge project={project} />
+          </>
+        )}
         {renaming && <RenameDialog project={project} actions={actions} onClose={() => setRenaming(false)} />}
       </ProjectSettings>
     </ActiveProject>

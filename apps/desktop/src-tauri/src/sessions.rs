@@ -38,6 +38,12 @@ pub struct Session {
     /// The service whose repository it is a worktree of, in a project of several.
     #[serde(default)]
     pub service_id: Option<String>,
+    /// Its block of ports (isolation.rs), unique on this Mac.
+    #[serde(default)]
+    pub slot: Option<u32>,
+    /// What its agent works toward (goals.rs).
+    #[serde(default)]
+    pub goal: Option<crate::goals::SessionGoal>,
 }
 
 /// Where a session's branch stands, from local git only.
@@ -80,6 +86,7 @@ pub struct SessionView {
     pub missing: bool,
     /// A worktree outside `~/ava/sessions/<folder>` (and the temp dir): where agents made it, not where AVA keeps them.
     pub misplaced: bool,
+    pub goal: Option<crate::goals::SessionGoal>,
 }
 
 #[derive(Debug, Serialize)]
@@ -313,15 +320,19 @@ pub async fn create_session(
             agent,
             member_id,
             service_id,
+            slot: None,
+            goal: None,
         };
         Ok((session, path))
     })
     .await?;
     let id = session.id.clone();
+    let session_path = session.path.clone();
     store.write(|d| {
         find(d, &project_id)?.sessions.push(session);
         Ok(())
     })?;
+    isolate(&store, &session_path);
     if let Some(kind) = agent {
         let prompt = task.map(|(title, description)| prompt(&title, &description));
         let args: Vec<&str> = prompt.iter().map(String::as_str).collect();
@@ -390,11 +401,14 @@ fn session_off(
         agent: Some(agent),
         member_id,
         service_id,
+        slot: None,
+        goal: None,
     };
     store.write(|d| {
         find(d, project_id)?.sessions.push(session.clone());
         Ok(())
     })?;
+    isolate(store, &session.path);
     Ok(session)
 }
 
@@ -481,11 +495,14 @@ pub(crate) fn folder_on_branch(
         agent: Some(agent),
         member_id: None,
         service_id: root.service_id.clone(),
+        slot: None,
+        goal: None,
     };
     store.write(|d| {
         find(d, project_id)?.sessions.push(session);
         Ok(())
     })?;
+    isolate(store, &path.to_string_lossy());
     Ok(path)
 }
 
@@ -573,6 +590,8 @@ fn imported(trees: Vec<Worktree>, paths: &[String], base: &str, service_id: Opti
                 agent: None,
                 member_id: None,
                 service_id: service_id.cloned(),
+                slot: None,
+                goal: None,
             }
         })
         .collect()
@@ -944,6 +963,7 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
                 state,
                 missing,
                 misplaced: !missing && is_misplaced(Path::new(&tree.path), root, sessions_root, true),
+                goal: own.and_then(|s| s.goal.clone()),
             }
         })
         .collect();
@@ -1167,6 +1187,12 @@ pub async fn git_fetch(store: State<'_, Store>, project_id: String) -> Result<()
         }
     })
     .await
+}
+
+/// The session's own ports and database, in `.env.ava`, before its agent starts; a failure is only logged.
+fn isolate(store: &Store, path: &str) {
+    use crate::logging::LogErr;
+    crate::isolation::prepare(store, path).log_err(format!("could not isolate the session {path}"));
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -1467,6 +1493,8 @@ mod tests {
             agent: None,
             member_id: None,
             service_id: Some("api".into()),
+            slot: None,
+            goal: None,
         }];
         let (overview, kept) = read_all(&roots, &stored);
         assert_eq!(overview.repos.len(), 2);

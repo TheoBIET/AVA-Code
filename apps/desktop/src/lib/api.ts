@@ -1285,7 +1285,57 @@ export type Session = {
   misplaced?: boolean;
   /** The service whose repository it is a worktree of. */
   serviceId?: string | null;
+  /** What its agent works toward (goals.rs). */
+  goal?: SessionGoal | null;
 };
+
+/** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
+export type SessionGoal = {
+  text: string;
+  native: boolean;
+  agent: AgentKind | null;
+  setAt: number;
+  turns: number;
+  maxTurns: number;
+  status: 'active' | 'met' | 'capped' | 'paused';
+  /** The agent's last words, short. */
+  last: string | null;
+  updatedAt: number;
+};
+
+/** A goal just set, and what to send its agent. */
+export type GoalStart = { goal: SessionGoal; prompt: string };
+
+/** A turn of a session's agent ended (`session-goal`): the goal, and the next prompt when AVA's loop goes on. */
+export type GoalStep = { projectId: string; path: string; goal: SessionGoal; prompt: string | null };
+
+/** A session's own ports and database (isolation.rs), written to `.env.ava` in its worktree. */
+export type Isolation = {
+  slot: number;
+  ports: { name: string; port: number }[];
+  database: {
+    kind: 'postgres' | 'mysql' | 'sqlite';
+    variable: string;
+    url: string;
+    name: string;
+    original: string;
+    source: string;
+  } | null;
+  file: string;
+  env: [string, string][];
+};
+
+/** A stdio server of `.mcp.json`, and whether the project's sessions share one process of it (mcp_share.rs). */
+export type SharedServer = {
+  name: string;
+  shared: boolean;
+  running: boolean;
+  pid: number | null;
+  clients: number;
+  /** It likely keeps state per client (a browser, a shell): sharing may mix sessions. */
+  stateful: boolean;
+};
+export type McpSharing = { servers: SharedServer[]; sessions: number };
 
 /** What moving the worktrees made elsewhere into `~/ava` did. */
 export type MoveReport = {
@@ -1595,12 +1645,18 @@ export type AgentProcess = {
   processes: number;
   /** Seconds. */
   elapsed: number;
+  /** The MCP servers it started (counted in `load` too). */
+  mcp?: McpProcess[];
 };
+export type McpProcess = { pid: number; name: string; load: Load; processes: number };
+/** An MCP server AVA runs once for a project's sessions. */
+export type SharedMcpProcess = { projectId: string; name: string; pid: number; clients: number; load: Load };
 export type Resources = {
   app: Load;
   agents: AgentProcess[];
   /** The Mac's physical memory in bytes, 0 when unknown. */
   totalMemory: number;
+  sharedMcp?: SharedMcpProcess[];
 };
 /** The resource watchdog's state (watchdog.rs): ok, busy, critical. */
 export type WatchdogLevel = 'ok' | 'busy' | 'critical';
@@ -1698,6 +1754,8 @@ export type Run = {
   /** The delegation it works for: its child's run, or the review of its work (`review`). */
   delegationId?: string | null;
   review?: boolean;
+  /** A side question (`/btw`) on the session at this path. */
+  aside?: string | null;
 };
 
 /** A delegation's brief: what its child may change, must leave alone, must pass, and who hears how it went. */
@@ -2307,6 +2365,23 @@ export type Backend = CloudflareBackend & {
   moveWorktreesIntoAva: (projectId: string) => Promise<MoveReport>;
   /** Another name for a session; its folder and branch keep theirs. */
   renameSession: (projectId: string, path: string, name: string) => Promise<void>;
+  /** The session's ports and database; `.env.ava` written again. */
+  sessionIsolation: (path: string) => Promise<Isolation>;
+  setSessionGoal: (
+    projectId: string,
+    path: string,
+    text: string,
+    agent: AgentKind | null,
+    maxTurns: number | null,
+  ) => Promise<GoalStart>;
+  /** Answers what to tell the agent (`/goal clear`), if anything. */
+  clearSessionGoal: (projectId: string, path: string) => Promise<string | null>;
+  sessionGoalTurn: (projectId: string, path: string, said: string | null) => Promise<GoalStep | null>;
+  /** Asks a question aside (`/btw`): a read-only headless run in the session's folder. */
+  sessionAside: (projectId: string, path: string, question: string, agent: AgentKind | null) => Promise<Run>;
+  sessionAsides: (path: string) => Promise<Run[]>;
+  mcpSharing: (projectId: string) => Promise<McpSharing>;
+  setMcpShared: (projectId: string, name: string, shared: boolean) => Promise<void>;
   /** Chooses the worktree the explorer works in; null is the project's folder. */
   setWorkspace: (projectId: string, path: string | null) => Promise<Project>;
   addService: (projectId: string, name: string, repoUrl: string) => Promise<Project>;
@@ -2759,6 +2834,15 @@ const tauriBackend: Backend = {
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
   moveWorktreesIntoAva: (projectId) => invoke('move_worktrees_into_ava', { projectId }),
   renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
+  sessionIsolation: (path) => invoke('session_isolation', { path }),
+  setSessionGoal: (projectId, path, text, agent, maxTurns) =>
+    invoke('set_session_goal', { projectId, path, text, agent, maxTurns }),
+  clearSessionGoal: (projectId, path) => invoke('clear_session_goal', { projectId, path }),
+  sessionGoalTurn: (projectId, path, said) => invoke('session_goal_turn', { projectId, path, said }),
+  sessionAside: (projectId, path, question, agent) => invoke('session_aside', { projectId, path, question, agent }),
+  sessionAsides: (path) => invoke('session_asides', { path }),
+  mcpSharing: (projectId) => invoke('mcp_sharing', { projectId }),
+  setMcpShared: (projectId, name, shared) => invoke('set_mcp_shared', { projectId, name, shared }),
   setWorkspace: (projectId, path) => invoke('set_workspace', { projectId, path }),
   addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
   inspectService: (projectId, serviceId) => invoke('inspect_service', { projectId, serviceId }),
