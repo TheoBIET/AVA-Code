@@ -754,6 +754,8 @@ export type SharedState = {
   link: string;
   /** Why the joined project has no folder, when git could not make one. */
   warning: string | null;
+  /** The sync server to sign in to: it ended AVA's session there, or AVA has none yet. */
+  signIn: string | null;
   /** The changes the server refuses, each with why. */
   refused: RefusedChange[];
   /** The server's admins collect the agents' usage in its projects (numbers only): AVA sends it hourly. */
@@ -771,6 +773,9 @@ export type RefusedChange = {
 };
 
 export type PendingJoin = { server: string; id: string; at: number };
+
+/** A sign-in to a sync server under way: GitHub's code to enter, where, and the server's handle to follow it. */
+export type SyncDevice = { handle: string; userCode: string; verificationUri: string; interval: number };
 
 export type JoinResult = {
   access: 'joined' | 'requested';
@@ -1649,6 +1654,13 @@ export type Backend = CloudflareBackend & {
   /** Which boards agents may write to. */
   sharedState: (projectId: string) => Promise<SharedState | null>;
   sharingServer: () => Promise<string>;
+  /** Starts signing in to a sync server, through GitHub's device flow: the server never sees the GitHub token. */
+  syncSignIn: (server: string) => Promise<SyncDevice>;
+  /** One poll of the sign-in: the GitHub login once approved (the session is kept), null while GitHub waits. */
+  syncSignInPoll: (server: string, handle: string) => Promise<string | null>;
+  /** The GitHub account AVA is signed in to the sync server as, if any. */
+  syncSession: (server: string) => Promise<string | null>;
+  syncSignOut: (server: string) => Promise<void>;
   /** Puts the project on a sync server: `server`, or the user's when left out. */
   shareProject: (projectId: string, server?: string) => Promise<Project>;
   joinShared: (link: string) => Promise<JoinResult>;
@@ -2138,6 +2150,10 @@ const tauriBackend: Backend = {
   sharedState: (projectId) => invoke('shared_state', { projectId }),
   sharingServer: () => invoke('sharing_server'),
   shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
+  syncSignIn: (server) => invoke('sync_sign_in', { server }),
+  syncSignInPoll: (server, handle) => invoke('sync_sign_in_poll', { server, handle }),
+  syncSession: (server) => invoke('sync_session', { server }),
+  syncSignOut: (server) => invoke('sync_sign_out', { server }),
   joinShared: (link) => invoke('join_shared', { link }),
   copyOpenTasks: (from, to) => invoke('copy_open_tasks', { from, to }),
   pendingJoins: () => invoke('pending_joins'),

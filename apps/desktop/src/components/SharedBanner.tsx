@@ -1,4 +1,4 @@
-import { CloudOff, Eye, LoaderCircle, TriangleAlert, Users, X } from 'lucide-react';
+import { CloudOff, Eye, KeyRound, LoaderCircle, TriangleAlert, Users, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import {
@@ -12,8 +12,9 @@ import {
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { MACHINE } from '@/lib/platform';
-import { connecting, useShared } from '@/lib/shared';
+import { connecting, refreshShared, useShared } from '@/lib/shared';
 
+import { SyncSignIn, serverHost, serverOfLink } from './SyncSignIn';
 import { Button, IconButton, Input } from './ui';
 
 /**
@@ -27,6 +28,18 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
   // The connection takes a moment at launch: nothing shows for it at first, and never the offline wording.
   const settled = useElapsed(2000);
   if (project.shared) {
+    // The server wants a sign-in (no session yet, or it ended): the board waits, read-only.
+    if (shared?.signIn)
+      return (
+        <Line icon={<KeyRound className="size-4 shrink-0 text-muted" />}>
+          <span className="min-w-0 truncate">
+            Sign in to {serverHost(shared.signIn)} to sync this board. It is read-only until then.
+          </span>
+          <div className="ml-auto shrink-0">
+            <SyncSignIn server={shared.signIn} compact onSignedIn={() => refreshShared(project.id)} />
+          </div>
+        </Line>
+      );
     if (connecting(shared)) {
       if (!settled) return null;
       return (
@@ -197,6 +210,8 @@ export function JoinSharedDialog({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<JoinResult | null>(null);
   const [pending, setPending] = useState<PendingJoin[]>([]);
+  // The link's server, while AVA has no session on it: signing in comes first.
+  const [signIn, setSignIn] = useState<string | null>(null);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -227,12 +242,18 @@ export function JoinSharedDialog({
     }
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
     if (!link.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
+      const server = serverOfLink(link);
+      if (server && !(await api.syncSession(server))) {
+        setSignIn(server);
+        return;
+      }
+      setSignIn(null);
       const joined = await api.joinShared(link.trim());
       joinsChanged();
       if (joined.project && !joined.localCopy && !joined.warning) {
@@ -262,8 +283,9 @@ export function JoinSharedDialog({
 
   const joined = result?.project ?? null;
   const copy = joined ? result?.localCopy : null;
-  let step: 'link' | 'requested' | 'copy' | 'joined' = 'link';
-  if (result?.access === 'requested') step = 'requested';
+  let step: 'link' | 'signIn' | 'requested' | 'copy' | 'joined' = 'link';
+  if (signIn) step = 'signIn';
+  else if (result?.access === 'requested') step = 'requested';
   else if (copy) step = 'copy';
   else if (joined) step = 'joined';
   const tasks = (n: number) => `${n} open ${n === 1 ? 'task' : 'tasks'}`;
@@ -293,6 +315,21 @@ export function JoinSharedDialog({
             them too?
           </p>
         )}
+        {step === 'signIn' && signIn && (
+          <>
+            <p className="text-[13px] text-muted">
+              Sign in to {serverHost(signIn)} with GitHub first. The server gets a session of its own, never your GitHub
+              token.
+            </p>
+            <SyncSignIn
+              server={signIn}
+              onSignedIn={() => {
+                setSignIn(null);
+                void submit();
+              }}
+            />
+          </>
+        )}
         {result?.warning && <p className="text-[13px] text-muted">{result.warning}</p>}
         {step === 'link' && (
           <label className="flex flex-col gap-1.5">
@@ -315,7 +352,7 @@ export function JoinSharedDialog({
                   className="flex h-10 items-center gap-2 border-b border-border px-3 last:border-b-0"
                 >
                   <span className="min-w-0 flex-1 truncate font-mono text-xs" title={`${join.server}/join/${join.id}`}>
-                    {hostOf(join.server)} · {join.id}
+                    {serverHost(join.server)} · {join.id}
                   </span>
                   <span className="shrink-0 text-xs text-faint">{formatAgo(join.at / 1000)}</span>
                   <Button variant="ghost" onClick={() => void cancel(join)}>
@@ -331,6 +368,11 @@ export function JoinSharedDialog({
           {step === 'requested' && (
             <Button type="button" variant="primary" onClick={onClose}>
               Done
+            </Button>
+          )}
+          {step === 'signIn' && (
+            <Button type="button" onClick={() => setSignIn(null)}>
+              Back
             </Button>
           )}
           {step === 'joined' && joined && (
@@ -381,13 +423,4 @@ export function JoinSharedDialog({
       </form>
     </div>
   );
-}
-
-/** `https://sync.example.com` → `sync.example.com`. */
-function hostOf(server: string): string {
-  try {
-    return new URL(server).host || server;
-  } catch {
-    return server;
-  }
 }
