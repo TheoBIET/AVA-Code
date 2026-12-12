@@ -92,7 +92,9 @@ pub(crate) const ATTRS: &[&str] = &[
     "iconStroke",
 ];
 
-/// The fields a `Set` cannot change: a node's identity and its place in the tree (a `Move` changes that).
+/// The fields a `Set` cannot change: a node's identity and its place in the tree (a `Move` changes that). Only the
+/// tests list them; `Set` refuses them as fields that are not in `ATTRS`.
+#[cfg(test)]
 const FIXED: &[&str] = &["id", "type", "parent", "children"];
 
 /// Applies `changes` in order to a copy of `doc`. Returns the new document and the inverse batch, in the order to

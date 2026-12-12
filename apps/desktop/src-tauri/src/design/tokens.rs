@@ -142,16 +142,6 @@ fn strip_comments(css: &str) -> String {
     out
 }
 
-/// Whether `selector` holds `.dark` as a whole class name.
-fn has_dark_class(selector: &str) -> bool {
-    selector.match_indices(".dark").any(|(i, m)| {
-        !selector[i + m.len()..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_')
-    })
-}
-
 /// Whether `selector` is exactly a dark theme switch: `.dark`, `:root.dark`, `html.dark`, `.dark:root` or a
 /// `data-theme` dark attribute, optionally on `:root` / `html`. Descendant selectors (`.dark .card`) are not.
 fn is_dark_selector(selector: &str) -> bool {
