@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { type TimeSpent, api } from './api';
+import { type TimeSpent, api, logFailure } from './api';
 import { currentBranch } from './branchStatus';
 
 export const TICK = 30;
@@ -76,7 +76,9 @@ export function useTimeTracking(projectId: string, active: boolean) {
     });
     const stopSaving = saveEveryFiveMinutes(() => {
       if (pending === 0) return;
-      void api.trackTime(projectId, localDay(), pending, [...detail.values()], hours).catch(() => {});
+      void api
+        .trackTime(projectId, localDay(), pending, [...detail.values()], hours)
+        .catch(logFailure('Couldn’t save the time spent'));
       pending = 0;
       detail = new Map();
       hours = {};

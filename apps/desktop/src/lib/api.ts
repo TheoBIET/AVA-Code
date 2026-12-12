@@ -1,4 +1,4 @@
-import type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
+import type { AgentKind, AvaLook, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
@@ -16,6 +16,7 @@ import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
+import type { FileOperation } from './lspProtocol';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
@@ -63,29 +64,73 @@ export type CopilotItem = {
   command?: unknown;
 };
 
-/** A Codex-format pet (`pet.json` and a spritesheet), from the Codex pets folder or petdex.dev. */
-export type Pet = {
-  slug: string;
-  displayName: string;
-  description: string;
-  source: 'codex' | 'petdex';
-  thumbUrl: string;
+/** keybindings.json, beside settings.json: the user's shortcuts. */
+export type KeybindingsFile = { path: string; entries: unknown[]; error: string | null; modified: number };
+
+/** Another editor's keybindings.json (VS Code, Cursor, Windsurf), to import. */
+export type EditorKeybindings = { app: string; name: string; path: string; entries: unknown[]; error: string | null };
+
+/** A token colour rule of a VS Code theme (TextMate scopes). */
+export type TokenColor = {
+  name?: string;
+  scope?: string | string[];
+  settings?: { foreground?: string; background?: string; fontStyle?: string };
 };
 
-/** The companion: its pet, the favourites agents draw theirs from, and the time spent together. */
+/** A VS Code colour theme, imported into AVA's `themes/` folder. */
+export type VsCodeTheme = {
+  id: string;
+  name: string;
+  /** Empty when the file did not say: AVA guesses from its background. */
+  type: 'dark' | 'light' | '';
+  colors: Record<string, string>;
+  tokenColors: TokenColor[];
+  source: string;
+};
+
+/** A colour theme an installed editor has (an extension's, or the editor's own). */
+export type InstalledTheme = { editor: string; extension: string; label: string; uiTheme: string; path: string };
+
+/** A file, a suite or a test of the Testing view. */
+export type TestNode = {
+  id: string;
+  label: string;
+  kind: 'file' | 'suite' | 'test';
+  /** From the project's folder. */
+  file: string;
+  line: number | null;
+  /** What the runner selects it by. */
+  name: string;
+  /** Cargo: the package and target, `ava|lib`. */
+  group: string | null;
+  children: TestNode[];
+};
+
+export type TestRunnerKind = 'vitest' | 'jest' | 'pytest' | 'cargo';
+
+export type TestRunner = {
+  id: string;
+  kind: TestRunnerKind;
+  /** From the project's folder; empty for the folder itself. */
+  dir: string;
+  items: TestNode[];
+  error: string | null;
+};
+
+/** What to run: a file, or tests by name (`exact`, else a suite and what is in it). */
+export type TestTarget = { file: string | null; name: string | null; exact: boolean; group: string | null };
+
+export type TestRunOutput = { code: number | null; output: string; report: string | null; stopped: boolean };
+
+/** An AVA as the 3D kit's parts (without the background): a bot's, the companion's. */
+export type { AvaLook };
+
+/** The companion: the AVA of its own (the app icon's when unset), and the time spent with it. */
 export type Companion = {
-  favourites: string[];
-  pet: string | null;
-  /** `<project id>|<agent key>` → pet. */
-  assigned: Record<string, string>;
-  /** Day → pet → seconds. */
+  ava: AvaLook | null;
+  /** Day → who → seconds. */
   time: Record<string, Record<string, number>>;
-  seeded: boolean;
-  /** Where the desktop pet was left: its window's bottom right corner, in screen points. */
-  anchor?: [number, number] | null;
 };
-
-export type PetCatalog = { total: number; pets: Pet[] };
 
 export type Repo = {
   provider: 'github' | 'gitlab';
@@ -288,31 +333,6 @@ export type Service = {
 export type PickedIcon = { kind: 'tech' | 'emoji' | 'symbol' | 'image'; value: string; color: string | null };
 export type ServiceIcon = PickedIcon;
 
-export type LocalServer = { name: string; provider: string; baseUrl: string; models: string[] };
-
-export type HermesSession = {
-  id: string;
-  title: string;
-  /** cli, discord, telegram, api… */
-  source: string;
-  model: string;
-  /** Seconds since the Unix epoch. */
-  lastActivity: number;
-  messages: number;
-  cost: number;
-};
-
-export type HermesUsage = {
-  sessions: number;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cost: number;
-  days: [string, number][];
-  byModel: [string, number, number][];
-  bySource: [string, number][];
-};
-
 /** The vault as a git repository, synced with GitHub. */
 /** A changed file in source control: `M`odified, `A`dded, `D`eleted, `R`enamed (from `from`), `U`ntracked, `C`onflict. */
 export type ScmChange = { path: string; letter: string; from: string | null };
@@ -330,6 +350,32 @@ export type Scm = {
 };
 export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
 export type ScmBranch = { name: string; current: boolean; remote: boolean };
+/** One change between two texts by lines from 0 (the end excluded): what staging a hunk or selected lines sends. */
+export type LineChange = { oldFrom: number; oldTo: number; newFrom: number; newTo: number };
+export type ScmRef = { name: string; kind: 'local' | 'remote' | 'tag' };
+/** A commit: in a file's Timeline (`path`: the file's path then) or the graph (`refs`, `head`). */
+export type ScmCommit = {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  email: string;
+  /** Unix seconds. */
+  time: number;
+  subject: string;
+  refs: ScmRef[];
+  head: boolean;
+  path: string | null;
+};
+export type ScmBlame = { hash: string; commit: string; author: string; email: string; time: number; summary: string };
+/** A conflicted file's three versions (the index's stages 1, 2, 3) and the names of its two sides. */
+export type MergeSides = {
+  base: string | null;
+  current: string | null;
+  incoming: string | null;
+  currentLabel: string;
+  incomingLabel: string;
+};
 
 export type { LspSession };
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
@@ -345,44 +391,6 @@ export type VaultGraph = { nodes: GraphNode[]; edges: GraphEdge[] };
 export type VaultHit = { path: string; title: string; snippet: string | null };
 /** A project's folder in the vault: absolute, and from the vault's root (`projects/<slug>`). */
 export type ProjectMemory = { folder: string; relative: string; notes: VaultNote[] };
-
-/** A messaging platform Hermes answers on. The bot token never leaves Hermes. */
-export type HermesConnector = {
-  id: 'telegram' | 'discord';
-  configured: boolean;
-  /** User ids, comma separated. */
-  allowed: string;
-  state: string | null;
-  error: string | null;
-};
-
-/** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
-export type HermesInstall = {
-  id: string;
-  name: string;
-  running: boolean;
-  version: string | null;
-  /** The gateway's Webapp (Hermes Desktop in a browser) on this Mac. */
-  webapp: string | null;
-  /** Still runs the deprecated dashboard: the set-up moves it to the Webapp. */
-  oldDashboard: boolean;
-};
-
-/** A scheduled job of Hermes (`cron/jobs.json`). */
-export type HermesCronJob = {
-  id: string;
-  name: string;
-  prompt: string;
-  schedule: string;
-  enabled: boolean;
-  state: string;
-  deliver: string;
-  skills: string[];
-  nextRun: string | null;
-  lastRun: string | null;
-  lastStatus: string | null;
-  lastError: string | null;
-};
 
 /** A connected integration (the catalog's id), for every project or for one; its keys' values are in ~/.ava/config.json. */
 export type ProjectIntegration = {
@@ -411,31 +419,6 @@ export type IntegrationServers = {
   servers: IntegrationServer[];
   /** `.mcp.json` is tracked by git: sessions get a change once it is committed. */
   tracked: boolean;
-};
-
-/** A global integration as a Docker install of Hermes has it. */
-export type HermesIntegration = {
-  id: string;
-  /** Hermes has its MCP server. */
-  server: boolean;
-  /** Its terminal has the keys, for the service's CLI. */
-  terminal: boolean;
-  /** Hermes has a variable of the same name of its own, which AVA leaves alone. */
-  own: boolean;
-};
-
-/** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
-export type HermesSignIn = { username: string; password: string };
-
-/** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
-export const HERMES_DEFAULT_VERSION = 'v1.0.0';
-export type HermesOverview = {
-  soul: string | null;
-  memory: string[];
-  user: string[];
-  config: string | null;
-  model: string | null;
-  pendingSkills: { id: string; action: string; summary: string }[];
 };
 
 /** Seconds by language, by file (from the project's folder) and by branch. */
@@ -484,14 +467,20 @@ export type Task = {
   assignees?: string[];
   /** The GitHub logins AVA assigned from the pull request: one removed since is not added back. */
   githubPeople?: string[];
-  /** How long it should take, in minutes; sub-tasks add theirs on top (`estimateOf`). */
-  estimateMinutes?: number | null;
+  /** How big it is; a parent's sub-tasks add theirs on top, as points (`sizeOf`). */
+  size?: TaskSize | null;
   /** Its number in the project, for its key (`STO-12`). */
   number?: number;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
 };
+
+/**
+ * How big a task is, as a T-shirt size: XS up to 30 minutes of work, S up to 2 hours, M up to a day, L up to 3 days, XL
+ * beyond (the thresholds time estimates were migrated with, `tasks::Size::of_minutes`).
+ */
+export type TaskSize = 'XS' | 'S' | 'M' | 'L' | 'XL';
 
 /** Who acted: the user in AVA, or an agent through the boards MCP server. */
 export type TaskActor = 'you' | 'agent' | (string & {});
@@ -503,7 +492,7 @@ export type TaskActivity = {
   actor: TaskActor;
   /**
    * created, status, type, priority, title, version, due, pullRequest, issue, tags, blockedBy, assignees (ids),
-   * timeEstimate (minutes; estimate, story points, before), archived, restored, commented.
+   * size (XS to XL; timeEstimate in minutes and estimate in story points before), archived, restored, commented.
    */
   action: string;
   from?: string | null;
@@ -564,7 +553,7 @@ export type TaskFilter = {
 export type BoardAccess = {
   links: { from: string; to: string }[];
   outside: boolean;
-  /** Hermes may write to every board and change the teams. */
+  /** The lead (Home's chat, the user's agent across every project) may write to every board and change the teams. */
   orchestrator?: boolean;
 };
 
@@ -603,7 +592,7 @@ export type NewTask = {
   description?: string;
   tags?: string[];
   assignees?: string[];
-  estimateMinutes?: number;
+  size?: TaskSize;
 };
 
 export type TaskFields = Pick<
@@ -623,7 +612,7 @@ export type TaskFields = Pick<
   | 'tags'
   | 'blockedBy'
   | 'assignees'
-  | 'estimateMinutes'
+  | 'size'
 >;
 
 export type Project = {
@@ -690,10 +679,12 @@ export type Bot = {
   name: string;
   /** One line: "Fullstack developer". */
   role: string;
-  /** Shown when its avatar is `emoji`. */
+  /** Kept from older files, where an avatar could be this emoji. */
   emoji: string;
-  /** Its face: `<style>:<seed>` for a drawn face (`team/botFaces.tsx`), a `data:image/…` URL, or `emoji`. */
+  /** An uploaded picture as a `data:image/…` URL; anything else shows the bot's AVA. */
   avatar: string;
+  /** Its AVA; unset, one made from its id that stays the same (`seededAva`). */
+  ava?: AvaLook | null;
   /** One of the cover colours. */
   color: string;
   /** Markdown: who it is. */
@@ -709,15 +700,6 @@ export type Bot = {
 
 /** A bot as it is sent: no id makes a new one. */
 export type BotInput = Omit<Bot, 'id' | 'slug' | 'createdAt'> & { id?: string | null };
-
-/** A bot found in a Hermes install or an old Hermes project: one of its profiles. */
-export type FoundBot = {
-  bot: BotInput;
-  /** Where it was found: `ava-hermes · profiles/backend`. */
-  source: string;
-  /** Why it is not ticked at first: already in AVA, or Hermes's own role. */
-  note: string | null;
-};
 
 /** How far a member goes without asking when AVA starts it on its own. */
 export type Autonomy = 'ask' | 'edits' | 'full';
@@ -772,23 +754,30 @@ export type SharedState = {
   link: string;
   /** Why the joined project has no folder, when git could not make one. */
   warning: string | null;
+  /** The sync server to sign in to: it ended AVA's session there, or AVA has none yet. */
+  signIn: string | null;
   /** The changes the server refuses, each with why. */
   refused: RefusedChange[];
   /** The server's admins collect the agents' usage in its projects (numbers only): AVA sends it hourly. */
   collectsUsage: boolean;
 };
 
-/** A task's change the sync server refused for good. */
+/** A task's change the sync server refused for good, or fields changed here and on the server alike (a conflict). */
 export type RefusedChange = {
   taskId: string;
   title: string;
-  /** The fields that were sent. */
+  /** The fields that were sent, or that conflict. */
   fields: string[];
-  /** The server's message. */
+  /** The server's message, or what the server has for a conflict. */
   why: string;
+  /** Kept here and not sent until the user picks a side (`resolveSharedConflict`). */
+  conflict: boolean;
 };
 
 export type PendingJoin = { server: string; id: string; at: number };
+
+/** A sign-in to a sync server under way: GitHub's code to enter, where, and the server's handle to follow it. */
+export type SyncDevice = { handle: string; userCode: string; verificationUri: string; interval: number };
 
 export type JoinResult = {
   access: 'joined' | 'requested';
@@ -814,14 +803,14 @@ export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
 
 export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
 
-/** A message between members, Hermes and the user, in a project. */
+/** A message between members, the lead and the user, in a project. */
 export type TeamMessage = {
   id: string;
   projectId: string;
   at: number;
-  /** A member id, `hermes` or `you`. */
+  /** A member id, `lead` or `you`. */
   from: string;
-  /** `member:<id>`, `bot:<id>`, `team`, `hermes` or `you`. */
+  /** `member:<id>`, `bot:<id>`, `team`, `lead` or `you`. */
   to: string;
   kind: MessageKind;
   taskId: string | null;
@@ -842,6 +831,81 @@ export type AgentEvent = {
   taskId: string | null;
   to: string | null;
 };
+
+/** What an inbox item asks of the user (`inbox.rs`). */
+export type InboxKind = 'question' | 'stopped' | 'review' | 'blocker' | 'mention' | 'ciFailed';
+
+/** Who an inbox item comes from: a member (its bot's face), a plain agent, the lead or a person. */
+export type InboxWho = {
+  name: string;
+  memberId: string | null;
+  botId: string | null;
+  runtime: AgentKind | null;
+};
+
+/** Something across the projects that waits on the user: derived from the agents' events, tasks and messages. */
+export type InboxItem = {
+  id: string;
+  kind: InboxKind;
+  projectId: string;
+  /** When it arrived, in milliseconds. */
+  at: number;
+  taskId: string | null;
+  taskKey: string | null;
+  taskTitle: string | null;
+  who: InboxWho | null;
+  /** What it needs, in one line. */
+  summary: string;
+  /** Where the agent works: a session's worktree, or the project's folder. */
+  folder: string | null;
+  /** A pull request to review. */
+  url: string | null;
+  messageId: string | null;
+  /** On a snoozed item: when it comes back. */
+  snoozedUntil: number | null;
+};
+
+/** What waits now, newest first, and what is snoozed, soonest back first. */
+export type Inbox = { items: InboxItem[]; snoozed: InboxItem[] };
+
+/** A check's state, or a pull request's (`none` without checks yet; never `skipped`). */
+export type CheckState = 'none' | 'pending' | 'passing' | 'failing' | 'skipped';
+
+/** One check of a pull request: a GitHub Actions job, or a commit status (Vercel, Netlify…). */
+export type CiCheck = {
+  name: string;
+  /** The workflow of a GitHub Actions job. */
+  workflow: string | null;
+  state: CheckState;
+  /** GitHub's word once it ended: `failure`, `timed_out`, `success`… */
+  conclusion: string | null;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
+/** A pull request the CI loop watches (`ci.rs`): a task's, or a live session's branch's. */
+export type PullCi = {
+  url: string;
+  projectId: string;
+  taskId: string | null;
+  number: number;
+  title: string;
+  /** Its head branch. */
+  branch: string;
+  headSha: string;
+  pullState: 'open' | 'merged' | 'closed';
+  state: CheckState;
+  checks: CiCheck[];
+  changedAt: number;
+  /** When its checks turned red on this head. */
+  failedAt: number | null;
+  /** The fixes asked since its checks last passed. */
+  fixes: { sha: string; at: number; auto: boolean }[];
+};
+
+/** What Fix it sends: the failing logs in a prompt, and the session on the branch when there is one. */
+export type CiFixPlan = { url: string; sha: string; prompt: string; folder: string | null };
 
 export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
 
@@ -964,10 +1028,10 @@ export type GitHubRepoCard = {
 
 /**
  * Home's dashboard: the page's blocks on a wider grid (`null` until arranged). `origin` says who arranged it: the
- * user, or Hermes when it lays out the morning's Home.
+ * user, or their agent (the lead) when it lays out the morning's Home.
  */
 export type HomeLayout = {
-  origin: 'user' | 'hermes';
+  origin: 'user' | 'agent';
   columns: number;
   blocks: ProfileBlock[] | null;
 };
@@ -1203,8 +1267,16 @@ export type Session = {
   state: 'merged' | 'stale' | 'active';
   /** Its folder is gone. */
   missing: boolean;
+  /** Outside `~/ava/sessions/<folder>`: made by an agent next to the repository, say. */
+  misplaced?: boolean;
   /** The service whose repository it is a worktree of. */
   serviceId?: string | null;
+};
+
+/** What moving the worktrees made elsewhere into `~/ava` did. */
+export type MoveReport = {
+  moved: { name: string; from: string; to: string }[];
+  skipped: { name: string; path: string; reason: string }[];
 };
 
 export type ProjectSessions = {
@@ -1320,6 +1392,22 @@ export type SlashCommand = {
  * What happens in a chat with an agent (chat.rs). `tool` events of one call share an id; later ones leave name and
  * summary empty. `at` is when it happened (ms), from the transcript or stamped as it arrives.
  */
+/** A conversation of Home's chat with the lead: the user's agent across every project. */
+export type HomeChat = {
+  /** The chat's id (its transcript in AVA). */
+  id: string;
+  agent: AgentKind;
+  /** An account id of the agent; the active one when null. */
+  account: string | null;
+  /** The folder the agent works in; the home folder when null. */
+  folder: string | null;
+  /** The agent's own conversation id, to resume it. */
+  conversation: string | null;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type ChatEvent = { at?: number } & (
   | { type: 'ready'; conversation: string; model?: string | null }
   | { type: 'user'; text: string; attachments?: string[] }
@@ -1534,6 +1622,98 @@ export type WatchdogStatus = {
   cpuThreshold: number;
 };
 export type WatchdogAdmission = { ticket: number; queued: boolean };
+
+/** A headless run (runs.rs): queued for resources or a retry, running, then how it ended. */
+export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timedOut' | 'cancelled';
+/** What a run may do without asking: read only, edit files in its folder, or run commands too. */
+export type RunAccess = 'readOnly' | 'edit' | 'full';
+/** Where a run works: the project's folder, a new session (worktree), the memory vault, the home folder. */
+export type RunPlace = 'project' | 'session' | 'vault' | 'home';
+
+/** What a run does: an automation's action (its prompt a template with `{{placeholders}}`) or a run by hand. */
+export type RunSpec = {
+  agent: AgentKind;
+  /** An account id of the agent; the project's or the active one when null. */
+  account: string | null;
+  model: string | null;
+  effort: string | null;
+  place: RunPlace;
+  access: RunAccess;
+  /** Markdown. */
+  prompt: string;
+  timeoutMinutes: number | null;
+  /** Tries after the first when it fails or times out (3 at most). */
+  retries: number;
+  /** Claude Code only. */
+  maxTurns: number | null;
+  /** Claude Code only. */
+  maxBudgetUsd: number | null;
+};
+
+export type Run = {
+  id: string;
+  /** Null: a run of Home. */
+  projectId: string | null;
+  automationId: string | null;
+  taskId: string | null;
+  title: string;
+  agent: AgentKind;
+  model: string | null;
+  place: RunPlace;
+  cwd: string | null;
+  branch: string | null;
+  status: RunStatus;
+  attempt: number;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  prompt: string;
+  result: string | null;
+  error: string | null;
+  costUsd: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  turns: number | null;
+  conversation: string | null;
+};
+
+/** One entry of a run's transcript: what the agent wrote (Markdown), a tool it called, an error, a new try. */
+export type RunEntry = { kind: 'text' | 'tool' | 'error' | 'attempt'; title?: string; text: string };
+
+/** When an automation starts: a schedule (local time) or something on the project's board. */
+export type AutomationTrigger =
+  | { kind: 'daily'; at: string }
+  /** Days 0 (Monday) to 6 (Sunday). */
+  | { kind: 'weekly'; at: string; days: number[] }
+  | { kind: 'every'; hours: number }
+  | { kind: 'taskEnters'; status: TaskStatus }
+  | { kind: 'pullRequest' }
+  | { kind: 'taskCreated'; tag: string | null }
+  /** The checks of a task's or a session's pull request fail; the run works on its branch. */
+  | { kind: 'ciFailed' }
+  | { kind: 'manual' };
+
+export type AutomationRecord = {
+  id: string;
+  name: string;
+  /** Null: one of Home's. */
+  projectId: string | null;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  action: RunSpec;
+  createdAt: number;
+  lastFired: number | null;
+  /** `consolidation` for the memory's nightly consolidation. */
+  builtin: string | null;
+};
+
+/** An automation as listed: when it runs next (null when off or not scheduled) and its last run. */
+export type Automation = AutomationRecord & { nextRun: number | null; lastRun: Run | null };
+
+export type AutomationInput = Pick<AutomationRecord, 'name' | 'projectId' | 'enabled' | 'trigger' | 'action'> & {
+  /** Null makes one. */
+  id: string | null;
+};
 export type Port = {
   port: number;
   pid: number;
@@ -1615,24 +1795,15 @@ export type Backend = CloudflareBackend & {
     detail?: TimeSpent[],
     hours?: Record<string, number>,
   ) => Promise<void>;
-  /** The pets in the Codex pets folder. */
-  petsInstalled: () => Promise<Pet[]>;
-  /** A pet's spritesheet, its file's bytes (WebP or PNG). `lib/pets.ts` turns it into frames. */
-  petSprite: (slug: string) => Promise<ArrayBuffer>;
-  petReveal: (slug: string) => Promise<void>;
-  /** petdex.dev's catalogue, 60 a page. */
-  petdexCatalog: (query: string, offset: number) => Promise<PetCatalog>;
-  /** Downloads a pet into the Codex pets folder, as `npx petdex install` does, and stars it. */
-  petdexInstall: (slug: string) => Promise<Companion>;
   companionState: () => Promise<Companion>;
-  setCompanionPet: (slug: string) => Promise<Companion>;
-  setFavourite: (slug: string, on: boolean) => Promise<Companion>;
-  /** The pet of an agent (`member:<id>`) or a session (`session:<path>`) in a project; null with no favourite. */
-  petFor: (projectId: string, key: string) => Promise<string | null>;
-  /** Adds time spent with a pet on a day (YYYY-MM-DD). */
-  trackCompanionTime: (day: string, slug: string, seconds: number) => Promise<void>;
+  /** Gives the companion an AVA of its own; null follows the app icon again. */
+  setCompanionAva: (ava: AvaLook | null) => Promise<Companion>;
+  /** Adds time spent with the companion on a day (YYYY-MM-DD). */
+  trackCompanionTime: (day: string, seconds: number) => Promise<void>;
   /** Shows the companion on the desktop, `size` points high, where it was left; or hides it. */
-  companionWindow: (show: boolean, size: number) => Promise<void>;
+  companionWindow: (show: boolean) => Promise<void>;
+  /** Where the desktop companion is in its window, in points, and whether it is held: clicks go through elsewhere. */
+  companionHit: (x: number, y: number, width: number, height: number, held: boolean) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
@@ -1661,6 +1832,8 @@ export type Backend = CloudflareBackend & {
   vaultPublish: (vault: string, name: string) => Promise<VaultSync>;
   /** The task boards' MCP server, for any agent. */
   boardMcpUrl: () => Promise<string>;
+  /** The header any MCP client sends with every request: AVA's local token. */
+  boardMcpHeader: () => Promise<string>;
   /** Adds the boards' MCP server to Claude Code or Codex, for every project. */
   boardMcpInstall: (agent: AgentKind) => Promise<void>;
   /** Whether the agent has the boards among its MCP servers; `outdated`: added before it said its project. */
@@ -1668,6 +1841,13 @@ export type Backend = CloudflareBackend & {
   /** Which boards agents may write to. */
   sharedState: (projectId: string) => Promise<SharedState | null>;
   sharingServer: () => Promise<string>;
+  /** Starts signing in to a sync server, through GitHub's device flow: the server never sees the GitHub token. */
+  syncSignIn: (server: string) => Promise<SyncDevice>;
+  /** One poll of the sign-in: the GitHub login once approved (the session is kept), null while GitHub waits. */
+  syncSignInPoll: (server: string, handle: string) => Promise<string | null>;
+  /** The GitHub account AVA is signed in to the sync server as, if any. */
+  syncSession: (server: string) => Promise<string | null>;
+  syncSignOut: (server: string) => Promise<void>;
   /** Puts the project on a sync server: `server`, or the user's when left out. */
   shareProject: (projectId: string, server?: string) => Promise<Project>;
   joinShared: (link: string) => Promise<JoinResult>;
@@ -1681,6 +1861,8 @@ export type Backend = CloudflareBackend & {
   setSharedAutoAccept: (projectId: string, on: boolean) => Promise<void>;
   forceRelease: (projectId: string, taskId: string) => Promise<void>;
   leaveShared: (projectId: string) => Promise<void>;
+  /** Settles a conflict (or all with no task): the local values go to the server, or the server's replace them. */
+  resolveSharedConflict: (projectId: string, taskId: string | null, keepMine: boolean) => Promise<void>;
   boardAccess: () => Promise<BoardAccess>;
   setBoardAccess: (access: BoardAccess) => Promise<BoardAccess>;
   /** AVA's own skills (`/draft`, the board, the memory), and whether Claude Code and Codex have them. */
@@ -1729,48 +1911,6 @@ export type Backend = CloudflareBackend & {
   ) => Promise<CopilotItem[]>;
   /** Tells Copilot a suggestion was shown, or accepted. */
   copilotFeedback: (item: unknown, accepted: boolean) => Promise<void>;
-  hermesInstalls: () => Promise<HermesInstall[]>;
-  /** Hermes's own sessions and API spend, apart from the coding agents'. */
-  hermesUsage: (days: number) => Promise<HermesUsage>;
-  /** A Hermes's latest conversations. */
-  hermesSessions: (install: string) => Promise<HermesSession[]>;
-  /** A Hermes conversation's messages, as a chat's events. */
-  hermesChatHistory: (install: string, session: string) => Promise<ChatEvent[]>;
-  /**
-   * One turn with Hermes: `text` and the files, in `session` (a new conversation when null). Its events arrive on
-   * `onEvent`; the answer is the run's id, to stop it.
-   */
-  hermesChatSend: (
-    install: string,
-    session: string | null,
-    text: string,
-    attachments: string[],
-    onEvent: (event: ChatEvent) => void,
-  ) => Promise<string>;
-  hermesChatStop: (install: string, run: string) => Promise<void>;
-  hermesWriteSoul: (install: string, text: string) => Promise<void>;
-  /** Sets a Docker Hermes up as AVA's orchestrator: Webapp, persona, first meeting, clutter off, GitHub CLI. */
-  hermesSetUp: (install: string) => Promise<void>;
-  hermesSignIn: (install: string) => Promise<HermesSignIn | null>;
-  /** `ready`, `starting` or `down`. */
-  hermesState: (install: string, url: string | null) => Promise<'ready' | 'starting' | 'down'>;
-  hermesDashboardSignIn: (install: string, label: string) => Promise<void>;
-  /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
-  localModelServers: () => Promise<LocalServer[]>;
-  hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
-  /** Sets Hermes's provider, endpoint and model, then restarts it. */
-  hermesUseModel: (install: string, provider: string, baseUrl: string, model: string) => Promise<void>;
-  /** The providers Hermes has credentials for, from `hermes auth list` (labels only, never secrets). */
-  hermesProviders: (install: string) => Promise<{ id: string; credentials: string[] }[]>;
-  /** Gives Hermes an API key for a provider, kept in Hermes's own credential store. */
-  hermesAddKey: (install: string, provider: string, key: string) => Promise<void>;
-  hermesCron: (install: string) => Promise<HermesCronJob[]>;
-  hermesCronAction: (install: string, id: string, action: 'pause' | 'resume' | 'run' | 'remove') => Promise<void>;
-  hermesCronCreate: (install: string, name: string, schedule: string, prompt: string, deliver: string) => Promise<void>;
-  /** Whether Hermes has AVA's task boards among its MCP servers. */
-  hermesBoards: (install: string) => Promise<boolean>;
-  /** Gives Hermes AVA's task boards, or takes them away; restarts it. */
-  hermesConnectBoards: (install: string, on: boolean) => Promise<void>;
   pickVault: () => Promise<string | null>;
   /** Lays the vault and the project's folder out when missing, and lists its notes. */
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
@@ -1783,26 +1923,7 @@ export type Backend = CloudflareBackend & {
   vaultGraph: (vault: string) => Promise<VaultGraph>;
   /** Notes whose name or contents contain the query, names first. */
   vaultSearch: (vault: string, query: string) => Promise<VaultHit[]>;
-  /** Refused for Hermes's core memory (agents/<role>/MEMORY.md, USER.md), which only its memory tool writes. */
   writeVaultNote: (vault: string, path: string, text: string) => Promise<void>;
-  /** The Mac folder Hermes sees as /vault, or null. */
-  hermesVault: (install: string) => Promise<string | null>;
-  /** Mounts the vault in Hermes (or takes it away, with null), recreating its container; sets the memory up. */
-  hermesLinkVault: (install: string, vault: string | null) => Promise<void>;
-  hermesConnectors: (install: string) => Promise<HermesConnector[]>;
-  /** Sets a connector up (a new token only when given) or removes it, then restarts Hermes. */
-  hermesSetConnector: (
-    install: string,
-    id: HermesConnector['id'],
-    token: string | null,
-    allowed: string,
-    remove: boolean,
-  ) => Promise<void>;
-  hermesOverview: (install: string) => Promise<HermesOverview>;
-  /** Released Hermes versions on Docker Hub, newest first. */
-  hermesVersions: () => Promise<string[]>;
-  hermesInstall: (version: string) => Promise<void>;
-  hermesSetVersion: (install: string, version: string) => Promise<void>;
   openInEditor: (projectId: string, path: string) => Promise<void>;
   openWithDefault: (projectId: string, path: string) => Promise<void>;
   openInTerminal: (projectId: string, path: string) => Promise<void>;
@@ -1827,6 +1948,10 @@ export type Backend = CloudflareBackend & {
   formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
   /** The language server for a file, started if needed (`lsp.rs`). */
   lspStart: (projectId: string, path: string) => Promise<LspSession>;
+  /** Installs a language's server into AVA's `servers/` folder (`lsp_servers.rs`); `ava://lsp-install` follows it. */
+  lspInstall: (language: string) => Promise<void>;
+  /** A language server's edit of files no editor holds, applied on disk (`lsp_edits.rs`). */
+  lspApplyEdit: (projectId: string, operations: FileOperation[]) => Promise<void>;
   /** The open folder's `.vscode/settings.json`, under the project's own settings. */
   workspaceSettings: (projectId: string) => Promise<Record<string, unknown>>;
   /** What `.editorconfig` says for a file. */
@@ -1842,11 +1967,28 @@ export type Backend = CloudflareBackend & {
   /** The staged text the gutter compares a file with; null for a file git does not track. */
   scmBase: (projectId: string, path: string) => Promise<string | null>;
   /** Who last changed a line (from 1) of the saved file; null for a line not committed yet. */
-  scmBlame: (
+  scmBlame: (projectId: string, path: string, line: number) => Promise<ScmBlame | null>;
+  /**
+   * Stages `changes` between a file's staged text and `text` (the editor's; the saved file without), or with `unstage`
+   * takes them out of the index (`changes` then go from HEAD to the staged text). A patch through `git apply --cached`.
+   */
+  scmStageChanges: (
     projectId: string,
     path: string,
-    line: number,
-  ) => Promise<{ hash: string; author: string; time: number; summary: string } | null>;
+    changes: LineChange[],
+    text: string | null,
+    unstage: boolean,
+  ) => Promise<void>;
+  /** The commits that touched a file, newest first, following renames (the Timeline). */
+  scmFileLog: (projectId: string, path: string) => Promise<ScmCommit[]>;
+  /** The recent commits of every branch, remote and tag, in topological order: the graph. */
+  scmGraph: (projectId: string) => Promise<ScmCommit[]>;
+  /** The files a commit changed, against its first parent. */
+  scmCommitFiles: (projectId: string, hash: string) => Promise<ScmChange[]>;
+  /** A file's text in a commit (`rev`: a hash, `hash^` its parent); empty when the file is not there. */
+  scmShowAt: (projectId: string, path: string, rev: string) => Promise<string>;
+  /** A conflicted file's base, current and incoming versions, for the merge editor. */
+  scmMergeSides: (projectId: string, path: string) => Promise<MergeSides>;
   /** Commits what is staged (`all`: everything); `amend` rewrites the last commit. The new short hash. */
   scmCommit: (projectId: string, message: string, amend: boolean, all: boolean) => Promise<string>;
   scmSync: (projectId: string, action: ScmAction) => Promise<void>;
@@ -1900,8 +2042,27 @@ export type Backend = CloudflareBackend & {
   deleteIconBackground: (id: string) => Promise<void>;
   openSettingsFile: () => Promise<void>;
   /** keybindings.json, beside settings.json: the user's shortcuts. */
-  keybindingsFile: () => Promise<{ path: string; entries: unknown[]; error: string | null; modified: number }>;
+  keybindingsFile: () => Promise<KeybindingsFile>;
   openKeybindingsFile: () => Promise<void>;
+  saveKeybindings: (entries: unknown[]) => Promise<KeybindingsFile>;
+  /** VS Code's, Cursor's and Windsurf's keybindings.json, those found. */
+  editorKeybindings: () => Promise<EditorKeybindings[]>;
+  customThemes: () => Promise<VsCodeTheme[]>;
+  installedThemes: () => Promise<InstalledTheme[]>;
+  importTheme: (file: string, label: string | null, uiTheme: string | null) => Promise<VsCodeTheme>;
+  removeTheme: (id: string) => Promise<void>;
+  /** The system's file picker for a theme's JSON; null when cancelled. */
+  pickThemeFile: () => Promise<string | null>;
+  /** The project's tests, by runner; `refresh` lists them again. */
+  testDiscover: (projectId: string, refresh: boolean) => Promise<TestRunner[]>;
+  /** Runs tests (all of a runner's without targets), its output streamed to `onOutput`. */
+  testRun: (
+    projectId: string,
+    runnerId: string,
+    targets: TestTarget[],
+    onOutput: (chunk: string) => void,
+  ) => Promise<TestRunOutput>;
+  testStop: (projectId: string, runnerId: string) => Promise<void>;
   /** settings.json changed: keep awake, quota tracking and agent accounts take its values. */
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
@@ -1909,11 +2070,12 @@ export type Backend = CloudflareBackend & {
   /** macOS's Reduce transparency (Accessibility › Display): the glass turns solid. */
   reduceTransparency: () => Promise<boolean>;
   /** The global bots. */
+  /** Home's chat: its conversations, the most recent first. */
+  homeChats: () => Promise<HomeChat[]>;
+  homeChatSave: (chat: HomeChat) => Promise<HomeChat[]>;
+  /** Forgets a conversation and its transcript in AVA. */
+  homeChatDelete: (id: string) => Promise<HomeChat[]>;
   listBots: () => Promise<Bot[]>;
-  /** Hermes's profiles as bots; with `pick`, those of a folder the user chooses (null when cancelled). */
-  findHermesBots: (pick: boolean) => Promise<FoundBot[] | null>;
-  /** Adds them as global bots: each joins every project. */
-  importBots: (bots: BotInput[]) => Promise<Bot[]>;
   /** Creates or changes a global bot; the global bots as they now are. A new one joins every project. */
   saveBot: (bot: BotInput) => Promise<Bot[]>;
   /** Deletes a global bot and its members in every project. */
@@ -1930,12 +2092,32 @@ export type Backend = CloudflareBackend & {
   deleteMember: (projectId: string, memberId: string) => Promise<Project>;
   /** A project's messages, oldest first. */
   projectMessages: (projectId: string) => Promise<TeamMessage[]>;
-  /** The user writes to a member, a bot (`bot:<id>`), the team or Hermes. */
+  /** The user writes to a member, a bot (`bot:<id>`), the team or the lead. */
   sendMessage: (projectId: string, to: string, body: string, taskId: string | null) => Promise<TeamMessage[]>;
   readMessages: (projectId: string) => Promise<void>;
   /** Where a member's memory is in the vault; null without a vault. */
   memberMemory: (projectId: string, memberId: string) => Promise<MemberMemory | null>;
   agentEvents: (projectId: string | null, memberId: string | null, limit?: number) => Promise<AgentEvent[]>;
+  /** The "needs you" inbox across the projects. */
+  inbox: () => Promise<Inbox>;
+  /** Puts an item aside until `until` (milliseconds). */
+  inboxSnooze: (id: string, until: number) => Promise<Inbox>;
+  /** Brings a snoozed item back now. */
+  inboxWake: (id: string) => Promise<Inbox>;
+  /** Done with an item: it leaves the inbox for good. */
+  inboxDismiss: (id: string) => Promise<Inbox>;
+  /** The count on the Dock icon, and a macOS notification when a title is given. */
+  inboxAlert: (count: number, title: string | null, body: string | null) => Promise<void>;
+  /** The pull requests the CI loop watches, with their checks. */
+  ciStatus: () => Promise<PullCi[]>;
+  /** Looks at a pull request's checks again now (every one without a link). */
+  ciRefresh: (url: string | null) => Promise<void>;
+  /** Fix it: the prompt with the failing step's log, and the session on the branch. */
+  ciFixPlan: (url: string) => Promise<CiFixPlan>;
+  /** Fix it went to the agent's terminal: counted. */
+  ciFixSent: (url: string, sha: string) => Promise<void>;
+  /** Fix it without a terminal: a headless run on the pull request's branch. */
+  ciFixRun: (url: string, prompt: string) => Promise<Run>;
   memberStates: () => Promise<Record<string, MemberState>>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
   /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
@@ -1948,6 +2130,8 @@ export type Backend = CloudflareBackend & {
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
+  /** Moves the worktrees outside `~/ava/sessions/<folder>` into it, keeping the sessions. */
+  moveWorktreesIntoAva: (projectId: string) => Promise<MoveReport>;
   /** Another name for a session; its folder and branch keep theirs. */
   renameSession: (projectId: string, path: string, name: string) => Promise<void>;
   /** Chooses the worktree the explorer works in; null is the project's folder. */
@@ -2001,6 +2185,18 @@ export type Backend = CloudflareBackend & {
   watchdogCancel: (ticket: number) => Promise<WatchdogStatus>;
   /** Asks an agent's process to end; refused for anything that is not an agent. */
   stopAgentProcess: (pid: number) => Promise<void>;
+  /** A project's runs, or every run (null, Home), newest first. */
+  listRuns: (projectId: string | null) => Promise<Run[]>;
+  startRun: (projectId: string | null, taskId: string | null, title: string, spec: RunSpec) => Promise<Run>;
+  cancelRun: (id: string) => Promise<void>;
+  runTranscript: (id: string) => Promise<RunEntry[]>;
+  /** A project's automations, or every one (null, Home: its own first). */
+  listAutomations: (projectId: string | null) => Promise<Automation[]>;
+  saveAutomation: (automation: AutomationInput) => Promise<AutomationRecord>;
+  setAutomationEnabled: (id: string, enabled: boolean) => Promise<void>;
+  deleteAutomation: (id: string) => Promise<void>;
+  /** Starts it now, whatever its trigger (on the task when given). */
+  runAutomationNow: (id: string, taskId: string | null) => Promise<Run>;
   listeningPorts: () => Promise<Port[]>;
   /** The project's design files (`design/*.design.json`) with their screen counts. */
   designFiles: (projectId: string) => Promise<DesignFile[]>;
@@ -2102,14 +2298,6 @@ export type Backend = CloudflareBackend & {
   integrationServerRemove: (projectId: string, id: string) => Promise<void>;
   /** Stops suggesting to connect a service the project's `.mcp.json` uses. */
   integrationDismiss: (projectId: string, id: string) => Promise<void>;
-  /** The global integrations, as a Docker install of Hermes has them. */
-  hermesIntegrations: (install: string) => Promise<HermesIntegration[]>;
-  hermesIntegrationSet: (
-    install: string,
-    id: string,
-    server: boolean,
-    terminal: boolean,
-  ) => Promise<HermesIntegration[]>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
@@ -2135,6 +2323,8 @@ export type Backend = CloudflareBackend & {
   linkIcon: (url: string) => Promise<string | null>;
   linkPreview: (url: string) => Promise<LinkPreview>;
   geocode: (place: string) => Promise<Place | null>;
+  /** A UI error (a render error, an uncaught one), appended to AVA's log file. */
+  logUiError: (message: string) => Promise<void>;
 };
 
 const tauriBackend: Backend = {
@@ -2163,17 +2353,11 @@ const tauriBackend: Backend = {
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   trackTime: (projectId, day, seconds, detail, hours) =>
     invoke('track_time', { projectId, day, seconds, detail, hours }),
-  petsInstalled: () => invoke('pets_installed'),
-  petSprite: (slug) => invoke('pet_sprite', { slug }),
-  petReveal: (slug) => invoke('pet_reveal', { slug }),
-  petdexCatalog: (query, offset) => invoke('petdex_catalog', { query, offset }),
-  petdexInstall: (slug) => invoke('petdex_install', { slug }),
   companionState: () => invoke('companion_state'),
-  setCompanionPet: (slug) => invoke('set_companion_pet', { slug }),
-  setFavourite: (slug, on) => invoke('set_favourite', { slug, on }),
-  petFor: (projectId, key) => invoke('pet_for', { projectId, key }),
-  trackCompanionTime: (day, slug, seconds) => invoke('track_companion_time', { day, slug, seconds }),
-  companionWindow: (show, size) => invoke('companion_window', { show, size }),
+  setCompanionAva: (ava) => invoke('set_companion_ava', { ava }),
+  trackCompanionTime: (day, seconds) => invoke('track_companion_time', { day, seconds }),
+  companionWindow: (show) => invoke('companion_window', { show }),
+  companionHit: (x, y, width, height, held) => invoke('companion_hit', { x, y, width, height, held }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
   appBranchBuilds: () => invoke('app_branch_builds'),
@@ -2193,11 +2377,16 @@ const tauriBackend: Backend = {
   vaultSync: (vault) => invoke('vault_sync', { vault }),
   vaultPublish: (vault, name) => invoke('vault_publish', { vault, name }),
   boardMcpUrl: () => invoke('board_mcp_url'),
+  boardMcpHeader: () => invoke('board_mcp_header'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
   sharedState: (projectId) => invoke('shared_state', { projectId }),
   sharingServer: () => invoke('sharing_server'),
   shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
+  syncSignIn: (server) => invoke('sync_sign_in', { server }),
+  syncSignInPoll: (server, handle) => invoke('sync_sign_in_poll', { server, handle }),
+  syncSession: (server) => invoke('sync_session', { server }),
+  syncSignOut: (server) => invoke('sync_sign_out', { server }),
   joinShared: (link) => invoke('join_shared', { link }),
   copyOpenTasks: (from, to) => invoke('copy_open_tasks', { from, to }),
   pendingJoins: () => invoke('pending_joins'),
@@ -2208,6 +2397,8 @@ const tauriBackend: Backend = {
   setSharedAutoAccept: (projectId, on) => invoke('set_shared_auto_accept', { projectId, on }),
   forceRelease: (projectId, taskId) => invoke('force_release', { projectId, taskId }),
   leaveShared: (projectId) => invoke('leave_shared', { projectId }),
+  resolveSharedConflict: (projectId, taskId, keepMine) =>
+    invoke('resolve_shared_conflict', { projectId, taskId, keepMine }),
   boardAccess: () => invoke('board_access'),
   setBoardAccess: (access) => invoke('set_board_access', { access }),
   avaSkills: () => invoke('ava_skills'),
@@ -2241,33 +2432,6 @@ const tauriBackend: Backend = {
   copilotComplete: (projectId, path, text, line, character, options) =>
     invoke('copilot_complete', { projectId, path, text, line, character, ...options }),
   copilotFeedback: (item, accepted) => invoke('copilot_feedback', { item, accepted }),
-  hermesInstalls: () => invoke('hermes_installs'),
-  hermesUsage: (days) => invoke('hermes_usage', { days }),
-  hermesSessions: (install) => invoke('hermes_sessions', { install }),
-  hermesChatHistory: (install, session) => invoke('hermes_chat_history', { install, session }),
-  hermesChatSend: (install, session, text, attachments, onEvent) => {
-    const events = new Channel<ChatEvent>();
-    events.onmessage = onEvent;
-    return invoke('hermes_chat_send', { install, session, text, attachments, events });
-  },
-  hermesChatStop: (install, run) => invoke('hermes_chat_stop', { install, run }),
-  hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
-  hermesSetUp: (install) => invoke('hermes_set_up', { install }),
-  hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
-  hermesState: (install, url) => invoke('hermes_state', { install, url }),
-  hermesDashboardSignIn: (install, label) => invoke('hermes_dashboard_sign_in', { install, label }),
-  localModelServers: () => invoke('local_model_servers'),
-  hermesModel: (install) => invoke('hermes_model', { install }),
-  hermesProviders: (install) => invoke('hermes_providers', { install }),
-  hermesAddKey: (install, provider, key) => invoke('hermes_add_key', { install, provider, key }),
-  hermesCron: (install) => invoke('hermes_cron', { install }),
-  hermesCronAction: (install, id, action) => invoke('hermes_cron_action', { install, id, action }),
-  hermesCronCreate: (install, name, schedule, prompt, deliver) =>
-    invoke('hermes_cron_create', { install, name, schedule, prompt, deliver }),
-  hermesUseModel: (install, provider, baseUrl, model) =>
-    invoke('hermes_use_model', { install, provider, baseUrl, model }),
-  hermesBoards: (install) => invoke('hermes_boards', { install }),
-  hermesConnectBoards: (install, on) => invoke('hermes_connect_boards', { install, on }),
   pickVault: () => invoke('pick_vault'),
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
@@ -2277,15 +2441,6 @@ const tauriBackend: Backend = {
   vaultGraph: (vault) => invoke('vault_graph', { vault }),
   vaultSearch: (vault, query) => invoke('vault_search', { vault, query }),
   writeVaultNote: (vault, path, text) => invoke('write_vault_note', { vault, path, text }),
-  hermesVault: (install) => invoke('hermes_vault', { install }),
-  hermesLinkVault: (install, vault) => invoke('hermes_link_vault', { install, vault }),
-  hermesConnectors: (install) => invoke('hermes_connectors', { install }),
-  hermesSetConnector: (install, id, token, allowed, remove) =>
-    invoke('hermes_set_connector', { install, id, token, allowed, remove }),
-  hermesOverview: (install) => invoke('hermes_overview', { install }),
-  hermesVersions: () => invoke('hermes_versions'),
-  hermesInstall: (version) => invoke('hermes_install', { version }),
-  hermesSetVersion: (install, version) => invoke('hermes_set_version', { install, version }),
   openInEditor: (projectId, path) => invoke('open_in_editor', { projectId, path }),
   openWithDefault: (projectId, path) => invoke('open_with_default', { projectId, path }),
   openInTerminal: (projectId, path) => invoke('open_in_terminal', { projectId, path }),
@@ -2305,6 +2460,8 @@ const tauriBackend: Backend = {
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
+  lspInstall: (language) => invoke('lsp_install', { language }),
+  lspApplyEdit: (projectId, operations) => invoke('lsp_apply_edit', { projectId, operations }),
   workspaceSettings: (projectId) => invoke('workspace_settings', { projectId }),
   editorConfig: (projectId, path) => invoke('editor_config', { projectId, path }),
   scmStatus: (projectId) => invoke('scm_status', { projectId }),
@@ -2314,6 +2471,13 @@ const tauriBackend: Backend = {
   scmShow: (projectId, path, index) => invoke('scm_show', { projectId, path, index }),
   scmBase: (projectId, path) => invoke('scm_base', { projectId, path }),
   scmBlame: (projectId, path, line) => invoke('scm_blame', { projectId, path, line }),
+  scmStageChanges: (projectId, path, changes, text, unstage) =>
+    invoke('scm_stage_changes', { projectId, path, changes, text, unstage }),
+  scmFileLog: (projectId, path) => invoke('scm_file_log', { projectId, path }),
+  scmGraph: (projectId) => invoke('scm_graph', { projectId }),
+  scmCommitFiles: (projectId, hash) => invoke('scm_commit_files', { projectId, hash }),
+  scmShowAt: (projectId, path, rev) => invoke('scm_show_at', { projectId, path, rev }),
+  scmMergeSides: (projectId, path) => invoke('scm_merge_sides', { projectId, path }),
   scmCommit: (projectId, message, amend, all) => invoke('scm_commit', { projectId, message, amend, all }),
   scmSync: (projectId, action) => invoke('scm_sync', { projectId, action }),
   scmBranches: (projectId) => invoke('scm_branches', { projectId }),
@@ -2355,12 +2519,27 @@ const tauriBackend: Backend = {
   openSettingsFile: () => invoke('open_settings_file'),
   keybindingsFile: () => invoke('keybindings_file'),
   openKeybindingsFile: () => invoke('open_keybindings_file'),
+  saveKeybindings: (entries) => invoke('save_keybindings', { entries }),
+  editorKeybindings: () => invoke('editor_keybindings'),
+  customThemes: () => invoke('custom_themes'),
+  installedThemes: () => invoke('installed_themes'),
+  importTheme: (file, label, uiTheme) => invoke('import_theme', { file, label, uiTheme }),
+  removeTheme: (id) => invoke('remove_theme', { id }),
+  pickThemeFile: () => invoke('pick_theme_file'),
+  testDiscover: (projectId, refresh) => invoke('test_discover', { projectId, refresh }),
+  testRun: (projectId, runnerId, targets, onOutput) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onOutput;
+    return invoke('test_run', { projectId, runnerId, targets, onOutput: channel });
+  },
+  testStop: (projectId, runnerId) => invoke('test_stop', { projectId, runnerId }),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   reduceTransparency: () => invoke('reduce_transparency'),
+  homeChats: () => invoke('home_chats'),
+  homeChatSave: (chat) => invoke('home_chat_save', { chat }),
+  homeChatDelete: (id) => invoke('home_chat_delete', { id }),
   listBots: () => invoke('list_bots'),
-  findHermesBots: (pick) => invoke('find_hermes_bots', { pick }),
-  importBots: (bots) => invoke('import_bots', { bots }),
   saveBot: (bot) => invoke('save_bot', { bot }),
   deleteBot: (botId) => invoke('delete_bot', { botId }),
   canDrawBotAvatar: () => invoke('can_draw_bot_avatar'),
@@ -2375,6 +2554,16 @@ const tauriBackend: Backend = {
   readMessages: (projectId) => invoke('read_messages', { projectId }),
   memberMemory: (projectId, memberId) => invoke('member_memory', { projectId, memberId }),
   agentEvents: (projectId, memberId, limit) => invoke('agent_events', { projectId, memberId, limit }),
+  inbox: () => invoke('inbox'),
+  inboxSnooze: (id, until) => invoke('inbox_snooze', { id, until }),
+  inboxWake: (id) => invoke('inbox_wake', { id }),
+  inboxDismiss: (id) => invoke('inbox_dismiss', { id }),
+  inboxAlert: (count, title, body) => invoke('inbox_alert', { count, title, body }),
+  ciStatus: () => invoke('ci_status'),
+  ciRefresh: (url) => invoke('ci_refresh', { url }),
+  ciFixPlan: (url) => invoke('ci_fix_plan', { url }),
+  ciFixSent: (url, sha) => invoke('ci_fix_sent', { url, sha }),
+  ciFixRun: (url, prompt) => invoke('ci_fix_run', { url, prompt }),
   memberStates: () => invoke('member_states'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),
@@ -2383,6 +2572,7 @@ const tauriBackend: Backend = {
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
+  moveWorktreesIntoAva: (projectId) => invoke('move_worktrees_into_ava', { projectId }),
   renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
   setWorkspace: (projectId, path) => invoke('set_workspace', { projectId, path }),
   addService: (projectId, name, repoUrl) => invoke('add_service', { projectId, name, repoUrl }),
@@ -2422,6 +2612,15 @@ const tauriBackend: Backend = {
   watchdogAdmit: (projectId, label) => invoke('watchdog_admit', { projectId, label }),
   watchdogStartAnyway: (ticket) => invoke('watchdog_start_anyway', { ticket }),
   watchdogCancel: (ticket) => invoke('watchdog_cancel', { ticket }),
+  listRuns: (projectId) => invoke('list_runs', { projectId }),
+  startRun: (projectId, taskId, title, spec) => invoke('start_run', { projectId, taskId, title, spec }),
+  cancelRun: (id) => invoke('cancel_run', { id }),
+  runTranscript: (id) => invoke('run_transcript', { id }),
+  listAutomations: (projectId) => invoke('list_automations', { projectId }),
+  saveAutomation: (automation) => invoke('save_automation', { automation }),
+  setAutomationEnabled: (id, enabled) => invoke('set_automation_enabled', { id, enabled }),
+  deleteAutomation: (id) => invoke('delete_automation', { id }),
+  runAutomationNow: (id, taskId) => invoke('run_automation_now', { id, taskId }),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
   designFiles: (projectId) => invoke('design_files', { projectId }),
@@ -2497,9 +2696,6 @@ const tauriBackend: Backend = {
   integrationServerAdd: (projectId, id, replace) => invoke('integration_server_add', { projectId, id, replace }),
   integrationServerRemove: (projectId, id) => invoke('integration_server_remove', { projectId, id }),
   integrationDismiss: (projectId, id) => invoke('integration_dismiss', { projectId, id }),
-  hermesIntegrations: (install) => invoke('hermes_integrations', { install }),
-  hermesIntegrationSet: (install, id, server, terminal) =>
-    invoke('hermes_integration_set', { install, id, server, terminal }),
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),
@@ -2521,10 +2717,33 @@ const tauriBackend: Backend = {
   linkIcon: (url) => invoke('link_icon', { url }),
   linkPreview: (url) => invoke('link_preview', { url }),
   geocode: (place) => invoke('geocode', { place }),
+  logUiError: (message) => invoke('log_ui_error', { message }),
 };
 
 /** The Rust backend in the app; an in-memory stand-in in a plain browser (`pnpm dev:web`), for UI work only. */
 export const api: Backend = isTauri() ? tauriBackend : browserBackend;
+
+/** Writes a UI error to AVA's log file, without waiting and without ever throwing: reporting must not break more. */
+export function logUiError(message: string): void {
+  try {
+    api.logUiError(message).catch(() => {});
+  } catch {
+    // Nothing to do: the error was already shown in the console.
+  }
+}
+
+/**
+ * A `.catch` for a failure worth a line in AVA's log but not the user's attention, which then goes on with
+ * `fallback`: `.catch(logFailure('Couldn’t read the fonts', []))`.
+ */
+export function logFailure(what: string): (error: unknown) => undefined;
+export function logFailure<T>(what: string, fallback: T): (error: unknown) => T;
+export function logFailure<T>(what: string, fallback?: T): (error: unknown) => T | undefined {
+  return (error) => {
+    logUiError(`${what}: ${errorMessage(error)}`);
+    return fallback;
+  };
+}
 
 /** Tauri commands reject with the backend's message as a string. */
 export function errorMessage(error: unknown): string {

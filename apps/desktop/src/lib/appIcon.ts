@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
-import { api } from './api';
+import { api, logUiError, errorMessage } from './api';
 
 const GALLERY = [
   ['aurora', 'Aurora'],
@@ -151,6 +151,6 @@ export async function showInDock(key: string, draw: () => Promise<string | null>
     applied = key;
   } catch (e) {
     if (key === wanted) wanted = applied;
-    console.warn('app icon', e);
+    logUiError(`Couldn’t set the app icon: ${errorMessage(e)}`);
   }
 }

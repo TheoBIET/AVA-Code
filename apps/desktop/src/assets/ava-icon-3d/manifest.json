@@ -662,7 +662,8 @@
       "slot": "ears",
       "order": 45,
       "category": "ears",
-      "variants": []
+      "variants": ["acc-airpods", "acc-airpods-pro"],
+      "swatch": "#bab9bd"
     },
     {
       "id": "acc-airpods-max",
@@ -673,6 +674,17 @@
       "order": 45,
       "category": "ears",
       "variants": []
+    },
+    {
+      "id": "acc-airpods-pro",
+      "label": "AirPods Pro",
+      "file": "accessories/airpods-pro.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": ["acc-airpods", "acc-airpods-pro"],
+      "swatch": "#bcbcbe"
     },
     {
       "id": "acc-antenna",
@@ -844,7 +856,19 @@
       "slot": "torso",
       "order": 10,
       "category": "torso",
-      "variants": []
+      "variants": ["acc-button-shirt", "acc-button-shirt-sage"],
+      "swatch": "#778fa2"
+    },
+    {
+      "id": "acc-button-shirt-sage",
+      "label": "Button Shirt Sage",
+      "file": "accessories/button-shirt-sage.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-button-shirt", "acc-button-shirt-sage"],
+      "swatch": "#687b5d"
     },
     {
       "id": "acc-cap-backward",

@@ -399,10 +399,10 @@ const jobs = {
     await shot(`profile${suffix}`, page);
     await context.close();
   },
-  async hermes() {
-    const { page, context } = await open({}, { storage: { 'ava.home.tab': 'configuration' } });
-    await page.waitForTimeout(1000);
-    await shot('hermes', page);
+  async chat() {
+    const { page, context } = await open({}, { storage: { 'ava.home.tab': 'chat', 'ava.home.chat': 'home-weekly' } });
+    await page.waitForTimeout(1500);
+    await shot('chat', page);
     await context.close();
   },
 };
@@ -531,12 +531,12 @@ Object.assign(jobs, {
     );
     await context.close();
   },
-  /** Hermes, across every project: what blocks the week, then the same every Monday on Telegram, the team on Discord. */
-  async 'demo-hermes'() {
+  /** Home's chat, your own agent across every project: what blocks the week, then the work handed out, then a schedule. */
+  async 'demo-chat'() {
     const { page, context } = await open({}, { ...DEMO, storage: { 'ava.home.tab': 'chat' } });
     await page.waitForTimeout(1800);
     await record(
-      'demo-hermes',
+      'demo-chat',
       page,
       async (mark) => {
         await page.waitForTimeout(700);
@@ -549,12 +549,12 @@ Object.assign(jobs, {
         mark('answer');
         await page.waitForTimeout(6800);
         mark('follow');
-        await typeIn(page, 'Yes, on Telegram. Tell the team on Discord too.', 38);
+        await typeIn(page, 'Yes, get STO-6 reviewed so the load test can start.', 38);
         await page.keyboard.press('Enter');
         mark('followed');
         await page.waitForTimeout(6500);
         mark('config');
-        await press(page, sidebar(page, 'Configuration'));
+        await press(page, sidebar(page, 'Automations'));
         await page.waitForTimeout(3800);
         mark('end');
       },

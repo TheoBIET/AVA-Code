@@ -7,9 +7,75 @@
 //! overwrites the fields the user has not changed since (a three-way merge), so nobody loses an edit. Offline, or for a
 //! viewer, the shared board is read-only.
 //!
-//! Identity is the person's GitHub account: each request carries the `gh` token (kept in memory a few minutes, never
-//! written anywhere). Comments and activity get real authors: "you" becomes the GitHub login, "agent" the login's
-//! agent, any other name AVA writes ("GitHub", a bot's) one of the login's (`real_authors`).
+//! Identity is the person's GitHub account, but their GitHub token never leaves this Mac: AVA signs in to each sync
+//! server with GitHub's device flow through AVA Code's OAuth App (`read:org` only), and the server answers a session
+//! of its own, which every request carries. Sessions are kept per server in `sync-sessions.json` (readable by the
+//! user alone); a server that answers 401 shows its boards as waiting for a sign-in. Comments and activity get real
+//! authors: "you" becomes the GitHub login, "agent" the login's agent, any other name AVA writes ("GitHub", a bot's)
+//! one of the login's (`real_authors`).
+//!
+//! # The state of a shared board
+//!
+//! Each shared project's sync state lives in two places that survive a restart and one that does not:
+//!
+//! - **The store** (`ava.json`): the board as the user sees it, `Project::tasks`, with the edits not sent yet, and the
+//!   project's `shared` link. Written by the UI and the agents (board MCP), and here by `write_tasks` alone.
+//! - **The mirror** (`sync-mirror/<project>.json`, `Mirror`): one document holding what the server last said (each
+//!   task, the order, for which link), the changes it refused for good (a digest of each, not the change itself) and
+//!   the conflicts waiting for the user. The base of every diff and three-way merge. Written by `commit` alone, which changes the copy in memory and writes the file
+//!   (temporary file, fsync, rename) in one step, in the order the changes were made.
+//! - **`Live`** (memory): the mirror's copy, read from disk the first time the project is seen (`entry_of`), and what
+//!   only holds while AVA runs: online, role, members, claims, the push's backoff and its idle skip. None of it needs to
+//!   outlive AVA; what the UI shows is derived from it and the mirror (`Live::view`).
+//!
+//! What has to be sent is never stored: it is `diff(mirror, store)` for each task, the mirror's tasks the store lost
+//! (deletes), and the store's order when it is not the mirror's. The transitions, all on the sync thread:
+//!
+//! - **Share**: the mirror ← the board as sent, so edits made before the first snapshot are edits.
+//! - **Snapshot** (each connection): store ← merge(old mirror, store, server); then the mirror ← the server's.
+//! - **Event** (`task`, `deleted`, `order`): the same, for one task or the order.
+//! - **Order**: what is pending is the moves since the mirror's order (`rebase_order`: the local tasks out of the
+//!   longest run kept in the mirror's order, and the ones it lacks). A snapshot or an `order` event replays them on the
+//!   server's order, each after the task it follows here, so a teammate's insert meanwhile stays; the push then sends
+//!   the result.
+//! - **Push**, for each task with a diff: sent; the answer merged into the store (with edits made meanwhile), then the
+//!   mirror's task ← the answer. A refusal for good (400, 409, 413, 422): the mirror's refused ← its digest at once.
+//!   Then the deletes, each committed once the server took it, and the order. At the end, the refusals still held
+//!   are those whose task has the same diff.
+//!
+//! The invariants, which the tests at the end of this file hold the module to:
+//!
+//! 1. The store is written before the mirror, never after: the mirror is never ahead of the store. A crash in between
+//!    leaves the server's values in the store over an older base, where they look like edits equal to the server's;
+//!    the next snapshot's merge settles them, so no edit is lost and nothing is sent twice.
+//! 2. After each `commit`, the mirror on disk is the one in memory: a restart goes on from there, refusals included.
+//! 3. A local change is pending exactly while its task's diff is not empty. A refusal holds back only the change it
+//!    refused (same digest): any later edit of the task is sent again.
+//! 4. A task in the mirror and not in the store is a delete to send, unless the server changed it since; a task in the
+//!    store and not in the mirror is new, unless a snapshot says the server deleted it (in the old mirror, not in the
+//!    snapshot).
+//! 5. Nothing is pushed before the first snapshot since launch, offline, or by a viewer (`check_writable` refuses
+//!    their edits too); and a pass with no new store generation and no word from the server since is skipped.
+//! 6. Without a usable mirror nothing local is dropped (below).
+//!
+//! # Without a base
+//!
+//! The mirror may be unusable: no file (deleted, or the project's `ava.json` came from another Mac), an unreadable one
+//! (corrupt, or a shape this AVA cannot read), one kept for another link of the project, or one set aside because
+//! `ava.json` came back from a daily backup at launch (`set_mirrors_aside`: the store is then older than the mirror,
+//! whose tasks would be sent as deletes and its values as edits). The next snapshot then merges two ways
+//! (`merge_task`), and logs what it found:
+//!
+//! - A task on both sides: comments and activity are both lists together (the server merges them the same way), and
+//!   every other field that differs keeps the local value and is a conflict (`Mirror::conflicts`): shown on the board
+//!   with the server's value, never sent until the user picks a side (`resolve`: keep mine, or take the server's).
+//!   Editing one of its fields is an answer too: the edit goes. The server keeps no per-field stamps in what it sends,
+//!   so no field can be proven newer on one side: both stay visible instead.
+//! - A local task the server lacks is kept and sent as new (a task the server deleted stays deleted: its answer
+//!   removes it here, as for any edit of a deleted task). A server task the store lacks is added, never deleted there.
+//! - The order is the server's, with the local tasks it lacks after the task they follow here.
+//!
+//! A task the mirror lacks on both sides (AVA quit between a push and its commit) merges the same way.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -105,7 +171,9 @@ pub struct SharedState {
     pub link: String,
     /// Why the joined project has no folder, when git could not make one.
     pub warning: Option<String>,
-    /// The changes the server refuses, each with why.
+    /// The server to sign in to: it refused the session, or AVA has none for it yet.
+    pub sign_in: Option<String>,
+    /// The changes the server refuses, each with why: filled from the mirror by `Live::view`.
     pub refused: Vec<RefusedChange>,
     /// The server keeps its projects' agent usage (numbers only), so AVA reports it. Older servers do not say: no.
     pub collects_usage: bool,
@@ -117,29 +185,158 @@ pub struct SharedState {
 pub struct RefusedChange {
     pub task_id: String,
     pub title: String,
-    /// The fields that were sent.
+    /// The fields that were sent, or that conflict.
     pub fields: Vec<String>,
-    /// The server's message.
+    /// The server's message, or what the server has for a conflict.
     pub why: String,
+    /// Not a refusal: fields changed both here and on the server while AVA had no base to tell them apart. Kept here
+    /// and not sent until the user picks a side (`resolve`).
+    pub conflict: bool,
+}
+
+/// What a shared project's sync keeps between launches, as one document (`sync-mirror/<project>.json`): what the
+/// server last said, and what it refused. Changed by `commit` alone.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Mirror {
+    /// Each task as the server last said it is, normalised through `Task`.
+    tasks: BTreeMap<String, Value>,
+    /// The tasks' order as the server last said it is.
+    order: Vec<String>,
+    /// Changes the server refused for good (a 4xx), by task: not sent again until the task changes.
+    refused: BTreeMap<String, Refusal>,
+    /// Fields kept here against the server's, by task, from a merge without a base: not sent until the user picks.
+    conflicts: BTreeMap<String, Conflict>,
+    /// The shared project this mirror is for. A mirror of another link (the project shared again) is no base. Older
+    /// files have none, and are taken as this project's.
+    link: Option<SharedLink>,
+}
+
+/// Fields a merge without a base found changed on both sides: the local values are kept in the store and held back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Conflict {
+    /// `held` of the local values when the conflict was found: an edit of these fields since is the user's answer.
+    digest: String,
+    title: String,
+    fields: Vec<String>,
+}
+
+/// A change the server refused for good, as the mirror keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Refusal {
+    /// The change's `fingerprint`: the same change is not sent again. The change itself may be megabytes.
+    digest: String,
+    title: String,
+    /// The fields that were sent.
+    fields: Vec<String>,
+    /// The server's message.
+    why: String,
+}
+
+/// The values of `fields` in a task, as `Conflict::digest` keeps them.
+fn held(task: &Value, fields: &[String]) -> String {
+    let values: Map<String, Value> = fields
+        .iter()
+        .map(|f| (f.clone(), task.get(f).cloned().unwrap_or(Value::Null)))
+        .collect();
+    fingerprint(&values)
+}
+
+/// A change as `Refusal::digest` keeps it: a hash of its fields, in a fixed order.
+fn fingerprint(fields: &Map<String, Value>) -> String {
+    use sha2::{Digest, Sha256};
+    let sorted: BTreeMap<&String, &Value> = fields.iter().collect();
+    Sha256::digest(serde_json::to_vec(&sorted).unwrap_or_default())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[derive(Default)]
 struct Live {
+    /// What only holds while AVA runs. Its `refused` stays empty: `view` fills it.
     state: SharedState,
-    /// Each task as the server last said it is, normalised through `Task`.
-    mirror: HashMap<String, Value>,
-    order: Vec<String>,
+    /// The mirror, as on disk.
+    mirror: Mirror,
+    /// The mirror was read from a file (or written since): a base for three-way merges. Without one (no file, an
+    /// unreadable one, set aside after a restored `ava.json`), the next snapshot merges two ways, losing nothing.
+    has_base: bool,
     /// The project's events are listened to.
     listening: bool,
-    /// Got its first snapshot since AVA started.
-    synced: bool,
     /// After a failed push, when to try again; the board stays online meanwhile.
     push_retry: Option<(Instant, Duration)>,
-    /// Changes the server refused for good (a 4xx), by task: not sent again until the task changes, and why. In memory
-    /// only: everything is tried again at launch.
-    refused: BTreeMap<String, (Map<String, Value>, RefusedChange)>,
     /// The server no longer knows the project: listen again only after this.
     gone_until: Option<Instant>,
+    /// The store's generation the last whole push saw, while nothing came from the server since: the board then has
+    /// nothing to send until the store changes, and an idle pass skips the diff.
+    pushed: Option<u64>,
+}
+
+impl Live {
+    /// What the UI shows: the state with the refused changes, and a line about them unless something else is wrong.
+    fn view(&self) -> SharedState {
+        let mut state = self.state.clone();
+        let conflicts = self.mirror.conflicts.iter().map(|(task_id, c)| {
+            let theirs = self.mirror.tasks.get(task_id);
+            let values: Vec<String> = c
+                .fields
+                .iter()
+                .map(|f| format!("{f}: {}", preview(theirs.and_then(|t| t.get(f)))))
+                .collect();
+            RefusedChange {
+                task_id: task_id.clone(),
+                title: c.title.clone(),
+                fields: c.fields.clone(),
+                why: format!(
+                    "Changed here and on the server while AVA had lost track of what it sent: yours is kept here, not \
+                     sent. The server has {}.",
+                    values.join("; ")
+                ),
+                conflict: true,
+            }
+        });
+        let refused = self.mirror.refused.iter().map(|(task_id, r)| RefusedChange {
+            task_id: task_id.clone(),
+            title: r.title.clone(),
+            fields: r.fields.clone(),
+            why: r.why.clone(),
+            conflict: false,
+        });
+        state.refused = conflicts.chain(refused).collect();
+        if state.error.is_none() {
+            let conflicts = self.mirror.conflicts.len();
+            state.error = if conflicts > 0 {
+                Some(match conflicts {
+                    1 => "A task was changed here and on the server: pick which to keep.".to_owned(),
+                    n => format!("{n} tasks were changed here and on the server: pick which to keep."),
+                })
+            } else {
+                state.refused.first().map(|first| match state.refused.len() {
+                    1 => format!("A change was refused by the sync server: {}", first.why),
+                    n => format!("{n} changes were refused by the sync server: {}", first.why),
+                })
+            };
+        }
+        state
+    }
+}
+
+/// A field's value in a line of text: what a conflict shows of the server's side.
+fn preview(value: Option<&Value>) -> String {
+    let text = match value {
+        None | Some(Value::Null) => return "nothing".to_owned(),
+        Some(Value::String(s)) if s.is_empty() => return "nothing".to_owned(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    };
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > 60 {
+        format!("“{}…”", line.chars().take(60).collect::<String>())
+    } else {
+        format!("“{line}”")
+    }
 }
 
 enum Msg {
@@ -150,12 +347,16 @@ enum Msg {
     Gone(String, String),
     /// The user is no longer a member (removed, or left elsewhere): the project goes, its folder stays.
     Removed(String),
+    /// The server wants a sign-in (no session, or it ended): offline until then, with its address.
+    SignIn(String, String),
 }
 
 static LIVE: OnceLock<Mutex<HashMap<String, Live>>> = OnceLock::new();
-static TOKEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-/// A token to use instead of `gh`'s: tests, and trying two people on one Mac against a server with development tokens
-/// (`AVA_SYNC_TOKEN`). In memory only.
+/// The sessions on each sync server, by its address; `SESSIONS_FILE` keeps them between launches.
+static SESSIONS: Mutex<Option<HashMap<String, SyncSession>>> = Mutex::new(None);
+static SESSIONS_FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
+/// A token for servers AVA has no session on: tests, and trying two people on one Mac against a server with
+/// development tokens (`AVA_SYNC_TOKEN`). In memory only.
 static TOKEN_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
 
 #[cfg(test)]
@@ -169,15 +370,140 @@ fn live() -> std::sync::MutexGuard<'static, HashMap<String, Live>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-const SIGN_IN: &str = "Sign in to GitHub (gh auth login) to share projects.";
-
-/// Forgets the cached token: the server refused it.
-fn forget_token() {
-    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+/// A project's live entry, made the first time from its mirror on disk: what the server said and refused before AVA
+/// quit, so the edits made since are still sent and the refusals still shown.
+fn entry_of<'a>(map: &'a mut HashMap<String, Live>, dir: &std::path::Path, id: &str) -> &'a mut Live {
+    map.entry(id.to_owned()).or_insert_with(|| {
+        let mirror = read_mirror(dir, id);
+        Live {
+            has_base: mirror.is_some(),
+            mirror: mirror.unwrap_or_default(),
+            ..Default::default()
+        }
+    })
 }
 
-/// The `gh` token, asked again every five minutes; in memory only.
-fn token() -> Result<String> {
+/// Taken by whoever writes or removes a mirror file, before `live()`: the files follow the order of the changes.
+static SAVING: Mutex<()> = Mutex::new(());
+
+/// The only writer of a project's mirror: changes it in memory and on disk together, the file atomically. Called once
+/// the store has what goes with the change, never before (the module's first invariant). A project no longer followed
+/// is left alone.
+fn commit(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Mirror)) {
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = {
+        let mut map = live();
+        let Some(entry) = map.get_mut(project_id) else { return };
+        f(&mut entry.mirror);
+        serde_json::to_vec(&entry.mirror).unwrap_or_default()
+    };
+    let path = mirror_path(&app.store().dir(), project_id);
+    if let Err(e) = write_private(&path, &bytes) {
+        eprintln!("ava sync: could not save {}: {e}", path.display());
+    }
+}
+
+/// Stops following a project for good (removed from it, or left): its live entry and its mirror go.
+fn forget(app: &impl Host, project_id: &str) {
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    live().remove(project_id);
+    let _ = std::fs::remove_file(mirror_path(&app.store().dir(), project_id));
+}
+
+const SIGN_IN: &str = "Sign in to the sync server to use its shared boards.";
+
+/// A session on a sync server: what AVA sends it instead of a GitHub token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncSession {
+    pub token: String,
+    /// The GitHub account it is for.
+    pub login: String,
+}
+
+/// A server's address as sessions are kept by: no trailing slash.
+fn server_key(server: &str) -> String {
+    server.trim().trim_end_matches('/').to_owned()
+}
+
+/// Runs `f` on the sessions, read from `sync-sessions.json` the first time.
+fn with_sessions<T>(f: impl FnOnce(&mut HashMap<String, SyncSession>) -> T) -> T {
+    let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let sessions = sessions.get_or_insert_with(|| {
+        SESSIONS_FILE
+            .get()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    });
+    f(sessions)
+}
+
+/// Writes the sessions to `sync-sessions.json`, readable by the user alone. Without a file (the tests), they stay in
+/// memory.
+fn save_sessions(sessions: &HashMap<String, SyncSession>) {
+    if let Some(path) = SESSIONS_FILE.get()
+        && let Err(e) = write_private(path, &serde_json::to_vec_pretty(sessions).unwrap_or_default())
+    {
+        eprintln!("ava sync: could not save {}: {e}", path.display());
+    }
+}
+
+/// Writes a file only its owner reads (0600): a temporary one, then renamed over, so a crash never leaves half a file.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // The rename itself, on disk.
+    if let Some(dir) = path.parent()
+        && let Ok(dir) = std::fs::File::open(dir)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// The session on `server`, if AVA has one.
+fn session_of(server: &str) -> Option<SyncSession> {
+    with_sessions(|sessions| sessions.get(&server_key(server)).cloned())
+}
+
+fn remember_session(server: &str, session: SyncSession) {
+    with_sessions(|sessions| {
+        sessions.insert(server_key(server), session);
+        save_sessions(sessions);
+    });
+}
+
+/// Forgets the session on `server`; with `token`, only while it is still that one (the server refused it, and a new
+/// sign-in may have replaced it meanwhile).
+fn forget_session(server: &str, token: Option<&str>) {
+    with_sessions(|sessions| {
+        let key = server_key(server);
+        if sessions.get(&key).is_some_and(|s| token.is_none_or(|t| s.token == t)) {
+            sessions.remove(&key);
+            save_sessions(sessions);
+        }
+    });
+}
+
+/// What to send `server`: AVA's session on it. Never the person's GitHub token.
+fn token(server: &str) -> Result<String> {
+    if let Some(session) = session_of(server) {
+        return Ok(session.token);
+    }
     if let Some(token) = TOKEN_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Ok(token);
     }
@@ -188,15 +514,7 @@ fn token() -> Result<String> {
     {
         return Ok(token.trim().to_owned());
     }
-    let mut cached = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((token, at)) = cached.as_ref()
-        && at.elapsed() < Duration::from_secs(300)
-    {
-        return Ok(token.clone());
-    }
-    let token = crate::github::gh_token().map_err(|_| SIGN_IN.to_owned())?;
-    *cached = Some((token.clone(), Instant::now()));
-    Ok(token)
+    Err(SIGN_IN.to_owned())
 }
 
 struct HttpError {
@@ -212,8 +530,8 @@ impl HttpError {
 
     fn message(&self) -> String {
         match self.body["error"].as_str() {
-            _ if self.status == 401 => SIGN_IN.to_owned(),
             Some(error) => error.to_owned(),
+            None if self.status == 401 => SIGN_IN.to_owned(),
             None if self.status == 0 => "The sync server is out of reach.".to_owned(),
             None => format!("The sync server answered {}.", self.status),
         }
@@ -235,14 +553,14 @@ fn http(
     path: &str,
     body: Option<Value>,
 ) -> std::result::Result<Value, HttpError> {
-    let token = token().map_err(|e| HttpError {
+    let token = token(server).map_err(|e| HttpError {
         status: 401,
         body: json!({ "error": e }),
     })?;
     let url = format!("{}{path}", server.trim_end_matches('/'));
     let mut request = client(Some(Duration::from_secs(20)))
         .request(method, url)
-        .bearer_auth(token);
+        .bearer_auth(&token);
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -252,7 +570,7 @@ fn http(
     })?;
     let status = response.status().as_u16();
     if status == 401 {
-        forget_token();
+        forget_session(server, Some(&token));
     }
     let body: Value = response.json().unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -284,10 +602,12 @@ pub(crate) fn check_writable(project: &Project) -> Result<()> {
 
 /// Starts the sync thread.
 pub fn start(app: AppHandle) {
+    let _ = SESSIONS_FILE.set(app.store().dir().join("sync-sessions.json"));
     #[cfg(debug_assertions)]
     if std::env::var("AVA_SYNC_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
-        eprintln!("ava sync: AVA_SYNC_TOKEN is set, the shared boards use it instead of gh's token");
+        eprintln!("ava sync: AVA_SYNC_TOKEN is set, the shared boards use it on servers AVA has no session on");
     }
+    set_mirrors_aside(&app);
     let (tx, rx) = mpsc::channel();
     let reporter = app.clone();
     std::thread::spawn(move || run(app, tx, rx));
@@ -406,15 +726,12 @@ fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
                 .filter_map(|p| p.shared.clone().map(|s| (p.id.clone(), s)))
                 .collect()
         });
+        let dir = app.store().dir();
         for (id, link) in &shared {
             let start_listening = {
                 let mut map = live();
-                let entry = map.entry(id.clone()).or_default();
+                let entry = entry_of(&mut map, &dir, id);
                 entry.state.link = link.url();
-                if entry.mirror.is_empty() && !entry.synced {
-                    // The server's tasks as last seen, so edits made before AVA quit are still sent.
-                    (entry.mirror, entry.order) = load_mirror(&app.store().dir(), id);
-                }
                 let gone = entry.gone_until.is_some_and(|until| Instant::now() < until);
                 !gone && !std::mem::replace(&mut entry.listening, true)
             };
@@ -424,6 +741,7 @@ fn run<H: Host>(app: H, tx: Sender<Msg>, rx: Receiver<Msg>) {
             }
             push(&app, id, link);
         }
+        // Memory only: the mirror file stays, should the project come back (`forget` is for good).
         live().retain(|id, _| shared.iter().any(|(s, _)| s == id));
         if last_heartbeat.elapsed() >= HEARTBEAT {
             last_heartbeat = Instant::now();
@@ -450,7 +768,7 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
         }
         // Subscribe first, then fetch the project: nothing said in between is missed.
         let url = format!("{}/projects/{}/events", link.server.trim_end_matches('/'), link.id);
-        let stream = token().ok().and_then(|token| subscribe(&url, &token));
+        let stream = token(&link.server).ok().and_then(|token| subscribe(&url, &token));
         match http(
             reqwest::Method::GET,
             &link.server,
@@ -464,6 +782,16 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
             Err(e) if e.status == 403 && !e.not_allowed() => {
                 let _ = tx.send(Msg::Removed(id.clone()));
                 break;
+            }
+            // No session, or it ended: tried again as soon as a sign-in gives a new one.
+            Err(e) if e.status == 401 => {
+                let refused = token(&link.server).ok();
+                let _ = tx.send(Msg::SignIn(id.clone(), server_key(&link.server)));
+                let until = Instant::now() + Duration::from_secs(30);
+                while Instant::now() < until && token(&link.server).ok() == refused {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                continue;
             }
             // Closed to this account, or no longer there: asked again every few minutes.
             Err(e) if e.status == 404 || e.not_allowed() => {
@@ -539,30 +867,54 @@ fn mirror_path(dir: &std::path::Path, project_id: &str) -> std::path::PathBuf {
     dir.join("sync-mirror").join(format!("{project_id}.json"))
 }
 
-fn load_mirror(dir: &std::path::Path, project_id: &str) -> (HashMap<String, Value>, Vec<String>) {
-    let saved: Value = std::fs::read(mirror_path(dir, project_id))
+/// A project's mirror as last committed; an older AVA's file (tasks and order) too. None yet, or unreadable: none,
+/// and the next snapshot merges without a base.
+fn read_mirror(dir: &std::path::Path, project_id: &str) -> Option<Mirror> {
+    let path = mirror_path(dir, project_id);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("ava sync: could not read {}: {e}", path.display());
+            return None;
+        }
+    };
+    serde_json::from_slice(&bytes)
+        .inspect_err(|e| eprintln!("ava sync: {} could not be read: {e}", path.display()))
         .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let mirror = serde_json::from_value(saved["tasks"].clone()).unwrap_or_default();
-    let order = serde_json::from_value(saved["order"].clone()).unwrap_or_default();
-    (mirror, order)
 }
 
-/// Writes the project's mirror to disk.
-fn save_mirror(app: &impl Host, project_id: &str) {
-    let saved = live()
-        .get(project_id)
-        .map(|l| json!({ "tasks": l.mirror, "order": l.order }));
-    let Some(saved) = saved else { return };
-    let path = mirror_path(&app.store().dir(), project_id);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+/// A project's mirror as last committed, empty when there is none.
+#[cfg(test)]
+fn load_mirror(dir: &std::path::Path, project_id: &str) -> Mirror {
+    read_mirror(dir, project_id).unwrap_or_default()
+}
+
+/// After `ava.json` came back from a backup, the mirrors are newer than the store: their tasks the store lost would
+/// be sent as deletes, their values as edits. They are set aside (kept, renamed), so every shared board merges with
+/// the server's without a base at its next snapshot, losing nothing.
+fn set_mirrors_aside(app: &impl Host) {
+    if !app.store().restored() {
+        return;
     }
-    // Written whole then renamed, so a crash never leaves half a mirror.
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, saved.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = app.store().dir().join("sync-mirror");
+    let aside = dir.with_file_name(format!(
+        "sync-mirror.before-restore-{}",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    ));
+    match std::fs::rename(&dir, &aside) {
+        Ok(()) => eprintln!(
+            "ava sync: ava.json came back from a backup, the shared boards' mirrors are set aside in {}",
+            aside.display()
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("ava sync: could not set {} aside: {e}", dir.display()),
+    }
+    let ids: Vec<String> = app.store().read(|d| d.projects.iter().map(|p| p.id.clone()).collect());
+    let mut map = live();
+    for id in ids {
+        map.remove(&id);
     }
 }
 
@@ -571,20 +923,31 @@ fn changed(app: &impl Host, project_id: &str) {
 }
 
 fn handle(app: &impl Host, msg: Msg) {
+    // Whatever the server said may change what there is to send: the next push diffs again.
+    let (Msg::Snapshot(id, _)
+    | Msg::Event(id, _)
+    | Msg::Offline(id, _)
+    | Msg::Gone(id, _)
+    | Msg::Removed(id)
+    | Msg::SignIn(id, _)) = &msg;
+    if let Some(entry) = live().get_mut(id) {
+        entry.pushed = None;
+    }
     match msg {
         Msg::Snapshot(id, snapshot) => apply_snapshot(app, &id, &snapshot),
         Msg::Event(id, event) => apply_event(app, &id, &event),
         Msg::Offline(id, error) => {
             let mut map = live();
-            let entry = map.entry(id.clone()).or_default();
+            let entry = entry_of(&mut map, &app.store().dir(), &id);
             entry.state.online = false;
             entry.state.error = Some(error);
+            // A request went with a session and failed otherwise: the sign-in is done.
+            entry.state.sign_in = None;
             drop(map);
             changed(app, &id);
         }
         Msg::Removed(id) => {
-            live().remove(&id);
-            let _ = std::fs::remove_file(mirror_path(&app.store().dir(), &id));
+            forget(app, &id);
             let removed = app.store().write(|d| {
                 d.projects.retain(|p| p.id != id);
                 Ok(())
@@ -593,9 +956,18 @@ fn handle(app: &impl Host, msg: Msg) {
                 app.emit_json("shared-removed", json!(id));
             }
         }
+        Msg::SignIn(id, server) => {
+            let mut map = live();
+            let entry = entry_of(&mut map, &app.store().dir(), &id);
+            entry.state.online = false;
+            entry.state.error = Some(format!("Sign in to {} to sync this board.", host_of(&server)));
+            entry.state.sign_in = Some(server);
+            drop(map);
+            changed(app, &id);
+        }
         Msg::Gone(id, error) => {
             let mut map = live();
-            let entry = map.entry(id.clone()).or_default();
+            let entry = entry_of(&mut map, &app.store().dir(), &id);
             entry.state.online = false;
             entry.state.role = None;
             entry.state.error = Some(error);
@@ -609,7 +981,7 @@ fn handle(app: &impl Host, msg: Msg) {
 
 /// A task as `Task` reads and writes it, so two versions compare equal when they mean the same.
 fn normalize(value: &Value) -> Option<Value> {
-    let task: Task = serde_json::from_value(value.clone()).ok()?;
+    let task = crate::tasks::from_value(value)?;
     serde_json::to_value(task).ok()
 }
 
@@ -646,6 +1018,121 @@ fn with_own(mut merged: Value, local: &Value) -> Value {
     merged
 }
 
+/// A task as both sides have it. With `base` (the server's version the store last merged), three ways: `three_way`.
+/// Without (no usable mirror, or a task the mirror lacks), two ways, and nothing is dropped: comments and activity are
+/// both lists together, as the server merges them, and any other field that differs keeps the local value and is
+/// returned as a conflict, held back until the user picks a side. The local task's own fields stay either way.
+fn merge_task(base: Option<&Value>, ours: &Value, theirs: &Value, login: &str) -> (Value, Vec<String>) {
+    if let Some(base) = base {
+        return (with_own(three_way(base, ours, theirs), ours), Vec::new());
+    }
+    let (Some(o), Some(t)) = (ours.as_object(), theirs.as_object()) else {
+        return (with_own(theirs.clone(), ours), Vec::new());
+    };
+    // Ours named as the server would name them, so an entry it already has under its real author is not doubled.
+    let mut lists: Map<String, Value> = ["comments", "activity"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_owned(), o.get(k)?.clone())))
+        .collect();
+    real_authors(&mut lists, Some(theirs), login);
+    let mut out = t.clone();
+    let mut conflicts = Vec::new();
+    let keys: std::collections::BTreeSet<&String> = o.keys().chain(t.keys()).collect();
+    for key in keys {
+        if key == "id" || OWN_FIELDS.contains(&key.as_str()) || o.get(key) == t.get(key) {
+            continue;
+        }
+        match key.as_str() {
+            "comments" => {
+                let merged = union(
+                    t.get(key),
+                    lists.get(key),
+                    |c| c.get("id").map(Value::to_string),
+                    "createdAt",
+                );
+                out.insert(key.clone(), merged);
+            }
+            "activity" => {
+                let merged = union(t.get(key), lists.get(key), |a| Some(a.to_string()), "at");
+                out.insert(key.clone(), merged);
+            }
+            _ => {
+                match o.get(key) {
+                    Some(value) => out.insert(key.clone(), value.clone()),
+                    None => out.remove(key),
+                };
+                conflicts.push(key.clone());
+            }
+        }
+    }
+    (with_own(Value::Object(out), ours), conflicts)
+}
+
+/// Every item of both lists once, by `key`, theirs first and sorted by the `by` field: the server's own merge.
+fn union(theirs: Option<&Value>, ours: Option<&Value>, key: impl Fn(&Value) -> Option<String>, by: &str) -> Value {
+    let mut items: Vec<Value> = theirs.and_then(Value::as_array).cloned().unwrap_or_default();
+    for item in ours.and_then(Value::as_array).into_iter().flatten() {
+        let k = key(item);
+        if k.is_some() && !items.iter().any(|i| key(i) == k) {
+            items.push(item.clone());
+        }
+    }
+    items.sort_by_key(|i| i.get(by).and_then(Value::as_u64).unwrap_or(0));
+    Value::Array(items)
+}
+
+/// The order to keep when the server's (`server`) comes while the local one (`local`) may have moves not sent yet.
+/// The moves are what changed since `base`, the server's order the store last took: the local tasks outside the
+/// longest run kept in `base`'s order, and the local tasks `base` does not have. Each is put back after the task it
+/// follows here, on the server's order, so a teammate's insert or move meanwhile stays too. Without a base, only the
+/// tasks the server does not have are moves: the rest takes the server's order.
+fn rebase_order(base: Option<&[String]>, local: &[String], server: &[String]) -> Vec<String> {
+    let moved: HashSet<&String> = match base {
+        Some(base) => {
+            let rank: HashMap<&String, usize> = base.iter().enumerate().map(|(i, id)| (id, i)).collect();
+            let kept = longest_increasing(local, |id| rank.get(id).copied());
+            local.iter().filter(|id| !kept.contains(id)).collect()
+        }
+        None => local.iter().filter(|id| !server.contains(id)).collect(),
+    };
+    let mut out: Vec<String> = server.iter().filter(|id| !moved.contains(id)).cloned().collect();
+    for (i, id) in local.iter().enumerate() {
+        if !moved.contains(id) {
+            continue;
+        }
+        let after = local[..i]
+            .iter()
+            .rev()
+            .find_map(|prev| out.iter().position(|o| o == prev));
+        out.insert(after.map_or(0, |at| at + 1), id.clone());
+    }
+    out
+}
+
+/// The items of `items` in the longest run whose `rank` grows (items without one are left out): patience sorting.
+fn longest_increasing(items: &[String], rank: impl Fn(&String) -> Option<usize>) -> HashSet<&String> {
+    let ranked: Vec<(usize, &String)> = items.iter().filter_map(|id| Some((rank(id)?, id))).collect();
+    // `tails[k]`: the index in `ranked` of the smallest last rank of a run of k + 1; `prev`: each one's predecessor.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut prev: Vec<Option<usize>> = vec![None; ranked.len()];
+    for (i, (r, _)) in ranked.iter().enumerate() {
+        let at = tails.partition_point(|&t| ranked[t].0 < *r);
+        prev[i] = at.checked_sub(1).map(|k| tails[k]);
+        if at == tails.len() {
+            tails.push(i);
+        } else {
+            tails[at] = i;
+        }
+    }
+    let mut kept = HashSet::new();
+    let mut at = tails.last().copied();
+    while let Some(i) = at {
+        kept.insert(ranked[i].1);
+        at = prev[i];
+    }
+    kept
+}
+
 /// Replaces the project's tasks, emitting the change. Services this copy does not have (another member's) are dropped.
 fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)) {
     let store = app.store();
@@ -665,7 +1152,7 @@ fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)
 }
 
 fn to_task(value: &Value) -> Option<Task> {
-    serde_json::from_value(value.clone()).ok()
+    crate::tasks::from_value(value)
 }
 
 fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
@@ -681,13 +1168,17 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect();
-    let old_mirror = {
+    let link = app
+        .store()
+        .read(|d| d.projects.iter().find(|p| p.id == id).and_then(|p| p.shared.clone()));
+    let (old_mirror, login, no_base) = {
         let mut map = live();
-        let entry = map.entry(id.to_owned()).or_default();
-        show_refused(entry);
+        let entry = entry_of(&mut map, &app.store().dir(), id);
         let s = &mut entry.state;
         s.synced = true;
         s.online = true;
+        s.error = None;
+        s.sign_in = None;
         s.login = snapshot["login"].as_str().map(str::to_owned);
         s.role = snapshot["role"].as_str().map(str::to_owned);
         s.auto_accept = snapshot["autoAccept"].as_bool().unwrap_or(false);
@@ -695,27 +1186,42 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         s.requests = snapshot["requests"].as_array().cloned().unwrap_or_default();
         s.claims = snapshot["claims"].as_array().cloned().unwrap_or_default();
         s.collects_usage = snapshot["collectsUsage"].as_bool().unwrap_or(false);
-        let old = std::mem::take(&mut entry.mirror);
-        entry.mirror = server
-            .iter()
-            .filter_map(|t| Some((t["id"].as_str()?.to_owned(), t.clone())))
-            .collect();
-        entry.order = order.clone();
-        entry.synced = true;
         entry.gone_until = None;
-        old
+        let login = s.login.clone().unwrap_or_default();
+        // Why there is no base to merge against, if there is none.
+        let no_base = if !entry.has_base {
+            Some("no mirror, or an unreadable one")
+        } else if entry.mirror.link.as_ref().is_some_and(|l| Some(l) != link.as_ref()) {
+            Some("a mirror of another link")
+        } else {
+            None
+        };
+        (no_base.is_none().then(|| entry.mirror.clone()), login, no_base)
     };
+    let mut found: Vec<(String, Conflict)> = Vec::new();
     write_tasks(app, id, |tasks| {
         let local: HashMap<String, Value> = tasks
             .iter()
             .filter_map(|t| Some((t.id.clone(), serde_json::to_value(t).ok()?)))
             .collect();
+        let local_order: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
         let mut merged: Vec<Task> = Vec::new();
         for theirs in &server {
             let Some(task_id) = theirs["id"].as_str() else { continue };
-            let value = match (old_mirror.get(task_id), local.get(task_id)) {
-                (Some(base), Some(ours)) => with_own(three_way(base, ours, theirs), ours),
-                (None, Some(ours)) => with_own(theirs.clone(), ours),
+            let base = old_mirror.as_ref().and_then(|m| m.tasks.get(task_id));
+            let value = match (base, local.get(task_id)) {
+                (base, Some(ours)) => {
+                    let (value, fields) = merge_task(base, ours, theirs, &login);
+                    if !fields.is_empty() {
+                        let conflict = Conflict {
+                            digest: held(&value, &fields),
+                            title: value["title"].as_str().unwrap_or_default().to_owned(),
+                            fields,
+                        };
+                        found.push((task_id.to_owned(), conflict));
+                    }
+                    value
+                }
                 // Deleted here and not sent yet: the delete goes with the next push, unless the server changed the
                 // task meanwhile.
                 (Some(base), None) if base == theirs => continue,
@@ -725,17 +1231,43 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
                 merged.push(task);
             }
         }
-        // Local tasks the server does not have: new here (sent next), or deleted there since the last snapshot.
+        // Local tasks the server does not have: new here (sent next), or deleted there since the last snapshot. Without
+        // a base nothing tells the two apart: they are kept, and sent as new.
         for task in tasks.iter() {
-            if !server.iter().any(|t| t["id"] == json!(task.id)) && !old_mirror.contains_key(&task.id) {
+            let known = old_mirror.as_ref().is_some_and(|m| m.tasks.contains_key(&task.id));
+            if !server.iter().any(|t| t["id"] == json!(task.id)) && !known {
                 merged.push(task.clone());
             }
         }
-        sort_by_order(&mut merged, &order);
+        let base_order = old_mirror.as_ref().map(|m| m.order.as_slice());
+        sort_by_order(&mut merged, &rebase_order(base_order, &local_order, &order));
         *tasks = merged;
     });
-    // After the store: a crash in between then looks like edits made here, which equal the server's.
-    save_mirror(app, id);
+    if let Some(why) = no_base {
+        let titles: Vec<&str> = found.iter().map(|(_, c)| c.title.as_str()).collect();
+        eprintln!(
+            "ava sync: {id} had {why}: merged with the server's board without dropping anything; {} task(s) changed on \
+             both sides kept here and held until the user picks: {}",
+            found.len(),
+            titles.join(", ")
+        );
+    }
+    let server: BTreeMap<String, Value> = server
+        .into_iter()
+        .filter_map(|t| Some((t["id"].as_str()?.to_owned(), t)))
+        .collect();
+    commit(app, id, |m| {
+        if no_base.is_some() {
+            *m = Mirror::default();
+        }
+        m.tasks = server;
+        m.order = order;
+        m.link = link;
+        m.conflicts.extend(found);
+    });
+    if let Some(entry) = live().get_mut(id) {
+        entry.has_base = true;
+    }
     changed(app, id);
 }
 
@@ -753,14 +1285,25 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             let Some(task_id) = theirs["id"].as_str().map(str::to_owned) else {
                 return;
             };
-            let base = live()
-                .get_mut(id)
-                .and_then(|entry| entry.mirror.insert(task_id.clone(), theirs.clone()));
+            let (base, login) = live().get(id).map_or((None, String::new()), |entry| {
+                (
+                    entry.mirror.tasks.get(&task_id).cloned(),
+                    entry.state.login.clone().unwrap_or_default(),
+                )
+            });
+            let mut found = None;
             write_tasks(app, id, |tasks| match tasks.iter_mut().find(|t| t.id == task_id) {
                 Some(task) => {
                     let ours = serde_json::to_value(&*task).unwrap_or_default();
-                    let value = base.map_or_else(|| theirs.clone(), |base| three_way(&base, &ours, &theirs));
-                    if let Some(merged) = to_task(&with_own(value, &ours)) {
+                    let (value, fields) = merge_task(base.as_ref(), &ours, &theirs, &login);
+                    if !fields.is_empty() {
+                        found = Some(Conflict {
+                            digest: held(&value, &fields),
+                            title: value["title"].as_str().unwrap_or_default().to_owned(),
+                            fields,
+                        });
+                    }
+                    if let Some(merged) = to_task(&value) {
                         *task = merged;
                     }
                 }
@@ -770,25 +1313,34 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
                     }
                 }
             });
-            save_mirror(app, id);
+            commit(app, id, |m| {
+                if let Some(conflict) = found {
+                    m.conflicts.insert(task_id.clone(), conflict);
+                }
+                m.tasks.insert(task_id, theirs);
+            });
         }
         Some("deleted") => {
             let Some(task_id) = event["id"].as_str().map(str::to_owned) else {
                 return;
             };
-            if let Some(entry) = live().get_mut(id) {
-                entry.mirror.remove(&task_id);
-            }
             write_tasks(app, id, |tasks| tasks.retain(|t| t.id != task_id));
-            save_mirror(app, id);
+            commit(app, id, |m| {
+                m.tasks.remove(&task_id);
+            });
         }
         Some("order") => {
             let order: Vec<String> = serde_json::from_value(event["order"].clone()).unwrap_or_default();
-            if let Some(entry) = live().get_mut(id) {
-                entry.order = order.clone();
-            }
-            write_tasks(app, id, |tasks| sort_by_order(tasks, &order));
-            save_mirror(app, id);
+            let base = live()
+                .get(id)
+                .map(|entry| entry.mirror.order.clone())
+                .unwrap_or_default();
+            // Moves made here and not sent yet are played again on the new order.
+            write_tasks(app, id, |tasks| {
+                let local: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+                sort_by_order(tasks, &rebase_order(Some(&base), &local, &order));
+            });
+            commit(app, id, |m| m.order = order);
         }
         Some("claims") => {
             if let Some(entry) = live().get_mut(id) {
@@ -822,16 +1374,18 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
 }
 
 /// Every kind of author or actor AVA writes in a task's comments and activity, as it writes them: the user, an agent
-/// on the board's MCP server (`board::actor_of`), Hermes and the bots (`board::actor`, `bots::display_name`), people
+/// on the board's MCP server (`board::actor_of`), the lead and the bots (`board::actor`, `bots::display_name`), people
 /// added from a pull request (`assignees.rs`). A new kind goes in this list: a test proves the sync server takes each
 /// once `real_authors` named it.
 #[cfg(test)]
-const LOCAL_AUTHORS: [&str; 13] = [
+const LOCAL_AUTHORS: [&str; 14] = [
     crate::tasks::YOU,
     crate::tasks::AGENT,
     "agent/claude",
     "agent/codex",
     "agent/my-agent-2",
+    "Lead",
+    // Hermes, the lead before it was removed (2026-12-12): its old comments and activity still sync.
     "Hermes",
     "GitHub",
     "Code Reviewer",
@@ -947,25 +1501,35 @@ const MAX_CHANGE_BYTES: usize = 2 * 1024 * 1024 - 4096;
 
 /// Sends the board's local changes: changed and new tasks, deleted ones, the order.
 fn push(app: &impl Host, id: &str, link: &SharedLink) {
-    let (login, mirror, order, refused) = {
+    // Read before the tasks: a save in between only means one more diff next time.
+    let generation = app.store().generation();
+    let (login, base) = {
         let map = live();
         let Some(entry) = map.get(id) else { return };
         let s = &entry.state;
-        if !entry.synced || !s.online || s.role.as_deref().is_none_or(|r| r == "viewer") {
+        if !s.synced || !s.online || s.role.as_deref().is_none_or(|r| r == "viewer") {
             return;
         }
         if entry.push_retry.is_some_and(|(at, _)| Instant::now() < at) {
             return;
         }
-        (
-            s.login.clone().unwrap_or_default(),
-            entry.mirror.clone(),
-            entry.order.clone(),
-            entry.refused.clone(),
-        )
+        // Nothing changed here or came from the server since the last whole push: nothing to send.
+        if entry.pushed == Some(generation) {
+            return;
+        }
+        (s.login.clone().unwrap_or_default(), entry.mirror.clone())
     };
-    // Refused changes still waiting: those of tasks that did not change since.
+    let Mirror {
+        tasks: mirror,
+        order,
+        refused,
+        conflicts,
+        link: _,
+    } = base;
+    // Refused changes still waiting: those of tasks that did not change since. Conflicts still held: those whose
+    // fields were not edited since.
     let mut still_refused = BTreeMap::new();
+    let mut still_conflicted = BTreeMap::new();
     let local: Vec<Value> = app.store().read(|d| {
         d.projects
             .iter()
@@ -977,11 +1541,21 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         let Some(task_id) = ours["id"].as_str() else { continue };
         let base = mirror.get(task_id);
         let mut fields = diff(base, ours);
+        // Fields held in a conflict: not sent, and kept here whatever the server answers.
+        let mut kept: Vec<String> = Vec::new();
+        if let Some(conflict) = conflicts.get(task_id).filter(|c| held(ours, &c.fields) == c.digest) {
+            for field in &conflict.fields {
+                fields.remove(field);
+            }
+            kept.clone_from(&conflict.fields);
+            still_conflicted.insert(task_id.to_owned(), conflict.clone());
+        }
         if fields.is_empty() {
             continue;
         }
         real_authors(&mut fields, base, &login);
-        if let Some(refusal) = refused.get(task_id).filter(|(f, _)| *f == fields) {
+        let digest = fingerprint(&fields);
+        if let Some(refusal) = refused.get(task_id).filter(|r| r.digest == digest) {
             still_refused.insert(task_id.to_owned(), refusal.clone());
             continue;
         }
@@ -1000,44 +1574,54 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         match sent {
             Ok(answer) => {
                 let Some(theirs) = normalize(&answer["task"]) else {
-                    // Deleted on the server meanwhile.
+                    // Deleted on the server meanwhile: here too, and not a delete to send.
                     write_tasks(app, id, |tasks| tasks.retain(|t| t.id != task_id));
+                    commit(app, id, |m| {
+                        m.tasks.remove(task_id);
+                    });
                     continue;
                 };
-                if let Some(entry) = live().get_mut(id) {
-                    entry.mirror.insert(task_id.to_owned(), theirs.clone());
-                }
                 write_tasks(app, id, |tasks| {
                     if let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) {
                         let now = serde_json::to_value(&*task).unwrap_or_default();
-                        if let Some(merged) = to_task(&with_own(three_way(ours, &now, &theirs), &now)) {
+                        let mut merged = with_own(three_way(ours, &now, &theirs), &now);
+                        if let Some(out) = merged.as_object_mut() {
+                            for field in &kept {
+                                match now.get(field) {
+                                    Some(value) => out.insert(field.clone(), value.clone()),
+                                    None => out.remove(field),
+                                };
+                            }
+                        }
+                        if let Some(merged) = to_task(&merged) {
                             *task = merged;
                         }
                     }
                 });
-                save_mirror(app, id);
+                commit(app, id, |m| {
+                    m.tasks.insert(task_id.to_owned(), theirs);
+                });
             }
             // Refused for good (a change the server will never take): kept here, the rest still goes.
             Err(e) if matches!(e.status, 400 | 409 | 413 | 422) => {
-                let change = RefusedChange {
-                    task_id: task_id.to_owned(),
+                let refusal = Refusal {
+                    digest,
                     title: ours["title"].as_str().unwrap_or_default().to_owned(),
                     fields: fields.keys().cloned().collect(),
                     why: e.message(),
                 };
                 eprintln!(
                     "ava sync: the server refused \"{}\" ({}): {}",
-                    change.title,
-                    change.fields.join(", "),
-                    change.why
+                    refusal.title,
+                    refusal.fields.join(", "),
+                    refusal.why
                 );
-                // Kept at once too, should a later step of this push fail.
-                if let Some(entry) = live().get_mut(id) {
-                    entry
-                        .refused
-                        .insert(task_id.to_owned(), (fields.clone(), change.clone()));
-                }
-                still_refused.insert(task_id.to_owned(), (fields, change));
+                // Kept at once too, should a later step of this push fail or AVA quit.
+                let kept = refusal.clone();
+                commit(app, id, |m| {
+                    m.refused.insert(task_id.to_owned(), kept);
+                });
+                still_refused.insert(task_id.to_owned(), refusal);
             }
             Err(e) => return failed(app, id, &e),
         }
@@ -1048,12 +1632,9 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         }
         let path = format!("/projects/{}/tasks/{task_id}", link.id);
         match http(reqwest::Method::DELETE, &link.server, &path, None) {
-            Ok(_) => {
-                if let Some(entry) = live().get_mut(id) {
-                    entry.mirror.remove(task_id);
-                }
-                save_mirror(app, id);
-            }
+            Ok(_) => commit(app, id, |m| {
+                m.tasks.remove(task_id);
+            }),
             Err(e) => return failed(app, id, &e),
         }
     }
@@ -1064,40 +1645,31 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
     if ids != order {
         let path = format!("/projects/{}/order", link.id);
         match http(reqwest::Method::PUT, &link.server, &path, Some(json!({ "order": ids }))) {
-            Ok(_) => {
-                if let Some(entry) = live().get_mut(id) {
-                    entry.order = ids;
-                }
-                save_mirror(app, id);
-            }
+            Ok(_) => commit(app, id, |m| m.order = ids),
             Err(e) => return failed(app, id, &e),
         }
     }
-    // Everything went, but what the server refused: a later failure starts its backoff afresh.
-    let shown = {
+    // Everything went, but what the server refused and the conflicts: the refusals of tasks changed since go, the
+    // conflicts whose fields were edited since (the user's answer) too, and a later failure starts its backoff afresh.
+    let refusals_changed = live()
+        .get(id)
+        .is_some_and(|e| e.mirror.refused != still_refused || e.mirror.conflicts != still_conflicted);
+    if refusals_changed {
+        commit(app, id, |m| {
+            m.refused = still_refused;
+            m.conflicts = still_conflicted;
+        });
+    }
+    let error_cleared = {
         let mut map = live();
         let Some(entry) = map.get_mut(id) else { return };
         entry.push_retry = None;
-        entry.refused = still_refused;
-        show_refused(entry)
+        entry.pushed = Some(generation);
+        entry.state.error.take().is_some()
     };
-    if shown {
+    if refusals_changed || error_cleared {
         changed(app, id);
     }
-}
-
-/// What the board says while the server refuses some of its changes: a line, and each change in the details. Returns
-/// whether it changed.
-fn show_refused(entry: &mut Live) -> bool {
-    let refused: Vec<RefusedChange> = entry.refused.values().map(|(_, change)| change.clone()).collect();
-    let error = refused.first().map(|first| match refused.len() {
-        1 => format!("A change was refused by the sync server: {}", first.why),
-        n => format!("{n} changes were refused by the sync server: {}", first.why),
-    });
-    let changed = entry.state.error != error || entry.state.refused != refused;
-    entry.state.error = error;
-    entry.state.refused = refused;
-    changed
 }
 
 /// A push the server refused: a 403 or 404 may mean the role changed or the user was removed, so the project is
@@ -1250,7 +1822,7 @@ fn poll_joins(app: &impl Host) {
                 if let Ok((project, warning)) = add_joined(app, &link, &snapshot) {
                     // Approved later, with no dialog open: the board says it.
                     if warning.is_some() {
-                        live().entry(project.id.clone()).or_default().state.warning = warning;
+                        entry_of(&mut live(), &app.store().dir(), &project.id).state.warning = warning;
                     }
                     app.emit_json("project-changed", json!(&project));
                     app.emit_json("shared-joined", json!(&project.id));
@@ -1374,6 +1946,7 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(P
             && let Ok(parsed) = crate::repo::parse(&format!("https://github.com/{repo}"))
         {
             p.services.push(crate::store::Service {
+                extra: Default::default(),
                 id: uuid::Uuid::new_v4().to_string(),
                 name: repo.rsplit('/').next().unwrap_or(repo).to_owned(),
                 repo: Some(parsed),
@@ -1413,24 +1986,124 @@ fn parse_link(link: &str) -> Result<SharedLink> {
 /// The UI's view of a shared project.
 #[tauri::command]
 pub fn shared_state(store: State<'_, Store>, project_id: String) -> Option<SharedState> {
+    state_of(store.inner(), &project_id)
+}
+
+/// A shared project's view, read from its mirror on disk if the sync has not seen it yet: not synced (connecting), and
+/// the changes refused before AVA quit.
+fn state_of(store: &Store, project_id: &str) -> Option<SharedState> {
     let link = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == project_id)
             .and_then(|p| p.shared.clone())
     })?;
-    let state = live().get(&project_id).map(|l| l.state.clone());
-    // Not synced yet: connecting.
-    Some(state.unwrap_or_else(|| SharedState {
-        link: link.url(),
-        ..Default::default()
-    }))
+    let mut map = live();
+    let entry = entry_of(&mut map, &store.dir(), project_id);
+    entry.state.link = link.url();
+    Some(entry.view())
 }
 
 /// The server new shared projects go to.
 #[tauri::command]
 pub fn sharing_server(app: AppHandle) -> String {
     app.server()
+}
+
+/// `https://sync.example.com/` → `sync.example.com`.
+fn host_of(server: &str) -> String {
+    let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest).to_owned()
+}
+
+/// A sign-in to a sync server under way: the code to enter on GitHub, where, and the server's handle to follow it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDevice {
+    pub handle: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    /// Seconds between two polls.
+    pub interval: u64,
+}
+
+/// A call to a server's sign-in routes, which take no session.
+fn auth_call(server: &str, path: &str, body: Value) -> Result<Value> {
+    let response = client(Some(Duration::from_secs(20)))
+        .post(format!("{}{path}", server_key(server)))
+        .json(&body)
+        .send()
+        .map_err(|_| "The sync server is out of reach.".to_owned())?;
+    let status = response.status().as_u16();
+    let body: Value = response.json().unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(body);
+    }
+    Err(HttpError { status, body }.message())
+}
+
+/// Starts signing in to `server`: GitHub's device flow, through the server.
+pub(crate) fn begin_sign_in(server: &str) -> Result<SyncDevice> {
+    let answer = auth_call(server, "/auth/device", json!({}))?;
+    serde_json::from_value(answer).map_err(|_| {
+        "This sync server cannot sign you in: it may be older than this AVA, ask whoever runs it to update it."
+            .to_owned()
+    })
+}
+
+/// Asks `server` how the sign-in went: the login once done (the session is kept), `None` while GitHub waits.
+pub(crate) fn poll_sign_in(server: &str, handle: &str) -> Result<Option<String>> {
+    let answer = auth_call(server, "/auth/poll", json!({ "handle": handle }))?;
+    if answer["status"] != "done" {
+        return Ok(None);
+    }
+    let (Some(token), Some(login)) = (answer["token"].as_str(), answer["login"].as_str()) else {
+        return Err("The sync server answered no session.".to_owned());
+    };
+    remember_session(
+        server,
+        SyncSession {
+            token: token.to_owned(),
+            login: login.to_owned(),
+        },
+    );
+    Ok(Some(login.to_owned()))
+}
+
+#[tauri::command]
+pub async fn sync_sign_in(server: String) -> Result<SyncDevice> {
+    tauri::async_runtime::spawn_blocking(move || begin_sign_in(&server))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// One poll of a sign-in: the login once GitHub approved, `null` while it waits. The boards waiting for this server
+/// reconnect at once.
+#[tauri::command]
+pub async fn sync_sign_in_poll(server: String, handle: String) -> Result<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || poll_sign_in(&server, &handle))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The GitHub account AVA is signed in to `server` as, if any.
+#[tauri::command]
+pub fn sync_session(server: String) -> Option<String> {
+    session_of(&server).map(|s| s.login)
+}
+
+/// Signs out of `server`: the server ends the session, and AVA forgets it either way.
+#[tauri::command]
+pub async fn sync_sign_out(server: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if session_of(&server).is_some() {
+            let _ = http(reqwest::Method::POST, &server, "/auth/signout", None);
+        }
+        forget_session(&server, None);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Shares a local project: its board moves to the sync server, with the user as its owner.
@@ -1481,16 +2154,119 @@ pub(crate) fn share(app: &impl Host, project_id: String, server: Option<String>)
     let id = created["id"]
         .as_str()
         .ok_or("The sync server did not create the project.")?;
+    let link = SharedLink {
+        server: server.clone(),
+        id: id.to_owned(),
+    };
     let project = store.write(|d| {
         let p = crate::projects::find(d, &project_id)?;
-        p.shared = Some(SharedLink {
-            server: server.clone(),
-            id: id.to_owned(),
-        });
+        p.shared = Some(link.clone());
         Ok(p.clone())
     })?;
+    // The base of the first merge: the board as it was sent. An edit made before the first snapshot is then an edit,
+    // sent, not a conflict.
+    let tasks = project
+        .tasks
+        .iter()
+        .filter_map(|t| {
+            let mut value = serde_json::to_value(t).ok()?;
+            value.as_object_mut()?.retain(|k, _| !OWN_FIELDS.contains(&k.as_str()));
+            let value = normalize(&value)?;
+            Some((t.id.clone(), value))
+        })
+        .collect();
+    set_base(
+        app,
+        &project_id,
+        Mirror {
+            tasks,
+            order: project.tasks.iter().map(|t| t.id.clone()).collect(),
+            link: Some(link),
+            ..Default::default()
+        },
+    );
     app.emit_json("project-changed", json!(&project));
     Ok(project)
+}
+
+/// Writes a project's first mirror, unless a snapshot already gave it one.
+fn set_base(app: &impl Host, project_id: &str, mirror: Mirror) {
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = {
+        let mut map = live();
+        let entry = entry_of(&mut map, &app.store().dir(), project_id);
+        if entry.has_base {
+            return;
+        }
+        entry.mirror = mirror;
+        entry.has_base = true;
+        serde_json::to_vec(&entry.mirror).unwrap_or_default()
+    };
+    let path = mirror_path(&app.store().dir(), project_id);
+    if let Err(e) = write_private(&path, &bytes) {
+        eprintln!("ava sync: could not save {}: {e}", path.display());
+    }
+}
+
+/// Settles conflicts (one task's, or all): `keep_mine` lets the local values go to the server at the next push; else
+/// the server's values replace them here.
+#[tauri::command]
+pub async fn resolve_shared_conflict(
+    app: AppHandle,
+    project_id: String,
+    task_id: Option<String>,
+    keep_mine: bool,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || resolve(&app, &project_id, task_id.as_deref(), keep_mine))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn resolve(app: &impl Host, project_id: &str, task_id: Option<&str>, keep_mine: bool) -> Result<()> {
+    let (settled, server) = {
+        let map = live();
+        let entry = map.get(project_id).ok_or("This board is not followed.")?;
+        // Each task's conflicting fields.
+        let settled: Vec<(String, Vec<String>)> = entry
+            .mirror
+            .conflicts
+            .iter()
+            .filter(|(id, _)| task_id.is_none_or(|t| t == id.as_str()))
+            .map(|(id, c)| (id.clone(), c.fields.clone()))
+            .collect();
+        (settled, entry.mirror.tasks.clone())
+    };
+    if !keep_mine {
+        write_tasks(app, project_id, |tasks| {
+            for (id, fields) in &settled {
+                let (Some(task), Some(theirs)) = (tasks.iter_mut().find(|t| &t.id == id), server.get(id)) else {
+                    continue;
+                };
+                let mut value = serde_json::to_value(&*task).unwrap_or_default();
+                if let Some(out) = value.as_object_mut() {
+                    for field in fields {
+                        match theirs.get(field) {
+                            Some(v) => out.insert(field.clone(), v.clone()),
+                            None => out.remove(field),
+                        };
+                    }
+                }
+                if let Some(theirs) = to_task(&value) {
+                    *task = theirs;
+                }
+            }
+        });
+    }
+    commit(app, project_id, |m| {
+        for (id, _) in &settled {
+            m.conflicts.remove(id);
+        }
+    });
+    if let Some(entry) = live().get_mut(project_id) {
+        entry.pushed = None;
+    }
+    changed(app, project_id);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -1594,7 +2370,7 @@ pub async fn copy_open_tasks(app: AppHandle, from: String, to: String) -> Result
 /// Copies a local project's open tasks to a shared board, once it is online (just joined, it may still be connecting).
 fn copy_tasks(app: &impl Host, from: &str, to: &str) -> Result<Project> {
     let until = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < until && !live().get(to).is_some_and(|l| l.synced && l.state.online) {
+    while Instant::now() < until && !live().get(to).is_some_and(|l| l.state.synced && l.state.online) {
         std::thread::sleep(Duration::from_millis(200));
     }
     let store = app.store();
@@ -1787,7 +2563,7 @@ pub async fn leave_shared(app: AppHandle, project_id: String) -> Result<()> {
             d.projects.retain(|p| p.id != project_id);
             Ok(())
         })?;
-        live().remove(&project_id);
+        forget(&app, &project_id);
         app.emit_json("shared-removed", json!(project_id));
         Ok(())
     })
@@ -2014,6 +2790,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn unsent_moves_replay_on_the_servers_order() {
+        let order = |base: Option<&[&str]>, local: &[&str], server: &[&str]| {
+            let base = base.map(ids);
+            rebase_order(base.as_deref(), &ids(local), &ids(server))
+        };
+        // Nothing moved here: the server's order.
+        assert_eq!(order(Some(&["a", "b"]), &["a", "b"], &["b", "a"]), ["b", "a"]);
+        // c to the top here, x inserted there.
+        assert_eq!(
+            order(Some(&["a", "b", "c"]), &["c", "a", "b"], &["a", "x", "b", "c"]),
+            ["c", "a", "x", "b"]
+        );
+        // a to the end here, b moved first there.
+        assert_eq!(
+            order(Some(&["a", "b", "c"]), &["b", "c", "a"], &["b", "a", "c"]),
+            ["b", "c", "a"]
+        );
+        // A new task here, after b; c deleted there.
+        assert_eq!(
+            order(Some(&["a", "b", "c"]), &["a", "b", "n", "c"], &["a", "b"]),
+            ["a", "b", "n"]
+        );
+        // Without a base: the server's order, the tasks it lacks after the one they follow here.
+        assert_eq!(order(None, &["b", "n", "a"], &["a", "b"]), ["a", "b", "n"]);
+    }
+
+    #[test]
+    fn a_merge_without_a_base_drops_nothing() {
+        let ours = json!({
+            "id": "t", "title": "Mine", "status": "todo", "serviceIds": ["web"],
+            "comments": [{ "id": "c1", "author": "theo", "body": "a", "createdAt": 1 },
+                         { "id": "c2", "author": "you", "body": "b", "createdAt": 3 }],
+            "activity": [{ "at": 1, "actor": "you", "action": "created" }],
+        });
+        let theirs = json!({
+            "id": "t", "title": "Theirs", "status": "todo", "serviceIds": [],
+            "comments": [{ "id": "c1", "author": "theo", "body": "a", "createdAt": 1 },
+                         { "id": "c3", "author": "bob", "body": "c", "createdAt": 2 }],
+            "activity": [{ "at": 1, "actor": "theo", "action": "created" }],
+        });
+        let (merged, conflicts) = merge_task(None, &ours, &theirs, "theo");
+        assert_eq!(conflicts, ["title"]);
+        assert_eq!(merged["title"], "Mine");
+        assert_eq!(merged["serviceIds"], json!(["web"]), "own fields stay");
+        let comments: Vec<&str> = merged["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(comments, ["c1", "c3", "c2"], "both sides' comments");
+        assert_eq!(
+            merged["comments"][2]["author"], "theo",
+            "named as the server names them"
+        );
+        assert_eq!(
+            merged["activity"],
+            json!([{ "at": 1, "actor": "theo", "action": "created" }]),
+            "the same entry once"
+        );
+        // With a base, three ways and no conflict.
+        let (merged, conflicts) = merge_task(Some(&theirs), &ours, &theirs, "theo");
+        assert!(conflicts.is_empty());
+        assert_eq!(merged["title"], "Mine");
+    }
+
     #[test]
     fn branch_names_git_takes() {
         assert_eq!(branch_slug("My Project"), "my-project");
@@ -2143,7 +2990,7 @@ mod shared_tests {
     }
 
     fn synced(id: &str) -> bool {
-        live().get(id).is_some_and(|l| l.synced && l.state.online)
+        live().get(id).is_some_and(|l| l.state.synced && l.state.online)
     }
 
     /// Shares the project and lets bob in as a member.
@@ -2406,7 +3253,7 @@ mod shared_tests {
             let mut map = live();
             let entry = map.entry(id.clone()).or_default();
             entry.state.online = true;
-            entry.synced = true;
+            entry.state.synced = true;
         }
         let unreachable = HttpError {
             status: 0,
@@ -2435,16 +3282,44 @@ mod shared_tests {
     fn the_mirror_outlives_a_restart() {
         let host = host("http://127.0.0.1:1");
         let id = project_with_task(&host);
-        {
-            let mut map = live();
-            let entry = map.entry(id.clone()).or_default();
-            entry.mirror.insert("t1".into(), json!({ "id": "t1", "title": "Cart" }));
-            entry.order = vec!["t1".into()];
-        }
-        save_mirror(&host, &id);
-        let (mirror, order) = load_mirror(&host.store().dir(), &id);
-        assert_eq!(mirror["t1"]["title"], "Cart");
-        assert_eq!(order, ["t1"]);
+        let dir = host.store().dir();
+        entry_of(&mut live(), &dir, &id);
+        commit(&host, &id, |m| {
+            m.tasks.insert("t1".into(), json!({ "id": "t1", "title": "Cart" }));
+            m.order = vec!["t1".into()];
+            m.refused.insert(
+                "t1".into(),
+                Refusal {
+                    digest: "d".into(),
+                    title: "Cart".into(),
+                    fields: vec!["title".into()],
+                    why: "No.".into(),
+                },
+            );
+        });
+        let mirror = load_mirror(&dir, &id);
+        assert_eq!(mirror.tasks["t1"]["title"], "Cart");
+        assert_eq!(mirror.order, ["t1"]);
+        assert_eq!(mirror.refused["t1"].why, "No.");
+        assert_eq!(mirror, live()[&id].mirror, "the file is the mirror in memory");
+        assert!(
+            !mirror_path(&dir, &id).with_extension("json.tmp").exists(),
+            "no temporary file left"
+        );
+        // An older AVA's file: tasks and order only.
+        std::fs::write(
+            mirror_path(&dir, &id),
+            json!({ "tasks": { "t1": { "id": "t1" } }, "order": ["t1"] }).to_string(),
+        )
+        .unwrap();
+        let old = load_mirror(&dir, &id);
+        assert_eq!(old.order, ["t1"]);
+        assert!(old.refused.is_empty());
+        forget(&host, &id);
+        assert!(
+            !mirror_path(&dir, &id).exists(),
+            "a project left takes its mirror along"
+        );
     }
 
     #[test]
@@ -2479,6 +3354,7 @@ mod shared_tests {
             .write(|d| {
                 let p = crate::projects::find(d, &id)?;
                 p.services.push(crate::store::Service {
+                    extra: Default::default(),
                     id: "web".into(),
                     name: "web".into(),
                     repo: None,
@@ -2571,9 +3447,10 @@ mod shared_tests {
         let map = live();
         let entry = &map[&id];
         assert!(entry.push_retry.is_none(), "no retry loop");
-        assert_eq!(entry.refused.len(), 1);
-        assert!(entry.state.error.as_deref().is_some_and(|e| e.contains("refused")));
-        let details = &entry.state.refused[0];
+        assert_eq!(entry.mirror.refused.len(), 1);
+        let view = entry.view();
+        assert!(view.error.as_deref().is_some_and(|e| e.contains("refused")));
+        let details = &view.refused[0];
         assert_eq!(details.title, "Cart", "the details name the task");
         assert_eq!(details.fields, ["description"]);
         assert!(!details.why.is_empty());
@@ -2615,18 +3492,16 @@ mod shared_tests {
             .unwrap();
         // As an older AVA left it: these fields, sent as they were, refused.
         let local = serde_json::to_value(task(&host, &id).unwrap()).unwrap();
-        let old = diff(live()[&id].mirror.get(&task_id), &local);
-        let change = RefusedChange {
-            task_id: task_id.clone(),
+        let old = diff(live()[&id].mirror.tasks.get(&task_id), &local);
+        let refusal = Refusal {
+            digest: fingerprint(&old),
             title: "Cart".into(),
             fields: old.keys().cloned().collect(),
             why: "New comments and activity are by theo or theo/<agent>, not by GitHub.".into(),
         };
-        live()
-            .get_mut(&id)
-            .unwrap()
-            .refused
-            .insert(task_id.clone(), (old, change));
+        commit(&host, &id, |m| {
+            m.refused.insert(task_id.clone(), refusal);
+        });
         push(&host, &id, &link);
         let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
         let theirs = &snapshot["tasks"][0];
@@ -2653,11 +3528,11 @@ mod shared_tests {
         );
         let map = live();
         let entry = &map[&id];
-        assert!(entry.refused.is_empty() && entry.state.refused.is_empty());
-        assert_eq!(entry.state.error, None);
+        assert!(entry.mirror.refused.is_empty() && entry.view().refused.is_empty());
+        assert_eq!(entry.view().error, None);
         let local = serde_json::to_value(task(&host, &id).unwrap()).unwrap();
         assert!(
-            diff(entry.mirror.get(&task_id), &local).is_empty(),
+            diff(entry.mirror.tasks.get(&task_id), &local).is_empty(),
             "the board settles: a second push sends nothing"
         );
         assert!(local["activity"].to_string().contains("theo/github"));
@@ -2682,5 +3557,599 @@ mod shared_tests {
             refused.starts_with("Already claimed by codex · bob on feat/x"),
             "{refused}"
         );
+    }
+
+    /// A sync server whose GitHub is a stand-in: every device sign-in comes back as carol's GitHub token, which only
+    /// the server sees. theo's development token (`t1`, the tests' override) is not one it knows.
+    fn signing_server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async move {
+                use axum::routing::post;
+                let github = axum::Router::new()
+                    .route(
+                        "/login/device/code",
+                        post(|| async {
+                            axum::Json(json!({
+                                "device_code": "dc", "user_code": "WDJB-MJHT",
+                                "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0
+                            }))
+                        }),
+                    )
+                    .route(
+                        "/login/oauth/access_token",
+                        post(|| async { axum::Json(json!({ "access_token": "gh-carol" })) }),
+                    );
+                let github_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let github_web = format!("http://{}", github_listener.local_addr().unwrap());
+                tokio::spawn(async move { axum::serve(github_listener, github).await.unwrap() });
+                let tokens = HashMap::from([("gh-carol".into(), "carol".into())]);
+                let access = ava_sync::Access {
+                    client_id: "test-client".into(),
+                    github_web,
+                    ..Default::default()
+                };
+                let db = ava_sync::db::Db::open(":memory:").unwrap();
+                let state = ava_sync::AppState::with_access(db, ava_sync::Verifier::Fixed(tokens), access);
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, ava_sync::router(state)).await.unwrap();
+            });
+        });
+        format!("http://{addr}")
+    }
+
+    /// Signs in to the server as the stand-in GitHub's carol: the session's token.
+    fn sign_in(server: &str) -> String {
+        let device = begin_sign_in(server).unwrap();
+        assert_eq!(device.user_code, "WDJB-MJHT");
+        assert_eq!(poll_sign_in(server, &device.handle).unwrap().as_deref(), Some("carol"));
+        let session = session_of(server).unwrap();
+        assert!(
+            session.token.starts_with("avs_"),
+            "the server's own token, not GitHub's"
+        );
+        assert_eq!(sync_session(format!("{server}/")).as_deref(), Some("carol"));
+        session.token
+    }
+
+    #[test]
+    fn a_signed_in_board_syncs_with_its_session() {
+        let server = signing_server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        // Without a session the server refuses AVA (here, the tests' development token it does not know).
+        assert!(share(&host, id.clone(), None).is_err());
+        sign_in(&server);
+        let link = share(&host, id.clone(), None).unwrap().shared.unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(live()[&id].state.login.as_deref(), Some("carol"));
+        let snapshot = http(reqwest::Method::GET, &server, &format!("/projects/{}", link.id), None).ok();
+        assert_eq!(snapshot.unwrap()["members"][0]["login"], "carol");
+    }
+
+    #[test]
+    fn an_ended_session_asks_for_a_sign_in_and_resumes() {
+        let server = signing_server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let first = sign_in(&server);
+        share(&host, id.clone(), None).unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        // The server ends the session (signed out elsewhere, expired): the board waits for a sign-in.
+        client(None)
+            .post(format!("{server}/auth/signout"))
+            .bearer_auth(&first)
+            .send()
+            .unwrap();
+        assert!(pump(&host, &rx, || live()[&id].state.sign_in.as_deref()
+            == Some(server.as_str())));
+        assert!(!live()[&id].state.online);
+        assert!(session_of(&server).is_none(), "the refused session is forgotten");
+        sign_in(&server);
+        assert!(pump(&host, &rx, || live()[&id].state.online));
+        assert_eq!(live()[&id].state.sign_in, None);
+    }
+
+    #[test]
+    fn sessions_are_kept_for_the_user_alone() {
+        let dir = std::env::temp_dir().join(format!("ava-sessions-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("sync-sessions.json");
+        write_private(&path, b"{}").unwrap();
+        write_private(&path, b"{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":1}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_idle_pass_skips_the_diff() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        push(&host, &id, &link);
+        let task_id = task(&host, &id).unwrap().id;
+        let stale = |title: &str| {
+            live().get_mut(&id).unwrap().mirror.tasks.get_mut(&task_id).unwrap()["title"] = json!(title);
+        };
+        let mirrored = || live()[&id].mirror.tasks[&task_id]["title"].clone();
+        // A mirror off from the board would be sent, were the board diffed: it is not, nothing changed here.
+        stale("Stale");
+        push(&host, &id, &link);
+        assert_eq!(mirrored(), "Stale", "an idle pass sends nothing");
+        // A save makes the next pass diff again.
+        host.store().write(|_| Ok(())).unwrap();
+        push(&host, &id, &link);
+        assert_eq!(mirrored(), "Cart", "the server's answer");
+    }
+
+    /// AVA quits and starts again: what it held in memory goes, `ava.json` and the mirror files stay.
+    fn restart(host: &TestHost, id: &str) -> TestHost {
+        live().remove(id);
+        TestHost {
+            store: Arc::new(Store::open(host.store().dir().join("ava.json")).unwrap()),
+            server: host.server.clone(),
+        }
+    }
+
+    /// Whether a push has nothing to send: pointed at no server, any request would fail and start a backoff.
+    fn sends_nothing(host: &TestHost, id: &str, link: &SharedLink) -> bool {
+        let nowhere = SharedLink {
+            server: "http://127.0.0.1:1".into(),
+            id: link.id.clone(),
+        };
+        push(host, id, &nowhere);
+        live()[id].push_retry.is_none()
+    }
+
+    /// The second invariant: the mirror on disk is the one in memory.
+    fn saved(host: &TestHost, id: &str) -> bool {
+        load_mirror(&host.store().dir(), id) == live()[id].mirror
+    }
+
+    fn edit(host: &TestHost, id: &str, f: impl FnOnce(&mut Vec<Task>)) {
+        host.store()
+            .write(|d| {
+                f(&mut crate::projects::find(d, id)?.tasks);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn refused_changes_outlive_a_restart() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        // Larger than the server takes: refused for good.
+        edit(&host, &id, |tasks| tasks[0].description = "x".repeat(3 << 20));
+        push(&host, &id, &link);
+        assert_eq!(live()[&id].mirror.refused.len(), 1);
+        assert!(saved(&host, &id));
+        drop(rx);
+        let host = restart(&host, &id);
+        // Reopened, before the server is reached: the board still says what it refused.
+        let state = state_of(host.store(), &id).unwrap();
+        assert!(!state.synced, "connecting");
+        assert_eq!(state.refused.len(), 1);
+        assert_eq!(state.refused[0].title, "Cart");
+        assert_eq!(state.refused[0].fields, ["description"]);
+        assert!(state.error.as_deref().is_some_and(|e| e.contains("refused")));
+        let size = std::fs::metadata(mirror_path(&host.store().dir(), &id)).unwrap().len();
+        assert!(
+            size < 1 << 20,
+            "the mirror keeps a digest of the change, not the change: {size} bytes"
+        );
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(
+            state_of(host.store(), &id).unwrap().refused.len(),
+            1,
+            "a snapshot keeps it"
+        );
+        assert!(sends_nothing(&host, &id, &link), "the refused change is not sent again");
+        // A new edit of the task is a new change: sent, and the refusal goes, on disk too.
+        edit(&host, &id, |tasks| tasks[0].description = "Short".into());
+        push(&host, &id, &link);
+        let state = state_of(host.store(), &id).unwrap();
+        assert!(state.refused.is_empty() && state.error.is_none(), "{state:?}");
+        assert!(saved(&host, &id) && live()[&id].mirror.refused.is_empty());
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["tasks"][0]["description"], "Short");
+    }
+
+    #[test]
+    fn a_restart_loses_no_edit_and_sends_nothing_twice() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        write_tasks(&host, &id, |tasks| {
+            let mut other = tasks[0].clone();
+            other.id = "second".into();
+            other.title = "Search".into();
+            tasks.push(other);
+        });
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let task_id = task(&host, &id).unwrap().id;
+        // Sent before AVA quits.
+        edit(&host, &id, |tasks| tasks[0].title = "Cart, sent".into());
+        push(&host, &id, &link);
+        assert!(saved(&host, &id));
+        // Not sent before AVA quits: a rename and a delete. Bob starts the task meanwhile.
+        edit(&host, &id, |tasks| {
+            tasks[0].title = "Cart, unsent".into();
+            tasks.retain(|t| t.id != "second");
+        });
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/{task_id}", link.id),
+            Some(json!({ "fields": { "status": "inProgress" } })),
+        );
+        drop(rx);
+        let host = restart(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let tasks = host.store().read(|d| d.projects[0].tasks.clone());
+        assert_eq!(tasks.len(), 1, "the delete is not undone");
+        assert_eq!(tasks[0].title, "Cart, unsent", "the rename is kept");
+        assert_eq!(
+            tasks[0].status,
+            crate::tasks::Status::InProgress,
+            "and bob's change comes"
+        );
+        assert!(saved(&host, &id));
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["tasks"].as_array().unwrap().len(), 1, "the delete went");
+        assert_eq!(snapshot["tasks"][0]["title"], "Cart, unsent");
+        assert_eq!(snapshot["tasks"][0]["status"], "inProgress");
+        assert!(saved(&host, &id));
+        drop(rx);
+        let host = restart(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert!(sends_nothing(&host, &id, &link), "what went is not sent again");
+    }
+
+    /// The first invariant: AVA dies after the store took the server's word and before the mirror did.
+    #[test]
+    fn a_crash_between_the_store_and_the_mirror_loses_nothing() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let task_id = task(&host, &id).unwrap().id;
+        let path = mirror_path(&host.store().dir(), &id);
+        let before = std::fs::read(&path).unwrap();
+        // Bob starts the task and theo's rename is sent; the mirror file then goes back to before both.
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/{task_id}", link.id),
+            Some(json!({ "fields": { "status": "inProgress" } })),
+        );
+        assert!(pump(&host, &rx, || task(&host, &id).unwrap().status
+            == crate::tasks::Status::InProgress));
+        edit(&host, &id, |tasks| tasks[0].title = "Cart, renamed".into());
+        push(&host, &id, &link);
+        std::fs::write(&path, &before).unwrap();
+        drop(rx);
+        let host = restart(&host, &id);
+        // Over the older base, the server's values look like edits made here...
+        let local = serde_json::to_value(task(&host, &id).unwrap()).unwrap();
+        let pending = diff(load_mirror(&host.store().dir(), &id).tasks.get(&task_id), &local);
+        assert!(pending.contains_key("status") && pending.contains_key("title"));
+        // ...equal to the server's, so the snapshot settles them: nothing lost, nothing sent.
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let task = task(&host, &id).unwrap();
+        assert_eq!(task.title, "Cart, renamed");
+        assert_eq!(task.status, crate::tasks::Status::InProgress);
+        assert!(sends_nothing(&host, &id, &link));
+        assert!(saved(&host, &id));
+    }
+
+    /// The fifth invariant: no push before the first snapshot, nor by a viewer.
+    #[test]
+    fn nothing_is_pushed_unsynced_or_by_a_viewer() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        edit(&host, &id, |tasks| tasks[0].title = "Cart, renamed".into());
+        live().get_mut(&id).unwrap().state.synced = false;
+        assert!(sends_nothing(&host, &id, &link), "not synced yet");
+        live().get_mut(&id).unwrap().state.synced = true;
+        live().get_mut(&id).unwrap().state.role = Some("viewer".into());
+        assert!(sends_nothing(&host, &id, &link), "a viewer");
+        live().get_mut(&id).unwrap().state.role = Some("owner".into());
+        assert!(!sends_nothing(&host, &id, &link), "the owner has a change to send");
+    }
+
+    /// The tasks' ids, in the store's order.
+    fn order_of(host: &TestHost, id: &str) -> Vec<String> {
+        host.store().read(|d| {
+            let p = d.projects.iter().find(|p| p.id == id).unwrap();
+            p.tasks.iter().map(|t| t.id.clone()).collect()
+        })
+    }
+
+    fn with_tasks(host: &TestHost, ids: &[&str]) -> String {
+        let id = project_with_task(host);
+        write_tasks(host, &id, |tasks| {
+            let first = tasks[0].clone();
+            tasks.clear();
+            for task_id in ids {
+                let mut task = first.clone();
+                task.id = (*task_id).into();
+                task.title = task_id.to_uppercase();
+                tasks.push(task);
+            }
+        });
+        id
+    }
+
+    fn server_tasks(server: &str, link: &SharedLink) -> Value {
+        bob(server, reqwest::Method::GET, &format!("/projects/{}", link.id), None)
+    }
+
+    /// Risk 1: the mirror is lost (deleted, here) with edits not sent yet: none of them is overwritten by the server.
+    #[test]
+    fn a_lost_mirror_loses_no_unsent_edit() {
+        let server = server();
+        let host = host(&server);
+        let id = with_tasks(&host, &["a", "b"]);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        // Not sent before AVA quits: a rename, a comment and a new task. Bob starts `a` meanwhile.
+        edit(&host, &id, |tasks| {
+            tasks[0].title = "A, renamed here".into();
+            tasks[1].comments.push(crate::tasks::Comment {
+                id: "c-here".into(),
+                author: crate::tasks::YOU.into(),
+                body: "Written here".into(),
+                created_at: 5,
+            });
+            let mut new = tasks[0].clone();
+            new.id = "new".into();
+            new.title = "New here".into();
+            tasks.push(new);
+        });
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/a", link.id),
+            Some(json!({ "fields": { "status": "inProgress", "description": "Bob's notes" } })),
+        );
+        drop(rx);
+        std::fs::remove_file(mirror_path(&host.store().dir(), &id)).unwrap();
+        let host = restart(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let tasks = host.store().read(|d| d.projects[0].tasks.clone());
+        let a = tasks.iter().find(|t| t.id == "a").unwrap();
+        assert_eq!(a.title, "A, renamed here", "the rename is kept");
+        let b = tasks.iter().find(|t| t.id == "b").unwrap();
+        assert!(b.comments.iter().any(|c| c.id == "c-here"), "the comment is kept");
+        assert!(tasks.iter().any(|t| t.id == "new"), "the new task is kept");
+        // What differs and cannot be told apart is a conflict the board shows: kept here, not sent.
+        let state = state_of(host.store(), &id).unwrap();
+        let conflict = state
+            .refused
+            .iter()
+            .find(|r| r.task_id == "a")
+            .expect("a conflict on a");
+        assert!(conflict.conflict);
+        assert!(conflict.fields.contains(&"title".to_owned()));
+        assert!(state.refused.iter().all(|r| r.task_id == "a"), "{:?}", state.refused);
+        push(&host, &id, &link);
+        let snapshot = server_tasks(&server, &link);
+        let on_server = |task_id: &str| {
+            snapshot["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == task_id)
+                .cloned()
+        };
+        assert_eq!(
+            on_server("a").unwrap()["status"],
+            "inProgress",
+            "bob's change is not overwritten"
+        );
+        assert_eq!(on_server("a").unwrap()["title"], "A", "the conflict waits");
+        assert!(on_server("new").is_some(), "the new task went");
+        let comments = on_server("b").unwrap()["comments"].clone();
+        assert!(
+            comments.as_array().unwrap().iter().any(|c| c["id"] == "c-here"),
+            "the comment went"
+        );
+        // The user keeps theirs: it goes.
+        resolve(&host, &id, Some("a"), true).unwrap();
+        push(&host, &id, &link);
+        let snapshot = server_tasks(&server, &link);
+        let a = snapshot["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "a")
+            .unwrap()
+            .clone();
+        assert_eq!(a["title"], "A, renamed here");
+        assert!(state_of(host.store(), &id).unwrap().refused.is_empty());
+        assert!(saved(&host, &id));
+    }
+
+    /// An unreadable mirror is no base either; taking the server's side settles the conflict.
+    #[test]
+    fn an_unreadable_mirror_loses_no_unsent_edit() {
+        let server = server();
+        let host = host(&server);
+        let id = with_tasks(&host, &["a"]);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        edit(&host, &id, |tasks| tasks[0].title = "A, renamed here".into());
+        drop(rx);
+        std::fs::write(mirror_path(&host.store().dir(), &id), b"{ cut sho").unwrap();
+        let host = restart(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(task(&host, &id).unwrap().title, "A, renamed here");
+        assert!(sends_nothing(&host, &id, &link), "the conflict waits for the user");
+        resolve(&host, &id, Some("a"), false).unwrap();
+        assert_eq!(task(&host, &id).unwrap().title, "A", "the server's");
+        assert!(state_of(host.store(), &id).unwrap().refused.is_empty());
+        assert!(sends_nothing(&host, &id, &link));
+    }
+
+    /// A mirror kept for another link of the project (shared again elsewhere) is no base.
+    #[test]
+    fn a_mirror_of_another_link_is_no_base() {
+        let server = server();
+        let host = host(&server);
+        let id = with_tasks(&host, &["a"]);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        edit(&host, &id, |tasks| tasks[0].title = "A, renamed here".into());
+        drop(rx);
+        let path = mirror_path(&host.store().dir(), &id);
+        let mut mirror: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        // That other board's last word: the task as "A, theirs", which makes the rename look like an edit.
+        mirror["link"] = json!({ "server": server, "id": "another" });
+        mirror["tasks"]["a"]["title"] = json!("A, renamed here");
+        std::fs::write(&path, mirror.to_string()).unwrap();
+        let host = restart(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(task(&host, &id).unwrap().title, "A, renamed here");
+        assert!(state_of(host.store(), &id).unwrap().refused.iter().any(|r| r.conflict));
+        assert!(sends_nothing(&host, &id, &link));
+    }
+
+    /// Edits made between sharing and the first snapshot are edits, not conflicts: sharing writes the base.
+    #[test]
+    fn edits_right_after_sharing_are_sent() {
+        let server = server();
+        let host = host(&server);
+        let id = with_tasks(&host, &["a"]);
+        let link = share_with_bob(&host, &id);
+        edit(&host, &id, |tasks| tasks[0].title = "A, renamed".into());
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(task(&host, &id).unwrap().title, "A, renamed");
+        assert!(state_of(host.store(), &id).unwrap().refused.is_empty());
+        push(&host, &id, &link);
+        assert_eq!(server_tasks(&server, &link)["tasks"][0]["title"], "A, renamed");
+    }
+
+    /// `ava.json` came back from a daily backup: older than the mirror, its missing tasks are not deletes to send.
+    #[test]
+    fn a_store_restored_from_a_backup_deletes_nothing() {
+        let server = server();
+        let host = host(&server);
+        let id = with_tasks(&host, &["a"]);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let dir = host.store().dir();
+        let backups = dir.join("backups");
+        let _ = std::fs::remove_dir_all(&backups);
+        std::fs::create_dir_all(&backups).unwrap();
+        // The newest backup, whatever today is.
+        std::fs::copy(dir.join("ava.json"), backups.join("ava-9999-01-01.json")).unwrap();
+        // A task made after the backup, sent; then ava.json is garbled.
+        edit(&host, &id, |tasks| {
+            let mut b = tasks[0].clone();
+            b.id = "b".into();
+            b.title = "B".into();
+            tasks.push(b);
+        });
+        push(&host, &id, &link);
+        assert_eq!(server_tasks(&server, &link)["tasks"].as_array().unwrap().len(), 2);
+        drop(rx);
+        std::fs::write(dir.join("ava.json"), b"{ garbled").unwrap();
+        let host = restart(&host, &id);
+        assert!(host.store().restored());
+        set_mirrors_aside(&host);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(order_of(&host, &id), ["a", "b"], "b comes back from the server");
+        push(&host, &id, &link);
+        assert_eq!(
+            server_tasks(&server, &link)["tasks"].as_array().unwrap().len(),
+            2,
+            "and is not deleted there"
+        );
+    }
+
+    /// Risk 2: a reorder not sent yet survives a reconnect, next to a teammate's new task.
+    #[test]
+    fn an_unsent_reorder_survives_a_reconnect() {
+        let server = server();
+        let host = host(&server);
+        let id = with_tasks(&host, &["a", "b", "c"]);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(order_of(&host, &id), ["a", "b", "c"]);
+        // Not sent: c to the top. Bob adds x at the top meanwhile.
+        edit(&host, &id, |tasks| {
+            let c = tasks.remove(2);
+            tasks.insert(0, c);
+        });
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/x", link.id),
+            Some(json!({ "fields": { "title": "X", "createdAt": 1 } })),
+        );
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/order", link.id),
+            Some(json!({ "order": ["x", "a", "b", "c"] })),
+        );
+        drop(rx);
+        let host = restart(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id) && order_of(&host, &id).len() == 4));
+        assert_eq!(
+            order_of(&host, &id),
+            ["c", "x", "a", "b"],
+            "the move is replayed on the server's order"
+        );
+        push(&host, &id, &link);
+        assert_eq!(server_tasks(&server, &link)["order"], json!(["c", "x", "a", "b"]));
+        // An order event while a move waits: the move is replayed too.
+        edit(&host, &id, |tasks| {
+            let b = tasks.remove(3);
+            tasks.insert(1, b);
+        });
+        apply_event(&host, &id, &json!({ "kind": "order", "order": ["x", "c", "a", "b"] }));
+        assert_eq!(order_of(&host, &id), ["x", "c", "b", "a"]);
     }
 }

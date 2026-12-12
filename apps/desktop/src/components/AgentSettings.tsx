@@ -3,6 +3,7 @@ import { Ban, FileText } from 'lucide-react';
 import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
+import { BADGE_KEY, NOTIFY_KEY } from '@/lib/inbox';
 import { MACHINE } from '@/lib/platform';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
@@ -252,10 +253,59 @@ export function SessionSettings() {
               onChange={(on) => save(SOUND_KEY, on ? null : false)}
             />
           </Row>
+          <InboxNotifications />
         </Card>
       </Section>
+      <RunSettings />
       <WatchdogSettings />
       <ResumeSettings />
+    </>
+  );
+}
+
+/** Settings › Sessions › Background runs: what headless runs (automations, the memory's consolidation) are billed to. */
+function RunSettings() {
+  const useKey = useSettingValue('runs.useApiKey') === true;
+  return (
+    <Section
+      title="Background runs"
+      detail="Automations and the memory’s consolidation run your own Claude Code or Codex headless, on this Mac."
+    >
+      <Card>
+        <Row
+          label="Use an API key when one is set"
+          detail="Off: runs drop ANTHROPIC_API_KEY and OPENAI_API_KEY from their environment, so they count against your subscription rather than API credits."
+        >
+          <Toggle
+            label="Use an API key when one is set"
+            on={useKey}
+            onChange={(on) => save('runs.useApiKey', on ? true : null)}
+          />
+        </Row>
+      </Card>
+    </Section>
+  );
+}
+
+/** The inbox: a macOS notification when something new needs you while AVA is behind, and the Dock icon's count. */
+function InboxNotifications() {
+  const notifications = useSettingValue(NOTIFY_KEY) !== false;
+  const badge = useSettingValue(BADGE_KEY) !== false;
+  return (
+    <>
+      <Row
+        label="Notify me when something needs me"
+        detail="A macOS notification when an agent asks, stops, or has work to review while AVA is not in front."
+      >
+        <Toggle
+          label="Notify me when something needs me"
+          on={notifications}
+          onChange={(on) => save(NOTIFY_KEY, on ? null : false)}
+        />
+      </Row>
+      <Row label="Count on the Dock icon" detail="How many things wait in the inbox, on AVA's icon in the Dock.">
+        <Toggle label="Count on the Dock icon" on={badge} onChange={(on) => save(BADGE_KEY, on ? null : false)} />
+      </Row>
     </>
   );
 }

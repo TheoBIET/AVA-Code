@@ -88,6 +88,7 @@ export function ChatPane({
   project = null,
   chatId,
   agent,
+  account = null,
   workspace,
   conversation,
   resume,
@@ -95,7 +96,11 @@ export function ChatPane({
   notice,
   mode,
   visible,
+  home = false,
+  title = null,
+  demoPlay = null,
   onConversation,
+  onSent,
   onOpenFile,
   onSwitch,
 }: {
@@ -104,6 +109,8 @@ export function ChatPane({
   project?: Project | null;
   chatId: string;
   agent: AgentKind;
+  /** An account id of the agent; the project's (or the active one) when null. */
+  account?: string | null;
   /** The folder the agent works in: its activity shows on the session. */
   workspace: string | null;
   conversation: string | null;
@@ -115,9 +122,18 @@ export function ChatPane({
   /** Claude Code's permission mode, or Codex's approval setting. */
   mode: string | null;
   visible: boolean;
+  /** Home's chat: the lead, across every project, in a folder of the Mac rather than a project's. */
+  home?: boolean;
+  /** What the bar calls the chat; the session's or the agent's name by default. */
+  title?: string | null;
+  /** In `pnpm dev:web`, what plays instead of the project chat's recording: its history, then its answers. */
+  demoPlay?: { history: ChatEvent[]; play: (agent: string, emit: (event: ChatEvent) => void) => DemoChat } | null;
   onConversation: (id: string) => void;
+  /** A message went out (or waits in line): its words. */
+  onSent?: (text: string) => void;
   onOpenFile: (path: string) => void;
-  onSwitch: () => void;
+  /** Shows the agent in a terminal instead; without it, the chat has no Terminal view. */
+  onSwitch?: () => void;
 }) {
   const [chat, setChat] = useState<ChatState>(emptyChat);
   const [running, setRunning] = useState(false);
@@ -140,8 +156,8 @@ export function ChatPane({
   const demo = useRef<DemoChat | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
-  const latest = useRef({ onConversation, workspace, prompt, picks });
-  latest.current = { onConversation, workspace, prompt, picks };
+  const latest = useRef({ onConversation, workspace, prompt, picks, demoPlay });
+  latest.current = { onConversation, workspace, prompt, picks, demoPlay };
   const known = useRef(conversation);
 
   useEffect(() => {
@@ -219,8 +235,9 @@ export function ChatPane({
         return;
       }
       if (!native) {
-        setChat(emptyChat);
-        demo.current = playDemoChat(agent, onEvent);
+        const recorded = latest.current.demoPlay;
+        setChat(recorded ? replayChat(recorded.history) : emptyChat);
+        demo.current = (recorded?.play ?? playDemoChat)(agent, onEvent);
         return;
       }
       const started = await chatOpen(
@@ -236,6 +253,7 @@ export function ChatPane({
           model: latest.current.picks.model,
           effort: latest.current.picks.effort,
           ticket: decided.ticket,
+          account,
         },
         onEvent,
       ).catch((e: unknown) => {
@@ -293,6 +311,7 @@ export function ChatPane({
     if (!message.text && !message.attachments.length) return;
     setDraft('');
     files.clear();
+    onSent?.(message.text || message.attachments.map(baseName).join(', '));
     if (running || !ready) setQueue((q) => [...q, message]);
     else doSend(message);
   }
@@ -386,7 +405,13 @@ export function ChatPane({
         focus={focus}
         projectId={projectId}
         files={files}
-        empty={<p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>}
+        empty={
+          <p className="py-10 text-center text-muted">
+            {home
+              ? `Ask ${AGENT_NAMES[agent]} anything across your projects: it reads every board, the teams and the memory.`
+              : `Ask ${AGENT_NAMES[agent]} anything about this project.`}
+          </p>
+        }
         onOpenFile={onOpenFile}
         onAnswer={answer}
         onRestart={() => setGeneration((g) => g + 1)}
@@ -396,7 +421,7 @@ export function ChatPane({
             {/* The bar: the agent as its mark, where it works, Chat or Terminal, and the side panel. */}
             <AgentMark kind={agent} bot={bot} state={state} size={22} ring="var(--color-glass-ring)" />
             <span className="shrink-0 font-semibold whitespace-nowrap">
-              {session?.name ?? bot?.name ?? AGENT_NAMES[agent]}
+              {title ?? session?.name ?? bot?.name ?? AGENT_NAMES[agent]}
             </span>
             {session?.branch && (
               <span
@@ -417,12 +442,14 @@ export function ChatPane({
               </span>
             )}
             <span className="flex-1" />
-            <Tabs
-              label="Show the agent as"
-              value="chat"
-              options={VIEWS}
-              onChange={(view) => view === 'terminal' && onSwitch()}
-            />
+            {onSwitch && (
+              <Tabs
+                label="Show the agent as"
+                value="chat"
+                options={VIEWS}
+                onChange={(view) => view === 'terminal' && onSwitch()}
+              />
+            )}
             <IconButton
               label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}
               aria-pressed={panel}
@@ -466,7 +493,12 @@ export function ChatPane({
                     {machine}
                   </FooterItem>
                 )}
-                {folder && (
+                {home && (
+                  <FooterItem icon={Folder} title={workspace ?? 'Your home folder'}>
+                    {folder || 'Home folder'}
+                  </FooterItem>
+                )}
+                {!home && folder && (
                   <FooterItem
                     icon={Folder}
                     title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
@@ -476,7 +508,7 @@ export function ChatPane({
                     <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
                   </FooterItem>
                 )}
-                {branch && (
+                {!home && branch && (
                   <FooterItem
                     icon={GitBranch}
                     mono
@@ -503,6 +535,7 @@ export function ChatPane({
           project={project}
           cost={chat.cost}
           visible={visible && panel}
+          tabs={home ? ['activity', 'terminal'] : undefined}
           onJump={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
           onOpenFile={onOpenFile}
         />

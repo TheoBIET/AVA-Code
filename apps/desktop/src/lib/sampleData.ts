@@ -1,8 +1,24 @@
-import type { Banner, Project, RailwayUsage, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
 /*
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
+import type {
+  AutomationRecord,
+  Banner,
+  CiCheck,
+  InboxItem,
+  Project,
+  PullCi,
+  RailwayUsage,
+  Repo,
+  Run,
+  RunEntry,
+  Service,
+  Session,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from './api';
 import type { Doc, Node } from './design/types';
 
 const hour = 3_600_000;
@@ -70,7 +86,7 @@ type Extra = Partial<
     | 'description'
     | 'parentId'
     | 'blockedBy'
-    | 'estimateMinutes'
+    | 'size'
     | 'type'
     | 'assignees'
     | 'tags'
@@ -263,7 +279,7 @@ function rawProjects(): Project[] {
       tasks: [
         task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
           type: 'epic',
-          estimateMinutes: 240,
+          size: 'L',
           assignees: ['p-mara'],
           tags: ['payments'],
           ...p('high'),
@@ -276,27 +292,27 @@ function rawProjects(): Project[] {
           blockedBy: ['t14'],
         }),
         task('t1a', 'Payment Element in place of the card input', 'done', {
-          estimateMinutes: 120,
+          size: 'S',
           assignees: ['p-mara'],
           services: ['s1'],
           parentId: 't1',
         }),
-        task('t1b', 'Apple Pay button', 'inProgress', { estimateMinutes: 180, services: ['s1'], parentId: 't1' }),
+        task('t1b', 'Apple Pay button', 'inProgress', { size: 'M', services: ['s1'], parentId: 't1' }),
         task('t1c', '3-D Secure challenge', 'todo', {
-          estimateMinutes: 90,
+          size: 'S',
           assignees: ['p-tomasz'],
           services: ['s1'],
           parentId: 't1',
         }),
         task('t1c1', 'Test cards for each bank flow', 'todo', {
           type: 'chore',
-          estimateMinutes: 60,
+          size: 'S',
           services: ['s1'],
           parentId: 't1c',
         }),
         task('t2', 'Idempotency keys on payment intents', 'inReview', {
           type: 'improvement',
-          estimateMinutes: 180,
+          size: 'M',
           assignees: ['p-tomasz'],
           tags: ['payments', 'backend'],
           ...p('urgent'),
@@ -305,7 +321,7 @@ function rawProjects(): Project[] {
           pullRequest: 'https://github.com/halden/payments-api/pull/88',
         }),
         task('t3', 'Partial refunds from the back office', 'inProgress', {
-          estimateMinutes: 300,
+          size: 'M',
           assignees: ['p-tomasz'],
           description: `Refund part of an order from the back office.
 
@@ -325,7 +341,7 @@ function rawProjects(): Project[] {
         }),
         task('t4', 'Receipt email in the shopper’s language', 'todo', {
           type: 'bug',
-          estimateMinutes: 90,
+          size: 'S',
           assignees: ['p-kai'],
           ...p('medium'),
           version: '2.5.0',
@@ -333,7 +349,7 @@ function rawProjects(): Project[] {
           due: inDays(6),
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
-          estimateMinutes: 120,
+          size: 'S',
           assignees: ['p-kai', 'p-copilot'],
           ...p('medium'),
           version: '2.5.0',
@@ -341,7 +357,7 @@ function rawProjects(): Project[] {
           pullRequest: 'https://github.com/halden/store-web/pull/212',
         }),
         task('t6', 'Tax per country, from the shipping address', 'inTesting', {
-          estimateMinutes: 240,
+          size: 'M',
           assignees: ['p-tomasz'],
           ...p('high'),
           version: '2.5.0',
@@ -350,7 +366,7 @@ function rawProjects(): Project[] {
         }),
         task('t7', 'Address autocomplete', 'inTesting', {
           type: 'improvement',
-          estimateMinutes: 60,
+          size: 'S',
           assignees: ['p-kai'],
           ...p('low'),
           version: '2.5.0',
@@ -359,7 +375,7 @@ function rawProjects(): Project[] {
         }),
         task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
           type: 'chore',
-          estimateMinutes: 300,
+          size: 'M',
           assignees: ['you'],
           tags: ['performance'],
           ...p('high'),
@@ -370,32 +386,34 @@ function rawProjects(): Project[] {
         }),
         task('t9', 'Decide on the PayPal fallback', 'todo', {
           type: 'chore',
-          estimateMinutes: 30,
+          size: 'XS',
           assignees: ['you'],
           tags: ['decision'],
           ...p('low'),
           due: inDays(-1),
         }),
         task('t10', 'Saved cards for returning shoppers', 'backlog', {
-          estimateMinutes: 480,
+          size: 'M',
           version: '2.6.0',
           services: ['s1', 's2'],
         }),
         task('t11', 'Klarna in Germany and Sweden', 'backlog', {
-          estimateMinutes: 960,
+          size: 'L',
           // Klarna comes as a payment method of the Payment Element.
           blockedBy: ['t1'],
           version: '2.6.0',
           services: ['s2'],
         }),
-        task('t12', 'Gift cards', 'draft', { assignees: ['p-ines'], tags: ['design'], services: ['s1'] }),
+        task('t12', 'Gift cards', 'draft', { size: 'L', assignees: ['p-ines'], tags: ['design'], services: ['s1'] }),
         task('t13', 'Checkout mockups review', 'done', {
+          size: 'XS',
           type: 'chore',
           assignees: ['p-ines', 'you'],
           version: '2.5.0',
           services: ['s1'],
         }),
         task('t14', 'Payment Intents in place of Charges', 'done', {
+          size: 'L',
           type: 'improvement',
           assignees: ['p-tomasz'],
           ...p('high'),
@@ -404,6 +422,7 @@ function rawProjects(): Project[] {
           pullRequest: 'https://github.com/halden/payments-api/pull/79',
         }),
         task('t15', 'One-page checkout layout', 'done', {
+          size: 'M',
           assignees: ['p-mara'],
           version: '2.5.0',
           services: ['s1'],
@@ -411,7 +430,7 @@ function rawProjects(): Project[] {
         }),
         task('t16', 'Checkout end-to-end tests on Safari', 'todo', {
           type: 'chore',
-          estimateMinutes: 120,
+          size: 'S',
           tags: ['testing'],
           ...p('medium'),
           version: '2.5.0',
@@ -419,7 +438,7 @@ function rawProjects(): Project[] {
         }),
         task('t17', 'Webhook retries with backoff', 'todo', {
           type: 'improvement',
-          estimateMinutes: 150,
+          size: 'M',
           tags: ['payments', 'backend'],
           ...p('high'),
           version: '2.5.0',
@@ -462,29 +481,33 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('m-t1', 'Offline bookings, synced when back online', 'inProgress', {
+          size: 'L',
           ...p('high'),
           version: '1.0.0',
           services: ['m1', 'm2'],
         }),
         task('m-t2', 'Tide chart for the next seven days', 'inReview', {
+          size: 'M',
           ...p('medium'),
           version: '1.0.0',
           services: ['m1'],
           pullRequest: 'https://github.com/tidewater-surf/tidewater-app/pull/64',
         }),
         task('m-t3', 'Reminder the evening before a lesson', 'todo', {
+          size: 'S',
           ...p('medium'),
           version: '1.0.0',
           services: ['m3'],
         }),
         task('m-t4', 'App Store screenshots and privacy labels', 'todo', {
+          size: 'S',
           ...p('urgent'),
           version: '1.0.0',
           due: inDays(9),
         }),
-        task('m-t5', 'Sign in with Apple', 'done', { version: '1.0.0', services: ['m1', 'm2'] }),
-        task('m-t6', 'Board rental with a deposit', 'backlog', { version: '1.1.0', services: ['m1', 'm2'] }),
-        task('m-t7', 'Wetsuit sizes in the booking form', 'draft', { services: ['m1'] }),
+        task('m-t5', 'Sign in with Apple', 'done', { size: 'M', version: '1.0.0', services: ['m1', 'm2'] }),
+        task('m-t6', 'Board rental with a deposit', 'backlog', { size: 'L', version: '1.1.0', services: ['m1', 'm2'] }),
+        task('m-t7', 'Wetsuit sizes in the booking form', 'draft', { size: 'XS', services: ['m1'] }),
       ],
       website: 'https://tidewater.surf/',
       icon: ICONS.tidewater,
@@ -505,18 +528,25 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('a-t1', 'Search v2: typo tolerance and synonyms', 'inProgress', {
+          size: 'L',
           ...p('high'),
           version: '3.2.0',
           services: ['a2'],
         }),
         task('a-t2', 'API reference from the OpenAPI file', 'inTesting', {
+          size: 'M',
           ...p('medium'),
           version: '3.2.0',
           services: ['a1'],
           pullRequest: 'https://github.com/halden/atlas/pull/310',
         }),
-        task('a-t3', 'Dark mode for code samples', 'todo', { ...p('low'), version: '3.2.0', services: ['a1'] }),
-        task('a-t4', 'Broken links checker in CI', 'done', { version: '3.1.0', services: ['a1'] }),
+        task('a-t3', 'Dark mode for code samples', 'todo', {
+          size: 'S',
+          ...p('low'),
+          version: '3.2.0',
+          services: ['a1'],
+        }),
+        task('a-t4', 'Broken links checker in CI', 'done', { size: 'XS', version: '3.1.0', services: ['a1'] }),
       ],
       website: 'https://docs.halden.dev/',
       icon: ICONS.atlas,
@@ -537,17 +567,19 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('r-t1', 'Preview environment for every pull request', 'inProgress', {
+          size: 'L',
           ...p('medium'),
           assignees: ['you'],
           version: '0.9.0',
           services: ['r1'],
         }),
         task('r-t2', 'Release notes written from the merged pull requests', 'todo', {
+          size: 'M',
           ...p('low'),
           version: '0.9.0',
           services: ['r2'],
         }),
-        task('r-t3', 'Postgres 17 on staging', 'done', { version: '0.8.0', services: ['r1'] }),
+        task('r-t3', 'Postgres 17 on staging', 'done', { size: 'S', version: '0.8.0', services: ['r1'] }),
       ],
       website: null,
       icon: ICONS.relay,
@@ -575,6 +607,7 @@ export function sampleAvaProject(): Project {
   });
   const tasks: Task[] = [
     task('ava-1', 'Demo clips of the 10x features for the website', 'inProgress', {
+      size: 'M',
       ...s,
       type: 'chore',
       ...p('high'),
@@ -583,6 +616,7 @@ export function sampleAvaProject(): Project {
       activity: [by('Developer', 'todo', 'inProgress', 40 * 60_000)],
     }),
     task('ava-2', 'Members an agent starts run in their own session', 'done', {
+      size: 'S',
       ...s,
       type: 'bug',
       ...p('urgent'),
@@ -596,28 +630,33 @@ export function sampleAvaProject(): Project {
       ],
     }),
     task('ava-3', 'The tab strip is the top row, + after the last tab', 'done', {
+      size: 'S',
       ...s,
       type: 'improvement',
       version: '0.5.0-exp.5',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/316',
     }),
     task('ava-4', 'A Cloudflare tab: zone, DNS, R2 and deployments', 'done', {
+      size: 'L',
       ...s,
       version: '0.5.0-exp.4',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/314',
     }),
     task('ava-5', 'Railway: the environment as a canvas', 'done', {
+      size: 'L',
       ...s,
       version: '0.5.0-exp.4',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/313',
     }),
     task('ava-6', 'A per-project orchestrator that starts members', 'done', {
+      size: 'XL',
       ...s,
       ...p('high'),
       version: '0.5.0-exp.3',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/311',
     }),
     task('ava-7', 'Tasks that block others', 'inTesting', {
+      size: 'M',
       ...s,
       description: `A task can wait on others: its card says what blocks it, and an agent does not start it before they are done.
 
@@ -631,12 +670,14 @@ export function sampleAvaProject(): Project {
       ],
     }),
     task('ava-8', 'Each session has its own tabs', 'inTesting', {
+      size: 'M',
       ...s,
       type: 'improvement',
       version: '0.5.0-exp.7',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/319',
     }),
     task('ava-9', 'Shared boards keep their services and deletes', 'inReview', {
+      size: 'S',
       ...s,
       type: 'bug',
       ...p('high'),
@@ -644,11 +685,17 @@ export function sampleAvaProject(): Project {
       tags: ['sync'],
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/321',
     }),
-    task('ava-10', 'Hermes on Signal', 'todo', { ...s, ...p('medium'), tags: ['hermes'] }),
-    task('ava-11', 'Windows build', 'todo', { ...s, ...p('low'), type: 'chore' }),
-    task('ava-12', 'A public link to the profile page', 'backlog', { ...s, tags: ['profile'] }),
-    task('ava-13', 'Linux: AppImage updates in place', 'backlog', { ...s, type: 'improvement', tags: ['linux'] }),
+    task('ava-10', 'Home chat: pin a conversation', 'todo', { size: 'S', ...s, ...p('medium'), tags: ['chat'] }),
+    task('ava-11', 'Windows build', 'todo', { size: 'XL', ...s, ...p('low'), type: 'chore' }),
+    task('ava-12', 'A public link to the profile page', 'backlog', { size: 'S', ...s, tags: ['profile'] }),
+    task('ava-13', 'Linux: AppImage updates in place', 'backlog', {
+      size: 'M',
+      ...s,
+      type: 'improvement',
+      tags: ['linux'],
+    }),
     task('ava-14', 'Keys in ~/.ava/config.json, not the keychain', 'done', {
+      size: 'S',
       ...s,
       type: 'bug',
       version: '0.5.0-exp.2',
@@ -817,6 +864,32 @@ export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: num
 
 /** Files whose contents the demo shows as they are; the others are made up from their extension. */
 export const sampleTexts: Record<string, string> = {
+  // Merged from main while the Stripe Elements session changed the same lines: one conflict to resolve, diff3 style.
+  'apps/web/src/checkout/stripe.ts': `import { loadStripe, type Stripe } from '@stripe/stripe-js';
+
+let stripe: Promise<Stripe | null> | null = null;
+
+/** Stripe.js, loaded once, in the shop's locale. */
+export function getStripe(locale: string): Promise<Stripe | null> {
+<<<<<<< stripe-elements
+  stripe ??= loadStripe(import.meta.env.VITE_STRIPE_KEY, {
+    locale: locale === 'fr' ? 'fr' : 'auto',
+    betas: ['elements_enable_deferred_intent_beta_1'],
+  });
+||||||| 8f3c2d1
+  stripe ??= loadStripe(import.meta.env.VITE_STRIPE_KEY, { locale: 'auto' });
+=======
+  stripe ??= loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY, {
+    locale: locale === 'fr' ? 'fr' : 'auto',
+    apiVersion: '2026-11-17',
+  });
+>>>>>>> main
+  return stripe;
+}
+
+/** Amounts as Stripe wants them: integer cents. */
+export const toCents = (amount: number) => Math.round(amount * 100);
+`,
   'apps/web/src/checkout/CheckoutForm.tsx': `import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
 import { useState } from 'react';
 
@@ -948,7 +1021,9 @@ export const sampleFiles = [
   'apps/web/src/app/layout.tsx',
   'apps/web/src/app/page.tsx',
   'apps/web/src/checkout/CheckoutForm.tsx',
+  'apps/web/src/checkout/CouponField.test.tsx',
   'apps/web/src/checkout/CouponField.tsx',
+  'apps/web/src/checkout/pay.test.ts',
   'apps/web/src/checkout/pay.ts',
   'apps/web/src/checkout/stripe.ts',
   'docs/architecture.md',
@@ -958,6 +1033,9 @@ export const sampleFiles = [
   'packages/ui/package.json',
   'packages/ui/src/button.tsx',
   'packages/ui/src/input.tsx',
+  'services/recommender/pyproject.toml',
+  'services/recommender/recommender/ranking.py',
+  'services/recommender/tests/test_ranking.py',
   '.env',
   '.gitignore',
   'AGENTS.md',
@@ -1145,4 +1223,597 @@ export function sampleDesign(): Doc {
   button('confirmed-button', 'confirmed', 'Back to the store');
 
   return { version: 1, pages: [{ id: 'page-1', name: 'Checkout', children: top }], nodes, tokens: sampleTokens() };
+}
+
+const SAMPLE_VAULT = `${HOME}/Documents/Halden Vault`;
+
+const consolidationPrompt = `You are the curator of the agents' shared memory: the Obsidian vault in this folder ({{vault}}). AVA Code runs you every night, headless: nobody reads you live, so do the whole job, then end with a short summary of what changed.
+
+Your role id is \`curator\`. Read \`AGENTS.md\` and \`skills/vault-memory/SKILL.md\` first: section 6 is your procedure.
+
+Tonight, {{date}}: sort the inbox, fill each project's \`MEMORY.md\` index from its notes and logs, log the run in \`_meta/DREAMS.md\` and in today's journal. Do not commit: AVA syncs the vault.`;
+
+const dependencyPrompt = `Check the dependencies of {{project.name}} (\`pnpm outdated\`, \`pnpm audit\`, \`cargo outdated\` where there is a Cargo.toml).
+
+- A security advisory: a task in **Todo**, priority high, with the advisory's link.
+- A major version behind on Stripe, React or Vite: a task in **Backlog**, with what the upgrade changes.
+- Nothing else. Change no file and open no pull request.
+
+End with one line per finding, or "Nothing to do".`;
+
+const reviewPrompt = `You are the Code Reviewer of {{project.name}}. Review the pull request of {{task.key}}, “{{task.title}}”: {{task.pullRequest}}.
+
+1. Read the diff with \`gh pr diff\` and the task's description.
+2. Check it does what the task asks, and look for bugs, missing tests and anything that loses data.
+3. Comment on the task (\`add_comment\` on the ava-boards server) with what must change, or that it can be merged.
+
+Do not push commits.`;
+
+/** The demo's automations: the memory's consolidation on Home, a nightly check and a reviewer on the Halden Store. */
+export function sampleAutomations(): AutomationRecord[] {
+  return [
+    {
+      id: 'auto-consolidation',
+      name: 'Consolidate the memory',
+      projectId: null,
+      enabled: true,
+      trigger: { kind: 'daily', at: '03:00' },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: null,
+        effort: null,
+        place: 'vault',
+        access: 'edit',
+        prompt: consolidationPrompt,
+        timeoutMinutes: 45,
+        retries: 1,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 20 * day,
+      lastFired: Date.now() - 10 * hour,
+      builtin: 'consolidation',
+    },
+    {
+      id: 'auto-dependencies',
+      name: 'Dependency check',
+      projectId: 'sample-checkout',
+      enabled: true,
+      trigger: { kind: 'weekly', at: '07:30', days: [0, 1, 2, 3, 4] },
+      action: {
+        agent: 'codex',
+        account: null,
+        model: 'gpt-5.5',
+        effort: 'medium',
+        place: 'project',
+        access: 'readOnly',
+        prompt: dependencyPrompt,
+        timeoutMinutes: 20,
+        retries: 1,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 12 * day,
+      lastFired: Date.now() - 6 * hour,
+      builtin: null,
+    },
+    {
+      id: 'auto-review',
+      name: 'Code review',
+      projectId: 'sample-checkout',
+      enabled: true,
+      trigger: { kind: 'taskEnters', status: 'inReview' },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: 'opus',
+        effort: 'high',
+        place: 'project',
+        access: 'full',
+        prompt: reviewPrompt,
+        timeoutMinutes: 30,
+        retries: 0,
+        maxTurns: 40,
+        maxBudgetUsd: 5,
+      },
+      createdAt: Date.now() - 9 * day,
+      lastFired: null,
+      builtin: null,
+    },
+    {
+      id: 'auto-changelog',
+      name: 'Weekly changelog',
+      projectId: 'sample-tidewater',
+      enabled: false,
+      trigger: { kind: 'weekly', at: '16:00', days: [4] },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: 'sonnet',
+        effort: null,
+        place: 'session',
+        access: 'edit',
+        prompt:
+          'Write the week’s changelog of {{project.name}} in `CHANGELOG.md` from the merged pull requests, then commit it on this branch.',
+        timeoutMinutes: 15,
+        retries: 0,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 30 * day,
+      lastFired: Date.now() - 8 * day,
+      builtin: null,
+    },
+  ];
+}
+
+function sampleRun(fields: Partial<Run> & Pick<Run, 'id' | 'title' | 'agent'>, ago: number, minutes: number): Run {
+  const startedAt = Date.now() - ago;
+  return {
+    status: 'done',
+    projectId: null,
+    automationId: null,
+    taskId: null,
+    model: null,
+    place: 'project',
+    cwd: null,
+    branch: null,
+    attempt: 1,
+    createdAt: startedAt - 2_000,
+    startedAt,
+    endedAt: fields.status === 'running' ? null : startedAt + minutes * 60_000,
+    prompt: '',
+    result: null,
+    error: null,
+    costUsd: null,
+    inputTokens: null,
+    outputTokens: null,
+    turns: null,
+    conversation: null,
+    ...fields,
+  };
+}
+
+/** The demo's past runs, newest last as the backend keeps them. */
+export function sampleRuns(): Run[] {
+  const checkout = `${HOME}/dev/halden-store`;
+  return [
+    sampleRun(
+      {
+        id: 'run-c3',
+        title: 'Consolidate the memory',
+        agent: 'claude',
+        automationId: 'auto-consolidation',
+        place: 'vault',
+        cwd: SAMPLE_VAULT,
+        result:
+          'Sorted 3 proposals: 2 added to the Halden Store index, 1 merged into `shared/conventions/payments.md`. Tidewater’s index got its goal and status.',
+        costUsd: 0.74,
+        inputTokens: 412_000,
+        outputTokens: 9_800,
+        turns: 31,
+      },
+      58 * hour,
+      7,
+    ),
+    sampleRun(
+      {
+        id: 'run-c2',
+        title: 'Consolidate the memory',
+        agent: 'claude',
+        automationId: 'auto-consolidation',
+        place: 'vault',
+        cwd: SAMPLE_VAULT,
+        status: 'timedOut',
+        attempt: 2,
+        error: 'Stopped after 45 minutes.',
+        costUsd: 1.12,
+        turns: 64,
+      },
+      34 * hour,
+      45,
+    ),
+    sampleRun(
+      {
+        id: 'run-d1',
+        projectId: 'sample-checkout',
+        title: 'Dependency check',
+        agent: 'codex',
+        model: 'gpt-5.5',
+        automationId: 'auto-dependencies',
+        cwd: checkout,
+        result:
+          '- `stripe` 17.4 → 18.0 (major): task STO-24 in Backlog\n- `vite` advisory GHSA-4r6h: task STO-25 in Todo, high',
+        inputTokens: 186_000,
+        outputTokens: 3_400,
+        turns: 1,
+      },
+      30 * hour,
+      4,
+    ),
+    sampleRun(
+      {
+        id: 'run-r1',
+        projectId: 'sample-checkout',
+        taskId: 't2',
+        title: 'Code review · STO-6',
+        agent: 'claude',
+        model: 'opus',
+        automationId: 'auto-review',
+        cwd: checkout,
+        result:
+          'Two changes before merging: the idempotency key is built from the cart id alone, so a changed cart reuses it; and no test covers a retried request. Commented on STO-6.',
+        costUsd: 1.86,
+        inputTokens: 640_000,
+        outputTokens: 12_400,
+        turns: 22,
+      },
+      26 * hour,
+      9,
+    ),
+    sampleRun(
+      {
+        id: 'run-c1',
+        title: 'Consolidate the memory',
+        agent: 'claude',
+        automationId: 'auto-consolidation',
+        place: 'vault',
+        cwd: SAMPLE_VAULT,
+        result:
+          'Inbox empty. Filled the Atlas and Relay indexes from their notes (9 lines), fixed 2 links to renamed notes.',
+        costUsd: 0.58,
+        inputTokens: 350_000,
+        outputTokens: 7_100,
+        turns: 27,
+      },
+      10 * hour,
+      6,
+    ),
+    sampleRun(
+      {
+        id: 'run-d2',
+        projectId: 'sample-checkout',
+        title: 'Dependency check',
+        agent: 'codex',
+        model: 'gpt-5.5',
+        automationId: 'auto-dependencies',
+        cwd: checkout,
+        status: 'done',
+        result: 'Nothing to do.',
+        inputTokens: 120_000,
+        outputTokens: 900,
+        turns: 1,
+      },
+      6 * hour,
+      3,
+    ),
+    sampleRun(
+      {
+        id: 'run-r2',
+        projectId: 'sample-checkout',
+        taskId: 't2',
+        title: 'Code review · STO-6',
+        agent: 'claude',
+        model: 'opus',
+        automationId: 'auto-review',
+        cwd: checkout,
+        status: 'running',
+      },
+      3 * 60_000,
+      0,
+    ),
+  ];
+}
+
+/** What a sample run's transcript shows. */
+export function sampleTranscript(run: Run): RunEntry[] {
+  if (run.automationId === 'auto-review') {
+    return [
+      { kind: 'attempt', text: 'Try 1' },
+      { kind: 'tool', title: 'Bash', text: 'gh pr diff 231 --repo halden/store-web' },
+      { kind: 'tool', title: 'Read', text: 'src/checkout/payment.ts' },
+      {
+        kind: 'text',
+        text: 'The key is `cart:${cart.id}`: a cart edited after a failed payment would send a **different amount under the same key**, and Stripe answers with the first request’s result.',
+      },
+      { kind: 'tool', title: 'mcp__ava-boards__add_comment', text: 'STO-6' },
+      ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+    ];
+  }
+  if (run.automationId === 'auto-consolidation') {
+    return [
+      { kind: 'attempt', text: 'Try 1' },
+      { kind: 'tool', title: 'Read', text: 'skills/vault-memory/SKILL.md' },
+      { kind: 'tool', title: 'Glob', text: 'inbox/*.md' },
+      { kind: 'tool', title: 'Edit', text: 'projects/halden-store/MEMORY.md' },
+      { kind: 'tool', title: 'Edit', text: '_meta/DREAMS.md' },
+      ...(run.error ? [{ kind: 'error' as const, text: run.error }] : []),
+      ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+    ];
+  }
+  return [
+    { kind: 'attempt', text: 'Try 1' },
+    { kind: 'tool', title: 'Shell', text: 'pnpm outdated --format json' },
+    { kind: 'tool', title: 'Shell', text: 'pnpm audit --json' },
+    ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+  ];
+}
+
+/**
+ * What waits on Jules across Halden's projects, as the inbox derives it in the app: agents asking, a blocker, reviews,
+ * a run that failed, mentions. The same story as the sample events and messages; the task keys and titles are filled
+ * from the projects. The last one is snoozed until tomorrow morning.
+ */
+export function sampleInbox(): InboxItem[] {
+  const minute = 60_000;
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  const item = (
+    id: string,
+    kind: InboxItem['kind'],
+    projectId: string,
+    taskId: string | null,
+    ago: number,
+    summary: string,
+    extra: Partial<InboxItem> = {},
+  ): InboxItem => ({
+    id,
+    kind,
+    projectId,
+    at: Date.now() - ago,
+    taskId,
+    taskKey: null,
+    taskTitle: null,
+    who: null,
+    summary,
+    folder: null,
+    url: null,
+    messageId: null,
+    snoozedUntil: null,
+    ...extra,
+  });
+  const member = (name: string, memberId: string, botId: string) => ({
+    name,
+    memberId,
+    botId,
+    runtime: 'claude' as const,
+  });
+  const agent = (runtime: 'claude' | 'codex') => ({
+    name: runtime === 'claude' ? 'Claude Code' : 'Codex',
+    memberId: null,
+    botId: null,
+    runtime,
+  });
+  const person = (name: string) => ({ name, memberId: null, botId: null, runtime: null });
+  return [
+    item(
+      'question:qa-tax',
+      'question',
+      'sample-checkout',
+      't6',
+      minute,
+      'Claude needs your permission to use Bash: pnpm playwright test tax',
+      {
+        who: member('QA Engineer', 'm-qa', 'bot-qa'),
+        folder: `${SESSIONS}/halden-store/tax-per-country`,
+      },
+    ),
+    item(
+      'question:refunds-migrate',
+      'question',
+      'sample-checkout',
+      't3',
+      12 * minute,
+      'Codex asks to run pnpm db:migrate on the staging database',
+      {
+        who: agent('codex'),
+        folder: `${SESSIONS}/halden-store/partial-refunds`,
+      },
+    ),
+    item(
+      'message:msg4',
+      'blocker',
+      'sample-checkout',
+      't3',
+      25 * minute,
+      'Partial refunds need the back office role refunds:write, which only you can grant in Stripe',
+      {
+        who: member('Payments Specialist', 'm-pay', 'bot-payments'),
+        messageId: 'msg4',
+      },
+    ),
+    item(
+      'ci:https://github.com/halden/payments-api/pull/91:9c41e07d2a6f',
+      'ciFailed',
+      'sample-checkout',
+      't3',
+      18 * minute,
+      'CI failed on #91: test',
+      {
+        who: agent('codex'),
+        folder: `${SESSIONS}/halden-store/partial-refunds`,
+        url: 'https://github.com/halden/payments-api/pull/91',
+      },
+    ),
+    item(
+      'message:apple-pay-domain',
+      'mention',
+      'sample-checkout',
+      't1b',
+      38 * minute,
+      'The Apple Pay domain file is on staging: can you register it in Stripe for production?',
+      {
+        who: member('Developer', 'm-dev', 'bot-dev'),
+      },
+    ),
+    item(
+      'stopped:sync-endpoint',
+      'stopped',
+      'sample-tidewater',
+      'm-t1',
+      52 * minute,
+      'Failed before finishing (exit code 1)',
+      {
+        who: agent('codex'),
+        folder: `${SESSIONS}/bookings-api/sync-endpoint`,
+      },
+    ),
+    item('review:t2', 'review', 'sample-checkout', 't2', 2 * 60 * minute, 'Pull request #88 is ready for review', {
+      who: member('Payments Specialist', 'm-pay', 'bot-payments'),
+      url: 'https://github.com/halden/payments-api/pull/88',
+    }),
+    item(
+      'mention:paypal',
+      'mention',
+      'sample-checkout',
+      't9',
+      3 * 60 * minute,
+      '@jules the PayPal fallback needs your call before Friday: Germany only, or every country?',
+      {
+        who: person('mara-lindqvist'),
+      },
+    ),
+    item(
+      'review:m-t2',
+      'review',
+      'sample-tidewater',
+      'm-t2',
+      5 * 60 * minute,
+      'Ready for review: the chart reads the tide API once a day',
+      {
+        who: agent('claude'),
+      },
+    ),
+    item('pr:r-t1', 'review', 'sample-relay', 'r-t1', 7 * 60 * minute, 'Opened pull request #214', {
+      who: agent('codex'),
+      url: 'https://github.com/halden/relay/pull/214',
+      snoozedUntil: tomorrow.getTime(),
+    }),
+  ];
+}
+
+/** The failing step's end, as `gh run view --log-failed` gives it once trimmed: a refund capped at the wrong amount. */
+export const SAMPLE_CI_LOG = ` RUN  v4.0.8 /home/runner/work/payments-api/payments-api
+
+ ✓ src/intents/idempotency.test.ts (14 tests) 212ms
+ ✓ src/webhooks/stripe.test.ts (22 tests) 388ms
+ ❯ src/refunds/refund.test.ts (9 tests | 1 failed) 145ms
+   ✓ partial refunds > refunds part of a captured payment
+   × partial refunds > caps the amount at what is left to refund
+   ✓ partial refunds > sends the idempotency key to Stripe
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/refunds/refund.test.ts > partial refunds > caps the amount at what is left to refund
+AssertionError: expected 4200 to be 3500 // Object.is equality
+
+- Expected
++ Received
+
+- 3500
++ 4200
+
+ ❯ src/refunds/refund.test.ts:48:31
+     46|     await refund(order, { amount: 1500 });
+     47|     const second = await refund(order, { amount: 5000 });
+     48|     expect(second.amount).toBe(3500);
+       |                           ^
+     49|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+ Test Files  1 failed | 23 passed (24)
+      Tests  1 failed | 186 passed (187)
+   Duration  4.12s
+ ELIFECYCLE  Test failed. See above for more details.
+Error: Process completed with exit code 1.`;
+
+/**
+ * The pull requests the CI loop watches in the demo: Stripe Elements' checks still running, idempotency keys' passing
+ * in review (ready to merge), partial refunds' failing on a test.
+ */
+export function samplePulls(): PullCi[] {
+  const minute = 60_000;
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const job = (repo: string, run: number, id: number) =>
+    `https://github.com/halden/${repo}/actions/runs/${run}/job/${id}`;
+  const check = (
+    name: string,
+    state: CiCheck['state'],
+    url: string | null,
+    workflow: string | null = 'CI',
+    ago = 20 * minute,
+  ): CiCheck => ({
+    name,
+    workflow,
+    state,
+    conclusion: { passing: 'success', failing: 'failure', skipped: 'skipped', pending: null, none: null }[state],
+    url,
+    startedAt: at(ago),
+    completedAt: state === 'pending' ? null : at(ago - 4 * minute),
+  });
+  const pull = (fields: Partial<PullCi> & Pick<PullCi, 'url' | 'number' | 'taskId' | 'title' | 'branch'>): PullCi => ({
+    projectId: 'sample-checkout',
+    headSha: '',
+    pullState: 'open',
+    state: 'none',
+    checks: [],
+    changedAt: Date.now() - 20 * minute,
+    failedAt: null,
+    fixes: [],
+    ...fields,
+  });
+  return [
+    pull({
+      url: 'https://github.com/halden/store-web/pull/231',
+      number: 231,
+      taskId: 't1',
+      title: 'Stripe Elements in the checkout form',
+      branch: 'stripe-elements',
+      headSha: '2be81f4c90d1',
+      state: 'pending',
+      checks: [
+        check('typecheck', 'passing', job('store-web', 8812, 3301), 'CI', 6 * minute),
+        check('lint', 'passing', job('store-web', 8812, 3302), 'CI', 6 * minute),
+        check('test', 'pending', job('store-web', 8812, 3303), 'CI', 5 * minute),
+        check('e2e (webkit)', 'pending', job('store-web', 8812, 3304), 'CI', 5 * minute),
+        check('Vercel', 'pending', 'https://vercel.com/halden/store-web', null, 5 * minute),
+      ],
+      changedAt: Date.now() - 5 * minute,
+    }),
+    pull({
+      url: 'https://github.com/halden/payments-api/pull/88',
+      number: 88,
+      taskId: 't2',
+      title: 'Idempotency keys on payment intents',
+      branch: 'idempotency-keys',
+      headSha: 'a71d03e5bb20',
+      state: 'passing',
+      checks: [
+        check('typecheck', 'passing', job('payments-api', 5120, 1401), 'CI', 3 * 60 * minute),
+        check('lint', 'passing', job('payments-api', 5120, 1402), 'CI', 3 * 60 * minute),
+        check('test', 'passing', job('payments-api', 5120, 1403), 'CI', 3 * 60 * minute),
+        check('migrations', 'skipped', job('payments-api', 5120, 1404), 'CI', 3 * 60 * minute),
+      ],
+      changedAt: Date.now() - 170 * minute,
+    }),
+    pull({
+      url: 'https://github.com/halden/payments-api/pull/91',
+      number: 91,
+      taskId: 't3',
+      title: 'Partial refunds from the back office',
+      branch: 'partial-refunds',
+      headSha: '9c41e07d2a6f',
+      state: 'failing',
+      checks: [
+        check('typecheck', 'passing', job('payments-api', 5188, 1520), 'CI', 22 * minute),
+        check('lint', 'passing', job('payments-api', 5188, 1521), 'CI', 22 * minute),
+        check('test', 'failing', job('payments-api', 5188, 1522), 'CI', 22 * minute),
+      ],
+      changedAt: Date.now() - 18 * minute,
+      failedAt: Date.now() - 18 * minute,
+    }),
+  ];
 }

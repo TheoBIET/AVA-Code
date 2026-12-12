@@ -10,6 +10,7 @@ import {
   type AppRelease,
   type BoardAccess,
   type McpHit,
+  type MoveReport,
   type VaultGraph,
   type VaultHit,
   type McpServer,
@@ -38,32 +39,38 @@ import {
   type IconBackground,
   type Project,
   type ProjectIntegration,
-  type HermesIntegration,
   type IntegrationServer,
   type ResolvedIntegration,
   type Repo,
   type ServiceRelease,
   type Session,
   type SettingsFile,
+  type VsCodeTheme,
   type Task,
   type RailEntry,
   type Scm,
-  type HermesConnector,
   type Bot,
   type BotInput,
-  type FoundBot,
   type TeamMessage,
+  type Inbox,
+  type InboxItem,
   type Companion,
   type PendingJoin,
   type SharedState,
-  type ChatEvent,
-  type HermesSession,
+  type HomeChat,
   type WatchdogLevel,
   type WatchdogStatus,
   type WatchdogWaiting,
+  type Automation,
+  type AutomationRecord,
+  type PullCi,
+  type Run,
 } from './api';
+import { defaultSpec, isScheduled, nextAfter } from './automations';
+import { sampleHomeChats } from './demoHomeChat';
 import { browserDesign, browserDesignDev } from './design/browserDesign';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
+import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
@@ -72,6 +79,12 @@ import {
   ICONS,
   SESSIONS,
   sampleAgents,
+  sampleAutomations,
+  sampleRuns,
+  sampleTranscript,
+  sampleInbox,
+  samplePulls,
+  SAMPLE_CI_LOG,
   sampleRailwayUsage,
   sampleFiles,
   sampleAvaProject,
@@ -79,7 +92,25 @@ import {
   sampleSessions,
   sampleTexts,
 } from './sampleData';
-import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
+import {
+  SAMPLE_EDITOR_KEYBINDINGS,
+  SAMPLE_INSTALLED_THEMES,
+  SAMPLE_TEST_FILES,
+  sampleImportedTheme,
+  sampleTestRun,
+  sampleTestRunners,
+} from './sampleEditor';
+import {
+  sampleBase,
+  sampleBlame,
+  sampleCommitFiles,
+  sampleFileLog,
+  sampleGraph as sampleCommitGraph,
+  sampleMergeSides,
+  sampleShow,
+  sampleShowAt,
+  sampleStage,
+} from './sampleGit';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -163,13 +194,13 @@ const sampleNotes: Record<string, string> = {
   'shared/MEMORY.md':
     '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals\n- [[language-and-tone]] — English, plain, no emojis\n\n## Decisions\n\n- [[ADR-0001-obsidian-vault-as-shared-memory]] — why the vault\n\n## References\n\n- [[ava-environment]] — where agents run #infra',
   'shared/conventions/writing-in-the-vault.md':
-    '# Writing in the vault\n\nOne fact per file. Link with [[shared/MEMORY]] so Hermes finds it. Journals are append-only. #convention',
+    '# Writing in the vault\n\nOne fact per file. Link with [[shared/MEMORY]] so every agent finds it. Journals are append-only. #convention',
   'shared/conventions/language-and-tone.md':
     '# Language and tone\n\nEnglish, plain sentences. See [[writing-in-the-vault]]. #convention',
   'shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md':
-    '# ADR-0001: an Obsidian vault as shared memory\n\nEvery agent reads and writes the same Markdown files, linked with [[shared/MEMORY]]. Hermes consolidates the [[inbox/2026-12-09-claude-code-release-day]] every night. #decision',
+    '# ADR-0001: an Obsidian vault as shared memory\n\nEvery agent reads and writes the same Markdown files, linked with [[shared/MEMORY]]. The nightly consolidation sorts the [[inbox/2026-12-09-claude-code-release-day]]. #decision',
   'shared/references/ava-environment.md':
-    '# AVA environment\n\nAgents run in AVA terminals with `AVA_PROJECT_ID` set; the boards are an MCP server. See [[agents/hermes/MEMORY]]. #infra',
+    '# AVA environment\n\nAgents run in AVA terminals with `AVA_PROJECT_ID` set; the boards are an MCP server. Home’s chat runs the user’s own agent across every board. #infra',
   'projects/halden-store/MEMORY.md':
     '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout\n- [[checkout-flow]] — the three steps\n- [[inventory-sync]] — nightly stock from the warehouse\n- [[shipping-rates]] — carrier tables\n- [[launch-checklist]] — what blocks the Friday release\n\nConventions: [[shared/MEMORY]].',
   'projects/halden-store/notes/stripe-elements.md':
@@ -183,19 +214,17 @@ const sampleNotes: Record<string, string> = {
   'projects/halden-store/notes/launch-checklist.md':
     '# Launch checklist\n\n- [ ] [[stripe-elements]] live keys\n- [ ] [[inventory-sync]] first run\n- [ ] [[shipping-rates]] reviewed\n\nReleases go out on Fridays, see [[release-process]]. #release',
   'projects/halden-store/log/2026-12-09.md':
-    '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to [[stripe-elements]].\n- 10:40 [hermes] index: Stripe Elements decision',
+    '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to [[stripe-elements]].\n- 10:40 [curator] index: Stripe Elements decision',
   'projects/tidewater/MEMORY.md':
     '# Tidewater — project index\n\n- [[tidewater-booking]] — the booking engine\n\nConventions: [[shared/MEMORY]].',
   'projects/tidewater/notes/tidewater-booking.md':
     '# Booking engine\n\nSlots are held for ten minutes. Payments reuse the pattern of [[stripe-elements]]. #payments',
   'journal/2026-12-09.md':
-    '# 2026-12-09\n\nHermes: consolidated [[inbox/2026-12-09-claude-code-release-day]] into [[projects/halden-store/MEMORY]].',
+    '# 2026-12-09\n\n- 03:04 [curator] consolidated [[inbox/2026-12-09-claude-code-release-day]] into [[projects/halden-store/MEMORY]].',
   'inbox/2026-12-09-claude-code-release-day.md':
     '# Release day\n\nProposal: ship [[launch-checklist]] items before Friday. #release',
-  'agents/hermes/MEMORY.md': 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.',
-  'agents/hermes/USER.md': 'Jules prefers short answers.\n§\nWorks from Lyon.',
-  'research/multi-agent-memory-hermes-obsidian.md':
-    '# Multi-agent memory\n\nNotes on Hermes and Obsidian. Leads to [[ADR-0001-obsidian-vault-as-shared-memory]]. #research',
+  'research/multi-agent-memory-obsidian.md':
+    '# Multi-agent memory\n\nNotes on agents sharing an Obsidian vault. Leads to [[ADR-0001-obsidian-vault-as-shared-memory]]. #research',
   'Home.md': '# Halden vault\n\n[[shared/MEMORY]] · [[projects/halden-store/MEMORY]] · [[projects/tidewater/MEMORY]]',
   'AGENTS.md': '# How agents use this vault\n\nStart from [[shared/MEMORY]], then your project index.',
 };
@@ -257,6 +286,71 @@ let projects: Project[] = withTeams([
 let bots: Bot[] = sampleBots();
 let messages: TeamMessage[] = sampleMessages();
 const events = sampleEvents();
+
+// The CI loop's pull requests: one running, one passing in review, one failing.
+const pulls: PullCi[] = samplePulls();
+
+/** The request Fix it sends, as ci.rs writes it. */
+function sampleFixPrompt(pull: PullCi): string {
+  const project = projects.find((p) => p.id === pull.projectId);
+  const task = project?.tasks.find((t) => t.id === pull.taskId);
+  const key = task?.number && project?.key ? `${project.key}-${task.number}` : null;
+  const failing = pull.checks.filter((c) => c.state === 'failing');
+  return [
+    `CI failed on ${pull.url} (#${pull.number} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
+    '',
+    'Failing checks:',
+    ...failing.map((c) => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.url ?? ''}`),
+    '',
+    'The log of `CI / test`, its failing step’s last lines:',
+    '',
+    '```text',
+    SAMPLE_CI_LOG,
+    '```',
+    '',
+    key
+      ? `Fix it, push, and report on the task ${key} (a comment through the boards' MCP server).`
+      : 'Fix it, push, and say what was wrong.',
+  ].join('\n');
+}
+
+// The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
+const inboxItems: InboxItem[] = sampleInbox();
+const inboxDismissed = new Set<string>();
+const inboxSnoozed = new Map<string, number>(
+  inboxItems.flatMap((i) => (i.snoozedUntil ? [[i.id, i.snoozedUntil] as const] : [])),
+);
+
+/** The sample items as the backend arranges them: task keys and titles from the projects, snoozed ones aside. */
+function sampleInboxNow(): Inbox {
+  const now = Date.now();
+  const filled = inboxItems
+    .filter((i) => !inboxDismissed.has(i.id))
+    .map((i) => {
+      const project = projects.find((p) => p.id === i.projectId);
+      const task = project?.tasks.find((t) => t.id === i.taskId);
+      const until = inboxSnoozed.get(i.id) ?? null;
+      return {
+        ...i,
+        taskKey: task?.number && project?.key ? `${project.key}-${task.number}` : null,
+        taskTitle: task?.title ?? null,
+        snoozedUntil: until !== null && until > now ? until : null,
+      };
+    })
+    // A review the user accepted (the task moved on) leaves, as in the app.
+    .filter((i) => {
+      if (i.kind !== 'review' || !i.id.startsWith('review:')) return true;
+      const task = projects.find((p) => p.id === i.projectId)?.tasks.find((t) => t.id === i.taskId);
+      return task?.status === 'inReview';
+    })
+    .sort((a, b) => b.at - a.at);
+  return structuredClone({
+    items: filled.filter((i) => i.snoozedUntil === null),
+    snoozed: filled
+      .filter((i) => i.snoozedUntil !== null)
+      .sort((a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0)),
+  });
+}
 
 // The demo's Developer works through a loop (editing, testing, shipping, a rest), so the project's room shows it
 // walking from its desk to the lab, the launch pad and the dormitory.
@@ -348,12 +442,14 @@ export const demoAgents = {
 function botFrom(input: BotInput, existing: Bot | undefined): Bot {
   const name = required(input.name, 'bot name');
   const id = existing?.id ?? crypto.randomUUID();
-  // As `bots::save`: a new bot without an avatar gets a face, an edit without one keeps its own.
-  const avatar = input.avatar || existing?.avatar || `bot:${id.slice(0, 6)}`;
+  // As `bots::save`: a new bot without an avatar is its AVA, an edit without one keeps its own.
+  const avatar = input.avatar || existing?.avatar || 'ava';
   return {
     ...input,
     id,
     avatar,
+    // Sent without an AVA, the one it had stays.
+    ava: input.ava ?? existing?.ava ?? null,
     slug: existing?.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     createdAt: existing?.createdAt ?? Date.now(),
     name,
@@ -381,27 +477,6 @@ function joinEveryProject(): void {
     const next = save({ ...project, team: joinGlobals(project.team ?? { bots: [], members: [] }, bots) });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   }
-}
-
-/** What Hermes's profiles look like in the demo: Halden's agents from its old Hermes setup. */
-function hermesProfile(name: string, role: string, description: string, color: string, folder: string): FoundBot {
-  return {
-    bot: {
-      id: null,
-      name,
-      role,
-      emoji: '',
-      avatar: `face:${name.toLowerCase()}`,
-      color,
-      description,
-      instructions: `## Identity\n\nYou are ${name}, ${role.toLowerCase()} at Halden.`,
-      skills: [],
-      runtimes: ['claude', 'codex'],
-      model: null,
-    },
-    source: `ava-hermes · profiles/${folder}`,
-    note: null,
-  };
 }
 
 /** A stand-in avatar: initials on a colour, as no real person's picture belongs in the demo. */
@@ -442,9 +517,6 @@ let globalIntegrations: ProjectIntegration[] = [
   { id: 'linear', keys: ['LINEAR_API_KEY'] },
   { id: 'sentry', keys: ['SENTRY_AUTH_TOKEN'] },
 ];
-
-/** What a sample Hermes has of the global integrations. */
-let sampleHermes: HermesIntegration[] = [{ id: 'linear', server: true, terminal: false, own: false }];
 
 /** Services of the sample `.mcp.json` the user said not to suggest connecting. */
 const dismissedSamples = new Set<string>();
@@ -984,6 +1056,7 @@ let sampleShared: SharedState = {
   ],
   link: 'https://sync.halden.dev/join/halden-store',
   warning: null,
+  signIn: null,
   refused: [],
   collectsUsage: true,
 };
@@ -991,6 +1064,9 @@ let sampleShared: SharedState = {
 /** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
 let samplePending: PendingJoin[] = [];
 const sampleJoined = new Set<string>();
+/** The sync servers the user is signed in to, and the sign-ins polled once (the next poll signs in). */
+const sampleSyncSessions = new Set<string>(['https://sync.halden.dev']);
+const samplePolled = new Set<string>();
 
 /** A shared project other than Halden Store's: the user alone on it, so the sample team shows only there. */
 function soloShared(project: Project): SharedState {
@@ -1007,6 +1083,7 @@ function soloShared(project: Project): SharedState {
     claims: [],
     link: link ? `${link.server}/join/${link.id}` : '',
     warning: null,
+    signIn: null,
     refused: [],
     collectsUsage: false,
   };
@@ -1021,15 +1098,9 @@ function sharedAccess(id: string): 'member' | 'requested' | 'none' {
 function sharedChanged(projectId: string) {
   window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'changed', projectId } }));
 }
-// Hermes leads the teams: the boards are connected.
-let hermesBoards = true;
-const sampleConnectors: HermesConnector[] = [
-  { id: 'telegram', configured: true, allowed: '123456789', state: 'connected', error: null },
-  { id: 'discord', configured: true, allowed: '412093847561029632', state: 'connected', error: null },
-];
 const VAULT = '/Users/jules/Documents/Halden Vault';
-// Hermes owns the demo's vault, mounted at /vault: it keeps the memory every agent shares.
-let hermesVault: string | null = VAULT;
+/** Home's chat: the lead's conversations in the demo. */
+let homeChats: HomeChat[] = sampleHomeChats();
 const vaultHours: [string, number][] = [
   ['journal/2026-12-09.md', 1],
   ['projects/halden-store/log/2026-12-09.md', 2],
@@ -1047,9 +1118,7 @@ const vaultHours: [string, number][] = [
   ['shared/conventions/writing-in-the-vault.md', 300],
   ['shared/conventions/language-and-tone.md', 300],
   ['shared/references/ava-environment.md', 300],
-  ['agents/hermes/MEMORY.md', 6],
-  ['agents/hermes/USER.md', 80],
-  ['research/multi-agent-memory-hermes-obsidian.md', 900],
+  ['research/multi-agent-memory-obsidian.md', 900],
   ['skills/vault-memory/SKILL.md', 300],
   ['_meta/ARCHITECTURE.md', 300],
   ['_meta/DREAMS.md', 20],
@@ -1070,8 +1139,69 @@ const sampleScm: Scm = {
     { path: 'docs/old.md', letter: 'D', from: null },
     { path: 'apps/web/src/checkout/CouponField.tsx', letter: 'U', from: null },
   ],
-  conflicts: [],
+  conflicts: [{ path: 'apps/web/src/checkout/stripe.ts', letter: 'C', from: null }],
 };
+
+let demoAutomations: AutomationRecord[] = sampleAutomations();
+let demoRuns: Run[] = sampleRuns();
+
+/** An automation as listed: when it is due (as automations.rs says it) and its last run. */
+function automationView(automation: AutomationRecord): Automation {
+  const anchor = new Date(automation.lastFired ?? automation.createdAt);
+  const next = automation.enabled && isScheduled(automation.trigger) ? nextAfter(automation.trigger, anchor) : null;
+  return {
+    ...automation,
+    nextRun: next ? Math.max(next.getTime(), Date.now()) : null,
+    lastRun: [...demoRuns].reverse().find((r) => r.automationId === automation.id) ?? null,
+  };
+}
+
+/** A demo run: queued, running a few seconds later, then done with a believable answer. */
+function demoRun(
+  fields: Pick<Run, 'projectId' | 'automationId' | 'taskId' | 'title'>,
+  spec: Automation['action'],
+): Run {
+  const run: Run = {
+    ...fields,
+    id: `run-${Date.now()}`,
+    agent: spec.agent,
+    model: spec.model,
+    place: spec.place,
+    cwd: null,
+    branch: null,
+    status: 'queued',
+    attempt: 1,
+    createdAt: Date.now(),
+    startedAt: null,
+    endedAt: null,
+    prompt: spec.prompt,
+    result: null,
+    error: null,
+    costUsd: null,
+    inputTokens: null,
+    outputTokens: null,
+    turns: null,
+    conversation: null,
+  };
+  demoRuns.push(run);
+  const change = (patch: Partial<Run>) => {
+    demoRuns = demoRuns.map((r) => (r.id === run.id ? { ...r, ...patch } : r));
+  };
+  setTimeout(() => change({ status: 'running', startedAt: Date.now() }), 1200);
+  setTimeout(() => {
+    if (demoRuns.find((r) => r.id === run.id)?.status !== 'running') return;
+    change({
+      status: 'done',
+      endedAt: Date.now(),
+      result: 'Done: nothing needed changing.',
+      costUsd: spec.agent === 'claude' ? 0.21 : null,
+      inputTokens: 48_000,
+      outputTokens: 1_200,
+      turns: 4,
+    });
+  }, 9000);
+  return run;
+}
 
 const sampleBackend: Backend = {
   listProjects: async () => structuredClone(projects),
@@ -1276,8 +1406,37 @@ const sampleBackend: Backend = {
     return sampleSettings();
   },
   openSettingsFile: async () => {},
-  keybindingsFile: async () => ({ path: '~/keybindings.json', entries: [], error: null, modified: 0 }),
+  keybindingsFile: async () => ({ ...sampleKeybindings }),
   openKeybindingsFile: async () => {},
+  saveKeybindings: async (entries) => {
+    sampleKeybindings = { ...sampleKeybindings, entries, modified: sampleKeybindings.modified + 1 };
+    return { ...sampleKeybindings };
+  },
+  editorKeybindings: async () => {
+    await delay();
+    return SAMPLE_EDITOR_KEYBINDINGS;
+  },
+  customThemes: async () => [...sampleThemes],
+  installedThemes: async () => {
+    await delay();
+    return SAMPLE_INSTALLED_THEMES;
+  },
+  importTheme: async (file, label) => {
+    await delay();
+    const theme = sampleImportedTheme(label ?? 'Night Owl', file);
+    sampleThemes = [...sampleThemes.filter((t) => t.id !== theme.id), theme];
+    return theme;
+  },
+  removeTheme: async (id) => {
+    sampleThemes = sampleThemes.filter((t) => t.id !== id);
+  },
+  pickThemeFile: async () => '/Users/jules/Downloads/night-owl.json',
+  testDiscover: async () => {
+    await delay();
+    return sampleTestRunners();
+  },
+  testRun: async (_projectId, runnerId, targets, onOutput) => sampleTestRun(runnerId, targets, onOutput),
+  testStop: async () => {},
   syncSettings: async () => {},
   listFonts: async () =>
     ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({
@@ -1366,155 +1525,8 @@ const sampleBackend: Backend = {
   writeVaultNote: async () => {
     await delay();
   },
-  hermesVault: async () => hermesVault,
-  hermesLinkVault: async (_install, vault) => {
-    await delay();
-    hermesVault = vault;
-  },
-  hermesConnectors: async () => sampleConnectors.map((c) => ({ ...c })),
-  hermesSetConnector: async (_install, id, token, allowed, remove) => {
-    await delay();
-    const connector = sampleConnectors.find((c) => c.id === id);
-    if (!connector) return;
-    connector.configured = remove ? false : connector.configured || token !== null;
-    connector.allowed = remove ? '' : allowed;
-    connector.state = connector.configured ? 'connected' : null;
-  },
   writeNote: async () => {
     await delay();
-  },
-  localModelServers: async () => [
-    {
-      name: 'Ollama',
-      provider: 'custom',
-      baseUrl: 'http://host.docker.internal:11434/v1',
-      models: ['qwen3:14b', 'llama3.3:70b'],
-    },
-  ],
-  hermesModel: async () => ({ provider: 'anthropic', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' }),
-  hermesBoards: async () => hermesBoards,
-  hermesConnectBoards: async (_install, on) => {
-    await delay();
-    hermesBoards = on;
-  },
-  hermesUseModel: async () => {
-    await delay();
-  },
-  hermesProviders: async () => [
-    { id: 'anthropic', credentials: ['anthropic-oauth-1 (oauth)'] },
-    { id: 'openrouter', credentials: ['ava (api_key)'] },
-  ],
-  hermesAddKey: async () => {
-    await delay();
-  },
-  hermesCron: async () => [
-    {
-      id: 'e858be942cd6',
-      name: 'Memory consolidation',
-      prompt: 'Run the nightly memory consolidation described in the vault-memory skill.',
-      schedule: '0 3 * * *',
-      enabled: true,
-      state: 'scheduled',
-      deliver: 'local',
-      skills: ['vault-memory', 'obsidian'],
-      nextRun: '2026-12-10T03:00:00+00:00',
-      lastRun: '2026-12-09T03:00:12+00:00',
-      lastStatus: 'ok',
-      lastError: null,
-    },
-    {
-      id: 'a1b2c3d4e5f6',
-      name: 'Morning brief',
-      prompt: 'Every project: what moved yesterday, what is blocked, what needs me today.',
-      schedule: '0 8 * * 1-5',
-      enabled: true,
-      state: 'scheduled',
-      deliver: 'telegram',
-      skills: [],
-      nextRun: '2026-12-10T08:00:00+00:00',
-      lastRun: null,
-      lastStatus: null,
-      lastError: null,
-    },
-  ],
-  hermesCronAction: async () => {
-    await delay();
-  },
-  hermesCronCreate: async () => {
-    await delay();
-  },
-  hermesSessions: async () => hermesSessions.map((h) => ({ ...h })),
-  hermesChatHistory: async (_install, session) => {
-    await delay(250);
-    return sampleHermesChat(session);
-  },
-  hermesChatSend: async (_install, session, text, attachments, onEvent) => {
-    void playHermesTurn(session, text, attachments, onEvent);
-    return 'demo-run';
-  },
-  hermesChatStop: async () => {
-    hermesTurn.stopped = true;
-  },
-  hermesSetUp: async () => {
-    await delay();
-  },
-  hermesSignIn: async () => ({ username: 'ava', password: 'sample-password' }),
-  hermesState: async () => {
-    // Hermes takes a moment to start, as the real one does.
-    await delay(1200);
-    return 'ready';
-  },
-  hermesDashboardSignIn: async () => {},
-  hermesWriteSoul: async () => {
-    await delay();
-  },
-  hermesUsage: async () => ({
-    sessions: 42,
-    input: 1_840_000,
-    output: 212_000,
-    cacheRead: 5_100_000,
-    cost: 18.4,
-    days: [],
-    byModel: [
-      ['claude-opus-5-5', 30, 15.1],
-      ['gpt-5.6-terra', 12, 3.3],
-    ],
-    bySource: [
-      ['discord', 28],
-      ['cron', 9],
-      ['cli', 5],
-    ],
-  }),
-  hermesInstalls: async () => [
-    {
-      id: 'docker:ava-hermes',
-      name: 'ava-hermes',
-      running: true,
-      version: 'v0.23.6',
-      webapp: 'http://127.0.0.1:9129',
-      oldDashboard: false,
-    },
-  ],
-  hermesVersions: async () => ['v1.0.0', 'v0.23.6'],
-  hermesInstall: async () => {
-    await delay();
-  },
-  hermesSetVersion: async () => {
-    await delay();
-  },
-  hermesOverview: async () => {
-    await delay();
-    return {
-      soul: "# Ava\n\nI'm Ava, the team's orchestrator. I keep the projects moving and ask before anything irreversible.",
-      memory: ['Releases go out on Fridays after the checks pass.', 'The checkout uses Stripe Elements.'],
-      user: ['Prefers short answers.', 'Writes code and docs in English.'],
-      config: 'model:\n  default: claude-opus-5-5\n  provider: anthropic\nmemory:\n  memory_enabled: true\n',
-      model: 'claude-opus-5-5',
-      pendingSkills: [
-        { id: 'a1', action: 'create', summary: 'Release checklist for the checkout service' },
-        { id: 'b2', action: 'write_file', summary: 'Update the Stripe webhook notes' },
-      ],
-    };
   },
   commitSkill: async () =>
     '# Gitmoji commits\n\n- Subject: `<emoji> <message>`, English, imperative, 50 characters at most.',
@@ -1565,6 +1577,7 @@ const sampleBackend: Backend = {
   },
   copilotFeedback: async () => {},
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
+  boardMcpHeader: async () => 'X-Ava-Token: 3f9c2a7e5b1d4e8fa06c7d2b9e4f1a3c',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
   setBoardAccess: async (access) => {
@@ -1660,63 +1673,12 @@ const sampleBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
-  petsInstalled: async () => samplePetState().installed.map((r) => toPet(r, 'codex')),
-  petSprite: async (slug) => {
-    const row = [...INSTALLED_PETS, ...CATALOG_PETS].find((r) => r.slug === slug);
-    if (!row) throw new Error('That pet is not installed.');
-    const res = await fetch(spriteUrl(row));
-    if (!res.ok) throw new Error(`petdex.dev answered ${res.status}.`);
-    return res.arrayBuffer();
-  },
-  petReveal: async () => {},
-  petdexCatalog: async (query, offset) => {
-    await delay();
-    const q = query.trim().toLowerCase();
-    const hits = [...INSTALLED_PETS, ...CATALOG_PETS].filter(
-      (r) => !q || r.slug.includes(q) || r.name.toLowerCase().includes(q),
-    );
-    return { total: hits.length, pets: hits.slice(offset, offset + 60).map((r) => toPet(r, 'petdex')) };
-  },
-  petdexInstall: async (slug) => {
-    await delay();
-    const row = CATALOG_PETS.find((r) => r.slug === slug) ?? INSTALLED_PETS.find((r) => r.slug === slug);
-    if (!row) throw new Error('petdex.dev has no such pet.');
-    const state = samplePetState();
-    if (!state.installed.some((r) => r.slug === slug)) state.installed.push(row);
-    return saveCompanion(state, (c) => ({
+  companionState: async () => sampleCompanion(),
+  setCompanionAva: async (ava) => saveCompanion((c) => ({ ...c, ava })),
+  trackCompanionTime: async (day, seconds) => {
+    saveCompanion((c) => ({
       ...c,
-      favourites: [...c.favourites.filter((f) => f !== slug), slug],
-      pet: c.pet ?? slug,
-    }));
-  },
-  companionState: async () => samplePetState().companion,
-  setCompanionPet: async (slug) => saveCompanion(samplePetState(), (c) => ({ ...c, pet: slug })),
-  setFavourite: async (slug, on) =>
-    saveCompanion(samplePetState(), (c) => ({
-      ...c,
-      favourites: on ? [...c.favourites.filter((f) => f !== slug), slug] : c.favourites.filter((f) => f !== slug),
-    })),
-  petFor: async (projectId, key) => {
-    const state = samplePetState();
-    const { favourites, assigned } = state.companion;
-    const id = `${projectId}|${key}`;
-    const own = assigned[id];
-    if (own && favourites.includes(own)) return own;
-    if (favourites.length === 0) return null;
-    // Deterministic, so the demo looks the same each time: a favourite not used in the project yet, in order.
-    const used = Object.entries(assigned)
-      .filter(([k]) => k.startsWith(`${projectId}|`))
-      .map(([, v]) => v);
-    const free = favourites.filter((f) => !used.includes(f));
-    const pool = free.length > 0 ? free : favourites;
-    const slug = pool[0] ?? favourites[0] ?? null;
-    if (slug) saveCompanion(state, (c) => ({ ...c, assigned: { ...c.assigned, [id]: slug } }));
-    return slug;
-  },
-  trackCompanionTime: async (day, slug, seconds) => {
-    saveCompanion(samplePetState(), (c) => ({
-      ...c,
-      time: { ...c.time, [day]: { ...c.time[day], [slug]: (c.time[day]?.[slug] ?? 0) + Math.min(seconds, 900) } },
+      time: { ...c.time, [day]: { ...c.time[day], ava: (c.time[day]?.ava ?? 0) + Math.min(seconds, 900) } },
     }));
   },
   sharedState: async (projectId) => {
@@ -1725,6 +1687,25 @@ const sampleBackend: Backend = {
     return projectId === 'sample-checkout' ? structuredClone(sampleShared) : soloShared(project);
   },
   sharingServer: async () => 'https://sync.halden.dev',
+  // Signed in to Halden's server already; any other one signs in at the second poll.
+  syncSignIn: async () => {
+    await delay();
+    return { handle: 'sample', userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', interval: 2 };
+  },
+  syncSignInPoll: async (server) => {
+    await delay();
+    if (!samplePolled.has(server)) {
+      samplePolled.add(server);
+      return null;
+    }
+    sampleSyncSessions.add(server.replace(/\/+$/, ''));
+    return 'jules';
+  },
+  syncSession: async (server) => (sampleSyncSessions.has(server.replace(/\/+$/, '')) ? 'jules' : null),
+  syncSignOut: async (server) => {
+    sampleSyncSessions.delete(server.replace(/\/+$/, ''));
+    samplePolled.delete(server);
+  },
   shareProject: async (projectId, server = 'https://sync.halden.dev') => {
     const next = save({ ...find(projectId), shared: { server: server.replace(/\/+$/, ''), id: projectId } });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
@@ -1805,12 +1786,20 @@ const sampleBackend: Backend = {
     sampleShared = { ...sampleShared, claims: sampleShared.claims.filter((c) => c.taskId !== taskId) };
     sharedChanged(projectId);
   },
+  resolveSharedConflict: async (projectId, taskId) => {
+    sampleShared = {
+      ...sampleShared,
+      refused: sampleShared.refused.filter((r) => !r.conflict || (taskId !== null && r.taskId !== taskId)),
+    };
+    sharedChanged(projectId);
+  },
   leaveShared: async (projectId) => {
     projects = projects.filter((p) => p.id !== projectId);
     window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'removed', projectId } }));
   },
   // In a browser there is no desktop: the companion stays in the page.
   companionWindow: async () => {},
+  companionHit: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
   projectReleases: async (projectId) => {
     await delay();
@@ -1852,7 +1841,41 @@ const sampleBackend: Backend = {
     }
   },
   sttTranscribe: async () => 'Sample dictated text.',
-  lspStart: async () => ({ kind: 'none' }),
+  // YAML's server is missing until installed, as on a fresh Mac (the others stay quiet: the status line keeps its room).
+  lspStart: async (_projectId, path) => {
+    const ready = (name: string, language: string, languageId: string) => ({
+      kind: 'ready' as const,
+      id: `${name}:/Users/jules/dev/halden-store`,
+      name,
+      rootUri: 'file:///Users/jules/dev/halden-store',
+      fileUri: `file:///Users/jules/dev/halden-store/${path}`,
+      languageId,
+      language,
+      initializationOptions: null,
+      settings: null,
+    });
+    if (!/\.ya?ml$/.test(path)) return { kind: 'none' };
+    if (installedServers.has('yaml')) return ready('yaml-language-server', 'yaml', 'yaml');
+    return {
+      kind: 'missing',
+      name: 'yaml-language-server',
+      language: 'yaml',
+      label: 'YAML',
+      plan: { how: 'npm: yaml-language-server', blocked: null },
+    };
+  },
+  lspApplyEdit: async (_projectId, operations) => {
+    const root = '/Users/jules/dev/halden-store/';
+    for (const op of operations) {
+      if (op.kind !== 'edit' || !op.path.startsWith(root)) continue;
+      const path = op.path.slice(root.length);
+      sampleText.set(path, applyTextEdits(sampleText.get(path) ?? sampleSource(path), op.edits));
+    }
+  },
+  lspInstall: async (language) => {
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    installedServers.add(language);
+  },
   workspaceSettings: async () => ({}),
   editorConfig: async () => ({
     indentStyle: null,
@@ -1891,11 +1914,12 @@ const sampleBackend: Backend = {
     };
   },
   scmStage: async (_projectId, paths) => {
-    const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
+    const moved = [...sampleScm.changes, ...sampleScm.conflicts].filter((c) => paths.includes(c.path));
     sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+    sampleScm.conflicts = sampleScm.conflicts.filter((c) => !paths.includes(c.path));
     for (const change of moved) {
       sampleScm.staged = sampleScm.staged.filter((c) => c.path !== change.path);
-      sampleScm.staged.push({ ...change, letter: change.letter === 'U' ? 'A' : change.letter });
+      sampleScm.staged.push({ ...change, letter: { U: 'A', C: 'M' }[change.letter] ?? change.letter });
     }
   },
   scmUnstage: async (_projectId, paths) => {
@@ -1909,20 +1933,42 @@ const sampleBackend: Backend = {
   scmDiscard: async (_projectId, paths) => {
     sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
   },
-  scmShow: async (_projectId, path) => {
+  scmShow: async (_projectId, path, index) => {
     await delay();
-    return path.endsWith('.md') ? '# Notes\n\nFirst line.\n' : 'export const total = 1;\n';
+    return sampleShow(path, index);
   },
-  scmBase: async (_projectId, path) =>
-    path.endsWith('checkout/pay.ts')
-      ? "import { createPaymentIntent } from '@halden/checkout';\n\nexport const old = 1;\n"
-      : null,
-  scmBlame: async () => ({
-    hash: 'a1b2c3d4',
-    author: 'Ada',
-    time: Math.floor(Date.now() / 1000) - 3 * 86_400,
-    summary: '✨ pay',
-  }),
+  scmBase: async (_projectId, path) => sampleBase(path),
+  scmBlame: async (_projectId, path, line) => sampleBlame(path, line),
+  scmStageChanges: async (_projectId, path, changes, text, unstage) => {
+    await delay();
+    const staged = sampleStage(path, changes, text, unstage);
+    const saved = sampleText.get(path) ?? sampleSource(path);
+    // Every change staged: the file leaves the unstaged list; some: it is in both.
+    if (staged === saved) sampleScm.changes = sampleScm.changes.filter((c) => c.path !== path);
+    else if (!sampleScm.changes.some((c) => c.path === path)) sampleScm.changes.push({ path, letter: 'M', from: null });
+    if (staged === sampleShow(path, false)) sampleScm.staged = sampleScm.staged.filter((c) => c.path !== path);
+    else if (!sampleScm.staged.some((c) => c.path === path)) sampleScm.staged.push({ path, letter: 'M', from: null });
+  },
+  scmFileLog: async (_projectId, path) => {
+    await delay();
+    return sampleFileLog(path);
+  },
+  scmGraph: async () => {
+    await delay();
+    return sampleCommitGraph();
+  },
+  scmCommitFiles: async (_projectId, hash) => {
+    await delay();
+    return sampleCommitFiles(hash);
+  },
+  scmShowAt: async (_projectId, path, rev) => {
+    await delay();
+    return sampleShowAt(path, rev, sampleText.get(path) ?? sampleSource(path));
+  },
+  scmMergeSides: async (_projectId, path) => {
+    await delay();
+    return sampleMergeSides(sampleTexts[path] ?? sampleText.get(path) ?? '');
+  },
   scmCommit: async (_projectId, _message, _amend, all) => {
     await delay();
     if (all) sampleScm.changes = [];
@@ -1951,6 +1997,7 @@ const sampleBackend: Backend = {
       'apps/web/src/checkout/pay.ts': 'M',
       'packages/ui/src/button.tsx': 'A',
       'apps/web/src/checkout/CouponField.tsx': 'U',
+      'apps/web/src/checkout/stripe.ts': 'C',
       'docs/old.md': 'D',
     },
     ignored: ['node_modules/', '.env', 'apps/web/.next/'],
@@ -2032,6 +2079,15 @@ const sampleBackend: Backend = {
     const at = sampleMcp.findIndex((s) => s.name === key);
     if (at >= 0) sampleMcp.splice(at, 1);
   },
+  homeChats: async () => structuredClone(homeChats),
+  homeChatSave: async (chat) => {
+    homeChats = [chat, ...homeChats.filter((c) => c.id !== chat.id)].sort((a, b) => b.updatedAt - a.updatedAt);
+    return structuredClone(homeChats);
+  },
+  homeChatDelete: async (id) => {
+    homeChats = homeChats.filter((c) => c.id !== id);
+    return structuredClone(homeChats);
+  },
   listBots: async () => structuredClone(bots),
   canDrawBotAvatar: async () => agents.agents.some((a) => a.kind === 'codex' && a.path !== null),
   drawBotAvatar: async (name) => {
@@ -2039,47 +2095,6 @@ const sampleBackend: Backend = {
     // Codex takes about a minute; the demo, a few seconds.
     await delay(4000);
     return SAMPLE_DRAWN_AVATAR;
-  },
-  findHermesBots: async (pick) => {
-    await delay();
-    const found = pick
-      ? [
-          hermesProfile('Tove', 'Copywriter', 'Writes product copy and the newsletter.', 'pink', 'copywriter'),
-          hermesProfile(
-            'Elio',
-            'Designer',
-            'Writes screen specs: components, tokens, the four states.',
-            'purple',
-            'designer',
-          ),
-        ]
-      : [
-          hermesProfile(
-            'Mira',
-            'Product owner',
-            'Frames the need and the acceptance criteria.',
-            'orange',
-            'product-owner',
-          ),
-          hermesProfile(
-            'Sander',
-            'Backend developer',
-            'API, data and infra, from the lead’s cards.',
-            'teal',
-            'backend',
-          ),
-          hermesProfile('Hermes', 'Orchestrator', 'Routes the work and reports back.', 'gray', 'orchestrator'),
-        ];
-    return found.map((f) => {
-      if (bots.some((b) => b.name === f.bot.name)) return { ...f, note: 'Already in AVA' };
-      if (f.source.endsWith('orchestrator')) return { ...f, note: 'Hermes’s own role: Hermes leads the bots' };
-      return f;
-    });
-  },
-  importBots: async (inputs) => {
-    bots = [...bots, ...inputs.map((input) => botFrom({ ...input, id: null }, undefined))];
-    joinEveryProject();
-    return structuredClone(bots);
   },
   saveBot: async (input) => {
     const existing = bots.find((b) => b.id === input.id);
@@ -2194,6 +2209,43 @@ const sampleBackend: Backend = {
       .filter((e) => (!projectId || e.projectId === projectId) && (!memberId || e.memberId === memberId))
       .slice(-limit),
   memberStates: async () => deriveStates(events),
+  inbox: async () => sampleInboxNow(),
+  inboxSnooze: async (id, until) => {
+    inboxSnoozed.set(id, until);
+    return sampleInboxNow();
+  },
+  inboxWake: async (id) => {
+    inboxSnoozed.delete(id);
+    return sampleInboxNow();
+  },
+  inboxDismiss: async (id) => {
+    inboxSnoozed.delete(id);
+    inboxDismissed.add(id);
+    return sampleInboxNow();
+  },
+  inboxAlert: async () => {},
+  ciStatus: async () => structuredClone(pulls),
+  ciRefresh: async () => {},
+  ciFixPlan: async (url) => {
+    await delay(700);
+    const pull = pulls.find((p) => p.url === url);
+    if (!pull) throw new Error('AVA has not read this pull request’s checks yet.');
+    const folder = `${SESSIONS}/halden-store/${pull.branch}`;
+    return { url, sha: pull.headSha, prompt: sampleFixPrompt(pull), folder };
+  },
+  ciFixSent: async (url, sha) => {
+    pulls.find((p) => p.url === url)?.fixes.push({ sha, at: Date.now(), auto: false });
+  },
+  ciFixRun: async (url, prompt) => {
+    const pull = pulls.find((p) => p.url === url);
+    if (!pull) throw new Error('This pull request is not watched.');
+    pull.fixes.push({ sha: pull.headSha, at: Date.now(), auto: false });
+    const run = demoRun(
+      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on #${pull.number}` },
+      { ...defaultSpec(false), agent: 'codex', place: 'session', access: 'full', prompt },
+    );
+    return { ...run, cwd: `${SESSIONS}/halden-store/${pull.branch}`, branch: pull.branch };
+  },
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);
@@ -2271,6 +2323,18 @@ const sampleBackend: Backend = {
     await delay();
     for (const s of sessionsOf(find(projectId))) if (paths.includes(s.path)) s.id = crypto.randomUUID();
   },
+  moveWorktreesIntoAva: async (projectId) => {
+    await delay();
+    const moved: MoveReport['moved'] = [];
+    for (const s of sessionsOf(find(projectId))) {
+      if (!s.misplaced) continue;
+      const to = `${SESSIONS}/${lastFolder(find(projectId).path ?? 'project')}/${lastFolder(s.path)}`;
+      moved.push({ name: s.name, from: s.path, to });
+      s.path = to;
+      s.misplaced = false;
+    }
+    return { moved, skipped: [] };
+  },
   renameSession: async (projectId, path, name) => {
     const session = sessionsOf(find(projectId)).find((s) => s.path === path);
     if (session) session.name = name.trim();
@@ -2345,7 +2409,7 @@ const sampleBackend: Backend = {
   },
   createTask: async (
     projectId,
-    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, estimateMinutes },
+    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, size },
   ) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
@@ -2364,10 +2428,11 @@ const sampleBackend: Backend = {
       version: version ?? null,
       type: type ?? 'feature',
       description: description ?? '',
-      tags: tags ?? [],
       assignees: assignees ?? [],
-      estimateMinutes: estimateMinutes ?? null,
+      size: size ?? null,
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
+      // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
+      tags: tags?.length ? tags : (parent?.tags ?? []),
     };
     return save({ ...project, tasks: [...project.tasks, staffed(created)] });
   },
@@ -2575,6 +2640,55 @@ const sampleBackend: Backend = {
     return watchdogStatus();
   },
   stopAgentProcess: async () => {},
+  listRuns: async (projectId) => demoRuns.filter((r) => projectId === null || r.projectId === projectId).reverse(),
+  startRun: async (projectId, taskId, title, spec) =>
+    demoRun({ projectId, taskId, automationId: null, title: title || 'Run' }, spec),
+  cancelRun: async (id) => {
+    demoRuns = demoRuns.map((r) =>
+      r.id === id && (r.status === 'queued' || r.status === 'running')
+        ? { ...r, status: 'cancelled', endedAt: Date.now() }
+        : r,
+    );
+  },
+  runTranscript: async (id) => {
+    await delay(200);
+    const run = demoRuns.find((r) => r.id === id);
+    if (!run) throw new Error('This run is gone.');
+    return sampleTranscript(run);
+  },
+  listAutomations: async (projectId) =>
+    demoAutomations
+      .filter((a) => projectId === null || a.projectId === projectId)
+      .sort((a, b) => Number(a.projectId !== null) - Number(b.projectId !== null))
+      .map(automationView),
+  saveAutomation: async (input) => {
+    if (!input.name.trim()) throw new Error('Name the automation.');
+    if (!input.action.prompt.trim()) throw new Error('Say what the agent should do.');
+    const existing = input.id ? demoAutomations.find((a) => a.id === input.id) : undefined;
+    const saved: AutomationRecord = existing
+      ? { ...existing, ...input, id: existing.id, name: input.name.trim() }
+      : { ...input, id: `auto-${Date.now()}`, createdAt: Date.now(), lastFired: null, builtin: null };
+    demoAutomations = existing
+      ? demoAutomations.map((a) => (a.id === saved.id ? saved : a))
+      : [...demoAutomations, saved];
+    return saved;
+  },
+  setAutomationEnabled: async (id, enabled) => {
+    demoAutomations = demoAutomations.map((a) =>
+      a.id === id ? { ...a, enabled, lastFired: enabled && !a.enabled ? Date.now() : a.lastFired } : a,
+    );
+  },
+  deleteAutomation: async (id) => {
+    demoAutomations = demoAutomations.filter((a) => a.id !== id);
+  },
+  runAutomationNow: async (id, taskId) => {
+    const automation = demoAutomations.find((a) => a.id === id);
+    if (!automation) throw new Error('This automation is gone.');
+    return demoRun(
+      { projectId: automation.projectId, automationId: id, taskId, title: automation.name },
+      automation.action,
+    );
+  },
   designFiles: (projectId) => browserDesign.files(projectId),
   designOpen: (projectId, file) => browserDesign.open(projectId, file),
   designPath: (_projectId, file) => browserDesign.path(file),
@@ -2715,7 +2829,6 @@ const sampleBackend: Backend = {
     await delay();
     if (projectId === null) {
       globalIntegrations = globalIntegrations.filter((i) => i.id !== id);
-      sampleHermes = sampleHermes.filter((h) => h.id !== id);
       return globalIntegrations;
     }
     const project = find(projectId);
@@ -2766,19 +2879,6 @@ const sampleBackend: Backend = {
   },
   integrationDismiss: async (_projectId, id) => {
     dismissedSamples.add(id);
-  },
-  hermesIntegrations: async () => {
-    await delay();
-    return globalIntegrations.map(
-      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
-    );
-  },
-  hermesIntegrationSet: async (_install, id, server, terminal) => {
-    await delay(800);
-    sampleHermes = [...sampleHermes.filter((h) => h.id !== id), { id, server, terminal, own: false }];
-    return globalIntegrations.map(
-      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
-    );
   },
   connectGitHub: async () => {
     await delay();
@@ -2892,6 +2992,9 @@ const sampleBackend: Backend = {
     await delay();
     const found = Object.entries(PLACES).find(([k]) => place.toLowerCase().includes(k))?.[1];
     return found ? { ...found } : { lat: 48.8566, lon: 2.3522, label: `${place.trim()}, France` };
+  },
+  logUiError: async (message) => {
+    console.error('[ui error]', message);
   },
 };
 
@@ -3311,7 +3414,17 @@ function sampleAudits(skill: string): Audit[] {
   ];
 }
 
-const sampleText = new Map<string, string>(Object.entries(sampleTexts));
+const sampleText = new Map<string, string>([...Object.entries(sampleTexts), ...Object.entries(SAMPLE_TEST_FILES)]);
+
+let sampleKeybindings = {
+  path: '/Users/jules/Library/Application Support/com.ava.desktop/keybindings.json',
+  entries: [] as unknown[],
+  error: null,
+  modified: 1,
+};
+let sampleThemes: VsCodeTheme[] = [];
+/** Language servers installed in the demo, by language. */
+const installedServers = new Set<string>();
 
 /** Plausible contents for a sample file, by its extension. */
 function sampleSource(path: string): string {
@@ -3738,17 +3851,14 @@ function folderSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
-type PetRow = (typeof INSTALLED_PETS)[number];
-type SamplePets = { installed: PetRow[]; companion: Companion };
-
-/** The demo companion: boba and cache-capy have a month of time behind them. Kept in localStorage. */
-function samplePetState(): SamplePets {
+/** The demo companion: a month of time behind it. Kept in localStorage. */
+function sampleCompanion(): Companion {
   try {
     const text = localStorage.getItem('ava.sample.companion');
     if (text) {
       // Written by saveCompanion below.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return JSON.parse(text) as SamplePets;
+      return JSON.parse(text) as Companion;
     }
   } catch {
     // Starts again from the demo.
@@ -3759,26 +3869,17 @@ function samplePetState(): SamplePets {
     const date = new Date(Date.now() - ago * 86_400_000);
     const weekend = date.getDay() === 0 || date.getDay() === 6;
     const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    const boba = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
-    const capy = weekend ? 0 : 1200 + ((ago * 53) % 5) * 600;
-    time[day] = { ...(boba > 0 ? { boba } : {}), ...(capy > 0 && ago > 6 ? { 'cache-capy': capy } : {}) };
+    const ava = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
+    time[day] = ava > 0 ? { ava } : {};
   }
-  return {
-    installed: [...INSTALLED_PETS],
-    companion: {
-      favourites: INSTALLED_PETS.map((r) => r.slug),
-      pet: 'boba',
-      assigned: {},
-      time,
-      seeded: true,
-    },
-  };
+  // Its own AVA: the app icon's by default.
+  return { ava: null, time };
 }
 
-function saveCompanion(state: SamplePets, change: (c: Companion) => Companion): Companion {
-  const next = { ...state, companion: change(state.companion) };
+function saveCompanion(change: (c: Companion) => Companion): Companion {
+  const next = change(sampleCompanion());
   localStorage.setItem('ava.sample.companion', JSON.stringify(next));
-  return next.companion;
+  return next;
 }
 
 function sampleSettings(): SettingsFile {
@@ -3795,113 +3896,6 @@ function sampleSettings(): SettingsFile {
     error: null,
     modified: Number(localStorage.getItem('ava.sample.settings.modified') ?? 0),
   };
-}
-
-/** Hermes's conversations in the demo; one started in the chat joins them. */
-const hermesSessions: HermesSession[] = [
-  {
-    id: 's1',
-    title: 'Weekly status of every project',
-    source: 'cron',
-    model: 'claude-sonnet-5-5',
-    lastActivity: Date.now() / 1000 - 3600,
-    messages: 14,
-    cost: 0.42,
-  },
-  {
-    id: 's2',
-    title: 'Triage new GitHub issues',
-    source: 'discord',
-    model: 'claude-haiku-5-5',
-    lastActivity: Date.now() / 1000 - 86400,
-    messages: 31,
-    cost: 0.08,
-  },
-  {
-    id: 's3',
-    title: '',
-    source: 'cli',
-    model: 'qwen2.5-coder',
-    lastActivity: Date.now() / 1000 - 3 * 86400,
-    messages: 6,
-    cost: 0,
-  },
-];
-
-/** A Hermes conversation of the demo, as chat events: the weekly status reads the boards and the vault. */
-function sampleHermesChat(session: string): ChatEvent[] {
-  const at = Date.now() - 3_600_000;
-  if (session !== 's1') {
-    return [
-      { type: 'user', text: 'Anything new on GitHub for Halden Store?', at },
-      {
-        type: 'tool',
-        id: 'h1',
-        name: 'terminal',
-        summary: 'gh issue list --repo halden/store --state open --limit 20',
-        status: 'running',
-        at: at + 2000,
-      },
-      { type: 'tool', id: 'h1', name: '', summary: '', status: 'done', output: '7 open issues', at: at + 3500 },
-      {
-        type: 'message',
-        text: 'Seven issues are open. Two are new since Monday: **#212** (checkout fails with an expired coupon) and **#214** (a typo on the returns page). I put #212 on the board as a bug.',
-        at: at + 9000,
-      },
-    ];
-  }
-  return [
-    {
-      type: 'user',
-      text: 'Give me the weekly status of every project: what moved, what is blocked, what needs me.',
-      at,
-    },
-    {
-      type: 'tool',
-      id: 'w1',
-      name: 'mcp_ava_boards_list_tasks',
-      summary: 'Halden Store',
-      status: 'running',
-      input: '{\n  "project": "Halden Store"\n}',
-      at: at + 1500,
-    },
-    { type: 'tool', id: 'w1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress', at: at + 2600 },
-    {
-      type: 'tool',
-      id: 'w2',
-      name: 'mcp_ava_boards_list_tasks',
-      summary: 'Halden Website',
-      status: 'running',
-      at: at + 2700,
-    },
-    { type: 'tool', id: 'w2', name: '', summary: '', status: 'done', output: '11 tasks, 2 in progress', at: at + 3400 },
-    {
-      type: 'tool',
-      id: 'w3',
-      name: 'read_file',
-      summary: '/vault/projects/halden-store/MEMORY.md',
-      status: 'running',
-      at: at + 3500,
-    },
-    { type: 'tool', id: 'w3', name: '', summary: '', status: 'done', output: '48 lines', at: at + 3900 },
-    {
-      type: 'message',
-      text: `## This week
-
-**Halden Store** moved the most: the coupon rounding fix is merged and the PDF invoice shows the coupon line. Checkout's address autocomplete is in review.
-
-| Project | Done | In progress | Blocked |
-| --- | ---: | ---: | ---: |
-| Halden Store | 9 | 6 | 1 |
-| Halden Website | 4 | 2 | 0 |
-
-### Needs you
-
-- [ ] Approve the Stripe tax settings for the EU launch (blocks *Checkout: VAT by country*)
-- [ ] Pick a date for the spring catalogue shoot`,
-      at: at + 12_000,
-    },
-  ];
 }
 
 /**
@@ -3921,104 +3915,66 @@ function demoInlineEdit(selection: string): string {
   return selection ? `${selection.trimEnd()} // reviewed\n` : '// written by the provider\n';
 }
 
-/** Whether the demo's Hermes turn was stopped: read through a call, as it changes while the turn plays. */
-const hermesTurn = { stopped: false };
-const hermesStopped = () => hermesTurn.stopped;
-/** The demo's tool calls, numbered across turns: a call's id is its own. */
-let hermesCalls = 0;
+/** A code action of the demo: the cursor's line rewritten, or nothing for the whole-file ones. */
+export type SampleCodeAction = {
+  title: string;
+  kind: string;
+  preferred: boolean;
+  disabled: string | null;
+  replacement: string | null;
+};
 
-/**
- * What Hermes does for a message in the demo: the tools it calls (name, summary, output) and its answer. Asked what
- * blocks, it reads every board and the team's messages; told to send it, it schedules it and posts it; else a look at
- * the store's board.
- */
-function hermesAnswer(text: string): { tools: [string, string, string][]; reply: string } {
-  if (/block/i.test(text)) {
-    return {
-      tools: [
-        ['mcp_ava_boards_list_projects', '', '4 projects'],
-        ['mcp_ava_boards_list_tasks', 'Halden Store', '26 tasks, 2 blocked'],
-        ['mcp_ava_boards_list_tasks', 'Tidewater', '7 tasks, 1 waiting on you'],
-        ['mcp_ava_boards_list_tasks', 'Atlas · Relay', '7 tasks, none blocked'],
-        ['mcp_ava_boards_get_messages', 'kind: blocked', '1 blocker reported'],
-        ['read_file', '/vault/projects/halden-store/MEMORY.md', '48 lines'],
-      ],
-      reply: `Three things hold the week back, two of them on you.
-
-| Project | Blocked | Waiting on |
-| --- | --- | --- |
-| Halden Store | **STO-7** Partial refunds | **You**: the \`refunds:write\` role in Stripe |
-| Halden Store | **STO-12** Load test at 5× the peak | **STO-6** Idempotency keys, in review |
-| Tidewater | **TID-4** App Store screenshots | **You**: the privacy labels, due in 9 days |
-
-Atlas and Relay are clear: search v2 and the preview environments are moving.
-
-### Needs you
-
-- [ ] Grant the Payments Specialist \`refunds:write\` in Stripe (2 min)
-- [ ] Answer the App Store’s privacy questions for Tidewater
-
-Want this every Monday morning?`,
-    };
+/** What TypeScript's server would offer on a line of the demo, given the problems on it. */
+export function sampleCodeActions(line: string, problems: string[]): SampleCodeAction[] {
+  const actions: SampleCodeAction[] = [];
+  const indent = /^\s*/.exec(line)?.[0] ?? '';
+  const declared = /\b(?:const|let|var|function)\s+(\w+)/.exec(line)?.[1] ?? /import\s+\{\s*(\w+)/.exec(line)?.[1];
+  const fix = (title: string, replacement: string | null, preferred = false) =>
+    actions.push({ title, kind: 'quickfix', preferred, disabled: null, replacement });
+  if (problems.some((p) => /never used|unused/i.test(p)) && declared) {
+    fix(`Remove unused declaration for: '${declared}'`, '', true);
+    fix(`Prefix '${declared}' with an underscore`, line.replace(new RegExp(`\\b${declared}\\b`), `_${declared}`));
   }
-  if (/telegram|discord|monday|yes/i.test(text)) {
-    return {
-      tools: [
-        ['cronjob', 'create · Blockers of the week · 0 9 * * 1', 'Scheduled, next run Monday 09:00'],
-        ['send_message', 'telegram · Jules', 'Sent'],
-        ['send_message', 'discord · #halden-eng', 'Sent'],
-      ],
-      reply:
-        'Done. You get it on **Telegram** every Monday at 9:00, and today’s is already there. I posted the two Halden Store blockers in **#halden-eng** on Discord, so Tomasz sees STO-6 holds the load test.',
-    };
+  if (problems.some((p) => /not assignable to type 'number'/.test(p))) {
+    const value = /=\s*(.+?);?\s*$/.exec(line)?.[1];
+    if (value && value.length < 24)
+      fix(`Convert to number with Number(${value})`, line.replace(value, `Number(${value})`), true);
+    fix("Add 'string' to the type", line.replace(/:\s*number/, ': number | string'));
+    fix('Ignore this error message', `${indent}// @ts-expect-error\n${line}`);
   }
-  return {
-    tools: [['mcp_ava_boards_list_tasks', 'Halden Store', '26 tasks, 6 in progress']],
-    reply:
-      'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.',
-  };
-}
-
-/** A turn with Hermes in the demo: a look at the boards, then an answer, streamed. */
-async function playHermesTurn(
-  session: string | null,
-  text: string,
-  attachments: string[],
-  emit: (event: ChatEvent) => void,
-) {
-  hermesTurn.stopped = false;
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  emit({ type: 'user', text, attachments });
-  await pause(500);
-  const id = session ?? `s${hermesSessions.length + 1}`;
-  if (!session) {
-    hermesSessions.unshift({
-      id,
-      title: text.length > 48 ? `${text.slice(0, 47)}…` : text,
-      source: 'cli',
-      model: 'claude-opus-5-5',
-      lastActivity: Date.now() / 1000,
-      messages: 4,
-      cost: 0.03,
+  if (/=/.test(line) && line.trim().length > 0) {
+    actions.push({
+      title: 'Extract to constant in enclosing scope',
+      kind: 'refactor.extract.constant',
+      preferred: false,
+      disabled: null,
+      replacement: null,
     });
   }
-  emit({ type: 'ready', conversation: id, model: 'claude-opus-5-5' });
-  const { tools, reply } = hermesAnswer(text);
-  for (const [name, summary, output] of tools) {
-    if (hermesStopped()) break;
-    const call = `d${++hermesCalls}`;
-    emit({ type: 'tool', id: call, name, summary, status: 'running' });
-    await pause(650);
-    emit({ type: 'tool', id: call, name: '', summary: '', status: 'done', output });
-    await pause(150);
+  if (/^\s*export\s/.test(line)) {
+    actions.push({
+      title: 'Move to a new file',
+      kind: 'refactor.move',
+      preferred: false,
+      disabled: null,
+      replacement: null,
+    });
   }
-  for (const word of reply.split(/(?<= )/)) {
-    if (hermesStopped()) break;
-    emit({ type: 'delta', text: word });
-    await pause(28);
-  }
-  if (!hermesStopped()) emit({ type: 'message', text: reply });
-  emit({ type: 'turnEnd' });
+  actions.push({
+    title: 'Convert to arrow function',
+    kind: 'refactor.rewrite.arrow',
+    preferred: false,
+    disabled: /\bfunction\b/.test(line) ? null : 'No function declaration on this line',
+    replacement: null,
+  });
+  actions.push({
+    title: 'Organize imports',
+    kind: 'source.organizeImports',
+    preferred: false,
+    disabled: null,
+    replacement: null,
+  });
+  return actions;
 }
 
 // Dev helpers for the design view (an agent's batch, a screenshot request), for `pnpm dev:web` and its Playwright runs.

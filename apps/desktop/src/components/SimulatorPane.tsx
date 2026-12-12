@@ -2,6 +2,7 @@ import { ExternalLink, Power, PowerOff, Smartphone } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { foregroundInterval } from '@/lib/interval';
 import {
   DEFAULT_ADDRESS,
   DEFAULT_REFRESH_MS,
@@ -19,9 +20,6 @@ import {
 
 import { Button, IconButton, Input, Select } from './ui';
 
-/** Where the tab kept its device before it was a setting. */
-const OLD_DEVICE_KEY = 'ava.simulator.device';
-
 /** An Android emulator reaches this Mac's localhost as 10.0.2.2; an iOS simulator shares it. */
 function addressFor(device: SimulatorDevice, text: string): string {
   const url = /^https?:\/\//.test(text) ? text : `http://${text}`;
@@ -35,7 +33,7 @@ function addressFor(device: SimulatorDevice, text: string): string {
 export function SimulatorPane({ visible }: { visible: boolean }) {
   const [overview, setOverview] = useState<SimulatorOverview | null>(null);
   const saved = useSettingValue(SIMULATOR_DEVICE_KEY);
-  const chosen = typeof saved === 'string' ? saved : localStorage.getItem(OLD_DEVICE_KEY);
+  const chosen = typeof saved === 'string' ? saved : null;
   const savedAddress = useSettingValue(SIMULATOR_ADDRESS_KEY);
   const refresh = useSettingValue(SIMULATOR_REFRESH_KEY);
   const frameMs = typeof refresh === 'number' && refresh >= 100 ? refresh : DEFAULT_REFRESH_MS;
@@ -59,8 +57,7 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!visible) return;
     void load();
-    const timer = window.setInterval(() => void load(), starting ? 2000 : 5000);
-    return () => window.clearInterval(timer);
+    return foregroundInterval(() => void load(), starting ? 2000 : 5000);
   }, [visible, load, starting]);
 
   const devices = overview?.devices ?? [];
@@ -105,7 +102,6 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
   function choose(id: string) {
     setScreen(null);
     setError(null);
-    localStorage.removeItem(OLD_DEVICE_KEY);
     void setSetting(SIMULATOR_DEVICE_KEY, id);
   }
 

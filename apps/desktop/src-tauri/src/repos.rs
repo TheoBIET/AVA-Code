@@ -515,6 +515,7 @@ pub(crate) mod tests {
 
     pub(crate) fn service(id: &str, path: &str) -> Service {
         Service {
+            extra: Default::default(),
             id: id.into(),
             name: path.rsplit('/').next().unwrap().into(),
             repo: Some(Repo {

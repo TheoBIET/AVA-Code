@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 
-import { api } from './api';
+import { api, logFailure } from './api';
 
 export type IntegrationCategory = 'hosting' | 'data' | 'monitoring' | 'work' | 'payments' | 'web' | 'testing' | 'ai';
 
@@ -58,7 +58,7 @@ export function useCatalog(): CatalogIntegration[] {
         cached = c;
         if (live) setCatalog(c);
       })
-      .catch(() => {});
+      .catch(logFailure('Couldn’t read the integrations catalog'));
     return () => {
       live = false;
     };

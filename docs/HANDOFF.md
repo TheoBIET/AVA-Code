@@ -10,9 +10,155 @@
   panels, undo and redo. Agents draw live through the `design_*` tools of the `ava-boards` MCP server (batches the user
   sees, with the agent's presence on the canvas, and `design_screenshot` to check their work); the skill
   `skills/ava-design` teaches them. Colours are the repository's own theme tokens (read from its CSS, `var(--name)`),
-  and a screen exports as React + Tailwind or HTML (`design_code`). It follows the session. Not yet tried in the real
-  Tauri app: the native Edit menu against ⌘Z/⌘C/⌘V in the Design view, WebKit's contentEditable for text editing, the
-  image dialog, html-to-image capture in WKWebView, and a live end-to-end run with an agent.
+  and a screen exports as React + Tailwind or HTML (`design_code`). It follows the session. Its keys (`design.*` in
+  `lib/commands.ts`) hold where their `when` clause does: `designFocus` / `designViewFocus` (`data-command-scope`),
+  not `inputFocus` nor `textSelected`. Not yet tried in the real Tauri app: the native Edit menu against ⌘Z/⌘C/⌘V in
+  the Design view, WebKit's contentEditable for text editing, the image dialog, html-to-image capture in WKWebView,
+  and a live end-to-end run with an agent.
+
+- Shared boards lose no unsent change (2026-12-12, sync.rs › "Without a base"). A missing, unreadable or
+  other-link mirror, or one set aside because `ava.json` came back from a backup (`Store::restored`,
+  `set_mirrors_aside`), makes the next snapshot merge two ways: comments and activity unioned, other differing fields
+  kept local as **conflicts** (`Mirror::conflicts`) that are held back and shown in the SharedBanner's details with
+  Keep mine / Take the server's (`resolve_shared_conflict`); local-only tasks are sent as new, nothing is deleted.
+  `share` writes the first mirror (edits before the first snapshot are edits). Unsent reorders are replayed on the
+  server's order after a snapshot or an `order` event (`rebase_order`, moves relative to neighbours). No server change.
+  Still open: a teammate's delete wins over unsent local edits of that task; the order PUT replaces the server's
+  whole order, so a task added between our pull and push lands last.
+
+- Hermes removed (2026-12-12; PRODUCT.md › Choices). What it did is the user's own agent now. **Home › Chat**
+  (`HomeChat.tsx`, `home_chat.rs`): the lead, Claude Code or Codex picked per conversation with its account and folder
+  (the home folder by default), on the projects' chat (`ChatPane` with `home`, `chat_open` with an empty project and an
+  `account`); conversations in `Data::home_chats` (agent, account, folder, the agent's conversation id, title), listed
+  in the sidebar and resumed (`--resume` / Codex's thread), transcripts in `chats/`. It runs with
+  `AVA_MEMBER_ID=lead` (`bots::LEAD`, `Caller::lead`): every board as `board_access.orchestrator` allows, messages to
+  the lead (members report to it by default; saved `hermes` ids load as `lead`), start/stop members; its role
+  (`workforce::LEAD_ROLE`) and the vault (`memory::lead_memory`: `--add-dir` and the rules) come through
+  `terminal::lead_args`. Home's headless runs in the home folder run as the lead too (runs.rs); the vault's (the
+  consolidation, `curator`) do not. Dashboard folded into Overview, Hermes jobs and Logs into Automations (its runs and
+  transcripts), Configuration into Settings; old saved tab ids fall back (`RENAMED` in HomeView.tsx). Gone: hermes.rs,
+  integrations/hermes.rs, the Docker set-up and compose file, Telegram/Discord connectors, Hermes's usage card, the
+  bot import from Hermes profiles, its core-memory files' write guard, `host.docker.internal` on the boards server. The
+  vault's own files say `curator`/`lead` (REWRITTEN passages update existing vaults). The `ava-hermes` container a user
+  installed is left alone: AVA no longer talks to it.
+
+- Headless runs and automations (AVA-458, AVA-459; Hermes's replacement, see PRODUCT.md › Choices). `runs.rs` starts
+  the user's own agent without a terminal: Claude Code `-p --output-format stream-json --verbose --permission-mode
+  <acceptEdits|bypassPermissions> --allowedTools mcp__ava-boards [--model --effort --max-turns --max-budget-usd]`,
+  Codex `exec --skip-git-repo-check --json --sandbox <read-only|workspace-write|danger-full-access> [--model
+  -c model_reasoning_effort=…] -`, the prompt on stdin. It goes through `terminal::agent_command_as` (account, boards
+  env, memory `--add-dir`, placement rule, the watchdog's queue via `watchdog::wait_turn`), in the project's folder, a
+  new session (`sessions::session_for_run`), the vault or home. `runs::billing_env` clears `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY` unless settings.json `runs.useApiKey` (Settings ›
+  Sessions › Background runs); `commit::ask` uses the same command line and rule. A run is a record in
+  `Data::runs` (40 finished kept per project and for Home), its stream in `<app data>/runs/<id>.jsonl`; events
+  `runs-changed`, `automations-changed`; a run on a task logs `run` / `runEnded` on it. Runs a quit left unfinished
+  are marked failed at launch. `automations.rs`: `Data::automations` (not in the project: shared boards would start
+  them on every Mac), triggers daily/weekly/every N hours (local time, caught up once), a task entering a column,
+  getting a PR, created (with a tag), or by hand; `{{task.key}}`-style placeholders. One thread sleeps on
+  `Store::wait_change` (a condvar the store wakes after each save) up to the next due time, 5 minutes at most, and
+  diffs the boards for events. The first built-in one, "Consolidate the memory" (03:00, in the vault, made once when
+  a vault is set: `Data::builtins_made`), runs `resources/consolidation-prompt.md` as `curator`, now the vault's sole
+  writer of `shared/` and the indexes (vault templates and `REWRITTEN` passages in memory.rs, `ava-memory` skill);
+  UI: Automations in each project's views and on Home, `AutomationDialog`, `RunDialog` (transcript).
+
+- CI loop (AVA-455, `ci.rs`, `lib/ci.ts`, `components/CiStatus.tsx`). Watched: the GitHub pull request of a task in
+  progress, testing, review or waiting for merge, and the open pull request of a live session's branch (an agent
+  event from its folder in the last day, or its task at work). One `gh pr view --json …statusCheckRollup` per pull
+  request (Actions jobs and commit statuses; re-runs keep the latest; `gh` signs in, no token kept). A Rust thread
+  polls: pending every 30 s, settled 2 min doubling to 15 while unchanged, no PR on a branch 10 min; while the window
+  is not in front only projects with a "When CI fails" automation, at 5 min at least; `ci_refresh` (the task modal)
+  looks now. Kept in `Data::ci` (this Mac's), saved only on change, `ci-changed`. Shown: a dot in the card's PR chip
+  (coral "CI failing", mint "Ready to merge" in review/waiting for merge; never merges), the list view, the sidebar's
+  sessions (dot + `#n` in the list row, "CI failing" when no agent runs), and Checks in the task modal. Red on a new
+  head → an inbox item (`ciFailed`, source `ci_failures`) whose Decide is **Fix it**: `ci_fix_plan` reads the failing
+  jobs' `gh run view --job … --log-failed`, keeps the last step's last 150 lines (`ci::excerpt`), and the prompt goes
+  to the agent's terminal on that branch (`sendToAgentIn`) or, without one, `ci_fix_run`: a headless run (full
+  access, to test and push) in the branch's folder (`sessions::folder_on_branch`: its session, the folder, a worktree,
+  else a new session fetched from origin; `NewRun::folder`). Automations: trigger `ciFailed`, `{{ci.prompt}}`,
+  `{{ci.log}}`, `{{ci.checks}}`…, guard 3 runs per head commit and 5 until the checks pass (`Data::ci` `fixes`).
+  Not yet: GitLab pipelines, review comments sent back, re-running a flaky job.
+- "Needs you" inbox (AVA-456): Home › Inbox (⇧⌘I, palette "Open the inbox"), `InboxView.tsx`. `inbox.rs` derives
+  the items, never stores them: sources (`SOURCES`, one function each) read the agents' events (a folder whose last
+  event is `waiting`: a question; `ended` on a task still in progress: stopped or failed), the tasks (in review; a pull
+  request an agent attached), the team's messages (blockers to anyone, anything to `you`) and comments naming `@you`
+  or the GitHub login. Headless runs plug in as one more source. Only `Data::inbox` persists (snoozes, dismissed ids,
+  pruned when their item is gone). The chats' permission prompts join in the UI (`lib/inboxItems.ts`
+  `chatQuestions`). Actions: Decide (Answer/Resume open the session; Accept moves the task on; Resolved tells the bot;
+  Done dismisses), Defer (later today, tomorrow, next week, a time), Redirect (`sendToAgentIn` its terminal, a message
+  to its member, or a task comment); j/k, d/f/r, Enter. `useInboxAlerts` in `App.tsx`: the Dock count
+  (`set_badge_count`) and a macOS notification (`tauri-plugin-notification`, from Rust) for new items while AVA is
+  behind; settings.json `inbox.notifications`, `inbox.dockBadge`. Coral count on Home in the sidebar and rail.
+- Code tab, "Switch from VS Code" tier 1, git (second share). **Gutter** (`lib/gitGutter.ts`, `lib/hunks.ts`): change
+  bars against the index; a click opens a peek under the change (old and new lines, Stage, Revert, previous/next,
+  Escape), ⌥F5 / ⇧⌥F5 move between changes (the peek too; a diff tab's chunks otherwise). Staging part of a file:
+  `scm_hunks.rs` builds a patch from line ranges (`LineChange`, found by @codemirror/merge's `Chunk.build` in the UI,
+  narrowed to a selection as VS Code does) and runs `git apply --cached`; CRLF files keep their `\r`, missing final
+  line breaks are marked, untracked files get `git add -N` first (tests apply real patches in a temp repository).
+  Source control's diff tab has Stage + Revert (or Unstage) on each change and "Stage/Unstage selected lines"
+  (palette: "Git: stage the selected lines"). **History** (`scm_history.rs`, cached per HEAD; the graph per HEAD and
+  refs): the explorer's Timeline section (the open file's commits, renames followed, a click opens that commit's diff
+  of the file: `commit:` tabs, `kind: 'changes'` with `commit`), blame of the whole file once per HEAD and saved
+  version (inline at the cursor's line, settings.json `git.blame.inline`, VS Code's key still read; "Git: who changed
+  this line" shows a card with "Show the commit's changes"; "Git: show or hide inline blame"), and Source control's
+  Graph section (lanes in `lib/graph.ts`, refs as chips, a commit unfolds its files). **Merge editor**
+  (`GitViews.tsx` `MergeBody`, `lib/mergeEditor.ts`, `scm_merge_sides`: index stages 1–3): current | result (the
+  file's buffer, with the inline conflict actions) | incoming, "Accept current →" / "← Accept incoming" on each side's
+  block, Accept all, Mark resolved (saves, stages; asks when markers are left). Opened from a conflict's "Open in merge
+  editor", Source control's conflicted rows, or the palette. Demo data in `lib/sampleGit.ts`. The explorer also has
+  an **Outline** section (`Outline.tsx`: the open file's symbols, from `documentSymbols`, refreshed as it changes).
+  Left: sticky scroll, minimap toggle, peek definition (⌥F12); blame for an unsaved buffer; a merge editor for rebases that
+  names the sides better than "HEAD"/the commit.
+- Code tab, "Switch from VS Code" tier 2 (keymap, themes, tests). **Keymap**: every editor command is in
+  `lib/commands.ts` now (`editor.*`, group Editing, `scope: 'editor'`, a default `when`); CodeMirror keeps only its
+  leftover defaults (typing, arrows…), each wrapped by `yielding()` (`lib/editorCommands.ts`) so a user binding on that
+  key wins, and the window's resolver runs everything else (sequences `mod+; a` with a 900 ms wait, `when` through
+  `lib/when.ts`: `!`, `&&`, `||`, `==`/`!=`, `=~`, `in`, context keys editorTextFocus, editorFocus,
+  editorHasSelection, editorLangId, resourceExtname, terminalFocus, inputFocus…). keybindings.json takes VS Code's
+  format (`key`, `command`, `when`, `-command`, `args`) and its command ids (`lib/vscodeKeymap.ts`, ~150 mapped; the
+  last entry wins, as in VS Code). Settings › Keyboard (`KeyboardSettings.tsx`): search, Changed/Conflicts filters,
+  click a key to record another (two-chord too; writes `-command` for a replaced default, `save_keybindings` in
+  user_settings.rs refuses to overwrite a file that does not parse), Import from VS Code, Cursor or Windsurf
+  (`editor_keybindings`), listing the commands AVA has no equivalent of. **Themes**: `themes.rs` lists the colour
+  themes VS Code, Cursor and Windsurf have (their extensions and the apps' built-ins, nls labels) and imports one (or a
+  .json) into `themes/<slug>.json` beside settings.json, `include`s merged. `lib/vscodeTheme.ts` maps workbench colours
+  to `--ava-*` tokens and TextMate scopes to `--ava-syntax-*` (TextMate's specificity: longest prefix, then the latest
+  rule), set as inline CSS variables over `github-dark`/`github-light`; `settings.json` names it `vscode:<id>`, cached
+  in localStorage for the first paint. CodeEditor reads finer tokens (tag, attribute, constant, operator, regexp…) and
+  the editor's selection, line, gutter and cursor with fallbacks. No theme bundled: the 20 bundled already cover the
+  popular MIT ones. **Tests**: `testing.rs` finds the runners (Vitest/Jest by package.json, pytest by its config,
+  cargo by Cargo.toml, three levels down) and their tests: `vitest list --filesOnly --json` / `jest --listTests --json`
+  then the files' `describe`/`it` by indentation, `pytest --collect-only -q` (else the sources), cargo statically
+  (`cargo metadata` + the module tree: `cargo test -- --list` compiles everything). Cached per project until refresh.
+  `test_run` streams output through a Channel and kills the process group on Stop; reports: Vitest/Jest JSON to a temp
+  file, pytest `-rA`, libtest's plain output (`lib/testResults.ts` parses them). Explorer › Tests (`TestPanel.tsx`),
+  ▶/status marks in the gutter (`lib/testGutter.ts`), commands Run all (⌘; A), Re-run failed (⌘; E), file (⌘; F), at
+  the cursor (⌘; C). Not done: debugging tests, coverage, watch mode, pytest-json-report (`-rA` is enough so far),
+  Go/PHPUnit runners, a theme's semantic token colours.
+- Code tab, "Switch from VS Code" tier 1 (first share). **Language servers**: `lsp_servers.rs` knows TypeScript/JS,
+  Rust, Python, Go, HTML, CSS/SCSS/Less, JSON (SchemaStore's catalog as `json.schemas`, cached a week in `servers/`),
+  YAML (its schema store), PHP (intelephense), C/C++ (clangd, the Command Line Tools' one first), Java (jdtls) and C#
+  (csharp-ls). Order: the project's `node_modules/.bin`, the PATH, then AVA's `servers/` in the app data. A missing one
+  shows a quiet line over the file and in the status bar; Install puts it in `servers/` (npm packages with the Mac's
+  npm, rust-analyzer and clangd from their GitHub releases checked against GitHub's sha256 `digest`, jdtls's tarball
+  against Eclipse's `.sha256`, `go install` / `dotnet tool install` when those exist), `ava://lsp-install` follows it and
+  the open files join the server without reopening. `"languageServers.<language>": false` in settings.json turns one
+  off. `lib/lsp.ts` answers the server requests CodeMirror's client refuses (`workspace/configuration`, `applyEdit`,
+  folders, registrations). **Code actions** (`lib/codeActions.ts`): a lightbulb on the cursor's line, ⌘. for the menu
+  (arrows, Enter, Escape), "Quick fix…" in a problem's hover, Organize imports (⌥⇧O) and Fix all in the palette;
+  resolve and `executeCommand` round trips. `lib/workspaceEdit.ts` applies an edit: files in a view change there, open
+  tabs in their buffer, the rest on disk (`lsp_apply_edit`, inside the project only, deletes to the Trash).
+  Completions make the server's `additionalTextEdits` (auto-imports), resolved on accept (`lib/completion.ts`).
+  **Merge conflicts** (`lib/conflicts.ts`, `lib/conflictView.ts`): each side tinted, Accept current · incoming · both
+  (· base for diff3) · Compare above each conflict, ⌥F7 / ⌥⇧F7 to move between them, "Accept all current/incoming"
+  in the palette, a count in the status bar; Source control's "Mark resolved" warns when markers are still saved.
+  Left for a next pass: F2 rename through `applyWorkspaceEdit` (CodeMirror's still applies to open files only), an
+  editor view for server-pushed `window/showMessageRequest` choices.
+- Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
+  and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
+  and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already
+  made elsewhere show in the sessions list as "N worktrees outside ~/ava": `move_worktrees_into_ava` moves them with
+  `git worktree move` (locked ones and ones a terminal is open in stay, with why) and the sessions and tabs follow.
 - Linux (x86_64, for a tester on Ubuntu 24.04). Releases and branch builds have a `build-linux` job (ubuntu-22.04,
   `--bundles deb,appimage`, same signing key); the publish job adds `linux-x86_64` (AppImage), `-appimage` and `-deb`
   to latest.json. `tauri.linux.conf.json` holds the Linux bundle. macOS-only calls are gated with `cfg(target_os)`:
@@ -23,7 +169,7 @@
   Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only:
   whisper.cpp install, Dock icon, iOS simulators. Checked in an arm64 ubuntu:24.04 container (clippy, tests, bundle).
 
-- Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
+- Workforce (epic "orchestrator & multi-agent workforce", design in the vault:
   `projects/ava-code/notes/multi-agent-workforce-design.md`). **Bots** are identities independent of their runtime
   (`bots.rs`: global in `Data::workforce.bots`, or private in `Project::team.bots`); a project's **team** has
   **members** (a bot in that project: runtime, model, instructions, autonomy, enabled). A member starts from the Team
@@ -34,19 +180,19 @@
   (`events.rs`, a JSONL per day in the app data dir), never by reading terminals; states are derived from events.
   `workforce.rs` adds 11 tools to `ava-boards`, few and general on purpose (see the vault note on harness design):
   `whoami`, `list_team`, `claim_task`, `send_message` (its `kind` does reviews, handoffs, blockers, results),
-  `get_messages`, and for Hermes, orchestrators and the user's agents only `list_bots`, `save_bot`, `add_to_team`,
+  `get_messages`, and for the lead, orchestrators and the user's agents only `list_bots`, `save_bot`, `add_to_team`,
   `update_member`, `start_member`, `stop_member`; giving a task is `create_task`/`update_task` `assignee`, which tells
   the member. Starting or stopping is the UI's (terminals are tabs): the backend emits `member-run`, `App.tsx` mounts
   the project's view in the background if needed and queues it (`lib/memberRuns.ts`), `ProjectView` starts the member
-  on its task in its own session without switching the user's. A task given by Hermes or the orchestrator starts the
+  on its task in its own session without switching the user's. A task given by the lead or the orchestrator starts the
   member too, unless it already has a tab open. Each project with a folder has an **orchestrator** session: a
   terminal on main, `AVA_MEMBER_ID=orchestrator` (`Caller::orchestrator`, `bots::ORCHESTRATOR`), Claude in
   `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it no longer opens by itself with the project (removed
   2026-12-12: it left agents to resume in projects the user never opened) and is not resumed after a restart, reads
-  the messages to it and to Hermes in its project, and writes to other boards as the links ("who writes where") allow.
+  the messages to it and to the lead in its project, and writes to other boards as the links ("who writes where") allow.
   A card shows a member **stopped before finishing** when its session ended while its task is still in progress. A member cannot move a task to done
-  unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says
-  `X-AVA-Member: hermes` and leads with the vault skill `skills/team-lead`. UI: Home › Team (`WorkforceView`: blocked,
+  unless the project allows it. Messages persist in `Data::workforce.messages`. The lead (Home's chat)
+  says `X-AVA-Member: lead`; the vault skill `skills/team-lead` describes its job. UI: Home › Team (`WorkforceView`: blocked,
   at work, bots, activity), the project's Team tab (`TeamView`), a task's Member. Not yet: AVA starting agents on its
   own (headless runs, retries, timeouts), the pixel office, a dedicated dashboard.
 - Profile: the avatar at the bottom of the rail opens the user's page (`ProfileView`, ⇧⌘U); Settings moved to the gear
@@ -63,8 +209,8 @@
 - Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
   kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
   from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
-  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: story points (`estimate`, summed per column and
-  group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
+  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: T-shirt sizes (`size`, XS to XL, summed as points
+  per column and group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
   for agents), a checklist read from the description's `- [ ]` list (`tasks::checklist` and `lib/tasks.ts`), WIP limits
   per column (`Project::settings["board.wipLimits"]`), filter and group by tag or member, swimlanes on the board (the
   Group button; a drop in a lane sets its priority, version or member) and board multi-select and keys (⌘/⇧-click,
@@ -89,12 +235,6 @@
   bundled copy in `resources/`); Settings → Commits documents every gitmoji.
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
   and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
-- Hermes has Home tabs of its own (`HermesTabs.tsx`): Chat (`hermes chat` in a PTY through `docker exec -it`, past
-  conversations to resume), Dashboard (its Webapp edge to edge, no bar: `hermes_dashboard_sign_in` fills and sends its
-  sign-in form in the webview, the password going from the container's environment to the page only; browser
-  webviews' labels must start with `browser-`), Automations (its cron jobs), Logs, Memory and Configuration. Without a
-  Hermes in Docker its tabs are hidden; while it starts (`hermes_state`: the Webapp answers 503 `gateway_not_ready`)
-  they are greyed out and show it starting.
 - Integrations (`IntegrationsSettings.tsx`, catalog `src-tauri/src/integrations/catalog.json`, `integrations/`): a
   connection to a service by its API key, never an MCP server by itself. Connected for every project (Settings →
   Integrations → Services, `Data.integrations`) or for one (Settings → project → Integrations, `Project.integrations`).
@@ -110,24 +250,8 @@
   is copied into new sessions. When `.mcp.json` runs a catalog service that is not connected, the MCP view (in More)
   gets a dot and a banner (Connect, or dismiss: `Project.dismissed_integrations`). Disconnecting takes AVA's entries
   out of the projects it stops applying to; Revert keeps them.
-- Hermes gets global integrations from Home → Configuration → Integrations (`integrations/hermes.rs`): per service, its
-  MCP server (`mcp_servers.<id>`, keys as `${env:KEY}`) and "Key in its terminal" (`terminal.env_passthrough`). Keys
-  go to a block of `/opt/data/.env` between `# >>> AVA Code integrations` and `# <<< AVA Code integrations`; a
-  variable of the same name outside it is the user's and keeps the switches off. A key change reaches it; a stopped
-  Hermes gets changes when `hermes_state` sees it running (`Data.hermes_pending`). Once per install
-  (`Data.hermes_migrated`) the `<id>-<project>` servers and `KEY__PROJECT` keys of exp.21–24 are taken out; once
-  (`Data.claude_servers_migrated`) so are the Claude Code user-scope servers they wrote. Railway's key also feeds the
-  Railway tab. Logos from Simple Icons, else the site's icon.
+- Railway's key also feeds the Railway tab. Integration logos from Simple Icons, else the site's icon.
 - Settings has a project picker: any project's settings, integrations and history, not only the open one's.
-- Home → Configuration: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
-  conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
-  its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same
-  port 9129, sign-in from the container's environment) and a live Console (`tail -F` of its logs in a PTY; a terminal
-  with an empty project id opens in the home folder). The set-up (`hermes_set_up`, also at install) writes AVA's
-  orchestrator SOUL.md over Hermes's stock one only, and BOOTSTRAP.md once (the first meeting: Hermes asks the user
-  about themselves, saves USER.md entries, deletes the file; Hermes's own profile offer is off), disables unrelated
-  skills, default plugins, kanban and computer use, installs `gh` in the volume and signs it in (`gh auth login --with-token`, in its home and in its terminal's
-  `HERMES_HOME/home`): Hermes keeps secrets such as `GH_TOKEN` out of its tools' environment.
 - Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
   (`sessions.resume.*`).
 - Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.
@@ -256,7 +380,6 @@ the traffic lights sit at (20, 22) in a 44px bar.
 - Link a GitLab account too, with the same picker.
 - Service kinds (web, API, worker, DB) and environments.
 - Project overview page: health of every service at a glance.
-- Hook agents (Hermes, `docker-compose.yml`) to a service.
 
 ## Code tab, palette, appearance (December 2026)
 
@@ -273,5 +396,4 @@ the traffic lights sit at (20, 22) in a 44px bar.
 - **settings.json** in the app data dir holds the settings; AVA reads it again every 2 s while in front, comments
   allowed. Keep-awake and agent settings still live in `ava.json`.
 - The window saves its size and place as it moves (a `tauri dev` rebuild kills the app); the open page is remembered.
-- Next: internal browser and HTML preview server, Discord rich presence (vscord-like), the Hermes orchestrator on Home,
-  the global task-board MCP.
+- Next: internal browser and HTML preview server, Discord rich presence (vscord-like), the global task-board MCP.

@@ -1,4 +1,4 @@
-import { getOriginalDoc } from '@codemirror/merge';
+import { getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -8,6 +8,7 @@ import {
   Eye,
   FileSearch,
   GitCompare,
+  GitMerge,
   Globe,
   MessagesSquare,
   Smartphone,
@@ -20,6 +21,8 @@ import {
   X,
   Pin,
   PinOff,
+  Loader2,
+  Puzzle,
 } from 'lucide-react';
 import {
   type CSSProperties,
@@ -34,6 +37,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
@@ -45,22 +49,45 @@ import {
   type Bot,
   ENCODINGS,
   type FileContent,
+  type LineChange,
   type Project,
   api,
   errorMessage,
+  logFailure,
 } from '@/lib/api';
-import { setSetting, useSettingValue } from '@/lib/appearance';
+import {
+  INLINE_BLAME_KEY,
+  inlineBlameOn,
+  MARKDOWN_VIEW_KEY,
+  setSetting,
+  useInlineBlame,
+  useSettingValue,
+} from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
+import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
+import { parseConflicts, resolveAll } from '@/lib/conflicts';
+import { goToConflict } from '@/lib/conflictView';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import type { GhostSource } from '@/lib/ghostText';
+import { goToChange, gutterChanges, showBlameCard } from '@/lib/gitGutter';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { selectedChanges } from '@/lib/hunks';
 import { languageName } from '@/lib/languages';
-import { type LspSession, setLspOpener } from '@/lib/lsp';
+import {
+  dismissInstall,
+  installServer,
+  installState,
+  installsChanged,
+  isDismissed,
+  type LspSession,
+  onInstalls,
+  setLspOpener,
+} from '@/lib/lsp';
 import {
   browserGo,
   ideAtMention,
@@ -73,12 +100,14 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
+import { notify } from '@/lib/notify';
 import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { agentName } from '@/lib/shared';
+import { focusedEditor, trackFileView } from '@/lib/symbols';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -92,14 +121,16 @@ import {
   type SplitDirection,
 } from '@/lib/useEditor';
 import { useMemberBot } from '@/lib/workforce';
+import { setEditTarget } from '@/lib/workspaceEdit';
 
 import { AgentMark } from './AgentMark';
-import { AvaBot } from './AvaBot';
+import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
+import { ChangesBody, MergeBody } from './GitViews';
 import { MarkdownPreview } from './MarkdownPreview';
 import { type MenuItem, useOverlay } from './Overlay';
 import { proposalReview } from './ProposalReview';
@@ -206,6 +237,26 @@ export function CodeView({
     });
     return () => setLspOpener(null);
   }, [visible, root, editor]);
+  // A server's edit of other files (a quick fix, organize imports): open tabs change in place, unsaved work kept;
+  // the rest on disk.
+  const buffersNow = useRef(buffers);
+  buffersNow.current = buffers;
+  useEffect(() => {
+    if (!visible || !root) return undefined;
+    const relative = (path: string) => (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null);
+    setEditTarget({
+      text: (path) => {
+        const rel = relative(path);
+        return rel === null ? null : (buffersNow.current.get(rel)?.text ?? null);
+      },
+      setText: (path, text) => {
+        const rel = relative(path);
+        if (rel !== null) editor.edit(rel, text);
+      },
+      apply: (operations) => api.lspApplyEdit(project.id, operations),
+    });
+    return () => setEditTarget(null);
+  }, [visible, root, editor, project.id]);
   useEffect(() => {
     if (!visible || !root) return undefined;
     return onIdeOpenFile((path) => {
@@ -228,7 +279,7 @@ export function CodeView({
   const copilotCompletes = ai.completion?.provider === 'github-copilot';
   // Copilot's server takes seconds to start: started with the Code tab, not at the first suggestion.
   useEffect(() => {
-    if (visible && copilotCompletes) void api.aiWarmUp().catch(() => {});
+    if (visible && copilotCompletes) void api.aiWarmUp().catch(logFailure('Couldn’t warm up the completions'));
   }, [visible, copilotCompletes]);
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
@@ -299,7 +350,7 @@ export function CodeView({
     // Closing a diff rejects it: Claude Code stops waiting.
     if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
     // A working tree diff edits its file: the same question as closing the file.
-    const file = path.startsWith('changes:') ? path.slice(8) : path;
+    const file = path.startsWith('changes:') || path.startsWith('merge:') ? path.slice(path.indexOf(':') + 1) : path;
     // A file another group, or another tab, still shows loses nothing.
     const elsewhere =
       editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path)) ||
@@ -320,13 +371,10 @@ export function CodeView({
     editor.close(path, at);
   }
 
-  const [mdMode, setMdMode] = useState<MarkdownMode>(() => {
-    const saved = localStorage.getItem('ava.markdown.mode');
-    return saved === 'code' || saved === 'preview' ? saved : 'split';
-  });
+  const savedMdMode = useSettingValue(MARKDOWN_VIEW_KEY);
+  const mdMode: MarkdownMode = savedMdMode === 'code' || savedMdMode === 'preview' ? savedMdMode : 'split';
   function showMarkdown(mode: MarkdownMode) {
-    setMdMode(mode);
-    localStorage.setItem('ava.markdown.mode', mode);
+    void setSetting(MARKDOWN_VIEW_KEY, mode);
   }
   const fileActive = active !== null && isFilePath(active);
   useEffect(() => {
@@ -378,9 +426,106 @@ export function CodeView({
       'splitRight',
       'splitDown',
       'sendToClaude',
+      'quickFix',
+      'organizeImports',
+      'fixAll',
+      'nextConflict',
+      'previousConflict',
+      'acceptAllCurrent',
+      'acceptAllIncoming',
+      'openMergeEditor',
+      'nextChange',
+      'previousChange',
+      'stageSelectedRanges',
+      'blameLine',
+      'toggleInlineBlame',
     ],
     (id) => {
       if (!visible) return;
+      if (id === 'nextChange' || id === 'previousChange') {
+        const view = focusedEditor();
+        const step = id === 'nextChange' ? 1 : -1;
+        // A file: its changes against the index; a diff tab: its chunks.
+        const moved =
+          view &&
+          (goToChange(view, step) ||
+            (getChunks(view.state) !== null && (step === 1 ? goToNextChunk : goToPreviousChunk)(view)));
+        if (view && !moved) notify.info('No changes', 'This file matches what is staged.');
+        return;
+      }
+      if (id === 'toggleInlineBlame') {
+        void setSetting(INLINE_BLAME_KEY, !inlineBlameOn());
+        return;
+      }
+      if (id === 'openMergeEditor' && active && fileActive) {
+        editor.openMerge(active);
+        return;
+      }
+      if (id === 'stageSelectedRanges' && active && fileActive) {
+        const view = focusedEditor();
+        const changes = view ? gutterChanges(view.state) : null;
+        if (!view || !changes) return;
+        const doc = view.state.doc;
+        const picked = selectedChanges(
+          changes,
+          view.state.selection.ranges.map((r) => ({
+            from: doc.lineAt(r.from).number - 1,
+            to: Math.max(doc.lineAt(r.from).number, doc.lineAt(r.to).number),
+          })),
+        );
+        if (picked.length === 0) {
+          notify.info('Nothing to stage here', 'The selected lines have no changes against what is staged.');
+          return;
+        }
+        void api
+          .scmStageChanges(project.id, active, picked, doc.toString(), false)
+          .catch((error: unknown) => notify.error('Couldn’t stage the lines', error));
+        return;
+      }
+      if (id === 'blameLine' && active && fileActive) {
+        const view = focusedEditor();
+        if (!view) return;
+        if (dirty(buffers.get(active))) {
+          notify.info('Save the file first', 'Blame reads the lines of the file as saved.');
+          return;
+        }
+        const file = active;
+        const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+        void api.scmBlame(project.id, file, line).then(
+          (blame) => showBlameCard(view, blame, (b) => editor.openCommit(file, { hash: b.commit, subject: b.summary })),
+          (error: unknown) => notify.error('Couldn’t read who changed the line', error),
+        );
+        return;
+      }
+      if (id === 'nextConflict' || id === 'previousConflict') {
+        const view = focusedEditor();
+        if (view && fileActive && !goToConflict(view, id === 'nextConflict' ? 1 : -1)) {
+          notify.info('No merge conflicts', 'This file has no conflict markers left.');
+        }
+        return;
+      }
+      if ((id === 'acceptAllCurrent' || id === 'acceptAllIncoming') && active && fileActive) {
+        const text = buffers.get(active)?.text;
+        if (text != null) editor.edit(active, resolveAll(text, id === 'acceptAllCurrent' ? 'current' : 'incoming'));
+        return;
+      }
+      if (id === 'quickFix' || id === 'organizeImports' || id === 'fixAll') {
+        const view = focusedEditor();
+        if (!view || !fileActive) return;
+        if (id === 'quickFix') {
+          openCodeActions(view);
+          return;
+        }
+        const [kind, label] =
+          id === 'organizeImports'
+            ? ['source.organizeImports', 'imports to organize']
+            : ['source.fixAll', 'problems to fix'];
+        void runSourceAction(view, kind).then(
+          (ran) => !ran && notify.info(`No ${label}`, 'The language server has nothing to do in this file.'),
+          (error: unknown) => notify.error('Couldn’t run the action', error),
+        );
+        return;
+      }
       if (id === 'sendToClaude' && active && fileActive) {
         const filePath = `${root}/${active}`;
         const lines = lastSelection.current?.filePath === filePath ? lastSelection.current.lines : null;
@@ -399,6 +544,7 @@ export function CodeView({
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
       if (id === 'save' && active?.startsWith('changes:')) void saveAndReload(active.slice(8));
+      if (id === 'save' && active?.startsWith('merge:')) void saveAndReload(active.slice(6));
       if (id === 'closeEditor' && active) void close(active);
       if (id === 'nextEditor') editor.cycle(1);
       if (id === 'previousEditor') editor.cycle(-1);
@@ -430,7 +576,7 @@ export function CodeView({
     }
     for (const tab of tabs) {
       if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
-        void browserGo(tab.path, 'reload').catch(() => {});
+        void browserGo(tab.path, 'reload').catch(logFailure('Couldn’t reload the page'));
       }
     }
   }
@@ -484,7 +630,9 @@ export function CodeView({
     const kind = tab.agent as AgentKind;
     let conversation = tab.conversation ?? null;
     if (!conversation && kind === 'codex' && tab.started) {
-      conversation = await api.codexConversation(tab.workspace ?? root ?? '', tab.started).catch(() => null);
+      conversation = await api
+        .codexConversation(tab.workspace ?? root ?? '', tab.started)
+        .catch(logFailure('Couldn’t find the Codex conversation', null));
     }
     if (!conversation) return;
     await Promise.race([
@@ -655,6 +803,9 @@ export function CodeView({
   }
 
   const buffer = active ? buffers.get(active) : undefined;
+  // The open file's merge conflicts, counted in the status bar.
+  const bufferText = buffer?.text ?? null;
+  const conflictCount = useMemo(() => (bufferText ? parseConflicts(bufferText).length : 0), [bufferText]);
   const saved = buffer?.saved;
   const [lint, setLint] = useState<{ path: string; result: LintResult; running: boolean } | null>(null);
 
@@ -941,8 +1092,23 @@ export function CodeView({
                   key={shown.path}
                   projectId={project.id}
                   tab={shown}
-                  text={shown.staged ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
+                  text={shown.staged || shown.commit ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
                   onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
+                />
+              )}
+              {shown?.kind === 'merge' && (
+                <MergeBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  text={buffers.get(shown.file ?? '')?.text ?? null}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onSave={async () => {
+                    const target = shown.file ?? '';
+                    if (!dirty(buffers.get(target))) return true;
+                    return editor.save(target, false, await prepared(target));
+                  }}
                   onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
                 />
               )}
@@ -1099,7 +1265,7 @@ export function CodeView({
       {/* The file's state joins the window's quiet status line, as in the editors people know. */}
       {visible && active && buffer?.text !== null && buffer && (
         <StatusBarSlot>
-          <span className="flex min-w-0 items-center gap-3 px-1.5 whitespace-nowrap tabular-nums">
+          <span className="flex min-w-0 items-center gap-3 overflow-hidden px-1.5 whitespace-nowrap tabular-nums">
             {/* Saved is the quiet default; only unsaved changes say so. */}
             {dirty(buffer) && <span>Unsaved changes</span>}
             {editor.error && <span className="text-danger">{editor.error}</span>}
@@ -1113,6 +1279,16 @@ export function CodeView({
                 {formatError}
               </button>
             )}
+            {conflictCount > 0 && (
+              <button
+                type="button"
+                title="Go to the next merge conflict (⌥F7)"
+                onClick={() => runCommand('nextConflict')}
+                className="text-warning hover:underline"
+              >
+                {conflictCount === 1 ? '1 merge conflict' : `${conflictCount} merge conflicts`}
+              </button>
+            )}
             {many && <span>Group {focus + 1}</span>}
             {cursor && <span>{`Ln ${cursor.line}, Col ${cursor.column}`}</span>}
             {indents.get(active) && (
@@ -1120,10 +1296,7 @@ export function CodeView({
             )}
             {/* The finer details wait for a wide window: the line stays one line. */}
             <span className="hidden items-center gap-3 min-[1280px]:flex">
-              <ServerStatus
-                session={servers.get(active)}
-                onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
-              />
+              <ServerStatus session={servers.get(active)} />
               {buffer.encoding && (
                 <StatusSelect
                   label="Encoding, applied at the next save"
@@ -1566,7 +1739,7 @@ function FileBody({
   onInlineEdit: (view: EditorView) => void;
 }) {
   const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none';
-  const blameOn = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  const blameOn = useInlineBlame();
   // The staged text, read again when git's state moves (staging, a commit) or the window comes back.
   const [base, setBase] = useState<string | null>(null);
   const [baseRead, setBaseRead] = useState(0);
@@ -1594,6 +1767,14 @@ function FileBody({
       // Lines of the file as saved: no blame while it has unsaved changes.
       blame: blameOn && saved ? (line: number) => api.scmBlame(projectId, path, line) : null,
       onChanges: () => onOpenChanges(path),
+      // One change of the editor's text into the index; the gutter reads the staged text again after.
+      stage: (change: LineChange, text: string) =>
+        api.scmStageChanges(projectId, path, [change], text, false).then(
+          () => setBaseRead((n) => n + 1),
+          (error: unknown) => {
+            notify.error('Couldn’t stage the change', error);
+          },
+        ),
     }),
     [gitGutterOn, base, blameOn, saved, projectId, path, onOpenChanges],
   );
@@ -1610,8 +1791,19 @@ function FileBody({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
   const parts = path.split('/');
+  // The file's language server, for the notice offering to install a missing one.
+  const [server, setServer] = useState<LspSession | null>(null);
+  const onServer = useCallback(
+    (session: LspSession) => {
+      setServer(session);
+      onLsp(session);
+    },
+    [onLsp],
+  );
   // The proposal under review, answered as a whole from the path's row.
   const proposalView = useRef<EditorView | null>(null);
+  // This file's editor, for the explorer's Outline.
+  const fileViewRef = useRef<EditorView | null>(null);
   const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
   const answerAll = (how: 'accept' | 'reject') => {
     const view = proposalView.current;
@@ -1652,6 +1844,7 @@ function FileBody({
           </span>
         )}
       </nav>
+      {server?.kind === 'missing' && buffer?.text != null && <ServerNotice session={server} />}
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
       {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
       {buffer && (buffer.binary || buffer.tooLarge) && isImage(path) && (
@@ -1692,10 +1885,14 @@ function FileBody({
               complete={complete}
               onInlineEdit={onInlineEdit}
               lsp={projectId}
-              onLsp={onLsp}
+              onLsp={onServer}
               options={options}
               editorConfig={editorConfig}
               git={git}
+              onReady={(view) => {
+                trackFileView(path, view, fileViewRef.current);
+                fileViewRef.current = view;
+              }}
             />
           </div>
           {mode !== 'code' && !reviewing && (
@@ -1784,7 +1981,7 @@ function Empty({ canOpen, items }: { canOpen: boolean; items: MenuItem[] }) {
   return (
     <div className="grid flex-1 place-items-center overflow-y-auto p-6">
       <div className="flex w-full max-w-[340px] flex-col gap-4">
-        <AvaBot animation="sleep" size={56} className="mx-1.5" />
+        <AvaPet size={56} state="sleeping" interactive className="mx-1.5" />
         <p className="px-2.5 text-muted">
           {canOpen
             ? 'Open a file from the explorer, or start something here.'
@@ -1842,7 +2039,9 @@ function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'simulator') return 'Simulator';
   if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
-  if (tab.kind === 'diff') return tab.title || baseName(tab.file ?? tab.path);
+  if (tab.kind === 'diff' || tab.kind === 'merge' || (tab.kind === 'changes' && tab.commit)) {
+    return tab.title || baseName(tab.file ?? tab.path);
+  }
   return baseName(tab.path);
 }
 
@@ -1865,6 +2064,7 @@ function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | nu
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
   if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'merge') return <GitMerge className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -2136,89 +2336,6 @@ function DiffBody({
 }
 
 /**
- * A file's git changes, as VS Code's diff: the staged text against HEAD (read only), or the working tree against the
- * index, edited in place (the file's own buffer, ⌘S saves it) with a button on each change to revert it.
- */
-function ChangesBody({
-  projectId,
-  tab,
-  text,
-  onEdit,
-  onOpenFile,
-}: {
-  projectId: string;
-  tab: EditorTab;
-  /** The working tree's text (the file's buffer); null for staged changes or while it loads. */
-  text: string | null;
-  onEdit: (text: string) => void;
-  onOpenFile: () => void;
-}) {
-  const file = tab.file ?? '';
-  const staged = Boolean(tab.staged);
-  const [sides, setSides] = useState<{ original: string; staged: string | null; read: number } | null>(null);
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    let live = true;
-    // HEAD against the index for staged changes; the index against the working tree otherwise.
-    void Promise.all([api.scmShow(projectId, file, !staged), staged ? api.scmShow(projectId, file, true) : null]).then(
-      ([original, index]) => {
-        if (!live) return;
-        setSides((s) =>
-          s?.original === original && s.staged === index ? s : { original, staged: index, read: Date.now() },
-        );
-      },
-      () => live && setSides({ original: '', staged: staged ? '' : null, read: Date.now() }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [projectId, file, staged, version]);
-  // Staging or a commit elsewhere moves the index: read it again.
-  useEffect(() => watchFolder(projectId, (change) => change.git && setVersion((v) => v + 1)), [projectId]);
-  useEffect(() => {
-    const onFocus = () => setVersion((v) => v + 1);
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, []);
-  const modified = staged ? (sides?.staged ?? null) : text;
-  return (
-    <>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
-        <GitCompare className="size-4 shrink-0 text-muted" />
-        <span className="min-w-0 truncate">
-          <span className="font-medium">{file}</span>
-          <span className="text-muted">
-            {staged ? ' · staged changes, against HEAD' : ' · changes, against what is staged'}
-          </span>
-        </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <Button variant="ghost" onClick={onOpenFile}>
-            Open the file
-          </Button>
-        </div>
-      </div>
-      {sides === null || modified === null ? (
-        <SkeletonCode label={`Opening the changes to ${baseName(file)}`} />
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <CodeEditor
-            key={sides.read}
-            path={file}
-            text={modified}
-            original={sides.original}
-            readOnly={staged}
-            controls={staged ? 'none' : 'revert'}
-            reveal={null}
-            onChange={staged ? () => {} : onEdit}
-            onCursor={() => {}}
-          />
-        </div>
-      )}
-    </>
-  );
-}
-
-/**
  * A file outside the project's folder that a chat's agent read or wrote, read only under its full path: the backend
  * opens it only if the chat's transcript has it.
  */
@@ -2307,30 +2424,102 @@ function ImagePreview({ projectId, path }: { projectId: string; path: string }) 
   );
 }
 
-/** The file's language server in the status bar: its name, or a button that installs the missing one. */
-function ServerStatus({
-  session,
-  onInstall,
-}: {
-  session: LspSession | undefined;
-  onInstall: (name: string, install: string) => void;
-}) {
+/** Where the install of a language's server is, and whether its notice was put away: follows every step. */
+function useInstall(language: string | null) {
+  useSyncExternalStore(onInstalls, installsChanged);
+  const install = language ? installState(language) : undefined;
+  return {
+    state: install?.state ?? null,
+    message: install?.message ?? '',
+    dismissed: language ? isDismissed(language) : false,
+  };
+}
+
+/**
+ * A file whose language server is missing: a quiet line over the code offering to install it into AVA's own folder,
+ * never a modal. Its progress and failures show in place; "Not now" puts it away until AVA restarts.
+ */
+function ServerNotice({ session }: { session: Extract<LspSession, { kind: 'missing' }> }) {
+  const install = useInstall(session.language);
+  if (install.state === 'done' || (install.dismissed && install.state !== 'running')) return null;
+  const blocked = session.plan.blocked;
+  return (
+    <div
+      role="status"
+      className="flex h-8 shrink-0 items-center gap-2 border-y border-border bg-plate-2 px-4 text-xs text-muted"
+    >
+      {install.state === 'running' ? (
+        <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-text motion-reduce:animate-none" />
+      ) : (
+        <Puzzle className={`size-3.5 shrink-0 ${install.state === 'failed' ? 'text-danger' : 'text-faint'}`} />
+      )}
+      <span className={`min-w-0 flex-1 truncate ${install.state === 'failed' ? 'text-danger' : ''}`}>
+        {noticeText(session, install)}
+      </span>
+      {install.state !== 'running' && !blocked && (
+        <Button
+          className="h-6 px-2 text-xs"
+          title={`Installs into AVA’s own folder, not globally (${session.plan.how})`}
+          onClick={() => void installServer(session.language, session.name)}
+        >
+          {install.state === 'failed' ? 'Retry' : 'Install'}
+        </Button>
+      )}
+      {install.state !== 'running' && (
+        <Button
+          variant="ghost"
+          className="h-6 px-2 text-xs"
+          title={`Turn it off for good in settings.json: "languageServers.${session.language}": false`}
+          onClick={() => dismissInstall(session.language)}
+        >
+          Not now
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function noticeText(
+  session: Extract<LspSession, { kind: 'missing' }>,
+  install: { state: string | null; message: string },
+) {
+  if (install.state === 'running') return install.message;
+  if (install.state === 'failed') return `Couldn’t install ${session.name}: ${install.message}`;
+  if (session.plan.blocked) return `No ${session.label} language server. ${session.plan.blocked}`;
+  return `No ${session.label} language server: install ${session.name} for completions, problems and quick fixes.`;
+}
+
+/** The file's language server in the status bar: its name, its install as it runs, or a button that installs it. */
+function ServerStatus({ session }: { session: LspSession | undefined }) {
+  const install = useInstall(session?.kind === 'missing' ? session.language : null);
   if (session?.kind === 'ready') {
     return (
-      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename">
+      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename, ⌘. for quick fixes">
         {session.name}
       </span>
     );
   }
+  if (session?.kind === 'off') {
+    return <span title={`Turned off in settings.json (languageServers)`}>{session.label}: no server</span>;
+  }
   if (session?.kind !== 'missing') return null;
+  if (install.state === 'running') {
+    return (
+      <span className="flex items-center gap-1.5" title={install.message}>
+        <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
+        Installing {session.name}
+      </span>
+    );
+  }
+  if (session.plan.blocked) return <span title={session.plan.blocked}>No {session.name}</span>;
   return (
     <button
       type="button"
-      title={`No ${session.name} on this ${MACHINE}: runs “${session.install}” in a terminal; reopen the file after`}
-      onClick={() => onInstall(session.name, session.install)}
-      className="text-accent-text hover:underline"
+      title={`No ${session.name} on this ${MACHINE}: installs it into AVA’s own folder (${session.plan.how})`}
+      onClick={() => void installServer(session.language, session.name)}
+      className={`hover:underline ${install.state === 'failed' ? 'text-danger' : 'text-accent-text'}`}
     >
-      Install {session.name}
+      {install.state === 'failed' ? `Retry installing ${session.name}` : `Install ${session.name}`}
     </button>
   );
 }

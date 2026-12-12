@@ -83,21 +83,23 @@ import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
 import { BrowserSettings } from './BrowserSettings';
 import { CommitSettings, CommitWriting } from './CommitSettings';
+import { CompanionSettings } from './companion/CompanionSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { EditorSettings } from './EditorSettings';
+import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubMark } from './GitHubMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
+import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
 import { useOverlay } from './Overlay';
-import { CompanionSettings } from './pets/CompanionSettings';
 import { ProjectHistory } from './ProjectHistory';
 import { ProjectLogo } from './ProjectLogo';
 import { RailwayLink } from './RailwayView';
 import { Card, FieldSelect, Row, Section, Toggle, ToggleRow, save } from './SettingsParts';
-import { ShortcutSettings } from './ShortcutSettings';
 import { SimulatorSettings } from './SimulatorSettings';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
+import { SyncAccountRow, useSyncSession } from './SyncSignIn';
 import { Tabs } from './Tabs';
 import { TerminalSettings } from './TerminalSettings';
 import { Button, IconButton, Input } from './ui';
@@ -205,23 +207,26 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'companion',
         label: 'Companion',
-        detail: 'The pet in the corner, and the ones your agents bring.',
+        detail: 'AVA in the corner, and what it does.',
         icon: PawPrint,
-        keywords: 'pet petdex buddy mascot',
+        keywords: 'pet buddy mascot ava animation',
         settings: [
-          'Show the companion|pet corner',
+          'Show the companion|corner',
           'Size',
-          'Pets|petdex install favourites star gallery',
-          "Agents' pets|team members",
+          'What AVA does|states animations coding reading sleeping',
+          "Agents' AVAs|team members",
         ],
       },
       {
         id: 'shortcuts',
-        label: 'Shortcuts',
-        detail: 'Every command and its keys. Saved in keybindings.json.',
+        label: 'Keyboard',
+        detail: 'Every command and its keys, VS Code’s keymap imported. Saved in keybindings.json.',
         icon: Keyboard,
-        keywords: 'keybindings hotkeys keys keyboard',
-        settings: ['Keyboard shortcuts|keybindings.json'],
+        keywords: 'keybindings hotkeys keys keyboard shortcuts vscode cursor keymap when record conflicts',
+        settings: [
+          'Keyboard shortcuts|keybindings.json record change remove reset conflicts',
+          'Import from VS Code|cursor windsurf keybindings.json keymap',
+        ],
       },
     ],
   },
@@ -254,6 +259,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Claude Code permissions',
           'Codex permissions|approvals sandbox',
           'Play a sound when an agent finishes|chime notification sound',
+          'Notify me when something needs me|inbox notifications macos alert',
+          'Count on the Dock icon|inbox badge dock',
           'Resource watchdog|cpu memory ram swap queue overload',
           'Hold agent starts when resources run short|watchdog queue',
           'Most agents at once|concurrent limit max',
@@ -429,7 +436,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         detail: 'Services every project can connect to.',
         icon: Plug,
         keywords:
-          'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
+          'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens',
         settings: [],
       },
       {
@@ -634,7 +641,7 @@ export function SettingsModal({
               label: 'Integrations',
               detail: 'The services this project connects to, and their keys.',
               icon: Plug,
-              keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes`,
+              keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens`,
               settings: [],
             },
             {
@@ -776,42 +783,44 @@ export function SettingsModal({
           >
             {/* A hair of room at the top, so a selected card's ring is never cut. */}
             <div className={`px-8 pt-1 pb-8 ${current?.columns ? PAGE_COLUMNS : 'flex flex-col gap-8'}`}>
-              {section === 'project' && chosen && (
-                <ProjectSettingsPage
-                  project={chosen}
-                  agents={agents}
-                  onLeft={onClose}
-                  onRepos={(id, request) => {
-                    onClose();
-                    onRepos(id, request);
-                  }}
-                />
-              )}
-              {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
-              {section === 'history' && chosen && <ProjectHistory project={chosen} />}
-              {section === 'allIntegrations' && <IntegrationsSettings project={null} />}
-              {section === 'general' && <GeneralSettings />}
-              {section === 'appearance' && <AppearanceSettings />}
-              {section === 'companion' && <CompanionSettings projects={projects} />}
-              {section === 'shortcuts' && <ShortcutSettings />}
-              {section === 'agents' && <AgentSettings agents={agents} />}
-              {section === 'sessions' && <SessionSettings />}
-              {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
-              {section === 'integrations' && <BoardsMcp projects={projects} />}
-              {section === 'editor' && <EditorSettings />}
-              {section === 'ai' && <AiSettings />}
-              {section === 'terminal' && <TerminalSettings />}
-              {section === 'git' && <GitSettings />}
-              {section === 'gitmoji' && <CommitSettings />}
-              {section === 'browser' && <BrowserSettings />}
-              {section === 'simulator' && <SimulatorSettings />}
-              {section === 'dictation' && <DictationSettings />}
-              {section === 'accounts' && <GitHubSettings github={github} />}
-              {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
-              {section === 'discord' && <DiscordSettings />}
-              {section === 'updates' && <UpdateSettings />}
-              {section === 'patchNotes' && <PatchNotes />}
-              {section === 'about' && <About />}
+              <ErrorBoundary label={current?.label ?? 'This page'}>
+                {section === 'project' && chosen && (
+                  <ProjectSettingsPage
+                    project={chosen}
+                    agents={agents}
+                    onLeft={onClose}
+                    onRepos={(id, request) => {
+                      onClose();
+                      onRepos(id, request);
+                    }}
+                  />
+                )}
+                {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
+                {section === 'history' && chosen && <ProjectHistory project={chosen} />}
+                {section === 'allIntegrations' && <IntegrationsSettings project={null} />}
+                {section === 'general' && <GeneralSettings />}
+                {section === 'appearance' && <AppearanceSettings />}
+                {section === 'companion' && <CompanionSettings projects={projects} />}
+                {section === 'shortcuts' && <KeyboardSettings />}
+                {section === 'agents' && <AgentSettings agents={agents} />}
+                {section === 'sessions' && <SessionSettings />}
+                {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
+                {section === 'integrations' && <BoardsMcp projects={projects} />}
+                {section === 'editor' && <EditorSettings />}
+                {section === 'ai' && <AiSettings />}
+                {section === 'terminal' && <TerminalSettings />}
+                {section === 'git' && <GitSettings />}
+                {section === 'gitmoji' && <CommitSettings />}
+                {section === 'browser' && <BrowserSettings />}
+                {section === 'simulator' && <SimulatorSettings />}
+                {section === 'dictation' && <DictationSettings />}
+                {section === 'accounts' && <GitHubSettings github={github} />}
+                {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
+                {section === 'discord' && <DiscordSettings />}
+                {section === 'updates' && <UpdateSettings />}
+                {section === 'patchNotes' && <PatchNotes />}
+                {section === 'about' && <About />}
+              </ErrorBoundary>
             </div>
           </div>
         </div>
@@ -1794,6 +1803,12 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
   // What each request is approved as.
   const [approveAs, setApproveAs] = useState<Record<string, SharedRole>>({});
   const local = !project.shared;
+  const syncServer = (project.shared?.server ?? server ?? defaultServer).trim();
+  const [login, setLogin] = useSyncSession(syncServer, shared?.signIn);
+  const signedIn = (next: string | null) => {
+    setLogin(next);
+    refreshShared(project.id);
+  };
   useEffect(() => {
     if (!local) return;
     let alive = true;
@@ -1842,11 +1857,12 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
               onChange={(e) => setServer(e.target.value)}
             />
           </Row>
+          <SyncAccountRow server={url} login={login} onLogin={signedIn} />
         </div>
         <div className="flex items-center gap-3">
           <Button
             variant="secondary"
-            disabled={busy || !url}
+            disabled={busy || !url || !login}
             onClick={() => void act(() => api.shareProject(project.id, url), 'Couldn’t share the project')}
           >
             <Users className="size-4" />
@@ -1883,6 +1899,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </Row>
+        {project.shared && <SyncAccountRow server={project.shared.server} login={login} onLogin={signedIn} />}
         {shared?.collectsUsage && (
           <Row
             label="Agents’ usage"

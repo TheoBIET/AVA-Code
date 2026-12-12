@@ -20,6 +20,145 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.4 (2026-12-12)
+
+### New
+
+- **Code: your VS Code keys**: `keybindings.json` takes VS Code's format (`key`, `command`, `when`, `-command`), with 156 of its commands understood, and every key inside the editor can be changed. Settings › Keyboard: search, changed keys, conflicts, record a key, and Import from VS Code, Cursor or Windsurf (with what AVA has no equivalent for).
+- **Code: VS Code themes**: import one installed in VS Code, Cursor or Windsurf, or a theme's JSON; its colours and syntax highlighting carry over.
+- **Code: tests**: Vitest, Jest, pytest and cargo test are found and listed in the explorer's Tests section; run all, a file or one test (▶ in the gutter), re-run the failed ones, see a failure's message and jump to its line.
+
+### Improved
+
+- **Shared boards never drop your edits**: when the local sync state is missing or out of date (a restored backup, a project joined elsewhere), a field that differs keeps your value and asks: Keep mine or Take the server's; a task the server doesn't have is sent, never deleted. A reorder made offline survives the reconnection.
+
+## 0.7.0-exp.3 (2026-12-12)
+
+### New
+
+- **CI on the board**: the checks of an agent's pull request show on its task card (a dot on the PR chip: running, passing, failing; "Ready to merge" once it passes in review), in the task (each check, with its link) and on the session in the sidebar. AVA asks GitHub through `gh`, more often while checks run, rarely once settled, and barely while AVA is behind.
+- **Failures go back to the agent**: a failing pull request lands in the inbox with **Fix it**, which sends the failing step's log to the agent's terminal, or starts it headless on the PR's branch. An automation "When CI fails on a task's pull request" does it on its own, at most 3 times per commit.
+- **Code: git in the gutter**: change bars where the file differs; click one for its diff with Stage and Revert, ⌥F5 to the next change. Source control's diff stages or reverts a change, or selected lines.
+- **Code: history**: the open file's Timeline, who changed the line at the end of the cursor's line (`git.blame.inline`), and a commit graph in Source control.
+- **Code: merge editor**: current, result and incoming side by side, an arrow per block, Mark resolved.
+- **Code: Outline** of the open file's symbols in the explorer.
+
+## 0.7.0-exp.2 (2026-12-12)
+
+### Breaking
+
+- **Hermes is gone.** Its pages are now your own Claude Code or Codex: Home › Chat talks to the agent you pick (account, folder, model), keeps its conversations and resumes them; that agent is the team's lead, with every project's board and the memory, and starts and stops team members. Dashboard joined Overview; Hermes jobs and Logs are Automations and their runs; Configuration is in Settings. The Telegram and Discord connectors went with it. The `ava-hermes` Docker container is no longer used: stop it with `docker stop ava-hermes`.
+- The memory's consolidation is AVA's nightly automation; the vault's writer is now `curator`, and the lead is `lead` (old notes and messages addressed to `hermes` still load).
+
+## 0.7.0-exp.1 (2026-12-12)
+
+### New
+
+- **Inbox**: everything waiting on you across your projects in one list on Home (⇧⌘I): an agent asking a permission or a question, one that stopped or failed, work to review, a blocker, a mention. Decide, Defer (later today, tomorrow, next week, a time) or Redirect (re-brief the agent), with j/k and d/f/r. A macOS notification when something new arrives while AVA is behind, and the count on the Dock icon (both can be turned off in Settings › Sessions).
+- **Automations**: AVA starts your own Claude Code or Codex on its own, headless, on your subscription (API keys are left out unless you say so): every day, on some days, every few hours, or when a task enters a column, gets a pull request or is created. In each project and on Home, with each run's status, cost and transcript.
+- **The memory consolidates itself**: a built-in nightly automation has your agent sort the vault's inbox and fill each project's MEMORY.md, the job Hermes did.
+- **Code: language servers installed for you**: open an HTML, CSS, JSON, YAML, PHP, C/C++, Java or C# file (and TypeScript, Python, Rust, Go) and AVA offers to install its language server, in its own folder. JSON files get their schemas.
+- **Code: quick fixes**: a lightbulb on the line, ⌘. for the list, "Quick fix…" on a problem, auto-imports when a completion is accepted, Organize imports (⌥⇧O) and Fix all in ⌘K.
+- **Code: merge conflicts**: each side tinted, Accept current, incoming, both or base above it, Compare, ⌥F7 to the next one, a count in the status bar; Source control lists conflicted files with Mark resolved.
+
+## 0.6.0 (2026-12-12)
+
+AVA comes alive: the app's icon, your companion and every agent are now AVA, in 3D. Everything tried on the
+experimental channel since 0.5.0.
+
+### Breaking
+
+- **Shared boards: sign in to the sync server once.** AVA no longer sends your GitHub token to the server: a shared
+  board asks you to sign in with GitHub (a code to enter on github.com), and the server keeps its own session.
+- **Agents outside AVA**: AVA's boards and editor tools now need a local key. AVA adds it to Claude Code's and Codex's
+  settings at launch; restart a Claude Code or Codex session that was already open. Another MCP client copies the
+  header from Settings › Agents.
+- **Hermes is gone** from AVA; the shared memory vault stays.
+
+### New
+
+- **AVA in 3D, everywhere**: the "A" logo and the flat icons are gone. AVA is the app icon (Dock, Finder), the Home
+  button, About, the console and Discord's rich presence, which shows the AVA you picked.
+- **Customize AVA**: 56 bodies, 16 eyes, 20 backgrounds and 105 accessories (hats, headphones, AirPods, hoodies, shirts,
+  glasses, a laptop, a book…), 48 ready-made AVAs, colour variants as swatches, and a builder with a large live preview,
+  categories, search and Randomize.
+- **AVA pets**: every agent has its own AVA, dressed in its Team page (or an uploaded image); one not dressed yet gets a
+  look of its own. Each AVA follows what its agent does, in 16 states (coding with a laptop, reading a book, thinking,
+  needs you, review, failed, sleeping, celebrating…), in Team, on the board, in chat, on Home and in the Room. The Codex
+  pets, Petdex and the Face and Emoji avatars are gone.
+- **The companion is AVA**: yours walks along the bottom, sits, naps, can be picked up and dropped, and asks for you
+  only while an agent really does. The launch screen shows AVA alive, without a white background.
+- **Views your way**: drag a project's or Home's views to reorder them, hide the ones a project does not need
+  (right-click › Hide, or Customize views). ⌃1…⌃9 open them in the order listed.
+- **New task opens the task dialog** with every field, and "Create another" to add several in a row.
+- **Task sizes**: estimates are T-shirt sizes, XS to XL; a parent adds up its sub-tasks' sizes, shown in the column
+  headers. Sub-task and checklist progress is a thin bar along the card's edge.
+- **Agents keep your projects folder clean**: they are told to put worktrees in `~/ava/sessions/<project>/` and scratch
+  files in `~/ava/var/<project>/`; a project's sessions offer to move worktrees left beside the repository into
+  `~/ava`.
+
+### Improved
+
+- **Settings, wider**: every page uses the larger dialog, sections side by side when there is room; Appearance,
+  Usage, Gitmoji, Services, Updates and GitHub were laid out again.
+- **Your data is safer**: a daily backup (a week of them), a damaged file comes back from the latest backup, and two
+  AVAs open at once no longer overwrite each other's changes.
+- **A part that breaks stays in its corner**: an error in one view shows "Try again" there instead of a blank window;
+  errors are written to `~/Library/Logs/dev.theobiet.ava/ava.log`.
+- **Quieter in the background**: live readings pause while AVA is not in front.
+- **No orchestrator opening by itself** when a project opens.
+
+### Fixed
+
+- Agents to resume after a restart are only the ones you left: AVA no longer offers agents of projects you had not
+  opened, at every launch.
+- The companion no longer shows "Needs you" all the time.
+- Memory notes are no longer rewritten when opened; tables show in every Markdown field.
+
+## 0.6.0-exp.10 (2026-12-12)
+
+- **Code tab fixed**: since 0.6.0-exp.6 the editor showed its line numbers stacked and no text in the app (the launch screen's styles made the app refuse the editor's own). It is back, and so are the styles other parts add as they load.
+- AVA's log writes out what a failed background call said, instead of "[object Object]".
+
+## 0.6.0-exp.9 (2026-12-12)
+
+- **The companion lets go**: it showed "Needs you" all the time, kept there by an agent's question from long ago, a blocked member, or a member no agent runs any more. It now asks for you only while a chat asks something or a running agent has just asked, and it naps after twenty quiet minutes.
+
+## 0.6.0-exp.8 (2026-12-12)
+
+- **A cleaner AVA kit**: hoodies reshaped, headphone bands fitted to the head, the astronaut helmet clears the tail, the overalls' straps reach the body; new AirPods Pro and a sage button-down shirt, with their colour swatches in the builder.
+- **Agents keep your projects folder clean**: every agent AVA starts (Claude Code, Codex) is told to put its worktrees in `~/ava/sessions/<project>/` and its screenshots and scratch files in `~/ava/var/<project>/`, never next to the repository.
+- **Move a worktree into ~/ava**: a project's sessions offer to move worktrees left beside the repository into `~/ava/sessions/<project>/` (`git worktree move`); sessions and tabs follow. One locked or open in a terminal stays, and says why. Orca's and Claude Code's own worktrees are left alone.
+
+## 0.6.0-exp.7 (2026-12-12)
+
+### Breaking
+
+- **Shared boards: sign in to the sync server once.** AVA no longer sends your GitHub token to the server: a shared board asks you to sign in with GitHub (a code to enter on github.com), and the server keeps its own session. Servers updated with this version refuse older AVAs (0.5 and earlier 0.6 pre-releases).
+- **Agents outside AVA**: AVA's boards and editor tools now need a local key. AVA adds it to Claude Code's and Codex's settings at launch; restart a Claude Code or Codex session that was already open. Another MCP client copies the header from Settings › Agents.
+
+### New
+
+- **Task sizes**: estimates are T-shirt sizes, XS to XL, instead of hours; a parent adds up its sub-tasks' sizes as points, shown in the column headers. Existing estimates became sizes.
+- **Progress on the card's edge**: sub-tasks and checklist progress is a thin bar along the bottom of cards and list rows (the numbers on hover).
+- **Agents fill in tasks**: they are told what a task is missing (size, tags, assignees…), take the tasks they start, and sub-tasks get their parent's tags.
+
+### Improved
+
+- **Your data is safer**: AVA keeps a backup of its data every day (a week of them); a damaged file comes back from the latest backup; two AVAs open at once (the app and a dev build) no longer overwrite each other's changes; fields from a newer AVA are kept.
+- **A part that breaks stays in its corner**: an error in one view or tab shows a "Try again" there instead of a blank window.
+- **A log for when things go wrong**: `~/Library/Logs/dev.theobiet.ava/ava.log`, with errors that used to vanish; a few failures you trigger (opening a link, Simulator, Finder) now say so.
+- **Quieter in the background**: status bar readings, Docker, usage and other live views pause while AVA is not in front; shared boards stay idle while nothing changes.
+- **Shared boards** keep the changes the server refused, and everything they need, across a restart.
+- Markdown view, the list's columns and the Simulator's device are now settings (settings.json), kept with your other preferences.
+
+## 0.6.0-exp.6 (2026-12-12)
+
+- **AVA pets**: every agent has its own AVA, dressed from the 3D kit in its Team page (an AVA tab with Customize and Another, or an uploaded image). One not dressed yet gets a look of its own that stays. The Codex pets, Petdex and the Face and Emoji avatars are gone.
+- **16 states**: idle, walking, jumping, waving, happy, sad, crying, coding (laptop), reading (book), thinking, needs you, review, failed, sleeping, celebrating; each AVA follows what its agent does, in Team, on the board, in chat, on Home and in the Room (coding at the desks, reading in the library, sleeping in the dormitory).
+- **The companion is AVA**: your app icon's AVA (or one of its own in Settings › Companion) walks along the bottom, sits, naps, can be picked up and dropped, and follows your agents' mood. Settings › Companion shows every state and each agent's AVA.
+- **Launch screen**: AVA alive, without the white background.
+
 ## 0.6.0-exp.5 (2026-12-12)
 
 - **Settings use their width**: every page fills the wider dialog, its sections side by side when there is room (General, Sessions, Editor, AI completion, Terminal, Git, Browser, Simulator, Dictation, Discord…), one column when the window is small.

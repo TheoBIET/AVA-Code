@@ -12,6 +12,7 @@ import {
 import { api, type ChatProcess, type Project } from '@/lib/api';
 import type { ChatRow } from '@/lib/chatRows';
 import { baseName, formatBytes } from '@/lib/format';
+import { foregroundInterval } from '@/lib/interval';
 import { native } from '@/lib/native';
 import { keyOf } from '@/lib/tasks';
 
@@ -91,7 +92,7 @@ export function ChatSidePanel({
   visible: boolean;
   onJump: (tool: string) => void;
   onOpenFile: (path: string) => void;
-  /** The tabs it has: Hermes's chat has its activity alone. */
+  /** The tabs it has: Home's chat has no changes. */
   tabs?: Tab[];
   /** What `cost` is the cost of: the last turn, or the whole conversation. */
   costLabel?: string;
@@ -382,10 +383,10 @@ function Processes({ process, running, live }: { process: number | null; running
         () => alive && setFailed(true),
       );
     void read();
-    const timer = window.setInterval(() => void read(), 2000);
+    const stop = foregroundInterval(() => void read(), 2000);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [live, id]);
 

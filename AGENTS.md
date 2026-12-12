@@ -20,13 +20,14 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `integrations/`: connections to services by API key, for every
   project or one (`mod.rs`: keys in the keychain, inherited and overridden, shown after Touch ID; `catalog.json`: the
   services and the MCP server each offers; `servers.rs`: adding them to a project's `.mcp.json` from its MCP tab, and
-  Codex's `-c`; `hermes.rs`: global ones given to Hermes, its server and its terminal's keys), `mcp.rs`: the project's
+  Codex's `-c`), `mcp.rs`: the project's
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
   branch of their own, where agents work),
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
-  `user_settings.rs`: `settings.json`, the user's settings as a file, and the Mac's fonts, `terminal.rs`: terminals
+  `user_settings.rs`: `settings.json` and `keybindings.json` (VS Code's format; VS Code's, Cursor's and Windsurf's
+  read for import), the user's settings as files, and the Mac's fonts, `terminal.rs`: terminals
   (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
   `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
@@ -35,7 +36,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `cursor.rs`: Cursor through `cursor-agent`, `copilot.rs`: GitHub Copilot through its official language server (LSP
   ghost text, ACP for Ctrl+K), `ide.rs`: AVA as Claude Code's IDE (lock file in `~/.claude/ide`, WebSocket MCP:
   open file, selection, diagnostics, ⌥⌘K @-mentions, and `openDiff`: Claude's edits shown as a diff tab to accept or reject;
-  the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); an agent sends its project as a
+  the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `inbox.rs`: the "needs you" inbox (items derived from events, tasks and messages; snoozes and dismissals stored), `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); every request to 9130 carries
+  AVA's local token (`X-Ava-Token`, kept in `local-token` in the app data dir); an agent sends its project as a
   bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings;
   the project's orchestrator session runs as `AVA_MEMBER_ID=orchestrator` and starts members (`start_member`, handled
   by the UI through the `member-run` event and `lib/memberRuns.ts`),
@@ -46,21 +48,32 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   from the repo's CSS, React/HTML codegen, the `design_*` MCP tools on `127.0.0.1:9130/mcp`, screenshots through the UI),
   its UI in `components/design/` and `lib/design/`, and the agent skill `skills/ava-design`,
   `ava_skills.rs`: AVA's own agent skills (`skills/` at the root), installed for Claude Code and Codex,
-  `memory.rs`: the agents' shared memory, an Obsidian vault Hermes owns (layout from `src-tauri/vault/`, migrated from
-  the old `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told),
+  `runs.rs`: headless runs of the user's Claude Code (`claude -p`) or Codex (`codex exec`): stream into a record and a
+  transcript (`runs/<id>.jsonl`), timeout, retries, cancel, API keys stripped so the subscription is billed,
+  `automations.rs`: automations (a schedule or a board event starts a headless run; one scheduler thread, no polling),
+  the vault's nightly consolidation the first built-in one,
+  `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
+  `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
+  indexes written by the nightly consolidation, role `curator`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
-  `hermes.rs`: Hermes Agent installs in Docker (versions, overview, sessions, usage, model servers, the memory vault
-  mounted at `/vault` with its nightly consolidation, Telegram and Discord connectors, providers and keys, and AVA's
-  set-up: the Webapp in place of the old dashboard, `src-tauri/hermes/SOUL.md` and the first meeting
-  `src-tauri/hermes/BOOTSTRAP.md`, clutter off, the GitHub CLI), `stt.rs`: dictation
+  `home_chat.rs`: Home's chat, the conversations with the lead (the user's own Claude Code or Codex across every
+  project, `chat.rs` without a project, `X-AVA-Member: lead` on the boards), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
-  discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
-  `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
-  channel) and its GitHub releases as patch notes), `pets.rs`: the companion (Codex-format pets from `~/.codex/pets`
-  and petdex.dev's catalogue, favourites, a pet per agent and session, time spent with the companion). Team's Room (`components/room/`, three.js, its own chunk) shows a project's
-  agents' pets in a 3D office, in the room that matches their last event (`lib/room.ts`).
-- Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings); appearance (themes, fonts,
+  discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`), `lsp_servers.rs`: which server serves
+  a language and installing a missing one into the app data's `servers/`, `lsp_edits.rs`: a server's edits to files no
+  editor holds,
+  `scm_hunks.rs`: staging or unstaging a hunk or selected lines (a patch through `git apply --cached`),
+  `scm_history.rs`: a file's Timeline, blame, the commit graph and a commit's files (cached per HEAD),
+  `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
+  found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
+  channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
+  the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id
+  gives it (`seededAva`); `components/ava/` draws them (`AvaPet`, the animated `AvaRig`, `lib/avaState.ts` for its states).
+  Team's Room (`components/room/`, three.js, its own chunk) shows a project's agents' AVAs in a 3D office, in the room
+  that matches their last event (`lib/room.ts`).
+- Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings, the editor's commands too:
+  `lib/editorCommands.ts` runs them, `lib/when.ts` reads `when` clauses, `lib/vscodeKeymap.ts` maps VS Code's ids); appearance (themes, fonts,
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
 - `docs/HANDOFF.md`: current state and next ideas. Read it first when you pick up the work.
@@ -76,7 +89,6 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - `apps/showcase`: the README's and the website's media. `pnpm --filter @ava/showcase capture` screenshots and records
   the demo projects (Playwright), `render` edits them with Remotion into `docs/media`, `preview` serves the website and
   the README at http://localhost:4321 to review them before they reach main.
-- `docker-compose.yml`: a separate Hermes Agent container (`ava-hermes`), not part of the app build.
 - Commands: root `package.json` scripts; Rust: `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
 - Agent skills are not committed: after cloning, `npx skills install` restores them from `skills-lock.json`.
 
@@ -85,8 +97,12 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - Data lives in one JSON file in the app data dir (`ava.json`). New fields get `#[serde(default)]` so old files load.
 - The Rust backend owns the data; the UI never writes files itself. `ava.json` holds no token: GitHub calls take one
   from `gh auth token` each time, and integrations' keys live in the macOS keychain (`integrations/`).
+- Preferences go in `settings.json` (`setSetting`/`useSettingValue` in `lib/appearance.ts`, starter keys in
+  `user_settings.rs`), a project's overrides of them in `Project.settings`; `ava.json` holds data, not preferences;
+  localStorage only what may be lost without anyone minding (view state, sizes, caches as `lib/cache.ts`).
 - Every multi-line text field is a `MarkdownEditor` (Tiptap), stored as Markdown. No `<textarea>`.
   A note of the vault opens in `NoteEditor`, which keeps its YAML properties out of the editor.
 - Visual identity follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
 - English for code, comments, docs and commits. Commits follow the `gitmoji` skill.
-- Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, clippy and `cargo test` all pass.
+- Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, `pnpm test:ui` (vitest, `src/**/*.test.ts`), clippy
+  and `cargo test` all pass.

@@ -19,6 +19,8 @@ struct Terminal {
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
+    /// The folder it was opened in.
+    cwd: String,
 }
 
 #[derive(Default)]
@@ -28,6 +30,12 @@ pub struct Terminals {
 }
 
 impl Terminals {
+    /// The folders the open terminals started in.
+    pub(crate) fn cwds(&self) -> Vec<String> {
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.values().map(|t| t.cwd.clone()).collect()
+    }
+
     fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
@@ -75,15 +83,21 @@ impl AgentCommand {
     }
 }
 
-/// The variables every AVA process gets: the boards know which project an agent works in, which agent it is, which
-/// team member, and Claude Code connects to AVA as its IDE.
+/// The variables every AVA process gets: AVA's local token, the boards know which project an agent works in, which
+/// agent it is, which team member, and Claude Code connects to AVA as its IDE.
 fn ambient_env(
     app: &AppHandle,
     project_id: &str,
     kind: Option<crate::agents::AgentKind>,
     member: Option<&str>,
 ) -> Vec<crate::agents::EnvChange> {
-    let mut env = vec![(crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned()))];
+    let mut env = vec![
+        (
+            crate::board::TOKEN_VARIABLE.to_owned(),
+            Some(crate::board::token().to_owned()),
+        ),
+        (crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned())),
+    ];
     if let Some(kind) = kind {
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
     }
@@ -139,14 +153,31 @@ pub(crate) fn agent_command(
     command: Vec<String>,
     ticket: Option<u64>,
 ) -> Result<AgentCommand> {
-    // The project's orchestrator session is no team member: the project's agent, told it leads the board and team.
+    agent_command_as(app, store, project_id, kind, member, command, ticket, None)
+}
+
+/// As `agent_command`, on `account` (an account id of the agent) rather than the project's or the active one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn agent_command_as(
+    app: &AppHandle,
+    store: &Store,
+    project_id: &str,
+    kind: crate::agents::AgentKind,
+    member: Option<&str>,
+    command: Vec<String>,
+    ticket: Option<u64>,
+    account: Option<&str>,
+) -> Result<AgentCommand> {
+    // The project's orchestrator session is no team member: the project's agent, told it leads the board and team. Nor
+    // is the lead: the user's agent in Home's chat, across every project.
     let orchestrator = member == Some(crate::bots::ORCHESTRATOR);
-    let launch = match member.filter(|_| !orchestrator) {
+    let lead = member == Some(crate::bots::LEAD);
+    let launch = match member.filter(|_| !orchestrator && !lead) {
         Some(member) => Some(crate::launch::member(app, store, project_id, member)?),
         None => None,
     };
     let kind = launch.as_ref().map_or(kind, |l| l.runtime);
-    let (program, mut env) = crate::agents::launch_for(store, kind, Some(project_id))?;
+    let (program, mut env) = crate::agents::launch_with(store, kind, account, Some(project_id))?;
     let home = env
         .iter()
         .find(|(variable, _)| variable.as_str() == "CODEX_HOME")
@@ -160,18 +191,19 @@ pub(crate) fn agent_command(
             |dir| std::path::Path::new(dir).join(".claude.json"),
         );
     let mut command = command;
-    let launch_args = match &launch {
+    let mut launch_args = match &launch {
         Some(launch) => {
             let args = launch.args(&claude_json);
             launch.prompt_first(&mut command);
             args
         }
         None if orchestrator => crate::launch::role_args(kind, crate::workforce::ORCHESTRATOR_ROLE),
+        None if lead => lead_args(app, kind, &claude_json),
         None => Vec::new(),
     };
     // Claude Code knows the project's memory, and may read and write it (a member gets its own folders instead). Its
     // settings file is in the account's folder, or next to `~/.claude` for the default account.
-    let memory = if kind == crate::agents::AgentKind::Claude
+    let mut memory = if kind == crate::agents::AgentKind::Claude
         && launch.is_none()
         && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
     {
@@ -179,6 +211,24 @@ pub(crate) fn agent_command(
     } else {
         Vec::new()
     };
+    // Every agent is told where worktrees and scratch files go: the user's projects folder stays clean.
+    let rule = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| crate::sessions::placement_rule(p.path.as_deref(), &p.name))
+    });
+    if let Some(rule) = rule {
+        // Claude Code takes one system prompt: the memory's when that is the one it gets, else the rule's own.
+        let own = if launch_args.iter().any(|a| a == "--append-system-prompt") {
+            &mut launch_args
+        } else if memory.iter().any(|a| a == "--append-system-prompt") {
+            &mut memory
+        } else {
+            &mut launch_args
+        };
+        crate::sessions::with_placement_rule(kind, own, &rule);
+    }
     // Codex reads no `.mcp.json`: it gets the integrations' servers the project added on its command line.
     let mut codex = crate::board::codex_args(home.as_deref());
     if kind == crate::agents::AgentKind::Codex
@@ -201,7 +251,8 @@ pub(crate) fn agent_command(
         launch
             .as_ref()
             .map(|l| l.member.as_str())
-            .or(orchestrator.then_some(crate::bots::ORCHESTRATOR)),
+            .or(orchestrator.then_some(crate::bots::ORCHESTRATOR))
+            .or(lead.then_some(crate::bots::LEAD)),
     ));
     crate::watchdog::pass(app, ticket)?;
     Ok(AgentCommand {
@@ -211,6 +262,30 @@ pub(crate) fn agent_command(
         env,
         launch,
     })
+}
+
+/// The lead's role, with the vault it may read and write (Claude Code gets the folder too).
+fn lead_args(app: &AppHandle, kind: crate::agents::AgentKind, claude_json: &std::path::Path) -> Vec<String> {
+    let role = if kind == crate::agents::AgentKind::Codex {
+        "codex"
+    } else {
+        "claude-code"
+    };
+    let memory = app
+        .try_state::<crate::user_settings::SettingsPath>()
+        .and_then(|settings| crate::memory::lead_memory(&settings.0, claude_json, role));
+    let Some((root, memory)) = memory else {
+        return crate::launch::role_args(kind, crate::workforce::LEAD_ROLE);
+    };
+    let mut args = Vec::new();
+    if kind == crate::agents::AgentKind::Claude {
+        args.extend(["--add-dir".to_owned(), root]);
+    }
+    args.extend(crate::launch::role_args(
+        kind,
+        &format!("{}\n\n{memory}", crate::workforce::LEAD_ROLE),
+    ));
+    args
 }
 
 /// Opens a terminal in the project's current folder: the user's shell, or `command` run by it (a login shell, so the
@@ -231,7 +306,7 @@ pub fn terminal_open(
     output: Channel<InvokeResponseBody>,
     ticket: Option<u64>,
 ) -> Result<u32> {
-    // No project: a terminal of the Home (Hermes's console), in the home folder.
+    // No project: a terminal of the Home (its chat's side panel), in the home folder.
     let root = if project_id.is_empty() {
         crate::agents::home()
     } else {
@@ -336,6 +411,7 @@ pub fn terminal_open(
             writer,
             master: pair.master,
             child,
+            cwd: cwd.to_string_lossy().into_owned(),
         },
     );
 

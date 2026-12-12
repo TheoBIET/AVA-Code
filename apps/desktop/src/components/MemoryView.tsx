@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
-import { newNotePath, ownedByHermes, resolveNote } from '@/lib/vaultLinks';
+import { newNotePath, resolveNote } from '@/lib/vaultLinks';
 
 import { NoteEditor } from './NoteEditor';
 import { NotesPanel, NoteTree, noteMenu } from './NoteTree';
@@ -17,7 +17,7 @@ export const VAULT_KEY = 'memory.vault';
 
 /**
  * A project's memory: its folder in the agents' Obsidian vault, `projects/<slug>/` (Home, Memory, for the whole
- * vault). Its index (MEMORY.md, kept by Hermes), notes and daily log, newest first, and the chosen one to read and
+ * vault). Its index (MEMORY.md, kept by the nightly consolidation), notes and daily log, newest first, and the chosen one to read and
  * edit. Agents follow the vault's AGENTS.md.
  */
 export function MemoryView({ project, showNotes = true }: { project: Project; showNotes?: boolean }) {
@@ -107,8 +107,9 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
           </div>
           <h1 className="font-medium">A memory for every project</h1>
           <p className="text-muted">
-            One Obsidian vault, owned by Hermes, holds a folder per project: its index, notes and daily log, written by
-            you and by the agents. Pick a vault, or an empty folder to start one; Home, Memory shows all of it.
+            One Obsidian vault, shared by every agent, holds a folder per project: its index, notes and daily log,
+            written by you and by the agents. Pick a vault, or an empty folder to start one; Home, Memory shows all of
+            it.
           </p>
           <Button variant="primary" onClick={() => void choose()}>
             <FolderOpen /> Choose the vault…
@@ -125,26 +126,22 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
         {open && (
           <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">
             {prefix && !open.path.startsWith(prefix) && <p className="font-mono text-xs text-faint">{open.path}</p>}
-            {ownedByHermes(open.path) ? (
-              <HermesEntries text={open.text} />
-            ) : (
-              <NoteEditor
-                path={open.path}
-                text={open.text}
-                onWikilink={(target) => void followLink(target)}
-                wikilinkExists={exists}
-                onSave={(text) => {
-                  setOpen({ path: open.path, text });
-                  // What was typed stays in the editor; Retry saves it again.
-                  void optimistic({
-                    call: () => api.writeVaultNote(vault, open.path, text),
-                    commit: load,
-                    error: 'Couldn’t save the note',
-                    id: `note:${open.path}`,
-                  });
-                }}
-              />
-            )}
+            <NoteEditor
+              path={open.path}
+              text={open.text}
+              onWikilink={(target) => void followLink(target)}
+              wikilinkExists={exists}
+              onSave={(text) => {
+                setOpen({ path: open.path, text });
+                // What was typed stays in the editor; Retry saves it again.
+                void optimistic({
+                  call: () => api.writeVaultNote(vault, open.path, text),
+                  commit: load,
+                  error: 'Couldn’t save the note',
+                  id: `note:${open.path}`,
+                });
+              }}
+            />
           </div>
         )}
       </div>
@@ -218,23 +215,6 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
         </NotesPanel>
       )}
     </div>
-  );
-}
-
-/** Hermes's core memory, written by its memory tool alone: its `§`-separated entries, to read. */
-export function HermesEntries({ text }: { text: string }) {
-  return (
-    <ul className="flex flex-col gap-2">
-      {text
-        .split('§')
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-        .map((entry) => (
-          <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
-            {entry}
-          </li>
-        ))}
-    </ul>
   );
 }
 

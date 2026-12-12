@@ -1,11 +1,11 @@
 # Obsidian vault: shared agent memory
 
-This vault is the shared memory of the agents working on the projects AVA Code manages: Hermes, the orchestrator, and
-the coding agents (Claude Code, Codex) AVA starts in each project. The full schema is in `_meta/ARCHITECTURE.md`, the
-read and write protocol in the `vault-memory` skill (`skills/vault-memory/SKILL.md`). **Everything written in this
-vault is in English.**
+This vault is the shared memory of the agents working on the projects AVA Code manages: the coding agents (Claude
+Code, Codex) AVA starts in each project, the lead (the user's own agent in AVA's Home chat, across every project) and
+the nightly consolidation. The full schema is in `_meta/ARCHITECTURE.md`, the read and write protocol in the
+`vault-memory` skill (`skills/vault-memory/SKILL.md`). **Everything written in this vault is in English.**
 
-Paths below start at the vault's root. Hermes sees it at `/vault`; on the Mac, AVA tells the coding agents where it is.
+Paths below start at the vault's root. Every agent runs on the Mac, where AVA tells it the vault's path.
 
 ## Before working
 
@@ -15,17 +15,17 @@ Paths below start at the vault's root. Hermes sees it at `/vault`; on the Mac, A
 
 ## While working
 
-- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is `hermes`,
-  `claude-code` or `codex`.
+- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is
+  `claude-code` or `codex` (the lead too, as the agent it runs on), or `curator` (the nightly consolidation AVA runs).
 - Project notes go into `projects/<slug>/notes/`, with the frontmatter of `_meta/templates/fact.md`; what happened on
   one project into `projects/<slug>/log/YYYY-MM-DD.md`.
-- A durable, cross-project fact: write a proposal in `inbox/` (template `_meta/templates/proposal.md`). Only `hermes`
-  writes into `shared/` and into the project `MEMORY.md` files.
+- A durable, cross-project fact: write a proposal in `inbox/` (template `_meta/templates/proposal.md`). Only the
+  nightly consolidation (`curator`, run by AVA with your agent) writes into `shared/` and into the project `MEMORY.md`
+  files.
 
 ## Forbidden
 
 - Never write into `agents/<another-agent>/`.
-- Never edit `agents/hermes/MEMORY.md` or `USER.md`: they are owned by Hermes's `memory` tool.
 - A member of a project's team (a bot AVA started, told its folders) writes its own memory only: what it learned in
   this project into `projects/<slug>/agents/<bot>/`, what holds in every project into `agents/<bot>/`. A private bot
   has no `agents/<bot>/`. It reads another member's memory, never writes it.

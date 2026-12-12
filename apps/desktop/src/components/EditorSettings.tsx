@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
-import { useSettingValue } from '@/lib/appearance';
+import { INLINE_BLAME_KEY, useInlineBlame, useSettingValue } from '@/lib/appearance';
 import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
 import { MACHINE, isMac } from '@/lib/platform';
 
@@ -108,7 +108,7 @@ export function EditorSettings() {
   const icons = useSettingValue('icons.theme');
   const imports = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
   const gutter = useSettingValue('scm.diffDecorations') !== 'none';
-  const blame = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  const blame = useInlineBlame();
   const [editor, setEditor] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     void api.preferredEditor().then(setEditor, () => setEditor(null));
@@ -297,7 +297,7 @@ export function EditorSettings() {
             label="Inline blame"
             detail="Who last changed the line under the cursor, and when, at the end of the line."
             on={blame}
-            onChange={(on) => save('git.blame.editorDecoration.enabled', on ? null : false)}
+            onChange={(on) => save(INLINE_BLAME_KEY, on)}
           />
         </Card>
       </Section>

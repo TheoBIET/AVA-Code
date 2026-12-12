@@ -1,8 +1,8 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { Boxes, ExternalLink, FileStack, GitBranch } from 'lucide-react';
 
 import { api } from '@/lib/api';
 import type { CloudflareWorker, CloudflareZone, PagesProject } from '@/lib/cloudflare';
+import { openExternal } from '@/lib/externalLinks';
 import { timeAgo } from '@/lib/time';
 
 import { PLATE, PLATE_ROWS, ROW, SectionHead } from '../Plates';
@@ -10,7 +10,7 @@ import { SkeletonList } from '../Skeleton';
 import { IconButton } from '../ui';
 import { StateDot, useLoaded } from './parts';
 
-const open = (url: string) => void openUrl(url).catch(() => {});
+const open = (url: string) => openExternal(url);
 
 /** The last deployment of a Pages project, as a dot and a word. */
 function pagesState(p: PagesProject): { tone: 'good' | 'busy' | 'bad' | 'idle'; label: string } {

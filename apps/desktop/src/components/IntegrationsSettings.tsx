@@ -10,6 +10,7 @@ import {
   type ResolvedIntegration,
   api,
   errorMessage,
+  logFailure,
 } from '@/lib/api';
 import {
   CATEGORIES,
@@ -77,7 +78,7 @@ function useGlobalIntegrations() {
     void api
       .integrationsGlobal()
       .then((l) => live && setList(l))
-      .catch(() => {});
+      .catch(logFailure('Couldn’t read the global integrations'));
     return () => {
       live = false;
     };
@@ -93,7 +94,7 @@ function useResolved(projectId: string | null) {
     void api
       .integrationsResolved(projectId)
       .then(setList)
-      .catch(() => {});
+      .catch(logFailure('Couldn’t read the project’s integrations'));
   }, [projectId]);
   useEffect(reload, [reload]);
   return [list, reload] as const;

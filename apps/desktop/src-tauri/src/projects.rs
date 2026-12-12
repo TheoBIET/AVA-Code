@@ -48,6 +48,7 @@ pub fn create_project(
 pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> Result<Project> {
     store.write(|d| {
         let project = Project {
+            extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             key: crate::tasks::key_from(&name),
             name,
@@ -185,6 +186,7 @@ pub fn add_service(
         let project = find(d, &project_id)?;
         record(project, "serviceAdded", None, Some(name.clone()));
         project.services.push(Service {
+            extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             name,
             repo,
@@ -217,6 +219,7 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
         .into_iter()
         .map(|s| {
             Ok(Service {
+                extra: Default::default(),
                 id: Uuid::new_v4().to_string(),
                 name: required(s.name, "service name")?,
                 repo: parse_repo(s.repo_url)?,

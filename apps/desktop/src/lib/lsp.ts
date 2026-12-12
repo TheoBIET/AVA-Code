@@ -2,13 +2,10 @@ import {
   type LSPClientExtension,
   type Transport,
   type WorkspaceFile,
-  findReferencesKeymap,
+  closeReferencePanel,
   hoverTooltips,
-  jumpToDefinitionKeymap,
   LSPClient,
   LSPPlugin,
-  renameKeymap,
-  serverCompletion,
   signatureHelp,
   Workspace,
 } from '@codemirror/lsp-client';
@@ -18,13 +15,38 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import DOMPurify from 'dompurify';
 
-import { api } from './api';
+import { api, errorMessage, logFailure } from './api';
+import { setRawDiagnostics } from './codeActions';
+import { rememberCompletions, serverCompletionWithImports } from './completion';
+import { isRecord, serverRequest, settingsSection, type ServerRequest, type WorkspaceEdit } from './lspProtocol';
 import { ideDiagnostics } from './native';
+import { applyWorkspaceEdit } from './workspaceEdit';
 
-/** The server a file talks to (`lsp.rs`), or the command that installs one. */
+/** The server a file talks to (`lsp.rs`), or how AVA would install one (`lsp_servers.rs`). */
 export type LspSession =
-  | { kind: 'ready'; id: string; name: string; rootUri: string; fileUri: string; languageId: string }
-  | { kind: 'missing'; name: string; install: string }
+  | {
+      kind: 'ready';
+      id: string;
+      name: string;
+      rootUri: string;
+      fileUri: string;
+      languageId: string;
+      /** Its key in settings.json (`languageServers.<language>`). */
+      language: string;
+      initializationOptions: unknown;
+      /** What the server reads through `workspace/configuration`. */
+      settings: unknown;
+    }
+  | {
+      kind: 'missing';
+      name: string;
+      language: string;
+      /** The language as shown: "YAML", "C/C++". */
+      label: string;
+      /** What AVA would run, or why it cannot (no Node, no Go…). */
+      plan: { how: string; blocked: string | null };
+    }
+  | { kind: 'off'; name: string; label: string }
   | { kind: 'none' };
 
 /** A diagnostic as the server sends it: lines and characters from 0. */
@@ -54,8 +76,19 @@ function startListening() {
       handlers.delete(payload.id);
       return;
     }
+    // CodeMirror's client answers every request from the server "not implemented": the ones editors need are
+    // answered here.
+    const request = serverRequest(payload.message);
+    if (request && ANSWERED.has(request.method)) {
+      void answer(payload.id, request);
+      return;
+    }
     for (const handler of handlers.get(payload.id) ?? []) handler(payload.message);
   });
+}
+
+function send(id: string, message: unknown) {
+  void invoke('lsp_send', { id, message: JSON.stringify(message) }).catch(() => {});
 }
 
 function transport(id: string): Transport {
@@ -66,6 +99,39 @@ function transport(id: string): Transport {
     subscribe: (handler) => set.add(handler),
     unsubscribe: (handler) => set.delete(handler),
   };
+}
+
+const ANSWERED = new Set([
+  'workspace/configuration',
+  'workspace/workspaceFolders',
+  'workspace/applyEdit',
+  'client/registerCapability',
+  'client/unregisterCapability',
+  'window/workDoneProgress/create',
+  'window/showMessageRequest',
+]);
+
+/** What each running server was told: its settings and folder. */
+const sessions = new Map<string, Extract<LspSession, { kind: 'ready' }>>();
+
+async function answer(id: string, request: ServerRequest) {
+  const session = sessions.get(id);
+  let result: unknown = null;
+  const params = isRecord(request.params) ? request.params : {};
+  if (request.method === 'workspace/configuration') {
+    const items = Array.isArray(params.items) ? (params.items as unknown[]) : [];
+    result = items.map((item) =>
+      settingsSection(session?.settings, isRecord(item) && typeof item.section === 'string' ? item.section : undefined),
+    );
+  } else if (request.method === 'workspace/workspaceFolders') {
+    result = session ? [{ uri: session.rootUri, name: session.rootUri.split('/').pop() ?? '' }] : null;
+  } else if (request.method === 'workspace/applyEdit') {
+    const client = clients.get(id);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the server's WorkspaceEdit, as LSP defines it
+    const edit = isRecord(params.edit) ? (params.edit as WorkspaceEdit) : null;
+    result = { applied: client && edit ? await applyWorkspaceEdit(client, edit) : false };
+  }
+  send(id, { jsonrpc: '2.0', id: request.id, result });
 }
 
 /** A file open in one or more editors (the same file in two groups): the first view talks to the server. */
@@ -211,6 +277,8 @@ const liveDiagnostics: LSPClientExtension = {
   },
 };
 
+setRawDiagnostics((uri) => diagnostics.get(uri) ?? []);
+
 const SEVERITY = ['error', 'error', 'warning', 'info', 'info'] as const;
 
 /** The server's problems for the view's file, as CodeMirror places them in its current text. */
@@ -234,32 +302,146 @@ export function onLspDiagnostics(uri: string, listener: () => void): () => void 
   return () => set.delete(listener);
 }
 
+/** What AVA's client can do beyond CodeMirror's: settings, folders, edits across files, code actions. */
+const editorCapabilities: LSPClientExtension = {
+  clientCapabilities: {
+    textDocument: {
+      codeAction: {
+        dynamicRegistration: false,
+        isPreferredSupport: true,
+        disabledSupport: true,
+        dataSupport: true,
+        resolveSupport: { properties: ['edit'] },
+        codeActionLiteralSupport: {
+          codeActionKind: {
+            valueSet: [
+              '',
+              'quickfix',
+              'refactor',
+              'refactor.extract',
+              'refactor.inline',
+              'refactor.rewrite',
+              'source',
+              'source.organizeImports',
+              'source.fixAll',
+            ],
+          },
+        },
+      },
+      completion: {
+        completionItem: { resolveSupport: { properties: ['additionalTextEdits', 'documentation', 'detail'] } },
+      },
+    },
+    workspace: {
+      configuration: true,
+      workspaceFolders: true,
+      didChangeConfiguration: { dynamicRegistration: false },
+      applyEdit: true,
+      workspaceEdit: { documentChanges: true, resourceOperations: ['create', 'rename', 'delete'] },
+      executeCommand: {},
+    },
+  },
+};
+
 function clientFor(session: Extract<LspSession, { kind: 'ready' }>): LSPClient {
   const known = clients.get(session.id);
   if (known) return known;
   startListening();
+  sessions.set(session.id, session);
   const client = new LSPClient({
     rootUri: session.rootUri,
+    initializationOptions: session.initializationOptions ?? undefined,
     workspace: (c) => new Files(c),
     timeout: 10_000,
     // Hover text comes from the code's comments, the dependencies' included: never run what it holds.
     sanitizeHTML: (html) => DOMPurify.sanitize(html),
     extensions: [
-      serverCompletion(),
+      serverCompletionWithImports(),
       hoverTooltips(),
       signatureHelp(),
-      // F12, ⇧F12, F2; formatting stays the project's own formatter (⌥⇧F).
-      keymap.of([...jumpToDefinitionKeymap, ...findReferencesKeymap, ...renameKeymap]),
+      // F12, ⇧F12 and F2 are the table's (lib/commands.ts); Escape closes the references.
+      keymap.of([{ key: 'Escape', run: closeReferencePanel }]),
       liveDiagnostics,
+      editorCapabilities,
     ],
   }).connect(transport(session.id));
   clients.set(session.id, client);
+  rememberCompletions(client);
+  // Servers that read pushed settings (JSON's schemas) get them once they are up.
+  if (session.settings) {
+    void client.initializing.then(
+      () => client.notification('workspace/didChangeConfiguration', { settings: session.settings }),
+      () => {},
+    );
+  }
   return client;
+}
+
+// ---- Installing a missing server ------------------------------------------------------------------------------
+
+/** Where an install is, by language: running (what it does), done, or failed (why). */
+export type InstallState = { state: 'running' | 'done' | 'failed'; message: string };
+
+const installs = new Map<string, InstallState>();
+const installListeners = new Set<() => void>();
+let installListening = false;
+
+let installsVersion = 0;
+/** Moves on every change of an install or a notice: for `useSyncExternalStore`. */
+export const installsChanged = () => installsVersion;
+
+function changed() {
+  installsVersion += 1;
+  for (const listener of installListeners) listener();
+}
+
+function setInstall(language: string, state: InstallState) {
+  installs.set(language, state);
+  changed();
+}
+
+export function installState(language: string): InstallState | undefined {
+  return installs.get(language);
+}
+
+/** Calls back on every step of every install; returns the unsubscribe. */
+export function onInstalls(listener: () => void): () => void {
+  installListeners.add(listener);
+  if (!installListening && native) {
+    installListening = true;
+    void listen<{ language: string; state: InstallState['state']; message: string }>(
+      'ava://lsp-install',
+      ({ payload }) => setInstall(payload.language, { state: payload.state, message: payload.message }),
+    );
+  }
+  return () => installListeners.delete(listener);
+}
+
+/** Installs the language's server into AVA's own folder; its editors pick it up once done. */
+export async function installServer(language: string, name: string) {
+  setInstall(language, { state: 'running', message: `Installing ${name}…` });
+  try {
+    await api.lspInstall(language);
+    setInstall(language, { state: 'done', message: `${name} is installed.` });
+  } catch (error) {
+    logFailure(`Couldn’t install ${name}`)(error);
+    setInstall(language, { state: 'failed', message: errorMessage(error) });
+  }
+}
+
+/** Missing servers the user said "Not now" to, until AVA restarts. */
+const dismissed = new Set<string>();
+export const isDismissed = (language: string) => dismissed.has(language);
+export function dismissInstall(language: string) {
+  dismissed.add(language);
+  changed();
 }
 
 /** The language server's support for a file: started if needed; null with the session when there is none. */
 export async function languageServer(projectId: string, path: string) {
-  const session = await api.lspStart(projectId, path).catch((): LspSession => ({ kind: 'none' }));
+  const session = await api
+    .lspStart(projectId, path)
+    .catch(logFailure<LspSession>('Couldn’t start the language server', { kind: 'none' }));
   if (session.kind !== 'ready' || !native) return { session, extension: null, uri: null };
   const client = clientFor(session);
   return { session, extension: client.plugin(session.fileUri, session.languageId), uri: session.fileUri };

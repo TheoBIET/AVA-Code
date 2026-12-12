@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::agents::{AgentKind, home};
+use crate::logging::LogErr;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -123,7 +124,7 @@ pub fn refresh() {
         let Ok(root) = folder(agent) else { continue };
         for (name, body) in SKILLS {
             if state(&root, name, body) == Installed::Outdated {
-                let _ = write(&root, name, body);
+                write(&root, name, body).log_err(format!("could not update the {name} skill"));
             }
         }
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { type AgentKind, type AgentsOverview, api, errorMessage, type UsageReport } from './api';
+import { foregroundInterval } from './interval';
 import { notify } from './notify';
 import { optimistic } from './optimistic';
 
@@ -23,10 +24,11 @@ export function useAgents() {
     void reload();
     window.addEventListener('focus', reload);
     // Quotas move while agents run in other windows.
-    const id = setInterval(() => void reload(), 60_000);
+    // Focus reads again already: no catch-up call on coming back.
+    const stop = foregroundInterval(() => void reload(), 60_000, { onReturn: false });
     return () => {
       window.removeEventListener('focus', reload);
-      clearInterval(id);
+      stop();
     };
   }, [reload]);
 

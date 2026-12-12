@@ -1,25 +1,17 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { history } from '@codemirror/commands';
 import { jsonParseLinter } from '@codemirror/lang-json';
 import {
   bracketMatching,
   foldGutter,
-  foldKeymap,
   HighlightStyle,
   indentOnInput,
   LanguageDescription,
   syntaxHighlighting,
 } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
-import {
-  type Diagnostic as CmDiagnostic,
-  linter,
-  lintGutter,
-  lintKeymap,
-  openLintPanel,
-  setDiagnostics,
-} from '@codemirror/lint';
-import { unifiedMergeView } from '@codemirror/merge';
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { type Diagnostic as CmDiagnostic, linter, lintGutter, openLintPanel, setDiagnostics } from '@codemirror/lint';
+import { getChunks, getOriginalDoc, unifiedMergeView } from '@codemirror/merge';
+import { highlightSelectionMatches, search } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, type Extension, Text, Transaction } from '@codemirror/state';
 import {
   crosshairCursor,
@@ -28,13 +20,16 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
-  keymap,
   rectangularSelection,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
+import type { LineChange } from '@/lib/api';
+import { codeActions, hasCodeActions, openCodeActionsAt } from '@/lib/codeActions';
+import { mergeConflicts } from '@/lib/conflictView';
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
+import { editorKeymap, registerEditor } from '@/lib/editorCommands';
 import {
   DEFAULT_OPTIONS,
   type EditorConfig,
@@ -43,27 +38,53 @@ import {
   optionExtensions,
 } from '@/lib/editorOptions';
 import { type GhostSource, ghostText } from '@/lib/ghostText';
-import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
-import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
+import { type BlameLine, blameCard, gitGutter, inlineBlame } from '@/lib/gitGutter';
+import { chunkLines } from '@/lib/hunks';
+import { installState, type LspSession, languageServer, lspDiagnostics, onInstalls, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
+import { testGutter } from '@/lib/testGutter';
 
-/** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
+/**
+ * Colours from the theme's syntax tokens, so every AVA theme colours code its own way. The finer ones (tags,
+ * attributes, constants…) come from an imported VS Code theme, and fall back on the broad ones.
+ */
+const syntax = (name: string, fallback: string) => `var(--ava-syntax-${name}, var(--ava-syntax-${fallback}))`;
+
 const highlight = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword], color: 'var(--ava-syntax-keyword)' },
-  { tag: [t.string, t.special(t.string), t.regexp, t.character], color: 'var(--ava-syntax-string)' },
-  { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--ava-syntax-number)' },
+  {
+    tag: [t.keyword, t.controlKeyword, t.moduleKeyword],
+    color: 'var(--ava-syntax-keyword)',
+    fontStyle: 'var(--ava-syntax-keyword-style, normal)',
+  },
+  { tag: t.operatorKeyword, color: syntax('operator', 'keyword') },
+  { tag: [t.string, t.special(t.string), t.character], color: 'var(--ava-syntax-string)' },
+  { tag: t.regexp, color: syntax('regexp', 'string') },
+  { tag: t.number, color: 'var(--ava-syntax-number)' },
+  { tag: [t.bool, t.null, t.atom], color: syntax('constant', 'number') },
   {
     tag: [t.comment, t.lineComment, t.blockComment, t.docComment],
     color: 'var(--ava-syntax-comment)',
-    fontStyle: 'italic',
+    fontStyle: 'var(--ava-syntax-comment-style, italic)',
   },
-  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: 'var(--ava-syntax-function)' },
-  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: 'var(--ava-syntax-type)' },
-  { tag: [t.propertyName, t.attributeName, t.definition(t.propertyName)], color: 'var(--ava-syntax-property)' },
-  { tag: [t.operator, t.punctuation, t.separator, t.bracket], color: 'var(--ava-syntax-punctuation)' },
+  {
+    tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName],
+    color: 'var(--ava-syntax-function)',
+    fontStyle: 'var(--ava-syntax-function-style, normal)',
+  },
+  { tag: [t.typeName, t.namespace], color: 'var(--ava-syntax-type)' },
+  { tag: t.className, color: syntax('class', 'type') },
+  { tag: t.tagName, color: syntax('tag', 'type') },
+  { tag: [t.propertyName, t.definition(t.propertyName)], color: 'var(--ava-syntax-property)' },
+  {
+    tag: t.attributeName,
+    color: syntax('attribute', 'property'),
+    fontStyle: 'var(--ava-syntax-attribute-style, normal)',
+  },
+  { tag: [t.punctuation, t.separator, t.bracket], color: 'var(--ava-syntax-punctuation)' },
+  { tag: t.operator, color: syntax('operator', 'punctuation') },
   { tag: [t.variableName, t.definition(t.variableName)], color: 'var(--ava-syntax-variable)' },
-  { tag: [t.heading], color: 'var(--ava-syntax-keyword)', fontWeight: '600' },
-  { tag: [t.link, t.url], color: 'var(--ava-syntax-string)', textDecoration: 'underline' },
+  { tag: [t.heading], color: syntax('heading', 'keyword'), fontWeight: '600' },
+  { tag: [t.link, t.url], color: syntax('link', 'string'), textDecoration: 'underline' },
   { tag: [t.emphasis], fontStyle: 'italic' },
   { tag: [t.strong], fontWeight: '600' },
   { tag: [t.meta, t.annotation], color: 'var(--ava-syntax-comment)' },
@@ -78,18 +99,27 @@ const chrome = EditorView.theme({
     fontVariantLigatures: 'var(--ava-code-ligatures, normal)',
     lineHeight: '1.6',
   },
-  '.cm-content': { caretColor: 'var(--ava-accent)', paddingBlock: '8px' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ava-accent)', borderLeftWidth: '2px' },
+  // An imported VS Code theme's editor colours (cursor, selection, line, gutter) where it has them.
+  '.cm-content': { caretColor: 'var(--ava-editor-cursor, var(--ava-accent))', paddingBlock: '8px' },
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: 'var(--ava-editor-cursor, var(--ava-accent))',
+    borderLeftWidth: '2px',
+  },
   '.cm-gutters': {
     backgroundColor: 'var(--ava-panel)',
-    color: 'var(--ava-faint)',
+    color: 'var(--ava-editor-gutter, var(--ava-faint))',
     border: 'none',
     paddingLeft: '8px',
   },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--ava-muted)' },
-  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--ava-hover) 60%, transparent)' },
+  '.cm-activeLineGutter': {
+    backgroundColor: 'transparent',
+    color: 'var(--ava-editor-gutter-active, var(--ava-muted))',
+  },
+  '.cm-activeLine': {
+    backgroundColor: 'var(--ava-editor-line, color-mix(in srgb, var(--ava-hover) 60%, transparent))',
+  },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-    backgroundColor: 'color-mix(in srgb, var(--ava-accent) 28%, transparent) !important',
+    backgroundColor: 'var(--ava-editor-selection, color-mix(in srgb, var(--ava-accent) 28%, transparent)) !important',
   },
   '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--ava-accent) 14%, transparent)' },
   '.cm-matchingBracket': { backgroundColor: 'var(--ava-active)', outline: '1px solid var(--ava-border-strong)' },
@@ -222,6 +252,7 @@ export function CodeEditor({
   complete,
   original,
   controls = 'review',
+  onChunk,
   lsp,
   onLsp,
   options,
@@ -235,8 +266,13 @@ export function CodeEditor({
   text: string;
   /** A diff: the text before, shown inline against `text` (chunks can be reverted one by one). */
   original?: string;
-  /** The buttons on each change of a diff: accept or reject (a proposal), revert only (git), or none. */
-  controls?: 'review' | 'revert' | 'none';
+  /**
+   * The buttons on each change of a diff: accept or reject (a proposal), revert only (git), stage and revert (git's
+   * working tree), unstage (git's staged changes), or none.
+   */
+  controls?: 'review' | 'revert' | 'stage' | 'unstage' | 'none';
+  /** A change's Stage or Unstage button, with the change as lines from the original text to this one. */
+  onChunk?: (view: EditorView, change: LineChange) => void;
   /** The project whose language server this file talks to: hover, definition, completion, live problems. */
   lsp?: string;
   /** What the language server for this file is: running, missing (and how to install it), or none. */
@@ -245,8 +281,16 @@ export function CodeEditor({
   options?: EditorOptions;
   /** What `.editorconfig` says for this file: its indentation wins. */
   editorConfig?: EditorConfig | null;
-  /** Git in the editor: the staged text the gutter compares with, who changed a line, the file's changes. */
-  git?: { base: string | null; blame: ((line: number) => Promise<BlameLine | null>) | null; onChanges: () => void };
+  /**
+   * Git in the editor: the staged text the gutter compares with, who changed a line, the file's changes, and staging
+   * one change of the editor's text (the peek's Stage).
+   */
+  git?: {
+    base: string | null;
+    blame: ((line: number) => Promise<BlameLine | null>) | null;
+    onChanges: () => void;
+    stage: ((change: LineChange, text: string) => Promise<void>) | null;
+  };
   /** Moves the cursor there, from 1, when it changes. */
   reveal: { line: number; column: number; length?: number; at: number } | null;
   /** The linters' problems, for the file as saved. */
@@ -274,7 +318,13 @@ export function CodeEditor({
     const g = gitRef.current;
     if (!g || readOnly) return [];
     return [
-      g.base === null ? [] : gitGutter(g.base, () => gitRef.current?.onChanges()),
+      blameCard,
+      g.base === null
+        ? []
+        : gitGutter(g.base, () => ({
+            stage: gitRef.current?.stage ?? null,
+            onChanges: () => gitRef.current?.onChanges(),
+          })),
       g.blame ? inlineBlame((line) => gitRef.current?.blame?.(line) ?? Promise.resolve(null)) : [],
     ];
   };
@@ -285,10 +335,18 @@ export function CodeEditor({
   const serverUri = useRef<string | null>(null);
   const showDiagnostics = (target: EditorView) => {
     const live = serverUri.current ? lspDiagnostics(target, serverUri.current) : [];
-    target.dispatch(setDiagnostics(target.state, [...lintList.current, ...live]));
+    const all: CmDiagnostic[] = [...lintList.current, ...live];
+    // A problem's hover offers the fixes for it, as VS Code's "Quick Fix…".
+    const fixable = hasCodeActions(target);
+    target.dispatch(
+      setDiagnostics(
+        target.state,
+        fixable ? all.map((d) => ({ ...d, actions: [{ name: 'Quick fix…', apply: openCodeActionsAt }] })) : all,
+      ),
+    );
   };
-  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
-  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
+  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete, onChunk });
+  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete, onChunk };
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
@@ -313,17 +371,10 @@ export function CodeEditor({
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
         ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
-        keymap.of([
-          {
-            key: 'Ctrl-k',
-            run: (target) => {
-              if (!callbacks.current.onInlineEdit || readOnly) return false;
-              callbacks.current.onInlineEdit(target);
-              return true;
-            },
-          },
-        ]),
-        keymap.of([...editorKeys, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...lintKeymap, indentWithTab]),
+        ...(readOnly || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
+        ...(lsp && !readOnly && original === undefined ? [testGutter(lsp, path)] : []),
+        // Keys: CodeMirror's own for typing and moving; every command's key is AVA's (lib/commands.ts).
+        editorKeymap(),
         language.current.of([]),
         server.current.of([]),
         gitPart.current.of(gitExtensions()),
@@ -333,7 +384,13 @@ export function CodeEditor({
           : [
               unifiedMergeView({
                 original,
-                mergeControls: { review: true, revert: revertControl, none: false }[controls],
+                mergeControls: {
+                  review: true,
+                  revert: revertControl,
+                  stage: gitControl('Stage', true, (view, change) => callbacks.current.onChunk?.(view, change)),
+                  unstage: gitControl('Unstage', false, (view, change) => callbacks.current.onChunk?.(view, change)),
+                  none: false,
+                }[controls],
                 gutter: true,
                 highlightChanges: true,
               }),
@@ -354,6 +411,14 @@ export function CodeEditor({
       ],
     });
     const created = new EditorView({ state, parent: host.current });
+    registerEditor(created, {
+      path,
+      inlineEdit: (target) => {
+        if (!callbacks.current.onInlineEdit || readOnly) return false;
+        callbacks.current.onInlineEdit(target);
+        return true;
+      },
+    });
     view.current = created;
     onReady?.(created);
     let cancelled = false;
@@ -361,21 +426,37 @@ export function CodeEditor({
       if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
     });
     let unsubscribe = () => {};
+    let stopWatching = () => {};
     if (lsp && !readOnly && original === undefined) {
-      void languageServer(lsp, path).then(({ session, extension, uri }) => {
-        if (cancelled) return;
-        onLsp?.(session);
-        if (!extension || !uri) return;
-        serverUri.current = uri;
-        created.dispatch({ effects: server.current.reconfigure(extension) });
-        unsubscribe = onLspDiagnostics(uri, () => showDiagnostics(created));
-      });
+      const attach = () =>
+        void languageServer(lsp, path).then(({ session, extension, uri }) => {
+          if (cancelled) return;
+          onLsp?.(session);
+          // A missing server: once AVA has installed it, the file joins it without reopening.
+          stopWatching();
+          if (session.kind === 'missing') {
+            const language = session.language;
+            stopWatching = onInstalls(() => {
+              if (installState(language)?.state === 'done') {
+                stopWatching();
+                attach();
+              }
+            });
+          }
+          if (!extension || !uri) return;
+          serverUri.current = uri;
+          created.dispatch({ effects: server.current.reconfigure(extension) });
+          unsubscribe = onLspDiagnostics(uri, () => showDiagnostics(created));
+          showDiagnostics(created);
+        });
+      attach();
     } else {
       onLsp?.({ kind: 'none' });
     }
     return () => {
       cancelled = true;
       unsubscribe();
+      stopWatching();
       serverUri.current = null;
       onReady?.(null);
       forgetView(created);
@@ -473,8 +554,38 @@ function revertControl(type: 'accept' | 'reject', action: (e: MouseEvent) => voi
   return button;
 }
 
-/** CodeMirror's keys, less the ones AVA uses: ⇧⌘\ splits the editor down (CodeMirror's is "go to the bracket"). */
-const editorKeys = defaultKeymap.filter((binding) => binding.key !== 'Shift-Mod-\\');
+/**
+ * A git diff's buttons on a change, for staging: Stage (or Unstage) sends the change as lines; Revert, when `revert`,
+ * puts the original text back in the editor.
+ */
+function gitControl(label: string, revert: boolean, run: (view: EditorView, change: LineChange) => void) {
+  return (type: 'accept' | 'reject', action: (e: MouseEvent) => void): HTMLElement => {
+    const button = document.createElement('button');
+    if (type === 'reject') {
+      if (!revert) {
+        button.hidden = true;
+        return button;
+      }
+      button.name = 'reject';
+      button.textContent = 'Revert';
+      button.title = 'Revert this change in the file';
+      button.onmousedown = action;
+      return button;
+    }
+    button.name = 'accept';
+    button.textContent = label;
+    button.title = `${label} this change`;
+    button.onmousedown = (event) => {
+      event.preventDefault();
+      const view = EditorView.findFromDOM(button);
+      if (!view) return;
+      const pos = view.posAtDOM(button);
+      const chunk = getChunks(view.state)?.chunks.find((c) => pos >= c.fromB && pos <= Math.max(c.fromB, c.toB));
+      if (chunk) run(view, chunkLines(chunk, getOriginalDoc(view.state), view.state.doc));
+    };
+    return button;
+  };
+}
 
 /** The one span that turns `before` into `after`: what lies between their common start and their common end. */
 export function difference(before: string, after: string): { from: number; to: number; insert: string } | null {

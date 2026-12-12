@@ -8,6 +8,7 @@ import {
   FileText,
   GitBranch,
   GitBranchPlus,
+  GitMerge,
   Minus,
   Plus,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
 import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } from 'react';
 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
+import { parseConflicts } from '@/lib/conflicts';
 import { baseName } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { MACHINE } from '@/lib/platform';
@@ -24,6 +26,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 
 import { CommitBox } from './CommitBox';
 import { FileIcon } from './FileExplorer';
+import { CommitGraph, type CommitTarget, SideSection, useSectionOpen } from './GitHistory';
 import { useOverlay } from './Overlay';
 import { RepoSwitcher } from './RepoTools';
 import { Skeleton } from './Skeleton';
@@ -95,9 +98,12 @@ export function SourceControl({
   actions,
   refreshKey,
   pickBranch,
+  showGraph,
   onChanged,
   onOpenChanges,
   onOpenFile,
+  onOpenCommit,
+  onOpenMerge,
   onMenu,
 }: {
   project: Project;
@@ -106,13 +112,24 @@ export function SourceControl({
   refreshKey: unknown;
   /** Changes when the branch picker is asked for (the status bar's branch). */
   pickBranch: number | null;
+  /** Changes when the commit graph is asked for (the palette): it unfolds. */
+  showGraph: number | null;
   /** After an action here: the explorer reads git again too. */
   onChanged: () => void;
   onOpenChanges: (path: string, staged: boolean) => void;
   onOpenFile: (path: string) => void;
+  /** A file's change in one commit, from the graph. */
+  onOpenCommit: (path: string, commit: CommitTarget) => void;
+  /** A conflicted file in the merge editor. */
+  onOpenMerge: (path: string) => void;
   onMenu: (event: ReactMouseEvent, path: string) => void;
 }) {
   const { openMenu, choose } = useOverlay();
+  const [graphOpen, toggleGraph, setGraphOpen] = useSectionOpen('ava.scm.graph', false);
+  useEffect(() => {
+    if (showGraph !== null) setGraphOpen(true);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only a new request unfolds it
+  }, [showGraph]);
   const [scm, setScm] = useState<Scm | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<Section>>(new Set());
@@ -158,6 +175,27 @@ export function SourceControl({
       () => api.scmUnstage(project.id, paths),
       (s) => unstaging(s, paths),
     );
+
+  /** `git add` on conflicted files, after a word when conflict markers are still in them (on disk). */
+  async function markResolved(paths: string[]) {
+    const counts = await Promise.all(
+      paths.map(async (path) => {
+        const file = await api.readFile(project.id, path).catch(() => null);
+        return file?.text ? parseConflicts(file.text).length : 0;
+      }),
+    );
+    const left = counts.reduce((sum, n) => sum + n, 0);
+    if (left > 0) {
+      const one = paths.length === 1 ? paths[0] : null;
+      const choice = await choose({
+        title: `${one ? baseName(one) : `${paths.length} files`} still ${left === 1 ? 'has a conflict' : `have ${left} conflicts`}`,
+        body: 'The conflict markers are still in the saved file: git would commit them as they are.',
+        choices: [{ id: 'stage', label: 'Mark resolved anyway' }],
+      });
+      if (choice !== 'stage') return;
+    }
+    await stage(paths);
+  }
 
   async function discard(changes: ScmChange[]) {
     if (changes.length === 0) return;
@@ -315,17 +353,39 @@ export function SourceControl({
               items={scm.conflicts}
               folded={folded.has('conflicts')}
               onFold={() => fold('conflicts')}
-              actions={null}
+              actions={
+                scm.conflicts.length > 1 ? (
+                  <IconButton
+                    label="Mark all resolved (stage)"
+                    size="sm"
+                    onClick={() => void markResolved(scm.conflicts.map((c) => c.path))}
+                  >
+                    <Check className="size-3.5" />
+                  </IconButton>
+                ) : null
+              }
               row={(change) => (
                 <Row
                   key={change.path}
                   change={change}
-                  onOpen={() => onOpenFile(change.path)}
+                  onOpen={() => onOpenMerge(change.path)}
                   onMenu={(e) => onMenu(e, change.path)}
                   actions={
-                    <IconButton label="Mark as resolved (stage)" size="sm" onClick={() => void stage([change.path])}>
-                      <Check className="size-3.5" />
-                    </IconButton>
+                    <>
+                      <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
+                        <FileText className="size-3.5" />
+                      </IconButton>
+                      <IconButton label="Open in the merge editor" size="sm" onClick={() => onOpenMerge(change.path)}>
+                        <GitMerge className="size-3.5" />
+                      </IconButton>
+                      <IconButton
+                        label="Mark resolved (stage)"
+                        size="sm"
+                        onClick={() => void markResolved([change.path])}
+                      >
+                        <Check className="size-3.5" />
+                      </IconButton>
+                    </>
                   }
                 />
               )}
@@ -411,6 +471,16 @@ export function SourceControl({
           )}
         </div>
       )}
+      {total === 0 && !graphOpen && <div className="flex-1" />}
+      <SideSection
+        title="Graph"
+        detail={scm.branch ? null : 'detached HEAD'}
+        open={graphOpen}
+        onToggle={toggleGraph}
+        grow
+      >
+        <CommitGraph projectId={project.id} refreshKey={refreshKey} onOpenCommit={onOpenCommit} />
+      </SideSection>
     </div>
   );
 }

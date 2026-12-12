@@ -1,7 +1,7 @@
 import { Check, ChevronDown, type LucideIcon, Mic, Plus, ShieldCheck } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { type AgentKind, api, type ChatModel } from '@/lib/api';
+import { type AgentKind, api, type ChatModel, logFailure } from '@/lib/api';
 import { toggleDictation, useDictation } from '@/lib/dictation';
 import { keyLabel } from '@/lib/platform';
 import { CLAUDE_MODES, CODEX_MODES } from '@/lib/sessionAgent';
@@ -212,7 +212,7 @@ export function currentModel(models: ChatModel[], picked: string | null, running
 
 /**
  * The model and its reasoning effort, "Opus 5.5 · High": the agent's models, then the efforts the chosen one takes.
- * Without a list (the agent has not said, or Hermes), the model's name alone.
+ * Without a list (the agent has not said), the model's name alone.
  */
 export function ModelPicker({
   models,
@@ -416,7 +416,7 @@ export function useMachineName(): string | null {
   const [name, setName] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    machine ??= api.machineName().catch(() => '');
+    machine ??= api.machineName().catch(logFailure('Couldn’t read the machine’s name', ''));
     void machine.then((n) => live && setName(n || null));
     return () => {
       live = false;

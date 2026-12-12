@@ -1,7 +1,7 @@
 //! The workforce: bots, identities that do not depend on the agent running them (a Developer, a Reviewer…), the
-//! project teams they join as members, and the messages members, Hermes and the user send each other.
+//! project teams they join as members, and the messages members, the lead and the user send each other.
 //!
-//! Bots are AVA's: an identity any agent can run (Claude Code, Codex…), and Hermes can run them too. A global bot lives
+//! Bots are AVA's: an identity any agent can run (Claude Code, Codex…). A global bot lives
 //! at AVA's root (`Data::workforce`) and is a member of every project, on unless the project turns it off; a private
 //! bot lives in its project (`Team::bots`) and goes with it. A member references its bot, never copies it: editing the
 //! bot changes every member, while each member keeps its runtime, its own instructions and its own memory in the vault.
@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::agents::AgentKind;
+use crate::companion::AvaLook;
 use crate::projects::{find, not_found, now, required, slug};
 use crate::store::{Data, Project, Store};
 
@@ -24,11 +25,15 @@ type Result<T> = std::result::Result<T, String>;
 /// Messages kept per project: the oldest go first.
 const MESSAGES_KEPT: usize = 500;
 
-/// The faces the UI draws from a seed (`components/team/botFaces.tsx`).
+/// The faces the console draws from a seed (`packages/ui/src/botFaces.tsx`): the app shows a bot's AVA instead, but
+/// files from before still hold them.
 pub const AVATAR_STYLES: &[&str] = &["bot", "face", "pixel", "shapes"];
 
-/// The avatar of a bot shown as its emoji: every other bot has a face or a picture.
+/// The avatar of a bot shown as its emoji (older files): the app shows its AVA.
 pub const EMOJI_AVATAR: &str = "emoji";
+
+/// The avatar of a bot that is its AVA, in place of a picture.
+pub const AVA_AVATAR: &str = "ava";
 
 /// An uploaded avatar is a small picture (the UI makes it 128 px): this keeps `ava.json` small.
 const AVATAR_MAX: usize = 400_000;
@@ -47,10 +52,13 @@ pub struct Bot {
     /// An emoji on a tinted squircle, when it has no other avatar.
     #[serde(default)]
     pub emoji: String,
-    /// Its face: `<style>:<seed>` for a face drawn by the UI from a seed (see `AVATAR_STYLES`), an uploaded image as
-    /// a `data:image/…` URL, or `emoji` for its emoji. Empty or unknown, it gets a drawn face (`default_face`).
+    /// An uploaded picture as a `data:image/…` URL; anything else (`ava`, or a face or `emoji` from older files)
+    /// shows the bot's AVA. Empty or unknown, it is `ava`.
     #[serde(default)]
     pub avatar: String,
+    /// Its AVA: parts of the 3D kit. Unset, the UI makes one from its id that stays the same on every load.
+    #[serde(default)]
+    pub ava: Option<AvaLook>,
     /// One of the cover colours (`blue`, `teal`…).
     #[serde(default)]
     pub color: String,
@@ -160,9 +168,11 @@ pub struct Message {
     pub id: String,
     pub project_id: String,
     pub at: u64,
-    /// A member's id, `hermes` or `you`.
+    /// A member's id, `lead` or `you`.
+    #[serde(deserialize_with = "old_lead")]
     pub from: String,
-    /// `member:<id>`, `bot:<id>` (every member of that bot), `team`, `hermes` or `you`.
+    /// `member:<id>`, `bot:<id>` (every member of that bot), `team`, `lead` or `you`.
+    #[serde(deserialize_with = "old_lead")]
     pub to: String,
     #[serde(default)]
     pub kind: MessageKind,
@@ -170,9 +180,23 @@ pub struct Message {
     pub task_id: Option<String>,
     /// Markdown.
     pub body: String,
-    /// Who has read it: member ids, `hermes`, `you`.
-    #[serde(default)]
+    /// Who has read it: member ids, `lead`, `you`.
+    #[serde(default, deserialize_with = "old_leads")]
     pub read_by: Vec<String>,
+}
+
+/// `hermes`, as messages saved before Hermes was removed say, is the lead.
+fn old_lead<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<String, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    Ok(if id == OLD_LEAD { LEAD.to_owned() } else { id })
+}
+
+fn old_leads<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Vec<String>, D::Error> {
+    let ids = Vec::<String>::deserialize(deserializer)?;
+    Ok(ids
+        .into_iter()
+        .map(|id| if id == OLD_LEAD { LEAD.to_owned() } else { id })
+        .collect())
 }
 
 /// A bot as the UI or an agent sends it: no id makes a new one.
@@ -188,6 +212,8 @@ pub struct BotInput {
     pub emoji: String,
     #[serde(default)]
     pub avatar: String,
+    #[serde(default)]
+    pub ava: Option<AvaLook>,
     #[serde(default)]
     pub color: String,
     #[serde(default)]
@@ -218,8 +244,12 @@ pub struct MemberFields {
     pub enabled: bool,
 }
 
-/// Who `hermes` and `you` are in messages and activity.
-pub const HERMES: &str = "hermes";
+/// The lead: the user's own agent in Home's chat (and Home's headless runs), across every project. Members report to
+/// it by default.
+pub const LEAD: &str = "lead";
+/// The lead's id before Hermes was removed (2026-12-12): messages saved with it load as the lead's.
+pub const OLD_LEAD: &str = "hermes";
+/// Who the user is in messages and activity.
 pub const YOU: &str = "you";
 /// The project's orchestrator session: the agent on main that leads the project's board and team.
 pub const ORCHESTRATOR: &str = "orchestrator";
@@ -263,10 +293,10 @@ pub(crate) fn runtime(member: &Member, bot: Option<&Bot>) -> AgentKind {
         .unwrap_or(AgentKind::Claude)
 }
 
-/// The name shown for a member, Hermes or the user, in activity logs and messages.
+/// The name shown for a member, the lead or the user, in activity logs and messages.
 pub(crate) fn display_name(data: &Data, project: &Project, who: &str) -> String {
     match who {
-        HERMES => "Hermes".into(),
+        LEAD => "Lead".into(),
         ORCHESTRATOR => "Orchestrator".into(),
         YOU => "You".into(),
         id => project
@@ -308,10 +338,13 @@ fn clean(input: BotInput) -> Result<BotInput> {
     }
     let avatar = input.avatar.trim().to_owned();
     if !avatar.is_empty() && !valid_avatar(&avatar) {
-        return Err("This avatar is not one AVA can show: pick a face, an emoji or an image.".into());
+        return Err("This avatar is not one AVA can show: pick an AVA or an image.".into());
     }
     if avatar.len() > AVATAR_MAX {
         return Err("This image is too large for an avatar.".into());
+    }
+    if input.ava.as_ref().is_some_and(|a| !a.valid()) {
+        return Err("This AVA has parts AVA does not know.".into());
     }
     Ok(BotInput {
         id: input.id,
@@ -319,6 +352,7 @@ fn clean(input: BotInput) -> Result<BotInput> {
         role: input.role.trim().to_owned(),
         emoji: input.emoji.trim().to_owned(),
         avatar,
+        ava: input.ava,
         color: input.color.trim().to_owned(),
         description: input.description.trim().to_owned(),
         instructions: input.instructions.trim().to_owned(),
@@ -328,32 +362,17 @@ fn clean(input: BotInput) -> Result<BotInput> {
     })
 }
 
-/// A face AVA can draw, a picture, or the emoji.
+/// An AVA, a picture, or one of the older faces and the emoji.
 fn valid_avatar(avatar: &str) -> bool {
     let drawn = avatar
         .split_once(':')
         .is_some_and(|(style, seed)| AVATAR_STYLES.contains(&style) && !seed.is_empty() && seed.len() <= 64);
     let image = avatar.starts_with("data:image/") && avatar.contains(";base64,");
-    drawn || image || avatar == EMOJI_AVATAR
+    drawn || image || avatar == EMOJI_AVATAR || avatar == AVA_AVATAR
 }
 
-/// The robot face a bot gets when it has none: drawn from `key` (its id), so it stays the same on every load.
-pub(crate) fn default_face(key: &str) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in key.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    let mut seed = String::new();
-    for _ in 0..6 {
-        seed.push(char::from_digit(hash % 36, 36).unwrap_or('a'));
-        hash /= 36;
-    }
-    format!("bot:{seed}")
-}
-
-/// Gives every bot without an avatar it can show (older files: an emoji only, or nothing) its drawn face. Run when AVA
-/// loads its data; the faces are written with the next save. The number of bots changed.
+/// Gives every bot without an avatar it can show (older files: nothing, or a picture AVA cannot read) its AVA. Run when
+/// AVA loads its data; written with the next save. The number of bots changed.
 pub(crate) fn backfill_avatars(data: &mut Data) -> usize {
     let mut changed = 0;
     let bots = data
@@ -363,7 +382,7 @@ pub(crate) fn backfill_avatars(data: &mut Data) -> usize {
         .chain(data.projects.iter_mut().flat_map(|p| p.team.bots.iter_mut()));
     for bot in bots {
         if !valid_avatar(bot.avatar.trim()) || bot.avatar.len() > AVATAR_MAX {
-            bot.avatar = default_face(if bot.id.is_empty() { &bot.name } else { &bot.id });
+            bot.avatar = AVA_AVATAR.to_owned();
             changed += 1;
         }
     }
@@ -383,8 +402,6 @@ fn slugs(data: &Data) -> Vec<String> {
 fn free_slug(taken: &[String], name: &str) -> String {
     let stem = match slug(name) {
         s if s.is_empty() => "bot".to_owned(),
-        // `hermes` is the orchestrator's own folder.
-        s if s == HERMES => "hermes-bot".to_owned(),
         s => s,
     };
     (1..)
@@ -412,6 +429,10 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         if !input.avatar.is_empty() {
             bot.avatar = input.avatar;
         }
+        // Sent without one, the AVA it had stays.
+        if input.ava.is_some() {
+            bot.ava = input.ava;
+        }
         bot.color = input.color;
         bot.description = input.description;
         bot.instructions = input.instructions;
@@ -422,7 +443,7 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
     }
     let id = Uuid::new_v4().to_string();
     let avatar = if input.avatar.is_empty() {
-        default_face(&id)
+        AVA_AVATAR.to_owned()
     } else {
         input.avatar
     };
@@ -432,6 +453,7 @@ pub(crate) fn save(data: &mut Data, project_id: Option<&str>, input: BotInput) -
         role: input.role,
         emoji: input.emoji,
         avatar,
+        ava: input.ava,
         id,
         color: input.color,
         description: input.description,
@@ -608,13 +630,13 @@ fn take_out(project: &mut Project, member_id: &str) {
     }
 }
 
-/// Checks a recipient against the project: `you`, `hermes`, `team`, `member:<id>` or `bot:<id>`. A bare member id, or a
+/// Checks a recipient against the project: `you`, `lead`, `team`, `member:<id>` or `bot:<id>`. A bare member id, or a
 /// bot's id, slug or name, is read as that member, or as every member of that bot.
 pub(crate) fn recipient(data: &Data, project: &Project, to: &str) -> Result<String> {
     let to = to.trim();
     match to {
         YOU | "user" => return Ok(YOU.into()),
-        HERMES => return Ok(HERMES.into()),
+        LEAD | OLD_LEAD => return Ok(LEAD.into()),
         ORCHESTRATOR => return Ok(ORCHESTRATOR.into()),
         "team" | "all" => return Ok("team".into()),
         _ => {}
@@ -750,11 +772,13 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
         out.push_str(&line);
         out.push('\n');
     }
-    out.push_str("- Hermes, the orchestrator (`hermes`), and the user (`you`) review and decide.\n");
+    out.push_str(
+        "- The lead (`lead`), the user's agent across every project, and the user (`you`) review and decide.\n",
+    );
     out.push_str(
         "\n## How the team works\n\n\
          The project's board in AVA (the ava-boards server) is the team's shared state: the tasks, who holds each \
-         one, and the messages between members, Hermes and the user, who reads them too. Hold a task on the board \
+         one, and the messages between members, the lead and the user, who reads them too. Hold a task on the board \
          before working on it, so no one else does the same work, and keep its status true as you go. Messages can \
          arrive while you work: read them between pieces of work.\n\n\
          A task is finished when it does what its description asks and the project's own checks pass; then send its \
@@ -891,7 +915,7 @@ pub fn project_messages(store: State<'_, Store>, project_id: String) -> Vec<Mess
     })
 }
 
-/// The user writes to a member, a bot's members, the team or Hermes.
+/// The user writes to a member, a bot's members, the team or the lead.
 #[tauri::command]
 pub fn send_message(
     app: AppHandle,
@@ -972,7 +996,7 @@ pub(crate) fn told(app: &AppHandle, message: &Message) {
         MessageKind::Message => "message",
     };
     let member =
-        (message.from != YOU && message.from != HERMES && message.from != ORCHESTRATOR).then(|| message.from.clone());
+        (message.from != YOU && message.from != LEAD && message.from != ORCHESTRATOR).then(|| message.from.clone());
     let mut detail: String = message.body.chars().take(140).collect();
     if detail.len() < message.body.len() {
         detail.push('…');
@@ -989,222 +1013,6 @@ pub(crate) fn told(app: &AppHandle, message: &Message) {
             ..Default::default()
         },
     );
-}
-
-// ---- Import from Hermes --------------------------------------------------------------------------------------------
-
-/// A bot found in a Hermes install or an old Hermes project: one of its profiles, read from its `SOUL.md`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FoundBot {
-    pub bot: BotInput,
-    /// Where it was found: `ava-hermes · profiles/backend`.
-    pub source: String,
-    /// Why it is not ticked at first: already in AVA, or Hermes's own role.
-    pub note: Option<String>,
-}
-
-/// Profiles that are Hermes itself, the orchestrator, rather than a bot it leads.
-const LEADS: &[&str] = &["default", "orchestrator", "hermes"];
-
-/// The colours an imported bot gets, one per name.
-const IMPORT_COLORS: &[&str] = &["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple"];
-
-/// Reads a profile's `SOUL.md`: a front matter (`name`, `description`), a `# Name: Role` title, then how it works.
-fn from_soul(text: &str, folder: &str) -> Option<BotInput> {
-    let text = text.replace("\r\n", "\n");
-    let (front, body) = match text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---")) {
-        Some((front, body)) => (front, body.trim_start_matches('-').trim()),
-        None => ("", text.trim()),
-    };
-    let field = |key: &str| {
-        front.lines().find_map(|line| {
-            let (k, v) = line.split_once(':')?;
-            let v = v.trim().trim_matches(['"', '\'']).trim();
-            (k.trim() == key && !v.is_empty()).then(|| v.to_owned())
-        })
-    };
-    let title = body.lines().find_map(|l| l.strip_prefix("# ")).map(str::trim);
-    let (title_name, title_role) = match title.and_then(|t| t.split_once(':')) {
-        Some((n, r)) => (Some(n.trim()), Some(r.trim())),
-        None => (title, None),
-    };
-    let description = field("description").unwrap_or_default();
-    let name = field("name")
-        .or_else(|| title_name.filter(|n| !n.is_empty()).map(str::to_owned))
-        .unwrap_or_else(|| {
-            let mut name: Vec<char> = folder.replace(['-', '_'], " ").chars().collect();
-            if let Some(first) = name.first_mut() {
-                *first = first.to_ascii_uppercase();
-            }
-            name.into_iter().collect()
-        });
-    let role = title_role
-        .filter(|r| !r.is_empty())
-        .map(str::to_owned)
-        .or_else(|| description.split('.').next().map(|r| r.trim().to_owned()))
-        .map(|r| {
-            let mut chars = r.chars();
-            chars
-                .next()
-                .map(|c| c.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    let instructions: String = body
-        .lines()
-        .skip_while(|l| l.trim().is_empty())
-        .enumerate()
-        .filter(|(i, l)| !(*i == 0 && l.starts_with("# ")))
-        .map(|(_, l)| l)
-        .collect::<Vec<_>>()
-        .join("\n");
-    if name.trim().is_empty() || (instructions.trim().is_empty() && description.is_empty()) {
-        return None;
-    }
-    let hash = name
-        .bytes()
-        .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
-    Some(BotInput {
-        id: None,
-        avatar: format!("face:{}", slug(&name)),
-        color: IMPORT_COLORS[hash % IMPORT_COLORS.len()].to_owned(),
-        name,
-        role,
-        emoji: String::new(),
-        description,
-        instructions: instructions.trim().to_owned(),
-        skills: Vec::new(),
-        runtimes: vec![AgentKind::Claude, AgentKind::Codex],
-        model: None,
-    })
-}
-
-/// A `SOUL.md` found: its folder's name, its text, and where it was.
-type Soul = (String, String, String);
-
-/// The profiles under `root`: `*/SOUL.md` in it, and in its `agents/`, `profiles/` and `obsidian/agents/` folders.
-fn souls_in(root: &std::path::Path, label: &str, out: &mut Vec<Soul>) {
-    for sub in ["", "agents", "profiles", "obsidian/agents", "vault/agents"] {
-        let dir = if sub.is_empty() {
-            root.to_path_buf()
-        } else {
-            root.join(sub)
-        };
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        let mut folders: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        folders.sort();
-        for folder in folders {
-            let Ok(text) = std::fs::read_to_string(folder.join("SOUL.md")) else {
-                continue;
-            };
-            let name = folder
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let at = if sub.is_empty() {
-                name.clone()
-            } else {
-                format!("{sub}/{name}")
-            };
-            out.push((name, text, format!("{label} · {at}")));
-        }
-    }
-}
-
-/// The profiles of the Hermes containers running in Docker, read with `cat`: nothing in them changes.
-fn docker_souls() -> Vec<Soul> {
-    let Ok(list) = crate::docker::docker(&["ps", "--format", "{{.Names}}\t{{.Image}}"]) else {
-        return Vec::new();
-    };
-    let script = r#"for f in /opt/data/profiles/*/SOUL.md; do [ -f "$f" ] && printf '\n@@ava-soul %s\n' "$f" && cat "$f"; done; true"#;
-    let mut out = Vec::new();
-    for (name, image) in list.lines().filter_map(|l| l.split_once('\t')) {
-        if !image.contains("hermes") {
-            continue;
-        }
-        let Ok(text) = crate::docker::docker(&["exec", name, "sh", "-c", script]) else {
-            continue;
-        };
-        for chunk in text.split("\n@@ava-soul ").skip(1) {
-            let (path, soul) = chunk.split_once('\n').unwrap_or((chunk, ""));
-            let folder = path.trim_end_matches("/SOUL.md").rsplit('/').next().unwrap_or_default();
-            out.push((
-                folder.to_owned(),
-                soul.to_owned(),
-                format!("{name} · profiles/{folder}"),
-            ));
-        }
-    }
-    out
-}
-
-/// The bots in what was found, once each, with why some are not ticked at first.
-fn found(souls: Vec<Soul>, known: &[String]) -> Vec<FoundBot> {
-    let mut out: Vec<FoundBot> = Vec::new();
-    for (folder, text, source) in souls {
-        let Some(bot) = from_soul(&text, &folder) else { continue };
-        if out.iter().any(|f| f.bot.name.eq_ignore_ascii_case(&bot.name)) {
-            continue;
-        }
-        let note = if known.iter().any(|k| k.eq_ignore_ascii_case(&bot.name)) {
-            Some("Already in AVA".to_owned())
-        } else if LEADS.contains(&folder.as_str()) {
-            Some("Hermes’s own role: Hermes leads the bots".to_owned())
-        } else {
-            None
-        };
-        out.push(FoundBot { bot, source, note });
-    }
-    out
-}
-
-/// The bots Hermes knows: the profiles of the Hermes containers in Docker, of `~/.hermes` and of the memory vault; or,
-/// with `pick`, of a folder the user chooses (an old Hermes project, its vault). `None` when the choice is cancelled.
-#[tauri::command]
-pub async fn find_hermes_bots(app: AppHandle, pick: bool) -> Result<Option<Vec<FoundBot>>> {
-    let vault = app
-        .try_state::<crate::user_settings::SettingsPath>()
-        .and_then(|s| crate::memory::vault(&s.0));
-    let known: Vec<String> = app
-        .state::<Store>()
-        .read(|d| d.workforce.bots.iter().map(|b| b.name.clone()).collect());
-    crate::github::blocking(move || {
-        let mut souls = Vec::new();
-        if pick {
-            let Some(folder) = crate::folders::choose_folder(&crate::folders::default_root()) else {
-                return Ok(None);
-            };
-            let folder = PathBuf::from(folder);
-            let label = folder
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            souls_in(&folder, &label, &mut souls);
-        } else {
-            souls.extend(docker_souls());
-            souls_in(&crate::agents::home().join(".hermes"), "~/.hermes", &mut souls);
-            if let Some(vault) = vault {
-                souls_in(&vault, "Vault", &mut souls);
-            }
-        }
-        Ok(Some(found(souls, &known)))
-    })
-    .await
-}
-
-/// Adds the bots the user ticked as global bots: each joins every project.
-#[tauri::command]
-pub fn import_bots(app: AppHandle, store: State<'_, Store>, bots: Vec<BotInput>) -> Result<Vec<Bot>> {
-    let (list, changed) = store.write(|d| {
-        for bot in bots {
-            save(d, None, BotInput { id: None, ..bot })?;
-        }
-        Ok((d.workforce.bots.clone(), d.projects.clone()))
-    })?;
-    projects_changed(&app, &changed);
-    workforce_changed(&app);
-    Ok(list)
 }
 
 // ---- Avatars drawn by Codex ----------------------------------------------------------------------------------------
@@ -1432,13 +1240,13 @@ mod tests {
             input.avatar = wrong.into();
             assert!(save(&mut d, None, input.clone()).is_err(), "{wrong}");
         }
-        // A new bot sent without an avatar gets its face.
+        // A new bot sent without an avatar is its AVA.
         input.avatar = String::new();
-        assert!(save(&mut d, None, input).unwrap().avatar.starts_with("bot:"));
+        assert_eq!(save(&mut d, None, input).unwrap().avatar, "ava");
     }
 
     #[test]
-    fn bots_without_a_face_get_one_that_stays() {
+    fn bots_without_an_avatar_get_ava() {
         let mut d: Data = serde_json::from_str(
             r#"{"workforce":{"bots":[
                 {"id":"b1","slug":"dev","name":"Dev","emoji":"🛠️","createdAt":1},
@@ -1451,43 +1259,11 @@ mod tests {
         .unwrap();
         assert_eq!(backfill_avatars(&mut d), 3);
         let faces: Vec<&str> = d.workforce.bots.iter().map(|b| b.avatar.as_str()).collect();
-        assert_eq!(faces[0], default_face("b1"));
-        assert_eq!(faces[1], default_face("b2"));
-        assert_eq!(&faces[2..], ["face:ada", "emoji"]);
-        assert_eq!(d.projects[0].team.bots[0].avatar, default_face("p1"));
-        assert_ne!(default_face("b1"), default_face("b2"));
-        assert!(valid_avatar(&default_face("b1")));
+        assert_eq!(faces, ["ava", "ava", "face:ada", "emoji"]);
+        assert_eq!(d.projects[0].team.bots[0].avatar, "ava");
+        assert!(valid_avatar(AVA_AVATAR));
         // The second load changes nothing.
         assert_eq!(backfill_avatars(&mut d), 0);
-    }
-
-    #[test]
-    fn reads_a_hermes_profile() {
-        let soul = "---\nname: Linus\nprofile: backend\ndescription: Backend developer. Implements the API.\n---\n\
-                    # Linus: Backend developer\n\n## Identity\n\nYou are Linus.\n";
-        let bot = from_soul(soul, "backend").unwrap();
-        assert_eq!((bot.name.as_str(), bot.role.as_str()), ("Linus", "Backend developer"));
-        assert_eq!(bot.description, "Backend developer. Implements the API.");
-        assert_eq!(bot.instructions, "## Identity\n\nYou are Linus.");
-        assert_eq!(bot.avatar, "face:linus");
-        assert!(clean(bot).is_ok());
-        let bare = from_soul("You review code.", "code-reviewer").unwrap();
-        assert_eq!(bare.name, "Code reviewer");
-        assert!(from_soul("", "empty").is_none());
-        let list = found(
-            vec![
-                ("backend".into(), soul.into(), "x".into()),
-                ("backend".into(), soul.into(), "y".into()),
-                (
-                    "orchestrator".into(),
-                    "# Ava: orchestrator\n\nRoutes.".into(),
-                    "x".into(),
-                ),
-            ],
-            &["Grace".into()],
-        );
-        assert_eq!(list.len(), 2, "once each");
-        assert!(list[0].note.is_none() && list[1].note.is_some());
     }
 
     #[test]
@@ -1543,16 +1319,6 @@ mod tests {
             (first.slug.as_str(), second.slug.as_str()),
             ("developer", "developer-2")
         );
-        let hermes = save(
-            &mut d,
-            None,
-            BotInput {
-                name: "Hermes".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(hermes.slug, "hermes-bot");
     }
 
     #[test]
@@ -1599,7 +1365,7 @@ mod tests {
         assert!(post(&mut d, "a", YOU, "team", MessageKind::Message, None, "  ").is_err());
         assert!(post(&mut d, "a", YOU, "team", MessageKind::Message, Some("t".into()), "x").is_err());
         for _ in 0..MESSAGES_KEPT {
-            post(&mut d, "a", YOU, "hermes", MessageKind::Message, None, "x").unwrap();
+            post(&mut d, "a", YOU, "lead", MessageKind::Message, None, "x").unwrap();
         }
         assert_eq!(d.workforce.messages.len(), MESSAGES_KEPT);
     }
@@ -1629,5 +1395,15 @@ mod tests {
         let member: Member = serde_json::from_str(r#"{"id":"m","botId":"b","createdAt":1}"#).unwrap();
         assert!(member.enabled);
         assert_eq!(member.autonomy, Autonomy::Ask);
+    }
+
+    #[test]
+    fn messages_to_hermes_are_the_leads() {
+        let message: Message = serde_json::from_str(
+            r#"{"id":"x","projectId":"p","at":1,"from":"m","to":"hermes","body":"Done","readBy":["hermes","you"]}"#,
+        )
+        .unwrap();
+        assert_eq!(message.to, LEAD);
+        assert_eq!(message.read_by, [LEAD, YOU]);
     }
 }

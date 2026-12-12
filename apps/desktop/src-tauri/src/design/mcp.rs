@@ -316,9 +316,9 @@ impl Target {
             if crate::board::may_write(d, caller, &self.project) {
                 return Ok(());
             }
-            if caller.hermes() {
+            if caller.lead() {
                 return Err(
-                    "Hermes may not change designs: the user turned it off in AVA, Settings, Integrations.".into(),
+                    "The lead may not change designs: the user turned it off in AVA, Settings, Integrations.".into(),
                 );
             }
             let name_of = |id: &str| d.projects.iter().find(|p| p.id == id).map(|p| p.name.clone());

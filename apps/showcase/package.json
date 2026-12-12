@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The README's and the website's screenshots and clips: the demo projects captured, then edited with Remotion",
-  "license": "UNLICENSED",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
     "capture": "node capture.mjs",

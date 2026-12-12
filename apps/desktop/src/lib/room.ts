@@ -1,5 +1,5 @@
 import type { Presence } from './api';
-import type { PetAnim } from './pets';
+import type { AvaState } from './avaState';
 
 /** The rooms of a project's office, and what each one is for. */
 export type Room = 'desks' | 'library' | 'lab' | 'launchpad' | 'dorm';
@@ -11,6 +11,15 @@ export const ROOMS: { id: Room; label: string; detail: string }[] = [
   { id: 'launchpad', label: 'Launch pad', detail: 'shipping: pushes, releases, deploys' },
   { id: 'dorm', label: 'Dormitory', detail: 'idle or offline' },
 ];
+
+/** What an AVA does in each room, for its card. */
+export const ROOM_DOES: Record<Room, string> = {
+  desks: 'it codes, or waits for you',
+  library: 'it reads',
+  lab: 'it thinks over the tests',
+  launchpad: 'it celebrates a launch',
+  dorm: 'it sleeps',
+};
 
 const LIBRARY = new Set(['reading', 'searching', 'researching', 'prompt']);
 
@@ -25,23 +34,23 @@ export function roomFor(presence: Presence | 'disabled', lastKind: string | null
   return 'desks';
 }
 
-/** What the pet does: walking while it moves, else what the room is for. */
-export function animFor(room: Room, presence: Presence | 'disabled', moving: boolean, screenDx: number): PetAnim {
-  if (moving) return screenDx < 0 ? 'runningLeft' : 'runningRight';
+/** What its AVA does: walking while it moves, else what the room is for. */
+export function animFor(room: Room, presence: Presence | 'disabled', moving: boolean, screenDx: number): AvaState {
+  if (moving) return screenDx < 0 ? 'walkLeft' : 'walkRight';
   switch (room) {
     case 'desks':
       if (presence === 'waiting') return 'waiting';
-      return presence === 'blocked' ? 'failed' : 'running';
+      return presence === 'blocked' ? 'failed' : 'coding';
     case 'library':
-      return 'review';
+      return 'reading';
     case 'lab':
-      return 'running';
+      return 'thinking';
     case 'launchpad':
-      return 'jumping';
+      return 'celebrating';
     case 'dorm':
-      return 'idle';
+      return 'sleeping';
   }
 }
 
-/** The pets in the dormitory are dimmed and dream. */
+/** The AVAs in the dormitory are dimmed and dream. */
 export const sleeps = (room: Room) => room === 'dorm';

@@ -14,6 +14,7 @@ import {
   type MemberState,
   type Project,
   type TeamMessage,
+  logFailure,
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
@@ -37,7 +38,6 @@ import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { type MenuItem, useOverlay } from '../Overlay';
-import { PetAvatar } from '../pets/PetAvatar';
 import { StatusIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
 import { BotEditor, blankBot } from './BotEditor';
@@ -218,7 +218,6 @@ export function TeamView({
                       <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
                       <span className="truncate text-xs text-muted">{memberLine(m, bot, state, open.length)}</span>
                     </span>
-                    <PetAvatar projectId={project.id} petKey={`member:${m.id}`} owner={bot?.name ?? 'this agent'} />
                   </button>
                   <Toggle
                     label={`${bot?.name ?? 'This bot'} in ${project.name}`}
@@ -250,8 +249,8 @@ export function TeamView({
             <div className="flex max-w-sm flex-col items-center gap-3">
               <BotIcon className="size-6 text-faint" />
               <p>
-                Members work in sessions of their own, talk through AVA and hand work to each other. Hermes can lead
-                them.
+                Members work in sessions of their own, talk through AVA and hand work to each other. Your agent in
+                Home’s chat can lead them.
               </p>
             </div>
           </div>
@@ -347,7 +346,6 @@ function MemberDetail({
           state={presenceState(presence)}
           title={`${bot?.name ?? 'Missing bot'}, on ${AGENT_NAMES[runtime]} · ${PRESENCE_LABEL[presence]}`}
         />
-        <PetAvatar projectId={project.id} petKey={`member:${member.id}`} owner={bot?.name ?? 'this agent'} size={48} />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">{bot?.name ?? 'Missing bot'}</h1>
           <p className="text-muted">
@@ -546,7 +544,7 @@ const KIND_LABEL: Record<TeamMessage['kind'], string> = {
   result: 'Result',
 };
 
-/** The team's messages, and a line to write to a member, the team or Hermes. */
+/** The team's messages, and a line to write to a member, the team or the lead. */
 function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
   const { messages, setMessages } = useMessages(project.id);
   const [to, setTo] = useState('team');
@@ -564,7 +562,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
 
   useEffect(() => {
     // Quiet: the next visit marks them read again.
-    if (unread > 0) void api.readMessages(project.id).catch(() => {});
+    if (unread > 0) void api.readMessages(project.id).catch(logFailure('Couldn’t mark the messages read'));
   }, [project.id, unread]);
 
   async function send() {
@@ -626,7 +624,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
         <div className="flex items-center gap-2">
           <Select value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" className="min-w-0 flex-1">
             <option value="team">The team</option>
-            <option value="hermes">Hermes</option>
+            <option value="lead">The lead (Home’s chat)</option>
             {members.map((m) => (
               <option key={m.id} value={`member:${m.id}`}>
                 {memberName(project, bots, m.id)}

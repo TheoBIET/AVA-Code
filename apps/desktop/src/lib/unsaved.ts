@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import { logFailure } from './api';
+
 /**
  * Unsaved files across every open project, so quitting AVA asks first. Each project's editor reports its own; the
  * backend only holds the quit back while some exist (`set_unsaved`), and lets it through with `quit_app`.
@@ -20,7 +22,8 @@ export function reportUnsaved(id: string, source: Source | null) {
   if (source) sources.set(id, source);
   else sources.delete(id);
   const any = [...sources.values()].some((s) => s.unsaved().length > 0);
-  if (any !== told && native) void invoke('set_unsaved', { unsaved: any }).catch(() => {});
+  if (any !== told && native)
+    void invoke('set_unsaved', { unsaved: any }).catch(logFailure('Couldn’t tell the backend about unsaved files'));
   told = any;
 }
 

@@ -80,13 +80,12 @@ document.querySelectorAll('[data-reveal]').forEach((el) => reveal.observe(el));
 const RECORDED = new Set([
   'demo-board-to-agents',
   'demo-orchestrator',
-  'demo-hermes',
   'demo-code-ctrlk',
   'demo-memory-skills',
   'demo-built-with-ava',
 ]);
 const FALLBACK_VIDEO = { 'clip-agent': 'clip-agent.mp4' };
-const HAS_LIGHT = new Set(['team', 'code', 'overview', 'board']);
+const HAS_LIGHT = new Set(['team', 'code', 'overview', 'board', 'chat']);
 const light = matchMedia('(prefers-color-scheme: light)');
 const loaded = new WeakSet();
 function load(figure) {
@@ -147,7 +146,7 @@ const caption = document.querySelector('[data-caption]');
 const CAPTIONS = [
   'The board: a task becomes a pull request',
   'An orchestrator starts its team on the board',
-  'Hermes answers for every project',
+  'Your agent answers for every project',
   'Ctrl+K, a diff to accept, a commit',
   'The vault, the skills and the MCP servers',
 ];

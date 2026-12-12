@@ -3,14 +3,12 @@ import {
   Brain,
   CalendarClock,
   ChevronRight,
-  Gauge,
   GitPullRequest,
+  Inbox,
   LayoutGrid,
   type LucideIcon,
   MessagesSquare,
   Plus,
-  ScrollText,
-  SlidersHorizontal,
   Users,
   Workflow,
 } from 'lucide-react';
@@ -30,30 +28,26 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import { useInbox } from '@/lib/inbox';
+import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
 import { keyOf } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
+import type { ProjectActions } from '@/lib/useProjects';
 import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayout';
 import { botOf, useBots } from '@/lib/workforce';
 
 import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
-import {
-  HermesAutomations,
-  HermesChat,
-  HermesDashboard,
-  HermesLogs,
-  HermesStarting,
-  useHermesState,
-} from './HermesTabs';
-import { HermesConfiguration } from './HermesView';
+import { AutomationsView } from './AutomationsView';
 import { HomeDashboard } from './home/HomeDashboard';
 import { HomeContext, type HomeData } from './home/homeData';
+import { HomeChat } from './HomeChat';
+import { InboxView } from './InboxView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { SidebarNav } from './Sidebar';
 import { SidebarSlot } from './SidebarSlot';
-import { useInterval } from './statusbar/Segment';
 import { WorkforceView } from './team/WorkforceView';
 import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
@@ -71,31 +65,40 @@ type HomeProps = {
   user?: string | null;
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
+  /** The projects' changes, for the inbox's actions (moving a task on, commenting, opening a session). */
+  actions: ProjectActions;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
+type HomeTab = 'overview' | 'inbox' | 'team' | 'automations' | 'chat' | 'memory';
 type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
 const HOME_TABS: HomeTabOption[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'team', label: 'Team', icon: Users },
-  { id: 'chat', label: 'Chat', icon: MessagesSquare },
-  { id: 'dashboard', label: 'Dashboard', icon: Gauge },
   { id: 'automations', label: 'Automations', icon: Workflow },
-  { id: 'logs', label: 'Logs', icon: ScrollText },
+  { id: 'chat', label: 'Chat', icon: MessagesSquare },
   { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
 ];
-/** Tabs saved before Hermes's tabs were split. */
-const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
-const HOME_TAB_KEY = 'ava.home.tab';
-/** The tabs that show a running Hermes: hidden without one, closed while it starts. */
-const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'logs']);
+/**
+ * Tabs saved under older names: Hermes's, before it was removed (2026-12-12). Its dashboard is the overview, its jobs
+ * and logs the automations and their runs; its configuration went to Settings, so the overview.
+ */
+const RENAMED: Record<string, HomeTab> = {
+  conversations: 'chat',
+  hermes: 'overview',
+  dashboard: 'overview',
+  hermesJobs: 'automations',
+  logs: 'automations',
+  configuration: 'overview',
+};
+/** Home's open view, on this Mac: the inbox command (⇧⌘I) sets it before Home shows. */
+export const HOME_TAB_KEY = 'ava.home.tab';
 
 /**
- * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
- * the memory vault it owns and every agent shares, and its configuration.
+ * The home's tabs: what happens across the projects, the chat with the lead (the user's own agent, across every
+ * project), and the memory vault every agent shares.
  */
 export function HomeView(props: HomeProps) {
   const [tab, setTab] = useState<HomeTab>(() => {
@@ -106,12 +109,9 @@ export function HomeView(props: HomeProps) {
     localStorage.setItem(HOME_TAB_KEY, next);
     setTab(next);
   };
-  const hermes = useHermesState();
   // The views as their user arranged them: the order and what the sidebar lists, kept on this Mac.
   const [layout, setLayout] = useHomeLayout();
-  const available = HOME_TABS.filter((t) => hermes.present || !HERMES_TABS.has(t.id)).map((t) =>
-    HERMES_TABS.has(t.id) && hermes.state !== 'ready' ? { ...t, disabled: true } : t,
-  );
+  const available = HOME_TABS;
   const slots = arrangeViews(
     available.map((t) => t.id),
     layout,
@@ -130,10 +130,10 @@ export function HomeView(props: HomeProps) {
     onChange: (next) => setLayout(layoutOf(next)),
     onReset: () => setLayout(null),
   };
-  // A Hermes tab saved while Hermes was there, now gone: the overview.
-  const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
-  const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
+  const shown = tab;
   const newProject = commandShortcut('newProject');
+  const inbox = useInbox(props.projects);
+  useCommand('inbox', () => choose('inbox'));
   // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's, and ⌃1…⌃9 to the nth one the sidebar lists.
   useCommand(['nextView', 'previousView', ...VIEW_SLOTS], (id) => {
     const slot = (VIEW_SLOTS as readonly string[]).indexOf(id);
@@ -162,6 +162,8 @@ export function HomeView(props: HomeProps) {
               icon: o.icon,
               current: o.id === shown,
               disabled: o.disabled,
+              count: o.id === 'inbox' && inbox.items.length > 0 ? String(inbox.items.length) : undefined,
+              dot: o.id === 'inbox' && inbox.items.length > 0,
               shortcut: key ? commandShortcut(key) : undefined,
               onClick: () => choose(o.id),
             };
@@ -183,14 +185,11 @@ export function HomeView(props: HomeProps) {
         </Button>
       </TitleBarSlot>
       {shown === 'overview' && <HomeOverview {...props} />}
+      {shown === 'inbox' && <InboxView projects={props.projects} actions={props.actions} onOpen={props.onOpen} />}
       {shown === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
-      {waiting && <HermesStarting state={hermes.state} onStarted={hermes.reload} />}
-      {!waiting && shown === 'chat' && <HermesChat />}
-      {!waiting && shown === 'dashboard' && <HermesDashboard />}
-      {!waiting && shown === 'automations' && <HermesAutomations />}
-      {!waiting && shown === 'logs' && <HermesLogs />}
+      {shown === 'chat' && <HomeChat />}
+      {shown === 'automations' && <AutomationsView project={null} projects={props.projects} />}
       {shown === 'memory' && <VaultView project={props.currentProject} />}
-      {shown === 'configuration' && <HermesConfiguration />}
     </>
   );
 }
@@ -278,8 +277,9 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
       () => {},
     );
   }, []);
-  useInterval(load, 15_000);
-  useInterval(loadSessions, 30_000);
+  // Focus reads both again already: no catch-up call on coming back.
+  useInterval(load, 15_000, { onReturn: false });
+  useInterval(loadSessions, 30_000, { onReturn: false });
   const terminals = useSessionStates();
 
   const atWork = useMemo(

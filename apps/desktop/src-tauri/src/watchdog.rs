@@ -542,6 +542,43 @@ pub(crate) fn pass(app: &AppHandle, ticket: Option<u64>) -> Result<()> {
     }
 }
 
+/// A turn for a start no page waits on (a headless run): a ticket at once when the machine has room, else a place in
+/// the queue (shown with the others, "Start anyway" included) until the queue lets it go. `Ok(None)` without a
+/// watchdog; an error when `cancelled` says so or the start was taken out of the queue.
+pub(crate) fn wait_turn(
+    app: &AppHandle,
+    label: String,
+    project_id: String,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<u64>> {
+    let Some(dog) = app.try_state::<Watchdog>() else {
+        return Ok(None);
+    };
+    let admission = dog.admit(now_ms(), label, project_id);
+    changed(app, &dog);
+    let ticket = admission.ticket;
+    if !admission.queued {
+        return Ok(Some(ticket));
+    }
+    loop {
+        if cancelled() {
+            dog.lock().queue.cancel(ticket);
+            changed(app, &dog);
+            return Err("Cancelled while it waited for resources.".into());
+        }
+        {
+            let inner = dog.lock();
+            if inner.queue.admitted.iter().any(|(t, _)| *t == ticket) {
+                return Ok(Some(ticket));
+            }
+            if !inner.queue.waiting.iter().any(|w| w.ticket == ticket) {
+                return Err("Taken out of the queue before it started.".into());
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 /// Why a start asked now would wait, and how many starts wait already: for the boards' `start_member`.
 pub(crate) fn would_wait(app: &AppHandle) -> Option<(String, usize)> {
     let dog = app.try_state::<Watchdog>()?;

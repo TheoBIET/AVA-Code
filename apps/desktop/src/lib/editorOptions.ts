@@ -12,7 +12,7 @@ import {
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
 import { useEffect, useState } from 'react';
 
-import { api } from './api';
+import { api, logFailure } from './api';
 import { useSettingValue } from './appearance';
 
 /** The editor's everyday settings, from settings.json (VS Code's names), and `.editorconfig` for the indentation. */
@@ -183,7 +183,7 @@ export function editorConfigOf(projectId: string, path: string): Promise<EditorC
   const key = `${projectId}:${path}`;
   let config = configs.get(key);
   if (!config) {
-    config = api.editorConfig(projectId, path).catch(() => null);
+    config = api.editorConfig(projectId, path).catch(logFailure('Couldn’t read .editorconfig', null));
     configs.set(key, config);
   }
   return config;

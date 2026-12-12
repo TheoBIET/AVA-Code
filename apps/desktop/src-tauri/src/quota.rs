@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use tauri::State;
 
 use crate::agents::{home, read_json};
+use crate::logging::LogErr;
 use crate::projects::now;
 use crate::store::Store;
 
@@ -63,11 +64,7 @@ pub fn claude_quota_enable(
     settings: State<'_, crate::user_settings::SettingsPath>,
 ) -> Result<()> {
     enable(&store.dir(), &settings_file()).map_err(|e| format!("could not set up quota tracking: {e}"))?;
-    store.write(|d| {
-        d.settings.claude_quota_off = false;
-        Ok(())
-    })?;
-    crate::user_settings::publish(&settings, &store)
+    crate::user_settings::save_quota_tracking(&settings, true)
 }
 
 #[tauri::command]
@@ -76,24 +73,20 @@ pub fn claude_quota_disable(
     settings: State<'_, crate::user_settings::SettingsPath>,
 ) -> Result<()> {
     disable(&store.dir(), &settings_file()).map_err(|e| format!("could not turn quota tracking off: {e}"))?;
-    store.write(|d| {
-        d.settings.claude_quota_off = true;
-        Ok(())
-    })?;
-    crate::user_settings::publish(&settings, &store)
+    crate::user_settings::save_quota_tracking(&settings, false)
 }
 
 /// Turns tracking on at launch when Claude Code is installed, unless the user turned it off: Claude Code only
 /// hands its limits to the status line, so without the tap there is no quota to show.
-pub fn enable_by_default(store: &Store) {
-    if store.read(|d| d.settings.claude_quota_off)
+pub fn enable_by_default(store: &Store, settings: &crate::user_settings::SettingsPath) {
+    if !crate::user_settings::quota_tracking(settings)
         || crate::agents::find_command(crate::agents::AgentKind::Claude).is_none()
     {
         return;
     }
     let data_dir = store.dir();
     if !tap_status(&data_dir).enabled {
-        let _ = enable(&data_dir, &settings_file());
+        enable(&data_dir, &settings_file()).log_err("could not turn on the usage-limit counter");
     }
 }
 

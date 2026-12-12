@@ -1,3 +1,5 @@
+import type { AvaLook } from '@ava/ui/types.ts';
+
 import manifest from '@/assets/ava-icon-3d/manifest.json';
 
 import {
@@ -335,4 +337,102 @@ export function applyIcon(choice: AppIconChoice) {
   if (choice === DEFAULT_ICON) return showInDock(DEFAULT_ICON, () => Promise.resolve(null));
   const recipe = avaRecipeOf(choice);
   return showInDock(choiceKey(choice), () => avaPng(recipe));
+}
+
+/** The faces AVA pulls, each as the eyes that draw it in the kit, first found wins. */
+export type AvaExpression =
+  | 'happy'
+  | 'sleepy'
+  | 'sleepyHalf'
+  | 'surprised'
+  | 'heart'
+  | 'star'
+  | 'starry'
+  | 'focused'
+  | 'determined'
+  | 'wink'
+  | 'crying'
+  | 'dizzy'
+  | 'lookLeft'
+  | 'lookUp';
+const EXPRESSION_EYES: Record<AvaExpression, string[]> = {
+  happy: ['eyes-happy'],
+  sleepy: ['eyes-sleepy'],
+  sleepyHalf: ['eyes-sleepy-half'],
+  surprised: ['eyes-surprised'],
+  heart: ['eyes-heart'],
+  star: ['eyes-sparkle'],
+  starry: ['eyes-starry', 'eyes-sparkle'],
+  focused: ['eyes-focused'],
+  determined: ['eyes-determined'],
+  wink: ['eyes-wink'],
+  crying: ['eyes-crying'],
+  dizzy: ['eyes-dizzy'],
+  lookLeft: ['eyes-looking-left'],
+  lookUp: ['eyes-looking-up'],
+};
+
+/** The eyes of an expression in a kit; none when the kit has no such eyes (the face then stays as it is). */
+export function expressionEyes(kit: AvaKit, expression: AvaExpression): string | undefined {
+  return EXPRESSION_EYES[expression].find((id) => kit.byId.get(id)?.layer === 'eyes');
+}
+
+/** The same number from the same text, every time (FNV-1a). */
+function hashOf(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return hash >>> 0;
+}
+
+/** A small seeded generator (mulberry32): numbers in [0, 1) that follow from `seed` alone. */
+function seededRandom(seed: string): () => number {
+  let state = hashOf(seed);
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The eyes a seeded AVA may have: friendly ones, the original most often. */
+const SEEDED_EYES = ['eyes-original', 'eyes-original', 'eyes-original', 'eyes-happy', 'eyes-wink', 'eyes-determined'];
+
+/**
+ * An AVA that follows from `seed` alone (a bot's id, a session's path): every agent looks different and keeps its
+ * look. Nothing in the hand: a held prop is what an AVA does (coding, reading), not who it is.
+ */
+export function seededAva(seed: string): AvaLook {
+  const next = seededRandom(seed);
+  const choose = <T>(list: readonly T[]): T | undefined => list[Math.floor(next() * list.length)];
+  const bodies = kitParts(KIT, 'body');
+  const wearable = kitParts(KIT, 'accessory').filter((p) => p.slot && p.slot !== 'hand' && !p.family);
+  const slots = [...new Set(wearable.map((p) => p.slot))];
+  const accessories: string[] = [];
+  const roll = next();
+  let count = 2;
+  if (roll < 0.35) count = 0;
+  else if (roll < 0.7) count = 1;
+  for (let i = 0; i < count; i++) {
+    const slot = choose(slots.filter((s) => !accessories.some((id) => KIT.byId.get(id)?.slot === s)));
+    const worn = choose(wearable.filter((p) => p.slot === slot));
+    if (worn) accessories.push(worn.id);
+  }
+  const eyes = choose(SEEDED_EYES.filter((id) => KIT.byId.get(id)?.layer === 'eyes')) ?? KIT.original.eyes;
+  return { body: choose(bodies)?.id ?? KIT.original.body, eyes, accessories: accessoriesOf(KIT, accessories) };
+}
+
+/** What a character is drawn from: a recipe's body, eyes and accessories, its ground left out. */
+export function lookOf(recipe: AvaLook | AvaRecipe): AvaLook {
+  return { body: recipe.body, eyes: recipe.eyes, accessories: [...recipe.accessories] };
+}
+
+/** An AVA's parts checked against the kit: parts it lacks become the original's, so an old or foreign look still draws. */
+export function knownLook(look: AvaLook | null | undefined): AvaLook | null {
+  if (!look) return null;
+  return {
+    body: partOr(look.body, 'body'),
+    eyes: partOr(look.eyes, 'eyes'),
+    accessories: accessoriesOf(KIT, look.accessories),
+  };
 }

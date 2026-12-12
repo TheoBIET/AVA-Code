@@ -1,6 +1,6 @@
 [package]
 name = "ava"
-version = "0.6.0-exp.5"
+version = "0.7.0-exp.4"
 description = "Ava desktop app"
 authors = ["Théo BIET"]
 edition = "2024"
@@ -16,6 +16,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
+libc = "0.2"
 # Timeouts on the shared boards' event streams and on scripts run in browser tabs (tokio is Tauri's runtime already).
 tokio = { version = "1", features = ["time", "sync"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
@@ -37,6 +38,8 @@ sha2 = "0.10"
 portable-pty = "0.9"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# The inbox's notifications when AVA is not in front.
+tauri-plugin-notification = "2"
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 

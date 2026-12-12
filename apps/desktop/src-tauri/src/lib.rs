@@ -5,14 +5,17 @@ mod ai;
 mod annotate;
 mod app_icon;
 mod assignees;
+mod automations;
 mod ava_skills;
 mod board;
 mod bots;
 mod browser;
 mod chat;
+mod ci;
 mod cloudflare;
 mod code;
 mod commit;
+mod companion;
 mod complete;
 mod copilot;
 mod cover;
@@ -28,20 +31,23 @@ mod files;
 mod folders;
 mod format;
 mod github;
-mod hermes;
+mod home_chat;
 mod ide;
 mod imports;
+mod inbox;
 mod inline_edit;
 mod integrations;
 mod launch;
 mod lint;
+mod logging;
 mod lsp;
+mod lsp_edits;
+mod lsp_servers;
 mod macos_permissions;
 mod manifest;
 mod mcp;
 mod memory;
 mod memory_graph;
-mod pets;
 mod pricing;
 mod profile;
 mod projects;
@@ -51,7 +57,10 @@ mod railway;
 mod repo;
 mod repo_overview;
 mod repos;
+mod runs;
 mod scm;
+mod scm_history;
+mod scm_hunks;
 mod scripts;
 mod sessions;
 mod simulator;
@@ -62,6 +71,8 @@ mod stt;
 mod sync;
 mod tasks;
 mod terminal;
+mod testing;
+mod themes;
 mod updates;
 mod usage;
 mod user_settings;
@@ -73,6 +84,8 @@ mod workforce;
 use tauri::Manager;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+
+use crate::logging::LogErr;
 
 /// Whether files are unsaved in the page, as it last said.
 static UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -158,12 +171,46 @@ fn save_window_soon(app: tauri::AppHandle) {
         std::thread::sleep(std::time::Duration::from_millis(500));
         if WINDOW_MOVES.load(Ordering::SeqCst) == generation {
             use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-            let _ = app.save_window_state(StateFlags::all());
+            app.save_window_state(StateFlags::all())
+                .log_err("could not save the window's state");
         }
     });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// AVA's own window grounds (`--ava-window` in `packages/theme/themes.css`), light and dark.
+const CANVAS_LIGHT: (u8, u8, u8) = (0xf1, 0xf2, 0xf4);
+const CANVAS_DARK: (u8, u8, u8) = (0x0f, 0x10, 0x13);
+
+/// Whether the theme settings.json shows is a dark one: `theme`, or with `system`, `theme.dark` or `theme.light`
+/// as macOS is. The light themes say so in their id.
+fn dark_canvas(theme: Option<&str>, light: Option<&str>, dark: Option<&str>, system_dark: bool) -> bool {
+    let id = match theme.unwrap_or("system") {
+        "system" if system_dark => dark.unwrap_or("dark"),
+        "system" => light.unwrap_or("light"),
+        id => id,
+    };
+    !(id.contains("light") || id.contains("latte"))
+}
+
+/// The window opens on the theme's ground rather than the webview's white, before the page (and its launch screen,
+/// AVA alone) paints.
+fn launch_canvas(app: &tauri::App, settings: &std::path::PathBuf) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let text = |key: &str| user_settings::value(settings, key).and_then(|v| v.as_str().map(str::to_owned));
+    let system_dark = main.theme().is_ok_and(|t| t == tauri::Theme::Dark);
+    let dark = dark_canvas(
+        text("theme").as_deref(),
+        text("theme.light").as_deref(),
+        text("theme.dark").as_deref(),
+        system_dark,
+    );
+    let (r, g, b) = if dark { CANVAS_DARK } else { CANVAS_LIGHT };
+    let _ = main.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -173,6 +220,8 @@ pub fn run() {
         .plugin(browser::external_links())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // The inbox's notifications, when AVA is not in front.
+        .plugin(tauri_plugin_notification::init())
         // The window opens at the size and place it was closed at.
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -182,23 +231,20 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED
                         | tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
-                // The desktop pet keeps its own place, by its corner, in ava.json.
-                .with_denylist(&[pets::WINDOW])
+                // The desktop companion covers a screen's work area, set each time it shows.
+                .with_denylist(&[companion::WINDOW])
                 .build(),
         )
         // Saved as soon as the window moves or resizes: `tauri dev` kills the app on each rebuild, and a killed app
         // never gets to save on close.
         .on_window_event(|window, event| {
-            if window.label() == pets::WINDOW {
-                if let tauri::WindowEvent::Moved(at) = event {
-                    pets::companion_moved(window, *at);
-                }
+            if window.label() == companion::WINDOW {
                 return;
             }
             // The pet does not outlive the app's window.
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::Destroyed)
-                && let Some(pet) = window.app_handle().get_webview_window(pets::WINDOW)
+                && let Some(pet) = window.app_handle().get_webview_window(companion::WINDOW)
             {
                 let _ = pet.destroy();
             }
@@ -213,13 +259,16 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                logging::start(&dir);
+            }
             std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
+            launch_canvas(app, &dir.join("settings.json"));
             let store = store::Store::open(dir.join("ava.json"))?;
             let settings = user_settings::SettingsPath(dir.join("settings.json"));
             // Keep awake, quota tracking and agent accounts live in settings.json: moved there once, then read.
-            let keep_awake =
-                user_settings::migrate(&settings, &store).unwrap_or_else(|| store.read(|d| d.settings.keep_awake));
+            let keep_awake = user_settings::migrate(&settings, &store);
             app.manage(store);
             app.manage(settings);
             app.manage(usage::UsageState::default());
@@ -229,6 +278,7 @@ pub fn run() {
             app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
+            board::open_token(&dir);
             board::start(app.handle().clone());
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
@@ -238,18 +288,27 @@ pub fn run() {
             app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
             let settings_file = app.state::<user_settings::SettingsPath>().0.clone();
+            runs::init(settings_file.clone());
             app.manage(watchdog::Watchdog::start(app.handle().clone(), settings_file));
+            // Runs left unfinished by the last launch end; the scheduler starts automations from now on.
+            runs::recover(&app.state::<store::Store>());
+            automations::start(app.handle().clone());
+            // The checks of the pull requests agents work on.
+            ci::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let store = handle.state::<store::Store>();
-                quota::enable_by_default(&store);
+                quota::enable_by_default(&store, &handle.state::<user_settings::SettingsPath>());
                 folders::detect_paths(&store);
                 integrations::forget_claude_servers(&store);
+                // Agents' configs from before AVA's local token get it.
+                board::migrate(&store);
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            logging::log_ui_error,
             bots::list_bots,
             bots::can_draw_bot_avatar,
             bots::draw_bot_avatar,
@@ -264,10 +323,27 @@ pub fn run() {
             bots::send_message,
             bots::read_messages,
             bots::member_memory,
-            bots::find_hermes_bots,
-            bots::import_bots,
             events::agent_events,
+            runs::list_runs,
+            runs::start_run,
+            runs::cancel_run,
+            runs::run_transcript,
+            automations::list_automations,
+            automations::save_automation,
+            automations::set_automation_enabled,
+            automations::delete_automation,
+            automations::run_automation_now,
             events::member_states,
+            inbox::inbox,
+            inbox::inbox_snooze,
+            inbox::inbox_wake,
+            inbox::inbox_dismiss,
+            inbox::inbox_alert,
+            ci::ci_status,
+            ci::ci_refresh,
+            ci::ci_fix_plan,
+            ci::ci_fix_sent,
+            ci::ci_fix_run,
             lint::lint_file,
             file_ops::create_entry,
             file_ops::rename_entry,
@@ -278,19 +354,21 @@ pub fn run() {
             file_ops::import_file,
             file_ops::import_folder,
             scripts::project_scripts,
+            testing::test_discover,
+            testing::test_run,
+            testing::test_stop,
+            themes::custom_themes,
+            themes::installed_themes,
+            themes::import_theme,
+            themes::remove_theme,
+            themes::pick_theme_file,
             user_settings::settings_file,
             user_settings::set_setting,
-            pets::pets_installed,
-            pets::pet_sprite,
-            pets::pet_reveal,
-            pets::petdex_catalog,
-            pets::petdex_install,
-            pets::companion_state,
-            pets::set_companion_pet,
-            pets::set_favourite,
-            pets::pet_for,
-            pets::track_companion_time,
-            pets::companion_window,
+            companion::companion_state,
+            companion::set_companion_ava,
+            companion::track_companion_time,
+            companion::companion_window,
+            companion::companion_hit,
             app_icon::set_app_icon,
             app_icon::icon_backgrounds,
             app_icon::delete_icon_background,
@@ -367,8 +445,6 @@ pub fn run() {
             integrations::servers::integration_server_add,
             integrations::servers::integration_server_remove,
             integrations::servers::integration_dismiss,
-            integrations::hermes::hermes_integrations,
-            integrations::hermes::hermes_integration_set,
             code::read_file,
             code::read_image,
             code::write_file,
@@ -382,6 +458,7 @@ pub fn run() {
             sessions::remove_session,
             sessions::set_workspace,
             sessions::import_sessions,
+            sessions::move_worktrees_into_ava,
             sessions::rename_session,
             terminal::terminal_open,
             terminal::terminal_write,
@@ -444,6 +521,7 @@ pub fn run() {
             ide::ide_diagnostics,
             ide::ide_at_mention,
             board::board_mcp_url,
+            board::board_mcp_header,
             updates::update_check,
             updates::update_install,
             updates::app_releases,
@@ -488,6 +566,10 @@ pub fn run() {
             board::board_access,
             sync::shared_state,
             sync::sharing_server,
+            sync::sync_sign_in,
+            sync::sync_sign_in_poll,
+            sync::sync_session,
+            sync::sync_sign_out,
             sync::share_project,
             sync::join_shared,
             sync::copy_open_tasks,
@@ -499,6 +581,7 @@ pub fn run() {
             sync::set_shared_auto_accept,
             sync::force_release,
             sync::leave_shared,
+            sync::resolve_shared_conflict,
             board::set_board_access,
             ava_skills::ava_skills,
             ava_skills::install_ava_skills,
@@ -508,35 +591,9 @@ pub fn run() {
             assignees::repo_people,
             ide::ide_workspace,
             ide::ide_diff,
-            hermes::hermes_installs,
-            hermes::hermes_overview,
-            hermes::hermes_versions,
-            hermes::hermes_install,
-            hermes::hermes_set_version,
-            hermes::hermes_usage,
-            hermes::hermes_sessions,
-            hermes::hermes_chat_history,
-            hermes::hermes_chat_send,
-            hermes::hermes_chat_stop,
-            hermes::hermes_write_soul,
-            hermes::hermes_set_up,
-            hermes::hermes_sign_in,
-            hermes::hermes_state,
-            hermes::hermes_dashboard_sign_in,
-            hermes::hermes_providers,
-            hermes::hermes_add_key,
-            hermes::hermes_cron,
-            hermes::hermes_cron_action,
-            hermes::hermes_cron_create,
-            hermes::local_model_servers,
-            hermes::hermes_model,
-            hermes::hermes_use_model,
-            hermes::hermes_boards,
-            hermes::hermes_connect_boards,
-            hermes::hermes_vault,
-            hermes::hermes_link_vault,
-            hermes::hermes_connectors,
-            hermes::hermes_set_connector,
+            home_chat::home_chats,
+            home_chat::home_chat_save,
+            home_chat::home_chat_delete,
             memory::pick_vault,
             memory::project_memory,
             memory::read_note,
@@ -594,6 +651,8 @@ pub fn run() {
             lsp::lsp_start,
             lsp::lsp_send,
             lsp::lsp_stop,
+            lsp::lsp_install,
+            lsp_edits::lsp_apply_edit,
             scm::scm_status,
             scm::scm_stage,
             scm::scm_unstage,
@@ -602,10 +661,18 @@ pub fn run() {
             scm::scm_base,
             user_settings::workspace_settings,
             user_settings::keybindings_file,
+            user_settings::save_keybindings,
+            user_settings::editor_keybindings,
             imports::update_imports,
             user_settings::sync_settings,
             user_settings::open_keybindings_file,
-            scm::scm_blame,
+            scm_history::scm_blame,
+            scm_history::scm_file_log,
+            scm_history::scm_graph,
+            scm_history::scm_commit_files,
+            scm_history::scm_show_at,
+            scm_hunks::scm_stage_changes,
+            scm::scm_merge_sides,
             scm::scm_commit,
             scm::scm_sync,
             scm::scm_branches,
@@ -632,4 +699,29 @@ pub fn run() {
                 ide.stop();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dark_canvas;
+
+    #[test]
+    fn the_window_opens_on_the_shown_theme_ground() {
+        assert!(dark_canvas(None, None, None, true));
+        assert!(!dark_canvas(None, None, None, false));
+        assert!(!dark_canvas(Some("github-light"), None, None, true));
+        assert!(dark_canvas(Some("dracula"), None, None, false));
+        assert!(!dark_canvas(
+            Some("system"),
+            Some("catppuccin-latte"),
+            Some("nord"),
+            false
+        ));
+        assert!(dark_canvas(
+            Some("system"),
+            Some("catppuccin-latte"),
+            Some("nord"),
+            true
+        ));
+    }
 }

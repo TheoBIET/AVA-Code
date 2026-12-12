@@ -6,7 +6,7 @@
     <title>AVA Code: the collaborative agentic OS</title>
     <meta
       name="description"
-      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in its own worktree and comes back for your review. Hermes leads them all. For macOS and Linux."
+      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in its own worktree and comes back for your review. Chat with your own agent across every project. For macOS and Linux."
     />
     <link rel="canonical" href="https://meetava.dev/" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon.png" />
@@ -80,7 +80,7 @@
         --depth: light-dark(rgb(30 34 48 / 0.16), rgb(0 0 0 / 0.5));
         --contact: light-dark(rgb(16 18 24 / 0.05), rgb(0 0 0 / 0.3));
 
-        /* The project lights: iris on Home, Halden Store's teal, Hermes's amber, the vault's violet, mint. */
+        /* The project lights: iris on Home, Halden Store's teal, the chat's amber, the vault's violet, mint. */
         --iris: #6e73f0;
         --teal: #14a394;
         --amber: #e39a2d;
@@ -1966,8 +1966,8 @@
         <h1>The collaborative agentic&nbsp;OS.</h1>
         <p class="lede">
           <strong>Any agent, one board, one memory.</strong> Put a task on the board: Claude Code, Codex, Cursor or Kilo
-          picks it up in a worktree of its own and comes back for your review. Hermes leads them all, even from your
-          phone.
+          picks it up in a worktree of its own and comes back for your review. Chat with your own agent across every
+          project.
         </p>
         <div class="actions">
           <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest">
@@ -2115,9 +2115,6 @@
           <span
             ><svg class="icon" style="color: #7c3aed"><use href="icons.svg#i-obsidian" /></svg>Obsidian</span
           >
-          <span
-            ><svg class="icon" style="color: #26a5e4"><use href="icons.svg#i-telegram" /></svg>Telegram</span
-          >
         </div>
       </div>
 
@@ -2150,13 +2147,13 @@
                 writes to other boards only where you allow it.
               </p>
             </article>
-            <article class="step" id="hermes" data-light="amber" data-step="2">
-              <span class="tag"><i style="--c: var(--amber)"></i>Hermes</span>
-              <h3>Hermes, chief of all your projects.</h3>
+            <article class="step" id="chat" data-light="amber" data-step="2">
+              <span class="tag"><i style="--c: var(--amber)"></i>Chat</span>
+              <h3>Chat with your own agent across every project.</h3>
               <p>
-                Hermes Agent runs in Docker beside AVA, works across every board and keeps the memory. Ask it
-                <strong>from the app, Telegram or Discord</strong>: what moved, what is blocked, start the next task.
-                Your sidekick, or your associate.
+                Home's chat runs your Claude Code or Codex across every board and the memory vault: what moved, what is
+                blocked, start the next task. Automations run it headless on a schedule or when a board moves; the
+                nightly memory consolidation is one. <strong>No Docker, no API key</strong>: your own subscription.
               </p>
             </article>
             <article class="step" data-light="blue" data-step="3">
@@ -2172,7 +2169,7 @@
               <span class="tag"><i style="--c: var(--violet)"></i>Memory and skills</span>
               <h3>One memory. One harness.</h3>
               <p>
-                An Obsidian vault with a folder per project, kept by Hermes and read by every agent: what one learns,
+                An Obsidian vault with a folder per project, kept every night and read by every agent: what one learns,
                 the next one already knows. AVA's skills and MCP servers keep each agent on the rails:
                 <strong>the task, the conventions, the open file</strong>.
               </p>
@@ -2186,7 +2183,7 @@
               <figure class="window" data-clip="demo-orchestrator" data-fallback="team">
                 <video muted loop playsinline preload="none"></video>
               </figure>
-              <figure class="window" data-clip="demo-hermes" data-fallback="hermes">
+              <figure class="window" data-clip="demo-chat" data-fallback="chat">
                 <video muted loop playsinline preload="none"></video>
               </figure>
               <figure class="window" data-clip="demo-code-ctrlk" data-fallback="code">
@@ -2215,11 +2212,11 @@
             <ol class="layers">
               <li data-layer="5">
                 <i style="--c: var(--fg)"></i><b>You</b
-                ><span>Write a task, read a diff, or text Hermes from your phone.</span>
+                ><span>Write a task, read a diff, or ask your agent where everything stands.</span>
               </li>
               <li data-layer="4">
-                <i style="--c: var(--amber)"></i><b>Hermes</b
-                ><span>The chief of all your projects, on Telegram and Discord too.</span>
+                <i style="--c: var(--amber)"></i><b>Your agent</b
+                ><span>Your own Claude Code or Codex in Home's chat, across every project.</span>
               </li>
               <li data-layer="3">
                 <i style="--c: var(--teal)"></i><b>Orchestrators</b
@@ -2278,18 +2275,8 @@
                 <div class="row"><span>Halden Store</span><span>Tide</span><span>Docs</span><span>Global</span></div>
               </div>
               <div class="slab" style="--i: 4; --c: var(--amber)">
-                <b>Hermes</b>
-                <div class="row">
-                  <span
-                    ><svg class="icon" style="color: #26a5e4"><use href="icons.svg#i-telegram" /></svg>Telegram</span
-                  >
-                  <span
-                    ><svg class="icon" style="color: #5865f2"><use href="icons.svg#i-discord" /></svg>Discord</span
-                  >
-                  <span
-                    ><svg class="icon" style="color: #2496ed"><use href="icons.svg#i-docker" /></svg>Docker</span
-                  >
-                </div>
+                <b>Your agent</b>
+                <div class="row"><span>Home chat</span><span>Automations</span><span>Every board</span></div>
               </div>
               <div class="slab" style="--i: 5; --c: var(--fg)">
                 <b>You</b>
@@ -2450,7 +2437,7 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                     /></svg
-                  ><span>Dictation, and Hermes on your phone</span>
+                  ><span>Dictation, and one chat across every project</span>
                 </li>
               </ul>
             </div>
@@ -2648,8 +2635,9 @@
             <summary>Is it free? Do I need an API key?</summary>
             <p>
               AVA Code is free. It runs the agents you already have, Claude Code, Codex, Cursor, Kilo or Antigravity,
-              signed in with your own accounts, so they use your subscriptions. AVA stores no token: GitHub calls take
-              one from <code>gh auth token</code> each time.
+              signed in with your own accounts, so they use your subscriptions; Home's chat and the automations run your
+              own Claude Code or Codex too. AVA stores no token: GitHub calls take one from
+              <code>gh auth token</code> each time.
             </p>
           </details>
           <details>
@@ -2665,14 +2653,6 @@
             <p>
               AVA keeps its data in one JSON file on your Mac or Linux machine. Your code goes where your agents send
               it, as it would without AVA. The memory vault syncs to a private GitHub repository only if you set one.
-            </p>
-          </details>
-          <details>
-            <summary>What is Hermes?</summary>
-            <p>
-              <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>, by Nous Research, is an agent
-              that remembers and runs on its own. AVA installs it in Docker, mounts the memory vault, connects it to
-              your boards, Telegram and Discord, and lets it lead the teams of every project.
             </p>
           </details>
           <details>

@@ -7,10 +7,10 @@ import {
   ChevronRight,
   CircleDot,
   ExternalLink,
-  Timer,
   GitBranch,
   GitPullRequest,
   Plus,
+  Shirt,
   Tag,
   Trash2,
   UserPlus,
@@ -29,22 +29,23 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import {
   PRIORITIES,
+  SIZES,
   STATUSES,
   TASK_TYPES,
   ancestors,
   dueLabel,
-  estimateOf,
-  formatDuration,
+  formatPoints,
   keyOf,
-  parseDuration,
   progress,
   servicesOf,
   shownServices,
+  sizeOf,
   subTasks,
   taskFields,
   typeOf,
@@ -54,6 +55,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
 import { AssigneeAvatar, assigneeItems, useEveryone, useRepoPeople, useTaskAssignees } from './Assignees';
+import { CiChecks } from './CiStatus';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -83,7 +85,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const readOnly = useReadOnly();
   // Loads the bots for the assignees' faces and names.
   useBots();
-  const estimate = estimateOf(project.tasks, task);
+  const size = sizeOf(project.tasks, task);
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
@@ -98,6 +100,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
     );
   }, [project.id]);
   const versions = [...new Set([...versionsOf(project.tasks), ...published])];
+  const pull = pullOfTask(usePulls(), task);
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
@@ -304,13 +307,29 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   ))}
                 </PropertySelect>
               </Property>
-              <Property label="Estimate">
-                <Timer className="size-3.5 shrink-0 text-muted" />
-                <EstimateField
-                  minutes={estimate.own}
-                  total={estimate.total !== estimate.own ? estimate.total : null}
-                  onSave={(estimateMinutes) => void save({ estimateMinutes })}
-                />
+              <Property label="Size">
+                <Shirt className="size-3.5 shrink-0 text-muted" />
+                <PropertySelect
+                  label="Size"
+                  value={task.size ?? ''}
+                  empty={!task.size}
+                  onChange={(value) => void save({ size: SIZES.find((s) => s.id === value)?.id ?? null })}
+                >
+                  <option value="">No size</option>
+                  {SIZES.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label} · {s.hint.toLowerCase()}
+                    </option>
+                  ))}
+                </PropertySelect>
+                {size.fromSubTasks && size.points !== null && (
+                  <span
+                    className="shrink-0 truncate text-[13px] text-muted tabular-nums"
+                    title="Sizes as points, with its sub-tasks"
+                  >
+                    {formatPoints(size.points)}
+                  </span>
+                )}
               </Property>
               <Property label="Version">
                 <Tag className="size-3.5 shrink-0 text-muted" />
@@ -378,6 +397,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 onSave={(pullRequest) => save({ pullRequest })}
               />
             </Property>
+            {pull && <CiChecks pull={pull} ready={mergeReady(task, pull)} />}
             <Property label="Issue">
               <CircleDot className="size-3.5 shrink-0 text-muted" />
               <LinkField label="Issue" value={task.issue} readOnly={readOnly} onSave={(issue) => save({ issue })} />
@@ -530,47 +550,6 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
         </button>
       )}
     </div>
-  );
-}
-
-/** The estimate, written as time ("2h", "1h30", "45m", "1.5"); a parent's total with its sub-tasks beside it. */
-export function EstimateField({
-  minutes,
-  total,
-  onSave,
-}: {
-  minutes: number | null;
-  total: number | null;
-  onSave: (minutes: number | null) => void;
-}) {
-  const shown = minutes ? formatDuration(minutes) : '';
-  const [invalid, setInvalid] = useState(false);
-  return (
-    <>
-      <input
-        key={shown}
-        aria-label="Estimate"
-        aria-invalid={invalid}
-        defaultValue={shown}
-        placeholder={total ? '—' : 'No estimate'}
-        title="2h, 1h30, 45m or 1.5"
-        onBlur={(e) => {
-          const text = e.target.value.trim();
-          const next = text ? parseDuration(text) : null;
-          if (text && next === null) return setInvalid(true);
-          setInvalid(false);
-          if ((next || null) !== minutes) onSave(next || null);
-          else e.target.value = shown;
-        }}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-        className={`field-sizing-content h-7 min-w-10 shrink rounded bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted hover:bg-hover focus:bg-hover ${invalid ? 'text-danger' : ''} ${total ? '' : 'flex-1'}`}
-      />
-      {total !== null && (
-        <span className="truncate text-[13px] text-muted tabular-nums" title="With its sub-tasks">
-          {minutes ? `(${formatDuration(total)} total)` : `${formatDuration(total)} total`}
-        </span>
-      )}
-    </>
   );
 }
 

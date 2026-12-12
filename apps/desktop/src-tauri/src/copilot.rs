@@ -18,6 +18,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use crate::agents::{find_program, program_path};
+use crate::logging::LogErr;
 use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
@@ -579,7 +580,7 @@ pub fn installed(store: &Store) -> bool {
 
 /// Starts the language server ahead of the first suggestion.
 pub fn warm_up(store: &Store, copilot: &Copilot) {
-    let _ = copilot.lsp(store);
+    copilot.lsp(store).log_err("could not start GitHub Copilot");
 }
 
 /// Installed or not, and the account the server is signed in with (starting the server when needed).
@@ -716,7 +717,9 @@ pub async fn copilot_complete(
             Some(rpc) => rpc,
             None => {
                 std::thread::spawn(move || {
-                    let _ = app.state::<Copilot>().lsp(&app.state::<Store>());
+                    app.state::<Copilot>()
+                        .lsp(&app.state::<Store>())
+                        .log_err("could not start GitHub Copilot");
                 });
                 return Ok(vec![]);
             }

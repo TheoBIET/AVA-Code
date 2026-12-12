@@ -1,11 +1,11 @@
 import type { Editor } from '@tiptap/react';
-import { Box, Check, ChevronRight, CornerDownRight, Timer, UserPlus, X } from 'lucide-react';
+import { Box, Check, ChevronRight, CornerDownRight, Shirt, UserPlus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { MAX_TASK_DEPTH, type NewTask, type Project, type TaskStatus } from '@/lib/api';
+import { MAX_TASK_DEPTH, type NewTask, type Project, type TaskSize, type TaskStatus } from '@/lib/api';
 import { shortcutLabel } from '@/lib/commands';
-import { PRIORITIES, STATUSES, TASK_TYPES, ancestors, keyOf, parseDuration, shownServices } from '@/lib/tasks';
+import { PRIORITIES, SIZES, STATUSES, TASK_TYPES, ancestors, keyOf, shownServices } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
@@ -44,7 +44,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
   const [type, setType] = useState(defaults.type ?? 'feature');
   const [priority, setPriority] = useState(defaults.priority ?? null);
   const [assignees, setAssignees] = useState<string[]>(defaults.assignees ?? []);
-  const [estimate, setEstimate] = useState<number | null>(null);
+  const [size, setSize] = useState<TaskSize | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [serviceId, setServiceId] = useState<string | null>(defaults.serviceId ?? null);
   const [parentId, setParentId] = useState<string | null>(defaults.parentId ?? null);
@@ -80,7 +80,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
       ...(description.trim() ? { description: description.trim() } : {}),
       ...(assignees.length ? { assignees } : {}),
       ...(tags.length ? { tags } : {}),
-      ...(estimate ? { estimateMinutes: estimate } : {}),
+      ...(size ? { size } : {}),
       ...(serviceId ? { serviceId } : {}),
       ...(parentId ? { parentId } : {}),
       ...(defaults.version ? { version: defaults.version } : {}),
@@ -244,23 +244,21 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
                 ))}
               </PropertySelect>
             </Property>
-            <Property label="Estimate">
-              <Timer className="size-3.5 shrink-0 text-muted" />
-              <input
-                aria-label="Estimate"
-                placeholder="No estimate"
-                title="2h, 1h30, 45m or 1.5"
-                defaultValue=""
-                onBlur={(e) => {
-                  const text = e.target.value.trim();
-                  const minutes = text ? parseDuration(text) : null;
-                  setEstimate(minutes || null);
-                  if (text && minutes === null) e.target.setAttribute('aria-invalid', 'true');
-                  else e.target.removeAttribute('aria-invalid');
-                }}
-                onKeyDown={(e) => e.key === 'Enter' && !e.metaKey && !e.ctrlKey && e.currentTarget.blur()}
-                className="h-7 min-w-0 flex-1 rounded bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted hover:bg-hover focus:bg-hover aria-[invalid=true]:text-danger"
-              />
+            <Property label="Size">
+              <Shirt className="size-3.5 shrink-0 text-muted" />
+              <PropertySelect
+                label="Size"
+                value={size ?? ''}
+                empty={!size}
+                onChange={(v) => setSize(SIZES.find((z) => z.id === v)?.id ?? null)}
+              >
+                <option value="">No size</option>
+                {SIZES.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.label} · {z.hint}
+                  </option>
+                ))}
+              </PropertySelect>
             </Property>
             <Property label="Parent">
               <CornerDownRight className="size-3.5 shrink-0 text-muted" />

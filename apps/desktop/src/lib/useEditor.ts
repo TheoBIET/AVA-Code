@@ -11,7 +11,7 @@ import { keyLabel } from './platform';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes' | 'outside';
+  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes' | 'outside' | 'merge';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -40,6 +40,10 @@ export type EditorTab = {
   chat?: string;
   /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
   staged?: boolean;
+  /** A git diff of one commit (`changes`): its hash, the file's path before it when renamed, and its subject. */
+  commit?: string;
+  from?: string | null;
+  subject?: string;
   /** Pinned: first in its group, never closed with the others. */
   pinned?: boolean;
   /**
@@ -62,10 +66,13 @@ export const isFilePath = (path: string) =>
   !path.startsWith('diff:') &&
   !path.startsWith('changes:') &&
   !path.startsWith('staged:') &&
+  !path.startsWith('commit:') &&
+  !path.startsWith('merge:') &&
   !path.startsWith('outside:');
 
-/** The file a working tree diff edits: its text is that file's buffer. */
-const editsFile = (tab: EditorTab) => (tab.kind === 'changes' && !tab.staged ? (tab.file ?? null) : null);
+/** The file a working tree diff or the merge editor edits: its text is that file's buffer. */
+const editsFile = (tab: EditorTab) =>
+  (tab.kind === 'changes' && !tab.staged && !tab.commit) || tab.kind === 'merge' ? (tab.file ?? null) : null;
 
 export type Buffer = {
   /** What the editor holds. */
@@ -465,6 +472,50 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     });
   }, []);
 
+  /** A tab of the focused group that is not a file (a diff, the merge editor); shown again if already open. */
+  const openSpecial = useCallback((tab: EditorTab) => {
+    const path = tab.path;
+    setLayout((l) => {
+      const at = l.groups.findIndex((g) => g.paths.includes(path));
+      const g = l.groups[at];
+      if (g) return { ...l, focus: at, groups: replace(l.groups, at, { ...g, active: path }) };
+      const focused = l.groups[l.focus];
+      if (!focused) return l;
+      return {
+        ...l,
+        tabs: [...l.tabs.filter((t) => t.path !== path), tab],
+        groups: replace(l.groups, l.focus, { ...focused, paths: [...focused.paths, path], active: path }),
+      };
+    });
+  }, []);
+
+  /** A file's changes in one commit (against its first parent), read only. */
+  const openCommit = useCallback(
+    (file: string, commit: { hash: string; subject?: string; from?: string | null }) => {
+      const name = file.slice(file.lastIndexOf('/') + 1);
+      openSpecial({
+        path: `commit:${commit.hash}:${file}`,
+        preview: false,
+        kind: 'changes',
+        title: `${name} (${commit.hash.slice(0, 7)})`,
+        file,
+        commit: commit.hash,
+        from: commit.from ?? null,
+        subject: commit.subject,
+      });
+    },
+    [openSpecial],
+  );
+
+  /** A conflicted file in the 3-way merge editor: current, the result, incoming. */
+  const openMerge = useCallback(
+    (file: string) => {
+      const name = file.slice(file.lastIndexOf('/') + 1);
+      openSpecial({ path: `merge:${file}`, preview: false, kind: 'merge', title: `${name} (merge)`, file });
+    },
+    [openSpecial],
+  );
+
   /** A file outside the project's folder that a chat's agent opened, read only; shown again if already open. */
   const openOutside = useCallback((file: string, chat: string) => {
     const path = `outside:${file}`;
@@ -830,6 +881,8 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openDocker,
     openDiff,
     openChanges,
+    openCommit,
+    openMerge,
     openOutside,
     describe,
     pin,
@@ -1073,5 +1126,16 @@ function stored(key: string): Stored {
     };
   } catch {
     return { tabs: [], active: null };
+  }
+}
+
+/** A session's folder moved: its saved tabs (files, unsaved text) follow it under the new path. */
+export function moveTabs(projectId: string, from: string, to: string) {
+  for (const prefix of [`ava.editor.${projectId}:`, UNSAVED_PREFIX + `ava.editor.${projectId}:`]) {
+    const old = prefix + from;
+    const text = localStorage.getItem(old);
+    if (text === null) continue;
+    localStorage.setItem(prefix + to, text.split(from).join(to));
+    localStorage.removeItem(old);
   }
 }

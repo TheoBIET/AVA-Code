@@ -1,13 +1,12 @@
-//! Integrations: connections to the services (Railway, Linear, Vercel…) that AVA, the agents and Hermes use, made once
+//! Integrations: connections to the services (Railway, Linear, Vercel…) that AVA and the agents use, made once
 //! for every project or for one (whose own keys win there). A connection is its keys and nothing else: they live in
 //! `~/.ava/config.json` (readable by the user only), never in `ava.json`, which keeps only which integrations there are
 //! and the names of their keys. Keys saved in the macOS keychain by older versions move to the file the first time
 //! they are read, so the keychain no longer asks for the password in every terminal.
 //! AVA's terminals get the keys a project resolves to (`env`). The MCP servers the integrations offer are a project's
-//! choice, in its MCP tab (`servers.rs`), and Hermes's, in its own (`hermes.rs`).
+//! choice, in its MCP tab (`servers.rs`).
 
 pub(crate) mod catalog;
-pub(crate) mod hermes;
 pub(crate) mod servers;
 
 use std::collections::BTreeMap;
@@ -15,6 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::logging::LogErr;
 use crate::store::{Data, Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
@@ -131,7 +131,7 @@ fn file_delete(path: &std::path::Path, account: &str) {
     let _lock = CONFIG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = read_config(path);
     if config.integrations.remove(account).is_some() {
-        let _ = write_config(path, &config);
+        write_config(path, &config).log_err("could not remove an integration's key");
     }
 }
 
@@ -146,7 +146,7 @@ fn keychain_get(account: &str) -> Option<String> {
         return Some(value);
     }
     let old = old_keychain_take(account)?;
-    let _ = file_set(&path, account, &old);
+    file_set(&path, account, &old).log_err("could not move an integration's key out of the keychain");
     Some(old)
 }
 
@@ -272,11 +272,6 @@ pub(crate) fn resolved_key(store: &Store, project_id: &str, id: &str, key: &str)
     keychain_get(&account(&owner, key))
 }
 
-/// A global key's value, for Hermes.
-pub(crate) fn global_value(key: &str) -> Option<String> {
-    keychain_get(&account(GLOBAL, key))
-}
-
 /// The scope's integrations as `change` leaves them, saved; the UI is told.
 fn save(
     app: &AppHandle,
@@ -325,7 +320,7 @@ pub fn integrations_resolved(store: State<'_, Store>, project_id: String) -> Vec
 }
 
 /// Connects an integration for a project, or for every project without one; or updates its keys (an empty value keeps
-/// the one saved). Gives back the scope's integrations. A global key that changes reaches Hermes too, where it has it.
+/// the one saved). Gives back the scope's integrations.
 #[tauri::command]
 pub async fn integration_connect(
     app: AppHandle,
@@ -366,14 +361,11 @@ pub async fn integration_connect(
             None => list.push(integration),
         }
     })?;
-    if project_id.is_none() {
-        hermes::sync(&app, &id).await;
-    }
     Ok(list)
 }
 
 /// Takes an integration away, from a project ("Revert to global" when a global one exists) or from every project: its
-/// keys leave the config file, and the servers AVA wrote for it leave the projects it no longer applies to, and Hermes.
+/// keys leave the config file, and the servers AVA wrote for it leave the projects it no longer applies to.
 #[tauri::command]
 pub async fn integration_disconnect(
     app: AppHandle,
@@ -402,9 +394,6 @@ pub async fn integration_disconnect(
         keychain_delete(&account(&owner, key));
     }
     let list = save(&app, &store, project_id.as_deref(), |list| list.retain(|i| i.id != id))?;
-    if project_id.is_none() {
-        hermes::sync(&app, &id).await;
-    }
     Ok(list)
 }
 
@@ -476,12 +465,14 @@ pub(crate) fn forget_claude_servers(store: &Store) {
                 None => command.env_remove(key),
             };
         }
+        // Best effort: the server may not be in Claude Code's list.
         let _ = command.output();
     }
-    let _ = store.write(|d| {
+    let saved = store.write(|d| {
         d.claude_servers_migrated = true;
         Ok::<_, String>(())
     });
+    saved.log_err("could not save the MCP servers' migration");
 }
 
 /// Asks macOS whether the Mac's owner is there: Touch ID, else the password. Blocks until they answer.

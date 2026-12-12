@@ -55,6 +55,8 @@ pub(crate) enum Purpose {
     /// Claiming a server without an owner, the setup code given.
     Setup,
     SignIn,
+    /// A member's AVA signing in to use the server (`/auth/device`), with `read:org` for the allowlist's organisations.
+    Member,
 }
 
 /// A GitHub sign-in under way: the code shown to the person, and GitHub's own for asking how it went.
@@ -64,9 +66,9 @@ pub struct Device {
     device_code: String,
     pub(crate) user_code: String,
     pub(crate) verification_uri: String,
-    interval: Duration,
-    next_poll: Instant,
-    expires: Instant,
+    pub(crate) interval: Duration,
+    pub(crate) next_poll: Instant,
+    pub(crate) expires: Instant,
 }
 
 /// A random token, hex: 244 bits from two v4 UUIDs.
@@ -364,7 +366,10 @@ pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
         .http
         .post(format!("{}/login/device/code", s.access.github_web))
         .header("accept", "application/json")
-        .json(&json!({ "client_id": s.access.client_id, "scope": "" }))
+        .json(&json!({
+            "client_id": s.access.client_id,
+            "scope": if purpose == Purpose::Member { "read:org" } else { "" },
+        }))
         .send()
         .await;
     let answer: Option<Value> = match answer {
@@ -487,9 +492,18 @@ pub(crate) async fn step_device(s: &AppState, headers: &HeaderMap) -> Step {
     let Some(key) = cookie(headers, DEVICE_COOKIE).map(|token| hash(&token)) else {
         return Step::Missing;
     };
+    step_device_key(s, &key, false).await
+}
+
+/// Asks GitHub how the sign-in kept under `key` went: a member's (`/auth/poll`) or an admin's, never one for the other.
+pub(crate) async fn step_device_key(s: &AppState, key: &str, member: bool) -> Step {
+    let key = key.to_owned();
     let Some(mut device) = s.devices.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() else {
         return Step::Missing;
     };
+    if (device.purpose == Purpose::Member) != member {
+        return Step::Missing;
+    }
     let forget = |s: &AppState| {
         s.devices.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
     };

@@ -8,12 +8,15 @@ import {
   type Bot,
   type Project,
   type ProjectSessions,
+  type PullCi,
   type Service,
   type Session,
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { pullOfBranch, pullTitle, usePulls } from '@/lib/ci';
 import { authorColor, useDesignActivity } from '@/lib/design/activity';
+import { foregroundInterval } from '@/lib/interval';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
@@ -24,6 +27,7 @@ import { useMemberBot } from '@/lib/workforce';
 
 import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
+import { CiDot } from './CiStatus';
 import { type MenuItem } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
 import { SessionGrid, SessionTile } from './SessionGrid';
@@ -65,6 +69,7 @@ export function WorkspaceRail({
   onChoose,
   onNewSession,
   onImport,
+  onMove,
   onRemoveMerged,
   onForgetMissing,
   agents = new Map(),
@@ -76,6 +81,8 @@ export function WorkspaceRail({
   onNewSession: () => void;
   /** Shows the worktrees made outside AVA, to bring them in. */
   onImport?: () => void;
+  /** Moves the worktrees outside `~/ava` into it. */
+  onMove?: () => void;
   /** Removes the sessions merged into the default branch, asked first. */
   onRemoveMerged?: () => void;
   /** Forgets the sessions whose folder is gone, asked first. */
@@ -101,14 +108,14 @@ export function WorkspaceRail({
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
-    const timer = window.setInterval(() => document.hasFocus() && void load(), 15_000);
+    const stop = foregroundInterval(() => void load(), 15_000, { onReturn: false });
     // A session made, imported or removed from the palette or a dialog.
     const onChanged = (e: Event) => e instanceof CustomEvent && e.detail === project.id && void load();
     window.addEventListener(SESSIONS_CHANGED, onChanged);
     return () => {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener(SESSIONS_CHANGED, onChanged);
-      window.clearInterval(timer);
+      stop();
     };
   }, [load, project.id]);
 
@@ -116,6 +123,7 @@ export function WorkspaceRail({
   const states = useSessionStates();
   const activity = useActivity();
   const botOf = useMemberBot(project);
+  const pulls = usePulls();
   // The session whose name is being edited, by its path.
   const [renaming, setRenaming] = useState<string | null>(null);
 
@@ -171,6 +179,7 @@ export function WorkspaceRail({
     { label: 'Open', onSelect: () => onChoose(null) },
     { label: 'New session…', onSelect: onNewSession },
     ...(outside > 0 && onImport ? [{ label: 'Bring in worktrees started outside AVA…', onSelect: onImport }] : []),
+    ...(misplaced > 0 && onMove ? [{ label: 'Move worktrees into ~/ava…', onSelect: onMove }] : []),
     ...(merged > 0 && onRemoveMerged
       ? [{ label: `Remove merged sessions (${merged})…`, onSelect: onRemoveMerged }]
       : []),
@@ -202,6 +211,8 @@ export function WorkspaceRail({
   // Worktrees AVA did not open stay out until imported, from the banner below or the palette.
   const sessions = visible.filter((s) => s.id !== null);
   const outside = visible.length - sessions.length;
+  // Worktrees an agent made next to the repository: any of them, imported or not, can move into ~/ava.
+  const misplaced = visible.filter((s) => s.misplaced).length;
   const merged = sessions.filter((s) => s.state === 'merged').length;
   const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
 
@@ -242,6 +253,19 @@ export function WorkspaceRail({
                 {outside === 1 ? 'A worktree' : `${outside} worktrees`} outside AVA
               </span>
               <span className="shrink-0 font-medium text-muted group-hover:text-foreground">Bring in</span>
+            </button>
+          )}
+          {misplaced > 0 && onMove && (
+            <button
+              type="button"
+              onClick={onMove}
+              title="Worktrees outside ~/ava/sessions: agents made them next to the repository"
+              className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
+            >
+              <FolderInput className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                Move {misplaced === 1 ? 'a worktree' : `${misplaced} worktrees`} into ~/ava
+              </span>
             </button>
           )}
           {/* Sessions whose folder was deleted outside AVA: as quiet, to forget them. */}
@@ -289,6 +313,7 @@ export function WorkspaceRail({
           return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
         }
         const repo = repoOf(session);
+        const pull = pullOfBranch(pulls, project.id, session.branch);
         const counts = [
           session.changes > 0 ? `${session.changes} changed` : '',
           session.ahead > 0 ? `↑${session.ahead}` : '',
@@ -306,7 +331,15 @@ export function WorkspaceRail({
             branch={session.branch ?? 'detached'}
             branchState={state}
             repo={repo}
-            title={[session.name, repo?.name, session.branch ?? 'detached', state.title, ...counts]
+            pull={pull}
+            title={[
+              session.name,
+              repo?.name,
+              session.branch ?? 'detached',
+              state.title,
+              ...counts,
+              pull && pullTitle(pull),
+            ]
               .filter(Boolean)
               .join(' · ')}
             status={status(session.path)}
@@ -337,6 +370,7 @@ function Item({
   branch,
   branchState,
   repo = null,
+  pull = null,
   title,
   status,
   activity,
@@ -349,6 +383,8 @@ function Item({
   roots: string[];
   /** The repository it is on, in a project of several. */
   repo?: Repo | null;
+  /** The pull request of its branch, with its checks. */
+  pull?: PullCi | null;
   status: Status;
   /** What its agents ask or need, on a corner of its mark. */
   activity: Activity | null;
@@ -416,6 +452,7 @@ function Item({
   else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
   else if (drawing) said = { word: `${drawing.author} is drawing`, tone: 'text-accent-text' };
   else if (status !== 'stopped') said = STATUS_WORDS[status];
+  else if (pull?.pullState === 'open' && pull.state === 'failing') said = { word: 'CI failing', tone: 'text-danger' };
   else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
   else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
   return (
@@ -432,10 +469,20 @@ function Item({
               {repo.name} ·{' '}
             </>
           )}
+          {pull && pull.pullState === 'open' && pull.state !== 'none' && (
+            <>
+              <CiDot pull={pull} className="mr-1 align-[1px]" />#{pull.number} ·{' '}
+            </>
+          )}
           <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>
         </>
       }
-      tag={repo?.service ? <RepoIcon service={repo.service} /> : null}
+      tag={
+        <>
+          {repo?.service && <RepoIcon service={repo.service} />}
+          {pull && <CiDot pull={pull} className="mr-1 align-[1px]" />}
+        </>
+      }
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}

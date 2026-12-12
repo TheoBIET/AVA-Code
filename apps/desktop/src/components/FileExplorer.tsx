@@ -16,6 +16,7 @@ import {
   FileText,
   FileTerminal,
   Files,
+  FlaskConical,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -48,7 +49,7 @@ import {
   useState,
 } from 'react';
 
-import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
+import { type FileEntry, type GitStatus, type Project, api, errorMessage, logUiError } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { DockerIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
@@ -64,11 +65,14 @@ import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { DockerPanel } from './DockerPanel';
+import { type CommitTarget, SideSection, Timeline, useSectionOpen } from './GitHistory';
+import { Outline } from './Outline';
 import { type MenuItem, useOverlay } from './Overlay';
 import { RunPanel } from './RunPanel';
 import { SearchPanel } from './SearchPanel';
 import { SourceControl } from './SourceControl';
 import { Tabs } from './Tabs';
+import { TestPanel } from './TestPanel';
 import { Button, IconButton } from './ui';
 
 type Listing = FileEntry[] | 'loading' | { error: string };
@@ -131,11 +135,20 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'docker';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'tests' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
 /** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
-export type ExplorerRequest = { view: ExplorerView; focus: boolean; at: number; reveal?: string; branches?: boolean };
+/** `timeline`: the open file's Timeline, unfolded; `graph`: Source control's commit graph, unfolded. */
+export type ExplorerRequest = {
+  view: ExplorerView;
+  focus: boolean;
+  at: number;
+  reveal?: string;
+  branches?: boolean;
+  timeline?: boolean;
+  graph?: boolean;
+};
 
 export function FileExplorer({
   project,
@@ -146,6 +159,8 @@ export function FileExplorer({
   onBrowser,
   onDocker,
   onOpenChanges,
+  onOpenCommit,
+  onOpenMerge,
   activeFile = null,
   openFiles = [],
   side = 'right',
@@ -167,7 +182,13 @@ export function FileExplorer({
   onDocker: () => void;
   /** A file's git changes in a diff tab: the staged ones, or the others. */
   onOpenChanges: (path: string, staged: boolean) => void;
+  /** A file's change in one commit (the Timeline, the graph). */
+  onOpenCommit: (path: string, commit: CommitTarget) => void;
+  /** A conflicted file in the merge editor. */
+  onOpenMerge: (path: string) => void;
 }) {
+  const [timelineOpen, toggleTimeline, setTimelineOpen] = useSectionOpen('ava.explorer.timeline', false);
+  const [outlineOpen, toggleOutline] = useSectionOpen('ava.explorer.outline', false);
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => stored(`ava.explorer.open.${project.id}`));
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -195,7 +216,9 @@ export function FileExplorer({
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
-    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'docker' ? saved : 'files';
+    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'tests' || saved === 'docker'
+      ? saved
+      : 'files';
   });
   const [focusSearch, setFocusSearch] = useState(0);
   function show(next: ExplorerView) {
@@ -206,6 +229,7 @@ export function FileExplorer({
   useEffect(() => {
     if (!request) return;
     show(request.view);
+    if (request.timeline) setTimelineOpen(true);
     if (request.focus && request.view === 'files') setFilter((f) => f ?? '');
     if (request.view === 'search') setFocusSearch(request.at);
     if (!request.focus && request.view === 'files') tree.current?.focus();
@@ -265,7 +289,10 @@ export function FileExplorer({
     api
       .gitStatus(project.id)
       .then(setStatus)
-      .catch(() => setStatus(null));
+      .catch((e: unknown) => {
+        logUiError(`Couldn’t read the git status: ${errorMessage(e)}`);
+        setStatus(null);
+      });
   }, [root, expanded, load, project.id]);
 
   // The first listing, and again when the folder changes.
@@ -860,6 +887,7 @@ export function FileExplorer({
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
               { id: 'run', label: 'Run', icon: Play },
+              { id: 'tests', label: 'Tests', icon: FlaskConical },
               { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
@@ -911,6 +939,10 @@ export function FileExplorer({
         <RunPanel project={project} onRun={(command, title, dir) => onTerminal(command, title, dir || null)} />
       )}
 
+      {view === 'tests' && root && (
+        <TestPanel project={project} onOpenFile={(path, line) => onOpenFile(path, { pin: true, line })} />
+      )}
+
       {view === 'search' && root && (
         <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} openFiles={openFiles} />
       )}
@@ -922,7 +954,10 @@ export function FileExplorer({
           refreshKey={status}
           onChanged={refresh}
           pickBranch={request?.branches ? request.at : null}
+          showGraph={request?.graph ? request.at : null}
           onOpenChanges={onOpenChanges}
+          onOpenCommit={onOpenCommit}
+          onOpenMerge={onOpenMerge}
           onOpenFile={(path) => onOpenFile(path, { pin: true })}
           onMenu={(event, path) => menu(event, { name: baseName(path), path, dir: false, symlink: false })}
         />
@@ -1080,6 +1115,26 @@ export function FileExplorer({
           })}
           {query && rows.length === 0 && <p className="px-3 py-2 text-xs text-muted">No open file matches.</p>}
         </div>
+      )}
+      {view === 'files' && root && (
+        <SideSection
+          title="Outline"
+          detail={outlineOpen && activeFile ? baseName(activeFile) : null}
+          open={outlineOpen}
+          onToggle={toggleOutline}
+        >
+          <Outline file={activeFile} />
+        </SideSection>
+      )}
+      {view === 'files' && root && (
+        <SideSection
+          title="Timeline"
+          detail={timelineOpen && activeFile ? baseName(activeFile) : null}
+          open={timelineOpen}
+          onToggle={toggleTimeline}
+        >
+          <Timeline projectId={project.id} file={activeFile} refreshKey={status} onOpenCommit={onOpenCommit} />
+        </SideSection>
       )}
     </aside>
   );

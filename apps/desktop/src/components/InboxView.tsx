@@ -1,0 +1,724 @@
+import type { Editor } from '@tiptap/react';
+import {
+  AtSign,
+  BellOff,
+  Check,
+  ChevronRight,
+  CircleStop,
+  CircleX,
+  Clock,
+  CornerUpRight,
+  GitPullRequest,
+  type LucideIcon,
+  MessageCircleQuestion,
+  OctagonAlert,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
+import { openExternal } from '@/lib/externalLinks';
+import {
+  DECIDE,
+  GROUPING_KEY,
+  type Grouping,
+  KIND_LABELS,
+  type SnoozeChoice,
+  backLabel,
+  groupItems,
+  nextStatus,
+  reloadInbox,
+  setInbox,
+  snoozeUntil,
+  stepTo,
+  useInbox,
+} from '@/lib/inbox';
+import { notify } from '@/lib/notify';
+import { elapsedLabel } from '@/lib/taskAgents';
+import { STATUSES } from '@/lib/tasks';
+import type { ProjectActions } from '@/lib/useProjects';
+import { useBots } from '@/lib/workforce';
+
+import { AgentMark, type AgentState } from './AgentMark';
+import { AvaRig } from './ava/AvaRig';
+import { fixCi } from './CiStatus';
+import { MarkdownEditor } from './MarkdownEditor';
+import { useOverlay } from './Overlay';
+import { PLATE_ROWS } from './Plates';
+import { ProjectLogo } from './ProjectLogo';
+import type { ProjectTab } from './projectTabs';
+import { Tabs } from './Tabs';
+import { hasAgentIn, sendToAgentIn } from './TerminalPane';
+import { Button, Input } from './ui';
+
+const KIND_ICONS: Record<InboxKind, LucideIcon> = {
+  question: MessageCircleQuestion,
+  blocker: OctagonAlert,
+  stopped: CircleStop,
+  review: GitPullRequest,
+  mention: AtSign,
+  ciFailed: CircleX,
+};
+
+/** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
+const KIND_TONE: Record<InboxKind, string> = {
+  question: 'text-danger',
+  blocker: 'text-danger',
+  stopped: 'text-warning',
+  review: 'text-muted',
+  mention: 'text-muted',
+  ciFailed: 'text-danger',
+};
+
+/** The state a mark shows for each kind. */
+const MARK_STATE: Record<InboxKind, AgentState> = {
+  question: 'waiting',
+  blocker: 'waiting',
+  stopped: 'stopped',
+  review: 'done',
+  mention: 'idle',
+  ciFailed: 'stopped',
+};
+
+type Props = {
+  projects: Project[];
+  actions: ProjectActions;
+  onOpen: (projectId: string, tab: ProjectTab) => void;
+};
+
+/** Where the composer of Redirect sends: the agent's terminal, its member's messages, or a comment on its task. */
+type Target = 'session' | 'member' | 'comment';
+
+/**
+ * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind.
+ * Three actions per item, after T3 Code's software factory: Decide does the natural thing, Defer snoozes it, Redirect
+ * re-briefs the agent. j/k move, d/f/r act, Enter opens.
+ */
+export function InboxView({ projects, actions, onOpen }: Props) {
+  const { items, snoozed, loaded } = useInbox(projects);
+  const { bots } = useBots();
+  const { openMenuAt } = useOverlay();
+  const [grouping, setGrouping] = useState<Grouping>(() =>
+    localStorage.getItem(GROUPING_KEY) === 'kind' ? 'kind' : 'project',
+  );
+  const [selected, setSelected] = useState<string | null>(null);
+  const [redirecting, setRedirecting] = useState<InboxItem | null>(null);
+  const [picking, setPicking] = useState<InboxItem | null>(null);
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+
+  const groups = useMemo(() => groupItems(items, grouping, projects), [items, grouping, projects]);
+  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  const at = flat.findIndex((i) => i.id === selected);
+  const current = at === -1 ? null : flat[at];
+  const projectOf = (item: InboxItem) => projects.find((p) => p.id === item.projectId);
+  const botOf = (item: InboxItem): Bot | null => {
+    const id = item.who?.botId;
+    if (!id) return null;
+    return [...(projectOf(item)?.team?.bots ?? []), ...(bots ?? [])].find((b) => b.id === id) ?? null;
+  };
+
+  const group = (next: Grouping) => {
+    localStorage.setItem(GROUPING_KEY, next);
+    setGrouping(next);
+  };
+
+  async function dismiss(item: InboxItem) {
+    // A chat's question is the UI's own: it leaves when the agent is answered.
+    if (item.id.startsWith('chat:')) return;
+    try {
+      setInbox(await api.inboxDismiss(item.id));
+    } catch (e) {
+      notify.error('Couldn’t update the inbox', e);
+    }
+  }
+
+  async function snooze(item: InboxItem, until: number) {
+    try {
+      setInbox(await api.inboxSnooze(item.id, until));
+      notify.success('Snoozed', `Back ${backLabel(until)}.`);
+    } catch (e) {
+      notify.error('Couldn’t snooze it', e);
+    }
+  }
+
+  async function wake(item: InboxItem) {
+    try {
+      setInbox(await api.inboxWake(item.id));
+    } catch (e) {
+      notify.error('Couldn’t bring it back', e);
+    }
+  }
+
+  /** The agent's session in the Code tab, or the project's tasks when it has no folder. */
+  async function openSession(item: InboxItem) {
+    const project = projectOf(item);
+    if (!project) return;
+    if (!item.folder) {
+      onOpen(project.id, 'tasks');
+      return;
+    }
+    const workspace = item.folder === project.path ? null : item.folder;
+    if ((project.workspace ?? null) !== workspace) await actions.setWorkspace(project.id, workspace);
+    onOpen(project.id, 'code');
+  }
+
+  /** Enter: what the item is about. A pull request opens in the browser, an agent's session in the Code tab. */
+  function open(item: InboxItem) {
+    if (item.url && (item.kind === 'review' || item.kind === 'ciFailed')) openExternal(item.url);
+    else if (item.folder) void openSession(item);
+    else onOpen(item.projectId, 'tasks');
+  }
+
+  async function decide(item: InboxItem) {
+    const project = projectOf(item);
+    if (!project) return;
+    switch (item.kind) {
+      case 'question':
+        // It stays until the agent moves on: answering is what takes it out.
+        await openSession(item);
+        return;
+      case 'stopped':
+        await openSession(item);
+        await dismiss(item);
+        return;
+      case 'review': {
+        const task = project.tasks.find((t) => t.id === item.taskId);
+        const next = task ? nextStatus(task.status, Boolean(task.pullRequest)) : null;
+        if (task && next) {
+          const moved = await actions.moveTask(project.id, task.id, next, null);
+          if (!moved) return;
+          const label = STATUSES.find((s) => s.id === next)?.label ?? next;
+          notify.success(`${item.taskKey ?? task.title} moved to ${label}`);
+        }
+        await dismiss(item);
+        void reloadInbox();
+        return;
+      }
+      case 'blocker': {
+        const member = item.who?.memberId;
+        if (member) {
+          try {
+            await api.sendMessage(project.id, `member:${member}`, 'Unblocked: you can go on.', item.taskId);
+          } catch (e) {
+            notify.error('Couldn’t tell the bot', e);
+            return;
+          }
+        }
+        await dismiss(item);
+        return;
+      }
+      case 'mention':
+        await dismiss(item);
+        return;
+      case 'ciFailed':
+        // A new failure, on the agent's next commit, is a new item.
+        if (item.url && (await fixCi(item.url))) await dismiss(item);
+    }
+  }
+
+  function deferMenu(item: InboxItem, x: number, y: number) {
+    const choice = (label: string, id: SnoozeChoice) => ({
+      label,
+      hint: backLabel(snoozeUntil(id)),
+      onSelect: () => void snooze(item, snoozeUntil(id)),
+    });
+    openMenuAt(x, y, [
+      choice('Later today', 'laterToday'),
+      choice('Tomorrow', 'tomorrow'),
+      choice('Next week', 'nextWeek'),
+      'separator',
+      { label: 'Pick a time…', onSelect: () => setPicking(item) },
+    ]);
+  }
+
+  /** Opens the Defer menu under the row's button: from a click, or from `f`. */
+  function deferFrom(item: InboxItem, element: Element | null) {
+    const box = element?.getBoundingClientRect();
+    if (box) deferMenu(item, box.left, box.bottom + 4);
+  }
+
+  // The keys: j/k or the arrows move, d/f/r act on the selected item, Enter opens it. Not while typing or in a dialog.
+  const latest = useRef({ flat, at, current, decide, deferFrom, open });
+  latest.current = { flat, at, current, decide, deferFrom, open };
+  const busy = redirecting !== null || picking !== null;
+  useEffect(() => {
+    if (busy) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="dialog"], [role="menu"]'))
+        return;
+      const { flat: rows, at: index, current: item } = latest.current;
+      const move = (step: number) => {
+        const next = rows[stepTo(index, step, rows.length)];
+        if (next) {
+          setSelected(next.id);
+          list.current?.querySelector(`[data-item="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+        }
+      };
+      const keys: Record<string, () => void> = {
+        j: () => move(1),
+        ArrowDown: () => move(1),
+        k: () => move(-1),
+        ArrowUp: () => move(-1),
+      };
+      if (item) {
+        keys.d = () => void latest.current.decide(item);
+        keys.f = () =>
+          latest.current.deferFrom(
+            item,
+            list.current?.querySelector(`[data-item="${CSS.escape(item.id)}"] [data-defer]`) ?? null,
+          );
+        keys.r = () => setRedirecting(item);
+        keys.Enter = () => latest.current.open(item);
+      }
+      const run = keys[event.key];
+      if (!run) return;
+      event.preventDefault();
+      run();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy]);
+
+  // The selection follows the list: the first item once it loads, the next one when the selected item leaves.
+  const lastAt = useRef(0);
+  if (at !== -1) lastAt.current = at;
+  useEffect(() => {
+    if (selected !== null && flat.some((i) => i.id === selected)) return;
+    const next = flat[Math.min(lastAt.current, flat.length - 1)];
+    setSelected(next?.id ?? null);
+  }, [flat, selected]);
+
+  return (
+    <div className="min-h-0 flex-1 animate-enter overflow-y-auto">
+      <div ref={list} className="mx-auto flex max-w-4xl flex-col gap-6 px-10 py-10">
+        <header className="flex flex-wrap items-end gap-x-6 gap-y-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <h1 className="text-title font-semibold">
+              Needs you {items.length > 0 && <span className="num font-normal text-faint">{items.length}</span>}
+            </h1>
+            <p className="text-muted">
+              Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.
+            </p>
+          </div>
+          <Tabs
+            label="Group by"
+            value={grouping}
+            onChange={group}
+            options={[
+              { id: 'project', label: 'Project' },
+              { id: 'kind', label: 'Kind' },
+            ]}
+          />
+        </header>
+
+        {loaded && items.length === 0 && (
+          <div className="flex flex-col items-center gap-3 py-16 text-center text-muted">
+            <AvaRig size={64} />
+            <p className="font-medium text-foreground">Nothing needs you</p>
+            <p className="max-w-sm">
+              When an agent asks something, stops before finishing or has work to review, it shows here.
+            </p>
+          </div>
+        )}
+
+        {groups.map((g) => {
+          const project = grouping === 'project' ? projects.find((p) => p.id === g.key) : undefined;
+          const Icon = g.kind ? KIND_ICONS[g.kind] : null;
+          return (
+            <section key={g.key} aria-label={g.label} className="flex flex-col gap-2.5">
+              <h2 className="ml-0.5 flex items-center gap-2 text-[13px] font-semibold">
+                {project && <ProjectLogo project={project} className="size-4 text-[9px]" />}
+                {Icon && <Icon className={`size-4 ${KIND_TONE[g.kind ?? 'review']}`} />}
+                {g.label}
+                <span className="num text-xs font-normal text-faint">{g.items.length}</span>
+              </h2>
+              <ul className={PLATE_ROWS}>
+                {g.items.map((item) => (
+                  <Row
+                    key={item.id}
+                    item={item}
+                    project={projectOf(item)}
+                    bot={botOf(item)}
+                    showProject={grouping === 'kind'}
+                    selected={item.id === selected}
+                    onSelect={() => setSelected(item.id)}
+                    onOpen={() => open(item)}
+                    onDecide={() => void decide(item)}
+                    onDefer={(el) => deferFrom(item, el)}
+                    onRedirect={() => setRedirecting(item)}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+
+        {items.length > 0 && (
+          <p className="text-center text-xs text-faint">
+            <Kbd>j</Kbd> <Kbd>k</Kbd> to move · <Kbd>d</Kbd> decide · <Kbd>f</Kbd> defer · <Kbd>r</Kbd> redirect ·{' '}
+            <Kbd>↵</Kbd> open
+          </p>
+        )}
+
+        {snoozed.length > 0 && (
+          <section className="flex flex-col gap-2.5">
+            <button
+              type="button"
+              aria-expanded={showSnoozed}
+              onClick={() => setShowSnoozed((s) => !s)}
+              className="ml-0.5 flex items-center gap-2 self-start text-[13px] font-semibold text-muted hover:text-foreground"
+            >
+              <ChevronRight className={`size-3.5 transition-transform ${showSnoozed ? 'rotate-90' : ''}`} />
+              <BellOff className="size-4" />
+              Snoozed <span className="num text-xs font-normal text-faint">{snoozed.length}</span>
+            </button>
+            {showSnoozed && (
+              <ul className={PLATE_ROWS}>
+                {snoozed.map((item) => (
+                  <li key={item.id} className="flex min-h-11 items-center gap-3 px-3.5 py-2">
+                    <Lead item={item} bot={botOf(item)} />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <Title item={item} />
+                      <span className="truncate text-xs text-muted">
+                        {projectOf(item)?.name} · back {item.snoozedUntil ? backLabel(item.snoozedUntil) : 'soon'}
+                      </span>
+                    </span>
+                    <Button className="h-6 px-2 text-xs" onClick={() => void wake(item)}>
+                      Bring back
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </div>
+      {redirecting && (
+        <RedirectDialog
+          item={redirecting}
+          project={projectOf(redirecting)}
+          actions={actions}
+          onClose={() => setRedirecting(null)}
+          onSent={() => {
+            const item = redirecting;
+            setRedirecting(null);
+            void dismiss(item);
+          }}
+        />
+      )}
+      {picking && (
+        <PickTimeDialog
+          onClose={() => setPicking(null)}
+          onPick={(until) => {
+            const item = picking;
+            setPicking(null);
+            void snooze(item, until);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Kbd({ children }: { children: string }) {
+  return (
+    <kbd className="rounded-chip bg-hover px-1 py-px font-sans text-[11px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]">
+      {children}
+    </kbd>
+  );
+}
+
+/** The agent's mark (its bot's face, or its provider's logo); a person or the lead gets the kind's icon. */
+function Lead({ item, bot }: { item: InboxItem; bot: Bot | null }) {
+  const runtime = item.who?.runtime ?? null;
+  if (bot || runtime)
+    return <AgentMark kind={runtime} bot={bot} state={MARK_STATE[item.kind]} size={28} className="shrink-0" />;
+  const Icon = KIND_ICONS[item.kind];
+  return (
+    <span
+      title={item.who?.name}
+      className="grid size-7 shrink-0 place-items-center bg-hover squircle text-[12px] font-semibold text-muted"
+    >
+      {item.who?.name ? item.who.name.charAt(0).toUpperCase() : <Icon className="size-4" />}
+    </span>
+  );
+}
+
+/** The task it is about (key and title), or, without one, who it comes from. */
+function Title({ item }: { item: InboxItem }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      {item.taskKey && <span className="shrink-0 font-mono text-[11.5px] text-faint">{item.taskKey}</span>}
+      <span className="truncate font-medium">{item.taskTitle ?? item.who?.name ?? KIND_LABELS[item.kind]}</span>
+    </span>
+  );
+}
+
+function Row({
+  item,
+  project,
+  bot,
+  showProject,
+  selected,
+  onSelect,
+  onOpen,
+  onDecide,
+  onDefer,
+  onRedirect,
+}: {
+  item: InboxItem;
+  project: Project | undefined;
+  bot: Bot | null;
+  showProject: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+  onDecide: () => void;
+  onDefer: (element: Element) => void;
+  onRedirect: () => void;
+}) {
+  const Icon = KIND_ICONS[item.kind];
+  const decision = DECIDE[item.kind];
+  const chat = item.id.startsWith('chat:');
+  const actions = selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100';
+  return (
+    <li
+      data-item={item.id}
+      aria-current={selected ? 'true' : undefined}
+      onClick={onSelect}
+      onDoubleClick={onOpen}
+      className={`group relative flex min-h-[52px] cursor-default items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
+        selected ? 'bg-active' : 'hover:bg-hover'
+      }`}
+    >
+      {selected && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-r-full bg-accent" />}
+      <Lead item={item} bot={bot} />
+      <span className="flex min-w-0 flex-1 flex-col gap-px">
+        <Title item={item} />
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+          <Icon aria-label={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
+          {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
+          <span className="truncate">{item.summary}</span>
+        </span>
+      </span>
+      {showProject && project && (
+        <span className="flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs text-muted">
+          <ProjectLogo project={project} className="size-3.5 text-[8px]" />
+          <span className="truncate">{project.name}</span>
+        </span>
+      )}
+      <span className="num w-8 shrink-0 text-right text-xs text-faint" title={new Date(item.at).toLocaleString()}>
+        {elapsedLabel(item.at)}
+      </span>
+      <span className={`flex shrink-0 items-center gap-1 transition-opacity duration-[120ms] ${actions}`}>
+        <Button
+          variant={selected ? 'primary' : undefined}
+          className="h-6 w-[5.75rem] justify-center px-2 text-xs"
+          title={`${decision.detail} (D)`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDecide();
+          }}
+        >
+          <Check /> {decision.label}
+        </Button>
+        <Button
+          data-defer
+          className="h-6 px-2 text-xs"
+          disabled={chat}
+          title={chat ? 'A chat’s question waits for its answer' : 'Snooze: it comes back later (F)'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDefer(e.currentTarget);
+          }}
+        >
+          <Clock /> Defer
+        </Button>
+        <Button
+          className="h-6 px-2 text-xs"
+          title="Re-brief the agent: a message to its session or a comment on its task (R)"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRedirect();
+          }}
+        >
+          <CornerUpRight /> Redirect
+        </Button>
+      </span>
+    </li>
+  );
+}
+
+/** Escape closes a dialog, wherever the focus is inside it (the editor keeps its keys). */
+function useEscape(onClose: () => void) {
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') latest.current();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+}
+
+/** Redirect: a few lines to put a drifting agent back on track, sent where it reads them. */
+function RedirectDialog({
+  item,
+  project,
+  actions,
+  onClose,
+  onSent,
+}: {
+  item: InboxItem;
+  project: Project | undefined;
+  actions: ProjectActions;
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const editor = useRef<Editor | null>(null);
+  useEscape(onClose);
+  // The composer takes the keys at once: r, then type.
+  useEffect(() => {
+    const timer = window.setTimeout(() => editor.current?.commands.focus('end'), 60);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const who = item.who?.name ?? 'the agent';
+  const targets: { id: Target; label: string }[] = [
+    ...(item.folder && hasAgentIn(item.folder) ? [{ id: 'session' as const, label: 'Its session' }] : []),
+    ...(item.who?.memberId ? [{ id: 'member' as const, label: `A message to ${who}` }] : []),
+    ...(item.taskId ? [{ id: 'comment' as const, label: `A comment on ${item.taskKey ?? 'the task'}` }] : []),
+  ];
+  const [target, setTarget] = useState<Target | null>(targets[0]?.id ?? null);
+  const hint: Record<Target, string> = {
+    session: `Typed at ${who}’s prompt in its terminal, then sent.`,
+    member: `${who} reads it through the boards’ messages (get_messages).`,
+    comment: 'Agents read the task’s comments through the boards MCP server.',
+  };
+
+  async function send() {
+    const body = text.trim();
+    if (!body || !target || !project) return;
+    setSending(true);
+    try {
+      if (target === 'session') {
+        if (!item.folder || !sendToAgentIn(item.folder, body)) throw new Error(`${who} has no terminal open anymore.`);
+      } else if (target === 'member' && item.who?.memberId) {
+        await api.sendMessage(project.id, `member:${item.who.memberId}`, body, item.taskId);
+      } else if (target === 'comment' && item.taskId) {
+        if (!(await actions.addTaskComment(project.id, item.taskId, body))) return;
+      }
+      notify.success(`Sent to ${target === 'comment' ? (item.taskKey ?? 'the task') : who}`);
+      onSent();
+    } catch (e) {
+      notify.error('Couldn’t send it', e);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/30 p-6 backdrop-blur-[4px]"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inbox-redirect-title"
+        className="glass relative flex w-full max-w-lg animate-sheet flex-col gap-3 rounded-sheet p-5 glass-strong"
+      >
+        <h2 id="inbox-redirect-title" className="text-[15px] font-semibold">
+          Redirect {who}
+        </h2>
+        <p className="-mt-1 truncate text-xs text-muted">
+          {[project?.name, item.taskKey, item.taskTitle].filter(Boolean).join(' · ')}
+        </p>
+        {targets.length === 0 ? (
+          <p className="text-muted">
+            Nowhere to send it: the agent has no terminal open in AVA, is no team member and works on no task.
+          </p>
+        ) : (
+          <>
+            {targets.length > 1 && target && (
+              <Tabs label="Send as" value={target} onChange={setTarget} options={targets} className="self-start" />
+            )}
+            <div className="max-h-64 min-h-24 overflow-y-auto rounded-control bg-well px-3 py-2 shadow-[inset_0_0_0_1px_var(--color-border)]">
+              <MarkdownEditor
+                label="What the agent should do instead"
+                placeholder="Stop here: keep the refund in the order’s currency, and add a test for it."
+                value=""
+                onChange={setText}
+                onSubmit={() => void send()}
+                editorRef={editor}
+              />
+            </div>
+            {target && <p className="text-xs text-faint">{hint[target]} ⌘↵ sends.</p>}
+          </>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!text.trim() || !target || sending} onClick={() => void send()}>
+            <CornerUpRight /> Send
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** `YYYY-MM-DDTHH:mm` in local time, as a datetime-local field takes it. */
+function localInput(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function PickTimeDialog({ onClose, onPick }: { onClose: () => void; onPick: (until: number) => void }) {
+  const [value, setValue] = useState(() => localInput(snoozeUntil('tomorrow')));
+  useEscape(onClose);
+  const until = new Date(value).getTime();
+  const valid = Number.isFinite(until) && until > Date.now();
+  return (
+    <div
+      className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/30 p-6 backdrop-blur-[4px]"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inbox-pick-title"
+        className="glass relative flex w-full max-w-sm animate-sheet flex-col gap-3 rounded-sheet p-5 glass-strong"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) onPick(until);
+        }}
+      >
+        <h2 id="inbox-pick-title" className="text-[15px] font-semibold">
+          Snooze until
+        </h2>
+        <Input
+          type="datetime-local"
+          aria-label="When it comes back"
+          value={value}
+          min={localInput(Date.now())}
+          onChange={(e) => setValue(e.target.value)}
+          autoFocus
+        />
+        <p className="text-xs text-faint">{valid ? `Back ${backLabel(until)}.` : 'Pick a time to come.'}</p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={!valid}>
+            <Clock /> Snooze
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

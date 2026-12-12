@@ -50,7 +50,7 @@ const GITHUB_KINDS = new Set<ProfileBlockKind>([
 
 /**
  * Home's dashboard: the user's page's widgets on a six-column grid across the canvas, arranged the same way (Customize,
- * ⌘E or a long press: drag, resize, add from the gallery, remove). The layout is data in settings, so Hermes can lay
+ * ⌘E or a long press: drag, resize, add from the gallery, remove). The layout is data in settings, so your agent can lay
  * out the morning's Home one day; `origin` then says so.
  */
 export function HomeDashboard({
@@ -164,9 +164,9 @@ export function HomeDashboard({
         <div className={`flex flex-col gap-2 pt-2 pr-8 pl-6 ${editing ? 'pb-40' : 'pb-14'}`}>
           <div className="flex h-7 items-center gap-3 pl-1 text-xs text-faint">
             <span className="num">{today.format(new Date())}</span>
-            {layout.origin === 'hermes' && (
-              <span className="flex items-center gap-1 text-muted" title="Hermes arranged this morning’s Home">
-                <Sparkles className="size-3.5 text-accent-text" /> Arranged by Hermes
+            {layout.origin === 'agent' && (
+              <span className="flex items-center gap-1 text-muted" title="Your agent arranged this morning’s Home">
+                <Sparkles className="size-3.5 text-accent-text" /> Arranged by your agent
               </span>
             )}
             {!editing && (

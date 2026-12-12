@@ -224,7 +224,7 @@ export function CommandPalette({
     }
     for (const command of COMMANDS) {
       if (command.hidden || (VIEW_SLOTS as readonly string[]).includes(command.id)) continue;
-      if (!current && ['Views', 'Files', 'Editor', 'Design'].includes(command.group)) continue;
+      if (!current && ['Views', 'Files', 'Editor', 'Editing', 'Testing', 'Design'].includes(command.group)) continue;
       all.push({
         key: `c:${command.id}`,
         group: 'commands',

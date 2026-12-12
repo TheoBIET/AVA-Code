@@ -8,7 +8,7 @@ import { IconButton } from '../ui';
 import { type Attachments } from './ChatComposer';
 import { type Focus, formatElapsed, grouped, Row, type ToolRow, Tools, toolKind } from './ChatRows';
 
-/** Who a chat is with: its name, and its mark (an agent's logo, Hermes's portrait) in a state, at a size, on a ring. */
+/** Who a chat is with: its name, and its mark (an agent's logo or its bot's face) in a state, at a size, on a ring. */
 export type ChatWho = {
   name: string;
   mark: (state: AgentState, size: number, ring: string) => ReactNode;
@@ -17,7 +17,7 @@ export type ChatWho = {
 /**
  * A conversation in one centred column: the messages, tool calls folded, what waits to be sent, the agent at work;
  * a bar at the top that turns to glass once the thread runs under it, and the composer floating over the thread's
- * end. The agents' chats and Hermes's share it; each brings its own bar and composer.
+ * end. The projects' chats and Home's share it; each brings its own bar and composer.
  */
 export function ChatThread({
   who,

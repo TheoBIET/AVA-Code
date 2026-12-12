@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { type AgentEvent, type AgentKind, api, type Bot, type Presence, type Project, type Session } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { foregroundInterval } from '@/lib/interval';
 import { native } from '@/lib/native';
 import { type Room, roomFor } from '@/lib/room';
 import { useSessionStates } from '@/lib/sessionActivity';
@@ -16,8 +17,8 @@ export type RoomAgent = {
   bot: Bot | null;
   /** Its role, or the session's branch. */
   role: string;
-  /** For the pet: `member:<id>` or `session:<path>`, as the lists use. */
-  petKey: string;
+  /** For its AVA: `member:<id>` or `session:<path>`, as the lists use. */
+  avaKey: string;
   memberId: string | null;
   /** The session it works in: a member's newest live one, if it has one. */
   sessionPath: string | null;
@@ -65,10 +66,10 @@ export function useSessionsWithAgent(projectId: string): Session[] {
         () => {},
       );
     void load();
-    const timer = window.setInterval(load, 30_000);
+    const stop = foregroundInterval(() => void load(), 30_000);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [projectId]);
   return sessions;
@@ -103,7 +104,7 @@ export function useRoomAgents(project: Project): { agents: RoomAgent[]; events: 
         name: bot?.name ?? 'Missing bot',
         bot,
         role: bot?.role ?? '',
-        petKey: `member:${member.id}`,
+        avaKey: `member:${member.id}`,
         memberId: member.id,
         sessionPath: own?.path ?? null,
         runtime,
@@ -123,7 +124,7 @@ export function useRoomAgents(project: Project): { agents: RoomAgent[]; events: 
         name: session.name,
         bot: null,
         role: session.branch ?? '',
-        petKey: `session:${session.path}`,
+        avaKey: `session:${session.path}`,
         memberId: null,
         sessionPath: session.path,
         runtime: session.agent,

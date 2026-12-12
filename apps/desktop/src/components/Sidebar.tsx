@@ -27,6 +27,7 @@ import { createPortal } from 'react-dom';
 import { type Activity, useActivity } from '@/lib/activity';
 import type { Project, RailEntry, ViewLayout } from '@/lib/api';
 import { commandShortcut, VIEW_SLOTS } from '@/lib/commands';
+import { useInbox } from '@/lib/inbox';
 import { isMac } from '@/lib/platform';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
@@ -145,6 +146,8 @@ export function Sidebar(props: Props) {
 
   const onPage = !home && !profileOpen && !settingsOpen;
   const homeCurrent = home && !settingsOpen && !profileOpen;
+  // What needs the user across the projects: a count on Home.
+  const inbox = useInbox(props.projects);
   const tasksOpen = project
     ? project.tasks.filter((t) => !t.archived && t.parentId === null && OPEN.has(t.status))
     : [];
@@ -281,7 +284,13 @@ export function Sidebar(props: Props) {
         data-tauri-drag-region
         className={`flex h-11 shrink-0 items-center gap-1 pr-1.5 ${isMac ? 'pl-[66px]' : 'pl-1'}`}
       >
-        <HomeButton current={homeCurrent} folded={false} onClick={props.onHome} tip={tipProps} />
+        <HomeButton
+          current={homeCurrent}
+          folded={false}
+          onClick={props.onHome}
+          tip={tipProps}
+          waiting={inbox.items.length}
+        />
         <div data-tauri-drag-region className="h-full flex-1" />
         <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
           <PanelLeftClose className="size-4" />
@@ -356,13 +365,16 @@ function HomeButton({
   folded,
   onClick,
   tip,
+  waiting = 0,
 }: {
   current: boolean;
   folded: boolean;
   onClick: () => void;
   tip: (label: string) => object;
+  /** The inbox's count: what needs the user across the projects. */
+  waiting?: number;
 }) {
-  const label = `Home (${commandShortcut('home') ?? ''})`;
+  const label = `Home (${commandShortcut('home') ?? ''})${waiting > 0 ? `, ${inboxWords(waiting)}` : ''}`;
   if (folded) {
     return (
       <button
@@ -376,6 +388,7 @@ function HomeButton({
       >
         <RailPill selected={current} />
         <Logo className={`pointer-events-none size-mark-md ${LIFT}`} />
+        <InboxCount count={waiting} />
       </button>
     );
   }
@@ -390,9 +403,34 @@ function HomeButton({
       }`}
       {...tip(label)}
     >
-      <Logo className={`pointer-events-none size-mark-sm ${LIFT}`} />
+      <span className="relative">
+        <Logo className={`pointer-events-none size-mark-sm ${LIFT}`} />
+        <InboxCount count={waiting} size={14} />
+      </span>
       Home
     </button>
+  );
+}
+
+const inboxWords = (count: number) => (count === 1 ? '1 thing needs you' : `${count} things need you`);
+
+/** The inbox's count on Home's logo, as Discord counts mentions on a server: coral, ringed in what it sits on. */
+function InboxCount({ count, size = 16 }: { count: number; size?: number }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      role="img"
+      aria-label={inboxWords(count)}
+      style={{
+        height: size,
+        minWidth: size,
+        fontSize: Math.round(size * 0.66),
+        boxShadow: '0 0 0 2px var(--color-glass-ring)',
+      }}
+      className="num pointer-events-none absolute -right-1 -bottom-1 z-[1] inline-flex items-center justify-center rounded-full bg-danger px-[3px] leading-none font-bold text-on-danger"
+    >
+      {count > 99 ? '99+' : count}
+    </span>
   );
 }
 
@@ -409,6 +447,7 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
   const { projects, selectedId, home, settingsOpen, profileOpen, loadingIcons, projectMenu, tip, onTip } = props;
   const { openMenu, menuKey } = useOverlay();
   const activity = useActivity();
+  const inbox = useInbox(projects);
   const [open, setOpen] = useState(false);
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -535,6 +574,7 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
         ) : (
           <Logo className={`pointer-events-none size-mark-md ${LIFT}`} />
         )}
+        {!current && <InboxCount count={inbox.items.length} />}
         {current?.shared && <SharedBadge />}
         <ActivityBadge activity={doing} size={16} />
         {call && (
@@ -552,7 +592,13 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
           <div className="flex flex-col items-center gap-1 px-1.5 pt-1">
             {current && (
               <div className="shutter-item">
-                <HomeButton current={false} folded onClick={() => pick(props.onHome)} tip={tip} />
+                <HomeButton
+                  current={false}
+                  folded
+                  onClick={() => pick(props.onHome)}
+                  tip={tip}
+                  waiting={inbox.items.length}
+                />
               </div>
             )}
             <Projects
@@ -593,7 +639,7 @@ export type NavEntry = {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   current: boolean;
-  /** Not open yet (Hermes's views while it starts). */
+  /** Not open yet (a view that cannot open yet). */
   disabled?: boolean;
   count?: string;
   /** Quiet words on the right. */

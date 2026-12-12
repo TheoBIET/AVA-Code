@@ -457,7 +457,7 @@ export function useProjects() {
             type: task.type ?? 'feature',
             tags: task.tags ?? [],
             assignees: task.assignees ?? [],
-            estimateMinutes: task.estimateMinutes ?? null,
+            size: task.size ?? null,
             number: Math.max(0, ...p.tasks.map((t) => t.number ?? 0)) + 1,
             serviceId: serviceIds[0] ?? null,
             serviceIds,

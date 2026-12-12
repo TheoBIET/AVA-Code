@@ -2,7 +2,7 @@
 title: Language and tone
 type: convention
 scope: shared
-agent: hermes
+agent: curator
 created: 2026-12-09
 updated: 2026-12-09
 status: active

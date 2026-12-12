@@ -13,28 +13,33 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
-import { type IconBackground, api } from '@/lib/api';
+import { type IconBackground, type InstalledTheme, type VsCodeTheme, api, errorMessage } from '@/lib/api';
 import {
   ACCENTS,
   type Density,
   THEMES,
+  type ThemeChoice,
   type ThemeId,
   type Translucency,
+  loadImportedThemes,
   resetAppearance,
   shownTheme,
   themesOf,
   useAppearance,
+  useImportedThemes,
   zoom,
 } from '@/lib/appearance';
 import { type AppIconChoice, GALLERY_ICONS, rememberBackgrounds } from '@/lib/appIcon';
 import { type AvaPreset, DEFAULT_ICON, KIT, avaRecipeOf, choiceKey, pictureChoice } from '@/lib/avaIcon';
 import { shortcutLabel } from '@/lib/commands';
+import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { isMac, SYSTEM } from '@/lib/platform';
+import { schemeOf, themeSwatch } from '@/lib/vscodeTheme';
 
 import { AppIconBuilder } from './AppIconBuilder';
 import { AvaIconImage, ChoiceImage, IconChoice } from './AppIconImage';
-import { AvaBot } from './AvaBot';
+import { AvaPet } from './ava/AvaPet';
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
 import { type TabOption, Tabs } from './Tabs';
@@ -49,8 +54,12 @@ export { Row, Stepper, Toggle } from './SettingsParts';
  */
 export function AppearanceSettings() {
   const [appearance, set] = useAppearance();
+  const imported = useImportedThemes();
   // The first swatch is the theme's own accent: iris in AVA's themes, the editor theme's otherwise.
-  const themeAccent = THEMES.find((t) => t.id === shownTheme(appearance))?.swatch[2] ?? ACCENTS[0].color;
+  const shown = shownTheme(appearance);
+  const shownImport = imported.find((t) => `vscode:${t.id}` === shown);
+  const themeAccent =
+    (shownImport ? themeSwatch(shownImport)[2] : THEMES.find((t) => t.id === shown)?.swatch[2]) ?? ACCENTS[0].color;
 
   return (
     <>
@@ -74,6 +83,7 @@ export function AppearanceSettings() {
               <PreferredTheme
                 label={`When ${SYSTEM} is light`}
                 scheme="light"
+                imported={imported}
                 value={appearance.lightTheme}
                 onChange={(lightTheme) => set({ lightTheme })}
               />
@@ -82,6 +92,7 @@ export function AppearanceSettings() {
               <PreferredTheme
                 label={`When ${SYSTEM} is dark`}
                 scheme="dark"
+                imported={imported}
                 value={appearance.darkTheme}
                 onChange={(darkTheme) => set({ darkTheme })}
               />
@@ -108,6 +119,18 @@ export function AppearanceSettings() {
             ))}
           </div>
         </div>
+        <ImportedThemes
+          themes={imported}
+          selected={appearance.theme}
+          onSelect={(theme) => set({ theme })}
+          onRemoved={(id) => {
+            // A removed theme on screen gives way to AVA's own.
+            const gone = `vscode:${id}`;
+            if (appearance.theme === gone) set({ theme: 'system' });
+            if (appearance.darkTheme === gone) set({ darkTheme: 'dark' });
+            if (appearance.lightTheme === gone) set({ lightTheme: 'light' });
+          }}
+        />
       </Section>
 
       <div className="flex flex-col gap-8">
@@ -441,19 +464,193 @@ function ThemeCard({
   );
 }
 
+/**
+ * Themes imported from VS Code: a card each (picked like the others, removed with ×), and Import, which lists the
+ * themes VS Code, Cursor and Windsurf have installed, or takes a theme's JSON file.
+ */
+function ImportedThemes({
+  themes,
+  selected,
+  onSelect,
+  onRemoved,
+}: {
+  themes: VsCodeTheme[];
+  selected: ThemeChoice;
+  onSelect: (theme: ThemeChoice) => void;
+  onRemoved: (id: string) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  const [installed, setInstalled] = useState<InstalledTheme[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!picking || installed) return;
+    void api.installedThemes().then(setInstalled, () => setInstalled([]));
+  }, [picking, installed]);
+
+  async function importFrom(file: string, label: string | null, uiTheme: string | null) {
+    setBusy(file);
+    try {
+      const theme = await api.importTheme(file, label, uiTheme);
+      await loadImportedThemes();
+      onSelect(`vscode:${theme.id}`);
+      notify.success(`${theme.name} imported`, 'It is on now; pick another theme any time.');
+    } catch (e) {
+      notify.error('Couldn’t import the theme', e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function fromFile() {
+    try {
+      const file = await api.pickThemeFile();
+      if (file) await importFrom(file, null, null);
+    } catch (e) {
+      notify.error('Couldn’t open the file', errorMessage(e));
+    }
+  }
+
+  async function remove(theme: VsCodeTheme) {
+    try {
+      await api.removeTheme(theme.id);
+      onRemoved(theme.id);
+      await loadImportedThemes();
+    } catch (e) {
+      notify.error('Couldn’t remove the theme', e);
+    }
+  }
+
+  const q = query.trim().toLowerCase();
+  const shown = (installed ?? []).filter(
+    (t) => !q || `${t.label} ${t.extension} ${t.editor}`.toLowerCase().includes(q),
+  );
+
+  return (
+    <div className="@container flex flex-col gap-2.5 pt-1">
+      <div className="flex items-center gap-2">
+        <h4 data-setting="Imported themes" className="text-xs font-medium text-muted">
+          From VS Code
+        </h4>
+        <span className="ml-auto flex items-center gap-1.5">
+          <Button onClick={() => void fromFile()}>
+            <FileJson className="size-3.5" />
+            From a file…
+          </Button>
+          <Button onClick={() => setPicking((p) => !p)} aria-expanded={picking}>
+            <Palette className="size-3.5" />
+            Import a theme
+          </Button>
+        </span>
+      </div>
+      {themes.length === 0 && !picking && (
+        <p className="text-xs text-muted">
+          Any VS Code colour theme: the ones VS Code, Cursor or Windsurf have installed, or a theme's .json file. AVA
+          maps its colours to its own and its syntax colours to the editor's.
+        </p>
+      )}
+      {themes.length > 0 && (
+        <div
+          role="radiogroup"
+          aria-label="Imported themes"
+          className="grid grid-cols-4 gap-2 @[800px]:grid-cols-9 @md:grid-cols-6"
+        >
+          {themes.map((theme) => (
+            <div key={theme.id} className="group relative flex flex-col">
+              <ThemeCard
+                name={theme.name}
+                swatch={themeSwatch(theme)}
+                selected={selected === `vscode:${theme.id}`}
+                onSelect={() => onSelect(`vscode:${theme.id}`)}
+              />
+              <IconButton
+                label={`Remove ${theme.name}`}
+                size="sm"
+                onClick={() => void remove(theme)}
+                className="absolute -top-2 -right-2 hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:flex"
+              >
+                <Minus className="size-3" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+      {picking && (
+        <Card>
+          <div className="flex items-center gap-2 border-b border-border py-2.5">
+            <Input
+              aria-label="Search installed themes"
+              placeholder="Search the themes VS Code, Cursor and Windsurf have"
+              className="w-full"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {!installed && <p className="py-3 text-xs text-muted">Looking for installed themes…</p>}
+          {installed && installed.length === 0 && (
+            <p className="py-3 text-xs text-muted">
+              No VS Code, Cursor or Windsurf themes on this {isMac ? 'Mac' : 'computer'}: import a theme's .json file
+              instead.
+            </p>
+          )}
+          <ul className="max-h-72 overflow-auto">
+            {shown.map((t) => {
+              const imported = themes.find((i) => i.name === t.label);
+              return (
+                <li
+                  key={t.path}
+                  className="flex min-h-10 items-center gap-3 border-b border-border py-1.5 last:border-b-0"
+                >
+                  {t.uiTheme === 'vs' || t.uiTheme === 'hc-light' ? (
+                    <Sun className="size-3.5 shrink-0 text-faint" aria-label="Light" />
+                  ) : (
+                    <Moon className="size-3.5 shrink-0 text-faint" aria-label="Dark" />
+                  )}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{t.label}</span>
+                    <span className="truncate text-xs text-faint">
+                      {t.extension} · {t.editor}
+                    </span>
+                  </span>
+                  <Button
+                    disabled={busy !== null}
+                    onClick={() => void importFrom(t.path, t.label, t.uiTheme)}
+                    className="shrink-0"
+                  >
+                    {busy === t.path && <Loader2 className="size-3.5 animate-spin" />}
+                    {imported ? 'Import again' : 'Import'}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 /** The theme `System` shows in one of macOS's schemes: its colours, then its name in a select. */
 function PreferredTheme({
   label,
   scheme,
+  imported,
   value,
   onChange,
 }: {
   label: string;
   scheme: 'light' | 'dark';
-  value: ThemeId;
-  onChange: (theme: ThemeId) => void;
+  imported: VsCodeTheme[];
+  value: ThemeChoice;
+  onChange: (theme: ThemeChoice) => void;
 }) {
-  const themes = themesOf(scheme);
+  const themes: { id: ThemeChoice; name: string; swatch: readonly string[] }[] = [
+    ...themesOf(scheme),
+    ...imported
+      .filter((t) => schemeOf(t) === scheme)
+      .map((t) => ({ id: `vscode:${t.id}` as const, name: t.name, swatch: themeSwatch(t) })),
+  ];
   const current = themes.find((t) => t.id === value);
   return (
     <span className="flex h-7 items-center gap-2 rounded-control pl-2 shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
@@ -609,7 +806,7 @@ function GeneratedIcons({
             // Where the new icon will land, AVA thinking while Codex draws.
             <div role="status" className="mx-auto flex w-[72px] flex-col items-center gap-1.5 text-xs text-faint">
               <span className="grid size-16 place-items-center rounded-[15px] bg-plate-2 shadow-[inset_0_0_0_1px_var(--color-border)]">
-                <AvaBot animation="thinking" size={44} />
+                <AvaPet size={44} state="thinking" />
               </span>
               Drawing…
             </div>

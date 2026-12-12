@@ -78,6 +78,8 @@ pub struct SessionView {
     pub state: MergeState,
     /// Its folder is gone: git still lists it until it is pruned.
     pub missing: bool,
+    /// A worktree outside `~/ava/sessions/<folder>` (and the temp dir): where agents made it, not where AVA keeps them.
+    pub misplaced: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -328,6 +330,139 @@ pub async fn create_session(
     Ok(id)
 }
 
+/// A new session for a headless run (no terminal opens): a worktree on a branch of its own off the folder's branch,
+/// in the repository of the task's service when it has one. Blocking: git runs here.
+pub(crate) fn session_for_run(
+    store: &Store,
+    project_id: &str,
+    name: &str,
+    task_id: Option<&str>,
+    agent: AgentKind,
+) -> Result<Session> {
+    let (roots, _) = roots_of(store, project_id)?;
+    let task_service = task_id.and_then(|id| {
+        store.read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .and_then(|p| p.tasks.iter().find(|t| t.id == id))
+                .and_then(|t| t.service_ids.first().cloned().or_else(|| t.service_id.clone()))
+        })
+    });
+    let root = pick(&roots, None, task_service.as_deref())?;
+    let (service_id, root) = (root.service_id.clone(), root.path.clone());
+    let (branch, path, base) = add_worktree(&root, &sessions_root(&root), name, None)?;
+    crate::integrations::servers::copy_untracked(&root, &path);
+    let session = Session {
+        id: Uuid::new_v4().to_string(),
+        name: name.to_owned(),
+        path: path.to_string_lossy().into_owned(),
+        branch,
+        base,
+        created_at: now(),
+        task_id: task_id.map(str::to_owned),
+        agent: Some(agent),
+        member_id: None,
+        service_id,
+    };
+    store.write(|d| {
+        find(d, project_id)?.sessions.push(session.clone());
+        Ok(())
+    })?;
+    Ok(session)
+}
+
+/// The folder where `branch` is checked out, for an agent to fix it (the CI loop): its session, the project's folder
+/// when on it, a worktree git already has on it, else a new session on it (fetched from `origin` when only there).
+/// `repo` (`owner/name`) picks the clone whose `origin` it is, in a project of several. Blocking: git runs here.
+pub(crate) fn folder_on_branch(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    repo: Option<&str>,
+    task_id: Option<&str>,
+    agent: AgentKind,
+) -> Result<PathBuf> {
+    let (roots, stored) = roots_of(store, project_id)?;
+    if let Some(session) = stored
+        .iter()
+        .find(|s| s.branch == branch && Path::new(&s.path).is_dir())
+    {
+        return Ok(PathBuf::from(&session.path));
+    }
+    let origin_of = |root: &RepoRoot| {
+        git(&root.path, &["remote", "get-url", "origin"])
+            .map(|url| {
+                url.trim()
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git")
+                    .to_ascii_lowercase()
+            })
+            .unwrap_or_default()
+    };
+    let root = repo
+        .map(str::to_ascii_lowercase)
+        .and_then(|repo| roots.iter().find(|r| origin_of(r).ends_with(&format!("/{repo}"))))
+        .or(roots.first())
+        .ok_or("Choose the project's folder first.")?;
+    if current_branch(&root.path).as_deref() == Some(branch) {
+        return Ok(root.path.clone());
+    }
+    if let Some(tree) = worktrees(&root.path)?
+        .into_iter()
+        .find(|t| t.branch.as_deref() == Some(branch) && !t.prunable && Path::new(&t.path).is_dir())
+    {
+        return Ok(PathBuf::from(tree.path));
+    }
+    // The branch may be only on GitHub: an agent pushed it from elsewhere.
+    let _ = git(&root.path, &["fetch", "--quiet", "origin", branch]);
+    let sessions_root = sessions_root(&root.path);
+    let stem = match slug(branch) {
+        s if s.is_empty() => "session".to_owned(),
+        s => s,
+    };
+    let path = (1..1000)
+        .map(|i| {
+            if i == 1 {
+                sessions_root.join(&stem)
+            } else {
+                sessions_root.join(format!("{stem}-{i}"))
+            }
+        })
+        .find(|p| !p.exists())
+        .ok_or("No free folder for this session.")?;
+    std::fs::create_dir_all(&sessions_root)
+        .map_err(|e| format!("Could not create {}: {e}", sessions_root.display()))?;
+    let target = path.to_string_lossy().into_owned();
+    if branch_exists(&root.path, branch) {
+        git(&root.path, &["worktree", "add", &target, branch])?;
+    } else {
+        let remote = format!("origin/{branch}");
+        git(
+            &root.path,
+            &["worktree", "add", "--track", "-b", branch, &target, &remote],
+        )?;
+    }
+    crate::integrations::servers::copy_untracked(&root.path, &path);
+    let session = Session {
+        id: Uuid::new_v4().to_string(),
+        name: branch.to_owned(),
+        path: target,
+        branch: branch.to_owned(),
+        base: current_branch(&root.path).unwrap_or_else(|| "HEAD".to_owned()),
+        created_at: now(),
+        task_id: task_id.map(str::to_owned),
+        agent: Some(agent),
+        member_id: None,
+        service_id: root.service_id.clone(),
+    };
+    store.write(|d| {
+        find(d, project_id)?.sessions.push(session);
+        Ok(())
+    })?;
+    Ok(path)
+}
+
 /// A new branch off `base` (the folder's branch by default) checked out in its own folder under `sessions_root`, named
 /// after `name`, with `-2`, `-3`… when taken. The branch, the folder and the base.
 fn add_worktree(
@@ -490,6 +625,200 @@ pub async fn remove_session(
     })
 }
 
+/// What a move into `~/ava` did.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveReport {
+    pub moved: Vec<Moved>,
+    pub skipped: Vec<Skipped>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Moved {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Skipped {
+    pub name: String,
+    pub path: String,
+    pub reason: String,
+}
+
+/// Moves the project's worktrees made elsewhere (by agents, next to the repository) into `~/ava/sessions/<folder>`,
+/// with `git worktree move`: a locked one, or one a terminal of AVA's is open in, stays and says why. The sessions
+/// AVA keeps, and the project's chosen workspace, follow their folder.
+#[tauri::command]
+pub async fn move_worktrees_into_ava(
+    store: State<'_, Store>,
+    terminals: State<'_, crate::terminal::Terminals>,
+    project_id: String,
+) -> Result<MoveReport> {
+    let (roots, _) = roots_of(&store, &project_id)?;
+    let open = terminals.cwds();
+    let report = crate::github::blocking(move || {
+        let mut report = MoveReport::default();
+        for root in &roots {
+            let destination = sessions_root(&root.path);
+            move_misplaced(&root.path, &destination, &open, true, &mut report);
+        }
+        Ok(report)
+    })
+    .await?;
+    if !report.moved.is_empty() {
+        store.write(|d| {
+            let project = find(d, &project_id)?;
+            for moved in &report.moved {
+                for session in project.sessions.iter_mut().filter(|s| s.path == moved.from) {
+                    session.path.clone_from(&moved.to);
+                }
+                if project.workspace.as_deref() == Some(moved.from.as_str()) {
+                    project.workspace = Some(moved.to.clone());
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(report)
+}
+
+/// Whether `path` is a worktree left in the user's projects folder: beside the repository (in the folder that holds
+/// it), not inside it, and not in `~/ava/sessions/<folder>`. Worktrees other tools keep elsewhere (Orca's
+/// `~/orca/workspaces`, Claude Code's `.claude/worktrees` inside the repository) and the system temp dir are left alone.
+fn is_misplaced(path: &Path, repo: &Path, sessions_root: &Path, keep_temp: bool) -> bool {
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (own, here, repo) = (canonical(sessions_root), canonical(path), canonical(repo));
+    if path.starts_with(sessions_root) || here.starts_with(&own) || here.starts_with(&repo) {
+        return false;
+    }
+    if !repo.parent().is_some_and(|projects| here.starts_with(projects)) {
+        return false;
+    }
+    if !keep_temp {
+        return true;
+    }
+    let temp = [
+        std::env::temp_dir(),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/var/folders"),
+    ];
+    !temp
+        .iter()
+        .any(|t| path.starts_with(t) || here.starts_with(canonical(t)))
+}
+
+/// Moves each worktree of `repo` that is misplaced into `destination`, a folder of its own name there (`-2`… when
+/// taken).
+fn move_misplaced(repo: &Path, destination: &Path, open: &[String], keep_temp: bool, report: &mut MoveReport) {
+    let Ok(trees) = worktrees(repo) else {
+        return;
+    };
+    for tree in trees.into_iter().skip(1) {
+        let dir = Path::new(&tree.path);
+        let name = name_of(dir);
+        let skip = |reason: String| Skipped {
+            name: name.clone(),
+            path: tree.path.clone(),
+            reason,
+        };
+        if tree.prunable || !dir.is_dir() || !is_misplaced(dir, repo, destination, keep_temp) {
+            continue;
+        }
+        if tree.locked {
+            report.skipped.push(skip("it is locked".into()));
+            continue;
+        }
+        if let Some(cwd) = open.iter().find(|c| {
+            let c = Path::new(c);
+            c.starts_with(dir) || c.canonicalize().is_ok_and(|c| c.starts_with(dir))
+        }) {
+            report
+                .skipped
+                .push(skip(format!("a terminal of AVA is open in {}", shorten(cwd))));
+            continue;
+        }
+        if let Err(e) = std::fs::create_dir_all(destination) {
+            report
+                .skipped
+                .push(skip(format!("could not create {}: {e}", destination.display())));
+            continue;
+        }
+        let target = (1..)
+            .map(|n| {
+                if n == 1 {
+                    destination.join(&name)
+                } else {
+                    destination.join(format!("{name}-{n}"))
+                }
+            })
+            .find(|t| !t.exists())
+            .unwrap_or_else(|| destination.join(&name));
+        let target_text = target.to_string_lossy().into_owned();
+        match git(repo, &["worktree", "move", &tree.path, &target_text]) {
+            Ok(_) => report.moved.push(Moved {
+                name: name.clone(),
+                from: tree.path.clone(),
+                to: target_text,
+            }),
+            Err(e) => report.skipped.push(skip(e)),
+        }
+    }
+}
+
+/// `~/…` for a path in the home folder.
+fn shorten(path: &str) -> String {
+    let home = agents::home();
+    Path::new(path)
+        .strip_prefix(&home)
+        .map_or_else(|_| path.to_owned(), |rest| format!("~/{}", rest.display()))
+}
+
+/// The rule every agent AVA starts is told: where worktrees and scratch files go. The user's projects folder stays
+/// clean; `~/ava` is where AVA's sessions already live.
+pub(crate) fn placement_rule(project_path: Option<&str>, project_name: &str) -> String {
+    let folder = project_path.map_or_else(|| slug(project_name), |p| name_of(Path::new(p)));
+    format!(
+        "Keep the user's projects folder clean. Make git worktrees only under ~/ava/sessions/{folder}/<name> (the \
+         folder AVA's sessions use), never next to the repository or anywhere in the projects folder; never copy or \
+         clone a repository beside it. Put screenshots, scratch files and backups in ~/ava/var/{folder}/ (or your own \
+         temp dir), never in the repository or its parent."
+    )
+}
+
+/// Adds the placement rule to an agent's own flags: to the system prompt it already has, or as one of its own. Cursor
+/// and the like take none.
+pub(crate) fn with_placement_rule(kind: AgentKind, args: &mut Vec<String>, rule: &str) {
+    match kind {
+        AgentKind::Claude => {
+            if let Some(i) = args.iter().position(|a| a == "--append-system-prompt")
+                && let Some(prompt) = args.get_mut(i + 1)
+            {
+                prompt.push_str("\n\n");
+                prompt.push_str(rule);
+            } else {
+                args.extend(["--append-system-prompt".into(), rule.to_owned()]);
+            }
+        }
+        AgentKind::Codex => {
+            let own = |a: &String| a.starts_with("developer_instructions=");
+            if let Some(i) = args.iter().position(own) {
+                let old = args[i].trim_start_matches("developer_instructions=");
+                let text: String = serde_json::from_str(old).unwrap_or_default();
+                let text = serde_json::to_string(&format!("{text}\n\n{rule}")).unwrap_or_default();
+                args[i] = format!("developer_instructions={text}");
+            } else {
+                let text = serde_json::to_string(rule).unwrap_or_default();
+                args.extend(["-c".into(), format!("developer_instructions={text}")]);
+            }
+        }
+        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {}
+    }
+}
+
 /// Chooses the worktree the explorer, the Code tab and the terminals work in; `None` is the project's folder. Only a
 /// worktree git lists for the project is accepted.
 #[tauri::command]
@@ -588,6 +917,7 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
                 last_commit: last,
                 state,
                 missing,
+                misplaced: !missing && is_misplaced(Path::new(&tree.path), root, sessions_root, true),
             }
         })
         .collect();
@@ -617,6 +947,7 @@ struct Worktree {
     path: String,
     branch: Option<String>,
     prunable: bool,
+    locked: bool,
 }
 
 fn worktrees(root: &Path) -> Result<Vec<Worktree>> {
@@ -633,12 +964,15 @@ fn parse_worktrees(text: &str) -> Vec<Worktree> {
                     path: path.to_owned(),
                     branch: None,
                     prunable: false,
+                    locked: false,
                 });
             } else if let Some(t) = tree.as_mut() {
                 if let Some(branch) = line.strip_prefix("branch ") {
                     t.branch = Some(branch.trim_start_matches("refs/heads/").to_owned());
                 } else if line.starts_with("prunable") {
                     t.prunable = true;
+                } else if line == "locked" || line.starts_with("locked ") {
+                    t.locked = true;
                 }
             }
         }
@@ -875,6 +1209,96 @@ fn collect_jsonl(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn moves_a_sibling_worktree_into_ava() {
+        let base = std::env::temp_dir().join(format!("ava-move-{}", Uuid::new_v4()));
+        let repo = base.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let sibling = base.join("app-fix");
+        run(
+            &repo,
+            &["worktree", "add", "-q", "-b", "fix", &sibling.to_string_lossy()],
+        );
+        let inside = base.join("sessions").join("app");
+        // The test's folders are in the temp dir, which a real move leaves alone: here it does not.
+        let mut report = MoveReport::default();
+        move_misplaced(&repo, &inside, &[], false, &mut report);
+        assert_eq!(report.moved.len(), 1, "{:?}", report.skipped);
+        assert_eq!(report.moved[0].to, inside.join("app-fix").to_string_lossy());
+        assert!(!sibling.exists());
+        run(&inside.join("app-fix"), &["status"]);
+        assert_eq!(worktrees(&repo).unwrap().len(), 2);
+        // Open in a terminal: stays.
+        let other = base.join("app-wip");
+        run(&repo, &["worktree", "add", "-q", "-b", "wip", &other.to_string_lossy()]);
+        let mut report = MoveReport::default();
+        move_misplaced(
+            &repo,
+            &inside,
+            &[other.to_string_lossy().into_owned()],
+            false,
+            &mut report,
+        );
+        assert!(report.moved.is_empty());
+        assert!(report.skipped[0].reason.contains("terminal"));
+        assert!(other.exists());
+        // Kept by another tool outside the projects folder (Orca's workspaces), or inside the repository (Claude Code's
+        // .claude/worktrees): not offered.
+        let elsewhere = std::env::temp_dir()
+            .join(format!("ava-orca-{}", Uuid::new_v4()))
+            .join("ws");
+        run(
+            &repo,
+            &["worktree", "add", "-q", "-b", "orca", &elsewhere.to_string_lossy()],
+        );
+        let nested = repo.join(".claude").join("worktrees").join("x");
+        run(
+            &repo,
+            &["worktree", "add", "-q", "-b", "claude-x", &nested.to_string_lossy()],
+        );
+        let mut report = MoveReport::default();
+        move_misplaced(
+            &repo,
+            &inside,
+            &[other.to_string_lossy().into_owned()],
+            false,
+            &mut report,
+        );
+        assert!(report.moved.is_empty(), "{:?}", report.moved);
+        assert!(elsewhere.exists() && nested.exists());
+        std::fs::remove_dir_all(elsewhere.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn rule_reaches_each_runtime() {
+        let rule = placement_rule(Some("/Users/pm/Development/app"), "App");
+        assert!(rule.contains("~/ava/sessions/app/<name>") && rule.contains("~/ava/var/app/"));
+        let mut claude = vec!["--append-system-prompt".to_owned(), "You are X.".to_owned()];
+        with_placement_rule(AgentKind::Claude, &mut claude, &rule);
+        assert!(claude[1].starts_with("You are X.\n\n") && claude[1].ends_with(&rule));
+        let mut codex = Vec::new();
+        with_placement_rule(AgentKind::Codex, &mut codex, &rule);
+        assert_eq!(codex[0], "-c");
+        let mut again = codex.clone();
+        with_placement_rule(AgentKind::Codex, &mut again, "More.");
+        assert!(again[1].contains("More.") && again[1].contains("~/ava/sessions"));
+        assert_eq!(again.len(), 2);
+    }
 
     #[test]
     fn reads_git_worktrees() {

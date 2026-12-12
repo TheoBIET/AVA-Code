@@ -1,9 +1,10 @@
 import { Clock, Gauge } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { type Agent, type AgentKind, api, type Project, type QuotaWindow } from '@/lib/api';
+import { type Agent, type AgentKind, api, type Project, type QuotaWindow, logFailure } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { formatDuration } from '@/lib/format';
+import { foregroundInterval } from '@/lib/interval';
 import { localDay } from '@/lib/timeTracking';
 import type { Agents } from '@/lib/useAgents';
 
@@ -23,14 +24,15 @@ function useTodayCost() {
       api
         .usageReport(1)
         .then((r) => setCost(r.days.at(-1) ?? { claude: 0, codex: 0 }))
-        .catch(() => {});
+        .catch(logFailure('Couldn’t read today’s usage'));
     };
     load();
     window.addEventListener('focus', load);
-    const id = setInterval(load, 60_000);
+    // Focus reads again already: no catch-up call on coming back.
+    const stop = foregroundInterval(load, 60_000, { onReturn: false });
     return () => {
       window.removeEventListener('focus', load);
-      clearInterval(id);
+      stop();
     };
   }, []);
   return cost;

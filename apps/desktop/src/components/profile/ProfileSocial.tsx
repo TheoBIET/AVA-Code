@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import { siSpotify, siYoutube } from 'simple-icons';
 
 import type { ProfileBlock } from '@/lib/api';
-import { THEMES, shownTheme, useAppearance } from '@/lib/appearance';
+import { shownScheme, useAppearance } from '@/lib/appearance';
+import { useInterval } from '@/lib/interval';
 import { coordsOf, isBare, shortUrl, spotifyKind, youtubeId } from '@/lib/profile';
 
-import { useInterval } from '../statusbar/Segment';
 import { type BlockProps, BlockBody, BrandMark } from './ProfileBlocks';
 import { useOpen } from './ProfileKit';
 
@@ -17,8 +17,7 @@ function reducedMotion() {
 /** Whether the page is drawn in a dark theme: the map picks its tiles from it. */
 function useDark() {
   const [appearance] = useAppearance();
-  const id = shownTheme(appearance);
-  return THEMES.find((t) => t.id === id)?.scheme === 'dark';
+  return shownScheme(appearance) === 'dark';
 }
 
 /** A brand's mark as a bare glyph in its colour. */

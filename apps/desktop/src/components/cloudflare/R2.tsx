@@ -1,4 +1,4 @@
-import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   ChevronRight,
   Copy,
@@ -16,6 +16,7 @@ import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'rea
 
 import { api, errorMessage } from '@/lib/api';
 import { type R2Bucket, type R2Object, bytes } from '@/lib/cloudflare';
+import { openExternal } from '@/lib/externalLinks';
 import { notify } from '@/lib/notify';
 import { timeAgo } from '@/lib/time';
 
@@ -247,7 +248,7 @@ function Bucket({
     try {
       const path = await api.cloudflareObjectDownload(projectId, accountId, bucket, o.key);
       notify.success('Downloaded', path);
-      void revealItemInDir(path).catch(() => {});
+      void revealItemInDir(path).catch((e: unknown) => notify.error('Couldn’t show it in Finder', e));
     } catch (e) {
       notify.error(`Could not download ${name(o.key)}`, e);
     }
@@ -282,7 +283,7 @@ function Bucket({
     ...(urlOf(o)
       ? [
           { label: 'Copy public URL', icon: Link2, onSelect: () => copy(o) },
-          { label: 'Open in browser', icon: Globe, onSelect: () => void openUrl(urlOf(o) ?? '').catch(() => {}) },
+          { label: 'Open in browser', icon: Globe, onSelect: () => openExternal(urlOf(o) ?? '') },
         ]
       : []),
     { label: 'Copy key', icon: Copy, onSelect: () => void navigator.clipboard.writeText(o.key) },

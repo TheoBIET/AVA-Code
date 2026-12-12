@@ -2,7 +2,7 @@
 title: Shared memory — index
 type: reference
 scope: shared
-agent: hermes
+agent: curator
 created: 2026-12-09
 updated: 2026-12-09
 tags: [index]
@@ -10,12 +10,12 @@ tags: [index]
 
 # Shared memory — index
 
-One line per fact, 150 chars max, 200 lines max. Only `hermes` edits this file (directly or through the nightly
-consolidation). What is not listed here does not exist for the agents. Schema: [[_meta/ARCHITECTURE]].
+One line per fact, 150 chars max, 200 lines max. Only the nightly consolidation (`curator`) edits this
+file. What is not listed here does not exist for the agents. Schema: [[_meta/ARCHITECTURE]].
 
 ## Decisions
 
-- [[shared/decisions/ADR-0001-obsidian-vault-as-shared-memory]] — shared knowledge in the vault; Hermes's native memory stays private
+- [[shared/decisions/ADR-0001-obsidian-vault-as-shared-memory]] — shared knowledge in the vault, not in each agent's own memory
 
 ## Conventions
 
@@ -24,4 +24,4 @@ consolidation). What is not listed here does not exist for the agents. Schema: [
 
 ## References
 
-- [[shared/references/ava-environment]] — where the vault, Hermes and the coding agents live, and what AVA sets up
+- [[shared/references/ava-environment]] — where the vault and the agents live, and what AVA sets up
