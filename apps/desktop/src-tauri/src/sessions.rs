@@ -553,12 +553,16 @@ pub async fn move_worktrees_into_ava(
     Ok(report)
 }
 
-/// Whether `path` is a place for worktrees other than `~/ava/sessions/<folder>`: the system temp dir is left alone
-/// (scratch worktrees of tests and tools).
-fn is_misplaced(path: &Path, sessions_root: &Path, keep_temp: bool) -> bool {
+/// Whether `path` is a worktree left in the user's projects folder: beside the repository (in the folder that holds
+/// it), not inside it, and not in `~/ava/sessions/<folder>`. Worktrees other tools keep elsewhere (Orca's
+/// `~/orca/workspaces`, Claude Code's `.claude/worktrees` inside the repository) and the system temp dir are left alone.
+fn is_misplaced(path: &Path, repo: &Path, sessions_root: &Path, keep_temp: bool) -> bool {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let (own, here) = (canonical(sessions_root), canonical(path));
-    if path.starts_with(sessions_root) || here.starts_with(&own) {
+    let (own, here, repo) = (canonical(sessions_root), canonical(path), canonical(repo));
+    if path.starts_with(sessions_root) || here.starts_with(&own) || here.starts_with(&repo) {
+        return false;
+    }
+    if !repo.parent().is_some_and(|projects| here.starts_with(projects)) {
         return false;
     }
     if !keep_temp {
@@ -588,7 +592,7 @@ fn move_misplaced(repo: &Path, destination: &Path, open: &[String], keep_temp: b
             path: tree.path.clone(),
             reason,
         };
-        if tree.prunable || !dir.is_dir() || !is_misplaced(dir, destination, keep_temp) {
+        if tree.prunable || !dir.is_dir() || !is_misplaced(dir, repo, destination, keep_temp) {
             continue;
         }
         if tree.locked {
@@ -780,7 +784,7 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
                 last_commit: last,
                 state,
                 missing,
-                misplaced: !missing && is_misplaced(Path::new(&tree.path), sessions_root, true),
+                misplaced: !missing && is_misplaced(Path::new(&tree.path), root, sessions_root, true),
             }
         })
         .collect();
@@ -1119,6 +1123,31 @@ mod tests {
         assert!(report.moved.is_empty());
         assert!(report.skipped[0].reason.contains("terminal"));
         assert!(other.exists());
+        // Kept by another tool outside the projects folder (Orca's workspaces), or inside the repository (Claude Code's
+        // .claude/worktrees): not offered.
+        let elsewhere = std::env::temp_dir()
+            .join(format!("ava-orca-{}", Uuid::new_v4()))
+            .join("ws");
+        run(
+            &repo,
+            &["worktree", "add", "-q", "-b", "orca", &elsewhere.to_string_lossy()],
+        );
+        let nested = repo.join(".claude").join("worktrees").join("x");
+        run(
+            &repo,
+            &["worktree", "add", "-q", "-b", "claude-x", &nested.to_string_lossy()],
+        );
+        let mut report = MoveReport::default();
+        move_misplaced(
+            &repo,
+            &inside,
+            &[other.to_string_lossy().into_owned()],
+            false,
+            &mut report,
+        );
+        assert!(report.moved.is_empty(), "{:?}", report.moved);
+        assert!(elsewhere.exists() && nested.exists());
+        std::fs::remove_dir_all(elsewhere.parent().unwrap()).unwrap();
         std::fs::remove_dir_all(base).unwrap();
     }
 
