@@ -222,6 +222,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "chrono",
+ "libc",
  "memchr",
  "notify",
  "objc2",

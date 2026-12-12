@@ -34,6 +34,7 @@ mod inline_edit;
 mod integrations;
 mod launch;
 mod lint;
+mod logging;
 mod lsp;
 mod macos_permissions;
 mod manifest;
@@ -212,6 +213,9 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                logging::start(&dir);
+            }
             std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
             let store = store::Store::open(dir.join("ava.json"))?;
@@ -248,6 +252,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            logging::log_ui_error,
             bots::list_bots,
             bots::can_draw_bot_avatar,
             bots::draw_bot_avatar,

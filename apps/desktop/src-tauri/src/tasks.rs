@@ -117,6 +117,10 @@ pub struct Task {
     /// What happened to the task, oldest first: who changed what, from what to what.
     #[serde(default)]
     pub activity: Vec<Activity>,
+    /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
+    /// never drops them.
+    #[serde(flatten)]
+    pub extra: crate::store::Unknown,
 }
 
 /// Who acts on a task: the user in AVA, or an agent through the boards MCP server.
@@ -417,6 +421,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
     let mut assignees = Vec::new();
     staff(status, &mut assignees, &starter(project, task.starter));
     project.tasks.push(Task {
+        extra: Default::default(),
         id: Uuid::new_v4().to_string(),
         title,
         description: String::new(),

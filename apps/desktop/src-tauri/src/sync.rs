@@ -1374,6 +1374,7 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(P
             && let Ok(parsed) = crate::repo::parse(&format!("https://github.com/{repo}"))
         {
             p.services.push(crate::store::Service {
+                extra: Default::default(),
                 id: uuid::Uuid::new_v4().to_string(),
                 name: repo.rsplit('/').next().unwrap_or(repo).to_owned(),
                 repo: Some(parsed),
@@ -2479,6 +2480,7 @@ mod shared_tests {
             .write(|d| {
                 let p = crate::projects::find(d, &id)?;
                 p.services.push(crate::store::Service {
+                    extra: Default::default(),
                     id: "web".into(),
                     name: "web".into(),
                     repo: None,

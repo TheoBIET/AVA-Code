@@ -1,9 +1,11 @@
 //! The app's data: one JSON file in the app data dir, loaded at start and rewritten after every change.
 
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +16,9 @@ use crate::profile::Profile;
 use crate::repo::Repo;
 use crate::status::KeepAwake;
 use crate::tasks::Task;
+
+/// What a file holds beyond the fields of the struct reading it.
+pub type Unknown = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Data {
@@ -45,6 +50,10 @@ pub struct Data {
     /// Claude Code's user-scope servers that older versions wrote for global integrations are taken out.
     #[serde(default)]
     pub claude_servers_migrated: bool,
+    /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
+    /// never drops them.
+    #[serde(flatten)]
+    pub extra: Unknown,
 }
 
 /// The user's settings. No secrets: GitHub tokens come from the GitHub CLI when needed.
@@ -74,6 +83,10 @@ pub struct Settings {
     /// Requests to join shared projects that their owners have not answered yet.
     #[serde(default)]
     pub pending_joins: Vec<crate::sync::PendingJoin>,
+    /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
+    /// never drops them.
+    #[serde(flatten)]
+    pub extra: Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +172,10 @@ pub struct Project {
     /// The Cloudflare zone picked in its Cloudflare tab; `None` matches one from its website.
     #[serde(default)]
     pub cloudflare_zone_id: Option<String>,
+    /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
+    /// never drops them.
+    #[serde(flatten)]
+    pub extra: Unknown,
 }
 
 /// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
@@ -205,6 +222,10 @@ pub struct Service {
     /// Its repository's clone on this Mac, found under the project's folder or cloned there.
     #[serde(default)]
     pub folder: Option<String>,
+    /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
+    /// never drops them.
+    #[serde(flatten)]
+    pub extra: Unknown,
 }
 
 /// An icon picked like in Notion, for a service or a project: a technology's logo, an emoji, a plain symbol, or an
@@ -224,25 +245,73 @@ pub struct ServiceIcon {
 pub struct Store {
     path: PathBuf,
     data: Mutex<Data>,
+    /// The file as this instance last read or wrote it. Another AVA on the same file (the installed app and a dev
+    /// build) changes it: the data are read again before the next read or write, so neither overwrites the other.
+    seen: Mutex<Option<Stamp>>,
+    /// Bumped after every save and every reload: a loop can tell that nothing changed since its last pass.
+    generation: AtomicU64,
+    /// The day (`YYYY-MM-DD`) of the newest backup.
+    backed_up: Mutex<String>,
+}
+
+/// What tells two versions of the file apart without reading it: a save renames a new file over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    inode: u64,
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(path).ok()?;
+    Some(Stamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        inode: meta.ino(),
+    })
+}
+
+/// Backups kept, one a day: the newest week.
+const BACKUPS: usize = 7;
+
+/// Brings data read from an older file up to date.
+fn prepare(data: &mut Data) {
+    crate::tasks::migrate(data);
+    // Global bots are on in every project; older files had them join one by one.
+    crate::bots::join_globals(data);
+    // Face is a bot's default avatar: older bots without one get theirs, drawn from their id.
+    crate::bots::backfill_avatars(data);
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 impl Store {
-    /// Loads `path`, or starts empty when it does not exist yet.
+    /// Loads `path`, or starts empty when it does not exist yet. A file that is not JSON anymore (cut short, garbled) is
+    /// kept aside and the newest backup that reads is loaded instead; a file a newer AVA wrote in a shape this one
+    /// cannot read stops it, rather than losing what it holds.
     pub fn open(path: PathBuf) -> io::Result<Self> {
         let mut data = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(data) => data,
+                Err(err) if err.is_syntax() || err.is_eof() => recover(&path, &err)?,
+                Err(err) => return Err(io::Error::other(err)),
+            },
             Err(err) if err.kind() == io::ErrorKind::NotFound => Data::default(),
             Err(err) => return Err(err),
         };
-        crate::tasks::migrate(&mut data);
-        // Global bots are on in every project; older files had them join one by one.
-        crate::bots::join_globals(&mut data);
-        // Face is a bot's default avatar: older bots without one get theirs, drawn from their id.
-        crate::bots::backfill_avatars(&mut data);
-        Ok(Self {
+        prepare(&mut data);
+        let store = Self {
+            seen: Mutex::new(stamp(&path)),
             path,
             data: Mutex::new(data),
-        })
+            generation: AtomicU64::new(0),
+            backed_up: Mutex::new(String::new()),
+        };
+        store.back_up();
+        Ok(store)
     }
 
     /// The app data folder the file is in.
@@ -250,28 +319,139 @@ impl Store {
         self.path.parent().map(PathBuf::from).unwrap_or_default()
     }
 
+    /// Changes with every save and reload.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
     pub fn read<T>(&self, f: impl FnOnce(&Data) -> T) -> T {
-        f(&self.data.lock().unwrap_or_else(|e| e.into_inner()))
+        let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        self.refresh(&mut data);
+        f(&data)
     }
 
     /// Runs `f` on the data and saves it when `f` succeeds.
     pub fn write<T>(&self, f: impl FnOnce(&mut Data) -> Result<T, String>) -> Result<T, String> {
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        self.refresh(&mut data);
         let out = f(&mut data)?;
         self.save(&data)
             .map_err(|e| format!("could not save {}: {e}", self.path.display()))?;
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = stamp(&self.path);
+        self.generation.fetch_add(1, Ordering::Relaxed);
         Ok(out)
     }
 
-    /// Writes a temporary file then renames it, so a crash never leaves half a file.
+    /// Reads the file again when another instance saved it since this one last did.
+    fn refresh(&self, data: &mut Data) {
+        let now = stamp(&self.path);
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if now.is_none() || now == *seen {
+            return;
+        }
+        *seen = now;
+        let read = fs::read(&self.path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| serde_json::from_slice::<Data>(&bytes).map_err(|e| e.to_string()));
+        match read {
+            Ok(mut fresh) => {
+                prepare(&mut fresh);
+                *data = fresh;
+                self.generation.fetch_add(1, Ordering::Relaxed);
+                eprintln!("ava: {} changed on disk, read again", self.path.display());
+            }
+            // Kept in memory: the next save writes it back whole.
+            Err(err) => eprintln!(
+                "ava: {} changed on disk but could not be read: {err}",
+                self.path.display()
+            ),
+        }
+    }
+
+    /// Writes a temporary file, flushes it to the disk, then renames it: a crash never leaves half a file. Once a day
+    /// the file as it was is copied to `backups/` first.
     fn save(&self, data: &Data) -> io::Result<()> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
+        self.back_up();
+        let bytes = serde_json::to_vec_pretty(data).map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(data).map_err(io::Error::other)?)?;
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(tmp, &self.path)
     }
+
+    /// Copies the file to `backups/ava-<day>.json` once a day, and keeps the newest week of them.
+    fn back_up(&self) {
+        let day = today();
+        let mut last = self.backed_up.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == day || !self.path.exists() {
+            return;
+        }
+        let dir = backups_dir(&self.path);
+        let target = dir.join(format!("ava-{day}.json"));
+        if !target.exists() {
+            let copied = fs::create_dir_all(&dir).and_then(|()| fs::copy(&self.path, &target));
+            if let Err(err) = copied {
+                eprintln!("ava: could not back up {}: {err}", self.path.display());
+                return;
+            }
+        }
+        *last = day;
+        for old in backups(&dir).into_iter().skip(BACKUPS) {
+            let _ = fs::remove_file(old);
+        }
+    }
+}
+
+fn backups_dir(path: &Path) -> PathBuf {
+    path.parent().unwrap_or(Path::new(".")).join("backups")
+}
+
+/// The backups in `dir`, newest first.
+fn backups(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("ava-") && n.ends_with(".json"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found.reverse();
+    found
+}
+
+/// A file that is not JSON anymore: kept beside as `ava.json.corrupt-<time>`, and the newest backup that reads is
+/// loaded instead (empty data when none does).
+fn recover(path: &Path, err: &serde_json::Error) -> io::Result<Data> {
+    let kept = path.with_extension(format!("json.corrupt-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+    fs::rename(path, &kept)?;
+    eprintln!(
+        "ava: {} could not be read ({err}); kept as {}",
+        path.display(),
+        kept.display()
+    );
+    for backup in backups(&backups_dir(path)) {
+        if let Ok(data) = fs::read(&backup)
+            .map_err(|_| ())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|_| ()))
+        {
+            eprintln!("ava: restored {}", backup.display());
+            fs::copy(&backup, path)?;
+            return Ok(data);
+        }
+    }
+    eprintln!("ava: no backup could be read, starting empty");
+    Ok(Data::default())
 }
 
 #[cfg(test)]
@@ -286,6 +466,7 @@ mod tests {
         store
             .write(|d| {
                 d.projects.push(Project {
+                    extra: Default::default(),
                     id: "p".into(),
                     name: "Alpha".into(),
                     description: String::new(),
@@ -358,5 +539,98 @@ mod tests {
         assert_eq!((link.login.as_str(), link.linked_at), ("halden", 0));
         assert!(link.dismissed.is_empty());
         assert_eq!(org.repo_focus.as_deref(), Some("s"));
+    }
+
+    fn scratch() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ava-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("ava.json")
+    }
+
+    #[test]
+    fn keeps_fields_it_does_not_know() {
+        let path = scratch();
+        fs::write(
+            &path,
+            r#"{"future":1,"settings":{"newer":"x"},"projects":[{"id":"p","name":"A","createdAt":1,"later":[1,2],
+                "tasks":[{"id":"t","title":"T","createdAt":1,"someday":true}]}]}"#,
+        )
+        .unwrap();
+        let store = Store::open(path.clone()).unwrap();
+        store
+            .write(|d| {
+                d.projects[0].name = "B".into();
+                Ok(())
+            })
+            .unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["future"], 1);
+        assert_eq!(saved["settings"]["newer"], "x");
+        assert_eq!(saved["projects"][0]["later"], serde_json::json!([1, 2]));
+        assert_eq!(saved["projects"][0]["tasks"][0]["someday"], true);
+        assert_eq!(saved["projects"][0]["name"], "B");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn two_instances_do_not_overwrite_each_other() {
+        let path = scratch();
+        let one = Store::open(path.clone()).unwrap();
+        let two = Store::open(path.clone()).unwrap();
+        let project = |id: &str| -> Project {
+            serde_json::from_value(serde_json::json!({"id": id, "name": id, "createdAt": 1})).unwrap()
+        };
+        let before = one.generation();
+        one.write(|d| {
+            d.projects.push(project("a"));
+            Ok(())
+        })
+        .unwrap();
+        assert!(one.generation() > before);
+        two.write(|d| {
+            d.projects.push(project("b"));
+            Ok(())
+        })
+        .unwrap();
+        let ids = |s: &Store| s.read(|d| d.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
+        assert_eq!(ids(&one), ["a", "b"]);
+        assert_eq!(ids(&Store::open(path.clone()).unwrap()), ["a", "b"]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_garbled_file_comes_back_from_its_backup() {
+        let path = scratch();
+        let store = Store::open(path.clone()).unwrap();
+        store
+            .write(|d| {
+                d.projects
+                    .push(serde_json::from_str(r#"{"id":"p","name":"Kept","createdAt":1}"#).unwrap());
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        // The day's backup was taken before the file existed: take it now, as the next launch would.
+        Store::open(path.clone()).unwrap();
+        fs::write(&path, b"{\"projects\":[{\"id\"").unwrap();
+        let store = Store::open(path.clone()).unwrap();
+        assert_eq!(store.read(|d| d.projects[0].name.clone()), "Kept");
+        let dir = path.parent().unwrap();
+        assert!(
+            fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().contains("corrupt"))
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_of_another_shape_is_not_replaced() {
+        let path = scratch();
+        fs::write(&path, r#"{"projects":"not a list"}"#).unwrap();
+        assert!(Store::open(path.clone()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"projects":"not a list"}"#);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
