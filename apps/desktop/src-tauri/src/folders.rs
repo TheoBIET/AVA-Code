@@ -436,6 +436,7 @@ mod tests {
             repo_focus: None,
             parent_folder: false,
             cloudflare_zone_id: None,
+            tab_layout: None,
         }
     }
 

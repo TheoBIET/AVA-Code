@@ -8,6 +8,7 @@ import {
   type Project,
   type Service,
   type ServiceIcon,
+  type ViewLayout,
   type Task,
   type TaskFields,
   type TaskView,
@@ -310,6 +311,13 @@ export function useProjects() {
         'Couldn’t change the cover',
         (p) => ({ ...p, banner }),
         () => api.setProjectBanner(projectId, banner),
+      ),
+    setProjectTabs: (projectId: string, layout: ViewLayout | null) =>
+      mutate(
+        projectId,
+        'Couldn’t save the views',
+        (p) => ({ ...p, tabLayout: layout }),
+        () => api.setProjectTabs(projectId, layout),
       ),
     setProjectLogo: (projectId: string, logo: ServiceIcon | null) =>
       mutate(

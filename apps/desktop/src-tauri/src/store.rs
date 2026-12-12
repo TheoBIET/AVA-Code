@@ -159,6 +159,22 @@ pub struct Project {
     /// The Cloudflare zone picked in its Cloudflare tab; `None` matches one from its website.
     #[serde(default)]
     pub cloudflare_zone_id: Option<String>,
+    /// The order of its views in the sidebar and the ones hidden; `None` is the default, which follows what the
+    /// project has (Railway and Cloudflare show once it has one).
+    #[serde(default)]
+    pub tab_layout: Option<TabLayout>,
+}
+
+/// The views of a project (or of Home) as its user arranged them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabLayout {
+    /// View ids, first to last.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// View ids left out of the sidebar.
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 /// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
@@ -315,6 +331,7 @@ mod tests {
                     repo_focus: None,
                     parent_folder: false,
                     cloudflare_zone_id: None,
+                    tab_layout: None,
                 });
                 Ok(())
             })

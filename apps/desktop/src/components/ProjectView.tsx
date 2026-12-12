@@ -16,8 +16,7 @@ import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction,
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
-import { useCloudflareShown } from '@/lib/cloudflare';
-import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest, VIEW_SLOTS } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
 import { reportActivity } from '@/lib/presence';
@@ -41,6 +40,7 @@ import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
+import { stepIndex } from '@/lib/viewLayout';
 import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
 import { CloudflareView } from './cloudflare/CloudflareView';
@@ -51,7 +51,7 @@ import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
 import { ProjectLogo } from './ProjectLogo';
 import { ProjectOverview } from './ProjectOverview';
-import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart } from './projectTabs';
+import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart, useProjectViews } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import { RenameDialog } from './RenameProject';
@@ -102,9 +102,8 @@ export function ProjectView({
   active,
   onJoinShared,
 }: ViewProps) {
-  // Every project has a Railway tab: unlinked, it offers to link one. Cloudflare only once it is connected.
-  const cloudflare = useCloudflareShown(project);
-  const shownTabs = PROJECT_TABS.filter((t) => t.id !== 'cloudflare' || cloudflare);
+  // The views the sidebar lists, in the user's order: ⌃1…⌃9 and ⌘⇧] / ⌘⇧[ go through them.
+  const shownTabs = useProjectViews(project).filter((t) => t.shown);
   const [explorer, setExplorer] = useExplorerOpen();
   // Team holds the members and the room, switched in the title bar; the room's "Open in Team" picks a member.
   const [teamPart, setTeamPart] = usePart('team');
@@ -527,6 +526,7 @@ export function ProjectView({
       'runTask',
       'nextView',
       'previousView',
+      ...VIEW_SLOTS,
       'view.overview',
       'view.tasks',
       'view.sessions',
@@ -604,10 +604,16 @@ export function ProjectView({
       } else if (id === 'nextView' || id === 'previousView') {
         const at = shownTabs.findIndex((t) => t.id === tab);
         const step = id === 'nextView' ? 1 : -1;
-        onTab(shownTabs[(at + step + shownTabs.length) % shownTabs.length]?.id ?? 'overview');
+        const to = stepIndex(at, step, shownTabs.length);
+        onTab(shownTabs[to]?.id ?? 'overview');
       } else {
-        const view = shownTabs.find((t) => `view.${t.id}` === id);
+        const slot = (VIEW_SLOTS as readonly string[]).indexOf(id);
+        const view = slot === -1 ? undefined : shownTabs[slot];
         if (view) onTab(view.id);
+        // The old named commands, still bound by some keybindings.json.
+        else if (id === 'view.overview') onTab('overview');
+        else if (id === 'view.tasks') onTab('tasks');
+        else if (id === 'view.code') onTab('code');
       }
     },
   );

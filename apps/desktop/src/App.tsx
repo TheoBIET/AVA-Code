@@ -378,6 +378,7 @@ export function App() {
           project={shownProject}
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
+          onViews={(layout) => shownProject && void actions.setProjectTabs(shownProject.id, layout)}
           agents={agents}
           onNewSession={() => {
             if (!selected) {
@@ -480,6 +481,7 @@ export function App() {
           current={selected}
           onOpenProject={(id) => openProject(id)}
           onOpenTask={(id) => openProject(id, 'tasks')}
+          onOpenView={(tab) => selected && openProject(selected.id, tab)}
           onOpenFile={(path, line) => {
             if (!selected) return;
             openProject(selected.id, 'code');

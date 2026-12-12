@@ -1,8 +1,10 @@
 import { Brain, Building2, FileCode2, LayoutGrid, Plug, Rocket, Sparkles, SquareKanban, Users } from 'lucide-react';
 import { useState } from 'react';
 
+import type { Project } from '@/lib/api';
 import { CloudflareIcon, RailwayIcon } from '@/lib/brandIcons';
-import type { CommandId } from '@/lib/commands';
+import { useCloudflareShown } from '@/lib/cloudflare';
+import { arrangeViews, type ViewSlot } from '@/lib/viewLayout';
 
 import type { TabOption } from './Tabs';
 
@@ -17,27 +19,39 @@ export type ProjectTab =
   | 'memory'
   | 'skills';
 
-/** A project's views, in the order ⌘⇧] and ⌘⇧[ go through them. */
+/**
+ * A project's views in their default order: the daily ones first, then the team, its tools and its hosting. The user
+ * arranges them (`useProjectViews`); ⌘⇧] and ⌘⇧[ and ⌃1…⌃9 follow that order.
+ */
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tasks', label: 'Tasks', icon: SquareKanban },
+  { id: 'code', label: 'Code', icon: FileCode2 },
   { id: 'releases', label: 'Releases', icon: Rocket },
+  { id: 'memory', label: 'Memory', icon: Brain },
+  { id: 'team', label: 'Team', icon: Users },
+  { id: 'skills', label: 'Skills & MCP', icon: Sparkles },
   { id: 'railway', label: 'Railway', icon: RailwayIcon },
   { id: 'cloudflare', label: 'Cloudflare', icon: CloudflareIcon },
-  { id: 'team', label: 'Team', icon: Users },
-  { id: 'code', label: 'Code', icon: FileCode2 },
-  { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'skills', label: 'Skills & MCP', icon: Sparkles },
 ];
 
-/** The command that opens a view, for the shortcut shown beside it. */
-export const TAB_COMMANDS: Partial<Record<ProjectTab, CommandId>> = {
-  overview: 'view.overview',
-  tasks: 'view.tasks',
-  team: 'view.team',
-  code: 'view.code',
-  skills: 'view.skills',
-};
+/**
+ * A project's views as its user arranged them, every one of them: in their order, each listed in the sidebar or not.
+ * Until they arrange them, Railway and Cloudflare are listed once the project has one (a linked Railway project, a
+ * Cloudflare zone or token). Overview is always listed.
+ */
+export function useProjectViews(project: Project | null): ViewSlot<ProjectTab>[] {
+  const cloudflare = useCloudflareShown(project);
+  const auto = new Set<ProjectTab>();
+  if (!project?.railwayProjectId) auto.add('railway');
+  if (!cloudflare) auto.add('cloudflare');
+  return arrangeViews(
+    PROJECT_TABS.map((t) => t.id),
+    project?.tabLayout,
+    auto,
+    'overview',
+  );
+}
 
 /** The halves of a view that holds two, switched in the title bar. */
 export type TeamPart = 'members' | 'room';
