@@ -1783,6 +1783,13 @@ const sampleBackend: Backend = {
     sampleShared = { ...sampleShared, claims: sampleShared.claims.filter((c) => c.taskId !== taskId) };
     sharedChanged(projectId);
   },
+  resolveSharedConflict: async (projectId, taskId) => {
+    sampleShared = {
+      ...sampleShared,
+      refused: sampleShared.refused.filter((r) => !r.conflict || (taskId !== null && r.taskId !== taskId)),
+    };
+    sharedChanged(projectId);
+  },
   leaveShared: async (projectId) => {
     projects = projects.filter((p) => p.id !== projectId);
     window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'removed', projectId } }));

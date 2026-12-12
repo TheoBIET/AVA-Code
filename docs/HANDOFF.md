@@ -4,6 +4,16 @@
 
 ### Latest (December 2026)
 
+- Shared boards lose no unsent change (2026-12-12, sync.rs › "Without a base"). A missing, unreadable or
+  other-link mirror, or one set aside because `ava.json` came back from a backup (`Store::restored`,
+  `set_mirrors_aside`), makes the next snapshot merge two ways: comments and activity unioned, other differing fields
+  kept local as **conflicts** (`Mirror::conflicts`) that are held back and shown in the SharedBanner's details with
+  Keep mine / Take the server's (`resolve_shared_conflict`); local-only tasks are sent as new, nothing is deleted.
+  `share` writes the first mirror (edits before the first snapshot are edits). Unsent reorders are replayed on the
+  server's order after a snapshot or an `order` event (`rebase_order`, moves relative to neighbours). No server change.
+  Still open: a teammate's delete wins over unsent local edits of that task; the order PUT replaces the server's
+  whole order, so a task added between our pull and push lands last.
+
 - Hermes removed (2026-12-12; PRODUCT.md › Choices). What it did is the user's own agent now. **Home › Chat**
   (`HomeChat.tsx`, `home_chat.rs`): the lead, Claude Code or Codex picked per conversation with its account and folder
   (the home folder by default), on the projects' chat (`ChatPane` with `home`, `chat_open` with an empty project and an

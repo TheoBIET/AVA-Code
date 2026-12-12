@@ -579,6 +579,7 @@ pub fn run() {
             sync::set_shared_auto_accept,
             sync::force_release,
             sync::leave_shared,
+            sync::resolve_shared_conflict,
             board::set_board_access,
             ava_skills::ava_skills,
             ava_skills::install_ava_skills,
