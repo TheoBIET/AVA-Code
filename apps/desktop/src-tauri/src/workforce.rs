@@ -1,18 +1,18 @@
 //! The workforce's tools on the boards MCP server (WF-4, WF-5): who am I, the bots and the teams, claiming, assigning
-//! and completing tasks, and the messages members, Hermes and the user send each other. AVA keeps the state; MCP is
+//! and completing tasks, and the messages members, the lead and the user send each other. AVA keeps the state; MCP is
 //! only the way in. Every write is a task activity entry or a message, and an event (events.rs).
 //!
-//! Who may do what: a team member (its `X-AVA-Member` header) works in its project; Hermes (`X-AVA-Member: hermes`)
-//! orchestrates every project unless the user turned that off; a project's orchestrator session
+//! Who may do what: a team member (its `X-AVA-Member` header) works in its project; the lead (`X-AVA-Member: lead`,
+//! the user's agent in Home's chat) orchestrates every project unless the user turned that off; a project's orchestrator session
 //! (`X-AVA-Member: orchestrator`) leads its project, and the boards linked to it; an agent the user started outside a
-//! team follows the boards' rules. Only Hermes, orchestrators, or agents that are not team members, change bots and
+//! team follows the boards' rules. Only the lead, orchestrators, or agents that are not team members, change bots and
 //! teams and start members.
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::board::{self, Caller};
-use crate::bots::{self, HERMES, MessageKind, ORCHESTRATOR};
+use crate::bots::{self, LEAD, MessageKind, ORCHESTRATOR};
 use crate::events::{self, NewEvent};
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, Status, TaskFields};
@@ -59,7 +59,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "whoami",
             "Who you are in AVA: your project, your team member and bot (identity, runtime), your memory folders in \
-             the vault, your open tasks and unread messages. Hermes and agents outside a team get what applies.",
+             the vault, your open tasks and unread messages. The lead and agents outside a team get what applies.",
             json!({}),
             &[],
         ),
@@ -87,18 +87,18 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "send_message",
-            "Writes to a member, every member of a bot (`bot:<name>`), the whole team (`team`), Hermes (`hermes`) or \
+            "Writes to a member, every member of a bot (`bot:<name>`), the whole team (`team`), the lead (`lead`) or \
              the user (`you`); it stays in the project's messages, where the user reads it too. `kind` says what the \
              message does besides: `review` asks `to` (another member) to review `task_id` and moves the task to in \
              review; `handoff` gives your task `task_id` to `to`, with where it stands; `blocker` says you are stuck \
-             or need a decision (`to` defaults to Hermes, the user sees it, the task gets the tag blocked) — also \
+             or need a decision (`to` defaults to the lead, the user sees it, the task gets the tag blocked) — also \
              for problems with the environment, such as a missing file, a credential that fails or a tool that \
              fails silently; `result` says your task `task_id` is finished: the body, what changed, what was tested \
              and what is left, goes in its comments and the task moves to review (to done where the project lets \
-             agents finish), `to` defaulting to Hermes.",
+             agents finish), `to` defaulting to the lead.",
             json!({
                 "project": project,
-                "to": { "type": "string", "description": "A member id or bot name, bot:<name>, team, hermes or you." },
+                "to": { "type": "string", "description": "A member id or bot name, bot:<name>, team, lead or you." },
                 "body": { "type": "string", "description": "Markdown." },
                 "kind": {
                     "type": "string",
@@ -111,8 +111,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "get_messages",
-            "Your messages: unread ones by default, oldest first; reading marks them read. Hermes gets the messages \
-             sent to Hermes in every project.",
+            "Your messages: unread ones by default, oldest first; reading marks them read. The lead gets the \
+             messages sent to the lead in every project.",
             json!({
                 "project": project,
                 "all": { "type": "boolean", "description": "Also the ones already read." },
@@ -146,7 +146,7 @@ pub fn tools() -> Vec<Value> {
              a branch of its own) where it claims the task and works on it; without one, in the project's folder, \
              waiting for its messages. It runs on its runtime, with its autonomy. `restart` stops the member's \
              running agents first. Giving a task to a member with update_task or create_task starts it too, when \
-             Hermes or the project's orchestrator gives it and the member is not running yet.",
+             the lead or the project's orchestrator gives it and the member is not running yet.",
             json!({
                 "project": project, "member": member("The member"), "task_id": task,
                 "restart": { "type": "boolean", "description": "Stops its running agents first." },
@@ -177,7 +177,7 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-/// The tools a team member sees: its work. Setting up teams and bots is for Hermes and the user's own agents.
+/// The tools a team member sees: its work. Setting up teams and bots is for the lead and the user's own agents.
 pub const MEMBER_TOOLS: &[&str] = &["whoami", "list_team", "claim_task", "send_message", "get_messages"];
 
 /// Runs one of the workforce's tools; `None` when `name` is not one.
@@ -346,8 +346,8 @@ fn calling_member(d: &Data, caller: &Caller, index: usize) -> Result<String> {
 
 /// Who a message from the caller is from.
 fn sender(caller: &Caller) -> String {
-    if caller.hermes() {
-        HERMES.into()
+    if caller.lead() {
+        LEAD.into()
     } else if caller.orchestrator() {
         ORCHESTRATOR.into()
     } else {
@@ -355,16 +355,16 @@ fn sender(caller: &Caller) -> String {
     }
 }
 
-/// Whether the caller may change bots and teams: Hermes (when allowed), or an agent that is not a team member and may
+/// Whether the caller may change bots and teams: the lead (when allowed), or an agent that is not a team member and may
 /// write to the board.
 fn may_organise(d: &Data, caller: &Caller, project: Option<&str>) -> Result<()> {
     board::check_member(d, caller)?;
     if caller.member_id().is_some() {
-        return Err("Team members do not change bots or teams: ask Hermes or the user (send_message).".into());
+        return Err("Team members do not change bots or teams: ask the lead or the user (send_message).".into());
     }
     let allowed = match project {
         Some(p) => board::may_write(d, caller, p),
-        None if caller.hermes() => d.settings.board_access.orchestrator,
+        None if caller.lead() => d.settings.board_access.orchestrator,
         None => d.settings.board_access.outside || caller.project.is_some(),
     };
     if allowed {
@@ -391,7 +391,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
         let project = project_id.as_ref().and_then(|id| d.projects.iter().find(|p| &p.id == id));
         let me = project.zip(member.as_ref()).and_then(|(p, m)| p.team.members.iter().find(|x| &x.id == m));
         let mut out = json!({
-            "hermes": caller.hermes(),
+            "lead": caller.lead(),
             "project": project.map(|p| json!({ "id": p.id, "name": p.name, "folder": p.workspace.as_ref().or(p.path.as_ref()) })),
         });
         if let (Some(p), Some(m)) = (project, me) {
@@ -418,11 +418,10 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
                 .filter(|x| x.project_id == p.id && bots::is_for(x, m) && !x.read_by.contains(&m.id))
                 .count();
             out["unreadMessages"] = json!(unread);
-        } else if caller.hermes() {
-            let unread = d.workforce.messages.iter().filter(|x| x.to == HERMES && !x.read_by.iter().any(|r| r == HERMES)).count();
+        } else if caller.lead() {
+            let unread = d.workforce.messages.iter().filter(|x| x.to == LEAD && !x.read_by.iter().any(|r| r == LEAD)).count();
             out["unreadMessages"] = json!(unread);
-            out["role"] = json!("You are Hermes, the orchestrator: you may create bots, change teams, assign tasks, \
-                start and stop members (start_member, stop_member) and write to every board the user lets you.");
+            out["role"] = json!(LEAD_ROLE);
         } else if caller.orchestrator() {
             let unread = d
                 .workforce
@@ -587,7 +586,7 @@ fn save_bot(app: &AppHandle, store: &Store, caller: &Caller, args: &Value, creat
     ))
 }
 
-/// Changes a project's team, for those who may: Hermes, or agents outside the team.
+/// Changes a project's team, for those who may: the lead, or agents outside the team.
 fn change_team(
     app: &AppHandle,
     store: &Store,
@@ -731,7 +730,7 @@ fn claim_in(
         .find(|a| **a != me && p.team.members.iter().any(|m| m.id == **a && m.enabled))
     {
         return Err(format!(
-            "{} already has this task: ask them (send_message) or Hermes.",
+            "{} already has this task: ask them (send_message) or the lead.",
             bots::display_name(d, p, other)
         ));
     }
@@ -781,8 +780,8 @@ pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, 
             None,
         );
     }
-    // Given by Hermes or the orchestrator, the task starts the member, unless it already runs (it reads the message).
-    if caller.hermes() || caller.orchestrator() {
+    // Given by the lead or the orchestrator, the task starts the member, unless it already runs (it reads the message).
+    if caller.lead() || caller.orchestrator() {
         let running = live_states(app).get(member).is_some_and(|s| s.running > 0);
         let ready = store.read(|d| {
             d.projects
@@ -798,7 +797,7 @@ pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, 
                     member_id: member.to_owned(),
                     task_id: Some(task_id.to_owned()),
                     action: RunAction::Start,
-                    by: if caller.hermes() { "Hermes" } else { "Orchestrator" }.into(),
+                    by: if caller.lead() { "Lead" } else { "Orchestrator" }.into(),
                     unless_running: true,
                 },
             );
@@ -811,12 +810,21 @@ pub(crate) const ORCHESTRATOR_ROLE: &str = "You are this project's orchestrator 
     board and its team, on the project's main folder. You may create and change tasks, bots and the team, give tasks \
     to members (giving one starts the member in a session of its own), start, stop and restart members \
     (start_member, stop_member), and write to the other boards the user linked to this one. Members report to you and \
-    to Hermes: read get_messages. Split the work into tasks, give each to the right member, follow them through, and \
+    to the lead: read get_messages. Split the work into tasks, give each to the right member, follow them through, and \
     leave the code to the members unless asked.";
 
-/// The messages the orchestrator reads: the ones to it, and the ones to Hermes (members report to Hermes by default).
+/// What the lead is told it is (whoami, and its system prompt in Home's chat and Home's runs).
+pub(crate) const LEAD_ROLE: &str = "You are the user's lead in AVA Code: their own agent, started from AVA's Home, \
+    across every project. Through the ava-boards MCP server you see every project's board and team: you may create and \
+    change tasks, bots and teams, give tasks to members (giving one starts the member in a session of its own), start, \
+    stop and restart members (start_member, stop_member), and write to every board the user lets you. Members report \
+    to you (`lead`): read get_messages. Answer the user, keep the work moving to their review, and leave the code to \
+    the members unless asked.";
+
+/// The messages the orchestrator reads: the ones to it, and the ones to the lead (members report to the lead by
+/// default).
 fn for_orchestrator(m: &bots::Message) -> bool {
-    m.to == ORCHESTRATOR || m.to == HERMES
+    m.to == ORCHESTRATOR || m.to == LEAD
 }
 
 /// The event that asks the UI to start or stop a member: terminals are the UI's.
@@ -837,13 +845,13 @@ pub(crate) struct MemberRun {
     pub member_id: String,
     pub task_id: Option<String>,
     pub action: RunAction,
-    /// Who asked, for the user: "Orchestrator", "Hermes", "Agent".
+    /// Who asked, for the user: "Orchestrator", "Lead", "Agent".
     pub by: String,
     /// Started by an assignment: not when the member already has an agent open.
     pub unless_running: bool,
 }
 
-/// Starts, restarts or stops a member, for Hermes, an orchestrator or the user's own agents: checked here, done by the
+/// Starts, restarts or stops a member, for the lead, an orchestrator or the user's own agents: checked here, done by the
 /// UI, which owns the terminals.
 fn run_member(
     app: &AppHandle,
@@ -951,7 +959,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
     let summary = text("body").unwrap_or_default();
     let to = text("to")
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| HERMES.to_owned());
+        .unwrap_or_else(|| LEAD.to_owned());
     let (message, project_id, status) = write_task(app, store, caller, text("project"), |d, index, actor| {
         let p = &d.projects[index];
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
@@ -1026,23 +1034,23 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
         .and_then(Value::as_u64)
         .map_or(50, |n| n as usize)
         .clamp(1, 200);
-    let me = if caller.hermes() {
-        HERMES.to_owned()
+    let me = if caller.lead() {
+        LEAD.to_owned()
     } else if caller.orchestrator() {
         ORCHESTRATOR.to_owned()
     } else {
         caller
             .member_id()
-            .ok_or("Only team members, Hermes and orchestrators have messages: AVA starts members from a project's Team tab.")?
+            .ok_or("Only team members, the lead and orchestrators have messages: AVA starts members from a project's Team tab.")?
             .to_owned()
     };
     store.write(|d| {
         let only = match project.filter(|p| !p.trim().is_empty()) {
             Some(key) => Some(d.projects[board::position(&d.projects, &key)?].id.clone()),
-            None if caller.hermes() => None,
+            None if caller.lead() => None,
             None => caller.project.clone(),
         };
-        let member = if caller.hermes() || caller.orchestrator() {
+        let member = if caller.lead() || caller.orchestrator() {
             None
         } else {
             let p = d
@@ -1069,7 +1077,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
                     .iter()
                     .map(|m| (m.id.clone(), bots::display_name(d, p, &m.id)))
                     .collect();
-                who.push((HERMES.into(), "Hermes".into()));
+                who.push((LEAD.into(), "the lead".into()));
                 who.push((ORCHESTRATOR.into(), "the orchestrator".into()));
                 who.push((bots::YOU.into(), "the user".into()));
                 who
@@ -1086,7 +1094,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
             .filter(|(_, m)| match &member {
                 Some(member) => bots::is_for(m, member),
                 None if caller.orchestrator() => for_orchestrator(m),
-                None => m.to == HERMES,
+                None => m.to == LEAD,
             })
             .filter(|(_, m)| all || !m.read_by.contains(&me))
             .map(|(i, _)| i)
@@ -1160,7 +1168,7 @@ fn report_blocker(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
     let reason = text("body").unwrap_or_default();
     let to = text("to")
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| HERMES.to_owned());
+        .unwrap_or_else(|| LEAD.to_owned());
     let message = write_task(app, store, caller, text("project"), |d, index, actor| {
         if let Some(id) = &task_id {
             let task = d.projects[index]
@@ -1318,7 +1326,7 @@ mod tests {
     #[test]
     fn the_orchestrator_is_its_project_s_lead_not_a_member() {
         let orchestrator = member("a", ORCHESTRATOR);
-        assert!(orchestrator.orchestrator() && !orchestrator.hermes());
+        assert!(orchestrator.orchestrator() && !orchestrator.lead());
         assert_eq!(orchestrator.member_id(), None);
         assert_eq!(sender(&orchestrator), ORCHESTRATOR);
         // Outside a project, the name means nothing.
@@ -1403,7 +1411,7 @@ mod tests {
             body: "Done".into(),
             read_by: vec![],
         };
-        assert!(for_orchestrator(&message(HERMES)) && for_orchestrator(&message(ORCHESTRATOR)));
+        assert!(for_orchestrator(&message(LEAD)) && for_orchestrator(&message(ORCHESTRATOR)));
         assert!(!for_orchestrator(&message(bots::YOU)));
     }
 
@@ -1428,14 +1436,14 @@ mod tests {
         );
         let waiting = claim_in(&mut d, &member("a", &m2), 0, &t2, "Reviewer").unwrap_err();
         assert!(waiting.contains("waits on First"), "{waiting}");
-        // Hermes and agents outside the team assign; they do not claim.
-        let hermes = Caller {
+        // The lead and agents outside the team assign; they do not claim.
+        let lead = Caller {
             project: None,
-            member: Some(HERMES.into()),
+            member: Some(LEAD.into()),
             agent: None,
             branch: None,
         };
-        assert!(claim_in(&mut d, &hermes, 0, &t1, "Hermes").is_err());
+        assert!(claim_in(&mut d, &lead, 0, &t1, "Lead").is_err());
         // A disabled holder frees the task.
         d.projects[0].team.members[0].enabled = false;
         assert!(claim_in(&mut d, &member("a", &m2), 0, &t1, "Reviewer").is_ok());
@@ -1455,26 +1463,26 @@ mod tests {
     }
 
     #[test]
-    fn only_hermes_and_outside_agents_organise() {
+    fn only_the_lead_and_outside_agents_organise() {
         let (mut d, m1, _, _, _) = data();
-        let hermes = Caller {
+        let lead = Caller {
             project: None,
-            member: Some(HERMES.into()),
+            member: Some(LEAD.into()),
             agent: None,
             branch: None,
         };
-        assert!(may_organise(&d, &hermes, Some("b")).is_ok());
-        assert!(may_organise(&d, &hermes, None).is_ok());
+        assert!(may_organise(&d, &lead, Some("b")).is_ok());
+        assert!(may_organise(&d, &lead, None).is_ok());
         assert!(may_organise(&d, &member("a", &m1), Some("a")).is_err());
         assert!(
             may_organise(&d, &Caller::default(), Some("a")).is_ok(),
             "outside agents, by default"
         );
         d.settings.board_access.orchestrator = false;
-        assert!(may_organise(&d, &hermes, Some("b")).is_err());
-        assert!(board::guard(&d, &hermes, 1).is_err());
+        assert!(may_organise(&d, &lead, Some("b")).is_err());
+        assert!(board::guard(&d, &lead, 1).is_err());
         assert_eq!(board::actor(&d, &member("a", &m1)), "Developer");
-        assert_eq!(board::actor(&d, &hermes), "Hermes");
+        assert_eq!(board::actor(&d, &lead), "Lead");
         assert_eq!(board::actor(&d, &Caller::default()), tasks::AGENT);
     }
 }

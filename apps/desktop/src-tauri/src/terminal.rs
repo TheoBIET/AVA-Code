@@ -168,9 +168,11 @@ pub(crate) fn agent_command_as(
     ticket: Option<u64>,
     account: Option<&str>,
 ) -> Result<AgentCommand> {
-    // The project's orchestrator session is no team member: the project's agent, told it leads the board and team.
+    // The project's orchestrator session is no team member: the project's agent, told it leads the board and team. Nor
+    // is the lead: the user's agent in Home's chat, across every project.
     let orchestrator = member == Some(crate::bots::ORCHESTRATOR);
-    let launch = match member.filter(|_| !orchestrator) {
+    let lead = member == Some(crate::bots::LEAD);
+    let launch = match member.filter(|_| !orchestrator && !lead) {
         Some(member) => Some(crate::launch::member(app, store, project_id, member)?),
         None => None,
     };
@@ -196,6 +198,7 @@ pub(crate) fn agent_command_as(
             args
         }
         None if orchestrator => crate::launch::role_args(kind, crate::workforce::ORCHESTRATOR_ROLE),
+        None if lead => lead_args(app, kind, &claude_json),
         None => Vec::new(),
     };
     // Claude Code knows the project's memory, and may read and write it (a member gets its own folders instead). Its
@@ -248,7 +251,8 @@ pub(crate) fn agent_command_as(
         launch
             .as_ref()
             .map(|l| l.member.as_str())
-            .or(orchestrator.then_some(crate::bots::ORCHESTRATOR)),
+            .or(orchestrator.then_some(crate::bots::ORCHESTRATOR))
+            .or(lead.then_some(crate::bots::LEAD)),
     ));
     crate::watchdog::pass(app, ticket)?;
     Ok(AgentCommand {
@@ -258,6 +262,30 @@ pub(crate) fn agent_command_as(
         env,
         launch,
     })
+}
+
+/// The lead's role, with the vault it may read and write (Claude Code gets the folder too).
+fn lead_args(app: &AppHandle, kind: crate::agents::AgentKind, claude_json: &std::path::Path) -> Vec<String> {
+    let role = if kind == crate::agents::AgentKind::Codex {
+        "codex"
+    } else {
+        "claude-code"
+    };
+    let memory = app
+        .try_state::<crate::user_settings::SettingsPath>()
+        .and_then(|settings| crate::memory::lead_memory(&settings.0, claude_json, role));
+    let Some((root, memory)) = memory else {
+        return crate::launch::role_args(kind, crate::workforce::LEAD_ROLE);
+    };
+    let mut args = Vec::new();
+    if kind == crate::agents::AgentKind::Claude {
+        args.extend(["--add-dir".to_owned(), root]);
+    }
+    args.extend(crate::launch::role_args(
+        kind,
+        &format!("{}\n\n{memory}", crate::workforce::LEAD_ROLE),
+    ));
+    args
 }
 
 /// Opens a terminal in the project's current folder: the user's shell, or `command` run by it (a login shell, so the
@@ -278,7 +306,7 @@ pub fn terminal_open(
     output: Channel<InvokeResponseBody>,
     ticket: Option<u64>,
 ) -> Result<u32> {
-    // No project: a terminal of the Home (Hermes's console), in the home folder.
+    // No project: a terminal of the Home (its chat's side panel), in the home folder.
     let root = if project_id.is_empty() {
         crate::agents::home()
     } else {

@@ -1,8 +1,9 @@
-//! The agents' shared memory: one Obsidian vault the coding agents read and write on this Mac (and Hermes, where it is
-//! still installed, at `/vault` in its container). Its layout follows `vault/` at the crate's root: a small curated
+//! The agents' shared memory: one Obsidian vault the agents read and write on this Mac (the coding agents AVA starts,
+//! and the lead, the user's own agent in Home's chat). Its layout follows `vault/` at the crate's root: a small curated
 //! `shared/` memory, a folder per project (`projects/<slug>/`: an index, notes and a daily log), journals, an inbox of
 //! proposals that the nightly consolidation sorts (automations.rs: the user's agent run headless as `curator`), and the
-//! rules every agent follows (AGENTS.md, the `vault-memory` skill). AVA lays it out, makes a project's folder when the project is added, and reads and writes the notes.
+//! rules every agent follows (AGENTS.md, the `vault-memory` skill). AVA lays it out, makes a project's folder when the
+//! project is added, and reads and writes the notes.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -97,36 +98,37 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
         "_meta/templates/proposal.md",
         "**Evidence**: where it was observed (journal, kanban task, file).\n",
         EVIDENCE,
-    ), // The nightly consolidation runs as `curator`, with the user's own agent, rather than in Hermes (2026-12-12).
+    ),
+    // The nightly consolidation runs as `curator`, with the user's own agent, rather than in Hermes (2026-12-12).
     (
         "AGENTS.md",
         "- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is `hermes`,\n  `claude-code` or `codex`.\n",
-        "- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is\n  `claude-code`, `codex`, `curator` (the nightly consolidation AVA runs) or `hermes`.\n",
+        "- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is\n  `claude-code` or `codex` (the lead too, as the agent it runs on), or `curator` (the nightly consolidation AVA runs).\n",
     ),
     (
         "AGENTS.md",
         "Only `hermes`\n  writes into `shared/` and into the project `MEMORY.md` files.\n",
-        "Only the\n  nightly consolidation (`curator`, run by AVA with your agent; `hermes` on older installs) writes into `shared/` and\n  into the project `MEMORY.md` files.\n",
+        "Only the\n  nightly consolidation (`curator`, run by AVA with your agent) writes into `shared/` and into the project `MEMORY.md`\n  files.\n",
     ),
     (
         "skills/vault-memory/SKILL.md",
         "The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `hermes` (the orchestrator), `claude-code` or `codex`.\n",
-        "The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `claude-code`, `codex`, `curator` (the nightly\nconsolidation AVA runs headless) or `hermes` (the orchestrator, on older installs).\n",
+        "The full schema is in `_meta/ARCHITECTURE.md`. Your role id is `claude-code` or `codex` (the lead in AVA's Home\nchat too, as the agent it runs on), or `curator` (the nightly consolidation AVA runs headless).\n",
     ),
     (
         "skills/vault-memory/SKILL.md",
         "- Writing into `shared/` or into a project `MEMORY.md` unless you are `hermes`. Propose through `inbox/`.\n",
-        "- Writing into `shared/` or into a project `MEMORY.md` unless you are `curator` (or `hermes`). Propose through `inbox/`.\n",
+        "- Writing into `shared/` or into a project `MEMORY.md` unless you are `curator`. Propose through `inbox/`.\n",
     ),
     (
         "skills/vault-memory/SKILL.md",
         "## 6. `hermes` only: maintaining the indexes and consolidating\n\n`hermes` is the sole writer of `shared/` and of the project `MEMORY.md` files. Two moments:\n",
-        "## 6. `curator` only: maintaining the indexes and consolidating\n\n`curator`, the nightly consolidation AVA runs with the user's own agent, is the sole writer of `shared/` and of the\nproject `MEMORY.md` files (`hermes` too, on installs that still have it). Two moments:\n",
+        "## 6. `curator` only: maintaining the indexes and consolidating\n\n`curator`, the nightly consolidation AVA runs with the user's own agent, is the sole writer of `shared/` and of the\nproject `MEMORY.md` files. Two moments:\n",
     ),
     (
         "skills/vault-memory/SKILL.md",
         "**Nightly consolidation** (cron \"Memory consolidation\", `--workdir /vault`):\n",
-        "**Nightly consolidation** (AVA's automation \"Consolidate the memory\", run headless in the vault; Hermes's cron\n\"Memory consolidation\" on older installs):\n",
+        "**Nightly consolidation** (AVA's automation \"Consolidate the memory\", run headless in the vault):\n",
     ),
     (
         "skills/vault-memory/SKILL.md",
@@ -141,7 +143,7 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     (
         "_meta/ARCHITECTURE.md",
         "| `hermes` and the nightly consolidation |",
-        "| the nightly consolidation (`curator`), and `hermes` |",
+        "| the nightly consolidation (`curator`) |",
     ),
     (
         "_meta/ARCHITECTURE.md",
@@ -151,7 +153,7 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     (
         "_meta/ARCHITECTURE.md",
         "3. **`shared/` and the project `MEMORY.md` files have a single writer: `hermes`** (directly or through the nightly\n   consolidation).",
-        "3. **`shared/` and the project `MEMORY.md` files have a single writer: the nightly consolidation** (`curator`, run\n   by AVA with the user's agent; `hermes` on older installs).",
+        "3. **`shared/` and the project `MEMORY.md` files have a single writer: the nightly consolidation** (`curator`, run\n   by AVA with the user's agent).",
     ),
     (
         "_meta/ARCHITECTURE.md",
@@ -166,27 +168,304 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     (
         "shared/MEMORY.md",
         "Only `hermes` edits this file (directly or through the nightly\nconsolidation).",
-        "Only the nightly consolidation (`curator`, or `hermes`)\nedits this file.",
+        "Only the nightly consolidation (`curator`) edits this\nfile.",
     ),
     (
         "shared/references/ava-environment.md",
         "- When AVA links the vault, it sets `skills.external_dirs: [/vault/skills]` and a Hermes cron job \"Memory\n  consolidation\" at 03:00 (`--workdir /vault`, skills `vault-memory` and `obsidian`).\n",
-        "- When AVA links the vault to Hermes, it sets `skills.external_dirs: [/vault/skills]`.\n- AVA consolidates the memory every night at 03:00 with the user's own agent (Claude Code or Codex), run headless in\n  the vault as `curator` (Home, Automations: \"Consolidate the memory\").\n",
+        "- AVA consolidates the memory every night at 03:00 with the user's own agent (Claude Code or Codex), run headless in\n  the vault as `curator` (Home, Automations: \"Consolidate the memory\").\n",
     ),
     (
         "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
         "- `hermes` is the sole writer of `shared/` and of the project indexes; a nightly consolidation processes `inbox/`.\n",
-        "- The nightly consolidation (`curator`; `hermes` before AVA ran it) is the sole writer of `shared/` and of the project\n  indexes, and processes `inbox/`.\n",
+        "- The nightly consolidation (`curator`, the user's own agent run headless by AVA) is the sole writer of `shared/` and\n  of the project indexes, and processes `inbox/`.\n",
     ),
     (
         "Home.md",
         "| hermes | Hermes Agent, the orchestrator, sole writer of `shared/` and the project indexes | `agents/hermes/` |\n",
+        "| curator | The nightly consolidation AVA runs with your agent, sole writer of `shared/` and the project indexes | none |\n",
+    ),
+    // Hermes is removed (2026-12-12): the curator and the lead, the user's own agent in Home's chat, take its place.
+    (
+        "AGENTS.md",
+        "This vault is the shared memory of the agents working on the projects AVA Code manages: Hermes, the orchestrator, and\nthe coding agents (Claude Code, Codex) AVA starts in each project. The full schema is in `_meta/ARCHITECTURE.md`, the\nread and write protocol in the `vault-memory` skill (`skills/vault-memory/SKILL.md`). **Everything written in this\nvault is in English.**\n",
+        "This vault is the shared memory of the agents working on the projects AVA Code manages: the coding agents (Claude\nCode, Codex) AVA starts in each project, the lead (the user's own agent in AVA's Home chat, across every project) and\nthe nightly consolidation. The full schema is in `_meta/ARCHITECTURE.md`, the read and write protocol in the\n`vault-memory` skill (`skills/vault-memory/SKILL.md`). **Everything written in this vault is in English.**\n",
+    ),
+    (
+        "AGENTS.md",
+        "Paths below start at the vault's root. Hermes sees it at `/vault`; on the Mac, AVA tells the coding agents where it is.\n",
+        "Paths below start at the vault's root. Every agent runs on the Mac, where AVA tells it the vault's path.\n",
+    ),
+    (
+        "AGENTS.md",
+        "Your role is\n  `claude-code`, `codex`, `curator` (the nightly consolidation AVA runs) or `hermes`.\n",
+        "Your role is\n  `claude-code` or `codex` (the lead too, as the agent it runs on), or `curator` (the nightly consolidation AVA runs).\n",
+    ),
+    (
+        "AGENTS.md",
+        "Only the\n  nightly consolidation (`curator`, run by AVA with your agent; `hermes` on older installs) writes into `shared/` and\n  into the project `MEMORY.md` files.\n",
+        "Only the\n  nightly consolidation (`curator`, run by AVA with your agent) writes into `shared/` and into the project `MEMORY.md`\n  files.\n",
+    ),
+    (
+        "AGENTS.md",
+        "- Never write into `agents/<another-agent>/`.\n- Never edit `agents/hermes/MEMORY.md` or `USER.md`: they are owned by Hermes's `memory` tool.\n",
+        "- Never write into `agents/<another-agent>/`.\n",
+    ),
+    (
+        "AGENTS.md",
+        "- Never write into `agents/<another-agent>/`.\n- Never edit `agents/*/MEMORY.md` or `USER.md`: they are owned by Hermes's `memory` tool.\n",
+        "- Never write into `agents/<another-agent>/`.\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "the Obsidian vault AVA Code links to Hermes\"\n",
+        "the Obsidian vault AVA Code links to every project\"\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "platforms: [linux, macos]\nmetadata:\n  hermes:\n    tags: [memory, obsidian, vault, team]\n    related_skills: [obsidian]\n---\n",
+        "platforms: [macos]\n---\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "The Obsidian vault is the shared memory of the agents working on the projects AVA Code manages. Hermes sees it at\n`/vault` (`OBSIDIAN_VAULT_PATH`); the coding agents get its path on the Mac from AVA. Below, paths start at the vault's\nroot. This skill says **what to read, when, and where to write**. For file handling (read, search, anchored append)\nHermes uses the `obsidian` skill: tools `read_file`, `search_files`, `write_file`, `patch`, with absolute paths.\n",
+        "The Obsidian vault is the shared memory of the agents working on the projects AVA Code manages. Every agent runs on\nthe Mac and gets the vault's path from AVA. Below, paths start at the vault's root. This skill says **what to read,\nwhen, and where to write**. Handle the files with your own tools, with absolute paths.\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "Your role id is `claude-code`, `codex`, `curator` (the nightly\nconsolidation AVA runs headless) or `hermes` (the orchestrator, on older installs).\n",
+        "Your role id is `claude-code` or `codex` (the lead in AVA's Home\nchat too, as the agent it runs on), or `curator` (the nightly consolidation AVA runs headless).\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "| A reusable procedure (how to do X) | a skill in `skills/<name>/SKILL.md` (Hermes, through `skill_manage`) |\n| Who the person is, stable preferences | Hermes: the `memory` tool, target `user`. Others: a proposal in `inbox/` |\n",
+        "| A reusable procedure (how to do X) | a skill in `skills/<name>/SKILL.md`, reviewed by the person |\n| Who the person is, stable preferences | a proposal in `inbox/` |\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "unless you are `curator` (or `hermes`). Propose",
+        "unless you are `curator`. Propose",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "- Writing into `agents/<other>/`.\n- Hand-editing `agents/hermes/MEMORY.md` or `USER.md` (`§` format of Hermes's `memory` tool; a manual edit breaks the\n  file).\n",
+        "- Writing into `agents/<other>/`.\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "project `MEMORY.md` files (`hermes` too, on installs that still have it). Two moments:\n",
+        "project `MEMORY.md` files. Two moments:\n",
+    ),
+    (
+        "skills/vault-memory/SKILL.md",
+        "run headless in the vault; Hermes's cron\n\"Memory consolidation\" on older installs):\n",
+        "run headless in the vault):\n",
+    ),
+    (
+        "skills/team-lead/SKILL.md",
+        "Use when the user asks Hermes to run a project, to hand out its tasks or to say where the agents stand, or when a member writes to Hermes.",
+        "Use when the user asks you, the lead, to run a project, to hand out its tasks or to say where the agents stand, or when a member writes to the lead.",
+    ),
+    (
+        "skills/team-lead/SKILL.md",
+        "board and messages. You lead: you decide who does what and keep the work moving. The code is the members' to write and\nthe user's to merge; AVA knows you as `hermes`.\n",
+        "board and messages. You are the lead: the user's own agent (Claude Code or Codex) in AVA's Home chat, across every\nproject's board. You decide who does what and keep the work moving. The code is the members' to write and the user's\nto merge; AVA knows you as `lead`, and members report to you unless told otherwise.\n",
+    ),
+    (
+        "skills/team-lead/SKILL.md",
+        "one that is not running waits for the user to start it\nfrom the Team tab, as AVA does not start agents on its own yet.\n",
+        "one that is not running starts when you give it the task\n(update_task or create_task), or with start_member.\n",
+    ),
+    (
+        "_meta/templates/proposal.md",
+        "Quote what proves it: Hermes decides on this text, and\ncannot open your sessions, your own memory or the files on the Mac.\n",
+        "Quote what proves it: the consolidation decides on this\ntext, and cannot open your sessions, your own memory or your project's files.\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "This vault is the shared memory of the agents working on the projects AVA Code manages. Hermes Agent, the\norchestrator, owns it: AVA mounts it in Hermes's container at `/vault` (`OBSIDIAN_VAULT_PATH=/vault`). The coding\nagents AVA starts in a project (Claude Code, Codex) read and write it on the Mac, where AVA tells them its path.\n",
+        "This vault is the shared memory of the agents working on the projects AVA Code manages. They all run on the Mac,\nwhere AVA tells them its path: the coding agents AVA starts in a project (Claude Code, Codex), the lead (the user's own\nagent in AVA's Home chat, across every project) and the nightly consolidation (`curator`, the same agent run headless).\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "| --- | --- | --- | --- |\n| **Core memory of Hermes** (native) | `agents/hermes/MEMORY.md`, `agents/hermes/USER.md` | Hermes's `memory` tool only | In Hermes's system prompt every turn (2,200 + 1,375 chars max) |\n",
+        "| --- | --- | --- | --- |\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "| the nightly consolidation (`curator`), and `hermes` |",
+        "| the nightly consolidation (`curator`) |",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "| `hermes`, reviewed by the person | Skill list always in Hermes's prompt, body on demand (`skills.external_dirs`) |",
+        "| Any agent, reviewed by the person | On demand, when AGENTS.md or a task points to one |",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "├── agents/<role>/             hermes, claude-code, codex, and the global bots of AVA's teams\n│   ├── MEMORY.md, USER.md     Hermes core memory (§ format, NEVER hand-edit), in agents/hermes/ only\n",
+        "├── agents/<role>/             claude-code, codex, and the global bots of AVA's teams\n│   ├── MEMORY.md              a global bot's index\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "├── agents/<role>/             hermes, claude-code, codex\n│   ├── MEMORY.md, USER.md     Hermes core memory (§ format, NEVER hand-edit), in agents/hermes/ only\n",
+        "├── agents/<role>/             claude-code, codex, and the global bots of AVA's teams\n│   ├── MEMORY.md              a global bot's index\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "├── skills/<name>/SKILL.md     procedural memory, read by Hermes\n",
+        "├── skills/<name>/SKILL.md     procedural memory, read on demand\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "- Hermes's native memory is **per profile** and **tiny** (2,200 chars, frozen at session start). It keeps what must be\n  present every turn (who the person is, stable conventions); AVA links it to `agents/hermes/` so it shows in\n  Obsidian, but it cannot be shared: Hermes forbids two processes writing the same memory.\n- No Hermes memory provider reads a Markdown folder. The vault is therefore shared **through the filesystem**, as\n  Hermes documents it (pattern \"long-running journal on an Obsidian vault\").\n- Every file-based memory (Claude Code, OpenClaw, Letta MemFS, Hermes skills) converged",
+        "- Each coding agent's own memory (Claude Code's, Codex's) is private to one tool and cannot be shared. The agents AVA\n  launches write here instead, so what one learns, the others and the person read.\n- The vault is shared **through the filesystem**: plain Markdown files every agent opens with its own tools, and that\n  Obsidian shows without a plugin.\n- Every file-based memory (Claude Code, OpenClaw, Letta MemFS) converged",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "   by AVA with the user's agent; `hermes` on older installs).",
+        "   by AVA with the user's agent).",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "4. **Never hand-edit `agents/hermes/MEMORY.md` or `USER.md`**: `§`-delimited format owned by Hermes's `memory` tool.\n   A manual edit triggers a `.bak` backup and a drift error.\n5. **Do not memorize",
+        "4. **Do not memorize",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "6. **Index ≤ 200 lines**",
+        "5. **Index ≤ 200 lines**",
+    ),
+    ("_meta/ARCHITECTURE.md", "7. Internal links as", "6. Internal links as"),
+    (
+        "_meta/ARCHITECTURE.md",
+        "agent: hermes                      # author: hermes, claude-code, codex\n",
+        "agent: claude-code                 # author: claude-code, codex, curator\n",
+    ),
+    (
+        "_meta/ARCHITECTURE.md",
+        "- Raw sessions (Hermes's `state.db`, the coding agents' transcripts).\n",
+        "- Raw sessions (the agents' transcripts).\n",
+    ),
+    (
+        "_meta/DREAMS.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "Home.md",
         "| curator | The nightly consolidation AVA runs with your agent, sole writer of `shared/` and the project indexes | none |\n| hermes | Hermes Agent, the orchestrator, on installs that still have it | `agents/hermes/` |\n",
+        "| curator | The nightly consolidation AVA runs with your agent, sole writer of `shared/` and the project indexes | none |\n",
+    ),
+    (
+        "Home.md",
+        "| claude-code | Claude Code, started by AVA in a project | `agents/claude-code/` |\n| codex | Codex, started by AVA in a project | `agents/codex/` |\n",
+        "| claude-code | Claude Code, started by AVA in a project, or the lead in AVA's Home chat | `agents/claude-code/` |\n| codex | Codex, started by AVA in a project, or the lead in AVA's Home chat | `agents/codex/` |\n",
+    ),
+    (
+        "shared/MEMORY.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "shared/MEMORY.md",
+        "Only the nightly consolidation (`curator`, or `hermes`)\nedits this file.",
+        "Only the nightly consolidation (`curator`) edits this\nfile.",
+    ),
+    (
+        "shared/MEMORY.md",
+        " — shared knowledge in the vault; Hermes's native memory stays private\n",
+        " — shared knowledge in the vault, not in each agent's own memory\n",
+    ),
+    (
+        "shared/MEMORY.md",
+        " — where the vault, Hermes and the coding agents live, and what AVA sets up\n",
+        " — where the vault and the agents live, and what AVA sets up\n",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "| In Hermes's container | On the Mac | Content |\n| --- | --- | --- |\n| `/vault` | the vault's folder, picked in AVA (Home, Memory) | this vault (`OBSIDIAN_VAULT_PATH=/vault`) |\n| `/opt/data` | Docker volume `ava-hermes-data` | Hermes's config, keys, sessions, local skills |\n| `/opt/data/memories` | `agents/hermes/` | link to Hermes's core memory |\n\n- Hermes runs in the Docker container `ava-hermes`, set up from AVA (Home, Hermes). Its dashboard is on this Mac only.\n",
+        "- Every agent runs on the Mac. The vault is the folder picked in AVA (Home, Memory); AVA tells each agent its path.\n",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "- When AVA links the vault to Hermes, it sets `skills.external_dirs: [/vault/skills]`.\n- AVA consolidates",
+        "- AVA consolidates",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "- The coding agents (Claude Code, Codex) run on the Mac, in a project's folder or one of its sessions (git worktrees).\n  AVA tells Claude Code the vault's path and the project's folder in it (`projects/<slug>/`).\n",
+        "- The coding agents (Claude Code, Codex) run in a project's folder or one of its sessions (git worktrees).\n  AVA tells Claude Code the vault's path and the project's folder in it (`projects/<slug>/`).\n- The lead is the user's own agent (Claude Code or Codex) in AVA's Home chat: it works across every project's board\n  and with the vault. On the boards it is `lead`.\n",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "agents never commit in it.\n- Limits worth knowing: Hermes's core memory is 2,200 chars, its context files 20,000 chars.\n",
+        "agents never commit in it.\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "Hermes and the coding agents AVA starts (Claude Code, Codex) must share knowledge across projects while Hermes keeps a\nmemory of its own. Hermes's native memory (`MEMORY.md`/`USER.md`) is per profile, capped at 2,200 chars, and cannot be\nshared between processes. No Hermes memory provider reads a Markdown folder.\n",
+        "The agents working on AVA Code's projects (the coding agents AVA starts, Claude Code and Codex, and the orchestrator\nacross projects) must share knowledge across projects and sessions. Each agent's own memory is private to one tool\nand cannot be shared between processes, and a person must be able to read and correct what the agents remember.\nHermes Agent was the first orchestrator and kept a memory of its own beside the vault; it was removed on 2026-12-12.\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "AVA mounts it\n  in Hermes's container at `/vault` and gives its path to the coding agents.\n- Hermes's native memory stays private; AVA links it to `agents/hermes/` so it shows in Obsidian.\n- Shared skills live in the vault's `skills/` folder, loaded by Hermes through `skills.external_dirs`.\n",
+        "Every agent\n  works on the Mac, and AVA gives it the vault's path.\n- The agents AVA launches write their memory here, not in their own tool's memory.\n- Shared skills live in the vault's `skills/` folder, read on demand.\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "- The nightly consolidation (`curator`; `hermes` before AVA ran it) is the sole writer of `shared/` and of the project\n  indexes, and processes `inbox/`.\n",
+        "- The nightly consolidation (`curator`, the user's own agent run headless by AVA) is the sole writer of `shared/` and\n  of the project indexes, and processes `inbox/`.\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "- Obsidian REST API or CLI: both require the desktop app to be open; Hermes's container has no access to it.\n- One `memories/` folder for every agent: forbidden by the Hermes documentation (cross-overwrites).\n",
+        "- Obsidian REST API or CLI: both require the desktop app to be open.\n- Each agent's own memory folder, shared: every tool owns its format and overwrites the others.\n",
+    ),
+    (
+        "shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md",
+        "- Memory quality depends on consolidation: an index that bloats or contradicts itself is a priority fix.\n",
+        "- Memory quality depends on the nightly consolidation (`curator`): an index that bloats or contradicts itself is a\n  priority fix.\n- The lead (the user's agent in AVA's Home chat) reads the same vault as the coding agents, and writes as they do.\n",
+    ),
+    (
+        "shared/conventions/language-and-tone.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "shared/conventions/writing-in-the-vault.md",
+        "scope: shared\nagent: hermes\n",
+        "scope: shared\nagent: curator\n",
+    ),
+    (
+        "shared/conventions/writing-in-the-vault.md",
+        "belong to\n  `hermes`.\n",
+        "belong to\n  `curator`, the nightly consolidation.\n",
+    ),
+    (
+        "shared/conventions/writing-in-the-vault.md",
+        "- Hermes's tools: `read_file`, `search_files`, `write_file`, `patch` from the `obsidian` skill; avoid shell heredocs\n  on paths with spaces.\n",
+        "- Write files with your own file tools, with absolute paths; avoid shell heredocs on paths with spaces.\n",
     ),
 ];
 
-/// How the consolidation checks a source: Hermes, in its container, cannot open what stays on the Mac, and the rule to
-/// re-read every source left each proposal pending for ever.
+/// How the consolidation checks a source: run in the vault, it cannot open what lies elsewhere (an agent's session, a
+/// project's files), and the rule to re-read every source left each proposal pending for ever.
 const SOURCE_RULE: &str = "\
 3. Before promoting, check the cited source (`source:`) where you can reach it. In the vault: re-read it. On GitHub (a
    commit, a file of a repository): look with `gh`. About a tool you have too (the `ava-boards` MCP server): see what it
@@ -199,12 +478,12 @@ const SOURCE_RULE: &str = "\
 ";
 
 const EVIDENCE: &str = "\
-**Evidence**: where it was observed (journal, kanban task, file). Quote what proves it: Hermes decides on this text, and
-cannot open your sessions, your own memory or the files on the Mac.
+**Evidence**: where it was observed (journal, kanban task, file). Quote what proves it: the consolidation decides on this
+text, and cannot open your sessions, your own memory or your project's files.
 ";
 
 /// Folders agents write into, made up front so Obsidian shows them.
-const FOLDERS: &[&str] = &["journal", "inbox/_processed", "research", "projects", "agents/hermes"];
+const FOLDERS: &[&str] = &["journal", "inbox/_processed", "research", "projects"];
 
 /// Where the earlier layout's `Projects/` waits while its folders move into `projects/`.
 const OLD_PROJECTS: &str = "Projects (old layout)";
@@ -325,7 +604,7 @@ pub(crate) fn ensure_project(vault: &Path, name: &str) -> Result<PathBuf> {
     for sub in ["notes", "log"] {
         fs::create_dir_all(folder.join(sub)).map_err(|e| e.to_string())?;
     }
-    // An index laid out when Hermes consolidated names the consolidation's writer now.
+    // An index laid out when Hermes (removed since) consolidated names the consolidation's writer now.
     let index = folder.join("MEMORY.md");
     if let Ok(text) = fs::read_to_string(&index)
         && text.contains(OLD_INDEX_WRITER)
@@ -519,6 +798,24 @@ pub(crate) fn agent_args(
     Some(vec!["--add-dir".into(), root, "--append-system-prompt".into(), prompt])
 }
 
+/// The vault and what the lead (Home's chat, across every project) is told about it: `None` without a vault. Trusted in
+/// Claude Code's `claude_json` as `agent_args` does.
+pub(crate) fn lead_memory(settings: &PathBuf, claude_json: &Path, role: &str) -> Option<(String, String)> {
+    let vault = vault(settings)?;
+    if !vault.is_dir() {
+        return None;
+    }
+    trust_folder(claude_json, &vault);
+    let root = vault.display().to_string();
+    let prompt = format!(
+        "Every project's memory is in the agents' shared Obsidian vault, {root}. Follow {root}/AGENTS.md, your role \
+         being {role}: before work on a project read shared/MEMORY.md and its index, projects/<project>/MEMORY.md; \
+         write notes in projects/<project>/notes/ and propose facts true for every project in inbox/. Everything you \
+         write there is in English."
+    );
+    Some((root, prompt))
+}
+
 /// Trusts the vault in Claude Code's `.claude.json`, so the memory folders a team member gets ask nothing.
 pub(crate) fn trust(claude_json: &Path, vault: &Path) {
     trust_folder(claude_json, vault);
@@ -640,15 +937,6 @@ fn note_path(folder: &Path, path: &str) -> Result<PathBuf> {
     Ok(folder.join(relative))
 }
 
-/// Hermes's core memory, which only its `memory` tool may write (`§`-separated entries; a hand edit breaks it).
-fn owned_by_hermes(path: &str) -> bool {
-    let mut parts = path.split('/');
-    parts.next() == Some("agents")
-        && parts.next().is_some()
-        && matches!(parts.next(), Some("MEMORY.md" | "USER.md"))
-        && parts.next().is_none()
-}
-
 fn write_text(file: &Path, path: &str, text: &str) -> Result<()> {
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -683,9 +971,6 @@ pub async fn read_vault_note(vault: String, path: String) -> Result<String> {
 
 #[tauri::command]
 pub async fn write_vault_note(vault: String, path: String, text: String) -> Result<()> {
-    if owned_by_hermes(&path) {
-        return Err("Only Hermes's memory tool writes this file.".into());
-    }
     write_text(&note_path(Path::new(&vault), &path)?, &path, &text)
 }
 
@@ -831,10 +1116,6 @@ mod tests {
         assert!(note_path(folder, "../other/MEMORY.md").is_err());
         assert!(note_path(folder, "/etc/passwd.md").is_err());
         assert!(note_path(folder, "script.sh").is_err());
-        assert!(owned_by_hermes("agents/hermes/MEMORY.md"));
-        assert!(owned_by_hermes("agents/hermes/USER.md"));
-        assert!(!owned_by_hermes("agents/hermes/notes/MEMORY.md"));
-        assert!(!owned_by_hermes("projects/shop/MEMORY.md"));
     }
 
     #[test]

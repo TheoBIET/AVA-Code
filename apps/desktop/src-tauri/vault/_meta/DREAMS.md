@@ -2,7 +2,7 @@
 title: Consolidation log
 type: log
 scope: shared
-agent: hermes
+agent: curator
 created: 2026-12-09
 updated: 2026-12-09
 tags: [meta, consolidation]

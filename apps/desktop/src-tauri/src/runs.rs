@@ -808,12 +808,14 @@ fn attempt_once(
     if spec.agent == AgentKind::Codex {
         args.push("-".into());
     }
+    // A run of Home in the home folder is the lead's, across every project; the vault's (the consolidation) is not.
+    let member = (run.project_id.is_none() && spec.place == Place::Home).then_some(crate::bots::LEAD);
     let command = crate::terminal::agent_command_as(
         app,
         store,
         &project_id,
         spec.agent,
-        None,
+        member,
         args,
         ticket,
         spec.account.as_deref(),

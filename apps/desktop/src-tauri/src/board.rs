@@ -9,7 +9,7 @@
 //! says which board is its own. Clients get the token two ways:
 //! - Configs that outlive AVA's terminals hold it as it is, so an agent started from another app works too: Claude
 //!   Code's user-scope `ava-boards` (`claude mcp add --header`), Codex's `[mcp_servers.ava-boards] http_headers` in
-//!   `config.toml`, Hermes's `mcp_servers.ava-boards.headers`. AVA rewrites them at launch when the token is missing or
+//!   `config.toml`. AVA rewrites them at launch when the token is missing or
 //!   another (`migrate`), so nobody has to add the boards again.
 //! - What AVA passes on a command line reads it from `AVA_LOCAL_TOKEN`, set in AVA's terminals, so it never shows in
 //!   `ps`: Codex's `-c` overrides (`codex_args`) and the hooks that post to `/events` (events.rs).
@@ -124,11 +124,11 @@ pub const AGENT_VARIABLE: &str = "AVA_AGENT";
 pub const BRANCH_VARIABLE: &str = "AVA_BRANCH";
 /// The environment variable that carries the team member an agent runs as, sent in the `X-AVA-Member` header.
 pub const MEMBER_VARIABLE: &str = "AVA_MEMBER_ID";
-/// The header that says which team member calls (`bots::Member::id`), or `hermes`.
+/// The header that says which team member calls (`bots::Member::id`), or `lead` or `orchestrator`.
 pub const MEMBER_HEADER: &str = "X-AVA-Member";
 
 /// Who calls the server: the project an agent was launched in (bearer token) and the team member it runs as, or
-/// Hermes. Both are empty for an agent started outside AVA.
+/// the lead (Home's chat). Both are empty for an agent started outside AVA.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Caller {
     pub project: Option<String>,
@@ -140,8 +140,9 @@ pub struct Caller {
 }
 
 impl Caller {
-    pub fn hermes(&self) -> bool {
-        self.member.as_deref() == Some(crate::bots::HERMES)
+    /// The lead: the user's agent in Home's chat, across every project (`X-AVA-Member: lead`, no project).
+    pub fn lead(&self) -> bool {
+        self.member.as_deref() == Some(crate::bots::LEAD)
     }
 
     /// The project's orchestrator session (`X-AVA-Member: orchestrator`): it leads its project's board and team.
@@ -149,11 +150,11 @@ impl Caller {
         self.project.is_some() && self.member.as_deref() == Some(crate::bots::ORCHESTRATOR)
     }
 
-    /// The team member's id, Hermes and the orchestrator aside.
+    /// The team member's id, the lead and the orchestrator aside.
     pub fn member_id(&self) -> Option<&str> {
         self.member
             .as_deref()
-            .filter(|m| *m != crate::bots::HERMES && *m != crate::bots::ORCHESTRATOR)
+            .filter(|m| *m != crate::bots::LEAD && *m != crate::bots::ORCHESTRATOR)
     }
 }
 
@@ -232,7 +233,6 @@ pub fn migrate(store: &Store) {
     for (_, env) in crate::agents::every_launch(store, AgentKind::Codex) {
         let _ = write_codex_token(&env);
     }
-    crate::hermes::migrate_boards_token();
 }
 
 /// The agent's CLI, with the environment of its account.
@@ -506,12 +506,8 @@ fn read_head(reader: &mut impl BufRead) -> Option<Head> {
 /// Why a request is refused, before its body is read: a web page or another Host (403), no token or another one
 /// (401, with a JSON-RPC error that tells the agent what to do), anything but a POST (405).
 fn refusal(head: &Head, token: &str) -> Option<(&'static str, Option<Value>)> {
-    // This Mac, or Hermes in Docker reaching it (`host.docker.internal`). A page in a browser sends an Origin: refused.
-    let local = [
-        format!("127.0.0.1:{PORT}"),
-        format!("localhost:{PORT}"),
-        format!("host.docker.internal:{PORT}"),
-    ];
+    // This Mac only. A page in a browser sends an Origin: refused.
+    let local = [format!("127.0.0.1:{PORT}"), format!("localhost:{PORT}")];
     if head.origin || !local.contains(&head.host) {
         return Some(("403 Forbidden", None));
     }
@@ -601,7 +597,7 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
         }),
         "tools/list" => {
             let mut all = tools();
-            // A team member sees its own work; setting up teams and bots is for Hermes and the user's agents.
+            // A team member sees its own work; setting up teams and bots is for the lead and the user's agents.
             let member = caller.member_id().is_some();
             all.extend(
                 crate::workforce::tools()
@@ -1302,7 +1298,7 @@ pub struct BoardAccess {
     /// Agents not launched from a project in AVA (a terminal elsewhere) may write to every board.
     #[serde(default = "yes")]
     pub outside: bool,
-    /// Hermes, the orchestrator, may write to every board and change the teams.
+    /// The lead (the user's agent in Home's chat) may write to every board and change the teams.
     #[serde(default = "yes")]
     pub orchestrator: bool,
 }
@@ -1336,19 +1332,19 @@ impl BoardAccess {
     }
 }
 
-/// Whether the caller may write to the target's board: Hermes as the orchestrator rule says, the others as the boards'.
+/// Whether the caller may write to the target's board: the lead as its rule says, the others as the boards'.
 pub(crate) fn may_write(data: &Data, caller: &Caller, target: &str) -> bool {
     let access = &data.settings.board_access;
-    if caller.hermes() {
+    if caller.lead() {
         return access.orchestrator;
     }
     access.may_write(caller.project.as_deref(), target, data)
 }
 
-/// The name written in a task's activity for the caller: its bot's name, Hermes, or "agent".
+/// The name written in a task's activity for the caller: its bot's name, the lead, or "agent".
 pub(crate) fn actor(data: &Data, caller: &Caller) -> String {
-    if caller.hermes() {
-        return "Hermes".into();
+    if caller.lead() {
+        return "Lead".into();
     }
     if caller.orchestrator() {
         return "Orchestrator".into();
@@ -1420,9 +1416,9 @@ pub(crate) fn guard(data: &Data, caller: &Caller, index: usize) -> Result<(), St
     if may_write(data, caller, &target.id) {
         return crate::sync::check_writable(target);
     }
-    if caller.hermes() {
+    if caller.lead() {
         return Err(
-            "Hermes may not write to the boards: the user turned it off in AVA, Settings, Integrations.".into(),
+            "The lead may not write to the boards: the user turned it off in AVA, Settings, Integrations.".into(),
         );
     }
     let from = caller

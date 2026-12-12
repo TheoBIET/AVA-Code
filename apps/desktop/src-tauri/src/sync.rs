@@ -1049,16 +1049,18 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
 }
 
 /// Every kind of author or actor AVA writes in a task's comments and activity, as it writes them: the user, an agent
-/// on the board's MCP server (`board::actor_of`), Hermes and the bots (`board::actor`, `bots::display_name`), people
+/// on the board's MCP server (`board::actor_of`), the lead and the bots (`board::actor`, `bots::display_name`), people
 /// added from a pull request (`assignees.rs`). A new kind goes in this list: a test proves the sync server takes each
 /// once `real_authors` named it.
 #[cfg(test)]
-const LOCAL_AUTHORS: [&str; 13] = [
+const LOCAL_AUTHORS: [&str; 14] = [
     crate::tasks::YOU,
     crate::tasks::AGENT,
     "agent/claude",
     "agent/codex",
     "agent/my-agent-2",
+    "Lead",
+    // Hermes, the lead before it was removed (2026-12-12): its old comments and activity still sync.
     "Hermes",
     "GitHub",
     "Code Reviewer",
