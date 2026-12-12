@@ -8,6 +8,7 @@ import { optimistic } from '@/lib/optimistic';
 import { keyLabel } from '@/lib/platform';
 import { newNotePath, projectSlug, resolveNote } from '@/lib/vaultLinks';
 
+import { ClaudeMemoryImport } from './ClaudeMemoryImport';
 import { FileIcon } from './FileExplorer';
 import { VAULT_KEY, VaultSyncBar } from './MemoryView';
 import { NoteEditor } from './NoteEditor';
@@ -260,6 +261,7 @@ export function VaultView({ project }: { project?: string }) {
             <PanelRight />
           </IconButton>
         </div>
+        <ClaudeMemoryImport onMoved={load} />
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
         {mode === 'graph' && graph && (
           <VaultGraph

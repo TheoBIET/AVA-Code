@@ -4,6 +4,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { END_EVENTS, RECENT_EVENT, WAIT_EVENTS } from './agentDoing';
 import { AGENT_NAMES, type AgentEvent, type Project, api } from './api';
 import { peek } from './cache';
+import { type LimitHit, limitHits, limitLabel } from './limitState';
 import { native } from './native';
 import { type SessionState, useSessionStates } from './sessionActivity';
 
@@ -13,7 +14,13 @@ import { type SessionState, useSessionStates } from './sessionActivity';
  * (finished with news unseen, blocked), then how many work. Read from what AVA already follows: the terminals' and
  * chats' states (`sessionActivity`) and the agents' events (their hooks and the board).
  */
-export type Activity = { kind: 'asking' | 'attention' | 'working'; count: number; label: string };
+export type Activity = {
+  kind: 'asking' | 'attention' | 'working';
+  count: number;
+  label: string;
+  /** The attention is a usage limit (`lib/limits.ts`). */
+  limit?: boolean;
+};
 
 /** How many events are kept: enough for the newest of each folder. */
 const KEPT = 300;
@@ -71,12 +78,13 @@ const IDLE_REMINDER = /waiting for your input/i;
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
 
 /** One folder's state: what its terminal or chat says, and its newest recent event. */
-type Folder = { state: SessionState | undefined; event: AgentEvent | null };
+type Folder = { state: SessionState | undefined; event: AgentEvent | null; limit?: LimitHit | undefined };
 
-function folderActivity({ state, event }: Folder): {
+function folderActivity({ state, event, limit }: Folder): {
   asking: string | null;
   attention: string | null;
   working: boolean;
+  limit: boolean;
 } {
   const who = event?.runtime ? AGENT_NAMES[event.runtime] : null;
   const chatWho = state?.asking ? AGENT_NAMES[state.asking] : null;
@@ -86,12 +94,20 @@ function folderActivity({ state, event }: Folder): {
     asking = event.detail?.trim() || `${who ?? 'An agent'} asks a question`;
   // A call for attention the user has seen since (they opened the session) is read; a question stays until answered.
   const unseen = event !== null && event.at > (state?.seenAt ?? 0);
+  // A usage limit stops the agent until it is prompted again (or another takes over).
+  const limited = limit !== undefined && !state?.working;
   let attention: string | null = null;
-  if (state?.news) attention = 'Something new from the agent';
+  if (limited) attention = limitLabel(limit);
+  else if (state?.news) attention = 'Something new from the agent';
   else if (event?.kind === 'blocked' && unseen) attention = `${who ?? 'An agent'} is blocked`;
   else if (event?.kind === 'waiting' && !asking && unseen) attention = `${who ?? 'An agent'} waits for you`;
   const busy = event !== null && !END_EVENTS.includes(event.kind) && !WAIT_EVENTS.includes(event.kind);
-  return { asking, attention, working: Boolean(state?.working) || (busy && !state?.news) };
+  return {
+    asking,
+    attention,
+    working: !limited && (Boolean(state?.working) || (busy && !state?.news)),
+    limit: limited && !asking,
+  };
 }
 
 /** The badge for a set of folders: the most important state among them. */
@@ -110,6 +126,7 @@ function summarize(folders: Folder[]): Activity | null {
       kind: 'attention',
       count: attention.length,
       label: attention.length === 1 && attention[0] ? attention[0] : `${attention.length} agents need you`,
+      limit: each.some((f) => f.limit),
     };
   const working = each.filter((f) => f.working).length;
   if (working > 0)
@@ -134,6 +151,7 @@ export function useActivity(): ActivityReader {
   const feed = useAgentEventFeed();
   return useMemo(() => {
     const now = Date.now();
+    const limits = limitHits(feed, now);
     const recent = feed.filter((e) => e.cwd !== null && now - e.at < RECENT_EVENT);
     /** The newest recent event in a folder, not one of its `except` folders. */
     const newestIn = (path: string, except: string[] = []) =>
@@ -141,6 +159,7 @@ export function useActivity(): ActivityReader {
     const at = (path: string, except: string[] = []): Folder => ({
       state: states.get(path),
       event: newestIn(path, except),
+      limit: limits.get(path),
     });
 
     const foldersOf = (project: Project): Folder[] => {
@@ -167,4 +186,10 @@ export function useActivity(): ActivityReader {
       projects: (projects) => summarize(projects.flatMap(foldersOf)),
     };
   }, [states, feed]);
+}
+
+/** The folders whose agent is stopped by a usage limit, followed with the agents' events. */
+export function useLimitHits(): Map<string, LimitHit> {
+  const feed = useAgentEventFeed();
+  return useMemo(() => limitHits(feed), [feed]);
 }

@@ -142,21 +142,9 @@ fn assemble_args(
 }
 
 /// An agent's program, arguments (`command` being the ones after AVA's own) and environment, for the project (a team
-/// `member` runs on its own runtime, as itself). Every agent start comes here, so the watchdog's gate is here too:
-/// `ticket` is the one `watchdog_admit` gave.
-pub(crate) fn agent_command(
-    app: &AppHandle,
-    store: &Store,
-    project_id: &str,
-    kind: crate::agents::AgentKind,
-    member: Option<&str>,
-    command: Vec<String>,
-    ticket: Option<u64>,
-) -> Result<AgentCommand> {
-    agent_command_as(app, store, project_id, kind, member, command, ticket, None)
-}
-
-/// As `agent_command`, on `account` (an account id of the agent) rather than the project's or the active one.
+/// `member` runs on its own runtime, as itself), on `account` (an account id of the agent) rather than the project's
+/// or the active one. Every agent start comes here, so the watchdog's gate is here too: `ticket` is the one
+/// `watchdog_admit` gave.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn agent_command_as(
     app: &AppHandle,
@@ -201,15 +189,15 @@ pub(crate) fn agent_command_as(
         None if lead => lead_args(app, kind, &claude_json),
         None => Vec::new(),
     };
-    // Claude Code knows the project's memory, and may read and write it (a member gets its own folders instead). Its
-    // settings file is in the account's folder, or next to `~/.claude` for the default account.
-    let mut memory = if kind == crate::agents::AgentKind::Claude
-        && launch.is_none()
-        && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
-    {
-        crate::memory::agent_args(store, &settings.0, project_id, &claude_json).unwrap_or_default()
-    } else {
-        Vec::new()
+    // The agent knows the project's memory, and may read and write it (a member gets its own folders instead, the lead
+    // the whole vault). Claude Code's settings file is in the account's folder, or next to `~/.claude` for the default
+    // account.
+    let settings = app.try_state::<crate::user_settings::SettingsPath>();
+    let mut memory = match &settings {
+        Some(settings) if launch.is_none() && !lead => {
+            crate::memory::agent_args(store, &settings.0, project_id, kind, &claude_json).unwrap_or_default()
+        }
+        _ => Vec::new(),
     };
     // Every agent is told where worktrees and scratch files go: the user's projects folder stays clean.
     let rule = store.read(|d| {
@@ -219,10 +207,15 @@ pub(crate) fn agent_command_as(
             .map(|p| crate::sessions::placement_rule(p.path.as_deref(), &p.name))
     });
     if let Some(rule) = rule {
-        // Claude Code takes one system prompt: the memory's when that is the one it gets, else the rule's own.
-        let own = if launch_args.iter().any(|a| a == "--append-system-prompt") {
+        // An agent takes one system prompt (Claude Code's `--append-system-prompt`, Codex's developer instructions):
+        // the memory's when that is the one it gets, else the rule's own.
+        let prompt = |args: &Vec<String>| {
+            args.iter()
+                .any(|a| a == "--append-system-prompt" || a.starts_with("developer_instructions="))
+        };
+        let own = if prompt(&launch_args) {
             &mut launch_args
-        } else if memory.iter().any(|a| a == "--append-system-prompt") {
+        } else if prompt(&memory) {
             &mut memory
         } else {
             &mut launch_args
@@ -235,6 +228,10 @@ pub(crate) fn agent_command_as(
         && let Some(project) = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned())
     {
         codex.extend(crate::integrations::servers::codex_args(&project));
+    }
+    // With a vault, the vault is the agent's only memory: its built-in one is off for this launch.
+    if settings.is_some_and(|s| crate::memory::vault(&s.0).is_some()) {
+        crate::memory::own_memory_off(kind, &mut env, &mut codex);
     }
     let args = assemble_args(
         kind,
@@ -305,6 +302,7 @@ pub fn terminal_open(
     rows: u16,
     output: Channel<InvokeResponseBody>,
     ticket: Option<u64>,
+    account: Option<String>,
 ) -> Result<u32> {
     // No project: a terminal of the Home (its chat's side panel), in the home folder.
     let root = if project_id.is_empty() {
@@ -332,7 +330,7 @@ pub fn terminal_open(
     // An agent: its program and arguments, and its account's environment (a team member runs on its own runtime).
     let agent_cmd = match (agent, member.as_deref().filter(|m| !m.is_empty())) {
         (None, None) => None,
-        (kind, member) => Some(agent_command(
+        (kind, member) => Some(agent_command_as(
             &app,
             &store,
             &project_id,
@@ -340,6 +338,7 @@ pub fn terminal_open(
             member,
             command.clone().unwrap_or_default(),
             ticket,
+            account.as_deref(),
         )?),
     };
     let agent = agent_cmd.as_ref().map(|c| c.kind);
@@ -391,6 +390,12 @@ pub fn terminal_open(
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
+    // An agent's output is read for a usage limit (limits.rs), with the account it runs on.
+    let watch = agent.map(|kind| {
+        let project = (!project_id.is_empty()).then(|| project_id.clone());
+        let account = crate::agents::account_id_for(&store, kind, account.as_deref(), project.as_deref());
+        (kind, project, account, launch.map(|l| l.member.clone()))
+    });
     let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
     // An agent's start and end are events (events.rs).
     let started = agent.map(|kind| crate::events::NewEvent {
@@ -415,14 +420,29 @@ pub fn terminal_open(
         },
     );
 
+    let folder = cwd.to_string_lossy().into_owned();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         // The page is gone (closed, reloaded): nobody reads this terminal any more.
         let mut abandoned = false;
+        let mut scanner = crate::limits::Scanner::default();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    if let Some((kind, project, account, member)) = &watch
+                        && let Some(message) = scanner.feed(&buf[..n])
+                    {
+                        crate::limits::record(
+                            &app,
+                            project.clone(),
+                            folder.clone(),
+                            *kind,
+                            member.clone(),
+                            Some(account.clone()),
+                            message,
+                        );
+                    }
                     if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
                         abandoned = true;
                         break;

@@ -2,7 +2,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type Activity, useActivity } from '@/lib/activity';
+import { type Activity, useActivity, useLimitHits } from '@/lib/activity';
 import {
   type AgentKind,
   type Bot,
@@ -18,6 +18,7 @@ import { keep, peek } from '@/lib/cache';
 import { pullOfBranch, pullTitle, usePulls } from '@/lib/ci';
 import { DELEGATION_WORDS, childLabel, isLive, nest, useDelegations } from '@/lib/delegations';
 import { foregroundInterval } from '@/lib/interval';
+import { useFallbacks } from '@/lib/limits';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
@@ -28,6 +29,7 @@ import { useMemberBot } from '@/lib/workforce';
 import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
 import { CiDot } from './CiStatus';
+import { continueItems, continueOn } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
 import { SessionGrid, SessionTile } from './SessionGrid';
@@ -269,6 +271,18 @@ export function WorkspaceRail({
   const visible = (data?.sessions ?? []).filter((s) => !s.missing && s.path !== project.path);
   // Worktrees AVA did not open stay out until imported, from the banner below or the palette.
   const sessions = visible.filter((s) => s.id !== null);
+  // Sessions whose agent hit a usage limit: their menu offers to go on with another account or agent.
+  const limits = useLimitHits();
+  const hits = sessions.flatMap((s) => limits.get(s.path) ?? []);
+  const fallbacks = useFallbacks(hits);
+  const continueMenu = (path: string, taskId: string | null): MenuItem[] => {
+    const hit = limits.get(path);
+    if (!hit) return [];
+    return [
+      ...continueItems(fallbacks.get(path) ?? [], (to) => void continueOn(hit, to, project.id, taskId), true),
+      'separator',
+    ];
+  };
   const outside = visible.length - sessions.length;
   // Worktrees an agent made next to the repository: any of them, imported or not, can move into ~/ava.
   const misplaced = visible.filter((s) => s.misplaced).length;
@@ -463,6 +477,7 @@ export function WorkspaceRail({
         menu={() => {
           const led = childrenOf(session.branch);
           return [
+            ...continueMenu(session.path, session.taskId ?? null),
             { label: 'Open', onSelect: () => onChoose(session.path) },
             'separator' as const,
             ...(delegation ? delegationMenu(delegation) : []),
@@ -572,6 +587,7 @@ function Item({
   // The list row says the agent's state first; with no agent, what git says of the branch.
   let said: { word: string; tone: string } | null = null;
   if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
+  else if (activity?.limit) said = { word: 'Limit hit', tone: 'text-warning' };
   else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
   else if (status !== 'stopped') said = STATUS_WORDS[status];
   else if (delegated) said = DELEGATION_WORDS[delegated];

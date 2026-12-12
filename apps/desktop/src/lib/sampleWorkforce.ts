@@ -309,5 +309,25 @@ export function sampleEvents(): AgentEvent[] {
       projectId: 'sample-atlas',
       cwd: '/Users/jules/ava/sessions/atlas/search-v2',
     }),
+    // Claude Code ran out of its 5-hour window while it answered the review of the idempotency keys: the session, its
+    // card and the inbox offer to go on with another account or Codex (lib/limits.ts).
+    event(48 * minute, '', 'prompt', 'Address the review: store the key with the intent, and test a replay', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    }),
+    event(41 * minute, '', 'editing', 'services/payments/src/intents.ts', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    }),
+    event(36 * minute, '', 'limited', 'You’ve hit your limit · resets 6pm (Europe/Paris)', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+      taskId: 't2',
+      account: 'claude-default',
+    }),
+    event(36 * minute, '', 'idle', null, {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    }),
   ];
 }

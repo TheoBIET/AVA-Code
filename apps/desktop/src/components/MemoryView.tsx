@@ -7,6 +7,7 @@ import { setSetting, useSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import { newNotePath, resolveNote } from '@/lib/vaultLinks';
 
+import { ClaudeMemoryImport } from './ClaudeMemoryImport';
 import { NoteEditor } from './NoteEditor';
 import { NotesPanel, NoteTree, noteMenu } from './NoteTree';
 import { useOverlay } from './Overlay';
@@ -122,6 +123,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
   return (
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="min-w-0 flex-1 overflow-y-auto">
+        <ClaudeMemoryImport projectId={project.id} onMoved={load} />
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
         {open && (
           <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">

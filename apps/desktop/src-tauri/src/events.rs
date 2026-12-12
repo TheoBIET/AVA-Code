@@ -36,8 +36,8 @@ pub struct AgentEvent {
     #[serde(default)]
     pub runtime: Option<AgentKind>,
     /// `started`, `prompt`, `reading`, `editing`, `testing`, `deploying`, `running`, `searching`, `delegating`, `tool`, `waiting`,
-    /// `idle`, `ended`, `claimed`, `assigned`, `completed`, `blocked`, `reviewRequested`, `handoff`, `delegated`,
-    /// `message`, `result`.
+    /// `idle`, `ended`, `limited` (a usage limit, limits.rs), `claimed`, `assigned`, `completed`, `blocked`,
+    /// `reviewRequested`, `handoff`, `delegated`, `message`, `result`.
     pub kind: String,
     #[serde(default)]
     pub detail: Option<String>,
@@ -46,6 +46,9 @@ pub struct AgentEvent {
     /// For messages: the recipient.
     #[serde(default)]
     pub to: Option<String>,
+    /// For a usage limit (`limited`): the account id the agent ran on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// An event before it gets its id and time.
@@ -59,6 +62,7 @@ pub struct NewEvent {
     pub detail: Option<String>,
     pub task_id: Option<String>,
     pub to: Option<String>,
+    pub account: Option<String>,
 }
 
 pub struct Events {
@@ -105,6 +109,7 @@ impl Events {
             detail: new.detail,
             task_id: new.task_id,
             to: new.to,
+            account: new.account,
         };
         inner.list.push_back(event.clone());
         if inner.list.len() > KEPT {
@@ -454,6 +459,7 @@ mod tests {
             detail: None,
             task_id: None,
             to: None,
+            account: None,
         }
     }
 

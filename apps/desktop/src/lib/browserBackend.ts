@@ -4,6 +4,8 @@ import catalogJson from '../../src-tauri/src/integrations/catalog.json';
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
  */
 import {
+  AGENT_NAMES,
+  type AgentKind,
   type AiProvider,
   type AppRelease,
   type BoardAccess,
@@ -50,8 +52,11 @@ import {
   type Bot,
   type BotInput,
   type TeamMessage,
+  type ClaudeMemory,
   type Inbox,
   type InboxItem,
+  type LimitFallback,
+  type ProjectMemories,
   type Companion,
   type PendingJoin,
   type SharedState,
@@ -313,6 +318,88 @@ function sampleFixPrompt(pull: PullCi): string {
       ? `Fix it, push, and report on the task ${key} (a comment through the boards' MCP server).`
       : 'Fix it, push, and say what was wrong.',
   ].join('\n');
+}
+
+// Claude Code's auto-memory for Halden's folders, from before the vault was the agents' only memory: what the Memory
+// view offers to move (memory_import.rs).
+const CLAUDE_HOME = '/Users/jules/.claude/projects';
+const claudeMemory = (folder: string, name: string, description: string, kind: string): ClaudeMemory => ({
+  path: `${CLAUDE_HOME}/${folder.replace(/[^A-Za-z0-9]/g, '-')}/memory/${name}`,
+  name,
+  description,
+  kind,
+  personal: kind === 'user' || kind === 'feedback',
+  folder,
+});
+let claudeMemories: ProjectMemories[] = [
+  {
+    projectId: 'sample-checkout',
+    projectName: 'Halden Store',
+    target: 'projects/halden-store/notes',
+    files: [
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'stripe-webhooks.md',
+        'Webhooks verify against the raw body: no JSON middleware on /webhooks/stripe',
+        'project',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'staging-deploys.md',
+        'Staging deploys from main on Railway; preview apps per pull request',
+        'reference',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'tax-rounding.md',
+        'Round tax per line, then sum: the finance export expects it',
+        'project',
+      ),
+      claudeMemory(
+        '/Users/jules/ava/sessions/halden-store/partial-refunds',
+        'refund-roles.md',
+        'refunds:write is granted in Stripe by Jules only',
+        'project',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'jules-review-style.md',
+        'Jules reads diffs file by file and wants a one-line summary first',
+        'feedback',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'jules.md',
+        'Product lead at Halden; writes specs in English, talks in French',
+        'user',
+      ),
+    ],
+  },
+];
+
+/** The accounts to go on with after a usage limit, as limits.rs orders them: the same agent first, the least used. */
+function sampleFallbacks(agent: AgentKind, account: string | null): LimitFallback[] {
+  const from = account ?? agents.agents.find((a) => a.kind === agent)?.accounts.find((x) => x.active)?.id ?? null;
+  const used = (quota: { windows: { usedPercent: number }[] } | null) =>
+    quota?.windows.length ? Math.max(...quota.windows.map((w) => w.usedPercent)) : null;
+  return agents.agents
+    .filter((a) => (a.kind === 'claude' || a.kind === 'codex') && a.path)
+    .flatMap((a) =>
+      a.accounts.map((x) => ({
+        agent: a.kind,
+        accountId: x.id,
+        label: a.accounts.length > 1 ? `${a.name} · ${x.email ?? x.label}` : a.name,
+        usedPercent: used(x.quota),
+        signedIn: x.signedIn,
+      })),
+    )
+    .filter((f) => !(f.agent === agent && f.accountId === from) && f.signedIn && (f.usedPercent ?? 0) < 100)
+    .map((f) => ({ agent: f.agent, accountId: f.accountId, label: f.label, usedPercent: f.usedPercent }))
+    .sort(
+      (a, b) =>
+        Number(a.agent !== agent) - Number(b.agent !== agent) ||
+        (a.usedPercent ?? Infinity) - (b.usedPercent ?? Infinity),
+    );
 }
 
 // The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
@@ -1483,6 +1570,54 @@ const sampleBackend: Backend = {
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
   pickVault: async () => '/Users/jules/Documents/Halden Vault',
+  claudeMemories: async () => {
+    await delay();
+    return structuredClone(claudeMemories.filter((p) => p.files.length > 0));
+  },
+  importClaudeMemories: async (projectId, paths, remove) => {
+    await delay(600);
+    const project = claudeMemories.find((p) => p.projectId === projectId);
+    const moved = project?.files.filter((f) => paths.includes(f.path)) ?? [];
+    if (moved.length === 0) throw new Error('Pick at least one memory.');
+    // Moved memories leave the offer: copied (or renamed `.moved`), they are the vault's now.
+    claudeMemories = claudeMemories.map((p) =>
+      p.projectId === projectId ? { ...p, files: p.files.filter((f) => !paths.includes(f.path)) } : p,
+    );
+    return {
+      notes: moved.map((f) => `${project?.target}/${f.name}`),
+      skipped: 0,
+      removed: remove ? moved.length : 0,
+    };
+  },
+  limitFallbacks: async (_projectId, agent, account) => {
+    await delay(200);
+    return sampleFallbacks(agent, account);
+  },
+  limitHandover: async (projectId, folder, taskId, from) => {
+    await delay(300);
+    const project = find(projectId);
+    const task = project.tasks.find((t) => t.id === taskId);
+    const key = task?.number && project.key ? `${project.key}-${task.number} ` : '';
+    // The agent that takes over starts in the folder: the limit is behind it.
+    events.push({
+      id: events.length + 1000,
+      at: Date.now(),
+      projectId,
+      memberId: null,
+      cwd: folder,
+      runtime: from,
+      kind: 'started',
+      detail: null,
+      taskId: taskId,
+      to: null,
+    });
+    return [
+      task ? `Continue task ${key}"${task.title}".\n\n${task.description}`.trim() : 'Continue the work in this folder.',
+      `${AGENT_NAMES[from]} was working on this and hit its usage limit. Its changes are in this folder; do not redo what is done. Read the changes first (git status, git diff), then finish the work.`,
+      'What changed so far:\n```\n services/payments/src/intents.ts       | 38 ++++++++++++++++++-----\n services/payments/src/intents.test.ts  | 24 +++++++++++++\n 2 files changed, 54 insertions(+), 8 deletions(-)\n```',
+      'Its last message:\n\n> The key is now stored with the intent. Next: a test that replays the same request twice.',
+    ].join('\n\n');
+  },
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;

@@ -29,5 +29,12 @@ Paths below start at the vault's root. Every agent runs on the Mac, where AVA te
 - A member of a project's team (a bot AVA started, told its folders) writes its own memory only: what it learned in
   this project into `projects/<slug>/agents/<bot>/`, what holds in every project into `agents/<bot>/`. A private bot
   has no `agents/<bot>/`. It reads another member's memory, never writes it.
-- No secrets, no raw dumps, no task state (that is the job of AVA's boards), no second file on a subject that already
-  has one.
+- No secrets, no raw dumps, no task state (that is the job of AVA's boards), no second file on a subject that
+  already has one.
+
+## Your built-in memory
+
+This vault is the agents' only memory. AVA turns Claude Code's auto-memory and Codex's memories off in the sessions it
+starts. Keep only personal preferences about the person (how they like to work, their language, their tools) in your
+user-level instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`); what you learn about a project goes here.
+Memories Claude Code kept before move here from a project's Memory tab in AVA.

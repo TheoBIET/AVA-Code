@@ -462,7 +462,15 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
         "- Hermes's tools: `read_file`, `search_files`, `write_file`, `patch` from the `obsidian` skill; avoid shell heredocs\n  on paths with spaces.\n",
         "- Write files with your own file tools, with absolute paths; avoid shell heredocs on paths with spaces.\n",
     ),
+    (
+        "AGENTS.md",
+        "- No secrets, no raw dumps, no task state (that is the job of AVA's boards), no second file on a subject that already\n  has one.\n",
+        OWN_MEMORY_SECTION,
+    ),
 ];
+
+/// The vault's rules on the agents' built-in memory (2026-12-12), after the forbidden list.
+const OWN_MEMORY_SECTION: &str = "- No secrets, no raw dumps, no task state (that is the job of AVA's boards), no second file on a subject that\n  already has one.\n\n## Your built-in memory\n\nThis vault is the agents' only memory. AVA turns Claude Code's auto-memory and Codex's memories off in the sessions it\nstarts. Keep only personal preferences about the person (how they like to work, their language, their tools) in your\nuser-level instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`); what you learn about a project goes here.\nMemories Claude Code kept before move here from a project's Memory tab in AVA.\n";
 
 /// How the consolidation checks a source: run in the vault, it cannot open what lies elsewhere (an agent's session, a
 /// project's files), and the rule to re-read every source left each proposal pending for ever.
@@ -771,13 +779,45 @@ pub(crate) fn project_added(settings: &PathBuf, name: &str) {
     }
 }
 
-/// What Claude Code is told about the project's memory, with the vault it may read and write: `None` without a vault
-/// or before the project's folder exists in it. `claude_json` is the account's `.claude.json`, where the vault is
-/// marked as trusted so Claude Code does not ask about the folder at every launch.
+/// What every agent AVA starts is told about its own memory: the vault replaces it (2026-12-12).
+pub(crate) const OWN_MEMORY_RULE: &str = "The vault is your memory: AVA turns your built-in memory off in its sessions \
+     (Claude Code's auto-memory, Codex's memories). Facts, decisions and lessons about a project go to the vault. Keep \
+     only personal preferences about the user (how they like to work, their language, their tools) in your user-level \
+     instructions (~/.claude/CLAUDE.md or ~/.codex/AGENTS.md).";
+
+/// The environment variable that turns Claude Code's auto-memory off for one launch (checked on Claude Code 2.1.346:
+/// its system prompt then has no memory folder). The user's own settings stay as they are.
+pub(crate) const CLAUDE_AUTO_MEMORY_OFF: &str = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
+/// Codex's memories feature, off for one launch (`-c` beats its config.toml; checked on codex-cli 0.175.0).
+pub(crate) const CODEX_MEMORIES_OFF: &str = "features.memories=false";
+
+/// Turns the agent's own memory off for this launch when the vault is its memory: Claude Code's auto-memory through
+/// its environment, Codex's memories through a `-c` override. Nothing else is touched (no settings file is written).
+pub(crate) fn own_memory_off(
+    kind: crate::agents::AgentKind,
+    env: &mut Vec<crate::agents::EnvChange>,
+    args: &mut Vec<String>,
+) {
+    match kind {
+        crate::agents::AgentKind::Claude => {
+            env.retain(|(variable, _)| variable != CLAUDE_AUTO_MEMORY_OFF);
+            env.push((CLAUDE_AUTO_MEMORY_OFF.to_owned(), Some("1".to_owned())));
+        }
+        crate::agents::AgentKind::Codex => args.extend(["-c".to_owned(), CODEX_MEMORIES_OFF.to_owned()]),
+        _ => {}
+    }
+}
+
+/// What the agent is told about the project's memory, with the vault it may read and write: `None` without a vault
+/// or before the project's folder exists in it. Claude Code gets the vault as a folder of its own and the rules in its
+/// system prompt; Codex the vault as a writable root of its sandbox and the rules in its developer instructions.
+/// `claude_json` is the account's `.claude.json`, where the vault is marked as trusted so Claude Code does not ask
+/// about the folder at every launch.
 pub(crate) fn agent_args(
     store: &Store,
     settings: &PathBuf,
     project_id: &str,
+    kind: crate::agents::AgentKind,
     claude_json: &Path,
 ) -> Option<Vec<String>> {
     let vault = vault(settings)?;
@@ -785,16 +825,31 @@ pub(crate) fn agent_args(
     if !folder.is_dir() {
         return None;
     }
-    trust_folder(claude_json, &vault);
     let root = vault.display().to_string();
     let slug = slug(&name);
+    let role = match kind {
+        crate::agents::AgentKind::Claude => "claude-code",
+        crate::agents::AgentKind::Codex => "codex",
+        _ => return None,
+    };
     let prompt = format!(
         "The project {name} has its memory in the agents' shared Obsidian vault, {root}. Follow \
-         {root}/AGENTS.md, your role being claude-code: before large work read shared/MEMORY.md and the project's \
+         {root}/AGENTS.md, your role being {role}: before large work read shared/MEMORY.md and the project's \
          index, projects/{slug}/MEMORY.md; write project notes in projects/{slug}/notes/ and one line per notable \
          action in projects/{slug}/log/YYYY-MM-DD.md; propose facts true for every project in inbox/. Everything you \
-         write there is in English."
+         write there is in English. {OWN_MEMORY_RULE}"
     );
+    if kind == crate::agents::AgentKind::Codex {
+        let roots = serde_json::to_string(&root).unwrap_or_default();
+        let text = serde_json::to_string(&prompt).unwrap_or_default();
+        return Some(vec![
+            "-c".into(),
+            format!("sandbox_workspace_write.writable_roots=[{roots}]"),
+            "-c".into(),
+            format!("developer_instructions={text}"),
+        ]);
+    }
+    trust_folder(claude_json, &vault);
     Some(vec!["--add-dir".into(), root, "--append-system-prompt".into(), prompt])
 }
 
@@ -811,7 +866,7 @@ pub(crate) fn lead_memory(settings: &PathBuf, claude_json: &Path, role: &str) ->
         "Every project's memory is in the agents' shared Obsidian vault, {root}. Follow {root}/AGENTS.md, your role \
          being {role}: before work on a project read shared/MEMORY.md and its index, projects/<project>/MEMORY.md; \
          write notes in projects/<project>/notes/ and propose facts true for every project in inbox/. Everything you \
-         write there is in English."
+         write there is in English. {OWN_MEMORY_RULE}"
     );
     Some((root, prompt))
 }
@@ -1173,6 +1228,28 @@ mod tests {
         let again = fs::read_to_string(vault.join("Home.md")).unwrap();
         assert_eq!(again.matches("projects/ava-code/MEMORY").count(), 1);
         fs::remove_dir_all(&vault).unwrap();
+    }
+
+    #[test]
+    fn turns_the_agents_own_memory_off_for_one_launch() {
+        use crate::agents::AgentKind;
+        let mut env = vec![("CLAUDE_CONFIG_DIR".to_owned(), Some("/a".to_owned()))];
+        let mut args = Vec::new();
+        own_memory_off(AgentKind::Claude, &mut env, &mut args);
+        own_memory_off(AgentKind::Claude, &mut env, &mut args);
+        assert_eq!(
+            env,
+            [
+                ("CLAUDE_CONFIG_DIR".to_owned(), Some("/a".to_owned())),
+                ("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned(), Some("1".to_owned()))
+            ]
+        );
+        assert!(args.is_empty());
+        own_memory_off(AgentKind::Codex, &mut env, &mut args);
+        assert_eq!(args, ["-c", "features.memories=false"]);
+        let shipped = LAYOUT.iter().find(|(p, _)| *p == "AGENTS.md").unwrap().1;
+        assert!(shipped.contains("## Your built-in memory"));
+        assert!(OWN_MEMORY_RULE.contains("personal preferences about the user"));
     }
 
     #[test]

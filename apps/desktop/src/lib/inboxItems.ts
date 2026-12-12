@@ -1,6 +1,7 @@
 import { AGENT_NAMES } from '@ava/ui/types.ts';
 
 import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
+import { type LimitHit, resetsOf } from './limitState';
 import type { SessionState } from './sessionActivity';
 
 /*
@@ -9,7 +10,16 @@ import type { SessionState } from './sessionActivity';
  */
 
 /** The kinds in the order the inbox groups them: what blocks an agent first. */
-export const KINDS: InboxKind[] = ['question', 'blocker', 'delegation', 'ciFailed', 'stopped', 'review', 'mention'];
+export const KINDS: InboxKind[] = [
+  'question',
+  'blocker',
+  'delegation',
+  'limitHit',
+  'ciFailed',
+  'stopped',
+  'review',
+  'mention',
+];
 
 export const KIND_LABELS: Record<InboxKind, string> = {
   question: 'Questions',
@@ -19,6 +29,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   mention: 'Mentions',
   ciFailed: 'CI failed',
   delegation: 'Delegations',
+  limitHit: 'Usage limits',
 };
 
 export type Grouping = 'project' | 'kind';
@@ -136,6 +147,8 @@ export function headline(item: InboxItem): string {
       return item.taskKey ? `CI failed on ${item.taskKey}` : 'CI failed on a pull request';
     case 'delegation':
       return `${who} waits for you`;
+    case 'limitHit':
+      return `${who} hit its usage limit`;
   }
 }
 
@@ -166,7 +179,23 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   mention: { label: 'Done', detail: 'Mark it handled' },
   ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
   delegation: { label: 'Go on', detail: 'Let the delegation go on past its cap, or accept its work as it is' },
+  limitHit: { label: 'Continue', detail: 'Hand the work over to another account or agent, in the same folder' },
 };
+
+/** A usage-limit item as the handover reads it (`lib/limits.ts`). */
+export function limitHitOf(item: InboxItem): LimitHit | null {
+  if (item.kind !== 'limitHit' || !item.folder) return null;
+  return {
+    folder: item.folder,
+    projectId: item.projectId,
+    agent: item.who?.runtime ?? 'claude',
+    account: item.account ?? null,
+    message: item.summary,
+    resets: resetsOf(item.summary),
+    at: item.at,
+    taskId: item.taskId,
+  };
+}
 
 /** Where a task goes once its review is accepted: in review → waiting for merge (with a pull request) or done; work
  * in progress with a pull request opened → in review. */

@@ -28,6 +28,8 @@ export type EditorTab = {
   started?: string | null;
   /** The team member the agent runs as. */
   member?: string | null;
+  /** The agent's account, when not the project's or the active one (a handover after a usage limit). */
+  account?: string | null;
   /** A chat resumes its conversation even before it has said anything (it began in a terminal, or was cut off). */
   resume?: boolean;
   /** A chat's first message, sent once it is ready (the resume note), and a note shown first. */
@@ -338,6 +340,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       inWorkspace: string | null = null,
       conversation: string | null = null,
       member: string | null = null,
+      account: string | null = null,
     ) => {
       const path = `terminal:${crypto.randomUUID()}`;
       const started = agent ? new Date().toISOString() : null;
@@ -353,6 +356,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
         conversation,
         started,
         member,
+        ...(account ? { account } : {}),
       });
       return path;
     },

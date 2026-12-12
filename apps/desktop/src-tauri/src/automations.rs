@@ -512,6 +512,7 @@ pub(crate) fn consolidation(agent: AgentKind, created_at: u64) -> Automation {
             retries: 1,
             max_turns: None,
             max_budget_usd: None,
+            fallback: false,
         },
         created_at,
         last_fired: None,

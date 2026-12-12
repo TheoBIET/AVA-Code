@@ -24,11 +24,13 @@ export async function terminalOpen(
   member: string | null = null,
   /** An agent's start: the watchdog's ticket (`lib/watchdog.ts`). */
   ticket: number | null = null,
+  /** The agent's account id, in place of the project's or the active one (a handover after a usage limit). */
+  account: string | null = null,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket });
+  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket, account });
 }
 
 /** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
