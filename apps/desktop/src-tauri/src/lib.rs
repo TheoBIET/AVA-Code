@@ -67,6 +67,8 @@ mod stt;
 mod sync;
 mod tasks;
 mod terminal;
+mod testing;
+mod themes;
 mod updates;
 mod usage;
 mod user_settings;
@@ -340,6 +342,14 @@ pub fn run() {
             file_ops::import_file,
             file_ops::import_folder,
             scripts::project_scripts,
+            testing::test_discover,
+            testing::test_run,
+            testing::test_stop,
+            themes::custom_themes,
+            themes::installed_themes,
+            themes::import_theme,
+            themes::remove_theme,
+            themes::pick_theme_file,
             user_settings::settings_file,
             user_settings::set_setting,
             companion::companion_state,
@@ -622,6 +632,8 @@ pub fn run() {
             scm::scm_base,
             user_settings::workspace_settings,
             user_settings::keybindings_file,
+            user_settings::save_keybindings,
+            user_settings::editor_keybindings,
             imports::update_imports,
             user_settings::sync_settings,
             user_settings::open_keybindings_file,

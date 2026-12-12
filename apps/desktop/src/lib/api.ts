@@ -55,6 +55,64 @@ export type CopilotItem = {
   command?: unknown;
 };
 
+/** keybindings.json, beside settings.json: the user's shortcuts. */
+export type KeybindingsFile = { path: string; entries: unknown[]; error: string | null; modified: number };
+
+/** Another editor's keybindings.json (VS Code, Cursor, Windsurf), to import. */
+export type EditorKeybindings = { app: string; name: string; path: string; entries: unknown[]; error: string | null };
+
+/** A token colour rule of a VS Code theme (TextMate scopes). */
+export type TokenColor = {
+  name?: string;
+  scope?: string | string[];
+  settings?: { foreground?: string; background?: string; fontStyle?: string };
+};
+
+/** A VS Code colour theme, imported into AVA's `themes/` folder. */
+export type VsCodeTheme = {
+  id: string;
+  name: string;
+  /** Empty when the file did not say: AVA guesses from its background. */
+  type: 'dark' | 'light' | '';
+  colors: Record<string, string>;
+  tokenColors: TokenColor[];
+  source: string;
+};
+
+/** A colour theme an installed editor has (an extension's, or the editor's own). */
+export type InstalledTheme = { editor: string; extension: string; label: string; uiTheme: string; path: string };
+
+/** A file, a suite or a test of the Testing view. */
+export type TestNode = {
+  id: string;
+  label: string;
+  kind: 'file' | 'suite' | 'test';
+  /** From the project's folder. */
+  file: string;
+  line: number | null;
+  /** What the runner selects it by. */
+  name: string;
+  /** Cargo: the package and target, `ava|lib`. */
+  group: string | null;
+  children: TestNode[];
+};
+
+export type TestRunnerKind = 'vitest' | 'jest' | 'pytest' | 'cargo';
+
+export type TestRunner = {
+  id: string;
+  kind: TestRunnerKind;
+  /** From the project's folder; empty for the folder itself. */
+  dir: string;
+  items: TestNode[];
+  error: string | null;
+};
+
+/** What to run: a file, or tests by name (`exact`, else a suite and what is in it). */
+export type TestTarget = { file: string | null; name: string | null; exact: boolean; group: string | null };
+
+export type TestRunOutput = { code: number | null; output: string; report: string | null; stopped: boolean };
+
 /** An AVA as the 3D kit's parts (without the background): a bot's, the companion's. */
 export type { AvaLook };
 
@@ -1887,8 +1945,27 @@ export type Backend = CloudflareBackend & {
   deleteIconBackground: (id: string) => Promise<void>;
   openSettingsFile: () => Promise<void>;
   /** keybindings.json, beside settings.json: the user's shortcuts. */
-  keybindingsFile: () => Promise<{ path: string; entries: unknown[]; error: string | null; modified: number }>;
+  keybindingsFile: () => Promise<KeybindingsFile>;
   openKeybindingsFile: () => Promise<void>;
+  saveKeybindings: (entries: unknown[]) => Promise<KeybindingsFile>;
+  /** VS Code's, Cursor's and Windsurf's keybindings.json, those found. */
+  editorKeybindings: () => Promise<EditorKeybindings[]>;
+  customThemes: () => Promise<VsCodeTheme[]>;
+  installedThemes: () => Promise<InstalledTheme[]>;
+  importTheme: (file: string, label: string | null, uiTheme: string | null) => Promise<VsCodeTheme>;
+  removeTheme: (id: string) => Promise<void>;
+  /** The system's file picker for a theme's JSON; null when cancelled. */
+  pickThemeFile: () => Promise<string | null>;
+  /** The project's tests, by runner; `refresh` lists them again. */
+  testDiscover: (projectId: string, refresh: boolean) => Promise<TestRunner[]>;
+  /** Runs tests (all of a runner's without targets), its output streamed to `onOutput`. */
+  testRun: (
+    projectId: string,
+    runnerId: string,
+    targets: TestTarget[],
+    onOutput: (chunk: string) => void,
+  ) => Promise<TestRunOutput>;
+  testStop: (projectId: string, runnerId: string) => Promise<void>;
   /** settings.json changed: keep awake, quota tracking and agent accounts take its values. */
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
@@ -2284,6 +2361,20 @@ const tauriBackend: Backend = {
   openSettingsFile: () => invoke('open_settings_file'),
   keybindingsFile: () => invoke('keybindings_file'),
   openKeybindingsFile: () => invoke('open_keybindings_file'),
+  saveKeybindings: (entries) => invoke('save_keybindings', { entries }),
+  editorKeybindings: () => invoke('editor_keybindings'),
+  customThemes: () => invoke('custom_themes'),
+  installedThemes: () => invoke('installed_themes'),
+  importTheme: (file, label, uiTheme) => invoke('import_theme', { file, label, uiTheme }),
+  removeTheme: (id) => invoke('remove_theme', { id }),
+  pickThemeFile: () => invoke('pick_theme_file'),
+  testDiscover: (projectId, refresh) => invoke('test_discover', { projectId, refresh }),
+  testRun: (projectId, runnerId, targets, onOutput) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onOutput;
+    return invoke('test_run', { projectId, runnerId, targets, onOutput: channel });
+  },
+  testStop: (projectId, runnerId) => invoke('test_stop', { projectId, runnerId }),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   reduceTransparency: () => invoke('reduce_transparency'),

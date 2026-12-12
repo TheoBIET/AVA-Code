@@ -43,6 +43,7 @@ import {
   type ServiceRelease,
   type Session,
   type SettingsFile,
+  type VsCodeTheme,
   type Task,
   type RailEntry,
   type Scm,
@@ -85,6 +86,14 @@ import {
   sampleSessions,
   sampleTexts,
 } from './sampleData';
+import {
+  SAMPLE_EDITOR_KEYBINDINGS,
+  SAMPLE_INSTALLED_THEMES,
+  SAMPLE_TEST_FILES,
+  sampleImportedTheme,
+  sampleTestRun,
+  sampleTestRunners,
+} from './sampleEditor';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -1353,8 +1362,37 @@ const sampleBackend: Backend = {
     return sampleSettings();
   },
   openSettingsFile: async () => {},
-  keybindingsFile: async () => ({ path: '~/keybindings.json', entries: [], error: null, modified: 0 }),
+  keybindingsFile: async () => ({ ...sampleKeybindings }),
   openKeybindingsFile: async () => {},
+  saveKeybindings: async (entries) => {
+    sampleKeybindings = { ...sampleKeybindings, entries, modified: sampleKeybindings.modified + 1 };
+    return { ...sampleKeybindings };
+  },
+  editorKeybindings: async () => {
+    await delay();
+    return SAMPLE_EDITOR_KEYBINDINGS;
+  },
+  customThemes: async () => [...sampleThemes],
+  installedThemes: async () => {
+    await delay();
+    return SAMPLE_INSTALLED_THEMES;
+  },
+  importTheme: async (file, label) => {
+    await delay();
+    const theme = sampleImportedTheme(label ?? 'Night Owl', file);
+    sampleThemes = [...sampleThemes.filter((t) => t.id !== theme.id), theme];
+    return theme;
+  },
+  removeTheme: async (id) => {
+    sampleThemes = sampleThemes.filter((t) => t.id !== id);
+  },
+  pickThemeFile: async () => '/Users/jules/Downloads/night-owl.json',
+  testDiscover: async () => {
+    await delay();
+    return sampleTestRunners();
+  },
+  testRun: async (_projectId, runnerId, targets, onOutput) => sampleTestRun(runnerId, targets, onOutput),
+  testStop: async () => {},
   syncSettings: async () => {},
   listFonts: async () =>
     ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({
@@ -3263,7 +3301,15 @@ function sampleAudits(skill: string): Audit[] {
   ];
 }
 
-const sampleText = new Map<string, string>(Object.entries(sampleTexts));
+const sampleText = new Map<string, string>([...Object.entries(sampleTexts), ...Object.entries(SAMPLE_TEST_FILES)]);
+
+let sampleKeybindings = {
+  path: '/Users/jules/Library/Application Support/com.ava.desktop/keybindings.json',
+  entries: [] as unknown[],
+  error: null,
+  modified: 1,
+};
+let sampleThemes: VsCodeTheme[] = [];
 /** Language servers installed in the demo, by language. */
 const installedServers = new Set<string>();
 

@@ -44,6 +44,7 @@ import {
 import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { taskFields } from '@/lib/tasks';
+import { runTests, runTestsInEditor, setTestsRoot } from '@/lib/testing';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
@@ -468,6 +469,11 @@ export function ProjectView({
     onTab('code');
   };
   useOpenFileRequest((path, line) => openFile(path, { pin: true, line }));
+  // Test reports write absolute paths: read from the folder the explorer shows.
+  useEffect(
+    () => setTestsRoot(project.id, project.workspace ?? project.path ?? null),
+    [project.id, project.workspace, project.path],
+  );
   function showExplorer(view: ExplorerView, focus: boolean) {
     setExplorer(true);
     // The Memory tab shows its notes in the explorer's place: the files are on the Code tab.
@@ -509,8 +515,25 @@ export function ProjectView({
       'toggleSessions',
       'togglePanel',
       'newPanelTerminal',
+      'showTests',
+      'testRunAll',
+      'testRerunFailed',
+      'testRunFile',
+      'testRunAtCursor',
     ],
     (id) => {
+      if (id === 'showTests') {
+        showExplorer('tests', false);
+        return;
+      }
+      if (id === 'testRunAll' || id === 'testRerunFailed') {
+        void runTests(project.id, id === 'testRunAll' ? 'all' : 'failed');
+        return;
+      }
+      if (id === 'testRunFile' || id === 'testRunAtCursor') {
+        void runTestsInEditor(project.id, id === 'testRunFile' ? 'file' : 'cursor');
+        return;
+      }
       if (id === 'toggleSessions') {
         toggleRail();
         return;

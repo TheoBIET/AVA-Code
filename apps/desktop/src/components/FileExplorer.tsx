@@ -16,6 +16,7 @@ import {
   FileText,
   FileTerminal,
   Files,
+  FlaskConical,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -69,6 +70,7 @@ import { RunPanel } from './RunPanel';
 import { SearchPanel } from './SearchPanel';
 import { SourceControl } from './SourceControl';
 import { Tabs } from './Tabs';
+import { TestPanel } from './TestPanel';
 import { Button, IconButton } from './ui';
 
 type Listing = FileEntry[] | 'loading' | { error: string };
@@ -131,7 +133,7 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'docker';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'tests' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
 /** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
@@ -195,7 +197,9 @@ export function FileExplorer({
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
-    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'docker' ? saved : 'files';
+    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'tests' || saved === 'docker'
+      ? saved
+      : 'files';
   });
   const [focusSearch, setFocusSearch] = useState(0);
   function show(next: ExplorerView) {
@@ -863,6 +867,7 @@ export function FileExplorer({
               { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
               { id: 'search', label: 'Search', icon: Search },
               { id: 'run', label: 'Run', icon: Play },
+              { id: 'tests', label: 'Tests', icon: FlaskConical },
               { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
@@ -912,6 +917,10 @@ export function FileExplorer({
 
       {view === 'run' && root && (
         <RunPanel project={project} onRun={(command, title, dir) => onTerminal(command, title, dir || null)} />
+      )}
+
+      {view === 'tests' && root && (
+        <TestPanel project={project} onOpenFile={(path, line) => onOpenFile(path, { pin: true, line })} />
       )}
 
       {view === 'search' && root && (

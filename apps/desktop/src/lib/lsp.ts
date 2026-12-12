@@ -2,12 +2,10 @@ import {
   type LSPClientExtension,
   type Transport,
   type WorkspaceFile,
-  findReferencesKeymap,
+  closeReferencePanel,
   hoverTooltips,
-  jumpToDefinitionKeymap,
   LSPClient,
   LSPPlugin,
-  renameKeymap,
   signatureHelp,
   Workspace,
 } from '@codemirror/lsp-client';
@@ -361,8 +359,8 @@ function clientFor(session: Extract<LspSession, { kind: 'ready' }>): LSPClient {
       serverCompletionWithImports(),
       hoverTooltips(),
       signatureHelp(),
-      // F12, ⇧F12, F2; formatting stays the project's own formatter (⌥⇧F).
-      keymap.of([...jumpToDefinitionKeymap, ...findReferencesKeymap, ...renameKeymap]),
+      // F12, ⇧F12 and F2 are the table's (lib/commands.ts); Escape closes the references.
+      keymap.of([{ key: 'Escape', run: closeReferencePanel }]),
       liveDiagnostics,
       editorCapabilities,
     ],
