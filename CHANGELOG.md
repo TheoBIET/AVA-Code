@@ -20,6 +20,11 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.1 (2026-12-12)
+
+- **No more "A" logo**: AVA, the character, is the app's icon (Dock, Finder, every size), the Home button, About, update notices, the console, Discord and the demo. Settings › Appearance › App icon drops the Classic "A" icons; the Gallery pictures and your own backgrounds now carry AVA on top. A saved "A" icon loads as its AVA equivalent.
+- **AVA in 3D**: App icon starts with a Flat / 3D switch. 3D has its own ready-made icons and a builder (background, body, eyes, accessories by category with colour swatches); the Home button follows the AVA you pick.
+
 ## 0.5.1-exp.1 (2026-12-12)
 
 ### Fixed
