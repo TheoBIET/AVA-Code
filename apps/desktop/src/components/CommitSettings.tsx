@@ -133,35 +133,29 @@ export function CommitSettings() {
           className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-[13px] outline-none focus:border-accent"
         />
       </label>
-      <table className="w-full border-separate border-spacing-0 text-[13px]">
-        <thead className="text-left text-xs text-muted">
-          <tr>
-            <th className="w-10 border-b border-border py-2 font-medium">
-              <span className="sr-only">Emoji</span>
-            </th>
-            <th className="border-b border-border py-2 font-medium">Code</th>
-            <th className="border-b border-border py-2 font-medium">When</th>
-            <th className="border-b border-border py-2 font-medium">Example</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((g) => (
-            <tr key={g.code} className="align-top hover:bg-hover/50">
-              <td className="border-b border-border py-2 text-lg leading-none">{g.emoji}</td>
-              <td className="border-b border-border py-2 pr-3 font-mono text-xs whitespace-nowrap text-muted">
-                {g.code}
-              </td>
-              <td className="border-b border-border py-2 pr-3">
+      {/* Cards, not a table: three to a row on the wide dialog, one in a narrow one. */}
+      <ul className="grid gap-2.5 @2xl:grid-cols-2 @4xl:grid-cols-3">
+        {shown.map((g) => (
+          <li
+            key={g.code}
+            className="flex min-w-0 items-start gap-3 rounded-plate bg-panel px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--color-border)]"
+          >
+            <span className="text-xl leading-none">{g.emoji}</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-[13px] leading-snug font-medium">
                 {g.description}
-                {g.semver && <span className="ml-1.5 text-xs text-faint">{g.semver}</span>}
-              </td>
-              <td className="border-b border-border py-2 font-mono text-xs text-muted">
+                {g.semver && <span className="ml-1.5 text-xs font-normal text-faint">{g.semver}</span>}
+              </span>
+              <span className="truncate font-mono text-xs text-muted" title={g.code}>
+                {g.code}
+              </span>
+              <span className="truncate font-mono text-xs text-faint" title={g.example}>
                 {g.emoji} {g.example}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
       {shown.length === 0 && <p className="text-muted">No gitmoji matches "{query}".</p>}
     </Section>
   );

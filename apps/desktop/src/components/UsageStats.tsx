@@ -9,6 +9,7 @@ import { useUsage } from '@/lib/useAgents';
 
 import { ProjectLogo } from './ProjectLogo';
 import { ProviderIcon } from './ProviderIcon';
+import { Section } from './SettingsParts';
 import { CumulativeArea, UsageChart } from './UsageChart';
 
 const RANGES = [7, 30, 90];
@@ -24,15 +25,10 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
   const { report, loading, error } = useUsage(days);
 
   return (
-    <section className="flex flex-col gap-5">
-      <div className="flex items-end gap-4">
-        <div className="flex flex-1 flex-col gap-1">
-          <h2 className="text-lg font-semibold tracking-[-0.01em]">Usage</h2>
-          <p className="max-w-[65ch] text-muted">
-            Claude Code and Codex, read from their logs on this {MACHINE} and priced at API list rates: what the same
-            work would cost on the API, not what a subscription bills.
-          </p>
-        </div>
+    <Section
+      title="Usage"
+      detail={`Claude Code and Codex, read from their logs on this ${MACHINE} and priced at API list rates: what the same work would cost on the API, not what a subscription bills.`}
+      action={
         <div role="radiogroup" aria-label="Range" className="flex gap-0.5 rounded-md bg-window p-0.5">
           {RANGES.map((range) => (
             <button
@@ -47,22 +43,25 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
             </button>
           ))}
         </div>
-      </div>
-
+      }
+    >
       {error && <p className="text-danger">{error}</p>}
       {!report && !error && <UsageSkeleton />}
       {report && (
         <div className={`flex flex-col gap-4 transition-opacity ${loading ? 'opacity-60' : ''}`}>
           <Headline report={report} days={days} />
-          <Card>
-            <UsageChart days={report.days} />
-          </Card>
-          <div className="grid grid-cols-2 gap-4">
+          {/* The grids follow the width of the page (a container query), so a narrow window stacks them. */}
+          <div className="grid gap-4 @3xl:grid-cols-3">
+            <div className="min-w-0 @3xl:col-span-2">
+              <Card>
+                <UsageChart days={report.days} />
+              </Card>
+            </div>
+            <TokensCard totals={report.totals} />
+          </div>
+          <div className="grid gap-4 @3xl:grid-cols-3">
             <ProjectsCard groups={report.byFolder} projects={projects} />
             <ModelsCard groups={report.byModel} />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <TokensCard totals={report.totals} />
             <AccountsCard groups={report.byAccount} agents={agents} />
           </div>
           {report.unpricedModels.length > 0 && (
@@ -72,7 +71,7 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
           )}
         </div>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -146,60 +145,70 @@ function Headline({ report, days }: { report: UsageReport; days: number }) {
     (best, d) => (best === null || d.claude + d.codex > best.claude + best.codex ? d : best),
     null,
   );
-  const tokens = totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
 
   return (
-    <section className="overflow-hidden rounded-lg border border-border">
-      <div className="grid grid-cols-[1fr_minmax(0,320px)] gap-10 p-5">
-        <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted">Estimated cost, last {days} days</span>
-          <span className="text-[40px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
-            {formatCost(totals.cost)}
-          </span>
-          <span className="mt-2 text-muted">
-            {formatCost(totals.cost / days)} a day on average
-            {busiest && busiest.claude + busiest.codex > 0 && (
-              <>
-                {' · '}busiest {day.format(new Date(`${busiest.date}T12:00:00`))},{' '}
-                {formatCost(busiest.claude + busiest.codex)}
-              </>
-            )}
-          </span>
-        </div>
-
-        <div className="flex flex-col justify-center gap-3">
-          <CumulativeArea days={report.days} />
-          <div className="flex h-2 gap-[2px] overflow-hidden rounded-full bg-active" aria-hidden="true">
-            {perProvider.map(
-              (p) => p.cost > 0 && <span key={p.kind} className={p.color} style={{ flexGrow: p.cost }} />,
-            )}
+    <div className="flex flex-col gap-4">
+      <section className="rounded-lg border border-border p-5">
+        <div className="grid gap-6 @3xl:grid-cols-[1fr_minmax(0,360px)] @3xl:gap-10">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs text-muted">Estimated cost, last {days} days</span>
+            <span className="text-[40px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
+              {formatCost(totals.cost)}
+            </span>
+            <span className="mt-2 text-muted">
+              {formatCost(totals.cost / days)} a day on average
+              {busiest && busiest.claude + busiest.codex > 0 && (
+                <>
+                  {' · '}busiest {day.format(new Date(`${busiest.date}T12:00:00`))},{' '}
+                  {formatCost(busiest.claude + busiest.codex)}
+                </>
+              )}
+            </span>
           </div>
-          {perProvider.map((p) => (
-            <div key={p.kind} className="flex items-center gap-2">
-              <ProviderIcon kind={p.kind} />
-              <span>{p.name}</span>
-              <span className="ml-auto tabular-nums">{formatCost(p.cost)}</span>
-              <span className="w-10 text-right text-xs text-muted tabular-nums">
-                {total > 0 ? Math.round((p.cost / total) * 100) : 0}%
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
 
-      <dl className="grid grid-cols-4 divide-x divide-border border-t border-border bg-window/40">
-        <Figure label="Tokens" value={formatCount(tokens)} />
-        <Figure label="Requests" value={formatWhole(totals.requests)} />
-        <Figure label="Sessions" value={formatWhole(report.sessions)} />
-        <Figure label="Per session" value={report.sessions > 0 ? formatCost(totals.cost / report.sessions) : '–'} />
+          <div className="flex flex-col justify-center gap-3">
+            <CumulativeArea days={report.days} />
+            <div className="flex h-2 gap-[2px] overflow-hidden rounded-full bg-active" aria-hidden="true">
+              {perProvider.map(
+                (p) => p.cost > 0 && <span key={p.kind} className={p.color} style={{ flexGrow: p.cost }} />,
+              )}
+            </div>
+            {perProvider.map((p) => (
+              <div key={p.kind} className="flex items-center gap-2">
+                <ProviderIcon kind={p.kind} />
+                <span>{p.name}</span>
+                <span className="ml-auto tabular-nums">{formatCost(p.cost)}</span>
+                <span className="w-10 text-right text-xs text-muted tabular-nums">
+                  {total > 0 ? Math.round((p.cost / total) * 100) : 0}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <dl className="grid grid-cols-3 gap-4">
+        <Tile label="Requests" value={formatWhole(totals.requests)} />
+        <Tile label="Sessions" value={formatWhole(report.sessions)} />
+        <Tile label="Per session" value={report.sessions > 0 ? formatCost(totals.cost / report.sessions) : '–'} />
       </dl>
-    </section>
+    </div>
+  );
+}
+
+/** One figure of the summary, on a tile of its own. */
+function Tile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-lg border border-border px-5 py-3.5">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="text-xl font-semibold tracking-[-0.01em] tabular-nums">{value}</dd>
+    </div>
   );
 }
 
 function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 px-5 py-3">
+    <div className="flex items-baseline justify-between gap-2">
       <dt className="text-xs text-muted">{label}</dt>
       <dd className="font-medium tabular-nums">{value}</dd>
     </div>
