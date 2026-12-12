@@ -5,7 +5,6 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
-  CircleCheck,
   CircleDashed,
   CircleDot,
   Columns3,
@@ -17,16 +16,15 @@ import {
   Keyboard,
   Layers,
   List,
-  ListChecks,
   ListFilter,
   MessageSquare,
   Plus,
   Search,
+  Shirt,
   SignalHigh,
   Shapes,
   SquareStack,
   Tag,
-  Timer,
   User,
   X,
 } from 'lucide-react';
@@ -46,6 +44,7 @@ import {
   type CardField,
   type Project,
   type SharedClaim,
+  type NewTask,
   type Task,
   type TaskFilter,
   type TaskGroupBy,
@@ -58,25 +57,23 @@ import { optimistic } from '@/lib/optimistic';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import type { TaskAgent } from '@/lib/taskAgents';
 import {
-  ESTIMATES,
   PRIORITIES,
   STATUSES,
   TASK_TYPES,
-  checklist,
   dueLabel,
-  estimateOf,
-  estimateTotal,
   filterCount,
-  formatDuration,
+  formatPoints,
   keyOf,
   matches,
-  progress,
+  pointsTotal,
   servicesOf,
   shownServices,
+  sizeOf,
   taskFields,
   typeOf,
   versionsOf,
   wipLimit,
+  workProgress,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
@@ -101,11 +98,14 @@ import {
   CardDisplayContext,
   CardFieldsButton,
   DEFAULT_CARD_FIELDS,
+  ProgressEdge,
   cardFieldsOf,
+  sizeItems,
   useCardDisplay,
   useTaskAgents,
   useTaskMenu,
 } from './TaskCardParts';
+import { TaskCreate } from './TaskCreate';
 import { openBlockers } from './TaskLinks';
 import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
@@ -157,22 +157,43 @@ export function TaskBoard({
   project,
   actions,
   onOpenSession,
+  newTaskRequest,
+  onNewTaskTaken,
 }: Props & {
   /** Opens a session's folder (null: the project's) where its agent runs. */
   onOpenSession?: (path: string | null) => void;
+  /** The command palette asked for a new task: the board opens the dialog and says it took the request. */
+  newTaskRequest?: boolean;
+  onNewTaskTaken?: () => void;
 }) {
   const shared = useShared(project);
   const readOnly = readOnlyOf(project, shared);
   return (
     <SharedContext value={{ state: shared, readOnly }}>
       <AssigneesProvider project={project}>
-        <Board project={project} actions={actions} onOpenSession={onOpenSession} />
+        <Board
+          project={project}
+          actions={actions}
+          onOpenSession={onOpenSession}
+          newTaskRequest={newTaskRequest}
+          onNewTaskTaken={onNewTaskTaken}
+        />
       </AssigneesProvider>
     </SharedContext>
   );
 }
 
-function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (path: string | null) => void }) {
+function Board({
+  project,
+  actions,
+  onOpenSession,
+  newTaskRequest,
+  onNewTaskTaken,
+}: Props & {
+  onOpenSession?: (path: string | null) => void;
+  newTaskRequest?: boolean;
+  onNewTaskTaken?: () => void;
+}) {
   // Loads the bots once for the cards' assignees (they read them from the cache).
   useBots();
   const readOnly = useReadOnly();
@@ -270,13 +291,20 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
         })),
   );
 
-  // New task (the toolbar's button, or C): a title field in the first lane's Todo column, or the list's group.
-  const [newTask, setNewTask] = useState(0);
-  function addTask() {
+  // New task (the toolbar's button, C, a column's or group's +, ⌘K): the creation dialog, from the status it was
+  // asked from, else Todo.
+  const [creating, setCreating] = useState<Omit<NewTask, 'title'> | null>(null);
+  function addTask(defaults: Omit<NewTask, 'title'> = {}) {
     if (readOnly) return;
-    fold('todo', false);
-    setNewTask((n) => n + 1);
+    setCreating(defaults);
   }
+  // ⌘K's New task, from any tab: the request is taken once.
+  useEffect(() => {
+    if (!newTaskRequest) return;
+    addTask();
+    onNewTaskTaken?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when asked
+  }, [newTaskRequest]);
   // Once cards run under the column headers, the headers float on glass. Without lanes each column scrolls on its own
   // and knows it; with lanes the board scrolls as a whole, and this says so for all of them.
   const [scrolled, setScrolled] = useState(false);
@@ -322,7 +350,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
 
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target;
-    if (open) return;
+    if (open || creating) return;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const key = event.key;
     if (event.metaKey || event.ctrlKey) {
@@ -417,7 +445,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
         { label: 'No priority', onSelect: () => void apply({ priority: null })() },
       ]);
     } else if (key === 'e') {
-      menu(estimateItems((estimateMinutes) => void apply({ estimateMinutes })()));
+      menu(sizeItems((size) => void apply({ size })()));
     } else if (key === 't') {
       menu(
         TASK_TYPES.map((t) => ({
@@ -489,7 +517,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
       onFold={(on) => fold(status.id, on)}
       scrolled={scrolled}
       ownScroll={!laned}
-      newTask={lane.id === laneList[0]?.id && status.id === 'todo' ? newTask : 0}
+      onNewTask={readOnly ? null : () => addTask({ status: status.id })}
       project={project}
       actions={actions}
       lane={lane.id}
@@ -522,7 +550,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
           changed={changed}
           onSelect={select}
           onChange={change}
-          onNewTask={readOnly ? null : addTask}
+          onNewTask={readOnly ? null : () => addTask()}
         />
         {draft.layout === 'list' ? (
           <TaskList
@@ -531,7 +559,7 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
             tasks={boardTasks}
             groupBy={draft.groupBy}
             onOpen={setOpenId}
-            newTask={newTask}
+            onNewTask={readOnly ? null : addTask}
           />
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
@@ -577,9 +605,9 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
                           {lane.icon}
                           {lane.label}
                           <span className="num font-normal text-faint">{lane.tasks.length}</span>
-                          {estimateTotal(lane.tasks, project.tasks) !== null && (
-                            <span className="num font-normal text-faint">
-                              {formatDuration(estimateTotal(lane.tasks, project.tasks) ?? 0)}
+                          {pointsTotal(lane.tasks, project.tasks) !== null && (
+                            <span className="num font-normal text-faint" title="Sizes as points, with the sub-tasks">
+                              {formatPoints(pointsTotal(lane.tasks, project.tasks) ?? 0)}
                             </span>
                           )}
                         </button>
@@ -610,6 +638,18 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
             )}
           </div>
         )}
+        {creating && (
+          <TaskCreate
+            project={project}
+            actions={actions}
+            defaults={creating}
+            onOpen={setOpenId}
+            onClose={() => {
+              setCreating(null);
+              region.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
         {open && (
           <TaskModal
             key={open.id}
@@ -626,15 +666,6 @@ function Board({ project, actions, onOpenSession }: Props & { onOpenSession?: (p
       </div>
     </CardDisplayContext>
   );
-}
-
-/** The estimates a task can be given, as menu items, in minutes. */
-export function estimateItems(onPick: (estimate: number | null) => void): MenuItem[] {
-  return [
-    ...ESTIMATES.map((n) => ({ label: formatDuration(n), onSelect: () => onPick(n) })),
-    'separator',
-    { label: 'No estimate', onSelect: () => onPick(null) },
-  ];
 }
 
 /** Views, search, filters, layout and grouping, above the tasks. */
@@ -868,7 +899,7 @@ function Toolbar({
       row('Status', 's'),
       row('Priority', 'p'),
       row('Type', 't'),
-      row('Estimate', 'e'),
+      row('Size', 'e'),
       row('Assignees', 'a'),
       'separator',
       row('Copy the key', '⌘C'),
@@ -1112,8 +1143,8 @@ type ColumnProps = Props & {
   scrolled: boolean;
   /** The column scrolls on its own, under its header (a board without lanes). */
   ownScroll: boolean;
-  /** Asks for the title field when it changes (the toolbar's New task); 0 never does. */
-  newTask: number;
+  /** Opens the creation dialog on this column's status; null on a board that takes no change. */
+  onNewTask: (() => void) | null;
   onOpen: (id: string) => void;
   onDragStart: (id: string) => void;
   onDragOver: (drop: Drop) => void;
@@ -1137,20 +1168,14 @@ function Column({
   onFold,
   scrolled,
   ownScroll,
-  newTask,
+  onNewTask,
   onCardClick,
   ...handlers
 }: ColumnProps) {
   const list = useRef<HTMLUListElement>(null);
-  const [adding, setAdding] = useState(false);
   // Its own cards run under its header.
   const [underHeader, setUnderHeader] = useState(false);
   const glass = ownScroll ? underHeader : scrolled;
-  const [asked, setAsked] = useState(newTask);
-  if (asked !== newTask) {
-    setAsked(newTask);
-    if (newTask > 0) setAdding(true);
-  }
   const { openMenu } = useOverlay();
   const readOnly = useReadOnly();
   const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: handlers.onOpen });
@@ -1175,7 +1200,7 @@ function Column({
   const limit = wipLimit(project, status);
   const total = project.tasks.filter((t) => t.status === status && t.parentId === null && !t.archived).length;
   const over = limit !== null && total > limit && tasks.length > 0;
-  const estimate = estimateTotal(tasks, project.tasks);
+  const points = pointsTotal(tasks, project.tasks);
   function columnMenu(event: MouseEvent) {
     event.preventDefault();
     const raw = project.settings?.['board.wipLimits'];
@@ -1189,7 +1214,7 @@ function Column({
       });
     };
     openMenu(event, [
-      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => setAdding(true) }]),
+      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => onNewTask?.() }]),
       { label: 'Fold the column', icon: FoldHorizontal, onSelect: () => onFold(true) },
       'separator',
       {
@@ -1275,9 +1300,9 @@ function Column({
         <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
         <span className="min-w-0 truncate font-semibold">{label}</span>
         {count}
-        {estimate !== null && (
-          <span className="num shrink-0 whitespace-nowrap text-faint" title="Estimated, with the sub-tasks">
-            {formatDuration(estimate)}
+        {points !== null && (
+          <span className="num shrink-0 whitespace-nowrap text-faint" title="Sizes as points, with the sub-tasks">
+            {formatPoints(points)}
           </span>
         )}
         <span className="flex-1" />
@@ -1290,8 +1315,8 @@ function Column({
         >
           <Ellipsis />
         </IconButton>
-        {!readOnly && (
-          <IconButton label={`Add a task to ${label}`} size="sm" onClick={() => setAdding(true)}>
+        {onNewTask && (
+          <IconButton label={`Add a task to ${label}`} size="sm" onClick={onNewTask}>
             <Plus />
           </IconButton>
         )}
@@ -1317,12 +1342,6 @@ function Column({
         ))}
         {drop && drop.beforeId === null && indicator}
       </ul>
-      {!readOnly && adding && (
-        <NewTaskInput
-          onSubmit={(title) => actions.createTask(project.id, { title, status })}
-          onDone={() => setAdding(false)}
-        />
-      )}
     </section>
   );
 }
@@ -1392,14 +1411,13 @@ function Card({
   const services = servicesOf(project, task);
   const service = services[0];
   const people = useTaskAssignees(project, task);
-  const { done, total } = progress(project.tasks, task.id);
-  const estimate = estimateOf(project.tasks, task).total;
+  const size = sizeOf(project.tasks, task);
   const due = dueLabel(task);
-  const list = checklist(task.description);
   const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
   const claim = useClaim(task.id);
   const { fields, agentsOf } = useCardDisplay();
   const show = (field: CardField) => fields.has(field);
+  const progress = workProgress(project.tasks, task, { subTasks: show('subTasks'), checklist: show('checklist') });
   const agents = show('agents') ? agentsOf(task.id) : [];
   const comments = task.comments?.length ?? 0;
   const tags = show('tags') ? (task.tags ?? []) : [];
@@ -1424,32 +1442,12 @@ function Card({
         {due.text}
       </span>
     ),
-    show('estimate') && estimate ? (
-      <span key="estimate" className={CHIP} title={total > 0 ? 'Estimated, with the sub-tasks' : 'Estimated'}>
-        <Timer />
-        <span className="num">{formatDuration(estimate)}</span>
+    show('estimate') && size.points !== null ? (
+      <span key="estimate" className={CHIP} title={sizeTitle(size)}>
+        <Shirt />
+        <span className="num">{size.own ?? formatPoints(size.points)}</span>
       </span>
     ) : null,
-    show('subTasks') && total > 0 && (
-      <span
-        key="subTasks"
-        className={`${CHIP} ${done === total ? 'bg-success/10 text-success' : ''}`}
-        title={`${done} of ${total} sub-tasks done`}
-      >
-        <CircleCheck />
-        <span className="num">
-          {done}/{total}
-        </span>
-      </span>
-    ),
-    show('checklist') && list.total > 0 && (
-      <span key="checklist" className={CHIP} title="Checklist items done">
-        <ListChecks />
-        <span className="num">
-          {list.done}/{list.total}
-        </span>
-      </span>
-    ),
     show('version') && task.version && (
       <span key="version" className={CHIP} title="Version">
         <Tag />
@@ -1543,8 +1541,15 @@ function Card({
       {claim && <ClaimChip claim={claim} />}
       {chips.length > 0 && <span className="flex flex-wrap gap-1">{chips}</span>}
       {agents.length > 0 && <AgentLine agents={agents} />}
+      <ProgressEdge progress={progress} />
     </div>
   );
+}
+
+/** What a size chip says on hover: the size, and the points with the sub-tasks when they add some. */
+export function sizeTitle(size: ReturnType<typeof sizeOf>): string {
+  const own = size.own ? `Size ${size.own}` : 'No size of its own';
+  return size.fromSubTasks && size.points !== null ? `${own}, ${formatPoints(size.points)} with its sub-tasks` : own;
 }
 
 /** A title field that creates one task per Enter and stays open for the next; Escape or leaving it empty closes it. */

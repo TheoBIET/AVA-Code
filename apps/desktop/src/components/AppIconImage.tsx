@@ -2,68 +2,71 @@ import { Check, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { useAppearance } from '@/lib/appearance';
-import {
-  type AppIcon,
-  type AvaRecipe,
-  BACKGROUND_PREFIX,
-  appIconUrl,
-  groundImage,
-  useGeneratedGrounds,
-  useResolvedAppIcon,
-} from '@/lib/appIcon';
-import { avaRecipeOf, avaUrl, isKitBackground, outlineMask, useAvaParts } from '@/lib/avaIcon';
+import { type AppIconChoice, type AvaRecipe, BACKGROUND_PREFIX, groundImage, useGeneratedGrounds } from '@/lib/appIcon';
+import { MASK, avaLayers, avaRecipeOf, isKitBackground } from '@/lib/avaIcon';
 
-/** Keep the image outside the SVG: browsers do not load external images inside an SVG img. */
-export function AppIconImage({ icon, className = '' }: { icon: AppIcon; className?: string }) {
-  return (
-    <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
-      {icon.image && (
-        <img
-          src={icon.image}
-          alt=""
-          draggable={false}
-          className="absolute inset-[9.765625%] size-[80.46875%] rounded-[22.45%] object-cover"
-        />
-      )}
-      <img src={appIconUrl(icon, !!icon.image)} alt="" draggable={false} className="relative size-full max-w-none" />
-    </span>
-  );
-}
+/** Where a kit's 1024 canvas goes in an icon: the macOS grid, an 824 square with a 100 margin. */
+const GRID = 'absolute inset-[9.765625%] size-[80.46875%] max-w-none';
 
 /** AVA put together from the kit's parts; a picture ground (gallery, generated) is an image under it, cut the same. */
 export function AvaIconImage({ recipe, className = '' }: { recipe: AvaRecipe; className?: string }) {
-  const parts = useAvaParts();
   const { background } = recipe;
   useGeneratedGrounds(background.startsWith(BACKGROUND_PREFIX));
-  const image = isKitBackground(background) ? undefined : groundImage(background);
+  const image = isKitBackground(recipe) ? undefined : groundImage(background);
   return (
     <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
-      {parts && image && (
+      {image && MASK && (
         <img
           src={image}
           alt=""
           draggable={false}
-          style={{ maskImage: outlineMask(parts), maskSize: '100% 100%' }}
-          className="absolute inset-[9.765625%] size-[80.46875%] object-cover"
+          style={{ maskImage: `url("${MASK}")`, maskSize: '100% 100%' }}
+          className={`${GRID} object-cover`}
         />
       )}
-      {parts && (
-        <img src={avaUrl(recipe, parts, !!image)} alt="" draggable={false} className="relative size-full max-w-none" />
-      )}
+      {avaLayers(recipe).map((url) => (
+        <img key={url} src={url} alt="" draggable={false} className={GRID} />
+      ))}
     </span>
   );
+}
+
+/** A square window on the kit's 1024 canvas: its centre and side, as fractions of the canvas. */
+export type Crop = { x: number; y: number; size: number };
+
+/**
+ * Pictures of the kit (aligned layers on one canvas, bottom to top) cut to a `crop`, to show a part on its own: the
+ * face, a hat, a ground. The layers sit on the canvas itself, without the macOS margin an icon has.
+ */
+export function CropImage({ layers, crop, className = '' }: { layers: string[]; crop: Crop; className?: string }) {
+  const { x, y, size } = crop;
+  return (
+    <span aria-hidden="true" className={`relative block shrink-0 overflow-hidden ${className}`}>
+      <span
+        className="absolute block aspect-square"
+        style={{
+          width: `${100 / size}%`,
+          left: `${(-(x - size / 2) / size) * 100}%`,
+          top: `${(-(y - size / 2) / size) * 100}%`,
+        }}
+      >
+        {layers.map((url) => (
+          <img key={url} src={url} alt="" draggable={false} className="absolute inset-0 size-full max-w-none" />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/** The icon a choice names, put together from the kit. */
+export function ChoiceImage({ choice, className = '' }: { choice: AppIconChoice; className?: string }) {
+  return <AvaIconImage recipe={avaRecipeOf(choice)} className={className} />;
 }
 
 /** The selected Dock artwork in About and update notices, including custom backgrounds and AVA. */
 export function SelectedAppIcon({ className = '' }: { className?: string }) {
   const [appearance] = useAppearance();
-  const icon = useResolvedAppIcon(appearance.appIcon);
-  const recipe = avaRecipeOf(appearance.appIcon);
-  return recipe ? (
-    <AvaIconImage recipe={recipe} className={className} />
-  ) : (
-    <AppIconImage icon={icon} className={className} />
-  );
+  return <ChoiceImage choice={appearance.appIcon} className={className} />;
 }
 
 /**
@@ -86,7 +89,7 @@ export function IconChoice({
   children: ReactNode;
 }) {
   return (
-    <div className="group relative w-[72px]">
+    <div className="group relative mx-auto w-[72px]">
       <button
         type="button"
         role={checkbox ? 'checkbox' : 'radio'}

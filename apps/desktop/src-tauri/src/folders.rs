@@ -7,6 +7,7 @@ use std::process::Command;
 use tauri::State;
 
 use crate::agents;
+use crate::logging::LogErr;
 use uuid::Uuid;
 
 use crate::projects::{find, now};
@@ -53,7 +54,7 @@ pub fn detect_paths(store: &Store) {
         return;
     }
     // Only the paths and the clones are taken: the rest may have changed meanwhile.
-    let _ = store.write(|d| {
+    let saved = store.write(|d| {
         for project in d.projects.iter_mut() {
             let Some(done) = located.iter().find(|p| p.id == project.id) else {
                 continue;
@@ -70,6 +71,7 @@ pub fn detect_paths(store: &Store) {
         }
         Ok(())
     });
+    saved.log_err("could not save the projects' folders");
 }
 
 /// Asks for the project's folder with the system's folder picker; keeps the current one when cancelled.
@@ -184,6 +186,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             .map(|w| w.packages.iter().map(|m| m.path.clone()).collect())
             .unwrap_or_default();
         project.services.push(Service {
+            extra: Default::default(),
             id: service_id.clone(),
             name,
             repo: Some(repo),
@@ -407,6 +410,7 @@ mod tests {
 
     fn project(name: &str, website: Option<&str>) -> Project {
         Project {
+            extra: Default::default(),
             id: "p".into(),
             name: name.into(),
             description: String::new(),
@@ -436,6 +440,7 @@ mod tests {
             repo_focus: None,
             parent_folder: false,
             cloudflare_zone_id: None,
+            tab_layout: None,
         }
     }
 
@@ -474,6 +479,7 @@ mod tests {
         ];
         let mut matepedia = project("Wiki", None);
         matepedia.services.push(crate::store::Service {
+            extra: Default::default(),
             id: "s".into(),
             name: "web".into(),
             repo: Some(repo("TheoBIET/matepedia")),

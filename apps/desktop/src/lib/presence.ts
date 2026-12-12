@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { useSettingsFile } from './appearance';
+import { appIconOf, presenceImage } from './avaIcon';
 import { useProblems } from './diagnostics';
 import { version } from './updates';
 
@@ -9,7 +10,7 @@ import { version } from './updates';
  * Discord Rich Presence, as vscord does it for VS Code: the project, the file and the session one works on show on
  * one's Discord profile. Every part is a template in settings.json (`discord.*`); placeholders in braces:
  * {project} {session} {branch} {file} {file_name} {file_extension} {folder} {language} {line} {column} {problems}
- * {errors} {warnings} {view} {agent} {app} {lang} {language_icon} {file_size} {total_lines}, and vscord's names for
+ * {errors} {warnings} {view} {agent} {app} {app_icon} {lang} {language_icon} {file_size} {total_lines}, and vscord's names for
  * the same things: {current_line} {current_column} {line_count} {problems_count} {git_repo} {git_owner} {a_lang}…
  */
 
@@ -76,7 +77,6 @@ function useActivity() {
 
 /** vscord's icons (MIT): one PNG per language or tool, which Discord shows from a link. */
 const ICONS = 'https://raw.githubusercontent.com/leonardssh/vscord/main/assets/icons';
-const LOGO = 'https://raw.githubusercontent.com/TheoBIET/AVA-Code/main/apps/desktop/brand/logo-1024.png';
 
 /** A file's icon among vscord's, by its name first (package.json, Cargo.toml…), then its extension. */
 const ICON_NAMES: [RegExp, string][] = [
@@ -218,14 +218,15 @@ export const PRESENCE_DEFAULTS: Record<string, string | number | boolean | strin
   'discord.state.home': '',
   'discord.details.idle': 'Idle',
   'discord.state.idle': '{project}',
-  'discord.largeImage': LOGO,
+  // AVA as picked in Settings › Appearance (its preset; the original AVA for one of your own).
+  'discord.largeImage': '{app_icon}',
   'discord.largeImageText': '{app}',
   // Per situation, over the two above: editing, viewing, terminal, agent, browser, project, home, idle.
   'discord.largeImage.editing': '{language_icon}',
   'discord.largeImageText.editing': 'Editing a {language} file',
   'discord.largeImage.viewing': '{language_icon}',
   'discord.largeImageText.viewing': 'Reading a {language} file',
-  'discord.smallImage': LOGO,
+  'discord.smallImage': '{app_icon}',
   'discord.smallImageText': '{app}',
   'discord.smallImage.idle': `${ICONS}/idle.png`,
   'discord.smallImageText.idle': 'Away',
@@ -345,6 +346,7 @@ export function usePresence() {
       const lang = now.language ?? '';
       const folder = privacy ? '' : (now.file?.split('/').slice(-2, -1)[0] ?? '');
       const placeholders: Record<string, string> = {
+        app_icon: presenceImage(appIconOf(values.appIcon)),
         project: privacy ? 'a project' : (now.project ?? ''),
         session: privacy ? '' : (now.session ?? ''),
         branch: privacy ? '' : (now.branch ?? ''),

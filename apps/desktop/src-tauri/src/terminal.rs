@@ -19,6 +19,8 @@ struct Terminal {
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
+    /// The folder it was opened in.
+    cwd: String,
 }
 
 #[derive(Default)]
@@ -28,6 +30,12 @@ pub struct Terminals {
 }
 
 impl Terminals {
+    /// The folders the open terminals started in.
+    pub(crate) fn cwds(&self) -> Vec<String> {
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.values().map(|t| t.cwd.clone()).collect()
+    }
+
     fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
@@ -75,15 +83,21 @@ impl AgentCommand {
     }
 }
 
-/// The variables every AVA process gets: the boards know which project an agent works in, which agent it is, which
-/// team member, and Claude Code connects to AVA as its IDE.
+/// The variables every AVA process gets: AVA's local token, the boards know which project an agent works in, which
+/// agent it is, which team member, and Claude Code connects to AVA as its IDE.
 fn ambient_env(
     app: &AppHandle,
     project_id: &str,
     kind: Option<crate::agents::AgentKind>,
     member: Option<&str>,
 ) -> Vec<crate::agents::EnvChange> {
-    let mut env = vec![(crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned()))];
+    let mut env = vec![
+        (
+            crate::board::TOKEN_VARIABLE.to_owned(),
+            Some(crate::board::token().to_owned()),
+        ),
+        (crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned())),
+    ];
     if let Some(kind) = kind {
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
     }
@@ -160,7 +174,7 @@ pub(crate) fn agent_command(
             |dir| std::path::Path::new(dir).join(".claude.json"),
         );
     let mut command = command;
-    let launch_args = match &launch {
+    let mut launch_args = match &launch {
         Some(launch) => {
             let args = launch.args(&claude_json);
             launch.prompt_first(&mut command);
@@ -171,7 +185,7 @@ pub(crate) fn agent_command(
     };
     // Claude Code knows the project's memory, and may read and write it (a member gets its own folders instead). Its
     // settings file is in the account's folder, or next to `~/.claude` for the default account.
-    let memory = if kind == crate::agents::AgentKind::Claude
+    let mut memory = if kind == crate::agents::AgentKind::Claude
         && launch.is_none()
         && let Some(settings) = app.try_state::<crate::user_settings::SettingsPath>()
     {
@@ -179,6 +193,24 @@ pub(crate) fn agent_command(
     } else {
         Vec::new()
     };
+    // Every agent is told where worktrees and scratch files go: the user's projects folder stays clean.
+    let rule = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| crate::sessions::placement_rule(p.path.as_deref(), &p.name))
+    });
+    if let Some(rule) = rule {
+        // Claude Code takes one system prompt: the memory's when that is the one it gets, else the rule's own.
+        let own = if launch_args.iter().any(|a| a == "--append-system-prompt") {
+            &mut launch_args
+        } else if memory.iter().any(|a| a == "--append-system-prompt") {
+            &mut memory
+        } else {
+            &mut launch_args
+        };
+        crate::sessions::with_placement_rule(kind, own, &rule);
+    }
     // Codex reads no `.mcp.json`: it gets the integrations' servers the project added on its command line.
     let mut codex = crate::board::codex_args(home.as_deref());
     if kind == crate::agents::AgentKind::Codex
@@ -336,6 +368,7 @@ pub fn terminal_open(
             writer,
             master: pair.master,
             child,
+            cwd: cwd.to_string_lossy().into_owned(),
         },
     );
 

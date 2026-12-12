@@ -17,8 +17,8 @@ premium. Precision and restraint are the ambition on every working screen.
 - **One accent.** Iris is for the one primary action of a view, focus, selection and what is live. States use mint,
   amber and coral, always with a word or an icon.
 - **Agents show who they are.** Wherever an agent appears, it is its `AgentMark`: its provider's logo, or the face of
-  the bot it runs as. Faces are for bots only; pets stay where pets are shown.
-- **Quiet at rest.** Only the caret and an agent waiting for you move on their own. What arrives may settle in once
+  the AVA of the bot it runs as (still when small, alive when there is room). AVAs are for bots and the companion only.
+- **Quiet at rest.** Only the caret, an agent waiting for you and AVA itself move on their own. What arrives may settle in once
   (see Motion), then stays still.
 
 ## Tokens
@@ -122,6 +122,10 @@ Glass 16 (`rounded-glass`), the Settings sheet and dialogs 22 (`rounded-sheet`),
 
 Short and small, never in the way; all of it off under reduced motion (only colour changes remain).
 
+- AVA is alive (`components/ava/AvaRig.tsx`), the one exception: it breathes, blinks, glances, hops now and then,
+  naps, and can be picked up and dropped (`Roamer`), on the launch screen, Home, the empty states and as the
+  companion. Transforms only, springs that settle, never jittery; under reduced motion it stands still.
+
 - Hover 120 ms colour; a press scales to .97 on a small spring (`press` utility, `--ease-spring`).
 - Menus and popovers lift in 260 ms (`animate-lift`: 4 px, scale .97, a little blur).
 - The Settings sheet rises in 340 ms (`animate-sheet`) and leaves in 150 ms (`animate-sheet-out`).
@@ -140,8 +144,8 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 ## The shell
 
 - **Sidebar**: a 248 px glass pane floating 8 px from the window's edges. From the top: the traffic lights' row with
-  **Home**, a labelled pill with the app icon picked in Appearance cut round (never one more squircle among the
-  projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
+  **Home**, a labelled pill with AVA, the character, alone, without a ground (the AVA picked in Appearance; never one
+  more squircle among the projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
   One size scale for every mark of the sidebar and the rail (`styles.css`, `MARK` in `SidebarSlot.tsx`): `mark-sm`,
   28 px on a 34 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
   list, the rings, the New project tile, you); `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus

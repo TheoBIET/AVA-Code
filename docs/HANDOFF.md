@@ -4,6 +4,11 @@
 
 ### Latest (December 2026)
 
+- Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
+  and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
+  and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already
+  made elsewhere show in the sessions list as "N worktrees outside ~/ava": `move_worktrees_into_ava` moves them with
+  `git worktree move` (locked ones and ones a terminal is open in stay, with why) and the sessions and tabs follow.
 - Linux (x86_64, for a tester on Ubuntu 24.04). Releases and branch builds have a `build-linux` job (ubuntu-22.04,
   `--bundles deb,appimage`, same signing key); the publish job adds `linux-x86_64` (AppImage), `-appimage` and `-deb`
   to latest.json. `tauri.linux.conf.json` holds the Linux bundle. macOS-only calls are gated with `cfg(target_os)`:
@@ -32,8 +37,8 @@
   on its task in its own session without switching the user's. A task given by Hermes or the orchestrator starts the
   member too, unless it already has a tab open. Each project with a folder has an **orchestrator** session: a
   terminal on main, `AVA_MEMBER_ID=orchestrator` (`Caller::orchestrator`, `bots::ORCHESTRATOR`), Claude in
-  `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it opens with the project
-  (`sessions.openOnProjectOpen`), comes back when closed, is not resumed after a restart (a fresh one starts), reads
+  `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it no longer opens by itself with the project (removed
+  2026-12-12: it left agents to resume in projects the user never opened) and is not resumed after a restart, reads
   the messages to it and to Hermes in its project, and writes to other boards as the links ("who writes where") allow.
   A card shows a member **stopped before finishing** when its session ended while its task is still in progress. A member cannot move a task to done
   unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says
@@ -54,8 +59,8 @@
 - Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
   kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
   from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
-  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: story points (`estimate`, summed per column and
-  group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
+  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: T-shirt sizes (`size`, XS to XL, summed as points
+  per column and group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
   for agents), a checklist read from the description's `- [ ]` list (`tasks::checklist` and `lib/tasks.ts`), WIP limits
   per column (`Project::settings["board.wipLimits"]`), filter and group by tag or member, swimlanes on the board (the
   Group button; a drop in a lane sets its priority, version or member) and board multi-select and keys (⌘/⇧-click,
@@ -141,8 +146,13 @@ Each project has two tabs. Overview holds the description and services. Tasks is
 levels deep at most (`tasks::MAX_DEPTH`, mirrored as `MAX_TASK_DEPTH`); it shows in its parent's side panel, not on the
 board. Removing a service unlinks its tasks; deleting a task deletes its sub-tasks.
 
-The app is named AVA Code; the logo is `apps/desktop/brand/logo.svg` (icons regenerated from `brand/logo-1024.png`
-with `pnpm tauri icon`). The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
+The app is named AVA Code; its icon is AVA, the character, in 3D: the kit in `src/assets/ava-icon-3d` (aligned WebP
+layers on one 1024 canvas: backgrounds, bodies, eyes, accessories by category with colour variants, presets), synced
+from the kit's PNGs with `node apps/desktop/scripts/sync-ava-3d.mjs <kit>`. The bundle icons come from the kit's
+`app-icon-1024.png` on the macOS grid (`pnpm tauri icon`); the Home button stacks the chosen AVA's layers without its
+ground; Discord shows the chosen preset's picture from `brand/presence/` (the original AVA for one of your own). The
+designer's 2D drawings stay in `brand/` as sources only. There is no other logo. A preset is saved as `3d:<id>`; the
+flat kit's old values load as the 3D AVA. The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
 
 A project's website is set on its overview; `website.rs` fetches the favicon (the largest touch icon or icon link,
 else `/favicon.ico`) once and stores it as a `data:` URL in `Project::icon`. The banner (`ProjectBanner`) is drawn from

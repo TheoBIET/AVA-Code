@@ -8,6 +8,7 @@ import {
   type Project,
   type Service,
   type ServiceIcon,
+  type ViewLayout,
   type Task,
   type TaskFields,
   type TaskView,
@@ -311,6 +312,13 @@ export function useProjects() {
         (p) => ({ ...p, banner }),
         () => api.setProjectBanner(projectId, banner),
       ),
+    setProjectTabs: (projectId: string, layout: ViewLayout | null) =>
+      mutate(
+        projectId,
+        'Couldn’t save the views',
+        (p) => ({ ...p, tabLayout: layout }),
+        () => api.setProjectTabs(projectId, layout),
+      ),
     setProjectLogo: (projectId: string, logo: ServiceIcon | null) =>
       mutate(
         projectId,
@@ -434,7 +442,7 @@ export function useProjects() {
         () => api.removeService(projectId, serviceId),
       ),
     createTask: (projectId: string, task: NewTask) => {
-      saysWhoTookIt({ status: task.status ?? 'todo', assignees: [] });
+      saysWhoTookIt({ status: task.status ?? 'todo', assignees: task.assignees ?? [] });
       return mutate(
         projectId,
         'Couldn’t create the task',
@@ -444,8 +452,13 @@ export function useProjects() {
           const created: Task = {
             id: temporaryId(),
             title: task.title.trim(),
-            description: '',
+            description: task.description ?? '',
             status: task.status ?? 'todo',
+            type: task.type ?? 'feature',
+            tags: task.tags ?? [],
+            assignees: task.assignees ?? [],
+            size: task.size ?? null,
+            number: Math.max(0, ...p.tasks.map((t) => t.number ?? 0)) + 1,
             serviceId: serviceIds[0] ?? null,
             serviceIds,
             parentId: parent?.id ?? null,

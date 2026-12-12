@@ -35,8 +35,18 @@ export type CommandId =
   | 'project9'
   | 'nextView'
   | 'previousView'
+  | 'view.1'
+  | 'view.2'
+  | 'view.3'
+  | 'view.4'
+  | 'view.5'
+  | 'view.6'
+  | 'view.7'
+  | 'view.8'
+  | 'view.9'
   | 'view.overview'
   | 'view.tasks'
+  | 'newTask'
   | 'view.sessions'
   | 'view.team'
   | 'view.room'
@@ -124,6 +134,26 @@ const projectSlots: Command[] = PROJECT_SLOTS.map((id, i) => ({
   hidden: true,
 }));
 
+/** ⌃1…⌃9: the 1st to 9th view of the sidebar, in the order the user gave it. */
+export const VIEW_SLOTS = [
+  'view.1',
+  'view.2',
+  'view.3',
+  'view.4',
+  'view.5',
+  'view.6',
+  'view.7',
+  'view.8',
+  'view.9',
+] as const satisfies CommandId[];
+
+const viewSlots: Command[] = VIEW_SLOTS.map((id, i) => ({
+  id,
+  label: `Show view ${i + 1} of the sidebar`,
+  group: 'Views',
+  keys: [`ctrl+${i + 1}`],
+}));
+
 export const COMMANDS: Command[] = [
   { id: 'palette', label: 'Search everything', group: 'General', keys: ['mod+k'], hidden: true },
   { id: 'quickOpen', label: 'Go to file…', group: 'Files', keys: ['mod+p'] },
@@ -140,15 +170,19 @@ export const COMMANDS: Command[] = [
   ...projectSlots,
   { id: 'nextView', label: 'Next tab', group: 'Views', keys: ['mod+shift+]', 'mod+alt+right'] },
   { id: 'previousView', label: 'Previous tab', group: 'Views', keys: ['mod+shift+[', 'mod+alt+left'] },
-  { id: 'view.overview', label: 'Show overview', group: 'Views', keys: ['ctrl+1'] },
-  { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: ['ctrl+2'] },
+  ...viewSlots,
+  // The views by name are the palette's (it lists the open project's), and have no keys of their own: kept so
+  // keybindings.json files naming them still work.
+  { id: 'view.overview', label: 'Show overview', group: 'Views', keys: [], hidden: true },
+  { id: 'view.tasks', label: 'Show tasks', group: 'Views', keys: [], hidden: true },
+  { id: 'newTask', label: 'New task', group: 'Views', keys: [] },
   // Sessions are in the sidebar now: kept so keybindings.json files naming it still work.
   { id: 'view.sessions', label: 'Show sessions', group: 'Views', keys: [], hidden: true },
-  { id: 'view.team', label: 'Show team', group: 'Views', keys: ['ctrl+3'] },
+  { id: 'view.team', label: 'Show team', group: 'Views', keys: [], hidden: true },
   { id: 'view.room', label: 'Show the room', group: 'Views', keys: [] },
-  { id: 'view.code', label: 'Show code', group: 'Views', keys: ['ctrl+4'] },
-  { id: 'view.skills', label: 'Show skills', group: 'Views', keys: ['ctrl+5'] },
-  { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: ['ctrl+6'] },
+  { id: 'view.code', label: 'Show code', group: 'Views', keys: [], hidden: true },
+  { id: 'view.skills', label: 'Show skills', group: 'Views', keys: [], hidden: true },
+  { id: 'view.mcp', label: 'Show MCP servers', group: 'Views', keys: [] },
   { id: 'toggleSessions', label: 'Show or hide sessions', group: 'Files', keys: ['ctrl+b'] },
   { id: 'newSession', label: 'New session…', group: 'Files', keys: [] },
   { id: 'importSessions', label: 'Bring in worktrees started outside AVA…', group: 'Files', keys: [] },
@@ -231,8 +265,11 @@ export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId)
   }, [ids, active]);
 }
 
+/** The fields of a key press the shortcuts read. */
+type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
+
 /** The key press as `mod+shift+k`; ⌘ and Ctrl both count as `mod`, and Ctrl alone as `ctrl` too. */
-function chords(event: KeyboardEvent): string[] {
+function chords(event: KeyPress): string[] {
   const key = KEYS[event.key] ?? (event.code.startsWith('Digit') ? event.code.slice(5) : event.key.toLowerCase());
   const shift = event.shiftKey ? 'shift+' : '';
   const alt = event.altKey ? 'alt+' : '';
@@ -353,7 +390,7 @@ export function useShortcuts() {
 }
 
 /** The command a key press runs, if any. */
-export function commandFor(event: KeyboardEvent): CommandId | null {
+export function commandFor(event: KeyPress): CommandId | null {
   // On a Mac, Alt changes the character: read the physical key for Alt chords.
   if (isMac && event.altKey && event.code.startsWith('Key')) {
     const key = event.code.slice(3).toLowerCase();

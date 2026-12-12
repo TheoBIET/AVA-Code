@@ -526,6 +526,7 @@ fn save_bot(app: &AppHandle, store: &Store, caller: &Caller, args: &Value, creat
                 role: bot.role.clone(),
                 emoji: bot.emoji.clone(),
                 avatar: bot.avatar.clone(),
+                ava: bot.ava.clone(),
                 color: bot.color.clone(),
                 description: bot.description.clone(),
                 instructions: bot.instructions.clone(),
@@ -703,7 +704,14 @@ fn claim(app: &AppHandle, store: &Store, caller: &Caller, project: Option<String
         Some(task_id.to_owned()),
         Some(title.clone()),
     );
-    Ok(format!("You have “{title}”."))
+    let note = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| board::missing_note(p, task_id, true, false))
+            .unwrap_or_default()
+    });
+    Ok(format!("You have “{title}”.{note}"))
 }
 
 /// The claim itself, in one write: the project, the member and the task's title.
@@ -1287,7 +1295,9 @@ mod tests {
                 priority: None,
                 version: None,
                 kind: None,
+                tags: Vec::new(),
                 starter: None,
+                ..Default::default()
             };
             tasks::create(p, task, 1, "you").unwrap();
         }

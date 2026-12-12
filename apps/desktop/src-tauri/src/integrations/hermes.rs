@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::catalog::{self, Entry};
 use super::{Result, global_value};
+use crate::logging::LogErr;
 use crate::store::Store;
 
 /// Reads and writes Hermes's `.env` and `config.yaml` (ruamel, so the rest of the file keeps its form). `read` prints
@@ -262,12 +263,13 @@ pub(crate) async fn sync(app: &AppHandle, id: &str) {
                 .is_ok()
         };
         if !done {
-            let _ = app.state::<Store>().write(|d| {
+            let saved = app.state::<Store>().write(|d| {
                 if !d.hermes_pending.contains(&pending) {
                     d.hermes_pending.push(pending);
                 }
                 Ok(())
             });
+            saved.log_err("could not save a pending Hermes change");
         }
     }
 }
@@ -293,8 +295,9 @@ fn apply(store: &Store, install: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// What waits for an install, now that it runs: the one-time migration, then the pending changes.
+/// What waits for an install, now that it runs: the one-time migrations, then the pending changes.
 pub(crate) fn catch_up(store: &Store, install: &str) {
+    refresh_vault(store, install);
     let waiting = store.read(|d| {
         !d.hermes_migrated.iter().any(|i| i == install) || d.hermes_pending.iter().any(|p| p.install == install)
     });
@@ -316,11 +319,27 @@ pub(crate) fn catch_up(store: &Store, install: &str) {
     });
     for item in pending {
         if apply(store, install, &item.id).is_ok() {
-            let _ = store.write(|d| {
+            let saved = store.write(|d| {
                 d.hermes_pending.retain(|p| p != &item);
                 Ok(())
             });
+            saved.log_err("could not save an applied Hermes change");
         }
+    }
+}
+
+/// Once per install: its vault made writable, with the current consolidation rules. Tried again after a failure.
+fn refresh_vault(store: &Store, install: &str) {
+    if store.read(|d| d.hermes_vaults_refreshed.iter().any(|i| i == install)) {
+        return;
+    }
+    let done = crate::hermes::docker_container(install).and_then(|c| crate::hermes::refresh_vault(&c));
+    if done.is_ok() {
+        let saved = store.write(|d| {
+            d.hermes_vaults_refreshed.push(install.to_owned());
+            Ok(())
+        });
+        saved.log_err("could not save a refreshed Hermes vault");
     }
 }
 

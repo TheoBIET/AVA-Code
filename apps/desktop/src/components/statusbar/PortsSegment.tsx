@@ -4,10 +4,11 @@ import { useState } from 'react';
 
 import { api, type Port, type Project } from '@/lib/api';
 import { groupByProject } from '@/lib/folders';
+import { useInterval } from '@/lib/interval';
 
 import { useOverlay } from '../Overlay';
 import { SkeletonList } from '../Skeleton';
-import { PanelHeader, Segment, useInterval } from './Segment';
+import { PanelHeader, Segment } from './Segment';
 
 /** The TCP ports your processes listen on, by project; a click opens the port in the browser. */
 export function PortsSegment({ projects }: { projects: Project[] }) {

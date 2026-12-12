@@ -21,8 +21,8 @@ import { newNotePath, ownedByHermes, projectSlug, resolveNote } from '@/lib/vaul
 
 import { FileIcon } from './FileExplorer';
 import { useHermesInstall } from './HermesView';
-import { MarkdownEditor } from './MarkdownEditor';
 import { HermesEntries, VAULT_KEY, VaultSyncBar } from './MemoryView';
+import { NoteEditor } from './NoteEditor';
 import { NotesPanel, NoteTree, noteMenu, useNotesPanel } from './NoteTree';
 import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
@@ -345,9 +345,9 @@ export function VaultView({ project }: { project?: string }) {
               {readOnly ? (
                 <HermesEntries text={open.text} />
               ) : (
-                <MarkdownEditor
-                  label={open.path}
-                  value={open.text}
+                <NoteEditor
+                  path={open.path}
+                  text={open.text}
                   onWikilink={(target) => void followLink(target)}
                   wikilinkExists={exists}
                   onSave={(text) => {

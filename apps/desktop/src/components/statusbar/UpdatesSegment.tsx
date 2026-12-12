@@ -2,10 +2,11 @@ import { ArrowDownToLine } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { type AgentKind, api, type CliUpdate } from '@/lib/api';
+import { useInterval } from '@/lib/interval';
 
 import { ProviderIcon } from '../ProviderIcon';
 import { Button } from '../ui';
-import { PanelHeader, Segment, useInterval } from './Segment';
+import { PanelHeader, Segment } from './Segment';
 
 /** Newer releases of the installed agents; each update runs the CLI's own `update` in Terminal. */
 export function UpdatesSegment() {

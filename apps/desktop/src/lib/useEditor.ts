@@ -1075,3 +1075,14 @@ function stored(key: string): Stored {
     return { tabs: [], active: null };
   }
 }
+
+/** A session's folder moved: its saved tabs (files, unsaved text) follow it under the new path. */
+export function moveTabs(projectId: string, from: string, to: string) {
+  for (const prefix of [`ava.editor.${projectId}:`, UNSAVED_PREFIX + `ava.editor.${projectId}:`]) {
+    const old = prefix + from;
+    const text = localStorage.getItem(old);
+    if (text === null) continue;
+    localStorage.setItem(prefix + to, text.split(from).join(to));
+    localStorage.removeItem(old);
+  }
+}

@@ -18,7 +18,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import DOMPurify from 'dompurify';
 
-import { api } from './api';
+import { api, logFailure } from './api';
 import { ideDiagnostics } from './native';
 
 /** The server a file talks to (`lsp.rs`), or the command that installs one. */
@@ -259,7 +259,9 @@ function clientFor(session: Extract<LspSession, { kind: 'ready' }>): LSPClient {
 
 /** The language server's support for a file: started if needed; null with the session when there is none. */
 export async function languageServer(projectId: string, path: string) {
-  const session = await api.lspStart(projectId, path).catch((): LspSession => ({ kind: 'none' }));
+  const session = await api
+    .lspStart(projectId, path)
+    .catch(logFailure<LspSession>('Couldn’t start the language server', { kind: 'none' }));
   if (session.kind !== 'ready' || !native) return { session, extension: null, uri: null };
   const client = clientFor(session);
   return { session, extension: client.plugin(session.fileUri, session.languageId), uri: session.fileUri };

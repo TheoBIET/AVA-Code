@@ -1,5 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -85,6 +86,10 @@ export function MarkdownEditor({
     };
   }, [value, onSave, onChange, onSubmit, submitOnEnter, onWikilink, wikilinkExists, onKeyDown, onCaret]);
 
+  // What the editor makes of the value it was given, which is not always written the same way (list indents, escapes):
+  // a field left as it was is not saved, so reading a note never rewrites it.
+  const untouched = useRef<string | null>(null);
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -93,6 +98,8 @@ export function MarkdownEditor({
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
+      // Without it the editor drops the tables of what it opens, and saves the text without them.
+      TableKit,
       Placeholder.configure({ placeholder }),
       Markdown,
     ],
@@ -149,7 +156,10 @@ export function MarkdownEditor({
         return true;
       },
     },
-    onUpdate: ({ editor: current }) => latest.current.onChange?.(withoutEmptyTasks(current.getMarkdown()).trim()),
+    onCreate: ({ editor: current }) => {
+      untouched.current = stored(current);
+    },
+    onUpdate: ({ editor: current }) => latest.current.onChange?.(stored(current)),
     onTransaction: ({ editor: current }) => {
       const report = latest.current.onCaret;
       if (!report) return;
@@ -157,11 +167,13 @@ export function MarkdownEditor({
       report($from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc'), $from.index(0) === 0);
     },
     onBlur: ({ editor: current }) => {
-      const markdown = withoutEmptyTasks(current.getMarkdown()).trim();
-      if (markdown === latest.current.value.trim()) return;
+      const markdown = stored(current);
+      if (markdown === latest.current.value.trim() || markdown === untouched.current) return;
+      untouched.current = markdown;
       void Promise.resolve(latest.current.onSave?.(markdown)).then((saved) => {
         if (saved === false) {
           current.commands.setContent(latest.current.value, { contentType: 'markdown', emitUpdate: false });
+          untouched.current = stored(current);
         }
       });
     },
@@ -173,8 +185,9 @@ export function MarkdownEditor({
 
   // A value set from outside (a message written by an agent, a field cleared): shown, unless it is what is typed.
   useEffect(() => {
-    if (withoutEmptyTasks(editor.getMarkdown()).trim() === value.trim()) return;
+    if (stored(editor) === value.trim()) return;
     editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+    untouched.current = stored(editor);
   }, [editor, value]);
 
   useEffect(() => {
@@ -187,6 +200,8 @@ export function MarkdownEditor({
 
   return <EditorContent editor={editor} />;
 }
+
+const stored = (editor: Editor) => withoutEmptyTasks(editor.getMarkdown()).trim();
 
 /**
  * The editor's Markdown as it should be stored. An empty task item serialises as `- [ ]`, which reads back as a bullet

@@ -11,6 +11,7 @@ use tauri::State;
 
 use super::catalog::{self, Entry};
 use super::{Result, Source, resolve};
+use crate::logging::LogErr;
 use crate::store::{Project, Store};
 
 const FILE: &str = ".mcp.json";
@@ -221,7 +222,7 @@ pub(crate) fn forget(store: &Store, project_ids: &[String], id: &str) -> Result<
 pub(crate) fn copy_untracked(root: &Path, worktree: &Path) {
     let file = root.join(FILE);
     if file.is_file() && !tracked(root) && !worktree.join(FILE).exists() {
-        let _ = std::fs::copy(&file, worktree.join(FILE));
+        std::fs::copy(&file, worktree.join(FILE)).log_err(format!("could not copy {FILE} to the session"));
     }
 }
 

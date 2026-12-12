@@ -12,7 +12,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
-import { COMMANDS, runCommand, shortcutLabel } from '@/lib/commands';
+import { COMMANDS, commandShortcut, runCommand, shortcutLabel, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
 import { openAbsolute } from '@/lib/lsp';
 import { recentFiles } from '@/lib/recent';
@@ -28,6 +28,7 @@ import { isStarted } from '@/lib/tasks';
 
 import { FileIcon } from './FileExplorer';
 import { ProjectLogo } from './ProjectLogo';
+import { PROJECT_TABS, type ProjectTab, useProjectViews } from './projectTabs';
 
 export type PaletteMode = 'all' | 'projects' | 'files' | 'tasks' | 'commands' | 'symbols' | 'workspace';
 
@@ -73,6 +74,7 @@ export function CommandPalette({
   current,
   onOpenProject,
   onOpenTask,
+  onOpenView,
   onOpenFile,
   onJoinShared,
   onClose,
@@ -82,6 +84,8 @@ export function CommandPalette({
   current: Project | null;
   onOpenProject: (id: string) => void;
   onOpenTask: (projectId: string) => void;
+  /** A view of the open project, hidden from its sidebar or not. */
+  onOpenView: (tab: ProjectTab) => void;
   onOpenFile: (path: string, line?: number) => void;
   /** A shared project's link pasted in the field: the join dialog, with that link. */
   onJoinShared: (link: string) => void;
@@ -95,6 +99,7 @@ export function CommandPalette({
   const [symbols, setSymbols] = useState<FileSymbol[]>([]);
   const [found, setFound] = useState<WorkspaceSymbol[]>([]);
   const [view] = useState(focusedEditor);
+  const views = useProjectViews(current);
   const list = useRef<HTMLDivElement>(null);
 
   // ⇧⌘O: the focused file's symbols.
@@ -202,8 +207,23 @@ export function CommandPalette({
         });
       }
     }
+    // The open project's views by name, hidden ones too, with the shortcut of those the sidebar lists.
+    const listed = views.filter((v) => v.shown);
+    for (const slot of current ? views : []) {
+      const tab = PROJECT_TABS.find((t) => t.id === slot.id);
+      if (!tab) continue;
+      const key = VIEW_SLOTS[listed.findIndex((v) => v.id === slot.id)];
+      all.push({
+        key: `v:${slot.id}`,
+        group: 'commands',
+        label: `Show ${tab.label}`,
+        hint: key ? commandShortcut(key) : undefined,
+        icon: <TileIcon icon={tab.icon ?? SquareSlash} />,
+        run: () => onOpenView(slot.id),
+      });
+    }
     for (const command of COMMANDS) {
-      if (command.hidden) continue;
+      if (command.hidden || (VIEW_SLOTS as readonly string[]).includes(command.id)) continue;
       if (!current && ['Views', 'Files', 'Editor'].includes(command.group)) continue;
       all.push({
         key: `c:${command.id}`,
@@ -215,7 +235,20 @@ export function CommandPalette({
       });
     }
     return all;
-  }, [projects, files, recent, symbols, found, view, current, onOpenProject, onOpenFile, onOpenTask]);
+  }, [
+    projects,
+    files,
+    recent,
+    symbols,
+    found,
+    view,
+    views,
+    current,
+    onOpenProject,
+    onOpenFile,
+    onOpenTask,
+    onOpenView,
+  ]);
 
   // `name:42` opens the file at that line.
   const asked = /^(.*?):(\d+)(?::\d+)?$/.exec(query.trim());

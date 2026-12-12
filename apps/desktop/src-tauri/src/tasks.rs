@@ -10,7 +10,7 @@ use crate::store::{Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
 
-/// The longest estimate a task can have, in minutes: 1000 hours.
+/// The longest duration `duration` reads, in minutes: 1000 hours.
 pub const MAX_ESTIMATE: u32 = 1000 * 60;
 
 /// How many levels of sub-tasks a board task can have: sub-tasks, and their own sub-tasks.
@@ -30,6 +30,72 @@ pub enum Status {
     InReview,
     WaitingForMerge,
     Done,
+}
+
+/// How big a task is, as a T-shirt size. Estimates in time (minutes, and story points before them) become sizes once,
+/// on load (`Size::of_minutes`): XS up to 30 minutes, S up to 2 hours, M up to a day (8 hours), L up to 3 days
+/// (24 hours), XL beyond. A parent's sizes add up as points (`Size::points`, `total_points`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Size {
+    #[serde(rename = "XS")]
+    Xs,
+    S,
+    M,
+    L,
+    #[serde(rename = "XL")]
+    Xl,
+}
+
+impl Size {
+    /// The size of a time estimate.
+    pub fn of_minutes(minutes: u32) -> Self {
+        match minutes {
+            0..=30 => Self::Xs,
+            31..=120 => Self::S,
+            121..=480 => Self::M,
+            481..=1440 => Self::L,
+            _ => Self::Xl,
+        }
+    }
+
+    /// What a size counts for in a parent's total: 1, 2, 3, 5, 8.
+    pub fn points(self) -> u32 {
+        match self {
+            Self::Xs => 1,
+            Self::S => 2,
+            Self::M => 3,
+            Self::L => 5,
+            Self::Xl => 8,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Xs => "XS",
+            Self::S => "S",
+            Self::M => "M",
+            Self::L => "L",
+            Self::Xl => "XL",
+        }
+    }
+
+    /// A size as people write it: `xs`, `M`, `small`, `extra large`…
+    pub fn parse(text: &str) -> Option<Self> {
+        let t: String = text
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphabetic())
+            .collect();
+        match t.as_str() {
+            "xs" | "extrasmall" | "tiny" => Some(Self::Xs),
+            "s" | "small" => Some(Self::S),
+            "m" | "medium" => Some(Self::M),
+            "l" | "large" => Some(Self::L),
+            "xl" | "extralarge" | "huge" => Some(Self::Xl),
+            _ => None,
+        }
+    }
 }
 
 /// What kind of work a task is.
@@ -103,10 +169,14 @@ pub struct Task {
     /// The GitHub logins AVA has already assigned from the pull request: one removed since is not added back.
     #[serde(default)]
     pub github_people: Vec<String>,
-    /// How long it should take, in minutes; a parent's sub-tasks add theirs on top (`total_estimate`).
-    #[serde(default, rename = "estimateMinutes")]
-    pub estimate: Option<u32>,
-    /// The story points of files from before estimates were time: read into `estimate` at start, never written.
+    /// How big it is; a parent's sub-tasks add theirs on top, as points (`total_points`). Always written, `null` for
+    /// none: a shared task whose `size` was never written takes it from an older AVA's estimate (`from_value`).
+    #[serde(default)]
+    pub size: Option<Size>,
+    /// The time estimate of files and older AVAs from before sizes, in minutes: read into `size`, never written.
+    #[serde(default, rename = "estimateMinutes", skip_serializing)]
+    pub minutes: Option<u32>,
+    /// The story points of files from before estimates were time: read into `size`, never written.
     #[serde(default, rename = "estimate", skip_serializing)]
     pub points: Option<u32>,
     /// Its number in the project, for its key (`STO-12`); 0 until numbered.
@@ -117,6 +187,10 @@ pub struct Task {
     /// What happened to the task, oldest first: who changed what, from what to what.
     #[serde(default)]
     pub activity: Vec<Activity>,
+    /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
+    /// never drops them.
+    #[serde(flatten)]
+    pub extra: crate::store::Unknown,
 }
 
 /// Who acts on a task: the user in AVA, or an agent through the boards MCP server.
@@ -141,7 +215,8 @@ pub struct Activity {
     /// `you`, `agent` or `agent/claude` here; on a shared board, the GitHub login: `theo`, `theo/claude`.
     pub actor: String,
     /// `created`, `status`, `type`, `priority`, `title`, `version`, `due`, `pullRequest`, `issue`, `tags`, `assignees`
-    /// (ids, comma-separated), `timeEstimate` (minutes; `estimate` in story points before), `archived`, `restored`, `commented`.
+    /// (ids, comma-separated), `size` (XS to XL; `timeEstimate` in minutes and `estimate` in story points before),
+    /// `archived`, `restored`, `commented`.
     pub action: String,
     #[serde(default)]
     pub from: Option<String>,
@@ -213,6 +288,20 @@ pub struct NewTask {
     pub(crate) priority: Option<Priority>,
     #[serde(default)]
     pub(crate) version: Option<String>,
+    /// The creation dialog sends the whole task at once.
+    #[serde(default)]
+    pub(crate) description: Option<String>,
+    /// Its own tags; a sub-task given none takes its parent's.
+    #[serde(default)]
+    pub(crate) tags: Vec<String>,
+    /// Ids no one in the project has are dropped.
+    #[serde(default)]
+    pub(crate) assignees: Vec<String>,
+    #[serde(default)]
+    pub(crate) size: Option<Size>,
+    /// A time estimate in minutes, from an older page: read as a size.
+    #[serde(default)]
+    pub(crate) estimate_minutes: Option<u32>,
     /// Who takes it when it starts in progress: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -253,9 +342,9 @@ pub struct TaskFields {
     /// Everyone on it, in order: left out, they stay; ids no one in the project has are dropped.
     #[serde(default)]
     pub(crate) assignees: Option<Vec<String>>,
-    /// In minutes: left out, it stays; `null`, none.
-    #[serde(default, rename = "estimateMinutes", deserialize_with = "given")]
-    pub(crate) estimate: Option<Option<u32>>,
+    /// Left out, it stays; `null`, none.
+    #[serde(default, deserialize_with = "given")]
+    pub(crate) size: Option<Option<Size>>,
     /// Who takes it when it goes in progress with no one on it: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -287,7 +376,7 @@ impl TaskFields {
             tags: Some(task.tags.clone()),
             blocked_by: Some(task.blocked_by.clone()),
             assignees: Some(task.assignees.clone()),
-            estimate: Some(task.estimate),
+            size: Some(task.size),
             starter: None,
         }
     }
@@ -400,6 +489,8 @@ pub fn delete_task(store: State<'_, Store>, project_id: String, task_id: String)
 pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, actor: &str) -> Result<()> {
     let title = required(task.title, "task title")?;
     let mut service_ids: Vec<String> = check_service(project, task.service_id)?.into_iter().collect();
+    // A sub-task is about what its parent is about: its services and tags, unless it says otherwise.
+    let mut tags = clean_tags(task.tags);
     if let Some(parent_id) = &task.parent_id {
         let parent = project
             .tasks
@@ -412,14 +503,18 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         if service_ids.is_empty() {
             service_ids.clone_from(&parent.service_ids);
         }
+        if tags.is_empty() {
+            tags.clone_from(&parent.tags);
+        }
     }
     let status = task.status.unwrap_or_default();
-    let mut assignees = Vec::new();
+    let mut assignees = known_assignees(project, task.assignees);
     staff(status, &mut assignees, &starter(project, task.starter));
     project.tasks.push(Task {
+        extra: Default::default(),
         id: Uuid::new_v4().to_string(),
         title,
-        description: String::new(),
+        description: task.description.unwrap_or_default(),
         status,
         kind: task.kind.unwrap_or_default(),
         service_id: service_ids.first().cloned(),
@@ -432,12 +527,15 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
         due: None,
         archived: false,
-        tags: Vec::new(),
+        tags,
         blocked_by: Vec::new(),
         assignees,
         assignee: None,
         github_people: Vec::new(),
-        estimate: None,
+        size: task
+            .size
+            .or_else(|| task.estimate_minutes.filter(|m| *m > 0).map(Size::of_minutes)),
+        minutes: None,
         points: None,
         number: {
             project.task_seq += 1;
@@ -504,10 +602,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     let assignees = fields.assignees.map(|list| known_assignees(project, list));
     let starter = starter(project, fields.starter);
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
-    let estimate = fields.estimate.unwrap_or(task.estimate);
-    if estimate.is_some_and(|e| e > MAX_ESTIMATE) {
-        return Err(format!("An estimate goes up to {} hours.", MAX_ESTIMATE / 60));
-    }
+    let size = fields.size.unwrap_or(task.size);
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
     let mut assignees = assignees.unwrap_or_else(|| task.assignees.clone());
     staff(fields.status, &mut assignees, &starter);
@@ -544,9 +639,9 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         Some(assignees.join(",")).filter(|a| !a.is_empty()),
     );
     differs(
-        "timeEstimate",
-        task.estimate.map(|e| e.to_string()),
-        estimate.map(|e| e.to_string()),
+        "size",
+        task.size.map(|s| s.label().to_owned()),
+        size.map(|s| s.label().to_owned()),
     );
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
@@ -569,7 +664,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.tags = tags;
     task.blocked_by = blocked_by;
     task.assignees = assignees;
-    task.estimate = estimate;
+    task.size = size;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
@@ -786,17 +881,45 @@ pub(crate) fn duration(text: &str) -> Option<u32> {
     (minutes <= f64::from(MAX_ESTIMATE)).then_some(minutes as u32)
 }
 
-/// A task's estimate with its sub-tasks', at every depth, done ones included (as ClickUp counts): in minutes, `None`
-/// when none has one. Archived sub-tasks are left out.
-pub(crate) fn total_estimate(project: &Project, id: &str) -> Option<u32> {
+/// A task's size with its sub-tasks', at every depth, done ones included, as points (`Size::points`): `None` when none
+/// has a size. Archived sub-tasks are left out.
+pub(crate) fn total_points(project: &Project, id: &str) -> Option<u32> {
     let mut ids = descendants(project, id);
     ids.push(id.to_owned());
     project
         .tasks
         .iter()
         .filter(|t| ids.contains(&t.id) && (t.id == id || !t.archived))
-        .filter_map(|t| t.estimate)
+        .filter_map(|t| t.size.map(Size::points))
         .reduce(|a, b| a.saturating_add(b))
+}
+
+impl Task {
+    /// The size of a task from before sizes: its time estimate, or its story points (an hour each), once. Whatever
+    /// it had is dropped.
+    pub(crate) fn settle_size(&mut self) {
+        let minutes = self.minutes.take();
+        let points = self.points.take();
+        if self.size.is_none() {
+            self.size = minutes
+                .or_else(|| points.map(|p| p.min(MAX_ESTIMATE / 60) * 60))
+                .map(Size::of_minutes);
+        }
+    }
+}
+
+/// A task as JSON from elsewhere (a shared board's server): one that was never given a `size` takes it from the time
+/// estimate an older AVA wrote (`estimateMinutes`). Once a `size` is written, even `null`, the old estimate is
+/// ignored: an older AVA's edits to it no longer change the size.
+pub(crate) fn from_value(value: &serde_json::Value) -> Option<Task> {
+    let mut task: Task = serde_json::from_value(value.clone()).ok()?;
+    if value.get("size").is_some() {
+        task.minutes = None;
+        task.points = None;
+    } else {
+        task.settle_size();
+    }
+    Some(task)
 }
 
 /// The tasks blocking `task` that are not done yet.
@@ -868,12 +991,8 @@ pub(crate) fn migrate(data: &mut crate::store::Data) {
         {
             task.service_ids.push(id.clone());
         }
-        // Files from before estimates were time: a story point stands for an hour.
-        if let Some(points) = task.points.take()
-            && task.estimate.is_none()
-        {
-            task.estimate = Some(points.min(MAX_ESTIMATE / 60) * 60);
-        }
+        // Files from before sizes: a time estimate (or a story point, an hour) becomes a size.
+        task.settle_size();
         // Files from before a task had several assignees: its one member becomes the first.
         if let Some(member) = task.assignee.take()
             && !task.assignees.contains(&member)
@@ -1059,57 +1178,93 @@ mod tests {
     }
 
     #[test]
-    fn estimates_are_kept_cleared_and_capped() {
+    fn sizes_are_kept_and_cleared() {
         let mut p = project();
         let id = add(&mut p, "Size it", None, None).unwrap();
         let mut fields = TaskFields::of(&p.tasks[0]);
-        fields.estimate = Some(Some(90));
+        fields.size = Some(Some(Size::M));
         update(&mut p, &id, fields, YOU).unwrap();
-        assert_eq!(p.tasks[0].estimate, Some(90));
+        assert_eq!(p.tasks[0].size, Some(Size::M));
         // Left out, it stays.
         let mut fields = TaskFields::of(&p.tasks[0]);
-        fields.estimate = None;
+        fields.size = None;
         update(&mut p, &id, fields, YOU).unwrap();
-        assert_eq!(p.tasks[0].estimate, Some(90));
+        assert_eq!(p.tasks[0].size, Some(Size::M));
         let mut fields = TaskFields::of(&p.tasks[0]);
-        fields.estimate = Some(Some(MAX_ESTIMATE + 1));
-        assert!(update(&mut p, &id, fields, YOU).is_err());
-        let mut fields = TaskFields::of(&p.tasks[0]);
-        fields.estimate = Some(None);
+        fields.size = Some(None);
         update(&mut p, &id, fields, YOU).unwrap();
-        assert_eq!(p.tasks[0].estimate, None);
+        assert_eq!(p.tasks[0].size, None);
         let log: Vec<(&str, Option<&str>)> = p.tasks[0]
             .activity
             .iter()
             .map(|a| (a.action.as_str(), a.to.as_deref()))
             .collect();
+        assert_eq!(log, [("created", None), ("size", Some("M")), ("size", None)]);
+        // The UI and agents write it as XS to XL.
+        let fields: TaskFields =
+            serde_json::from_str(r#"{"title":"T","description":"","status":"todo","serviceId":null,"size":"XL"}"#)
+                .unwrap();
+        assert_eq!(fields.size, Some(Some(Size::Xl)));
+    }
+
+    #[test]
+    fn sizes_read_as_people_write_them() {
+        assert_eq!(Size::parse("xs"), Some(Size::Xs));
+        assert_eq!(Size::parse(" M "), Some(Size::M));
+        assert_eq!(Size::parse("Extra-large"), Some(Size::Xl));
+        assert_eq!(Size::parse("small"), Some(Size::S));
+        assert_eq!(Size::parse("2h"), None);
+        let sizes: Vec<Size> = [30, 31, 120, 121, 480, 481, 1440, 1441]
+            .into_iter()
+            .map(Size::of_minutes)
+            .collect();
         assert_eq!(
-            log,
-            [("created", None), ("timeEstimate", Some("90")), ("timeEstimate", None)]
+            sizes,
+            [Size::Xs, Size::S, Size::S, Size::M, Size::M, Size::L, Size::L, Size::Xl]
         );
     }
 
     #[test]
-    fn parents_add_up_their_sub_tasks_estimates() {
+    fn parents_add_up_their_sub_tasks_sizes_as_points() {
         let mut p = project();
         let epic = add(&mut p, "Epic", None, None).unwrap();
         let sub = add(&mut p, "Sub", Some(&epic), None).unwrap();
         let deep = add(&mut p, "Deep", Some(&sub), None).unwrap();
         let other = add(&mut p, "Other", None, None).unwrap();
-        assert_eq!(total_estimate(&p, &epic), None);
-        let set = |p: &mut Project, id: &str, minutes: u32| {
-            p.tasks.iter_mut().find(|t| t.id == id).unwrap().estimate = Some(minutes)
-        };
-        set(&mut p, &sub, 120);
-        set(&mut p, &deep, 30);
-        set(&mut p, &other, 600);
-        // No estimate of its own: the roll-up alone.
-        assert_eq!(total_estimate(&p, &epic), Some(150));
-        set(&mut p, &epic, 180);
+        assert_eq!(total_points(&p, &epic), None);
+        let set =
+            |p: &mut Project, id: &str, size: Size| p.tasks.iter_mut().find(|t| t.id == id).unwrap().size = Some(size);
+        set(&mut p, &sub, Size::S);
+        set(&mut p, &deep, Size::Xs);
+        set(&mut p, &other, Size::Xl);
+        // No size of its own: the roll-up alone.
+        assert_eq!(total_points(&p, &epic), Some(3));
+        set(&mut p, &epic, Size::L);
         // Done sub-tasks still count.
         p.tasks.iter_mut().find(|t| t.id == deep).unwrap().status = Status::Done;
-        assert_eq!(total_estimate(&p, &epic), Some(330));
-        assert_eq!(total_estimate(&p, &sub), Some(150));
+        assert_eq!(total_points(&p, &epic), Some(8));
+        assert_eq!(total_points(&p, &sub), Some(3));
+    }
+
+    #[test]
+    fn sub_tasks_take_their_parents_tags_and_services_unless_given() {
+        let mut p = project();
+        p.services
+            .push(serde_json::from_str(r#"{"id":"s1","name":"web","createdAt":1}"#).unwrap());
+        let parent = add(&mut p, "Parent", None, Some("s1")).unwrap();
+        p.tasks[0].tags = vec!["payments".into()];
+        let sub = add(&mut p, "Sub", Some(&parent), None).unwrap();
+        let task = p.tasks.iter().find(|t| t.id == sub).unwrap();
+        assert_eq!(task.tags, ["payments"]);
+        assert_eq!(task.service_ids, ["s1"]);
+        let own = NewTask {
+            title: "Own".into(),
+            parent_id: Some(parent),
+            tags: vec!["design".into()],
+            ..Default::default()
+        };
+        create(&mut p, own, 1, YOU).unwrap();
+        assert_eq!(p.tasks.last().unwrap().tags, ["design"]);
     }
 
     #[test]
@@ -1127,17 +1282,37 @@ mod tests {
     }
 
     #[test]
-    fn story_points_become_hours() {
+    fn time_estimates_and_story_points_become_sizes() {
         let mut data: crate::store::Data = serde_json::from_str(
-            r#"{"projects":[{"id":"p","name":"P","createdAt":1,"tasks":[{"id":"t","title":"T","createdAt":1,"estimate":5}]}]}"#,
+            r#"{"projects":[{"id":"p","name":"P","createdAt":1,"tasks":[
+                {"id":"t","title":"T","createdAt":1,"estimate":5},
+                {"id":"u","title":"U","createdAt":1,"estimateMinutes":90},
+                {"id":"v","title":"V","createdAt":1,"estimateMinutes":2000},
+                {"id":"w","title":"W","createdAt":1}]}]}"#,
         )
         .unwrap();
         migrate(&mut data);
-        let task = &data.projects[0].tasks[0];
-        assert_eq!(task.estimate, Some(300));
-        let saved = serde_json::to_value(task).unwrap();
-        assert_eq!(saved["estimateMinutes"], 300);
+        let sizes: Vec<Option<Size>> = data.projects[0].tasks.iter().map(|t| t.size).collect();
+        assert_eq!(sizes, [Some(Size::M), Some(Size::S), Some(Size::Xl), None]);
+        let saved = serde_json::to_value(&data.projects[0].tasks[0]).unwrap();
+        assert_eq!(saved["size"], "M");
         assert!(saved.get("estimate").is_none());
+        assert!(saved.get("estimateMinutes").is_none());
+        assert!(serde_json::to_value(&data.projects[0].tasks[3]).unwrap()["size"].is_null());
+    }
+
+    #[test]
+    fn an_older_avas_estimate_sizes_a_shared_task_only_until_it_has_a_size() {
+        let old = serde_json::json!({"id":"t","title":"T","createdAt":1,"estimateMinutes":600});
+        assert_eq!(from_value(&old).unwrap().size, Some(Size::L));
+        // Sized here, then an older AVA changes its estimate: the size stays.
+        let sized = serde_json::json!({"id":"t","title":"T","createdAt":1,"estimateMinutes":20,"size":"M"});
+        assert_eq!(from_value(&sized).unwrap().size, Some(Size::M));
+        // Cleared here: it stays cleared.
+        let cleared = serde_json::json!({"id":"t","title":"T","createdAt":1,"estimateMinutes":20,"size":null});
+        assert_eq!(from_value(&cleared).unwrap().size, None);
+        let written = serde_json::to_value(from_value(&old).unwrap()).unwrap();
+        assert!(written.get("estimateMinutes").is_none());
     }
 
     #[test]
@@ -1381,7 +1556,9 @@ mod tests {
             priority: None,
             version: None,
             kind: None,
+            tags: Vec::new(),
             starter: None,
+            ..Default::default()
         };
         create(project, task, 1, YOU)?;
         Ok(project.tasks.last().unwrap().id.clone())
@@ -1400,6 +1577,26 @@ mod tests {
         assert_eq!(p.tasks[2].service_id.as_deref(), Some("api"));
         assert!(add(&mut p, "Too deep", Some(&subsub), None).is_err());
         assert!(add(&mut p, "Unknown service", None, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn a_task_can_be_created_with_all_its_fields_at_once() {
+        let mut p = project();
+        let task = NewTask {
+            title: "Whole".into(),
+            description: Some("Why".into()),
+            tags: vec!["#ui".into(), "UI".into()],
+            assignees: vec![YOU.into(), "nobody".into()],
+            estimate_minutes: Some(90),
+            ..Default::default()
+        };
+        create(&mut p, task, 1, YOU).unwrap();
+        let t = &p.tasks[0];
+        assert_eq!((t.description.as_str(), t.size), ("Why", Some(Size::of_minutes(90))));
+        assert_eq!(
+            (t.tags.as_slice(), t.assignees.as_slice()),
+            (&["ui".to_owned()][..], &[YOU.to_owned()][..])
+        );
     }
 
     #[test]

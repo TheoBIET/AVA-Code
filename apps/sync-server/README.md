@@ -1,8 +1,9 @@
 # ava-sync
 
 AVA Code's sync server: the boards of shared projects. Members' AVA talk to it over HTTP and follow its changes as
-server-sent events; agents reach it through AVA's local boards MCP, which relays. Identity is GitHub's: each request
-carries the person's `gh` token, checked against GitHub and never stored.
+server-sent events; agents reach it through AVA's local boards MCP, which relays. Identity is GitHub's, but the server
+never sees a person's own GitHub token: AVA signs in to it with GitHub's device flow through AVA Code's OAuth App
+(`read:org` only), and each request carries the session the server answers (see [Signing in](#signing-in)).
 
 ## Run it
 
@@ -18,7 +19,8 @@ docker run -p 9140:9140 -v ava-sync-data:/data ava-sync
 | `AVA_SYNC_ADDR`             | Otherwise where to listen; `127.0.0.1:9140` by default, `0.0.0.0:9140` in the image.                                                                                                    |
 | `AVA_SYNC_DB`               | The SQLite file; `/data/ava-sync.db` in the image: mount a volume at `/data`.                                                                                                           |
 | `AVA_SYNC_DEV_TOKENS`       | `token=login,…`: accepts these fixed tokens instead of asking GitHub, to try two people on one Mac. **Never set it on a server others reach**: anyone with a token would be that login. |
-| `AVA_SYNC_GITHUB_CLIENT_ID` | Another GitHub OAuth App for admins to sign in with (device flow enabled), instead of AVA Code's.                                                                                       |
+| `AVA_SYNC_GITHUB_CLIENT_ID` | Another GitHub OAuth App for admins and members to sign in with (device flow enabled), instead of AVA Code's.                                                                           |
+| `AVA_SYNC_ACCEPT_GH_TOKENS` | `1` takes people's own GitHub tokens again, which AVA 0.5 sent with every request. Off by default: members of a newer AVA sign in to the server instead.                                |
 
 ## Setting up
 
@@ -38,6 +40,28 @@ Only enter a GitHub code you asked for yourself on the server's page: someone wh
 "confirm AVA Code", would get your session.
 With `AVA_SYNC_DEV_TOKENS` there is no setup: the server is open to every account.
 
+## Signing in
+
+AVA never sends the server the person's GitHub token. The first time it talks to a server, the shared board (or the
+join dialog, or Settings › Sharing) shows **Sign in to <server>**: AVA asks the server for a GitHub device code, the
+person enters it on github.com, and the server answers a session token of its own. The server keeps the token's hash,
+the login and the GitHub token the sign-in left (scope `read:org`, to check the allowlist's organisations); AVA keeps
+the session in `sync-sessions.json` in its data folder, readable by the user alone. A session lasts 90 days from its
+last use; a server that answers 401 has AVA ask for a sign-in again.
+
+`POST /auth/device` → `{handle, userCode, verificationUri, interval, expiresIn}`; `POST /auth/poll` with `{handle}` →
+`{status: "pending", interval}`, then `{status: "done", token, login}` once; `POST /auth/signout` with the session as
+`Bearer` ends it, and its event streams.
+
+What the server checks with GitHub's token, the sign-in's only sees public repositories: for a private one, requests
+to join no longer say whether the person can push (and auto-accept does not let them in), and the project is not
+listed by repository to people who are not in it yet; share links work as before. An organisation that restricts
+third-party OAuth apps must approve AVA Code's for its `org:` entry to count.
+
+**Moving from AVA 0.5.** Older AVAs send the person's whole `gh` token with every request; this server refuses it, so
+members update AVA and sign in once per server (roles and memberships are by login, so nothing else changes). To keep
+0.5 working for a while, set `AVA_SYNC_ACCEPT_GH_TOKENS=1`. Development tokens (`AVA_SYNC_DEV_TOKENS`) work either way.
+
 ## Console
 
 The server's web console, at `/`, for the server's owner and the admins they choose, signed in with GitHub. It is
@@ -47,8 +71,8 @@ The server's web console, at `/`, for the server's owner and the admins they cho
   what is happening, live.
 - **Projects**: every shared project: members, its board by status, who works on what, its activity and cost.
 - **People**: everyone who uses the server, their projects and roles, last activity and cost; **who may use the
-  server**: GitHub logins, or `org:name` for every member of an organisation (checked with the person's own token,
-  which `gh` gives `read:org`). Taking an entry off counts at once, open event streams included.
+  server**: GitHub logins, or `org:name` for every member of an organisation (checked with the GitHub token
+  their sign-in to the server left, scope `read:org`). Taking an entry off counts at once, open event streams included.
 - **Costs**: tokens and estimated cost (at API prices), by project, person, agent, model and period.
 - **Activity**: the boards' task activity and the audit log (kept 90 days: sign-ins refused, admins signing in,
   allowlist changes, projects created, requests to join, approvals, role changes, removals and leaves, auto-accept,
@@ -78,7 +102,8 @@ it up with the code from its Deploy Logs, then set its URL as `sharing.server` i
 
 ## Routes
 
-`/health`, `/join/{id}` (the page a share link opens), and with a `Bearer` token: `POST /projects`,
+`/health`, `/join/{id}` (the page a share link opens), `POST /auth/device`, `POST /auth/poll`, `POST /auth/signout`,
+and with a `Bearer` session: `POST /projects`,
 `GET /projects?repo=owner/name`, `GET /projects/{id}` (snapshot), `GET /projects/{id}/events` (server-sent events),
 `PUT /projects/{id}/settings`, `POST /projects/{id}/requests`, `DELETE /projects/{id}/requests/{login}`,
 `PUT|DELETE /projects/{id}/members/{login}`, `PUT|DELETE /projects/{id}/tasks/{task}`, `PUT /projects/{id}/order`,

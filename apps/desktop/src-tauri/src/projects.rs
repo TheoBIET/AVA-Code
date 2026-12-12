@@ -48,6 +48,7 @@ pub fn create_project(
 pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> Result<Project> {
     store.write(|d| {
         let project = Project {
+            extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             key: crate::tasks::key_from(&name),
             name,
@@ -77,6 +78,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             repo_focus: None,
             parent_folder: false,
             cloudflare_zone_id: None,
+            tab_layout: None,
         };
         let id = project.id.clone();
         d.projects.push(project);
@@ -184,6 +186,7 @@ pub fn add_service(
         let project = find(d, &project_id)?;
         record(project, "serviceAdded", None, Some(name.clone()));
         project.services.push(Service {
+            extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             name,
             repo,
@@ -216,6 +219,7 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
         .into_iter()
         .map(|s| {
             Ok(Service {
+                extra: Default::default(),
                 id: Uuid::new_v4().to_string(),
                 name: required(s.name, "service name")?,
                 repo: parse_repo(s.repo_url)?,
@@ -305,6 +309,20 @@ pub fn set_project_logo(
     store.write(|d| {
         let project = find(d, &project_id)?;
         project.logo = logo;
+        Ok(project.clone())
+    })
+}
+
+/// Saves how the project's views are arranged; `None` goes back to the default.
+#[tauri::command]
+pub fn set_project_tabs(
+    store: State<'_, Store>,
+    project_id: String,
+    layout: Option<crate::store::TabLayout>,
+) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.tab_layout = layout;
         Ok(project.clone())
     })
 }

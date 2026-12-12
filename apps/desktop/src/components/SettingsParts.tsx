@@ -19,16 +19,19 @@ export function Section({
   title,
   detail,
   action,
+  wide = false,
   children,
 }: {
   title: string;
   detail?: ReactNode;
   /** A button on the right of the title. */
   action?: ReactNode;
+  /** On a page in two columns: spans both (galleries, tables, cards in a row). */
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-3">
+    <section data-span={wide ? '' : undefined} className="flex flex-col gap-3">
       <div className="flex items-end gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5" data-setting={title}>
           <h3 className="text-[14px] font-semibold">{title}</h3>
@@ -41,15 +44,9 @@ export function Section({
   );
 }
 
-/** Rows on one plate, with hairlines between them. `narrow` keeps a form readable on a wide page. */
-export function Card({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
-  return (
-    <div
-      className={`rounded-plate bg-panel px-3.5 shadow-[inset_0_0_0_1px_var(--color-border)] ${narrow ? 'max-w-3xl' : ''}`}
-    >
-      {children}
-    </div>
-  );
+/** Rows on one plate, with hairlines between them. */
+export function Card({ children }: { children: ReactNode }) {
+  return <div className="rounded-plate bg-panel px-3.5 shadow-[inset_0_0_0_1px_var(--color-border)]">{children}</div>;
 }
 
 /** A setting's row: what it is on the left, its control on the right. */
@@ -256,48 +253,56 @@ export function Choices<T extends string>({
   onChange: (value: T) => void;
   columns?: 1 | 2 | 3 | 4;
 }) {
-  const grid = { 1: '', 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4' }[columns];
+  // The grid follows the room it is given (a column or the whole page), not the window.
+  const grid = {
+    1: '',
+    2: '@xl:grid-cols-2',
+    3: '@xl:grid-cols-3',
+    4: '@md:grid-cols-2 @3xl:grid-cols-4',
+  }[columns];
   return (
-    <div role="radiogroup" aria-label={label} className={`grid gap-2.5 ${grid}`}>
-      {options.map((option) => {
-        const checked = value === option.id;
-        return (
-          <button
-            key={option.id}
-            type="button"
-            role="radio"
-            aria-checked={checked}
-            onClick={() => onChange(option.id)}
-            className="group flex flex-col overflow-hidden rounded-plate border border-border bg-panel text-left transition-colors duration-[120ms] hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
-          >
-            {option.preview && (
-              <span aria-hidden="true" className="block border-b border-border bg-plate-2 p-3">
-                {option.preview}
-              </span>
-            )}
-            <span className="flex items-start gap-3 px-3.5 py-3">
-              {option.icon && (
-                <span className={`grid size-9 shrink-0 place-items-center squircle ${option.tint ?? 'bg-hover'}`}>
-                  {option.icon}
+    <div className="@container">
+      <div role="radiogroup" aria-label={label} className={`grid gap-2.5 ${grid}`}>
+        {options.map((option) => {
+          const checked = value === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              onClick={() => onChange(option.id)}
+              className="group flex flex-col overflow-hidden rounded-plate border border-border bg-panel text-left transition-colors duration-[120ms] hover:border-border-strong aria-checked:border-accent aria-checked:ring-1 aria-checked:ring-accent"
+            >
+              {option.preview && (
+                <span aria-hidden="true" className="block border-b border-border bg-plate-2 p-3">
+                  {option.preview}
                 </span>
               )}
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex items-center gap-2 font-medium">
-                  {option.label}
-                  {option.badge && <span className="text-xs font-normal text-faint">{option.badge}</span>}
+              <span className="flex items-start gap-3 px-3.5 py-3">
+                {option.icon && (
+                  <span className={`grid size-9 shrink-0 place-items-center squircle ${option.tint ?? 'bg-hover'}`}>
+                    {option.icon}
+                  </span>
+                )}
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex items-center gap-2 font-medium">
+                    {option.label}
+                    {option.badge && <span className="text-xs font-normal text-faint">{option.badge}</span>}
+                  </span>
+                  <span className="text-[13px] leading-snug text-muted">{option.detail}</span>
+                  {option.extra}
                 </span>
-                <span className="text-[13px] leading-snug text-muted">{option.detail}</span>
-                {option.extra}
+                <span
+                  className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-accent' : 'border-border-strong'}`}
+                >
+                  {checked && <span className="size-2 rounded-full bg-accent" />}
+                </span>
               </span>
-              <span
-                className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-accent' : 'border-border-strong'}`}
-              >
-                {checked && <span className="size-2 rounded-full bg-accent" />}
-              </span>
-            </span>
-          </button>
-        );
-      })}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

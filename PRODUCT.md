@@ -1,26 +1,41 @@
 # AVA Code: product
 
-## Who and why
+## What it is
 
-Project managers who run several software projects. Orca, Linear and Jira are built around developers and tickets;
-Ava starts from the project manager's view: a project, the services it is made of, and where their code lives.
+A Collaborative Agentic OS: one Mac app to run software projects with coding agents. Each project, the services it
+is made of, its task boards, and the agents working on it (Claude Code, Codex, Cursor, Antigravity), each in a git
+worktree of its own, with a memory they all share. AVA builds itself: AVA Code is made with AVA Code.
 
-## MVP (now)
+## Who it is for
 
-- Create, rename and delete a project, with a rich-text (Markdown) description.
-- Each project has a kanban (Todo, In progress, Done): tasks with a title, a Markdown description and a linked service;
-  sub-tasks are tasks too, two levels deep at most.
-- A project can link its website; the site's favicon becomes the project's logo, unless one is picked (an emoji, an
-  icon, a picture). Each project has a default banner (customisation comes next).
-- Agents: Claude Code and Codex installed on the Mac, several accounts each (switch the default, sign in, open in
-  Terminal), their usage-limit quotas, and usage statistics with the estimated API cost.
-- Add services to a project; a service can be linked to a repository by URL (GitHub, or GitLab on any host).
-- User settings: link a GitHub account through the GitHub CLI (`gh`), detected on the machine.
-- Create services from GitHub repositories in a few clicks: pick one or several, each becomes a service named after
-  its repository.
-- Open a linked repository in the browser.
+Everyone, the way they want: the developer who lives in the Code tab with Ctrl+K, the product owner who only uses the
+boards, the person who just talks to an agent. Modular: no persona wins over the others, every part stands on its own.
 
-## Not yet
+## Choices (December 2026)
 
-Tickets, agents, GitLab account linking, repository sync (PRs/MRs, pipelines), teams, auth, cloud sync. Each comes back as an experiment once the
-core feels right.
+- **Orchestration first.** Boards agents read and write (MCP), sessions on worktrees, bots and teams, usage and costs
+  per agent. This is where AVA differs from editors and from ticket tools.
+- **The Code tab is a real editor:** good enough that a developer can leave VS Code or Cursor completely.
+- **Agents run on what the user already has:** their own Claude Code or Codex, on their own subscription. Background
+  work (automations, the memory's consolidation, the global chat and orchestrator) runs as headless calls of the agent
+  they picked. Hermes is being replaced by these, then removed.
+- **One memory:** the Obsidian vault, a folder per project, shared by every agent and readable by a person. Agents
+  launched by AVA write there, not in their CLI's own memory.
+- **Local first, shared when asked:** data in `ava.json` on the Mac; shared projects through a self-hosted sync
+  server, signed in with GitHub's device flow (no GitHub token reaches the server).
+- **Still building.** Fix what loses data or leaks access; no heavy production work (migrations framework, telemetry,
+  packaging) until the product settles.
+
+## Next (in order)
+
+1. Headless agent runs.
+2. Automations (schedules and events), the vault's consolidation the first one.
+3. A "needs you" inbox across projects.
+4. CI and review feedback sent back to the agent that owns the work.
+5. Hermes removed.
+
+The board "AVA Code" in AVA holds the backlog and its state.
+
+## License
+
+FSL-1.1-ALv2 (`LICENSE.md`): source-available, Apache 2.0 two years after each release.

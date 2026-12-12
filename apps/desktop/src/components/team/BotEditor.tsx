@@ -1,27 +1,30 @@
-import { Check, ChevronRight, ImageUp, Loader2, Shuffle, X } from 'lucide-react';
+import { Check, ChevronRight, ImageUp, Loader2, Palette, Shuffle, X } from 'lucide-react';
 import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { AGENT_NAMES, type AgentKind, api, type Bot, type BotInput, errorMessage } from '@/lib/api';
+import { KIT, avaRecipeOf, knownLook, lookOf, randomAva, seededAva } from '@/lib/avaIcon';
+import { AVA_STATES } from '@/lib/avaState';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 
+import { AppIconBuilder } from '../AppIconBuilder';
+import { AvaPet } from '../ava/AvaPet';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { COLORS } from '../ProjectBanner';
 import { ProviderIcon } from '../ProviderIcon';
 import { Tabs } from '../Tabs';
 import { Button, IconButton, Input } from '../ui';
 import { BotAvatar } from './BotAvatar';
-import { defaultFace, EMOJI_AVATAR, FACE_LABEL, FACE_STYLES, faceColor, newSeed, parseFace } from './botFaces';
+import { faceColor, newSeed } from './botFaces';
 
 const RUNTIMES: AgentKind[] = ['claude', 'codex', 'cursor', 'antigravity'];
-const EMOJIS = ['🤖', '🛠️', '🎨', '🔍', '🧪', '📐', '🚀', '✍️', '🛡️', '🧭', '🦉', '🐙', '🦊', '🐝', '⚡️', '🌱'];
 
 const label = 'text-xs text-muted';
 
-type AvatarKind = 'face' | 'emoji' | 'image';
+type AvatarKind = 'ava' | 'image';
 
-/** A new bot: a robot face and a colour of its own, the rest to fill in. */
+/** A new bot: an AVA and a colour of its own, the rest to fill in. */
 export function blankBot(runtimes: AgentKind[] = ['claude', 'codex']): BotInput {
   const colors = COLORS.filter((c) => c.hue !== null && c.hue >= 0);
   return {
@@ -29,7 +32,8 @@ export function blankBot(runtimes: AgentKind[] = ['claude', 'codex']): BotInput 
     name: '',
     role: '',
     emoji: '🤖',
-    avatar: `bot:${newSeed()}`,
+    avatar: AVA_AVATAR,
+    ava: seededAva(newSeed()),
     color: colors[Math.floor(Math.random() * colors.length)]?.id ?? 'blue',
     description: '',
     instructions: '',
@@ -39,22 +43,13 @@ export function blankBot(runtimes: AgentKind[] = ['claude', 'codex']): BotInput 
   };
 }
 
-/** How the bot's face is made: a drawn face unless it shows its emoji or a picture. */
-function kindOf(bot: BotInput | Bot): AvatarKind {
-  if (bot.avatar === EMOJI_AVATAR) return 'emoji';
-  return bot.avatar.startsWith('data:') ? 'image' : 'face';
-}
-
-/** Eight faces to choose from: the chosen one first, then others of every style. */
-function faceChoices(current: string): string[] {
-  const fresh = FACE_STYLES.flatMap((style) => [`${style}:${newSeed()}`, `${style}:${newSeed()}`]);
-  return [current, ...fresh.filter((f) => f !== current)].slice(0, 8);
-}
+/** The avatar of a bot that is its AVA, in place of a picture (`bots::AVA_AVATAR`). */
+const AVA_AVATAR = 'ava';
 
 /**
- * Creates or edits a bot, as a glass sheet like a task's: who it is on the plate (its face, name and role, then its
- * description and instructions), how it looks and runs on the glass beside it (the avatar picker, then "Advanced",
- * open). A global bot changes for every project.
+ * Creates or edits a bot, as a glass sheet like a task's: who it is on the plate (its AVA, name and role, then its
+ * description and instructions), how it looks and runs on the glass beside it (its AVA's builder or a picture, then
+ * "Advanced", open). A global bot changes for every project.
  */
 export function BotEditor({
   bot,
@@ -78,6 +73,8 @@ export function BotEditor({
     role: bot.role,
     emoji: bot.emoji,
     avatar: bot.avatar,
+    // What is saved is what is seen: a bot without an AVA keeps the one its id gives it.
+    ava: knownLook(bot.ava) ?? seededAva(bot.id ?? newSeed()),
     color: bot.color || 'blue',
     description: bot.description,
     instructions: bot.instructions,
@@ -86,11 +83,10 @@ export function BotEditor({
     model: bot.model,
   }));
   // Each tab keeps its own choice, so looking at another tab and coming back loses nothing; the avatar saved is the
-  // open tab's. An Image tab with no picture yet keeps the face.
-  const [kind, setKind] = useState<AvatarKind>(() => kindOf(bot));
-  const [face, setFace] = useState(() => (parseFace(bot.avatar) ? bot.avatar : defaultFace(bot.id ?? newSeed())));
+  // open tab's. An Image tab with no picture yet keeps the AVA.
+  const [kind, setKind] = useState<AvatarKind>(() => (bot.avatar.startsWith('data:') ? 'image' : 'ava'));
   const [image, setImage] = useState<string | null>(() => (bot.avatar.startsWith('data:') ? bot.avatar : null));
-  const [faces, setFaces] = useState(() => faceChoices(face));
+  const [building, setBuilding] = useState(false);
   const [skills, setSkills] = useState(bot.skills.join(', '));
   const [advanced, setAdvanced] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -99,10 +95,9 @@ export function BotEditor({
   const [drawing, setDrawing] = useState<number | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const set = (fields: Partial<BotInput>) => setDraft((d) => ({ ...d, ...fields }));
-  let avatar = face;
-  if (kind === 'emoji') avatar = EMOJI_AVATAR;
-  else if (kind === 'image' && image) avatar = image;
+  const avatar = kind === 'image' && image ? image : AVA_AVATAR;
   const preview = { ...draft, avatar, id: draft.id ?? 'new', name: draft.name || '?' };
+  const ava = draft.ava ?? seededAva(draft.id ?? 'new');
 
   useEffect(() => {
     let live = true;
@@ -162,7 +157,7 @@ export function BotEditor({
     }
   }
 
-  // Codex's picture is cropped like an uploaded one; the bot keeps its face until it comes.
+  // Codex's picture is cropped like an uploaded one; the bot keeps its AVA until it comes.
   async function draw() {
     setDrawing(Date.now());
     setError(null);
@@ -256,65 +251,33 @@ export function BotEditor({
                 value={kind}
                 onChange={setKind}
                 options={[
-                  { id: 'face', label: 'Face' },
-                  { id: 'emoji', label: 'Emoji' },
+                  { id: 'ava', label: 'AVA' },
                   { id: 'image', label: 'Image' },
                 ]}
                 className="self-start"
               />
               {/* One height for every tab, so the sheet does not jump when switching. */}
               <div className="flex min-h-[112px] flex-col gap-2">
-                {kind === 'face' && (
-                  <>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {faces.map((choice) => {
-                        const style = parseFace(choice)?.style;
-                        return (
-                          <button
-                            key={choice}
-                            type="button"
-                            title={style ? FACE_LABEL[style] : undefined}
-                            aria-label={style ? FACE_LABEL[style] : 'Face'}
-                            aria-pressed={choice === face}
-                            onClick={() => setFace(choice)}
-                            className={`grid place-items-center rounded-control p-1 ring-accent transition-colors duration-100 ${
-                              choice === face ? 'bg-active ring-2' : 'hover:bg-hover'
-                            }`}
-                          >
-                            <BotAvatar bot={{ ...preview, avatar: choice }} size={44} />
-                          </button>
-                        );
-                      })}
+                {kind === 'ava' && (
+                  <div className="flex flex-col items-start gap-2">
+                    <div className="flex items-end gap-1 rounded-control bg-window/60 px-2 pt-2 pb-1">
+                      {(['idle', 'coding', 'reading', 'happy'] as const).map((state) => (
+                        <span key={state} className="flex flex-col items-center gap-0.5">
+                          <AvaPet look={ava} state={state} size={52} animate={false} />
+                          <span className="text-[10px] text-faint">
+                            {AVA_STATES.find((s) => s.id === state)?.label}
+                          </span>
+                        </span>
+                      ))}
                     </div>
-                    <Button variant="ghost" className="self-start" onClick={() => setFaces(faceChoices(face))}>
-                      <Shuffle /> Other faces
-                    </Button>
-                  </>
-                )}
-                {kind === 'emoji' && (
-                  <div className="grid grid-cols-8 gap-1">
-                    {EMOJIS.map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        onClick={() => set({ emoji })}
-                        aria-pressed={draft.emoji === emoji}
-                        className={`grid aspect-square place-items-center rounded-control text-base ring-accent transition-colors duration-100 ${
-                          draft.emoji === emoji ? 'bg-active ring-2' : 'hover:bg-hover'
-                        }`}
-                      >
-                        {emoji}
-                      </button>
-                    ))}
-                    <label className="col-span-8 mt-1 flex items-center gap-2 text-xs text-muted">
-                      Or type one
-                      <Input
-                        value={draft.emoji}
-                        maxLength={8}
-                        onChange={(e) => set({ emoji: e.target.value })}
-                        className="w-14 text-center"
-                      />
-                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button onClick={() => setBuilding(true)}>
+                        <Palette /> Customize…
+                      </Button>
+                      <Button onClick={() => set({ ava: lookOf(randomAva(KIT)) })}>
+                        <Shuffle /> Another
+                      </Button>
+                    </div>
                   </div>
                 )}
                 {kind === 'image' && (
@@ -342,14 +305,14 @@ export function BotEditor({
                       <Drawing since={drawing} name={draft.name.trim()} />
                     ) : (
                       <p className="text-xs text-muted">
-                        {image ? 'Cropped to a square.' : 'Until you choose one, it keeps its face.'}
+                        {image ? 'Cropped to a square.' : 'Until you choose one, it keeps its AVA.'}
                       </p>
                     )}
                   </div>
                 )}
                 <input ref={upload} type="file" accept="image/*" className="hidden" onChange={(e) => void onFile(e)} />
               </div>
-              {kind !== 'image' && (
+              {kind === 'ava' && (
                 <div className="flex flex-wrap gap-0.5" role="radiogroup" aria-label="Colour">
                   {COLORS.filter((c) => c.id !== 'auto').map((c) => (
                     <button
@@ -364,7 +327,7 @@ export function BotEditor({
                         draft.color === c.id ? 'bg-active' : 'hover:bg-hover'
                       }`}
                     >
-                      {/* The colour the face takes, so the swatch and the face match. */}
+                      {/* The colour of its tile, so the swatch and the tile match. */}
                       <span className="size-5 squircle" style={{ background: faceColor(c.id) }} />
                       {draft.color === c.id && <Check className="absolute size-3 text-on-accent" strokeWidth={3} />}
                     </button>
@@ -452,6 +415,19 @@ export function BotEditor({
           </Button>
         </footer>
       </form>
+      {building && (
+        <AppIconBuilder
+          kit={KIT}
+          current={{ background: KIT.original.background, ...ava }}
+          character={{
+            title: `Customize ${draft.name.trim() || 'its'} AVA`,
+            detail: 'The AVA that stands for this bot everywhere.',
+            apply: 'Use this AVA',
+          }}
+          onApply={(choice) => set({ ava: lookOf(avaRecipeOf(choice)) })}
+          onClose={() => setBuilding(false)}
+        />
+      )}
     </div>,
     document.body,
   );

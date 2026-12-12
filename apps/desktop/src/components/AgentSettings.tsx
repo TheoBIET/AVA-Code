@@ -122,7 +122,6 @@ const INTERFACES: Choice<'cli' | 'chat'>[] = [
 /** Settings › Agents: the agent sessions start with, how agents open, and the agents installed on this Mac. */
 export function AgentSettings({ agents }: { agents: Agents }) {
   const agent = sessionAgent(useSettingValue(AGENT_KEY));
-  const openOnStart = useSettingValue('sessions.openOnProjectOpen') !== false;
   return (
     <>
       <Section
@@ -136,20 +135,6 @@ export function AgentSettings({ agents }: { agents: Agents }) {
           onChange={(v) => save(AGENT_KEY, v)}
           columns={3}
         />
-        {agent !== 'none' && (
-          <Card>
-            <Row
-              label="Start the orchestrator when a project opens"
-              detail="The first time you open a project after AVA starts, its orchestrator starts on main: an agent that leads the board and the team, starts members on their tasks, and never asks for permission. It comes back when you close it."
-            >
-              <Toggle
-                label="Start the orchestrator when a project opens"
-                on={openOnStart}
-                onChange={(on) => save('sessions.openOnProjectOpen', on ? null : false)}
-              />
-            </Row>
-          </Card>
-        )}
       </Section>
       <InterfaceSettings />
       <Section
@@ -237,6 +222,7 @@ export function SessionSettings() {
     <>
       <Section
         title="Permissions"
+        wide
         detail="What an agent may do in a session without asking you first. A project can override these in its own settings."
       >
         <PermissionHeading kind="claude" />

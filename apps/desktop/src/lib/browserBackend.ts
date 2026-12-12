@@ -8,6 +8,7 @@ import {
   type AppRelease,
   type BoardAccess,
   type McpHit,
+  type MoveReport,
   type VaultGraph,
   type VaultHit,
   type McpServer,
@@ -76,7 +77,6 @@ import {
   sampleSessions,
   sampleTexts,
 } from './sampleData';
-import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -345,12 +345,14 @@ export const demoAgents = {
 function botFrom(input: BotInput, existing: Bot | undefined): Bot {
   const name = required(input.name, 'bot name');
   const id = existing?.id ?? crypto.randomUUID();
-  // As `bots::save`: a new bot without an avatar gets a face, an edit without one keeps its own.
-  const avatar = input.avatar || existing?.avatar || `bot:${id.slice(0, 6)}`;
+  // As `bots::save`: a new bot without an avatar is its AVA, an edit without one keeps its own.
+  const avatar = input.avatar || existing?.avatar || 'ava';
   return {
     ...input,
     id,
     avatar,
+    // Sent without an AVA, the one it had stays.
+    ava: input.ava ?? existing?.ava ?? null,
     slug: existing?.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     createdAt: existing?.createdAt ?? Date.now(),
     name,
@@ -388,7 +390,7 @@ function hermesProfile(name: string, role: string, description: string, color: s
       name,
       role,
       emoji: '',
-      avatar: `face:${name.toLowerCase()}`,
+      avatar: 'ava',
       color,
       description,
       instructions: `## Identity\n\nYou are ${name}, ${role.toLowerCase()} at Halden.`,
@@ -981,6 +983,7 @@ let sampleShared: SharedState = {
   ],
   link: 'https://sync.halden.dev/join/halden-store',
   warning: null,
+  signIn: null,
   refused: [],
   collectsUsage: true,
 };
@@ -988,6 +991,9 @@ let sampleShared: SharedState = {
 /** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
 let samplePending: PendingJoin[] = [];
 const sampleJoined = new Set<string>();
+/** The sync servers the user is signed in to, and the sign-ins polled once (the next poll signs in). */
+const sampleSyncSessions = new Set<string>(['https://sync.halden.dev']);
+const samplePolled = new Set<string>();
 
 /** A shared project other than Halden Store's: the user alone on it, so the sample team shows only there. */
 function soloShared(project: Project): SharedState {
@@ -1004,6 +1010,7 @@ function soloShared(project: Project): SharedState {
     claims: [],
     link: link ? `${link.server}/join/${link.id}` : '',
     warning: null,
+    signIn: null,
     refused: [],
     collectsUsage: false,
   };
@@ -1120,6 +1127,7 @@ const sampleBackend: Backend = {
   pickProjectPath: async (projectId) => save({ ...find(projectId), path: '/Users/jules/dev/halden-store' }),
   setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
   setProjectLogo: async (projectId, logo) => save({ ...find(projectId), logo }),
+  setProjectTabs: async (projectId, layout) => save({ ...find(projectId), tabLayout: layout }),
   searchCovers: async (query) => {
     await delay();
     return Array.from({ length: query.trim() ? 12 : 0 }, (_, i) => ({
@@ -1561,6 +1569,7 @@ const sampleBackend: Backend = {
   },
   copilotFeedback: async () => {},
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
+  boardMcpHeader: async () => 'X-Ava-Token: 3f9c2a7e5b1d4e8fa06c7d2b9e4f1a3c',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
   setBoardAccess: async (access) => {
@@ -1656,63 +1665,12 @@ const sampleBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
-  petsInstalled: async () => samplePetState().installed.map((r) => toPet(r, 'codex')),
-  petSprite: async (slug) => {
-    const row = [...INSTALLED_PETS, ...CATALOG_PETS].find((r) => r.slug === slug);
-    if (!row) throw new Error('That pet is not installed.');
-    const res = await fetch(spriteUrl(row));
-    if (!res.ok) throw new Error(`petdex.dev answered ${res.status}.`);
-    return res.arrayBuffer();
-  },
-  petReveal: async () => {},
-  petdexCatalog: async (query, offset) => {
-    await delay();
-    const q = query.trim().toLowerCase();
-    const hits = [...INSTALLED_PETS, ...CATALOG_PETS].filter(
-      (r) => !q || r.slug.includes(q) || r.name.toLowerCase().includes(q),
-    );
-    return { total: hits.length, pets: hits.slice(offset, offset + 60).map((r) => toPet(r, 'petdex')) };
-  },
-  petdexInstall: async (slug) => {
-    await delay();
-    const row = CATALOG_PETS.find((r) => r.slug === slug) ?? INSTALLED_PETS.find((r) => r.slug === slug);
-    if (!row) throw new Error('petdex.dev has no such pet.');
-    const state = samplePetState();
-    if (!state.installed.some((r) => r.slug === slug)) state.installed.push(row);
-    return saveCompanion(state, (c) => ({
+  companionState: async () => sampleCompanion(),
+  setCompanionAva: async (ava) => saveCompanion((c) => ({ ...c, ava })),
+  trackCompanionTime: async (day, seconds) => {
+    saveCompanion((c) => ({
       ...c,
-      favourites: [...c.favourites.filter((f) => f !== slug), slug],
-      pet: c.pet ?? slug,
-    }));
-  },
-  companionState: async () => samplePetState().companion,
-  setCompanionPet: async (slug) => saveCompanion(samplePetState(), (c) => ({ ...c, pet: slug })),
-  setFavourite: async (slug, on) =>
-    saveCompanion(samplePetState(), (c) => ({
-      ...c,
-      favourites: on ? [...c.favourites.filter((f) => f !== slug), slug] : c.favourites.filter((f) => f !== slug),
-    })),
-  petFor: async (projectId, key) => {
-    const state = samplePetState();
-    const { favourites, assigned } = state.companion;
-    const id = `${projectId}|${key}`;
-    const own = assigned[id];
-    if (own && favourites.includes(own)) return own;
-    if (favourites.length === 0) return null;
-    // Deterministic, so the demo looks the same each time: a favourite not used in the project yet, in order.
-    const used = Object.entries(assigned)
-      .filter(([k]) => k.startsWith(`${projectId}|`))
-      .map(([, v]) => v);
-    const free = favourites.filter((f) => !used.includes(f));
-    const pool = free.length > 0 ? free : favourites;
-    const slug = pool[0] ?? favourites[0] ?? null;
-    if (slug) saveCompanion(state, (c) => ({ ...c, assigned: { ...c.assigned, [id]: slug } }));
-    return slug;
-  },
-  trackCompanionTime: async (day, slug, seconds) => {
-    saveCompanion(samplePetState(), (c) => ({
-      ...c,
-      time: { ...c.time, [day]: { ...c.time[day], [slug]: (c.time[day]?.[slug] ?? 0) + Math.min(seconds, 900) } },
+      time: { ...c.time, [day]: { ...c.time[day], ava: (c.time[day]?.ava ?? 0) + Math.min(seconds, 900) } },
     }));
   },
   sharedState: async (projectId) => {
@@ -1721,6 +1679,25 @@ const sampleBackend: Backend = {
     return projectId === 'sample-checkout' ? structuredClone(sampleShared) : soloShared(project);
   },
   sharingServer: async () => 'https://sync.halden.dev',
+  // Signed in to Halden's server already; any other one signs in at the second poll.
+  syncSignIn: async () => {
+    await delay();
+    return { handle: 'sample', userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', interval: 2 };
+  },
+  syncSignInPoll: async (server) => {
+    await delay();
+    if (!samplePolled.has(server)) {
+      samplePolled.add(server);
+      return null;
+    }
+    sampleSyncSessions.add(server.replace(/\/+$/, ''));
+    return 'jules';
+  },
+  syncSession: async (server) => (sampleSyncSessions.has(server.replace(/\/+$/, '')) ? 'jules' : null),
+  syncSignOut: async (server) => {
+    sampleSyncSessions.delete(server.replace(/\/+$/, ''));
+    samplePolled.delete(server);
+  },
   shareProject: async (projectId, server = 'https://sync.halden.dev') => {
     const next = save({ ...find(projectId), shared: { server: server.replace(/\/+$/, ''), id: projectId } });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
@@ -1807,6 +1784,7 @@ const sampleBackend: Backend = {
   },
   // In a browser there is no desktop: the companion stays in the page.
   companionWindow: async () => {},
+  companionHit: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
   projectReleases: async (projectId) => {
     await delay();
@@ -2267,6 +2245,18 @@ const sampleBackend: Backend = {
     await delay();
     for (const s of sessionsOf(find(projectId))) if (paths.includes(s.path)) s.id = crypto.randomUUID();
   },
+  moveWorktreesIntoAva: async (projectId) => {
+    await delay();
+    const moved: MoveReport['moved'] = [];
+    for (const s of sessionsOf(find(projectId))) {
+      if (!s.misplaced) continue;
+      const to = `${SESSIONS}/${lastFolder(find(projectId).path ?? 'project')}/${lastFolder(s.path)}`;
+      moved.push({ name: s.name, from: s.path, to });
+      s.path = to;
+      s.misplaced = false;
+    }
+    return { moved, skipped: [] };
+  },
   renameSession: async (projectId, path, name) => {
     const session = sessionsOf(find(projectId)).find((s) => s.path === path);
     if (session) session.name = name.trim();
@@ -2339,7 +2329,10 @@ const sampleBackend: Backend = {
     services.splice(last + 1, 0, ...added);
     return save({ ...project, services });
   },
-  createTask: async (projectId, { title, parentId, status, serviceId, priority, version, type }) => {
+  createTask: async (
+    projectId,
+    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, size },
+  ) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
     if (parent && depth(project.tasks, parent.id) >= MAX_TASK_DEPTH)
@@ -2356,7 +2349,12 @@ const sampleBackend: Backend = {
       priority: priority ?? null,
       version: version ?? null,
       type: type ?? 'feature',
+      description: description ?? '',
+      assignees: assignees ?? [],
+      size: size ?? null,
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
+      // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
+      tags: tags?.length ? tags : (parent?.tags ?? []),
     };
     return save({ ...project, tasks: [...project.tasks, staffed(created)] });
   },
@@ -2863,6 +2861,9 @@ const sampleBackend: Backend = {
     await delay();
     const found = Object.entries(PLACES).find(([k]) => place.toLowerCase().includes(k))?.[1];
     return found ? { ...found } : { lat: 48.8566, lon: 2.3522, label: `${place.trim()}, France` };
+  },
+  logUiError: async (message) => {
+    console.error('[ui error]', message);
   },
 };
 
@@ -3709,17 +3710,14 @@ function folderSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
-type PetRow = (typeof INSTALLED_PETS)[number];
-type SamplePets = { installed: PetRow[]; companion: Companion };
-
-/** The demo companion: boba and cache-capy have a month of time behind them. Kept in localStorage. */
-function samplePetState(): SamplePets {
+/** The demo companion: a month of time behind it. Kept in localStorage. */
+function sampleCompanion(): Companion {
   try {
     const text = localStorage.getItem('ava.sample.companion');
     if (text) {
       // Written by saveCompanion below.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return JSON.parse(text) as SamplePets;
+      return JSON.parse(text) as Companion;
     }
   } catch {
     // Starts again from the demo.
@@ -3730,26 +3728,17 @@ function samplePetState(): SamplePets {
     const date = new Date(Date.now() - ago * 86_400_000);
     const weekend = date.getDay() === 0 || date.getDay() === 6;
     const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    const boba = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
-    const capy = weekend ? 0 : 1200 + ((ago * 53) % 5) * 600;
-    time[day] = { ...(boba > 0 ? { boba } : {}), ...(capy > 0 && ago > 6 ? { 'cache-capy': capy } : {}) };
+    const ava = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
+    time[day] = ava > 0 ? { ava } : {};
   }
-  return {
-    installed: [...INSTALLED_PETS],
-    companion: {
-      favourites: INSTALLED_PETS.map((r) => r.slug),
-      pet: 'boba',
-      assigned: {},
-      time,
-      seeded: true,
-    },
-  };
+  // Its own AVA: the app icon's by default.
+  return { ava: null, time };
 }
 
-function saveCompanion(state: SamplePets, change: (c: Companion) => Companion): Companion {
-  const next = { ...state, companion: change(state.companion) };
+function saveCompanion(change: (c: Companion) => Companion): Companion {
+  const next = change(sampleCompanion());
   localStorage.setItem('ava.sample.companion', JSON.stringify(next));
-  return next.companion;
+  return next;
 }
 
 function sampleSettings(): SettingsFile {

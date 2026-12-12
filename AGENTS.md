@@ -35,7 +35,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `cursor.rs`: Cursor through `cursor-agent`, `copilot.rs`: GitHub Copilot through its official language server (LSP
   ghost text, ACP for Ctrl+K), `ide.rs`: AVA as Claude Code's IDE (lock file in `~/.claude/ide`, WebSocket MCP:
   open file, selection, diagnostics, ⌥⌘K @-mentions, and `openDiff`: Claude's edits shown as a diff tab to accept or reject;
-  the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); an agent sends its project as a
+  the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); every request to 9130 carries
+  AVA's local token (`X-Ava-Token`, kept in `local-token` in the app data dir); an agent sends its project as a
   bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings;
   the project's orchestrator session runs as `AVA_MEMBER_ID=orchestrator` and starts members (`start_member`, handled
   by the UI through the `member-run` event and `lib/memberRuns.ts`),
@@ -54,9 +55,11 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
   `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
-  channel) and its GitHub releases as patch notes), `pets.rs`: the companion (Codex-format pets from `~/.codex/pets`
-  and petdex.dev's catalogue, favourites, a pet per agent and session, time spent with the companion). Team's Room (`components/room/`, three.js, its own chunk) shows a project's
-  agents' pets in a 3D office, in the room that matches their last event (`lib/room.ts`).
+  channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
+  the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id
+  gives it (`seededAva`); `components/ava/` draws them (`AvaPet`, the animated `AvaRig`, `lib/avaState.ts` for its states).
+  Team's Room (`components/room/`, three.js, its own chunk) shows a project's agents' AVAs in a 3D office, in the room
+  that matches their last event (`lib/room.ts`).
 - Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings); appearance (themes, fonts,
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.
@@ -82,7 +85,12 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - Data lives in one JSON file in the app data dir (`ava.json`). New fields get `#[serde(default)]` so old files load.
 - The Rust backend owns the data; the UI never writes files itself. `ava.json` holds no token: GitHub calls take one
   from `gh auth token` each time, and integrations' keys live in the macOS keychain (`integrations/`).
+- Preferences go in `settings.json` (`setSetting`/`useSettingValue` in `lib/appearance.ts`, starter keys in
+  `user_settings.rs`), a project's overrides of them in `Project.settings`; `ava.json` holds data, not preferences;
+  localStorage only what may be lost without anyone minding (view state, sizes, caches as `lib/cache.ts`).
 - Every multi-line text field is a `MarkdownEditor` (Tiptap), stored as Markdown. No `<textarea>`.
+  A note of the vault opens in `NoteEditor`, which keeps its YAML properties out of the editor.
 - Visual identity follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
 - English for code, comments, docs and commits. Commits follow the `gitmoji` skill.
-- Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, clippy and `cargo test` all pass.
+- Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, `pnpm test:ui` (vitest, `src/**/*.test.ts`), clippy
+  and `cargo test` all pass.

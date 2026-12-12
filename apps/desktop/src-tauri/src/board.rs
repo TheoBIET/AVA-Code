@@ -2,9 +2,22 @@
 //! (streamable HTTP, plain JSON answers). It reads and writes through the store, as the UI does, and tells the UI so the
 //! board follows. Only this Mac reaches it: it listens on 127.0.0.1, and refuses a request whose Host is not that
 //! address (DNS rebinding) or that comes from a web page (an Origin header).
+//!
+//! Every request, on every path (`/mcp`, `/ide`, `/events`), carries AVA's local token in the `X-Ava-Token` header, or
+//! is refused (401). The token is made once and kept in `local-token` in the app data dir (the user's alone, 0600); it
+//! is the authority. The bearer token is something else: the project an agent works in (`AVA_PROJECT_ID`), which only
+//! says which board is its own. Clients get the token two ways:
+//! - Configs that outlive AVA's terminals hold it as it is, so an agent started from another app works too: Claude
+//!   Code's user-scope `ava-boards` (`claude mcp add --header`), Codex's `[mcp_servers.ava-boards] http_headers` in
+//!   `config.toml`, Hermes's `mcp_servers.ava-boards.headers`. AVA rewrites them at launch when the token is missing or
+//!   another (`migrate`), so nobody has to add the boards again.
+//! - What AVA passes on a command line reads it from `AVA_LOCAL_TOKEN`, set in AVA's terminals, so it never shows in
+//!   `ps`: Codex's `-c` overrides (`codex_args`) and the hooks that post to `/events` (events.rs).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -12,9 +25,71 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::store::{Data, Project, Store};
-use crate::tasks::{self, NewTask, Priority, Status, TaskFields, TaskType};
+use crate::tasks::{self, NewTask, Priority, Size, Status, TaskFields, TaskType};
 
 pub const PORT: u16 = 9130;
+
+/// The header that carries AVA's local token, on every request.
+pub const TOKEN_HEADER: &str = "X-Ava-Token";
+/// The environment variable that carries the token in AVA's terminals.
+pub const TOKEN_VARIABLE: &str = "AVA_LOCAL_TOKEN";
+/// The file in the app data dir that keeps the token across launches.
+const TOKEN_FILE: &str = "local-token";
+/// What a client without the token, or with another, is told.
+const UNAUTHORIZED: &str = "AVA Code refused the request: it lacks AVA's local token (the X-Ava-Token header), or has \
+    an old one. Add AVA's MCP server again from AVA's Settings, Agents.";
+
+static TOKEN: OnceLock<String> = OnceLock::new();
+
+/// Reads AVA's local token from the app data dir, or makes it the first time. Called once, before the server starts.
+pub fn open_token(data_dir: &Path) -> &'static str {
+    TOKEN.get_or_init(|| load_token(&data_dir.join(TOKEN_FILE)))
+}
+
+/// AVA's local token; empty before `open_token`, and then every request is refused.
+pub fn token() -> &'static str {
+    TOKEN.get().map_or("", String::as_str)
+}
+
+/// The token kept in `file`, or a new one written there, readable by the user alone.
+fn load_token(file: &Path) -> String {
+    if let Ok(text) = std::fs::read_to_string(file) {
+        let text = text.trim();
+        if text.len() >= 32 && text.chars().all(|c| c.is_ascii_hexdigit()) {
+            restrict(file);
+            return text.to_owned();
+        }
+    }
+    let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    if let Ok(mut out) = options.open(file) {
+        let _ = out.write_all(token.as_bytes());
+    }
+    restrict(file);
+    token
+}
+
+/// The token is the key to the server: its file is the user's alone.
+fn restrict(file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+}
+
+/// Compares in a time that does not depend on where the token differs.
+fn same(given: &str, token: &str) -> bool {
+    given.len() == token.len() && given.bytes().zip(token.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
 
 /// Starts the server; nothing when the port is taken (another AVA runs).
 pub fn start(app: AppHandle) {
@@ -33,6 +108,12 @@ pub fn start(app: AppHandle) {
 #[tauri::command]
 pub fn board_mcp_url() -> String {
     format!("http://127.0.0.1:{PORT}/mcp")
+}
+
+/// The header any other MCP client sends, with the token.
+#[tauri::command]
+pub fn board_mcp_header() -> String {
+    format!("{TOKEN_HEADER}: {}", token())
 }
 
 /// The environment variable that carries the project an agent works in, sent to the server as a bearer token.
@@ -97,35 +178,31 @@ pub async fn board_mcp_status(
     }
     let (program, env) = crate::agents::active_launch(&store, agent)?;
     crate::github::blocking(move || {
-        let mut command = std::process::Command::new(program);
+        let mut command = command_for(&program, &env);
         command.args(["mcp", "get", "ava-boards"]);
-        for (key, value) in env {
-            match value {
-                Some(value) => command.env(key, value),
-                None => command.env_remove(key),
-            };
-        }
         let Some(out) = crate::agents::run(&mut command, std::time::Duration::from_secs(20)) else {
             return Ok(McpState::Missing);
         };
         if !out.status.success() {
             return Ok(McpState::Missing);
         }
-        // Codex gets the project when AVA launches it (`codex_args`); Claude Code, from the headers added here.
-        // Installs from before the agent header are outdated too.
-        let said = String::from_utf8_lossy(&out.stdout);
-        Ok(
-            if agent == AgentKind::Claude
-                && !(said.contains(PROJECT_VARIABLE)
-                    && said.contains("X-Ava-Agent")
-                    && said.contains(MEMBER_VARIABLE)
-                    && said.contains("X-Ava-Branch"))
-            {
-                McpState::Outdated
-            } else {
-                McpState::Added
-            },
-        )
+        // Codex gets the project when AVA launches it (`codex_args`), and the token from its config.toml; Claude Code
+        // gets both from the headers added here. Installs from before the agent header or the token are outdated too.
+        let current = if agent == AgentKind::Claude {
+            let said = String::from_utf8_lossy(&out.stdout);
+            [
+                PROJECT_VARIABLE,
+                "X-Ava-Agent",
+                MEMBER_VARIABLE,
+                "X-Ava-Branch",
+                &format!("{TOKEN_HEADER}: {}", token()),
+            ]
+            .iter()
+            .all(|part| said.contains(part))
+        } else {
+            std::fs::read_to_string(codex_config(&env)).is_ok_and(|config| codex_with_token(&config, token()).is_none())
+        };
+        Ok(if current { McpState::Added } else { McpState::Outdated })
     })
     .await
 }
@@ -133,71 +210,215 @@ pub async fn board_mcp_status(
 /// Adds the boards to an agent's MCP servers, for every project (user scope), through its own CLI.
 #[tauri::command]
 pub fn board_mcp_install(store: tauri::State<'_, Store>, agent: crate::agents::AgentKind) -> Result<(), String> {
+    let (program, env) = crate::agents::active_launch(&store, agent)?;
+    install(agent, &program, &env)
+}
+
+/// Brings the boards the agents already have up to AVA's token, in every account: run at launch, so an install from
+/// before the token, or with another one, keeps working without a click. Nothing for an agent without the boards.
+pub fn migrate(store: &Store) {
+    use crate::agents::AgentKind;
+    if token().is_empty() {
+        return;
+    }
+    for (program, env) in crate::agents::every_launch(store, AgentKind::Claude) {
+        let config = std::fs::read_to_string(claude_config(&env))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        if config.is_some_and(|config| claude_needs_token(&config, token())) {
+            let _ = install(AgentKind::Claude, &program, &env);
+        }
+    }
+    for (_, env) in crate::agents::every_launch(store, AgentKind::Codex) {
+        let _ = write_codex_token(&env);
+    }
+    crate::hermes::migrate_boards_token();
+}
+
+/// The agent's CLI, with the environment of its account.
+fn command_for(program: &Path, env: &[crate::agents::EnvChange]) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    for (key, value) in env {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    command
+}
+
+/// Adds the boards to the agent of one account, with the token, through its own CLI.
+fn install(agent: crate::agents::AgentKind, program: &Path, env: &[crate::agents::EnvChange]) -> Result<(), String> {
     use crate::agents::AgentKind;
     let url = board_mcp_url();
-    let header = format!("Authorization: Bearer ${{{PROJECT_VARIABLE}:-}}");
-    let agent_header = format!("X-Ava-Agent: ${{{AGENT_VARIABLE}:-}}");
-    let member = format!("{MEMBER_HEADER}: ${{{MEMBER_VARIABLE}:-}}");
-    let branch_header = format!("X-Ava-Branch: ${{{BRANCH_VARIABLE}:-}}");
-    let args: Vec<&str> = match agent {
-        AgentKind::Claude => vec![
-            "mcp",
-            "add",
-            "--scope",
-            "user",
-            "--transport",
-            "http",
-            "ava-boards",
-            &url,
-            "--header",
-            &header,
-            "--header",
-            &agent_header,
-            "--header",
-            &member,
-            &branch_header,
-        ],
-        AgentKind::Codex => vec!["mcp", "add", "ava-boards", "--url", &url],
+    let args = match agent {
+        AgentKind::Claude => claude_add_args(&url, token()),
+        AgentKind::Codex => ["mcp", "add", "ava-boards", "--url", &url].map(str::to_owned).to_vec(),
         _ => return Err("Only Claude Code and Codex are set up from AVA; give the address to the others.".into()),
     };
-    let (program, env) = crate::agents::active_launch(&store, agent)?;
-    let cli = |args: &[&str]| {
-        let mut command = std::process::Command::new(&program);
-        command.args(args);
-        for (key, value) in &env {
-            match value {
-                Some(value) => command.env(key, value),
-                None => command.env_remove(key),
-            };
-        }
-        command.output().map_err(|e| e.to_string())
-    };
-    // An older entry without the project header goes first.
+    let cli = |args: &[String]| command_for(program, env).args(args).output().map_err(|e| e.to_string());
+    // An older entry, without the project header or the token, goes first.
     if agent == AgentKind::Claude {
-        let _ = cli(&["mcp", "remove", "--scope", "user", "ava-boards"]);
+        let _ = cli(&["mcp", "remove", "--scope", "user", "ava-boards"].map(str::to_owned));
     }
     let out = cli(&args)?;
     let said = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    // Already added: nothing to do.
-    if out.status.success() || said.contains("already exists") {
-        Ok(())
-    } else {
-        Err(said
+    // Already added: nothing to do, but the token.
+    if !(out.status.success() || said.contains("already exists")) {
+        return Err(said
             .lines()
             .rev()
             .find(|l| !l.trim().is_empty())
             .unwrap_or("The agent refused.")
             .trim()
-            .to_owned())
+            .to_owned());
+    }
+    // `codex mcp add` takes no header: the token goes into config.toml.
+    if agent == AgentKind::Codex {
+        write_codex_token(env)?;
+    }
+    Ok(())
+}
+
+/// `claude mcp add` for the boards: the project, agent, member and branch come from AVA's terminals (empty elsewhere),
+/// the token as it is, so a Claude Code started from another app reaches the boards too.
+fn claude_add_args(url: &str, token: &str) -> Vec<String> {
+    let headers = [
+        format!("Authorization: Bearer ${{{PROJECT_VARIABLE}:-}}"),
+        format!("X-Ava-Agent: ${{{AGENT_VARIABLE}:-}}"),
+        format!("{MEMBER_HEADER}: ${{{MEMBER_VARIABLE}:-}}"),
+        format!("X-Ava-Branch: ${{{BRANCH_VARIABLE}:-}}"),
+        format!("{TOKEN_HEADER}: {token}"),
+    ];
+    let mut args = [
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--transport",
+        "http",
+        "ava-boards",
+        url,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for header in headers {
+        args.push("--header".into());
+        args.push(header);
+    }
+    args
+}
+
+/// Claude Code's `.claude.json` for an account: in `CLAUDE_CONFIG_DIR`, or the home folder's.
+fn claude_config(env: &[crate::agents::EnvChange]) -> PathBuf {
+    account_dir(env, "CLAUDE_CONFIG_DIR").map_or_else(
+        || crate::agents::home().join(".claude.json"),
+        |dir| dir.join(".claude.json"),
+    )
+}
+
+/// Codex's `config.toml` for an account: in `CODEX_HOME`, or `~/.codex`.
+fn codex_config(env: &[crate::agents::EnvChange]) -> PathBuf {
+    account_dir(env, "CODEX_HOME")
+        .unwrap_or_else(|| crate::agents::home().join(".codex"))
+        .join("config.toml")
+}
+
+fn account_dir(env: &[crate::agents::EnvChange], variable: &str) -> Option<PathBuf> {
+    env.iter()
+        .find(|(key, _)| key == variable)
+        .and_then(|(_, value)| value.as_deref())
+        .map(PathBuf::from)
+}
+
+/// Whether Claude Code's user-scope boards lack the token, or have another one.
+fn claude_needs_token(config: &Value, token: &str) -> bool {
+    config.pointer("/mcpServers/ava-boards").is_some_and(|boards| {
+        boards
+            .pointer(&format!("/headers/{TOKEN_HEADER}"))
+            .and_then(Value::as_str)
+            != Some(token)
+    })
+}
+
+/// Puts the token into the account's Codex config, when it has the boards without it.
+fn write_codex_token(env: &[crate::agents::EnvChange]) -> Result<(), String> {
+    let path = codex_config(env);
+    let Ok(config) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    match codex_with_token(&config, token()) {
+        Some(config) => std::fs::write(&path, config).map_err(|e| format!("Could not update {}: {e}", path.display())),
+        None => Ok(()),
     }
 }
 
+/// `config.toml` with the token among the boards' `http_headers`, the other headers kept; `None` when it has it
+/// already, has no `[mcp_servers.ava-boards]` table, or would not read back.
+fn codex_with_token(config: &str, token: &str) -> Option<String> {
+    let headers_of = |text: &str| -> Option<Vec<(String, String)>> {
+        let table: toml::Table = text.parse().ok()?;
+        let boards = table.get("mcp_servers")?.get("ava-boards")?.as_table()?;
+        Some(
+            boards
+                .get("http_headers")
+                .and_then(toml::Value::as_table)
+                .map(|headers| {
+                    headers
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    };
+    let has_token = |headers: &[(String, String)]| headers.iter().any(|(k, v)| k == TOKEN_HEADER && v == token);
+    let mut headers = headers_of(config)?;
+    if has_token(&headers) {
+        return None;
+    }
+    headers.retain(|(k, _)| k != TOKEN_HEADER);
+    headers.push((TOKEN_HEADER.to_owned(), token.to_owned()));
+    // A JSON string is a TOML basic string.
+    let quoted = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    let pairs: Vec<String> = headers
+        .iter()
+        .map(|(k, v)| format!("{} = {}", quoted(k), quoted(v)))
+        .collect();
+    let line = format!("http_headers = {{ {} }}", pairs.join(", "));
+    let mut lines: Vec<&str> = config.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| matches!(l.trim(), "[mcp_servers.ava-boards]" | "[mcp_servers.\"ava-boards\"]"))?;
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| l.trim_start().starts_with('['))
+        .map_or(lines.len(), |i| start + 1 + i);
+    let old = (start + 1..end).find(|&i| {
+        lines[i]
+            .trim_start()
+            .strip_prefix("http_headers")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    });
+    match old {
+        Some(i) => lines[i] = &line,
+        None => lines.insert(start + 1, &line),
+    }
+    let mut out = lines.join("\n");
+    if config.ends_with('\n') {
+        out.push('\n');
+    }
+    headers_of(&out).is_some_and(|h| has_token(&h)).then_some(out)
+}
+
 /// What Codex is told when AVA launches it in a project: AVA's editor as an MCP server (`ava-ide`), and the project for
-/// the boards, if it has them.
+/// the boards, if it has them. The token comes from AVA's terminal (`AVA_LOCAL_TOKEN`), never on the command line.
 pub fn codex_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
     let mut args = vec![
         "-c".to_owned(),
         format!("mcp_servers.ava-ide.url=\"http://127.0.0.1:{PORT}/ide\""),
+        "-c".to_owned(),
+        format!("mcp_servers.ava-ide.env_http_headers={{ \"{TOKEN_HEADER}\" = \"{TOKEN_VARIABLE}\" }}"),
     ];
     args.extend(board_args(codex_home));
     args
@@ -213,7 +434,7 @@ fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
             format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
             "-c".into(),
             format!(
-                "mcp_servers.ava-boards.env_http_headers={{ \"X-Ava-Agent\" = \"{AGENT_VARIABLE}\", \"{MEMBER_HEADER}\" = \"{MEMBER_VARIABLE}\", \"X-Ava-Branch\" = \"{BRANCH_VARIABLE}\" }}"
+                "mcp_servers.ava-boards.env_http_headers={{ \"X-Ava-Agent\" = \"{AGENT_VARIABLE}\", \"{MEMBER_HEADER}\" = \"{MEMBER_VARIABLE}\", \"X-Ava-Branch\" = \"{BRANCH_VARIABLE}\", \"{TOKEN_HEADER}\" = \"{TOKEN_VARIABLE}\" }}"
             ),
         ]
     } else {
@@ -221,26 +442,36 @@ fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
     }
 }
 
-fn serve(mut stream: TcpStream, app: &AppHandle) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Ok(reader_stream) = stream.try_clone() else { return };
-    let mut reader = BufReader::new(reader_stream);
-    let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
+/// A request's first line and headers.
+#[derive(Debug, Default)]
+struct Head {
+    method: String,
+    path: String,
+    length: usize,
+    host: String,
+    origin: bool,
+    /// AVA's local token, as the client sent it (`X-Ava-Token`).
+    token: Option<String>,
+    /// The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`), and the member it
+    /// runs as (`AVA_MEMBER_ID`).
+    caller: Caller,
+}
+
+impl Head {
+    fn under(&self, root: &str) -> bool {
+        self.path == root || self.path.starts_with(&format!("{root}/")) || self.path.starts_with(&format!("{root}?"))
     }
+}
+
+fn read_head(reader: &mut impl BufRead) -> Option<Head> {
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
     let mut words = line.split_whitespace();
-    let method = words.next().unwrap_or_default().to_owned();
-    // `/ide`: AVA's editor for Codex and other agents (ide.rs); `/events`, what agents do (events.rs); anything else,
-    // the boards.
-    let path = words.next().unwrap_or_default().to_owned();
-    let under =
-        |root: &str| path == root || path.starts_with(&format!("{root}/")) || path.starts_with(&format!("{root}?"));
-    let (editor, events) = (under("/ide"), under("/events"));
-    let (mut length, mut host, mut origin) = (0usize, String::new(), false);
-    // The project an agent launched by AVA works in, sent as a bearer token (`AVA_PROJECT_ID`), and the member it runs
-    // as (`AVA_MEMBER_ID`).
-    let mut caller = Caller::default();
+    let mut head = Head {
+        method: words.next().unwrap_or_default().to_owned(),
+        path: words.next().unwrap_or_default().to_owned(),
+        ..Head::default()
+    };
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
@@ -250,38 +481,70 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
             continue;
         };
         let value = value.trim();
+        let given = || Some(value.to_owned()).filter(|v| !v.is_empty());
         match name.to_ascii_lowercase().as_str() {
-            "content-length" => length = value.parse().unwrap_or(0),
-            "host" => host = value.to_owned(),
-            "origin" => origin = true,
-            "x-ava-agent" => caller.agent = Some(value.to_owned()).filter(|v| !v.is_empty()),
-            "x-ava-branch" => caller.branch = Some(value.to_owned()).filter(|v| !v.is_empty()),
+            "content-length" => head.length = value.parse().unwrap_or(0),
+            "host" => head.host = value.to_owned(),
+            "origin" => head.origin = true,
+            "x-ava-token" => head.token = given(),
+            "x-ava-agent" => head.caller.agent = given(),
+            "x-ava-branch" => head.caller.branch = given(),
             "authorization" => {
-                caller.project = value
+                head.caller.project = value
                     .strip_prefix("Bearer ")
                     .map(str::trim)
                     .filter(|v| !v.is_empty())
                     .map(str::to_owned);
             }
-            "x-ava-member" => caller.member = Some(value.to_owned()).filter(|v| !v.is_empty()),
+            "x-ava-member" => head.caller.member = given(),
             _ => {}
         }
     }
+    Some(head)
+}
+
+/// Why a request is refused, before its body is read: a web page or another Host (403), no token or another one
+/// (401, with a JSON-RPC error that tells the agent what to do), anything but a POST (405).
+fn refusal(head: &Head, token: &str) -> Option<(&'static str, Option<Value>)> {
     // This Mac, or Hermes in Docker reaching it (`host.docker.internal`). A page in a browser sends an Origin: refused.
     let local = [
         format!("127.0.0.1:{PORT}"),
         format!("localhost:{PORT}"),
         format!("host.docker.internal:{PORT}"),
     ];
-    if origin || !local.contains(&host) {
-        return reply(&mut stream, "403 Forbidden", None);
+    if head.origin || !local.contains(&head.host) {
+        return Some(("403 Forbidden", None));
     }
-    if method != "POST" {
-        return reply(&mut stream, "405 Method Not Allowed", None);
+    if token.is_empty() || !head.token.as_deref().is_some_and(|given| same(given, token)) {
+        let error = json!({
+            "jsonrpc": "2.0", "id": null,
+            "error": { "code": -32001, "message": UNAUTHORIZED },
+        });
+        return Some(("401 Unauthorized", Some(error)));
     }
+    if head.method != "POST" {
+        return Some(("405 Method Not Allowed", None));
+    }
+    None
+}
+
+fn serve(mut stream: TcpStream, app: &AppHandle) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let Ok(reader_stream) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(reader_stream);
+    let Some(head) = read_head(&mut reader) else {
+        return;
+    };
+    if let Some((status, body)) = refusal(&head, token()) {
+        return reply(&mut stream, status, body);
+    }
+    // `/ide`: AVA's editor for Codex and other agents (ide.rs); `/events`, what agents do (events.rs); anything else,
+    // the boards.
+    let (editor, events) = (head.under("/ide"), head.under("/events"));
+    let caller = &head.caller;
     // A hook's payload carries the file an agent writes: more room there.
     let limit = if events { 8 << 20 } else { 1 << 20 };
-    let mut body = vec![0; length.min(limit)];
+    let mut body = vec![0; head.length.min(limit)];
     if reader.read_exact(&mut body).is_err() {
         return;
     }
@@ -295,7 +558,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let answered = if editor {
         crate::ide::mcp_answer(&request, app)
     } else {
-        answer(&request, app, &caller)
+        answer(&request, app, caller)
     };
     match answered {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
@@ -383,34 +646,45 @@ const STATUSES: [&str; 8] = [
 fn tools() -> Vec<Value> {
     let project = json!({ "type": "string", "description": "The project's id or name." });
     let status = json!({ "type": "string", "enum": STATUSES });
-    let priority = json!({ "type": "string", "enum": ["urgent", "high", "medium", "low", "none"] });
+    let priority = json!({
+        "type": "string",
+        "enum": ["urgent", "high", "medium", "low", "none"],
+        "description": "How pressing it is: the board sorts and the user triages by it. Set it.",
+    });
     let services = json!({
         "type": "array",
         "items": { "type": "string" },
-        "description": "The project's services the task is about, by id or name (list_projects gives them); empty for none.",
+        "description": "The project's services (repositories, packages) the task is about, by id or name \
+            (list_projects gives them); empty for none. Set it when the project has services: the board groups and \
+            filters by them. A sub-task takes its parent's when left out.",
     });
     let tags = json!({
         "type": "array",
         "items": { "type": "string" },
-        "description": "Free labels (design, payments…); the whole list, empty for none. Never people: they are \
-            assignees. Never the task's type: it has its own field.",
+        "description": "Free labels (design, payments, auth…), the area of the work: the user filters by them. The \
+            whole list, empty for none. Never people: they are assignees. Never the task's type: it has its own \
+            field. A sub-task takes its parent's when left out.",
     });
-    let estimate = json!({
-        "type": ["number", "string"],
-        "description": "How long it should take, in hours: 2, 1.5, or \"1h30\", \"45m\"; 0 removes it. A parent's \
-            sub-tasks add theirs on top (`estimateTotal` in list_tasks).",
+    let size = json!({
+        "type": "string",
+        "enum": ["XS", "S", "M", "L", "XL", "none"],
+        "description": "How big it is, as a T-shirt size: XS up to 30 minutes of work, S up to 2 hours, M up to a \
+            day, L up to 3 days, XL more (split an XL into sub-tasks). The user plans with it: set it. A parent's \
+            sub-tasks add up as points, XS 1, S 2, M 3, L 5, XL 8 (`points` in list_tasks).",
     });
     let kind = json!({
         "type": "string",
         "enum": ["epic", "feature", "bug", "chore", "improvement"],
-        "description": "What kind of work it is; feature by default. An epic is a large task split into sub-tasks.",
+        "description": "What kind of work it is; feature by default, so say it when it is not one. An epic is a \
+            large task split into sub-tasks.",
     });
     let assignees = json!({
         "type": "array",
         "items": { "type": "string" },
         "description": "Everyone on it, people and bots alike, by name or id (list_tasks and list_projects show \
             them): `you` for the user, a team member's bot name, a teammate's name (added to the project when new), \
-            `Bot (Owner)` for someone's bot. The whole list, empty for nobody. Team members given a task are told.",
+            `Bot (Owner)` for someone's bot. The whole list, empty for nobody. Team members given a task are told. \
+            A team member that starts a task (claim_task, or status inProgress) is added to it.",
     });
     vec![
         json!({
@@ -422,9 +696,10 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_tasks",
-            "description": "A project's board: every task with its id, key (STO-12), type, status, priority, version, \
-                parent, links, tags, assignees (by name), estimate in hours (and estimateTotal with its sub-tasks', for a \
-                parent), description, checklist progress and comments. Archived tasks are left out unless `archived` is true, which lists only them.",
+            "description": "A project's board: every task with its id, key (STO-12), type, status, priority, size \
+                (XS to XL; and `points`, its size with its sub-tasks' as points, for a parent), version, parent, links, \
+                services, tags, assignees (by name), description, checklist progress and comments. Archived tasks are \
+                left out unless `archived` is true, which lists only them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -436,7 +711,9 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "create_task",
-            "description": "Adds a task to a project's board, or a sub-task under parent_id.",
+            "description": "Adds a task to a project's board, or a sub-task under parent_id. Give it everything the \
+                user plans and filters with, not only a title: type, priority, size, tags, assignees and services \
+                (when the project has some). The answer lists what is still missing; set it with update_task.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -450,7 +727,7 @@ fn tools() -> Vec<Value> {
                     "services": services,
                     "tags": tags,
                     "assignees": assignees,
-                    "estimate": estimate,
+                    "size": size,
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -459,9 +736,10 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "update_task",
             "description": "Changes a task: its status (to move it on the board), type, title, description, priority, \
-                pull request or issue link, assignees, parent. Fields left out stay as they are. `task_id` takes the id, \
-                the key (STO-12) or the number (12): use the key in branch names and commits. The description's \
-                `- [ ]` list is the task's checklist; tick items with `- [x]`.",
+                size, tags, services, pull request or issue link, assignees, parent. Fields left out stay as they are. \
+                `task_id` takes the id, the key (STO-12) or the number (12): use the key in branch names and commits. \
+                The description's `- [ ]` list is the task's checklist; tick items with `- [x]`. When you start a task \
+                (inProgress), make sure it has a size and an assignee: the answer says what is still missing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -478,7 +756,7 @@ fn tools() -> Vec<Value> {
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
                     "services": services,
                     "tags": tags,
-                    "estimate": estimate,
+                    "size": size,
                     "blocked_by": {
                         "type": "array",
                         "items": { "type": "string" },
@@ -602,14 +880,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         if let Some(task) = task.as_object_mut() {
                             task.remove("activity");
                             task.remove("githubPeople");
-                            task.remove("estimateMinutes");
-                            let hours = |minutes: u32| (f64::from(minutes) / 60.0 * 100.0).round() / 100.0;
-                            if let Some(minutes) = t.estimate {
-                                task.insert("estimate".into(), json!(hours(minutes)));
-                            }
-                            let total = tasks::total_estimate(p, &t.id);
-                            if total.is_some() && total != t.estimate {
-                                task.insert("estimateTotal".into(), json!(total.map(hours)));
+                            let total = tasks::total_points(p, &t.id);
+                            if total.is_some() && total != t.size.map(Size::points) {
+                                task.insert("points".into(), json!(total));
                             }
                             let names: Vec<String> =
                                 t.assignees.iter().map(|a| crate::assignees::name_of(d, p, a)).collect();
@@ -647,7 +920,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     priority: None,
                     version: None,
                     kind: text("type").map(|k| parse::<TaskType>(&k)).transpose()?,
+                    tags: tags_of(args.get("tags")).unwrap_or_default(),
                     starter: starter(p, caller),
+                    ..Default::default()
                 };
                 tasks::create(p, task, crate::projects::now(), &actor)?;
                 let created = p.tasks.last().map(|t| t.id.clone()).unwrap_or_default();
@@ -655,15 +930,13 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let priority = priority(text("priority"))?;
                 let version = text("version");
                 let services = services_of(p, args.get("services"))?;
-                let tags = tags_of(args.get("tags"));
-                let estimate = estimate_of(args)?;
+                let size = size_of(args)?;
                 if description.is_some()
                     || priority.is_some()
                     || version.is_some()
                     || services.is_some()
-                    || tags.is_some()
                     || assignees.is_some()
-                    || estimate.is_some()
+                    || size.is_some()
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
@@ -674,18 +947,15 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     if services.is_some() {
                         fields.service_ids = services;
                     }
-                    if tags.is_some() {
-                        fields.tags = tags;
-                    }
                     if assignees.is_some() {
                         fields.assignees.clone_from(&assignees);
                     }
-                    if let Some(estimate) = estimate {
-                        fields.estimate = Some(estimate);
+                    if let Some(size) = size {
+                        fields.size = Some(size);
                     }
                     tasks::update(p, &created, fields, &actor)?;
                 }
-                let note = wip_note(p, &created);
+                let note = wip_note(p, &created) + &missing_note(p, &created, args.get("type").is_some(), false);
                 let given = members_given(p, &created, &[]);
                 Ok((p.clone(), created, given, note))
             })?;
@@ -751,8 +1021,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(ids) = tags_of(args.get("blocked_by")) {
                     fields.blocked_by = Some(ids);
                 }
-                if let Some(estimate) = estimate_of(args)? {
-                    fields.estimate = Some(estimate);
+                if let Some(size) = size_of(args)? {
+                    fields.size = Some(size);
                 }
                 if let Some(kind) = text("type") {
                     fields.kind = Some(parse(&kind)?);
@@ -773,16 +1043,29 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     });
                 }
                 let p = &mut d.projects[index];
+                let starting = fields.status == Status::InProgress && was != Some(Status::InProgress);
+                // A team member that starts a task takes it, unless it said who is on it.
+                if starting
+                    && args.get("assignees").is_none()
+                    && let Some(me) = starter(p, caller)
+                {
+                    let mut list = fields.assignees.take().unwrap_or_else(|| before.clone());
+                    if !list.contains(&me) {
+                        list.push(me);
+                    }
+                    fields.assignees = Some(list);
+                }
                 tasks::update(p, &id, fields, &actor)?;
                 let given = members_given(p, &id, &before);
                 if let Some(parent) = text("parent_id") {
                     tasks::reparent(p, &id, Some(parent), &actor)?;
                 }
-                let note = if was == p.tasks.iter().find(|t| t.id == id).map(|t| t.status) {
+                let mut note = if was == p.tasks.iter().find(|t| t.id == id).map(|t| t.status) {
                     String::new()
                 } else {
                     wip_note(p, &id)
                 };
+                note += &missing_note(p, &id, true, !starting);
                 Ok((p.clone(), given, id, note))
             })?;
             let (project, given, id, note) = project;
@@ -873,8 +1156,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
             let said = crate::sync::claim(&project, &id, &kind, &session)?;
             // The claimer here: the team member the agent runs as, else the user whose agent it is.
             let claimer = starter(&project, caller).unwrap_or_else(|| tasks::YOU.to_owned());
-            start_claimed(&store, &project.id, &id, &claimer, &actor).map(changed)?;
-            Ok(said)
+            let project = start_claimed(&store, &project.id, &id, &claimer, &actor).map(changed)?;
+            Ok(said + &missing_note(&project, &id, true, false))
         }
         _ => crate::workforce::call(name, args, app, caller)
             .unwrap_or_else(|| Err(format!("{name} is not a tool of AVA Code's boards."))),
@@ -896,12 +1179,24 @@ fn wip_note(project: &Project, id: &str) -> String {
     }
 }
 
-/// An `estimate` argument, in hours (a number, or "1h30"), as minutes: `None` when left out, `Some(None)` for 0
-/// (removes it).
-fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
+/// A `size` argument (XS to XL, `none` removes it): `None` when left out. Agents that still send an `estimate` in
+/// hours (2, 1.5, "1h30", "45m") get the size it stands for.
+fn size_of(args: &Value) -> Result<Option<Option<Size>>, String> {
+    if let Some(value) = args.get("size").filter(|v| !v.is_null()) {
+        let text = value.as_str().unwrap_or_default().trim();
+        if text.is_empty() || text.eq_ignore_ascii_case("none") {
+            return Ok(Some(None));
+        }
+        return Size::parse(text)
+            .map(|s| Some(Some(s)))
+            .ok_or_else(|| "The size is XS, S, M, L or XL (or none).".into());
+    }
     let Some(value) = args.get("estimate").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
+    if let Some(size) = value.as_str().and_then(Size::parse) {
+        return Ok(Some(Some(size)));
+    }
     let minutes = match value {
         Value::Number(n) => n
             .as_f64()
@@ -910,8 +1205,47 @@ fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
         Value::String(text) => tasks::duration(text),
         _ => None,
     }
-    .ok_or("The estimate is in hours: 2, 1.5, \"1h30\" or \"45m\".")?;
-    Ok(Some(Some(minutes).filter(|m| *m > 0)))
+    .ok_or("The size is XS, S, M, L or XL.")?;
+    Ok(Some(Some(minutes).filter(|m| *m > 0).map(Size::of_minutes)))
+}
+
+/// What an agent left out of a task the user plans with, as a note for its answer: empty when nothing is, or when the
+/// task is done or archived. `type_given`: whether it said the type (it defaults to feature). `light`: only the size
+/// and the assignees, for an ordinary update.
+pub(crate) fn missing_note(project: &Project, id: &str, type_given: bool, light: bool) -> String {
+    let Some(task) = project.tasks.iter().find(|t| t.id == id) else {
+        return String::new();
+    };
+    if task.status == Status::Done || task.archived {
+        return String::new();
+    }
+    let mut missing = Vec::new();
+    if !light && !type_given {
+        missing.push("type");
+    }
+    if !light && task.priority.is_none() {
+        missing.push("priority");
+    }
+    if task.size.is_none() {
+        missing.push("size");
+    }
+    if !light && task.tags.is_empty() {
+        missing.push("tags");
+    }
+    if task.assignees.is_empty() {
+        missing.push("assignees");
+    }
+    if !light && task.service_ids.is_empty() && !project.services.is_empty() {
+        missing.push("services");
+    }
+    if missing.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Missing: {} — set {} with update_task.",
+        missing.join(", "),
+        if missing.len() == 1 { "it" } else { "them" }
+    )
 }
 
 /// A claimed task has its claimer among its assignees, and one waiting (backlog, draft, to do) is now in progress.
@@ -1174,6 +1508,132 @@ fn resolve<'a>(projects: &'a [Project], key: &str) -> Result<&'a Project, String
 mod tests {
     use super::*;
 
+    fn head(request: &str) -> Head {
+        read_head(&mut std::io::Cursor::new(request.as_bytes())).unwrap()
+    }
+
+    fn post(path: &str, token: Option<&str>) -> Head {
+        let token = token.map(|t| format!("X-Ava-Token: {t}\r\n")).unwrap_or_default();
+        head(&format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:9130\r\nAuthorization: Bearer p1\r\n{token}Content-Length: 2\r\n\r\n{{}}"
+        ))
+    }
+
+    #[test]
+    fn refuses_a_request_without_the_token_on_every_path() {
+        let token = "0123456789abcdef0123456789abcdef";
+        for path in ["/mcp", "/ide", "/events", "/"] {
+            let (status, body) = refusal(&post(path, None), token).unwrap();
+            assert_eq!(status, "401 Unauthorized", "{path}");
+            let message = body.unwrap()["error"]["message"].as_str().unwrap().to_owned();
+            assert!(message.contains("Settings"), "it says how to fix it: {message}");
+            let (status, _) = refusal(&post(path, Some("0123456789abcdef0123456789abcdee")), token).unwrap();
+            assert_eq!(status, "401 Unauthorized", "a wrong token, {path}");
+            assert_eq!(
+                refusal(&post(path, Some("short")), token).unwrap().0,
+                "401 Unauthorized"
+            );
+            assert!(
+                refusal(&post(path, Some(token)), token).is_none(),
+                "the right token, {path}"
+            );
+        }
+        // The project is still the bearer, apart from the token.
+        assert_eq!(post("/mcp", Some(token)).caller.project.as_deref(), Some("p1"));
+        // No token made yet: nothing gets in.
+        assert!(refusal(&post("/mcp", Some("")), "").is_some());
+        // A browser is refused before the token is even looked at, and the token does not make a GET acceptable.
+        let page = head(&format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:9130\r\nOrigin: https://example.com\r\nX-Ava-Token: {token}\r\n\r\n"
+        ));
+        assert_eq!(refusal(&page, token).unwrap().0, "403 Forbidden");
+        let get = head(&format!(
+            "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:9130\r\nx-ava-token: {token}\r\n\r\n"
+        ));
+        assert_eq!(refusal(&get, token).unwrap().0, "405 Method Not Allowed");
+    }
+
+    #[test]
+    fn keeps_the_token_across_launches_for_the_user_alone() {
+        let dir = std::env::temp_dir().join(format!("ava-token-test-{}", uuid::Uuid::new_v4()));
+        let file = dir.join(TOKEN_FILE);
+        let first = load_token(&file);
+        assert_eq!(first.len(), 64);
+        assert_eq!(load_token(&file), first, "the same token at the next launch");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // A file that holds no token gets a new one.
+        std::fs::write(&file, "nope").unwrap();
+        assert_ne!(load_token(&file), "nope");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claude_code_gets_the_token_as_it_is() {
+        let args = claude_add_args("http://127.0.0.1:9130/mcp", "secret");
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--header" && w[1] == "X-Ava-Token: secret")
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--header" && w[1] == "Authorization: Bearer ${AVA_PROJECT_ID:-}")
+        );
+        assert_eq!(
+            args.iter().filter(|a| *a == "--header").count(),
+            5,
+            "every header has its flag"
+        );
+        let old =
+            json!({ "mcpServers": { "ava-boards": { "headers": { "Authorization": "Bearer ${AVA_PROJECT_ID:-}" } } } });
+        assert!(claude_needs_token(&old, "secret"));
+        let other = json!({ "mcpServers": { "ava-boards": { "headers": { "X-Ava-Token": "old" } } } });
+        assert!(claude_needs_token(&other, "secret"));
+        let current = json!({ "mcpServers": { "ava-boards": { "headers": { "X-Ava-Token": "secret" } } } });
+        assert!(!claude_needs_token(&current, "secret"));
+        assert!(
+            !claude_needs_token(&json!({ "mcpServers": {} }), "secret"),
+            "no boards, nothing to change"
+        );
+    }
+
+    #[test]
+    fn codex_config_gets_the_token_and_keeps_the_rest() {
+        let config = "model = \"o3\"\n\n[mcp_servers.ava-boards]\nurl = \"http://127.0.0.1:9130/mcp\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let updated = codex_with_token(config, "secret").unwrap();
+        assert!(updated.contains("[mcp_servers.ava-boards]\nhttp_headers = { \"X-Ava-Token\" = \"secret\" }\nurl"));
+        assert!(updated.contains("[mcp_servers.other]\ncommand = \"x\"\n"));
+        assert_eq!(codex_with_token(&updated, "secret"), None, "once is enough");
+        // Another token is replaced; the user's own headers stay.
+        let old =
+            "[mcp_servers.ava-boards]\nurl = \"u\"\nhttp_headers = { \"X-Ava-Token\" = \"old\", \"X-Mine\" = \"1\" }\n";
+        let updated = codex_with_token(old, "secret").unwrap();
+        assert!(updated.contains("http_headers = { \"X-Mine\" = \"1\", \"X-Ava-Token\" = \"secret\" }"));
+        assert!(!updated.contains("old"));
+        // No boards: nothing to write.
+        assert_eq!(
+            codex_with_token("[mcp_servers.other]\ncommand = \"x\"\n", "secret"),
+            None
+        );
+    }
+
+    #[test]
+    fn codex_launched_by_ava_reads_the_token_from_its_terminal() {
+        let dir = std::env::temp_dir().join(format!("ava-codex-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), "[mcp_servers.ava-boards]\nurl = \"u\"\n").unwrap();
+        let args = codex_args(Some(&dir)).join(" ");
+        assert!(args.contains("mcp_servers.ava-ide.env_http_headers={ \"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\" }"));
+        assert!(
+            args.contains("mcp_servers.ava-boards.env_http_headers=")
+                && args.contains("\"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\" }")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn names_the_agent_that_changed_the_board() {
         assert_eq!(actor_of(Some("claude")), "agent/claude");
@@ -1258,6 +1718,52 @@ mod tests {
             tasks::update(&mut p, &id, fields, "agent").unwrap();
             assert_eq!(p.tasks.last().unwrap().assignees, [expected]);
         }
+    }
+
+    #[test]
+    fn reads_sizes_and_the_old_estimates_in_hours() {
+        assert_eq!(size_of(&json!({})), Ok(None));
+        assert_eq!(size_of(&json!({ "size": "xl" })), Ok(Some(Some(Size::Xl))));
+        assert_eq!(size_of(&json!({ "size": "none" })), Ok(Some(None)));
+        assert!(size_of(&json!({ "size": "huge-ish" })).is_err());
+        // Agents that still send hours get the size they stand for.
+        assert_eq!(size_of(&json!({ "estimate": 1.5 })), Ok(Some(Some(Size::S))));
+        assert_eq!(size_of(&json!({ "estimate": "3h" })), Ok(Some(Some(Size::M))));
+        assert_eq!(size_of(&json!({ "estimate": "L" })), Ok(Some(Some(Size::L))));
+        assert_eq!(size_of(&json!({ "estimate": 0 })), Ok(Some(None)));
+    }
+
+    #[test]
+    fn tells_agents_what_a_task_is_missing() {
+        let mut p: Project = serde_json::from_str(r#"{"id":"p","name":"P","createdAt":1}"#).unwrap();
+        tasks::create(
+            &mut p,
+            NewTask {
+                title: "Cart".into(),
+                ..Default::default()
+            },
+            1,
+            "agent",
+        )
+        .unwrap();
+        let id = p.tasks[0].id.clone();
+        assert_eq!(
+            missing_note(&p, &id, false, false),
+            " Missing: type, priority, size, tags, assignees — set them with update_task."
+        );
+        assert_eq!(
+            missing_note(&p, &id, true, true),
+            " Missing: size, assignees — set them with update_task."
+        );
+        let task = &mut p.tasks[0];
+        task.size = Some(Size::M);
+        task.priority = Some(Priority::High);
+        task.tags = vec!["payments".into()];
+        task.assignees = vec![tasks::YOU.into()];
+        assert_eq!(missing_note(&p, &id, true, false), "");
+        p.tasks[0].size = None;
+        p.tasks[0].status = Status::Done;
+        assert_eq!(missing_note(&p, &id, true, false), "", "nothing to say of a done task");
     }
 
     #[test]

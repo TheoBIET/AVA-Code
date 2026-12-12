@@ -190,6 +190,13 @@ skills/                AVA's own agent skills (board, memory, drafts)
 docs/                  handoff notes and media
 ```
 
+## License
+
+AVA Code is source-available under the [Functional Source License 1.1, Apache 2.0 future license](LICENSE.md)
+(FSL-1.1-ALv2): use it, change it and share it for anything but a competing commercial product. Each version becomes
+Apache 2.0 two years after its release. Parts ported from [Orca](https://github.com/stablyai/orca) keep their MIT
+license.
+
 ## Star History
 
 <div align="center">

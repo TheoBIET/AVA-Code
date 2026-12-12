@@ -16,6 +16,7 @@ import { shortPath } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
+import { moveTabs } from '@/lib/useEditor';
 
 import { type MenuItem, useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
@@ -49,6 +50,7 @@ const outsideOf = (data: ProjectSessions) => data.sessions.filter((s) => s.id ==
 export function useSessionTools(project: Project): {
   newSession: () => void;
   bringIn: () => void;
+  moveIntoAva: () => void;
   removeMerged: () => void;
   forgetMissing: () => void;
   dialogs: ReactNode;
@@ -115,6 +117,37 @@ export function useSessionTools(project: Project): {
       },
       error: 'Couldn’t remove the merged sessions',
     });
+    changed();
+  }
+
+  /**
+   * Worktrees agents made outside `~/ava/sessions`, moved in with git. The tabs of a moved session are kept under its
+   * new path. Says what moved and what stayed, with why.
+   */
+  async function moveIntoAva() {
+    const data = await read();
+    if (!data) return;
+    const count = data.sessions.filter((s) => s.misplaced).length;
+    if (count === 0) {
+      notify.info('Nothing to move', 'Every worktree is in ~/ava already.');
+      return;
+    }
+    const ok = await confirm({
+      title: `Move ${plural(count, 'worktree')} into ~/ava?`,
+      body: 'Each goes to ~/ava/sessions with git worktree move: its branch and changes stay, and so do its tabs.',
+      confirmLabel: 'Move',
+    });
+    if (!ok) return;
+    try {
+      const report = await api.moveWorktreesIntoAva(project.id);
+      for (const { from, to } of report.moved) moveTabs(project.id, from, to);
+      const left = report.skipped.map((s) => `${s.name}: ${s.reason}`).join('\n');
+      const moved = report.moved.length;
+      if (moved > 0) notify.success(`Moved ${plural(moved, 'worktree')} into ~/ava`, left || undefined);
+      else notify.info('Nothing moved', left || undefined);
+    } catch (e) {
+      notify.error('Couldn’t move the worktrees', e);
+    }
     changed();
   }
 
@@ -188,6 +221,7 @@ export function useSessionTools(project: Project): {
   return {
     newSession: () => void open('new'),
     bringIn: () => void open('import'),
+    moveIntoAva: () => void moveIntoAva(),
     removeMerged: () => void removeMerged(),
     forgetMissing: () => void forgetMissing(),
     dialogs,

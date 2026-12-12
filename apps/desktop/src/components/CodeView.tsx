@@ -48,8 +48,9 @@ import {
   type Project,
   api,
   errorMessage,
+  logFailure,
 } from '@/lib/api';
-import { setSetting, useSettingValue } from '@/lib/appearance';
+import { MARKDOWN_VIEW_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
@@ -94,7 +95,7 @@ import {
 import { useMemberBot } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
-import { AvaBot } from './AvaBot';
+import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
@@ -228,7 +229,7 @@ export function CodeView({
   const copilotCompletes = ai.completion?.provider === 'github-copilot';
   // Copilot's server takes seconds to start: started with the Code tab, not at the first suggestion.
   useEffect(() => {
-    if (visible && copilotCompletes) void api.aiWarmUp().catch(() => {});
+    if (visible && copilotCompletes) void api.aiWarmUp().catch(logFailure('Couldn’t warm up the completions'));
   }, [visible, copilotCompletes]);
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
@@ -320,13 +321,10 @@ export function CodeView({
     editor.close(path, at);
   }
 
-  const [mdMode, setMdMode] = useState<MarkdownMode>(() => {
-    const saved = localStorage.getItem('ava.markdown.mode');
-    return saved === 'code' || saved === 'preview' ? saved : 'split';
-  });
+  const savedMdMode = useSettingValue(MARKDOWN_VIEW_KEY);
+  const mdMode: MarkdownMode = savedMdMode === 'code' || savedMdMode === 'preview' ? savedMdMode : 'split';
   function showMarkdown(mode: MarkdownMode) {
-    setMdMode(mode);
-    localStorage.setItem('ava.markdown.mode', mode);
+    void setSetting(MARKDOWN_VIEW_KEY, mode);
   }
   const fileActive = active !== null && isFilePath(active);
   useEffect(() => {
@@ -430,7 +428,7 @@ export function CodeView({
     }
     for (const tab of tabs) {
       if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
-        void browserGo(tab.path, 'reload').catch(() => {});
+        void browserGo(tab.path, 'reload').catch(logFailure('Couldn’t reload the page'));
       }
     }
   }
@@ -484,7 +482,9 @@ export function CodeView({
     const kind = tab.agent as AgentKind;
     let conversation = tab.conversation ?? null;
     if (!conversation && kind === 'codex' && tab.started) {
-      conversation = await api.codexConversation(tab.workspace ?? root ?? '', tab.started).catch(() => null);
+      conversation = await api
+        .codexConversation(tab.workspace ?? root ?? '', tab.started)
+        .catch(logFailure('Couldn’t find the Codex conversation', null));
     }
     if (!conversation) return;
     await Promise.race([
@@ -1784,7 +1784,7 @@ function Empty({ canOpen, items }: { canOpen: boolean; items: MenuItem[] }) {
   return (
     <div className="grid flex-1 place-items-center overflow-y-auto p-6">
       <div className="flex w-full max-w-[340px] flex-col gap-4">
-        <AvaBot animation="sleep" size={56} className="mx-1.5" />
+        <AvaPet size={56} state="sleeping" interactive className="mx-1.5" />
         <p className="px-2.5 text-muted">
           {canOpen
             ? 'Open a file from the explorer, or start something here.'

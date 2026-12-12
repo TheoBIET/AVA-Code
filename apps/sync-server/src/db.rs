@@ -125,6 +125,8 @@ impl Db {
                login TEXT PRIMARY KEY, owner INTEGER NOT NULL DEFAULT 0, added_by TEXT NOT NULL, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS admin_sessions (
                token_hash TEXT PRIMARY KEY, login TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS member_sessions (
+               token_hash TEXT PRIMARY KEY, login TEXT NOT NULL, github TEXT NOT NULL, expires INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS usage (
                project_id TEXT NOT NULL, login TEXT NOT NULL, device TEXT NOT NULL, day TEXT NOT NULL,
                agent TEXT NOT NULL, model TEXT NOT NULL, requests INTEGER NOT NULL, input INTEGER NOT NULL,
@@ -741,6 +743,15 @@ pub struct AdminSession {
     pub csrf: String,
 }
 
+/// A member's session, which their AVA carries instead of a GitHub token.
+pub struct MemberSession {
+    pub login: String,
+    /// The token their sign-in through AVA Code's OAuth App left (`read:org` only): the server checks organisations
+    /// with it.
+    pub github: String,
+    pub expires: u64,
+}
+
 impl Db {
     /// The server's owner, once someone claimed it.
     pub fn owner(&self) -> Result<Option<String>> {
@@ -947,6 +958,55 @@ impl Db {
         self.conn()
             .execute("DELETE FROM admin_sessions WHERE token_hash = ?1", params![token_hash])
             .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// Opens a member's session; `token_hash` is the hash of the token AVA keeps, which is never stored itself.
+    pub fn open_member_session(&self, token_hash: &str, login: &str, github: &str, expires: u64) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT OR REPLACE INTO member_sessions (token_hash, login, github, expires) VALUES (?1, ?2, ?3, ?4)",
+                params![token_hash, login, github, expires as i64],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// The member session of a token hash, while it has not expired.
+    pub fn member_session(&self, token_hash: &str, now: u64) -> Result<Option<MemberSession>> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM member_sessions WHERE expires < ?1", params![now as i64])
+            .map_err(sql)?;
+        conn.query_row(
+            "SELECT login, github, expires FROM member_sessions WHERE token_hash = ?1",
+            params![token_hash],
+            |row| {
+                Ok(MemberSession {
+                    login: row.get(0)?,
+                    github: row.get(1)?,
+                    expires: row.get::<_, i64>(2)? as u64,
+                })
+            },
+        )
+        .optional()
+        .map_err(sql)
+    }
+
+    pub fn renew_member_session(&self, token_hash: &str, expires: u64) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE member_sessions SET expires = ?2 WHERE token_hash = ?1",
+                params![token_hash, expires as i64],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// Ends a member's session; whether there was one.
+    pub fn close_member_session(&self, token_hash: &str) -> Result<bool> {
+        self.conn()
+            .execute("DELETE FROM member_sessions WHERE token_hash = ?1", params![token_hash])
+            .map(|n| n > 0)
             .map_err(sql)
     }
 

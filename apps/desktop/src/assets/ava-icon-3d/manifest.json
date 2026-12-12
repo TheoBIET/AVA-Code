@@ -1,0 +1,1891 @@
+{
+  "schemaVersion": 1,
+  "canvas": {
+    "width": 1024,
+    "height": 1024,
+    "viewBox": "0 0 1024 1024"
+  },
+  "layerOrder": ["background", "body", "eyes", "accessory"],
+  "accessorySlots": ["torso", "neck", "face", "head", "ears", "hand", "around"],
+  "parts": [
+    {
+      "id": "bg-lilac-grid",
+      "label": "Original Lilac Grid",
+      "file": "backgrounds/lilac-grid.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-white",
+      "label": "White",
+      "file": "backgrounds/white.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-midnight",
+      "label": "Midnight",
+      "file": "backgrounds/midnight.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-space",
+      "label": "Deep Space",
+      "file": "backgrounds/space.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-aurora",
+      "label": "Aurora",
+      "file": "backgrounds/aurora.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-sunset",
+      "label": "Sunset",
+      "file": "backgrounds/sunset.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-mint",
+      "label": "Mint",
+      "file": "backgrounds/mint.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-peach",
+      "label": "Peach",
+      "file": "backgrounds/peach.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-graphite",
+      "label": "Graphite",
+      "file": "backgrounds/graphite.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-frosted",
+      "label": "Frosted Glass",
+      "file": "backgrounds/frosted.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-blueprint",
+      "label": "Blueprint",
+      "file": "backgrounds/blueprint.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-cobalt-stage",
+      "label": "Cobalt Stage",
+      "file": "backgrounds/cobalt-stage.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-contour",
+      "label": "Contour",
+      "file": "backgrounds/contour.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-eclipse",
+      "label": "Eclipse",
+      "file": "backgrounds/eclipse.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-gingham",
+      "label": "Gingham",
+      "file": "backgrounds/gingham.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-record-sleeve",
+      "label": "Record Sleeve",
+      "file": "backgrounds/record-sleeve.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-rose-window",
+      "label": "Rose Window",
+      "file": "backgrounds/rose-window.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-sand-dunes",
+      "label": "Sand Dunes",
+      "file": "backgrounds/sand-dunes.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-seafoam",
+      "label": "Seafoam",
+      "file": "backgrounds/seafoam.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-terrazzo",
+      "label": "Terrazzo",
+      "file": "backgrounds/terrazzo.webp",
+      "layer": "background"
+    },
+    {
+      "id": "body-original",
+      "label": "AVA Gradient",
+      "file": "bodies/original.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-violet",
+      "label": "Violet",
+      "file": "bodies/violet.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-blue",
+      "label": "Blue",
+      "file": "bodies/blue.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-pink",
+      "label": "Pink",
+      "file": "bodies/pink.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-mint",
+      "label": "Mint",
+      "file": "bodies/mint.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-orange",
+      "label": "Orange",
+      "file": "bodies/orange.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-graphite",
+      "label": "Graphite",
+      "file": "bodies/graphite.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-pearl",
+      "label": "Pearl White",
+      "file": "bodies/pearl.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-glass",
+      "label": "Glass",
+      "file": "bodies/glass.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-chrome",
+      "label": "Chrome",
+      "file": "bodies/chrome.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-holographic",
+      "label": "Holographic",
+      "file": "bodies/holographic.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-gold",
+      "label": "Gold",
+      "file": "bodies/gold.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-black",
+      "label": "Black",
+      "file": "bodies/black.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-bronze",
+      "label": "Bronze",
+      "file": "bodies/bronze.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-brown",
+      "label": "Brown",
+      "file": "bodies/brown.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-bubble",
+      "label": "Iridescent Bubble",
+      "file": "bodies/bubble.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-camo",
+      "label": "Camo",
+      "file": "bodies/camo.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-carbon-fibre",
+      "label": "Carbon Fibre",
+      "file": "bodies/carbon-fibre.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-checker",
+      "label": "Checker",
+      "file": "bodies/checker.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-clay",
+      "label": "Matte Clay",
+      "file": "bodies/clay.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-coral",
+      "label": "Coral",
+      "file": "bodies/coral.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-denim",
+      "label": "Denim",
+      "file": "bodies/denim.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-fire",
+      "label": "Fire",
+      "file": "bodies/fire.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-galaxy",
+      "label": "Galaxy",
+      "file": "bodies/galaxy.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-gold-flakes",
+      "label": "Gold Flakes",
+      "file": "bodies/gold-flakes.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-hearts",
+      "label": "Hearts",
+      "file": "bodies/hearts.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-ice-crystal",
+      "label": "Ice Crystal",
+      "file": "bodies/ice-crystal.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-jelly",
+      "label": "Jelly",
+      "file": "bodies/jelly.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-knit",
+      "label": "Knit Wool",
+      "file": "bodies/knit.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-lava",
+      "label": "Lava",
+      "file": "bodies/lava.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-lavender",
+      "label": "Lavender",
+      "file": "bodies/lavender.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-leopard",
+      "label": "Leopard",
+      "file": "bodies/leopard.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-lime",
+      "label": "Lime",
+      "file": "bodies/lime.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-marble",
+      "label": "Marble",
+      "file": "bodies/marble.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-mint-blue",
+      "label": "Mint Blue",
+      "file": "bodies/mint-blue.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-navy",
+      "label": "Navy",
+      "file": "bodies/navy.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-neon",
+      "label": "Neon Glow",
+      "file": "bodies/neon.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-ocean",
+      "label": "Ocean",
+      "file": "bodies/ocean.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-origami",
+      "label": "Paper Origami",
+      "file": "bodies/origami.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-peach",
+      "label": "Peach",
+      "file": "bodies/peach.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-pixel",
+      "label": "Voxel",
+      "file": "bodies/pixel.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-plaid",
+      "label": "Plaid",
+      "file": "bodies/plaid.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-polka",
+      "label": "Polka Dots",
+      "file": "bodies/polka.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-red",
+      "label": "Red",
+      "file": "bodies/red.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-rose-gold",
+      "label": "Rose Gold",
+      "file": "bodies/rose-gold.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-rubber",
+      "label": "Rubber",
+      "file": "bodies/rubber.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-sky",
+      "label": "Sky",
+      "file": "bodies/sky.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-stars",
+      "label": "Stars",
+      "file": "bodies/stars.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-stripes",
+      "label": "Stripes",
+      "file": "bodies/stripes.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-sunset",
+      "label": "Sunset",
+      "file": "bodies/sunset.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-teal",
+      "label": "Teal",
+      "file": "bodies/teal.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-tie-dye",
+      "label": "Tie-Dye",
+      "file": "bodies/tie-dye.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-velvet",
+      "label": "Velvet",
+      "file": "bodies/velvet.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-wood",
+      "label": "Wood",
+      "file": "bodies/wood.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-yellow",
+      "label": "Yellow",
+      "file": "bodies/yellow.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-zebra",
+      "label": "Zebra",
+      "file": "bodies/zebra.webp",
+      "layer": "body"
+    },
+    {
+      "id": "eyes-original",
+      "label": "Signature",
+      "file": "eyes/original.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-happy",
+      "label": "Happy",
+      "file": "eyes/happy.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-sleepy",
+      "label": "Sleepy",
+      "file": "eyes/sleepy.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-wink",
+      "label": "Wink",
+      "file": "eyes/wink.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-sparkle",
+      "label": "Sparkle",
+      "file": "eyes/sparkle.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-heart",
+      "label": "Heart Highlights",
+      "file": "eyes/heart.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-surprised",
+      "label": "Surprised",
+      "file": "eyes/surprised.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-focused",
+      "label": "Focused",
+      "file": "eyes/focused.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-crying",
+      "label": "Crying",
+      "file": "eyes/crying.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-determined",
+      "label": "Determined",
+      "file": "eyes/determined.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-dizzy",
+      "label": "Dizzy Spirals",
+      "file": "eyes/dizzy.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-looking-left",
+      "label": "Looking Left",
+      "file": "eyes/looking-left.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-looking-up",
+      "label": "Looking Up",
+      "file": "eyes/looking-up.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-pixel",
+      "label": "Pixel",
+      "file": "eyes/pixel.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-sleepy-half",
+      "label": "Half Asleep",
+      "file": "eyes/sleepy-half.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-starry",
+      "label": "Galaxy Irises",
+      "file": "eyes/starry.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "acc-beanie",
+      "label": "Beanie Coral",
+      "file": "accessories/beanie.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": ["acc-beanie", "acc-beanie-navy", "acc-beanie-teal"],
+      "swatch": "#d57165"
+    },
+    {
+      "id": "acc-cap",
+      "label": "Cap",
+      "file": "accessories/cap.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-headphones",
+      "label": "Headphones Graphite",
+      "file": "accessories/headphones.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": ["acc-headphones", "acc-headphones-coral", "acc-headphones-teal"],
+      "swatch": "#6d697b"
+    },
+    {
+      "id": "acc-glasses",
+      "label": "Round Glasses",
+      "file": "accessories/glasses.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-sunglasses",
+      "label": "Sunglasses",
+      "file": "accessories/sunglasses.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-scarf",
+      "label": "Scarf Rust",
+      "file": "accessories/scarf.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": ["acc-scarf", "acc-scarf-pine", "acc-scarf-berry"],
+      "swatch": "#b26f4d"
+    },
+    {
+      "id": "acc-hoodie",
+      "label": "Hoodie Teal",
+      "file": "accessories/hoodie.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-hoodie", "acc-hoodie-plum", "acc-hoodie-oat"],
+      "swatch": "#51787a"
+    },
+    {
+      "id": "acc-crown",
+      "label": "Crown",
+      "file": "accessories/crown.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-laptop",
+      "label": "Laptop",
+      "file": "accessories/laptop.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-airpods",
+      "label": "AirPods",
+      "file": "accessories/airpods.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": ["acc-airpods", "acc-airpods-pro"],
+      "swatch": "#bab9bd"
+    },
+    {
+      "id": "acc-airpods-max",
+      "label": "AirPods Max",
+      "file": "accessories/airpods-max.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": []
+    },
+    {
+      "id": "acc-airpods-pro",
+      "label": "AirPods Pro",
+      "file": "accessories/airpods-pro.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": ["acc-airpods", "acc-airpods-pro"],
+      "swatch": "#bcbcbe"
+    },
+    {
+      "id": "acc-antenna",
+      "label": "Antenna",
+      "file": "accessories/antenna.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-apron",
+      "label": "Apron",
+      "file": "accessories/apron.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-astronaut-helmet",
+      "label": "Astronaut Helmet",
+      "file": "accessories/astronaut-helmet.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-aviators",
+      "label": "Aviators",
+      "file": "accessories/aviators.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-balloon",
+      "label": "Balloon",
+      "file": "accessories/balloon.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-bandage",
+      "label": "Bandage",
+      "file": "accessories/bandage.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-bandana-head",
+      "label": "Bandana",
+      "file": "accessories/bandana-head.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-beanie-navy",
+      "label": "Beanie Navy",
+      "file": "accessories/beanie-navy.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": ["acc-beanie", "acc-beanie-navy", "acc-beanie-teal"],
+      "swatch": "#4c5687"
+    },
+    {
+      "id": "acc-beanie-teal",
+      "label": "Beanie Teal",
+      "file": "accessories/beanie-teal.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": ["acc-beanie", "acc-beanie-navy", "acc-beanie-teal"],
+      "swatch": "#3b908e"
+    },
+    {
+      "id": "acc-beret",
+      "label": "Beret",
+      "file": "accessories/beret.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-blush",
+      "label": "Blush",
+      "file": "accessories/blush.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-book",
+      "label": "Book",
+      "file": "accessories/book.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-bow",
+      "label": "Bow",
+      "file": "accessories/bow.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-bow-tie",
+      "label": "Bow Tie",
+      "file": "accessories/bow-tie.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-bucket-hat",
+      "label": "Bucket Hat",
+      "file": "accessories/bucket-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-bunny-ears",
+      "label": "Bunny Ears",
+      "file": "accessories/bunny-ears.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-button-shirt",
+      "label": "Button Shirt",
+      "file": "accessories/button-shirt.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-button-shirt", "acc-button-shirt-sage"],
+      "swatch": "#778fa2"
+    },
+    {
+      "id": "acc-button-shirt-sage",
+      "label": "Button Shirt Sage",
+      "file": "accessories/button-shirt-sage.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-button-shirt", "acc-button-shirt-sage"],
+      "swatch": "#687b5d"
+    },
+    {
+      "id": "acc-cap-backward",
+      "label": "Backward Cap",
+      "file": "accessories/cap-backward.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-cat-companion",
+      "label": "Cat Companion",
+      "file": "accessories/cat-companion.webp",
+      "layer": "accessory",
+      "slot": "around",
+      "order": 60,
+      "category": "around",
+      "variants": []
+    },
+    {
+      "id": "acc-cat-ears",
+      "label": "Cat Ears",
+      "file": "accessories/cat-ears.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-chef-hat",
+      "label": "Chef Hat",
+      "file": "accessories/chef-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-code-brackets",
+      "label": "Code Brackets",
+      "file": "accessories/code-brackets.webp",
+      "layer": "accessory",
+      "slot": "around",
+      "order": 60,
+      "category": "around",
+      "variants": []
+    },
+    {
+      "id": "acc-coffee-cup",
+      "label": "Coffee Cup",
+      "file": "accessories/coffee-cup.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-cowboy-hat",
+      "label": "Cowboy Hat",
+      "file": "accessories/cowboy-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-denim-jacket",
+      "label": "Denim Jacket",
+      "file": "accessories/denim-jacket.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-devil-horns",
+      "label": "Devil Horns",
+      "file": "accessories/devil-horns.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-earrings",
+      "label": "Earrings",
+      "file": "accessories/earrings.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": []
+    },
+    {
+      "id": "acc-face-mask",
+      "label": "Face Mask",
+      "file": "accessories/face-mask.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-flag",
+      "label": "Flag",
+      "file": "accessories/flag.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-floating-hearts",
+      "label": "Floating Hearts",
+      "file": "accessories/floating-hearts.webp",
+      "layer": "accessory",
+      "slot": "around",
+      "order": 60,
+      "category": "around",
+      "variants": []
+    },
+    {
+      "id": "acc-flower-crown",
+      "label": "Flower Crown",
+      "file": "accessories/flower-crown.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-freckles",
+      "label": "Freckles",
+      "file": "accessories/freckles.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-game-controller",
+      "label": "Game Controller",
+      "file": "accessories/game-controller.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-gaming-headset",
+      "label": "Gaming Headset",
+      "file": "accessories/gaming-headset.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": []
+    },
+    {
+      "id": "acc-gold-chain",
+      "label": "Gold Chain",
+      "file": "accessories/gold-chain.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": []
+    },
+    {
+      "id": "acc-graduation-cap",
+      "label": "Graduation Cap",
+      "file": "accessories/graduation-cap.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-guitar",
+      "label": "Guitar",
+      "file": "accessories/guitar.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-halo",
+      "label": "Halo",
+      "file": "accessories/halo.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-hard-hat",
+      "label": "Hard Hat",
+      "file": "accessories/hard-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-hawaiian-shirt",
+      "label": "Hawaiian Shirt",
+      "file": "accessories/hawaiian-shirt.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-headband",
+      "label": "Headband",
+      "file": "accessories/headband.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-headphones-coral",
+      "label": "Headphones Coral",
+      "file": "accessories/headphones-coral.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": ["acc-headphones", "acc-headphones-coral", "acc-headphones-teal"],
+      "swatch": "#9d6663"
+    },
+    {
+      "id": "acc-headphones-teal",
+      "label": "Headphones Teal",
+      "file": "accessories/headphones-teal.webp",
+      "layer": "accessory",
+      "slot": "ears",
+      "order": 45,
+      "category": "ears",
+      "variants": ["acc-headphones", "acc-headphones-coral", "acc-headphones-teal"],
+      "swatch": "#527e80"
+    },
+    {
+      "id": "acc-heart-glasses",
+      "label": "Heart Glasses",
+      "file": "accessories/heart-glasses.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-hoodie-oat",
+      "label": "Hoodie Oat",
+      "file": "accessories/hoodie-oat.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-hoodie", "acc-hoodie-plum", "acc-hoodie-oat"],
+      "swatch": "#ae9d7d"
+    },
+    {
+      "id": "acc-hoodie-plum",
+      "label": "Hoodie Plum",
+      "file": "accessories/hoodie-plum.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-hoodie", "acc-hoodie-plum", "acc-hoodie-oat"],
+      "swatch": "#725579"
+    },
+    {
+      "id": "acc-hoodie-zip",
+      "label": "Zip Hoodie",
+      "file": "accessories/hoodie-zip.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-ice-cream",
+      "label": "Ice Cream",
+      "file": "accessories/ice-cream.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-jersey",
+      "label": "Jersey",
+      "file": "accessories/jersey.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-lab-coat",
+      "label": "Lab Coat",
+      "file": "accessories/lab-coat.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-lanyard",
+      "label": "Lanyard",
+      "file": "accessories/lanyard.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": []
+    },
+    {
+      "id": "acc-leather-jacket",
+      "label": "Leather Jacket",
+      "file": "accessories/leather-jacket.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-life-vest",
+      "label": "Life Vest",
+      "file": "accessories/life-vest.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-magic-wand",
+      "label": "Magic Wand",
+      "file": "accessories/magic-wand.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-medal",
+      "label": "Medal",
+      "file": "accessories/medal.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": []
+    },
+    {
+      "id": "acc-microphone",
+      "label": "Microphone",
+      "file": "accessories/microphone.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-monocle",
+      "label": "Monocle",
+      "file": "accessories/monocle.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-moustache",
+      "label": "Moustache",
+      "file": "accessories/moustache.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-neck-bandana",
+      "label": "Neck Bandana",
+      "file": "accessories/neck-bandana.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": []
+    },
+    {
+      "id": "acc-necklace",
+      "label": "Necklace",
+      "file": "accessories/necklace.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": []
+    },
+    {
+      "id": "acc-overalls",
+      "label": "Overalls",
+      "file": "accessories/overalls.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-paintbrush",
+      "label": "Paintbrush",
+      "file": "accessories/paintbrush.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-party-hat",
+      "label": "Party Hat",
+      "file": "accessories/party-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-pattern-sweater",
+      "label": "Pattern Sweater",
+      "file": "accessories/pattern-sweater.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-phone",
+      "label": "Phone",
+      "file": "accessories/phone.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-pizza-slice",
+      "label": "Pizza Slice",
+      "file": "accessories/pizza-slice.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-plant-pot",
+      "label": "Plant Pot",
+      "file": "accessories/plant-pot.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-polo",
+      "label": "Polo",
+      "file": "accessories/polo.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-puffer-jacket",
+      "label": "Puffer Jacket",
+      "file": "accessories/puffer-jacket.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-rocket",
+      "label": "Rocket",
+      "file": "accessories/rocket.webp",
+      "layer": "accessory",
+      "slot": "around",
+      "order": 60,
+      "category": "around",
+      "variants": []
+    },
+    {
+      "id": "acc-santa-hat",
+      "label": "Santa Hat",
+      "file": "accessories/santa-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-scarf-berry",
+      "label": "Scarf Berry",
+      "file": "accessories/scarf-berry.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": ["acc-scarf", "acc-scarf-pine", "acc-scarf-berry"],
+      "swatch": "#a46183"
+    },
+    {
+      "id": "acc-scarf-pine",
+      "label": "Scarf Pine",
+      "file": "accessories/scarf-pine.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": ["acc-scarf", "acc-scarf-pine", "acc-scarf-berry"],
+      "swatch": "#50867a"
+    },
+    {
+      "id": "acc-skateboard",
+      "label": "Skateboard",
+      "file": "accessories/skateboard.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-ski-goggles",
+      "label": "Ski Goggles",
+      "file": "accessories/ski-goggles.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-sparkles",
+      "label": "Sparkles",
+      "file": "accessories/sparkles.webp",
+      "layer": "accessory",
+      "slot": "around",
+      "order": 60,
+      "category": "around",
+      "variants": []
+    },
+    {
+      "id": "acc-square-glasses",
+      "label": "Square Glasses",
+      "file": "accessories/square-glasses.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-suit",
+      "label": "Suit",
+      "file": "accessories/suit.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-superhero-cape",
+      "label": "Superhero Cape",
+      "file": "accessories/superhero-cape.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-tee",
+      "label": "T-Shirt Blue",
+      "file": "accessories/tee.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-tee", "acc-tee-coral", "acc-tee-cream", "acc-tee-moss", "acc-tee-ava"],
+      "swatch": "#586d98"
+    },
+    {
+      "id": "acc-tee-ava",
+      "label": "AVA T-Shirt",
+      "file": "accessories/tee-ava.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-tee", "acc-tee-coral", "acc-tee-cream", "acc-tee-moss", "acc-tee-ava"],
+      "swatch": "#53437f"
+    },
+    {
+      "id": "acc-tee-coral",
+      "label": "T-Shirt Coral",
+      "file": "accessories/tee-coral.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-tee", "acc-tee-coral", "acc-tee-cream", "acc-tee-moss", "acc-tee-ava"],
+      "swatch": "#ad5f55"
+    },
+    {
+      "id": "acc-tee-cream",
+      "label": "T-Shirt Cream",
+      "file": "accessories/tee-cream.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-tee", "acc-tee-coral", "acc-tee-cream", "acc-tee-moss", "acc-tee-ava"],
+      "swatch": "#b0a188"
+    },
+    {
+      "id": "acc-tee-moss",
+      "label": "T-Shirt Moss",
+      "file": "accessories/tee-moss.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": ["acc-tee", "acc-tee-coral", "acc-tee-cream", "acc-tee-moss", "acc-tee-ava"],
+      "swatch": "#5a7f6b"
+    },
+    {
+      "id": "acc-tiara",
+      "label": "Tiara",
+      "file": "accessories/tiara.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-tie",
+      "label": "Tie",
+      "file": "accessories/tie.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20,
+      "category": "neck",
+      "variants": []
+    },
+    {
+      "id": "acc-trophy",
+      "label": "Trophy",
+      "file": "accessories/trophy.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50,
+      "category": "held",
+      "variants": []
+    },
+    {
+      "id": "acc-turtleneck",
+      "label": "Turtleneck",
+      "file": "accessories/turtleneck.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-tutu",
+      "label": "Tutu",
+      "file": "accessories/tutu.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10,
+      "category": "torso",
+      "variants": []
+    },
+    {
+      "id": "acc-viking-helmet",
+      "label": "Viking Helmet",
+      "file": "accessories/viking-helmet.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    },
+    {
+      "id": "acc-vr-headset",
+      "label": "VR Headset",
+      "file": "accessories/vr-headset.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30,
+      "category": "face",
+      "variants": []
+    },
+    {
+      "id": "acc-wizard-hat",
+      "label": "Wizard Hat",
+      "file": "accessories/wizard-hat.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40,
+      "category": "head",
+      "variants": []
+    }
+  ],
+  "presets": [
+    {
+      "id": "01-ava",
+      "label": "AVA",
+      "parts": ["bg-lilac-grid", "body-original", "eyes-original"]
+    },
+    {
+      "id": "02-listening-room",
+      "label": "Listening Room",
+      "parts": ["bg-peach", "body-violet", "eyes-sleepy", "acc-hoodie-oat", "acc-headphones"]
+    },
+    {
+      "id": "03-alpine-club",
+      "label": "Alpine Club",
+      "parts": ["bg-frosted", "body-blue", "eyes-happy", "acc-scarf", "acc-beanie"]
+    },
+    {
+      "id": "04-first-light",
+      "label": "First Light",
+      "parts": ["bg-white", "body-pearl", "eyes-sparkle", "acc-headband", "acc-sparkles"]
+    },
+    {
+      "id": "05-studio-hours",
+      "label": "Studio Hours",
+      "parts": ["bg-mint", "body-orange", "eyes-focused", "acc-tee-cream", "acc-glasses", "acc-laptop"]
+    },
+    {
+      "id": "06-blue-hour",
+      "label": "Blue Hour",
+      "parts": ["bg-midnight", "body-holographic", "eyes-original", "acc-turtleneck", "acc-airpods"]
+    },
+    {
+      "id": "07-soft-serve",
+      "label": "Soft Serve",
+      "parts": ["bg-peach", "body-pink", "eyes-wink", "acc-cap", "acc-ice-cream"]
+    },
+    {
+      "id": "08-afterglow",
+      "label": "Afterglow",
+      "parts": ["bg-sunset", "body-fire", "eyes-original", "acc-leather-jacket", "acc-sunglasses"]
+    },
+    {
+      "id": "09-mint-condition",
+      "label": "Mint Condition",
+      "parts": ["bg-mint", "body-mint", "eyes-happy", "acc-tee-moss", "acc-headphones-teal", "acc-plant-pot"]
+    },
+    {
+      "id": "10-night-shift",
+      "label": "Night Shift",
+      "parts": ["bg-space", "body-navy", "eyes-pixel", "acc-gaming-headset", "acc-laptop", "acc-code-brackets"]
+    },
+    {
+      "id": "11-sugar-glass",
+      "label": "Sugar Glass",
+      "parts": ["bg-midnight", "body-glass", "eyes-sparkle", "acc-necklace", "acc-bow"]
+    },
+    {
+      "id": "12-sovereign",
+      "label": "Sovereign",
+      "parts": ["bg-graphite", "body-gold", "eyes-original", "acc-superhero-cape", "acc-crown"]
+    },
+    {
+      "id": "13-day-off",
+      "label": "Day Off",
+      "parts": ["bg-white", "body-stripes", "eyes-wink", "acc-hoodie", "acc-coffee-cup"]
+    },
+    {
+      "id": "14-little-green-visitor",
+      "label": "Little Green Visitor",
+      "parts": ["bg-space", "body-lime", "eyes-surprised", "acc-antenna", "acc-rocket"]
+    },
+    {
+      "id": "15-love-letter",
+      "label": "Love Letter",
+      "parts": ["bg-peach", "body-hearts", "eyes-heart", "acc-blush", "acc-cat-ears", "acc-floating-hearts"]
+    },
+    {
+      "id": "16-polar-night",
+      "label": "Polar Night",
+      "parts": ["bg-aurora", "body-knit", "eyes-sleepy", "acc-scarf-pine", "acc-beanie-navy"]
+    },
+    {
+      "id": "17-headliner",
+      "label": "Headliner",
+      "parts": ["bg-graphite", "body-zebra", "eyes-wink", "acc-aviators", "acc-microphone"]
+    },
+    {
+      "id": "18-sunbeam",
+      "label": "Sunbeam",
+      "parts": ["bg-sunset", "body-yellow", "eyes-happy", "acc-tee-coral", "acc-cap-backward"]
+    },
+    {
+      "id": "19-library-card",
+      "label": "Library Card",
+      "parts": [
+        "bg-frosted",
+        "body-lavender",
+        "eyes-looking-left",
+        "acc-button-shirt",
+        "acc-square-glasses",
+        "acc-book"
+      ]
+    },
+    {
+      "id": "20-snow-globe",
+      "label": "Snow Globe",
+      "parts": ["bg-midnight", "body-marble", "eyes-heart", "acc-scarf-berry", "acc-beanie-teal"]
+    },
+    {
+      "id": "21-on-air",
+      "label": "On Air",
+      "parts": ["bg-lilac-grid", "body-graphite", "eyes-original", "acc-hoodie-plum", "acc-airpods-max"]
+    },
+    {
+      "id": "22-silver-lining",
+      "label": "Silver Lining",
+      "parts": ["bg-aurora", "body-bubble", "eyes-surprised", "acc-tee", "acc-halo"]
+    },
+    {
+      "id": "23-golden-hour",
+      "label": "Golden Hour",
+      "parts": ["bg-peach", "body-gold-flakes", "eyes-sleepy-half", "acc-flower-crown"]
+    },
+    {
+      "id": "24-little-wonder",
+      "label": "Little Wonder",
+      "parts": ["bg-eclipse", "body-galaxy", "eyes-sparkle", "acc-wizard-hat", "acc-magic-wand"]
+    },
+    {
+      "id": "25-sound-check",
+      "label": "Sound Check",
+      "parts": ["bg-record-sleeve", "body-coral", "eyes-starry", "acc-tee-ava", "acc-headphones-coral", "acc-guitar"]
+    },
+    {
+      "id": "26-field-notes",
+      "label": "Field Notes",
+      "parts": ["bg-contour", "body-mint-blue", "eyes-looking-left", "acc-polo", "acc-bucket-hat", "acc-flag"]
+    },
+    {
+      "id": "27-on-the-line",
+      "label": "On the Line",
+      "parts": ["bg-gingham", "body-red", "eyes-happy", "acc-apron", "acc-chef-hat"]
+    },
+    {
+      "id": "28-moon-walk",
+      "label": "Moon Walk",
+      "parts": ["bg-eclipse", "body-chrome", "eyes-looking-up", "acc-astronaut-helmet"]
+    },
+    {
+      "id": "29-backstage",
+      "label": "Backstage",
+      "parts": ["bg-cobalt-stage", "body-rose-gold", "eyes-wink", "acc-gold-chain", "acc-devil-horns", "acc-earrings"]
+    },
+    {
+      "id": "30-left-bank",
+      "label": "Left Bank",
+      "parts": ["bg-terrazzo", "body-brown", "eyes-focused", "acc-moustache", "acc-beret", "acc-paintbrush"]
+    },
+    {
+      "id": "31-site-visit",
+      "label": "Site Visit",
+      "parts": ["bg-sand-dunes", "body-camo", "eyes-determined", "acc-lanyard", "acc-hard-hat"]
+    },
+    {
+      "id": "32-boardwalk",
+      "label": "Boardwalk",
+      "parts": ["bg-seafoam", "body-teal", "eyes-happy", "acc-hawaiian-shirt", "acc-bandana-head", "acc-skateboard"]
+    },
+    {
+      "id": "33-rodeo-star",
+      "label": "Rodeo Star",
+      "parts": ["bg-sand-dunes", "body-wood", "eyes-wink", "acc-neck-bandana", "acc-cowboy-hat"]
+    },
+    {
+      "id": "34-after-school",
+      "label": "After School",
+      "parts": ["bg-blueprint", "body-denim", "eyes-original", "acc-overalls", "acc-phone"]
+    },
+    {
+      "id": "35-game-night",
+      "label": "Game Night",
+      "parts": [
+        "bg-midnight",
+        "body-pixel",
+        "eyes-determined",
+        "acc-hoodie-zip",
+        "acc-vr-headset",
+        "acc-game-controller"
+      ]
+    },
+    {
+      "id": "36-class-picture",
+      "label": "Class Picture",
+      "parts": ["bg-rose-window", "body-velvet", "eyes-crying", "acc-medal", "acc-graduation-cap"]
+    },
+    {
+      "id": "37-spring-picnic",
+      "label": "Spring Picnic",
+      "parts": ["bg-gingham", "body-peach", "eyes-sparkle", "acc-tee-cream", "acc-bunny-ears", "acc-cat-companion"]
+    },
+    {
+      "id": "38-side-quest",
+      "label": "Side Quest",
+      "parts": ["bg-eclipse", "body-plaid", "eyes-determined", "acc-bandage", "acc-viking-helmet"]
+    },
+    {
+      "id": "39-old-money",
+      "label": "Old Money",
+      "parts": ["bg-record-sleeve", "body-bronze", "eyes-focused", "acc-suit", "acc-monocle"]
+    },
+    {
+      "id": "40-sea-rescue",
+      "label": "Sea Rescue",
+      "parts": ["bg-seafoam", "body-sky", "eyes-focused", "acc-life-vest"]
+    },
+    {
+      "id": "41-opening-day",
+      "label": "Opening Day",
+      "parts": ["bg-cobalt-stage", "body-ocean", "eyes-determined", "acc-jersey", "acc-trophy"]
+    },
+    {
+      "id": "42-summer-slice",
+      "label": "Summer Slice",
+      "parts": ["bg-terrazzo", "body-peach", "eyes-happy", "acc-heart-glasses", "acc-pizza-slice"]
+    },
+    {
+      "id": "43-deep-freeze",
+      "label": "Deep Freeze",
+      "parts": ["bg-frosted", "body-ice-crystal", "eyes-dizzy", "acc-puffer-jacket", "acc-ski-goggles"]
+    },
+    {
+      "id": "44-clean-room",
+      "label": "Clean Room",
+      "parts": ["bg-blueprint", "body-carbon-fibre", "eyes-focused", "acc-lab-coat", "acc-tie", "acc-face-mask"]
+    },
+    {
+      "id": "45-north-pole",
+      "label": "North Pole",
+      "parts": ["bg-aurora", "body-stars", "eyes-happy", "acc-pattern-sweater", "acc-santa-hat"]
+    },
+    {
+      "id": "46-birthday-wish",
+      "label": "Birthday Wish",
+      "parts": ["bg-rose-window", "body-tie-dye", "eyes-heart", "acc-bow-tie", "acc-party-hat", "acc-balloon"]
+    },
+    {
+      "id": "47-the-greenhouse",
+      "label": "The Greenhouse",
+      "parts": ["bg-contour", "body-clay", "eyes-original", "acc-denim-jacket", "acc-freckles", "acc-plant-pot"]
+    },
+    {
+      "id": "48-last-dance",
+      "label": "Last Dance",
+      "parts": ["bg-midnight", "body-jelly", "eyes-sparkle", "acc-tutu", "acc-tiara"]
+    }
+  ]
+}
