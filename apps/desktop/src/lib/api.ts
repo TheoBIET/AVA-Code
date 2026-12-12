@@ -3,7 +3,15 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { CloudflareBackend } from './cloudflare';
-import type { Change, CodeFormat, DesignFile, DesignState, HistoryItem, RepoTokens } from './design/types';
+import type {
+  CaptureSource,
+  Change,
+  CodeFormat,
+  DesignFile,
+  DesignState,
+  HistoryItem,
+  RepoTokens,
+} from './design/types';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
@@ -2015,8 +2023,16 @@ export type Backend = CloudflareBackend & {
   designAddAsset: (projectId: string, file: string | null, sourcePath: string) => Promise<string>;
   /** An image of a design as a `data:` URL; `src` is the image node's `src`. */
   designAssetUrl: (projectId: string, file: string | null, src: string) => Promise<string>;
-  /** Answers a screenshot the backend asked for (`ava://design-capture`). */
-  designCaptureDone: (requestId: string, png: string | null, error: string | null) => Promise<void>;
+  /** A design already open in the backend, by its absolute path, with its repository's theme: what a screenshot renders. */
+  designOpenPath: (file: string) => Promise<CaptureSource>;
+  /** Answers a screenshot the backend asked for (`ava://design-capture`); `width` and `height` are the node's CSS size. */
+  designCaptureDone: (
+    requestId: string,
+    png: string | null,
+    error: string | null,
+    width: number | null,
+    height: number | null,
+  ) => Promise<void>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
   gitHubCliStatus: () => Promise<GitHubCliStatus>;
   railwayStatus: () => Promise<RailwayCliStatus>;
@@ -2410,7 +2426,9 @@ const tauriBackend: Backend = {
   designCode: (projectId, file, node, format) => invoke('design_code', { projectId, file, node, format }),
   designAddAsset: (projectId, file, sourcePath) => invoke('design_add_asset', { projectId, file, sourcePath }),
   designAssetUrl: (projectId, file, src) => invoke('design_asset_url', { projectId, file, src }),
-  designCaptureDone: (requestId, png, error) => invoke('design_capture_done', { requestId, png, error }),
+  designOpenPath: (file) => invoke('design_open_path', { file }),
+  designCaptureDone: (requestId, png, error, width, height) =>
+    invoke('design_capture_done', { requestId, png, error, width, height }),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),
   railwayStatus: () => invoke('railway_status'),

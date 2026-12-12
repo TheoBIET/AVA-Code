@@ -2,7 +2,9 @@ import { Moon, PenTool, Redo2, Sun, TriangleAlert, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
+import { useTouched } from '@/lib/design/activity';
 import { fontFamiliesOf } from '@/lib/design/fonts';
+import { chainOf } from '@/lib/design/selection';
 import { mergeTokens } from '@/lib/design/tokens';
 import type { Mode, RepoTokens } from '@/lib/design/types';
 import { useDesign } from '@/lib/design/useDesign';
@@ -26,8 +28,6 @@ const PANELS = [
   { id: 'tokens' as const, label: 'Tokens' },
   { id: 'history' as const, label: 'History' },
 ];
-
-const NO_BUSY = new Set<string>();
 
 const MODES = [
   { id: 'light' as const, label: 'Light', icon: Sun },
@@ -98,6 +98,18 @@ export function DesignView({
   const select = (next: Selection) => state && setSelection({ file: state.file, ids: next });
   useDesignCommands({ active: visible, state, selection: ids, apply, undo, redo, onSelect: select });
 
+  // The screens an agent touched in the last five seconds, for the dots of the screens list.
+  const touched = useTouched(state?.file ?? '');
+  const busy = useMemo(() => {
+    const screens = new Set<string>();
+    if (state)
+      for (const id of touched.keys()) {
+        const screen = chainOf(state.doc, id)[0];
+        if (screen) screens.add(screen);
+      }
+    return screens;
+  }, [touched, state]);
+
   let body: React.ReactNode;
   if (state) {
     body = (
@@ -113,7 +125,7 @@ export function DesignView({
             selection={ids}
             onSelect={select}
             onFocus={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
-            busy={NO_BUSY}
+            busy={busy}
             readOnly={state.broken !== null}
             apply={apply}
           />
@@ -127,6 +139,7 @@ export function DesignView({
             projectId={project.id}
             page={page}
             focus={focus}
+            onShow={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
             selection={ids}
             onSelect={select}
             readOnly={state.broken !== null}

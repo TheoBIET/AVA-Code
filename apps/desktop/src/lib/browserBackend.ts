@@ -60,7 +60,7 @@ import {
   type WatchdogStatus,
   type WatchdogWaiting,
 } from './api';
-import { browserDesign } from './design/browserDesign';
+import { browserDesign, browserDesignDev } from './design/browserDesign';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
@@ -2586,7 +2586,9 @@ const sampleBackend: Backend = {
   designPickImage: () => browserDesign.pickImage(),
   designAddAsset: () => browserDesign.addAsset(),
   designAssetUrl: () => browserDesign.assetUrl(),
-  designCaptureDone: async () => {},
+  designOpenPath: (file) => browserDesign.openPath(file),
+  designCaptureDone: async (requestId, png, error, width, height) =>
+    browserDesign.captureDone(requestId, png, error, width, height),
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
@@ -4014,3 +4016,6 @@ async function playHermesTurn(
   if (!hermesStopped()) emit({ type: 'message', text: reply });
   emit({ type: 'turnEnd' });
 }
+
+// Dev helpers for the design view (an agent's batch, a screenshot request), for `pnpm dev:web` and its Playwright runs.
+Object.assign(window, { __avaDesign: browserDesignDev });

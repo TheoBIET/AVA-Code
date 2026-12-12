@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
+import { CaptureHost } from './components/design/CaptureHost';
 import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
@@ -449,6 +450,8 @@ export function App() {
         </main>
         <StatusBar projects={projects ?? []} />
       </div>
+
+      <CaptureHost />
 
       {joining !== null && (
         <JoinSharedDialog

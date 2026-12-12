@@ -344,6 +344,9 @@ importers:
       dompurify:
         specifier: ^3.5.1
         version: 3.5.1
+      html-to-image:
+        specifier: ^1.11.13
+        version: 1.11.13
       lottie-web:
         specifier: ^5.13.0
         version: 5.13.0
@@ -3024,6 +3027,9 @@ packages:
 
   hls.js@1.7.4:
     resolution: {integrity: sha512-3GlxGdPvT2YHvQYOt+yOzT/DEior/qJVNIylHA77kgeoBTdQQqi70GwefNEUmHQeNGyjC8U62+bruqW/Tpm+tg==}
+
+  html-to-image@1.11.13:
+    resolution: {integrity: sha512-cuOPoI7WApyhBElTTb9oqsawRvZ0rHhaHwghRLlTuffoD1B2aDemlCruLeZrUIIdvG7gs9xeELEPm6PhuASqrg==}
 
   human-signals@2.1.0:
     resolution: {integrity: sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==}
@@ -6693,6 +6699,8 @@ snapshots:
   has-flag@4.0.0: {}
 
   hls.js@1.7.4: {}
+
+  html-to-image@1.11.13: {}
 
   human-signals@2.1.0: {}
 

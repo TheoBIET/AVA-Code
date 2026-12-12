@@ -124,6 +124,12 @@ export type RepoTokens = {
   classes: Record<string, string>;
 };
 
+/** A design and its repository's theme, what the screenshot of a node is rendered from. */
+export type CaptureSource = { state: DesignState; repoTokens: RepoTokens };
+
+/** What the backend asks of the UI for a screenshot (`ava://design-capture`). */
+export type CaptureRequest = { requestId: string; file: string; node: string };
+
 export type CodeFormat = 'react' | 'html';
 
 /** The error `designOpen` fails with when the file does not exist. */

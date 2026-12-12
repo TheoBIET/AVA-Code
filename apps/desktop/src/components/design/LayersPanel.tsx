@@ -259,7 +259,9 @@ export function LayersPanel({
             }`}
           >
             <span className="min-w-0 flex-1 truncate">{doc.nodes[id]?.name || 'Screen'}</span>
-            {busy.has(id) && <span title="An agent is editing" className="size-1.5 shrink-0 rounded-full bg-accent" />}
+            {busy.has(id) && (
+              <span title="An agent is editing" className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
+            )}
           </button>
         ))}
       </section>

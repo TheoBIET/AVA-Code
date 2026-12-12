@@ -13,6 +13,7 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { authorColor, useDesignActivity } from '@/lib/design/activity';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
@@ -266,6 +267,7 @@ export function WorkspaceRail({
         onSelect={() => onChoose(null)}
         kind={agents.get(project.path ?? '') ?? null}
         folder
+        root={project.path}
         name={folderName}
         branch={data?.branch ?? null}
         title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
@@ -290,6 +292,7 @@ export function WorkspaceRail({
         return (
           <Item
             key={session.path}
+            root={session.path}
             selected={current === session.path}
             onSelect={() => onChoose(session.path)}
             kind={session.agent ?? agents.get(session.path) ?? null}
@@ -319,6 +322,7 @@ export function WorkspaceRail({
 type Repo = { name: string; service: Service | null };
 
 function Item({
+  root,
   selected,
   onSelect,
   kind,
@@ -333,6 +337,8 @@ function Item({
   activity,
   menu,
 }: {
+  /** The folder it is, where an agent's designs are drawn: a dot while one draws there. */
+  root: string | null;
   /** The repository it is on, in a project of several. */
   repo?: Repo | null;
   status: Status;
@@ -354,6 +360,7 @@ function Item({
   branchState?: ReturnType<typeof sessionState>;
   title: string;
 }) {
+  const drawing = useDesignActivity(root ?? '');
   const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
   // A question or a call for attention takes the mark's corner: its badge says it, not the state's dot.
   const call = activity?.kind === 'asking' || activity?.kind === 'attention' ? activity.label : null;
@@ -379,6 +386,13 @@ function Item({
           title={`${title} · ${shown}`}
         />
       )}
+      {drawing && (
+        <span
+          aria-hidden
+          className="absolute -top-0.5 -left-0.5 size-2 animate-pulse rounded-full"
+          style={{ background: authorColor(drawing.author), boxShadow: `0 0 0 1.5px ${ring}` }}
+        />
+      )}
       <ActivityBadge
         activity={activity}
         showCount={false}
@@ -392,6 +406,7 @@ function Item({
   let said: { word: string; tone: string } | null = null;
   if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
   else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
+  else if (drawing) said = { word: `${drawing.author} is drawing`, tone: 'text-accent-text' };
   else if (status !== 'stopped') said = STATUS_WORDS[status];
   else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
   else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };

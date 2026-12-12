@@ -6,6 +6,8 @@
 import { SAMPLE_DESIGN_FILE, SAMPLE_DESIGN_PROJECT, sampleDesign } from '../sampleData';
 import {
   NO_DESIGN_YET,
+  type CaptureRequest,
+  type CaptureSource,
   type Change,
   type DesignFile,
   type DesignState,
@@ -49,6 +51,16 @@ export function resetBrowserDesign() {
 export function subscribeBrowserDesign(listener: (state: DesignState) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+const captureListeners = new Set<(request: CaptureRequest) => void>();
+type CaptureAnswer = { png: string | null; error: string | null; width: number | null; height: number | null };
+const captures = new Map<string, (answer: CaptureAnswer) => void>();
+
+/** Calls `listener` with every screenshot the dev helper asks for; returns the unsubscribe. */
+export function subscribeBrowserCapture(listener: (request: CaptureRequest) => void): () => void {
+  captureListeners.add(listener);
+  return () => captureListeners.delete(listener);
 }
 
 function stateOf(
@@ -268,10 +280,54 @@ export const browserDesign = {
   async assetUrl(): Promise<string> {
     return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   },
+  async openPath(file: string): Promise<CaptureSource> {
+    for (const [k, entry] of entries) {
+      if (`${BROWSER_ROOT}/${fileOf(k)}` === file) {
+        return { state: stateOf(k, entry), repoTokens: await this.repoTokens() };
+      }
+    }
+    throw "That design isn't open.";
+  },
+  captureDone(
+    requestId: string,
+    png: string | null,
+    error: string | null,
+    width: number | null,
+    height: number | null,
+  ) {
+    captures.get(requestId)?.({ png, error, width, height });
+    captures.delete(requestId);
+  },
   async pickImage(): Promise<string | null> {
     throw 'Adding images works in the desktop app.';
   },
   async addAsset(): Promise<string> {
     throw 'Adding images works in the desktop app.';
+  },
+};
+
+/**
+ * Dev helpers for `pnpm dev:web`, put on `window.__avaDesign` by the browser backend only: an agent's batch (as another
+ * author than the user, so the canvas shows presence) and a screenshot request (the answer is what the UI gave back).
+ */
+export const browserDesignDev = {
+  /** Applies `changes` to the project's file as `author`, the way an agent's MCP batch lands. */
+  simulateAgent(projectId: string, file: string | null, changes: Change[], author = 'Claude'): DesignState {
+    const [k, entry] = entryOf(projectId, file);
+    const label = `Drawn by ${author}`;
+    entry.undo.push({ doc: entry.doc, item: { author, label, at: Date.now(), undone: false } });
+    entry.redo = [];
+    entry.doc = applyBrowser(entry.doc, changes);
+    entry.revision += 1;
+    return emit(stateOf(k, entry, { author, label, touched: touchedBy(changes) }));
+  },
+  /** Asks the UI for a screenshot of `node` in the project's file, as the backend does. */
+  requestCapture(projectId: string, file: string | null, node: string): Promise<CaptureAnswer> {
+    const [k] = entryOf(projectId, file);
+    const requestId = `dev-${Math.random().toString(36).slice(2)}`;
+    return new Promise((resolve) => {
+      captures.set(requestId, resolve);
+      for (const listener of captureListeners) listener({ requestId, file: `${BROWSER_ROOT}/${fileOf(k)}`, node });
+    });
   },
 };

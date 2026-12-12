@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 
 import { api } from '@/lib/api';
 import { isTextField } from '@/lib/commands';
+import { FLASH_MS, authorColor, useTouched } from '@/lib/design/activity';
 import {
   NEW_SCREEN,
   type Preset,
@@ -35,6 +36,7 @@ import {
   clickTarget,
   deeperTarget,
   hoverTarget,
+  chainOf,
   parentSelection,
   toggled,
 } from '@/lib/design/selection';
@@ -58,6 +60,8 @@ export type CanvasProps = {
   page?: string | null;
   /** Brings a screen into view when `n` changes (the screens list asks for it). */
   focus?: { id: string; n: number } | null;
+  /** Asks to bring a screen into view (the chip of an agent drawing off-screen). */
+  onShow?: (id: string) => void;
   selection: Selection;
   onSelect: (ids: Selection) => void;
   /** The file could not be read as a design: it is shown, selectable, but not edited. */
@@ -173,6 +177,7 @@ export function Canvas({
   projectId,
   page = null,
   focus = null,
+  onShow,
   selection,
   onSelect,
   readOnly,
@@ -253,9 +258,12 @@ export function Canvas({
   }, [doc, tokens, mode, screens]);
 
   // The boxes the overlay draws, in world coordinates: they stay right while the camera moves.
+  // The nodes an agent touched lately: outlined for a moment, never moving the camera.
+  const touched = useTouched(state.file);
+  const touchedIds = useMemo(() => [...touched.keys()].filter((id) => doc.nodes[id]), [touched, doc]);
   const wanted = useMemo(
-    () => [...new Set([...screens, ...selection, ...(hover ? [hover] : [])])],
-    [screens, selection, hover],
+    () => [...new Set([...screens, ...selection, ...touchedIds, ...(hover ? [hover] : [])])],
+    [screens, selection, touchedIds, hover],
   );
   useLayoutEffect(() => {
     if (viewport.width === 0) return;
@@ -685,6 +693,18 @@ export function Canvas({
   const boxes = selection.flatMap((id) => (rects[id] ? [moved(rects[id])] : []));
   const bounds = view?.box ? toScreen(view.box) : unionRect(boxes);
   const hovered = hover && !selection.includes(hover) ? shown(hover) : null;
+  // The screen an agent is editing out of sight, the latest first.
+  let away: { screen: string; author: string } | null = null;
+  let awayAt = -Infinity;
+  for (const [id, p] of touched) {
+    const screen = chainOf(doc, id)[0];
+    const r = screen ? shown(screen) : null;
+    if (!screen || !r || !screens.includes(screen) || p.at <= awayAt) continue;
+    if (!intersects(r, { x: 0, y: 0, width: viewport.width, height: viewport.height })) {
+      away = { screen, author: p.author };
+      awayAt = p.at;
+    }
+  }
   const only = selection.length === 1 ? selection[0] : undefined;
   const resizable =
     only !== undefined && !readOnly && tool === 'select' && !text.editing && !isLocked(doc, only) && !view;
@@ -828,7 +848,56 @@ export function Canvas({
             );
           })}
           {marquee && <Box rect={marquee} className="border border-accent bg-accent/8" />}
+          {touchedIds.map((id) => {
+            const r = shown(id);
+            const p = touched.get(id);
+            if (!r || !p) return null;
+            const color = authorColor(p.author);
+            const parent = doc.nodes[id]?.parent;
+            // The tag goes on the top of each batch's work, not on every node inside it.
+            const tagged = !parent || !touched.has(parent);
+            return (
+              <div
+                key={`t${id}`}
+                className="absolute rounded-[2px] transition-opacity duration-300"
+                style={{
+                  left: r.x,
+                  top: r.y,
+                  width: r.width,
+                  height: r.height,
+                  outline: `2px solid ${color}`,
+                  outlineOffset: -1,
+                  opacity: Date.now() - p.at < FLASH_MS ? 1 : 0,
+                }}
+              >
+                {tagged && (
+                  <span
+                    className="absolute bottom-full left-0 mb-0.5 rounded-[3px] px-1 text-[10px] leading-4 whitespace-nowrap text-on-accent"
+                    style={{ background: color }}
+                  >
+                    {p.author}
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
+
+        {away && (
+          <div className="pointer-events-auto absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-control px-3 py-1.5 text-[13px] glass-strong">
+            <span aria-hidden className="size-2 rounded-full" style={{ background: authorColor(away.author) }} />
+            <span>
+              {away.author} is editing {doc.nodes[away.screen]?.name || 'a screen'}
+            </span>
+            <button
+              type="button"
+              className="font-medium text-accent-text hover:underline"
+              onClick={() => onShow?.(away.screen)}
+            >
+              Show
+            </button>
+          </div>
+        )}
 
         <div className="num pointer-events-none absolute right-2 bottom-2 rounded-chip bg-panel px-1.5 py-0.5 text-[11px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]">
           {Math.round(camera.zoom * 100)}%
