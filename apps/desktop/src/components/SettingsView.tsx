@@ -957,7 +957,7 @@ function KeepAwakeSettings() {
       title={`Keep this ${MACHINE} awake`}
       detail={`Agents stop working when the ${MACHINE} goes to sleep. AVA can keep it awake; the screen still turns off as usual.`}
     >
-      <div role="radiogroup" aria-label={`Keep this ${MACHINE} awake`} className="grid gap-2.5 sm:grid-cols-3">
+      <div role="radiogroup" aria-label={`Keep this ${MACHINE} awake`} className="grid gap-2.5">
         {MODES.map(({ mode, label, detail }) => (
           <button
             key={mode}
