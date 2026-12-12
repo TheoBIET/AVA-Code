@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import { type AgentProcess, type CardField, type Project, type Task, type TaskFields, api } from '@/lib/api';
+import { foregroundInterval } from '@/lib/interval';
 import { native } from '@/lib/native';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
@@ -76,10 +77,10 @@ function useAgentProcesses(): AgentProcess[] {
         () => {},
       );
     load();
-    const timer = window.setInterval(load, 15_000);
+    const stop = foregroundInterval(load, 15_000);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, []);
   return processes;

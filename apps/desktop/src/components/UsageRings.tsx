@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { type Agent, type AgentKind, api, type Project, type QuotaWindow } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { formatDuration } from '@/lib/format';
+import { foregroundInterval } from '@/lib/interval';
 import { localDay } from '@/lib/timeTracking';
 import type { Agents } from '@/lib/useAgents';
 
@@ -27,10 +28,11 @@ function useTodayCost() {
     };
     load();
     window.addEventListener('focus', load);
-    const id = setInterval(load, 60_000);
+    // Focus reads again already: no catch-up call on coming back.
+    const stop = foregroundInterval(load, 60_000, { onReturn: false });
     return () => {
       window.removeEventListener('focus', load);
-      clearInterval(id);
+      stop();
     };
   }, []);
   return cost;

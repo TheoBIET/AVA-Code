@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
 
 import { type Project, type SharedClaim, type SharedState, api } from './api';
+import { foregroundInterval } from './interval';
 import { onSharedEvent } from './native';
 
 /** What the backend last said of a shared project, and who on screen reads it. */
@@ -54,10 +55,10 @@ function subscribe(projectId: string, listener: () => void): () => void {
       if (event.projectId === projectId && event.kind === 'changed') refreshShared(projectId);
     });
     // The connection's own state (connecting, reconnecting) changes without an event at first.
-    const timer = window.setInterval(() => refreshShared(projectId), 5000);
+    const stopTimer = foregroundInterval(() => refreshShared(projectId), 5000);
     entry.stop = () => {
       stopEvents();
-      window.clearInterval(timer);
+      stopTimer();
     };
   }
   return () => {

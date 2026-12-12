@@ -103,14 +103,3 @@ export function PanelHeader({ title, children }: { title: string; children?: Rea
     </header>
   );
 }
-
-/** Calls `effect` now and every `ms`, while mounted. */
-export function useInterval(effect: () => void, ms: number) {
-  const latest = useRef(effect);
-  latest.current = effect;
-  useEffect(() => {
-    latest.current();
-    const id = setInterval(() => latest.current(), ms);
-    return () => clearInterval(id);
-  }, [ms]);
-}

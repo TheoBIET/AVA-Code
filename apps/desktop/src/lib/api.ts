@@ -2074,6 +2074,8 @@ export type Backend = CloudflareBackend & {
   linkIcon: (url: string) => Promise<string | null>;
   linkPreview: (url: string) => Promise<LinkPreview>;
   geocode: (place: string) => Promise<Place | null>;
+  /** A UI error (a render error, an uncaught one), appended to AVA's log file. */
+  logUiError: (message: string) => Promise<void>;
 };
 
 const tauriBackend: Backend = {
@@ -2441,10 +2443,20 @@ const tauriBackend: Backend = {
   linkIcon: (url) => invoke('link_icon', { url }),
   linkPreview: (url) => invoke('link_preview', { url }),
   geocode: (place) => invoke('geocode', { place }),
+  logUiError: (message) => invoke('log_ui_error', { message }),
 };
 
 /** The Rust backend in the app; an in-memory stand-in in a plain browser (`pnpm dev:web`), for UI work only. */
 export const api: Backend = isTauri() ? tauriBackend : browserBackend;
+
+/** Writes a UI error to AVA's log file, without waiting and without ever throwing: reporting must not break more. */
+export function logUiError(message: string): void {
+  try {
+    api.logUiError(message).catch(() => {});
+  } catch {
+    // Nothing to do: the error was already shown in the console.
+  }
+}
 
 /** Tauri commands reject with the backend's message as a string. */
 export function errorMessage(error: unknown): string {

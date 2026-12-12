@@ -18,6 +18,7 @@ import {
 import { type MouseEvent, useCallback, useEffect, useState } from 'react';
 
 import { formatMemory, formatRate, type Sample, useDockerStats } from '@/lib/dockerStats';
+import { foregroundInterval } from '@/lib/interval';
 import { type DockerContainer, type DockerKind, type DockerOverview, dockerAction, dockerOverview } from '@/lib/native';
 import { optimistic } from '@/lib/optimistic';
 import { MACHINE } from '@/lib/platform';
@@ -32,8 +33,7 @@ export function useDockerOverview(projectId: string | null) {
   const load = useCallback(async () => setData(await dockerOverview(projectId)), [projectId]);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => document.hasFocus() && void load(), 5000);
-    return () => window.clearInterval(timer);
+    return foregroundInterval(() => void load(), 5000);
   }, [load]);
   return { data, load, setData };
 }

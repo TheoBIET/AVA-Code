@@ -30,6 +30,7 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
 import { keyOf } from '@/lib/tasks';
@@ -52,7 +53,6 @@ import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { SidebarNav } from './Sidebar';
 import { SidebarSlot } from './SidebarSlot';
-import { useInterval } from './statusbar/Segment';
 import { WorkforceView } from './team/WorkforceView';
 import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
@@ -244,8 +244,9 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
       () => {},
     );
   }, []);
-  useInterval(load, 15_000);
-  useInterval(loadSessions, 30_000);
+  // Focus reads both again already: no catch-up call on coming back.
+  useInterval(load, 15_000, { onReturn: false });
+  useInterval(loadSessions, 30_000, { onReturn: false });
   const terminals = useSessionStates();
 
   const atWork = useMemo(

@@ -231,8 +231,11 @@ export function useCommand(id: CommandId | CommandId[], handler: (id: CommandId)
   }, [ids, active]);
 }
 
+/** The fields of a key press the shortcuts read. */
+type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
+
 /** The key press as `mod+shift+k`; ⌘ and Ctrl both count as `mod`, and Ctrl alone as `ctrl` too. */
-function chords(event: KeyboardEvent): string[] {
+function chords(event: KeyPress): string[] {
   const key = KEYS[event.key] ?? (event.code.startsWith('Digit') ? event.code.slice(5) : event.key.toLowerCase());
   const shift = event.shiftKey ? 'shift+' : '';
   const alt = event.altKey ? 'alt+' : '';
@@ -353,7 +356,7 @@ export function useShortcuts() {
 }
 
 /** The command a key press runs, if any. */
-export function commandFor(event: KeyboardEvent): CommandId | null {
+export function commandFor(event: KeyPress): CommandId | null {
   // On a Mac, Alt changes the character: read the physical key for Alt chords.
   if (isMac && event.altKey && event.code.startsWith('Key')) {
     const key = event.code.slice(3).toLowerCase();

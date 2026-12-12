@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { type AgentEvent, type AgentKind, api, type Bot, type Presence, type Project, type Session } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { foregroundInterval } from '@/lib/interval';
 import { native } from '@/lib/native';
 import { type Room, roomFor } from '@/lib/room';
 import { useSessionStates } from '@/lib/sessionActivity';
@@ -65,10 +66,10 @@ export function useSessionsWithAgent(projectId: string): Session[] {
         () => {},
       );
     void load();
-    const timer = window.setInterval(load, 30_000);
+    const stop = foregroundInterval(() => void load(), 30_000);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [projectId]);
   return sessions;

@@ -2,6 +2,7 @@ import { ExternalLink, Power, PowerOff, Smartphone } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { foregroundInterval } from '@/lib/interval';
 import {
   DEFAULT_ADDRESS,
   DEFAULT_REFRESH_MS,
@@ -59,8 +60,7 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!visible) return;
     void load();
-    const timer = window.setInterval(() => void load(), starting ? 2000 : 5000);
-    return () => window.clearInterval(timer);
+    return foregroundInterval(() => void load(), starting ? 2000 : 5000);
   }, [visible, load, starting]);
 
   const devices = overview?.devices ?? [];

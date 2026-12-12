@@ -421,29 +421,33 @@ export function App() {
               const on = !home && !profile && p.id === selected?.id;
               return (
                 <div key={p.id} className={on ? 'contents' : 'hidden'}>
-                  <ProjectView
-                    active={on}
-                    onDelete={() => void deleteProject(p)}
-                    project={p}
-                    actions={actions}
-                    github={github}
-                    onOpenSettings={() => setSettings('accounts')}
-                    tab={projectTab}
-                    onTab={setProjectTab}
-                    onJoinShared={setJoining}
-                  />
+                  <ErrorBoundary label={p.name}>
+                    <ProjectView
+                      active={on}
+                      onDelete={() => void deleteProject(p)}
+                      project={p}
+                      actions={actions}
+                      github={github}
+                      onOpenSettings={() => setSettings('accounts')}
+                      tab={projectTab}
+                      onTab={setProjectTab}
+                      onJoinShared={setJoining}
+                    />
+                  </ErrorBoundary>
                 </div>
               );
             })}
           {!profile && (home || !selected) && projects && (
-            <HomeView
-              projects={projects}
-              currentProject={selected?.name}
-              user={github.account?.name ?? github.account?.login ?? null}
-              loadingIcons={actions.loadingIcons}
-              onOpen={openProject}
-              onCreate={() => setCreating(true)}
-            />
+            <ErrorBoundary label="Home">
+              <HomeView
+                projects={projects}
+                currentProject={selected?.name}
+                user={github.account?.name ?? github.account?.login ?? null}
+                loadingIcons={actions.loadingIcons}
+                onOpen={openProject}
+                onCreate={() => setCreating(true)}
+              />
+            </ErrorBoundary>
           )}
         </main>
         <StatusBar projects={projects ?? []} />

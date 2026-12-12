@@ -14,6 +14,7 @@ import {
 } from '@/lib/api';
 import { RailwayIcon } from '@/lib/brandIcons';
 import { keep, peek } from '@/lib/cache';
+import { foregroundInterval } from '@/lib/interval';
 import { notify } from '@/lib/notify';
 import { type LogsRequest, glanceOf, takeRailwayRequest } from '@/lib/railway';
 import { timeAgo } from '@/lib/time';
@@ -83,8 +84,7 @@ export function RailwayView({ project }: { project: Project }) {
       );
     load();
     // Deployments move: the statuses are read again while the tab is open and the window has focus.
-    const timer = window.setInterval(() => document.hasFocus() && load(), 15_000);
-    return () => window.clearInterval(timer);
+    return foregroundInterval(load, 15_000);
   }, [railwayId, cli]);
 
   if (!railwayId) {
@@ -285,10 +285,10 @@ function EnvironmentCanvas({
         (e: unknown) => !gone && setError(errorMessage(e)),
       );
     load();
-    const timer = window.setInterval(() => document.hasFocus() && load(), 15_000);
+    const stop = foregroundInterval(load, 15_000);
     return () => {
       gone = true;
-      window.clearInterval(timer);
+      stop();
     };
   }, [railwayId, environment.id, cacheKey, pulse]);
 

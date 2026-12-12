@@ -14,6 +14,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { formatCount } from '@/lib/format';
+import { useInterval } from '@/lib/interval';
 import { BLOCKS, brandOf, callOf, githubSocials, shortUrl, streaks } from '@/lib/profile';
 import { isStarted } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
@@ -22,7 +23,6 @@ import { ErrorBoundary } from '../ErrorBoundary';
 import { HomeBlock } from '../home/HomeWidgets';
 import { ProjectLogo } from '../ProjectLogo';
 import { Skeleton } from '../Skeleton';
-import { useInterval } from '../statusbar/Segment';
 import { Markdown, Title, useOpen } from './ProfileKit';
 import { BookingTile, MapTile, MusicTile, PostTile, StackTile, VideoTile } from './ProfileSocial';
 import { Carousel, Level, Now, Quote, Rings } from './ProfileWidgets';

@@ -2,9 +2,10 @@ import { Coffee } from 'lucide-react';
 import { useState } from 'react';
 
 import { api, type KeepAwakeMode, type KeepAwakeStatus } from '@/lib/api';
+import { useInterval } from '@/lib/interval';
 import { MACHINE } from '@/lib/platform';
 
-import { PanelHeader, Segment, useInterval } from './Segment';
+import { PanelHeader, Segment } from './Segment';
 
 export const MODES: { mode: KeepAwakeMode; label: string; detail: string }[] = [
   { mode: 'on', label: 'On', detail: `Keep this ${MACHINE} awake while AVA Code is open` },
