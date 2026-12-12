@@ -198,6 +198,23 @@ textarea {
     & hr {
       border-color: var(--color-border);
     }
+    & .tableWrapper {
+      overflow-x: auto;
+    }
+    & table {
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    & th,
+    & td {
+      padding: 0.3rem 0.6rem;
+      border: 1px solid var(--color-border);
+      text-align: left;
+      vertical-align: top;
+    }
+    & th {
+      font-weight: 600;
+    }
     & ul[data-type='taskList'] {
       list-style: none;
       padding-left: 0;

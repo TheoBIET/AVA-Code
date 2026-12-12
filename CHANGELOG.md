@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.1-exp.1 (2026-12-12)
+
+### Fixed
+
+- **Hermes's nightly memory consolidation** now processes the inbox. Its file tools could not write in the vault, and
+  it was told to re-read sources that only exist on your computer (a Claude Code session, for example), so no proposal
+  was ever promoted. Existing installs are updated the next time AVA sees Hermes running, without a restart; what you
+  or your agents changed in the vault's skill stays.
+- **Memory notes**: opening a note no longer rewrites it. Its YAML properties stay as they are and its tables are kept
+  when you edit it; before, a click in a note and out again could break the first and delete the second.
+- **Tables** show in every Markdown field (tasks, notes, messages).
+
 ## 0.5.0 (2026-12-12)
 
 AVA Code is now the collaborative agentic OS: any agent, one board, one memory. Everything tried on the experimental

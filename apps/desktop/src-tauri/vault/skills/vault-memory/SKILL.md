@@ -1,7 +1,7 @@
 ---
 name: vault-memory
 description: "Read and write the agents' shared memory in the Obsidian vault AVA Code links to Hermes"
-version: 2.0.0
+version: 2.1.0
 author: AVA Code
 license: MIT
 platforms: [linux, macos]
@@ -105,7 +105,14 @@ Internal links `[[path/without-extension]]`, external URLs `[text](url)`. File n
    **supersede** an existing fact, or **leave** in the journal. Promotion criteria for `shared/`: true whatever the
    project, observed at least twice or by two roles, and likely to change a future decision. Otherwise project level,
    or nothing.
-3. Before promoting, re-read the cited source (`source:`): if it is gone or says something else, do not promote.
+3. Before promoting, check the cited source (`source:`) where you can reach it. In the vault: re-read it. On GitHub (a
+   commit, a file of a repository): look with `gh`. About a tool you have too (the `ava-boards` MCP server): see what it
+   does today. If the source is gone or says something else, do not promote. Anywhere else (a coding agent's session or
+   own memory, a file on the person's Mac) you cannot open it, and need not: the proposal is the testimony of the agent
+   that was there. Judge it on its evidence, promote it when it meets the criteria and contradicts nothing you can
+   read, and end the fact's `source` with `(not re-read)`. A source you cannot reach is never a reason to leave a
+   proposal pending. Decide a proposal of several facts one fact at a time: keep what holds, drop what is out of date,
+   and say which in the line explaining why.
 4. Apply: create or update the target file (one fact = one file; replacement = `status: superseded` on the old one +
    `supersedes` on the new one), then the index line. Set `status: done` or `rejected` on the proposal and move it to
    `inbox/_processed/` with a line explaining why.

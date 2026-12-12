@@ -83,6 +83,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - The Rust backend owns the data; the UI never writes files itself. `ava.json` holds no token: GitHub calls take one
   from `gh auth token` each time, and integrations' keys live in the macOS keychain (`integrations/`).
 - Every multi-line text field is a `MarkdownEditor` (Tiptap), stored as Markdown. No `<textarea>`.
+  A note of the vault opens in `NoteEditor`, which keeps its YAML properties out of the editor.
 - Visual identity follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
 - English for code, comments, docs and commits. Commits follow the `gitmoji` skill.
 - Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, clippy and `cargo test` all pass.

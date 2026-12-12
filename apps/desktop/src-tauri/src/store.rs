@@ -39,6 +39,9 @@ pub struct Data {
     /// The Hermes installs already cleared of what older versions wrote for integrations.
     #[serde(default)]
     pub hermes_migrated: Vec<String>,
+    /// The Hermes installs whose vault is writable and follows the current consolidation rules.
+    #[serde(default)]
+    pub hermes_vaults_refreshed: Vec<String>,
     /// Claude Code's user-scope servers that older versions wrote for global integrations are taken out.
     #[serde(default)]
     pub claude_servers_migrated: bool,

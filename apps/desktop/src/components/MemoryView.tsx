@@ -7,7 +7,7 @@ import { setSetting, useSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import { newNotePath, ownedByHermes, resolveNote } from '@/lib/vaultLinks';
 
-import { MarkdownEditor } from './MarkdownEditor';
+import { NoteEditor } from './NoteEditor';
 import { NotesPanel, NoteTree, noteMenu } from './NoteTree';
 import { useOverlay } from './Overlay';
 import { Skeleton, SkeletonList } from './Skeleton';
@@ -128,9 +128,9 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
             {ownedByHermes(open.path) ? (
               <HermesEntries text={open.text} />
             ) : (
-              <MarkdownEditor
-                label={open.path}
-                value={open.text}
+              <NoteEditor
+                path={open.path}
+                text={open.text}
                 onWikilink={(target) => void followLink(target)}
                 wikilinkExists={exists}
                 onSave={(text) => {

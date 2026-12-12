@@ -16,6 +16,7 @@ tags: [proposal]
 
 **Proposed fact** (one to three sentences):
 
-**Evidence**: where it was observed (journal, kanban task, file).
+**Evidence**: where it was observed (journal, kanban task, file). Quote what proves it: Hermes decides on this text, and
+cannot open your sessions, your own memory or the files on the Mac.
 
 **Why it is durable**: true outside this task? would it change a future decision?

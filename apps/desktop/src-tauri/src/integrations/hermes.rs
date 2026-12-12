@@ -293,8 +293,9 @@ fn apply(store: &Store, install: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// What waits for an install, now that it runs: the one-time migration, then the pending changes.
+/// What waits for an install, now that it runs: the one-time migrations, then the pending changes.
 pub(crate) fn catch_up(store: &Store, install: &str) {
+    refresh_vault(store, install);
     let waiting = store.read(|d| {
         !d.hermes_migrated.iter().any(|i| i == install) || d.hermes_pending.iter().any(|p| p.install == install)
     });
@@ -321,6 +322,20 @@ pub(crate) fn catch_up(store: &Store, install: &str) {
                 Ok(())
             });
         }
+    }
+}
+
+/// Once per install: its vault made writable, with the current consolidation rules. Tried again after a failure.
+fn refresh_vault(store: &Store, install: &str) {
+    if store.read(|d| d.hermes_vaults_refreshed.iter().any(|i| i == install)) {
+        return;
+    }
+    let done = crate::hermes::docker_container(install).and_then(|c| crate::hermes::refresh_vault(&c));
+    if done.is_ok() {
+        let _ = store.write(|d| {
+            d.hermes_vaults_refreshed.push(install.to_owned());
+            Ok(())
+        });
     }
 }
 

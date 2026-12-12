@@ -211,18 +211,22 @@ pub async fn hermes_vault(install: String) -> Result<Option<String>> {
         let Some(container) = install.strip_prefix("docker:") else {
             return Ok(None);
         };
-        let inspect: Value =
-            serde_json::from_str(&crate::docker::docker(&["inspect", container])?).map_err(|e| e.to_string())?;
-        Ok(inspect
-            .pointer("/0/Mounts")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find(|m| m.get("Destination").and_then(Value::as_str) == Some(VAULT))
-            .and_then(|m| m.get("Source").and_then(Value::as_str))
-            .map(str::to_owned))
+        vault_of(container)
     })
     .await
+}
+
+fn vault_of(container: &str) -> Result<Option<String>> {
+    let inspect: Value =
+        serde_json::from_str(&crate::docker::docker(&["inspect", container])?).map_err(|e| e.to_string())?;
+    Ok(inspect
+        .pointer("/0/Mounts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|m| m.get("Destination").and_then(Value::as_str) == Some(VAULT))
+        .and_then(|m| m.get("Source").and_then(Value::as_str))
+        .map(str::to_owned))
 }
 
 /// Gives Hermes the agents' memory vault (or takes it back): mounts the folder at `/vault`, recreating the container
@@ -306,13 +310,36 @@ hermes cron list 2>/dev/null | grep -q "Memory consolidation" || hermes cron cre
 const UNLINK_SCRIPT: &str = r#"m=/opt/data/memories
 if [ -L "$m" ]; then t=$(readlink "$m"); rm "$m"; mkdir -p "$m"; cp -a "$t"/MEMORY.md "$t"/USER.md "$m"/ 2>/dev/null || true; fi
 hermes config set skills.external_dirs '[]' >/dev/null || true
+sed -i '/^HERMES_WRITE_SAFE_ROOT=/s#:/vault##' /opt/data/.env 2>/dev/null || true
 for id in $(hermes cron list 2>/dev/null | grep -B1 "Name: *Memory consolidation" | grep -oE '^ *[0-9a-f]{8,}'); do hermes cron remove "$id" >/dev/null || true; done
+"#;
+
+/// Run as Hermes: lets its file tools write in the vault. Its image keeps them in `/opt/data` (a list of folders in
+/// `HERMES_WRITE_SAFE_ROOT`); `/vault` is added to that list in `.env`, which wins over the container's environment and
+/// is read again at every turn and every cron job, so nothing restarts. An empty list restricts nothing: left alone.
+const WRITABLE_SCRIPT: &str = r#"set -e
+e="${HERMES_HOME:-/opt/data}/.env"; k=HERMES_WRITE_SAFE_ROOT; touch "$e"
+if grep -q "^$k=" "$e"; then r=$(sed -n "s/^$k=//p" "$e" | tail -1 | tr -d "\"'"); else r="$HERMES_WRITE_SAFE_ROOT"; fi
+case ":$r:" in ::|*:/vault:*) ;; *)
+  sed -i "/^$k=/d" "$e"; [ -z "$(tail -c1 "$e")" ] || echo >> "$e"; echo "$k=$r:/vault" >> "$e" ;;
+esac
 "#;
 
 /// Waits for Hermes's home to be ready (a new container fills its volume as it starts), then links the vault.
 fn set_up_vault(container: &str) -> Result<()> {
     wait_ready(container);
+    as_hermes(container, WRITABLE_SCRIPT)?;
     as_hermes(container, LINK_SCRIPT).map(drop)
+}
+
+/// The vault of an install linked before AVA made it writable and changed the consolidation's rules: both brought up
+/// to date. Nothing to do without a vault, as linking one does it.
+pub(crate) fn refresh_vault(container: &str) -> Result<()> {
+    let Some(vault) = vault_of(container)? else {
+        return Ok(());
+    };
+    as_hermes(container, WRITABLE_SCRIPT)?;
+    crate::memory::lay_out(std::path::Path::new(&vault))
 }
 
 /// Waits up to a minute for Hermes's home to be ready: a new container fills its volume as it starts.

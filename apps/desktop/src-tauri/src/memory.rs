@@ -84,6 +84,39 @@ const LAYOUT: &[(&str, &str)] = &[
     ),
 ];
 
+/// Passages AVA rewrote in its files since it first laid vaults out: the file, what it said, what it says now. Only the
+/// passage is replaced, where it still reads as AVA wrote it: what people and agents changed around it stays.
+const REWRITTEN: &[(&str, &str, &str)] = &[
+    (
+        "skills/vault-memory/SKILL.md",
+        "3. Before promoting, re-read the cited source (`source:`): if it is gone or says something else, do not promote.\n",
+        SOURCE_RULE,
+    ),
+    (
+        "_meta/templates/proposal.md",
+        "**Evidence**: where it was observed (journal, kanban task, file).\n",
+        EVIDENCE,
+    ),
+];
+
+/// How the consolidation checks a source: Hermes, in its container, cannot open what stays on the Mac, and the rule to
+/// re-read every source left each proposal pending for ever.
+const SOURCE_RULE: &str = "\
+3. Before promoting, check the cited source (`source:`) where you can reach it. In the vault: re-read it. On GitHub (a
+   commit, a file of a repository): look with `gh`. About a tool you have too (the `ava-boards` MCP server): see what it
+   does today. If the source is gone or says something else, do not promote. Anywhere else (a coding agent's session or
+   own memory, a file on the person's Mac) you cannot open it, and need not: the proposal is the testimony of the agent
+   that was there. Judge it on its evidence, promote it when it meets the criteria and contradicts nothing you can
+   read, and end the fact's `source` with `(not re-read)`. A source you cannot reach is never a reason to leave a
+   proposal pending. Decide a proposal of several facts one fact at a time: keep what holds, drop what is out of date,
+   and say which in the line explaining why.
+";
+
+const EVIDENCE: &str = "\
+**Evidence**: where it was observed (journal, kanban task, file). Quote what proves it: Hermes decides on this text, and
+cannot open your sessions, your own memory or the files on the Mac.
+";
+
 /// Folders agents write into, made up front so Obsidian shows them.
 const FOLDERS: &[&str] = &["journal", "inbox/_processed", "research", "projects", "agents/hermes"];
 
@@ -173,6 +206,14 @@ pub(crate) fn lay_out(vault: &Path) -> Result<()> {
     }
     for (path, text) in LAYOUT {
         write_new(&vault.join(path), text)?;
+    }
+    for (path, old, new) in REWRITTEN {
+        let file = vault.join(path);
+        if let Ok(text) = fs::read_to_string(&file)
+            && text.contains(old)
+        {
+            write_text(&file, path, &text.replacen(old, new, 1))?;
+        }
     }
     for folder in FOLDERS {
         fs::create_dir_all(vault.join(folder)).map_err(|e| e.to_string())?;
@@ -752,6 +793,32 @@ mod tests {
         ensure_project(&vault, "AVA Code").unwrap();
         let again = fs::read_to_string(vault.join("Home.md")).unwrap();
         assert_eq!(again.matches("projects/ava-code/MEMORY").count(), 1);
+        fs::remove_dir_all(&vault).unwrap();
+    }
+
+    #[test]
+    fn rewrites_its_own_passages_and_keeps_the_rest() {
+        for (path, old, new) in REWRITTEN {
+            let (_, shipped) = LAYOUT.iter().find(|(p, _)| p == path).unwrap();
+            assert!(
+                shipped.contains(new) && !shipped.contains(old),
+                "{path} is not up to date"
+            );
+        }
+        let vault = std::env::temp_dir().join(format!("ava-vault-{}", uuid::Uuid::new_v4()));
+        let skill = vault.join("skills/vault-memory/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        let (_, old, new) = REWRITTEN[0];
+        fs::write(&skill, format!("Mine.\n{old}4. Apply.\n\n## Pitfall, by Hermes\n")).unwrap();
+
+        lay_out(&vault).unwrap();
+        let expected = format!("Mine.\n{new}4. Apply.\n\n## Pitfall, by Hermes\n");
+        assert_eq!(fs::read_to_string(&skill).unwrap(), expected);
+
+        // A passage someone rewrote is theirs.
+        fs::write(&skill, "3. Before promoting, ask me.\n").unwrap();
+        lay_out(&vault).unwrap();
+        assert_eq!(fs::read_to_string(&skill).unwrap(), "3. Before promoting, ask me.\n");
         fs::remove_dir_all(&vault).unwrap();
     }
 
