@@ -2,7 +2,7 @@ import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/lib/api';
+import { api, logFailure } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
 import { useCompanionTime } from '@/lib/companionTime';
 import { native } from '@/lib/native';
@@ -250,7 +250,7 @@ function useDesktopPet(view: CompanionView | null, onOpenSettings: () => void) {
 
   useEffect(() => {
     if (!native) return;
-    void api.companionWindow(shown, size).catch(() => {});
+    void api.companionWindow(shown, size).catch(logFailure('Couldn’t show the companion’s window'));
   }, [shown, size]);
 
   const key = view ? JSON.stringify(view) : null;

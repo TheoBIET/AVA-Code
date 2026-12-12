@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 use tauri::State;
 
+use crate::logging::LogErr;
 use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
@@ -390,7 +391,9 @@ fn ensure_agent(folder: &Path, title: &str, scope: &str) -> Result<()> {
 /// A project was added: its folder in the vault, when there is one.
 pub(crate) fn project_added(settings: &PathBuf, name: &str) {
     if let Some(vault) = vault(settings) {
-        let _ = lay_out(&vault).and_then(|()| ensure_project(&vault, name));
+        lay_out(&vault)
+            .and_then(|()| ensure_project(&vault, name))
+            .log_err(format!("could not make {name}'s folder in the vault"));
     }
 }
 

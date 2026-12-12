@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { api } from './api';
+import { api, logFailure } from './api';
 import { localDay, saveEveryFiveMinutes, TICK, trackActivity } from './timeTracking';
 
 /**
@@ -20,7 +20,7 @@ export function useCompanionTime(slug: string | null, visible: boolean) {
     });
     function save() {
       if (pending === 0 || !slug) return;
-      void api.trackCompanionTime(day, slug, pending).catch(() => {});
+      void api.trackCompanionTime(day, slug, pending).catch(logFailure('Couldn’t save the companion’s time'));
       pending = 0;
     }
     const stopSaving = saveEveryFiveMinutes(save);

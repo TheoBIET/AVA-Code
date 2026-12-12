@@ -1036,6 +1036,7 @@ fn token_at(cli: &PathBuf) -> Option<String> {
     if expires.is_none_or(|at| at > now + 60) {
         return Some(token);
     }
+    // Refreshes the token: the read below says whether it worked.
     let _ = Command::new(cli).arg("whoami").output();
     read(&config()?).map(|(token, _)| token)
 }

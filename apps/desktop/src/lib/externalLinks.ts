@@ -1,6 +1,8 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 
+import { errorMessage, logUiError } from './api';
 import { native } from './native';
+import { notify } from './notify';
 
 /**
  * Links AVA does not control open in the system browser, never in the app's own page: a click on a release note's
@@ -22,9 +24,13 @@ export function isExternal(href: string): boolean {
   return url.protocol === 'http:' || url.protocol === 'https:';
 }
 
-/** Opens an address in the system browser (a new tab, in the browser preview). */
+/** Opens an address in the system browser (a new tab, in the browser preview); says so when it can't. */
 export function openExternal(href: string) {
-  if (native) void openUrl(href);
+  if (native)
+    void openUrl(href).catch((e: unknown) => {
+      logUiError(`Couldn’t open ${href}: ${errorMessage(e)}`);
+      notify.error('Couldn’t open the link', e);
+    });
   else window.open(href, '_blank', 'noopener');
 }
 

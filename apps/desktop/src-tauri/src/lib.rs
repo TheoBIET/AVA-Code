@@ -74,6 +74,8 @@ use tauri::Manager;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
 
+use crate::logging::LogErr;
+
 /// Whether files are unsaved in the page, as it last said.
 static UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -158,7 +160,8 @@ fn save_window_soon(app: tauri::AppHandle) {
         std::thread::sleep(std::time::Duration::from_millis(500));
         if WINDOW_MOVES.load(Ordering::SeqCst) == generation {
             use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-            let _ = app.save_window_state(StateFlags::all());
+            app.save_window_state(StateFlags::all())
+                .log_err("could not save the window's state");
         }
     });
 }

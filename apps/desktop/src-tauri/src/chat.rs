@@ -15,6 +15,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use crate::agents::AgentKind;
+use crate::logging::LogErr;
 use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
@@ -833,7 +834,7 @@ impl Session {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.log) {
-            let _ = writeln!(file, "{line}");
+            writeln!(file, "{line}").log_err("could not write the chat's transcript");
         }
     }
 
@@ -1640,7 +1641,7 @@ pub fn chat_history(
             let _ = std::fs::create_dir_all(dir);
         }
         let lines: String = events.iter().map(|e| format!("{e}\n")).collect();
-        let _ = std::fs::write(&path, lines);
+        std::fs::write(&path, lines).log_err("could not keep the imported conversation");
     }
     Ok(events)
 }

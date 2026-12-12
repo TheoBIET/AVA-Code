@@ -7,6 +7,7 @@ use std::process::Command;
 use tauri::State;
 
 use crate::agents;
+use crate::logging::LogErr;
 use uuid::Uuid;
 
 use crate::projects::{find, now};
@@ -53,7 +54,7 @@ pub fn detect_paths(store: &Store) {
         return;
     }
     // Only the paths and the clones are taken: the rest may have changed meanwhile.
-    let _ = store.write(|d| {
+    let saved = store.write(|d| {
         for project in d.projects.iter_mut() {
             let Some(done) = located.iter().find(|p| p.id == project.id) else {
                 continue;
@@ -70,6 +71,7 @@ pub fn detect_paths(store: &Store) {
         }
         Ok(())
     });
+    saved.log_err("could not save the projects' folders");
 }
 
 /// Asks for the project's folder with the system's folder picker; keeps the current one when cancelled.

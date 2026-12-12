@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 
-import { type Bot, type GitHubAccount, type GitHubPerson, type Project, type Task, api } from '@/lib/api';
+import { type Bot, type GitHubAccount, type GitHubPerson, type Project, type Task, api, logFailure } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { assigneesOf } from '@/lib/tasks';
 import { botOf } from '@/lib/workforce';
@@ -44,7 +44,7 @@ export function AssigneesProvider({ project, children }: { project: Project; chi
   const wanted = [...new Set(project.tasks.map((t) => t.pullRequest).filter(isPullRequest))].sort().join(' ');
   useEffect(() => {
     if (!wanted) return undefined;
-    const sync = () => void api.syncTaskPeople(project.id).catch(() => {});
+    const sync = () => void api.syncTaskPeople(project.id).catch(logFailure('Couldn’t sync the task people'));
     sync();
     window.addEventListener('focus', sync);
     return () => window.removeEventListener('focus', sync);

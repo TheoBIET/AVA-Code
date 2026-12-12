@@ -13,6 +13,7 @@ import {
   simulatorOpenApp,
   simulatorOverview,
 } from '@/lib/native';
+import { notify } from '@/lib/notify';
 import { MACHINE } from '@/lib/platform';
 
 import { Card, FieldSelect, Row, Section, TextSetting, save } from './SettingsParts';
@@ -95,7 +96,10 @@ export function SimulatorSettings() {
             <Found path={overview ? overview.androidSdk : undefined} />
           </Row>
           <Row label="Simulator app" detail="Apple's own window for the iOS simulators, with more controls.">
-            <Button onClick={() => void simulatorOpenApp().catch(() => {})} disabled={!overview?.xcode}>
+            <Button
+              onClick={() => void simulatorOpenApp().catch((e: unknown) => notify.error('Couldn’t open Simulator', e))}
+              disabled={!overview?.xcode}
+            >
               <ExternalLink className="size-3.5" />
               Open Simulator
             </Button>

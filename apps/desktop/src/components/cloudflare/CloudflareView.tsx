@@ -1,4 +1,3 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { Boxes, Database, ExternalLink, Globe, LayoutGrid, Network } from 'lucide-react';
 import { useState } from 'react';
 
@@ -10,6 +9,7 @@ import {
   type CloudflareZones,
   useCloudflareConnected,
 } from '@/lib/cloudflare';
+import { openExternal } from '@/lib/externalLinks';
 import { OPEN_PROJECT_INTEGRATIONS } from '@/lib/integrations';
 import { notify } from '@/lib/notify';
 
@@ -79,7 +79,7 @@ function Connect() {
       title="Connect Cloudflare"
       action={
         <>
-          <Button onClick={() => void openUrl('https://dash.cloudflare.com/profile/api-tokens').catch(() => {})}>
+          <Button onClick={() => openExternal('https://dash.cloudflare.com/profile/api-tokens')}>
             Create a token
             <ExternalLink />
           </Button>
@@ -156,7 +156,7 @@ function Zones({ project }: { project: Project }) {
           </Select>
           <IconButton
             label="Open in Cloudflare"
-            onClick={() => void openUrl(`https://dash.cloudflare.com/${zone.accountId}/${zone.name}`).catch(() => {})}
+            onClick={() => openExternal(`https://dash.cloudflare.com/${zone.accountId}/${zone.name}`)}
           >
             <ExternalLink />
           </IconButton>
@@ -187,7 +187,7 @@ function PickZone({
       title="Pick the project's zone"
       action={
         list.zones.length === 0 ? (
-          <Button onClick={() => void openUrl('https://dash.cloudflare.com/?to=/:account/add-site').catch(() => {})}>
+          <Button onClick={() => openExternal('https://dash.cloudflare.com/?to=/:account/add-site')}>
             Add a site on Cloudflare
             <ExternalLink />
           </Button>

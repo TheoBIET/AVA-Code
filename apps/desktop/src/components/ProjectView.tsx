@@ -12,7 +12,16 @@ import {
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgentInterface } from '@/lib/agentInterface';
-import { AGENT_NAMES, type AgentKind, type Member, type Project, type ScmAction, api, errorMessage } from '@/lib/api';
+import {
+  AGENT_NAMES,
+  type AgentKind,
+  type Member,
+  type Project,
+  type ScmAction,
+  api,
+  errorMessage,
+  logFailure,
+} from '@/lib/api';
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
@@ -200,7 +209,7 @@ export function ProjectView({
   const autofetch = useSettingValue(AUTOFETCH_KEY) === true;
   useEffect(() => {
     if (!autofetch || !project.path) return undefined;
-    const fetch = () => void api.gitFetch(project.id).catch(() => {});
+    const fetch = () => void api.gitFetch(project.id).catch(logFailure('Git autofetch failed'));
     fetch();
     const timer = window.setInterval(fetch, 3 * 60_000);
     return () => window.clearInterval(timer);
@@ -393,7 +402,7 @@ export function ProjectView({
   useEffect(() => {
     const drain = () => {
       for (const run of takeRuns(project.id))
-        void runRef.current(run).catch((e: unknown) => console.error(`${run.by} could not start a member:`, e));
+        void runRef.current(run).catch(logFailure(`${run.by} could not start a member`));
     };
     drain();
     return onRuns(drain);

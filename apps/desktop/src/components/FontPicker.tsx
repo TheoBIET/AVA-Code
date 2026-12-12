@@ -1,7 +1,7 @@
 import { Check, ChevronsUpDown, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/lib/api';
+import { api, logFailure } from '@/lib/api';
 import { BUNDLED_FONTS, fontStack, previewFont } from '@/lib/appearance';
 import { MACHINE } from '@/lib/platform';
 
@@ -13,7 +13,7 @@ let installed: Promise<{ name: string; mono: boolean }[]> | null = null;
 
 /** The Mac's fonts, asked once per launch: listing them takes a moment. */
 function installedFonts() {
-  installed ??= api.listFonts().catch(() => []);
+  installed ??= api.listFonts().catch(logFailure('Couldn’t list the fonts', []));
   return installed;
 }
 

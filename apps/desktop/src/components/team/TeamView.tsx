@@ -14,6 +14,7 @@ import {
   type MemberState,
   type Project,
   type TeamMessage,
+  logFailure,
 } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
@@ -564,7 +565,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
 
   useEffect(() => {
     // Quiet: the next visit marks them read again.
-    if (unread > 0) void api.readMessages(project.id).catch(() => {});
+    if (unread > 0) void api.readMessages(project.id).catch(logFailure('Couldn’t mark the messages read'));
   }, [project.id, unread]);
 
   async function send() {

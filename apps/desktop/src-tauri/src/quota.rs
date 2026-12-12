@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use tauri::State;
 
 use crate::agents::{home, read_json};
+use crate::logging::LogErr;
 use crate::projects::now;
 use crate::store::Store;
 
@@ -93,7 +94,7 @@ pub fn enable_by_default(store: &Store) {
     }
     let data_dir = store.dir();
     if !tap_status(&data_dir).enabled {
-        let _ = enable(&data_dir, &settings_file());
+        enable(&data_dir, &settings_file()).log_err("could not turn on the usage-limit counter");
     }
 }
 

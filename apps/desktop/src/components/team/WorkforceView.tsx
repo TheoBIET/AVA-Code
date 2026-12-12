@@ -1,7 +1,7 @@
 import { Download, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage } from '@/lib/api';
+import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage, logFailure } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import {
@@ -48,7 +48,11 @@ export function WorkforceView({
   // Blockers are messages: the unanswered ones of every project.
   useEffect(() => {
     let live = true;
-    Promise.all(projects.map((p) => api.projectMessages(p.id).catch(() => [] as TeamMessage[]))).then((lists) => {
+    Promise.all(
+      projects.map((p) =>
+        api.projectMessages(p.id).catch(logFailure('Couldn’t read the team’s messages', [] as TeamMessage[])),
+      ),
+    ).then((lists) => {
       if (!live) return;
       setBlockers(
         lists

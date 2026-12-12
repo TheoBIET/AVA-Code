@@ -2480,6 +2480,19 @@ export function logUiError(message: string): void {
   }
 }
 
+/**
+ * A `.catch` for a failure worth a line in AVA's log but not the user's attention, which then goes on with
+ * `fallback`: `.catch(logFailure('Couldn’t read the fonts', []))`.
+ */
+export function logFailure(what: string): (error: unknown) => undefined;
+export function logFailure<T>(what: string, fallback: T): (error: unknown) => T;
+export function logFailure<T>(what: string, fallback?: T): (error: unknown) => T | undefined {
+  return (error) => {
+    logUiError(`${what}: ${errorMessage(error)}`);
+    return fallback;
+  };
+}
+
 /** Tauri commands reject with the backend's message as a string. */
 export function errorMessage(error: unknown): string {
   if (typeof error === 'string') return error;
