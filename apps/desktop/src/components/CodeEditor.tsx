@@ -9,13 +9,7 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
-import {
-  type Diagnostic as CmDiagnostic,
-  linter,
-  lintGutter,
-  openLintPanel,
-  setDiagnostics,
-} from '@codemirror/lint';
+import { type Diagnostic as CmDiagnostic, linter, lintGutter, openLintPanel, setDiagnostics } from '@codemirror/lint';
 import { getChunks, getOriginalDoc, unifiedMergeView } from '@codemirror/merge';
 import { highlightSelectionMatches, search } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, type Extension, Text, Transaction } from '@codemirror/state';

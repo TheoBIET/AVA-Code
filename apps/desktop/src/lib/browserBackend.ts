@@ -90,6 +90,14 @@ import {
   sampleTexts,
 } from './sampleData';
 import {
+  SAMPLE_EDITOR_KEYBINDINGS,
+  SAMPLE_INSTALLED_THEMES,
+  SAMPLE_TEST_FILES,
+  sampleImportedTheme,
+  sampleTestRun,
+  sampleTestRunners,
+} from './sampleEditor';
+import {
   sampleBase,
   sampleBlame,
   sampleCommitFiles,
@@ -100,14 +108,6 @@ import {
   sampleShowAt,
   sampleStage,
 } from './sampleGit';
-import {
-  SAMPLE_EDITOR_KEYBINDINGS,
-  SAMPLE_INSTALLED_THEMES,
-  SAMPLE_TEST_FILES,
-  sampleImportedTheme,
-  sampleTestRun,
-  sampleTestRunners,
-} from './sampleEditor';
 import {
   sampleRailway,
   sampleRailwayCanvas,
