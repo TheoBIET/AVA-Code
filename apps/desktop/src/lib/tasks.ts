@@ -1,4 +1,14 @@
-import type { Project, Service, Task, TaskFields, TaskFilter, TaskPriority, TaskStatus, TaskType } from './api';
+import type {
+  Project,
+  Service,
+  Task,
+  TaskFields,
+  TaskFilter,
+  TaskPriority,
+  TaskSize,
+  TaskStatus,
+  TaskType,
+} from './api';
 
 /** The board's columns, in order. */
 export const STATUSES: { id: TaskStatus; label: string }[] = [
@@ -51,31 +61,30 @@ export function taskFields(task: Task): TaskFields {
     tags: task.tags ?? [],
     blockedBy: task.blockedBy ?? [],
     assignees: task.assignees ?? [],
-    estimateMinutes: task.estimateMinutes ?? null,
+    size: task.size ?? null,
   };
 }
 
-/** Estimates offered in menus, in minutes: 30m to two days of work. */
-export const ESTIMATES = [30, 60, 120, 240, 480, 960];
+/**
+ * The sizes a task can have, smallest first: what each stands for in work, and its points in a parent's total (the
+ * thresholds time estimates were migrated with, `tasks::Size`).
+ */
+export const SIZES: { id: TaskSize; label: string; hint: string; points: number }[] = [
+  { id: 'XS', label: 'XS', hint: 'Up to 30 minutes', points: 1 },
+  { id: 'S', label: 'S', hint: 'Up to 2 hours', points: 2 },
+  { id: 'M', label: 'M', hint: 'Up to a day', points: 3 },
+  { id: 'L', label: 'L', hint: 'Up to 3 days', points: 5 },
+  { id: 'XL', label: 'XL', hint: 'More than 3 days', points: 8 },
+];
 
-/** The longest estimate, in minutes: mirrors `tasks::MAX_ESTIMATE`. */
-const MAX_ESTIMATE = 1000 * 60;
+/** What a size counts for in a parent's total: XS 1, S 2, M 3, L 5, XL 8. */
+export function pointsOf(size: TaskSize | null | undefined): number {
+  return SIZES.find((s) => s.id === size)?.points ?? 0;
+}
 
-/** A duration as people write it, in minutes: `2h`, `1h30`, `1h 30m`, `45m`, or hours alone (`1.5`). Null when unreadable. */
-export function parseDuration(text: string): number | null {
-  const t = text.trim().toLowerCase().replace(',', '.').replace(/\s+/g, '');
-  if (!t) return null;
-  let minutes: number | null = null;
-  if (/^\d+(\.\d+)?$/.test(t)) minutes = Number(t) * 60;
-  else {
-    const m = /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)(?:m|min)?)?$/.exec(t);
-    // `30` alone is hours (above); after an `h` it is minutes; `45m` is minutes.
-    if (m && (m[1] !== undefined || t.endsWith('m') || t.endsWith('min'))) {
-      minutes = Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
-    }
-  }
-  if (minutes === null || !Number.isFinite(minutes) || minutes > MAX_ESTIMATE) return null;
-  return Math.round(minutes);
+/** `13 pts`, `1 pt`. */
+export function formatPoints(points: number): string {
+  return `${points} pt${points === 1 ? '' : 's'}`;
 }
 
 /** Minutes as ClickUp writes them: `2h 30m`, `45m`, `3h`. */
@@ -87,24 +96,32 @@ export function formatDuration(minutes: number): string {
 }
 
 /**
- * A task's estimate as ClickUp counts it: its own, and the total with its sub-tasks' at every depth (done ones
- * included, archived ones not). `total` is null when neither the task nor a sub-task has one.
+ * A task's size, and its points with its sub-tasks' at every depth (done ones included, archived ones not). `points` is
+ * null when neither the task nor a sub-task has a size; `fromSubTasks` says whether sub-tasks add any.
  */
-export function estimateOf(tasks: Task[], task: Task): { own: number | null; total: number | null } {
-  let total: number | null = task.estimateMinutes ?? null;
+export function sizeOf(
+  tasks: Task[],
+  task: Task,
+): { own: TaskSize | null; points: number | null; fromSubTasks: boolean } {
+  const own = task.size ?? null;
+  let points: number | null = own ? pointsOf(own) : null;
+  let fromSubTasks = false;
   const walk = (id: string) => {
     for (const sub of tasks) {
       if (sub.parentId !== id || sub.archived) continue;
-      if (sub.estimateMinutes) total = (total ?? 0) + sub.estimateMinutes;
+      if (sub.size) {
+        points = (points ?? 0) + pointsOf(sub.size);
+        fromSubTasks = true;
+      }
       walk(sub.id);
     }
   };
   walk(task.id);
-  return { own: task.estimateMinutes ?? null, total };
+  return { own, points, fromSubTasks };
 }
 
 /**
- * A task's assignees with its sub-tasks', counted as its estimate is: at every depth, done ones included, archived
+ * A task's assignees with its sub-tasks', counted as its size is: at every depth, done ones included, archived
  * ones not. `own` are the task's, `fromSubTasks` the sub-tasks' people it does not have, `all` both, its own first.
  */
 export function assigneesOf(tasks: Task[], task: Task): { own: string[]; fromSubTasks: string[]; all: string[] } {
@@ -126,9 +143,9 @@ export function assigneesOf(tasks: Task[], task: Task): { own: string[]; fromSub
   return { own, fromSubTasks, all: [...own, ...fromSubTasks] };
 }
 
-/** The tasks' estimates with their sub-tasks', in minutes; null when none has one. */
-export function estimateTotal(tasks: Task[], all: Task[]): number | null {
-  const totals = tasks.map((t) => estimateOf(all, t).total).filter((n): n is number => n !== null);
+/** The tasks' sizes with their sub-tasks', in points; null when none has one. */
+export function pointsTotal(tasks: Task[], all: Task[]): number | null {
+  const totals = tasks.map((t) => sizeOf(all, t).points).filter((n): n is number => n !== null);
   return totals.length ? totals.reduce((a, b) => a + b, 0) : null;
 }
 
@@ -176,7 +193,7 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
   if (text && !`${task.title}\n${task.description}`.toLowerCase().includes(text) && !keyMatches(project, task, text))
     return false;
   const any = <T>(list: T[] | undefined, test: (value: T) => boolean) => !list?.length || list.some(test);
-  // A parent counts for its sub-tasks' people, as its estimate counts their hours.
+  // A parent counts for its sub-tasks' people, as its size counts their points.
   const people = () => assigneesOf(project.tasks, task).all;
   return (
     any(filter.statuses, (s) => task.status === s) &&
@@ -256,6 +273,27 @@ export function ancestors(tasks: Task[], task: Task): Task[] {
 export function progress(tasks: Task[], id: string): { done: number; total: number } {
   const subs = subTasks(tasks, id);
   return { done: subs.filter((t) => t.status === 'done').length, total: subs.length };
+}
+
+/**
+ * How far along a task is, for the bar along its card or row: its direct sub-tasks done and its checklist items
+ * ticked, together, as `parts` asks. `label` says each in words ("3 of 5 sub-tasks done, 1 of 2 checklist items");
+ * null when there is nothing to count.
+ */
+export function workProgress(
+  tasks: Task[],
+  task: Task,
+  parts: { subTasks: boolean; checklist: boolean } = { subTasks: true, checklist: true },
+): { done: number; total: number; label: string } | null {
+  const subs = parts.subTasks ? progress(tasks, task.id) : { done: 0, total: 0 };
+  const list = parts.checklist ? checklist(task.description) : { done: 0, total: 0 };
+  const total = subs.total + list.total;
+  if (total === 0) return null;
+  const words = [
+    subs.total > 0 && `${subs.done} of ${subs.total} sub-task${subs.total === 1 ? '' : 's'} done`,
+    list.total > 0 && `${list.done} of ${list.total} checklist item${list.total === 1 ? '' : 's'} ticked`,
+  ].filter(Boolean);
+  return { done: subs.done + list.done, total, label: words.join(', ') };
 }
 
 /**

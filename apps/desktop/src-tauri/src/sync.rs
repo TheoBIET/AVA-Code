@@ -723,7 +723,7 @@ fn handle(app: &impl Host, msg: Msg) {
 
 /// A task as `Task` reads and writes it, so two versions compare equal when they mean the same.
 fn normalize(value: &Value) -> Option<Value> {
-    let task: Task = serde_json::from_value(value.clone()).ok()?;
+    let task = crate::tasks::from_value(value)?;
     serde_json::to_value(task).ok()
 }
 
@@ -779,7 +779,7 @@ fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)
 }
 
 fn to_task(value: &Value) -> Option<Task> {
-    serde_json::from_value(value.clone()).ok()
+    crate::tasks::from_value(value)
 }
 
 fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {

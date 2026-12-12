@@ -15,6 +15,18 @@ this skill.
 project). `list_tasks` for that project; the task you work on is the one the user named, or the one whose title matches
 the work. If none does and the work is more than a quick fix, ask whether to create one.
 
+## Every task you create or start has
+
+- `type`: feature, bug, improvement, chore, or epic.
+- `priority`: urgent, high, medium or low.
+- `size`: XS (up to 30 minutes of work), S (up to 2 hours), M (up to a day), L (up to 3 days), XL (more: split it).
+- `tags`: the area of the work (`payments`, `design`), never people.
+- `assignees`: who works on it; you, when you start it.
+- `services`: the project's services it touches, when the project has some.
+
+Set them in the `create_task` call, or with `update_task` when you start the task. The answers list what is still
+missing (`Missing: size, tags`): fill it in. A sub-task takes its parent's tags and services when you give none.
+
 A task with `waitingOn` waits on unfinished tasks (`blockedBy`): do not start it before them unless the user asks. When
 a task you create needs another done first, say so with `update_task` and `blocked_by` (all the ids it waits on).
 
@@ -30,8 +42,8 @@ a task you create needs another done first, say so with `update_task` and `block
 
 Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
 the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
-(`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `estimate` is time in hours (`2`, `1.5`,
-`"1h30"`, `"45m"`); a parent's sub-tasks add theirs on top (`estimateTotal` in `list_tasks`). A column can have a WIP
+(`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `size` is a T-shirt size, XS to XL; a
+parent's sub-tasks add theirs on top as points, XS 1, S 2, M 3, L 5, XL 8 (`points` in `list_tasks`). A column can have a WIP
 limit (`wipLimits` in `list_projects`): when a reply says a column is over it, finish work in it before starting more.
 
 ## People, bots and types

@@ -475,14 +475,20 @@ export type Task = {
   assignees?: string[];
   /** The GitHub logins AVA assigned from the pull request: one removed since is not added back. */
   githubPeople?: string[];
-  /** How long it should take, in minutes; sub-tasks add theirs on top (`estimateOf`). */
-  estimateMinutes?: number | null;
+  /** How big it is; a parent's sub-tasks add theirs on top, as points (`sizeOf`). */
+  size?: TaskSize | null;
   /** Its number in the project, for its key (`STO-12`). */
   number?: number;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
 };
+
+/**
+ * How big a task is, as a T-shirt size: XS up to 30 minutes of work, S up to 2 hours, M up to a day, L up to 3 days, XL
+ * beyond (the thresholds time estimates were migrated with, `tasks::Size::of_minutes`).
+ */
+export type TaskSize = 'XS' | 'S' | 'M' | 'L' | 'XL';
 
 /** Who acted: the user in AVA, or an agent through the boards MCP server. */
 export type TaskActor = 'you' | 'agent' | (string & {});
@@ -494,7 +500,7 @@ export type TaskActivity = {
   actor: TaskActor;
   /**
    * created, status, type, priority, title, version, due, pullRequest, issue, tags, blockedBy, assignees (ids),
-   * timeEstimate (minutes; estimate, story points, before), archived, restored, commented.
+   * size (XS to XL; timeEstimate in minutes and estimate in story points before), archived, restored, commented.
    */
   action: string;
   from?: string | null;
@@ -610,7 +616,7 @@ export type TaskFields = Pick<
   | 'tags'
   | 'blockedBy'
   | 'assignees'
-  | 'estimateMinutes'
+  | 'size'
 >;
 
 export type Project = {

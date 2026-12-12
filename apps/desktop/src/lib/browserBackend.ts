@@ -2381,6 +2381,8 @@ const sampleBackend: Backend = {
       version: version ?? null,
       type: type ?? 'feature',
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
+      // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
+      tags: parent?.tags ?? [],
     };
     return save({ ...project, tasks: [...project.tasks, staffed(created)] });
   },

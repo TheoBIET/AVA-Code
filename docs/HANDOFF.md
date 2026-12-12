@@ -54,8 +54,8 @@
 - Tasks: board or ClickUp-like list (`TaskList.tsx`), grouped by status, priority, version or service; filters of every
   kind (`lib/tasks.ts` `matches`) and saved views (`Project::views`, `save_task_view`). A task has a version (offered
   from the services' GitHub releases and tags, `project_versions`) and a due date; edited in a Linear-like modal
-  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: story points (`estimate`, summed per column and
-  group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
+  (`TaskModal.tsx`). The list edits ticked tasks in bulk. Also: T-shirt sizes (`size`, XS to XL, summed as points
+  per column and group), task keys (`Project::key`, `Task::number`, never reused; `board::task_id` resolves a key, a number or an id
   for agents), a checklist read from the description's `- [ ]` list (`tasks::checklist` and `lib/tasks.ts`), WIP limits
   per column (`Project::settings["board.wipLimits"]`), filter and group by tag or member, swimlanes on the board (the
   Group button; a drop in a lane sets its priority, version or member) and board multi-select and keys (⌘/⇧-click,

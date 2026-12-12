@@ -12,8 +12,8 @@ import {
   Settings2,
   Shapes,
   SignalHigh,
+  Shirt,
   Tag,
-  Timer,
   Trash2,
   User,
   X,
@@ -23,24 +23,23 @@ import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'r
 import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import {
-  ESTIMATES,
   PRIORITIES,
   STATUSES,
   TASK_TYPES,
   assigneesOf,
-  checklist,
   dueLabel,
-  estimateOf,
-  estimateTotal,
-  formatDuration,
+  formatPoints,
   keyOf,
-  progress,
+  pointsOf,
+  pointsTotal,
   servicesOf,
   shownServices,
+  sizeOf,
   subTasks,
   taskFields,
   typeOf,
   versionsOf,
+  workProgress,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -59,8 +58,8 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { StatusIcon, statusColor } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
-import { ClaimChip, NewTaskInput } from './TaskBoard';
-import { AgentsPill, useCardDisplay, useTaskMenu } from './TaskCardParts';
+import { ClaimChip, NewTaskInput, sizeTitle } from './TaskBoard';
+import { AgentsPill, ProgressEdge, sizeItems, useCardDisplay, useTaskMenu } from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 import { IconButton } from './ui';
 
@@ -86,17 +85,7 @@ export type Group = {
   set?: Partial<TaskFields>;
 };
 
-type ColumnId =
-  | 'priority'
-  | 'estimate'
-  | 'version'
-  | 'checklist'
-  | 'service'
-  | 'tags'
-  | 'assignees'
-  | 'links'
-  | 'subTasks'
-  | 'due';
+type ColumnId = 'priority' | 'estimate' | 'version' | 'service' | 'tags' | 'assignees' | 'links' | 'due';
 type SortId = 'name' | ColumnId;
 type Sort = { by: SortId; desc: boolean } | null;
 
@@ -118,20 +107,15 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
   },
   {
     id: 'estimate',
-    label: 'Estimate',
-    width: '80px',
-    key: ({ project, task }) => estimateOf(project.tasks, task).total || null,
-  },
-  { id: 'version', label: 'Version', width: '88px', key: ({ task }) => task.version },
-  {
-    id: 'checklist',
-    label: 'Checklist',
-    width: '72px',
-    key: ({ task }) => {
-      const { done, total } = checklist(task.description);
-      return total ? done / total : null;
+    label: 'Size',
+    width: '64px',
+    // Its own size first, then the points its sub-tasks add.
+    key: ({ project, task }) => {
+      const size = sizeOf(project.tasks, task);
+      return size.points === null ? null : pointsOf(size.own) * 1000 + size.points;
     },
   },
+  { id: 'version', label: 'Version', width: '88px', key: ({ task }) => task.version },
   {
     id: 'service',
     label: 'Service',
@@ -150,12 +134,6 @@ const COLUMN_DEFS: { id: ColumnId; label: string; width: string; key: (row: Row)
     label: 'Links',
     width: '56px',
     key: ({ task }) => Number(Boolean(task.issue)) + Number(Boolean(task.pullRequest)) || null,
-  },
-  {
-    id: 'subTasks',
-    label: 'Sub-tasks',
-    width: '72px',
-    key: ({ project, task }) => progress(project.tasks, task.id).total || null,
   },
   { id: 'due', label: 'Due', width: '80px', key: ({ task }) => task.due ?? null },
 ];
@@ -309,7 +287,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
     <div className="@container relative flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-4 pt-1 pb-6">
       {groups.map((group) => {
         const closed = folded.has(group.id);
-        const estimate = estimateTotal(group.tasks, project.tasks);
+        const points = pointsTotal(group.tasks, project.tasks);
         return (
           <section key={group.id} aria-label={group.label} className="flex flex-col gap-1.5">
             <header className="group/header flex h-8 items-center gap-2 pl-1">
@@ -326,7 +304,11 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, newTask = 0
                 {group.icon}
                 {group.label}
                 <span className="num font-normal text-faint">{group.tasks.length}</span>
-                {estimate !== null && <span className="num font-normal text-faint">{formatDuration(estimate)}</span>}
+                {points !== null && (
+                  <span className="num font-normal text-faint" title="Sizes as points, with the sub-tasks">
+                    {formatPoints(points)}
+                  </span>
+                )}
               </button>
               {!readOnly && (
                 <IconButton
@@ -457,17 +439,13 @@ export function BulkBar({
         type="button"
         className={button}
         onClick={(e) =>
-          openMenu(e, [
-            ...ESTIMATES.map((n) => ({
-              label: formatDuration(n),
-              onSelect: () => void all({ estimateMinutes: n }),
-            })),
-            'separator',
-            { label: 'No estimate', onSelect: () => void all({ estimateMinutes: null }) },
-          ])
+          openMenu(
+            e,
+            sizeItems((size) => void all({ size })),
+          )
         }
       >
-        <Timer className="size-3.5" /> Estimate
+        <Shirt className="size-3.5" /> Size
       </button>
       <button
         type="button"
@@ -594,10 +572,8 @@ function Rows({
   const { openMenu, menuKey } = useOverlay();
   const subs = order(subTasks(project.tasks, task.id));
   const people = useTaskAssignees(project, task);
-  const { done, total } = progress(project.tasks, task.id);
-  const estimate = estimateOf(project.tasks, task);
+  const size = sizeOf(project.tasks, task);
   const due = dueLabel(task);
-  const list = checklist(task.description);
   const services = servicesOf(project, task);
   const service = services[0];
   const save = (changes: Partial<Task>) =>
@@ -643,18 +619,9 @@ function Rows({
         key="estimate"
         role="cell"
         className="truncate text-muted tabular-nums"
-        title={
-          estimate.total && estimate.total !== estimate.own
-            ? `${estimate.own ? formatDuration(estimate.own) : 'None'} of its own, ${formatDuration(estimate.total)} with its sub-tasks`
-            : undefined
-        }
+        title={size.points !== null ? sizeTitle(size) : undefined}
       >
-        {estimate.total ? formatDuration(estimate.total) : <span className="text-faint">—</span>}
-      </span>
-    ),
-    checklist: (
-      <span key="checklist" role="cell" className="text-muted tabular-nums">
-        {list.total > 0 ? `${list.done}/${list.total}` : <span className="text-faint">—</span>}
+        {size.own ?? (size.points !== null ? formatPoints(size.points) : <span className="text-faint">—</span>)}
       </span>
     ),
     version: (
@@ -705,28 +672,6 @@ function Rows({
         {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
       </span>
     ),
-    subTasks: (
-      <span key="subTasks" role="cell" className="flex items-center gap-2 text-xs text-muted tabular-nums">
-        {total > 0 ? (
-          <>
-            <span
-              role="progressbar"
-              aria-label="Sub-tasks done"
-              aria-valuemin={0}
-              aria-valuemax={total}
-              aria-valuenow={done}
-              title={`${done} of ${total} sub-tasks done`}
-              className="h-0.5 w-6 shrink-0 overflow-hidden rounded-full bg-border"
-            >
-              <span className="block h-full bg-accent" style={{ width: `${(done / total) * 100}%` }} />
-            </span>
-            {done}/{total}
-          </>
-        ) : (
-          <span className="text-faint">—</span>
-        )}
-      </span>
-    ),
     due: (
       <span key="due" role="cell" className="text-muted tabular-nums">
         {due ? (
@@ -750,7 +695,7 @@ function Rows({
           if (e.key === 'Enter') onOpen(task.id);
         }}
         style={{ ...gridOf(columns), paddingLeft: 8 + depth * 22 }}
-        className={`group/row grid h-11 cursor-default items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 outline-none last:border-b-0 focus-visible:bg-hover ${
+        className={`group/row relative grid h-11 cursor-default items-center gap-3 border-b border-border pr-3 text-[13px] transition-colors duration-100 outline-none last:border-b-0 focus-visible:bg-hover ${
           ticked ? 'bg-accent-soft' : 'hover:bg-hover'
         }`}
       >
@@ -801,6 +746,8 @@ function Rows({
               <ClaimChip claim={claim} short />
             </span>
           )}
+          {/* Positioned on the row: the bar runs along its bottom hairline. */}
+          <ProgressEdge progress={workProgress(project.tasks, task)} className="-bottom-px" />
         </span>
         {columns.map((id) => cells[id])}
       </div>

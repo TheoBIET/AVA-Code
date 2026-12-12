@@ -5,15 +5,17 @@ import {
   assigneesOf,
   checklist,
   dueLabel,
-  estimateOf,
   filterCount,
   formatDuration,
+  formatPoints,
   matches,
-  parseDuration,
+  pointsTotal,
   shownServices,
+  sizeOf,
   staffed,
   versionsOf,
   wipLimit,
+  workProgress,
 } from './tasks';
 
 function task(fields: Partial<Task> & { id: string }): Task {
@@ -67,56 +69,36 @@ function project(tasks: Task[], fields: Partial<Project> = {}): Project {
   };
 }
 
-describe('parseDuration', () => {
-  it('reads hours, minutes and both as people write them', () => {
-    expect(parseDuration('2h')).toBe(120);
-    expect(parseDuration('45m')).toBe(45);
-    expect(parseDuration('45min')).toBe(45);
-    expect(parseDuration('1h30')).toBe(90);
-    expect(parseDuration('1h 30m')).toBe(90);
-  });
-
-  it('reads a bare number as hours, with a dot or a comma', () => {
-    expect(parseDuration('1.5')).toBe(90);
-    expect(parseDuration('1,5')).toBe(90);
-    expect(parseDuration('3')).toBe(180);
-  });
-
-  it('refuses what it cannot read, and estimates past the maximum', () => {
-    expect(parseDuration('')).toBeNull();
-    expect(parseDuration('soon')).toBeNull();
-    expect(parseDuration('2d')).toBeNull();
-    expect(parseDuration('1001h')).toBeNull();
-  });
-});
-
 describe('formatDuration', () => {
-  it('writes minutes as ClickUp does', () => {
+  it('writes minutes as ClickUp does, for estimates in older activity', () => {
     expect(formatDuration(45)).toBe('45m');
     expect(formatDuration(180)).toBe('3h');
     expect(formatDuration(150)).toBe('2h 30m');
   });
-
-  it('round-trips with parseDuration', () => {
-    for (const minutes of [30, 60, 90, 135, 960]) expect(parseDuration(formatDuration(minutes))).toBe(minutes);
-  });
 });
 
-describe('estimateOf and assigneesOf', () => {
+describe('sizeOf and assigneesOf', () => {
   const tasks = [
-    task({ id: 'parent', estimateMinutes: 60, assignees: ['you'] }),
-    task({ id: 'child', parentId: 'parent', estimateMinutes: 30, assignees: ['ana', 'you'] }),
-    task({ id: 'grandchild', parentId: 'child', estimateMinutes: 15, assignees: ['bot'], status: 'done' }),
-    task({ id: 'archived', parentId: 'parent', estimateMinutes: 600, assignees: ['ghost'], archived: true }),
+    task({ id: 'parent', size: 'M', assignees: ['you'] }),
+    task({ id: 'child', parentId: 'parent', size: 'S', assignees: ['ana', 'you'] }),
+    task({ id: 'grandchild', parentId: 'child', size: 'XS', assignees: ['bot'], status: 'done' }),
+    task({ id: 'archived', parentId: 'parent', size: 'XL', assignees: ['ghost'], archived: true }),
   ];
   const parent = tasks[0] ?? task({ id: 'missing' });
 
-  it('adds the sub-tasks at every depth, done ones included, archived ones not', () => {
-    expect(estimateOf(tasks, parent)).toEqual({ own: 60, total: 105 });
+  it('adds the sub-tasks as points at every depth, done ones included, archived ones not', () => {
+    expect(sizeOf(tasks, parent)).toEqual({ own: 'M', points: 6, fromSubTasks: true });
+    expect(pointsTotal([parent, task({ id: 'other', size: 'L' })], tasks)).toBe(11);
   });
 
-  it('is null when no task in the tree has an estimate', () => {
-    expect(estimateOf([task({ id: 'a' })], task({ id: 'a' }))).toEqual({ own: null, total: null });
+  it('is null when no task in the tree has a size', () => {
+    expect(sizeOf([task({ id: 'a' })], task({ id: 'a' }))).toEqual({ own: null, points: null, fromSubTasks: false });
+    expect(pointsTotal([task({ id: 'a' })], [])).toBeNull();
+  });
+
+  it('writes points', () => {
+    expect(formatPoints(1)).toBe('1 pt');
+    expect(formatPoints(13)).toBe('13 pts');
   });
 
   it('lists its own people first, then the sub-tasks’ new ones, once each', () => {
@@ -246,5 +228,32 @@ describe('board helpers', () => {
   it('hides a monorepo once it is split into sub-services', () => {
     const shown = shownServices([service('mono'), service('pkg-a', 'mono'), service('single')]);
     expect(shown.map((s) => s.id)).toEqual(['pkg-a', 'single']);
+  });
+});
+
+describe('workProgress', () => {
+  const parent = task({ id: 'parent', description: '- [x] one\n- [ ] two' });
+  const tasks = [
+    parent,
+    task({ id: 'a', parentId: 'parent', status: 'done' }),
+    task({ id: 'b', parentId: 'parent' }),
+    task({ id: 'c', parentId: 'parent' }),
+  ];
+
+  it('counts the sub-tasks done and the checklist ticked together, in words too', () => {
+    expect(workProgress(tasks, parent)).toEqual({
+      done: 2,
+      total: 5,
+      label: '1 of 3 sub-tasks done, 1 of 2 checklist items ticked',
+    });
+  });
+
+  it('counts only what is asked, and nothing when there is nothing to count', () => {
+    expect(workProgress(tasks, parent, { subTasks: true, checklist: false })).toEqual({
+      done: 1,
+      total: 3,
+      label: '1 of 3 sub-tasks done',
+    });
+    expect(workProgress(tasks, task({ id: 'lone' }))).toBeNull();
   });
 });

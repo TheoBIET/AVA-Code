@@ -69,7 +69,7 @@ type Extra = Partial<
     | 'description'
     | 'parentId'
     | 'blockedBy'
-    | 'estimateMinutes'
+    | 'size'
     | 'type'
     | 'assignees'
     | 'tags'
@@ -262,7 +262,7 @@ function rawProjects(): Project[] {
       tasks: [
         task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
           type: 'epic',
-          estimateMinutes: 240,
+          size: 'L',
           assignees: ['p-mara'],
           tags: ['payments'],
           ...p('high'),
@@ -275,27 +275,27 @@ function rawProjects(): Project[] {
           blockedBy: ['t14'],
         }),
         task('t1a', 'Payment Element in place of the card input', 'done', {
-          estimateMinutes: 120,
+          size: 'S',
           assignees: ['p-mara'],
           services: ['s1'],
           parentId: 't1',
         }),
-        task('t1b', 'Apple Pay button', 'inProgress', { estimateMinutes: 180, services: ['s1'], parentId: 't1' }),
+        task('t1b', 'Apple Pay button', 'inProgress', { size: 'M', services: ['s1'], parentId: 't1' }),
         task('t1c', '3-D Secure challenge', 'todo', {
-          estimateMinutes: 90,
+          size: 'S',
           assignees: ['p-tomasz'],
           services: ['s1'],
           parentId: 't1',
         }),
         task('t1c1', 'Test cards for each bank flow', 'todo', {
           type: 'chore',
-          estimateMinutes: 60,
+          size: 'S',
           services: ['s1'],
           parentId: 't1c',
         }),
         task('t2', 'Idempotency keys on payment intents', 'inReview', {
           type: 'improvement',
-          estimateMinutes: 180,
+          size: 'M',
           assignees: ['p-tomasz'],
           tags: ['payments', 'backend'],
           ...p('urgent'),
@@ -304,7 +304,7 @@ function rawProjects(): Project[] {
           pullRequest: 'https://github.com/halden/payments-api/pull/88',
         }),
         task('t3', 'Partial refunds from the back office', 'inProgress', {
-          estimateMinutes: 300,
+          size: 'M',
           assignees: ['p-tomasz'],
           description: `Refund part of an order from the back office.
 
@@ -324,7 +324,7 @@ function rawProjects(): Project[] {
         }),
         task('t4', 'Receipt email in the shopper’s language', 'todo', {
           type: 'bug',
-          estimateMinutes: 90,
+          size: 'S',
           assignees: ['p-kai'],
           ...p('medium'),
           version: '2.5.0',
@@ -332,7 +332,7 @@ function rawProjects(): Project[] {
           due: inDays(6),
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
-          estimateMinutes: 120,
+          size: 'S',
           assignees: ['p-kai', 'p-copilot'],
           ...p('medium'),
           version: '2.5.0',
@@ -340,7 +340,7 @@ function rawProjects(): Project[] {
           pullRequest: 'https://github.com/halden/store-web/pull/212',
         }),
         task('t6', 'Tax per country, from the shipping address', 'inTesting', {
-          estimateMinutes: 240,
+          size: 'M',
           assignees: ['p-tomasz'],
           ...p('high'),
           version: '2.5.0',
@@ -349,7 +349,7 @@ function rawProjects(): Project[] {
         }),
         task('t7', 'Address autocomplete', 'inTesting', {
           type: 'improvement',
-          estimateMinutes: 60,
+          size: 'S',
           assignees: ['p-kai'],
           ...p('low'),
           version: '2.5.0',
@@ -358,7 +358,7 @@ function rawProjects(): Project[] {
         }),
         task('t8', 'Load test at 5× the Black Friday peak', 'todo', {
           type: 'chore',
-          estimateMinutes: 300,
+          size: 'M',
           assignees: ['you'],
           tags: ['performance'],
           ...p('high'),
@@ -369,32 +369,34 @@ function rawProjects(): Project[] {
         }),
         task('t9', 'Decide on the PayPal fallback', 'todo', {
           type: 'chore',
-          estimateMinutes: 30,
+          size: 'XS',
           assignees: ['you'],
           tags: ['decision'],
           ...p('low'),
           due: inDays(-1),
         }),
         task('t10', 'Saved cards for returning shoppers', 'backlog', {
-          estimateMinutes: 480,
+          size: 'M',
           version: '2.6.0',
           services: ['s1', 's2'],
         }),
         task('t11', 'Klarna in Germany and Sweden', 'backlog', {
-          estimateMinutes: 960,
+          size: 'L',
           // Klarna comes as a payment method of the Payment Element.
           blockedBy: ['t1'],
           version: '2.6.0',
           services: ['s2'],
         }),
-        task('t12', 'Gift cards', 'draft', { assignees: ['p-ines'], tags: ['design'], services: ['s1'] }),
+        task('t12', 'Gift cards', 'draft', { size: 'L', assignees: ['p-ines'], tags: ['design'], services: ['s1'] }),
         task('t13', 'Checkout mockups review', 'done', {
+          size: 'XS',
           type: 'chore',
           assignees: ['p-ines', 'you'],
           version: '2.5.0',
           services: ['s1'],
         }),
         task('t14', 'Payment Intents in place of Charges', 'done', {
+          size: 'L',
           type: 'improvement',
           assignees: ['p-tomasz'],
           ...p('high'),
@@ -403,6 +405,7 @@ function rawProjects(): Project[] {
           pullRequest: 'https://github.com/halden/payments-api/pull/79',
         }),
         task('t15', 'One-page checkout layout', 'done', {
+          size: 'M',
           assignees: ['p-mara'],
           version: '2.5.0',
           services: ['s1'],
@@ -410,7 +413,7 @@ function rawProjects(): Project[] {
         }),
         task('t16', 'Checkout end-to-end tests on Safari', 'todo', {
           type: 'chore',
-          estimateMinutes: 120,
+          size: 'S',
           tags: ['testing'],
           ...p('medium'),
           version: '2.5.0',
@@ -418,7 +421,7 @@ function rawProjects(): Project[] {
         }),
         task('t17', 'Webhook retries with backoff', 'todo', {
           type: 'improvement',
-          estimateMinutes: 150,
+          size: 'M',
           tags: ['payments', 'backend'],
           ...p('high'),
           version: '2.5.0',
@@ -461,29 +464,33 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('m-t1', 'Offline bookings, synced when back online', 'inProgress', {
+          size: 'L',
           ...p('high'),
           version: '1.0.0',
           services: ['m1', 'm2'],
         }),
         task('m-t2', 'Tide chart for the next seven days', 'inReview', {
+          size: 'M',
           ...p('medium'),
           version: '1.0.0',
           services: ['m1'],
           pullRequest: 'https://github.com/tidewater-surf/tidewater-app/pull/64',
         }),
         task('m-t3', 'Reminder the evening before a lesson', 'todo', {
+          size: 'S',
           ...p('medium'),
           version: '1.0.0',
           services: ['m3'],
         }),
         task('m-t4', 'App Store screenshots and privacy labels', 'todo', {
+          size: 'S',
           ...p('urgent'),
           version: '1.0.0',
           due: inDays(9),
         }),
-        task('m-t5', 'Sign in with Apple', 'done', { version: '1.0.0', services: ['m1', 'm2'] }),
-        task('m-t6', 'Board rental with a deposit', 'backlog', { version: '1.1.0', services: ['m1', 'm2'] }),
-        task('m-t7', 'Wetsuit sizes in the booking form', 'draft', { services: ['m1'] }),
+        task('m-t5', 'Sign in with Apple', 'done', { size: 'M', version: '1.0.0', services: ['m1', 'm2'] }),
+        task('m-t6', 'Board rental with a deposit', 'backlog', { size: 'L', version: '1.1.0', services: ['m1', 'm2'] }),
+        task('m-t7', 'Wetsuit sizes in the booking form', 'draft', { size: 'XS', services: ['m1'] }),
       ],
       website: 'https://tidewater.surf/',
       icon: ICONS.tidewater,
@@ -504,18 +511,25 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('a-t1', 'Search v2: typo tolerance and synonyms', 'inProgress', {
+          size: 'L',
           ...p('high'),
           version: '3.2.0',
           services: ['a2'],
         }),
         task('a-t2', 'API reference from the OpenAPI file', 'inTesting', {
+          size: 'M',
           ...p('medium'),
           version: '3.2.0',
           services: ['a1'],
           pullRequest: 'https://github.com/halden/atlas/pull/310',
         }),
-        task('a-t3', 'Dark mode for code samples', 'todo', { ...p('low'), version: '3.2.0', services: ['a1'] }),
-        task('a-t4', 'Broken links checker in CI', 'done', { version: '3.1.0', services: ['a1'] }),
+        task('a-t3', 'Dark mode for code samples', 'todo', {
+          size: 'S',
+          ...p('low'),
+          version: '3.2.0',
+          services: ['a1'],
+        }),
+        task('a-t4', 'Broken links checker in CI', 'done', { size: 'XS', version: '3.1.0', services: ['a1'] }),
       ],
       website: 'https://docs.halden.dev/',
       icon: ICONS.atlas,
@@ -536,17 +550,19 @@ function rawProjects(): Project[] {
       ],
       tasks: [
         task('r-t1', 'Preview environment for every pull request', 'inProgress', {
+          size: 'L',
           ...p('medium'),
           assignees: ['you'],
           version: '0.9.0',
           services: ['r1'],
         }),
         task('r-t2', 'Release notes written from the merged pull requests', 'todo', {
+          size: 'M',
           ...p('low'),
           version: '0.9.0',
           services: ['r2'],
         }),
-        task('r-t3', 'Postgres 17 on staging', 'done', { version: '0.8.0', services: ['r1'] }),
+        task('r-t3', 'Postgres 17 on staging', 'done', { size: 'S', version: '0.8.0', services: ['r1'] }),
       ],
       website: null,
       icon: ICONS.relay,
@@ -574,6 +590,7 @@ export function sampleAvaProject(): Project {
   });
   const tasks: Task[] = [
     task('ava-1', 'Demo clips of the 10x features for the website', 'inProgress', {
+      size: 'M',
       ...s,
       type: 'chore',
       ...p('high'),
@@ -582,6 +599,7 @@ export function sampleAvaProject(): Project {
       activity: [by('Developer', 'todo', 'inProgress', 40 * 60_000)],
     }),
     task('ava-2', 'Members an agent starts run in their own session', 'done', {
+      size: 'S',
       ...s,
       type: 'bug',
       ...p('urgent'),
@@ -595,28 +613,33 @@ export function sampleAvaProject(): Project {
       ],
     }),
     task('ava-3', 'The tab strip is the top row, + after the last tab', 'done', {
+      size: 'S',
       ...s,
       type: 'improvement',
       version: '0.5.0-exp.5',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/316',
     }),
     task('ava-4', 'A Cloudflare tab: zone, DNS, R2 and deployments', 'done', {
+      size: 'L',
       ...s,
       version: '0.5.0-exp.4',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/314',
     }),
     task('ava-5', 'Railway: the environment as a canvas', 'done', {
+      size: 'L',
       ...s,
       version: '0.5.0-exp.4',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/313',
     }),
     task('ava-6', 'A per-project orchestrator that starts members', 'done', {
+      size: 'XL',
       ...s,
       ...p('high'),
       version: '0.5.0-exp.3',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/311',
     }),
     task('ava-7', 'Tasks that block others', 'inTesting', {
+      size: 'M',
       ...s,
       description: `A task can wait on others: its card says what blocks it, and an agent does not start it before they are done.
 
@@ -630,12 +653,14 @@ export function sampleAvaProject(): Project {
       ],
     }),
     task('ava-8', 'Each session has its own tabs', 'inTesting', {
+      size: 'M',
       ...s,
       type: 'improvement',
       version: '0.5.0-exp.7',
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/319',
     }),
     task('ava-9', 'Shared boards keep their services and deletes', 'inReview', {
+      size: 'S',
       ...s,
       type: 'bug',
       ...p('high'),
@@ -643,11 +668,17 @@ export function sampleAvaProject(): Project {
       tags: ['sync'],
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/321',
     }),
-    task('ava-10', 'Hermes on Signal', 'todo', { ...s, ...p('medium'), tags: ['hermes'] }),
-    task('ava-11', 'Windows build', 'todo', { ...s, ...p('low'), type: 'chore' }),
-    task('ava-12', 'A public link to the profile page', 'backlog', { ...s, tags: ['profile'] }),
-    task('ava-13', 'Linux: AppImage updates in place', 'backlog', { ...s, type: 'improvement', tags: ['linux'] }),
+    task('ava-10', 'Hermes on Signal', 'todo', { size: 'L', ...s, ...p('medium'), tags: ['hermes'] }),
+    task('ava-11', 'Windows build', 'todo', { size: 'XL', ...s, ...p('low'), type: 'chore' }),
+    task('ava-12', 'A public link to the profile page', 'backlog', { size: 'S', ...s, tags: ['profile'] }),
+    task('ava-13', 'Linux: AppImage updates in place', 'backlog', {
+      size: 'M',
+      ...s,
+      type: 'improvement',
+      tags: ['linux'],
+    }),
     task('ava-14', 'Keys in ~/.ava/config.json, not the keychain', 'done', {
+      size: 'S',
       ...s,
       type: 'bug',
       version: '0.5.0-exp.2',

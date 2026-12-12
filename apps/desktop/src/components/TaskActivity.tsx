@@ -161,6 +161,8 @@ export function sentence({ action, from, to }: Activity, name: (id: string) => s
       return to ? `set the estimate to ${to} pts` : 'removed the estimate';
     case 'timeEstimate':
       return set('the estimate', to ? formatDuration(Number(to)) : '');
+    case 'size':
+      return set('the size', to ?? '');
     case 'type':
       return set('the type', TASK_TYPES.find((t) => t.id === to)?.label ?? to ?? '');
     case 'assignees': {

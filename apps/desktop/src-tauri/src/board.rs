@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::store::{Data, Project, Store};
-use crate::tasks::{self, NewTask, Priority, Status, TaskFields, TaskType};
+use crate::tasks::{self, NewTask, Priority, Size, Status, TaskFields, TaskType};
 
 pub const PORT: u16 = 9130;
 
@@ -383,34 +383,45 @@ const STATUSES: [&str; 8] = [
 fn tools() -> Vec<Value> {
     let project = json!({ "type": "string", "description": "The project's id or name." });
     let status = json!({ "type": "string", "enum": STATUSES });
-    let priority = json!({ "type": "string", "enum": ["urgent", "high", "medium", "low", "none"] });
+    let priority = json!({
+        "type": "string",
+        "enum": ["urgent", "high", "medium", "low", "none"],
+        "description": "How pressing it is: the board sorts and the user triages by it. Set it.",
+    });
     let services = json!({
         "type": "array",
         "items": { "type": "string" },
-        "description": "The project's services the task is about, by id or name (list_projects gives them); empty for none.",
+        "description": "The project's services (repositories, packages) the task is about, by id or name \
+            (list_projects gives them); empty for none. Set it when the project has services: the board groups and \
+            filters by them. A sub-task takes its parent's when left out.",
     });
     let tags = json!({
         "type": "array",
         "items": { "type": "string" },
-        "description": "Free labels (design, payments…); the whole list, empty for none. Never people: they are \
-            assignees. Never the task's type: it has its own field.",
+        "description": "Free labels (design, payments, auth…), the area of the work: the user filters by them. The \
+            whole list, empty for none. Never people: they are assignees. Never the task's type: it has its own \
+            field. A sub-task takes its parent's when left out.",
     });
-    let estimate = json!({
-        "type": ["number", "string"],
-        "description": "How long it should take, in hours: 2, 1.5, or \"1h30\", \"45m\"; 0 removes it. A parent's \
-            sub-tasks add theirs on top (`estimateTotal` in list_tasks).",
+    let size = json!({
+        "type": "string",
+        "enum": ["XS", "S", "M", "L", "XL", "none"],
+        "description": "How big it is, as a T-shirt size: XS up to 30 minutes of work, S up to 2 hours, M up to a \
+            day, L up to 3 days, XL more (split an XL into sub-tasks). The user plans with it: set it. A parent's \
+            sub-tasks add up as points, XS 1, S 2, M 3, L 5, XL 8 (`points` in list_tasks).",
     });
     let kind = json!({
         "type": "string",
         "enum": ["epic", "feature", "bug", "chore", "improvement"],
-        "description": "What kind of work it is; feature by default. An epic is a large task split into sub-tasks.",
+        "description": "What kind of work it is; feature by default, so say it when it is not one. An epic is a \
+            large task split into sub-tasks.",
     });
     let assignees = json!({
         "type": "array",
         "items": { "type": "string" },
         "description": "Everyone on it, people and bots alike, by name or id (list_tasks and list_projects show \
             them): `you` for the user, a team member's bot name, a teammate's name (added to the project when new), \
-            `Bot (Owner)` for someone's bot. The whole list, empty for nobody. Team members given a task are told.",
+            `Bot (Owner)` for someone's bot. The whole list, empty for nobody. Team members given a task are told. \
+            A team member that starts a task (claim_task, or status inProgress) is added to it.",
     });
     vec![
         json!({
@@ -422,9 +433,10 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_tasks",
-            "description": "A project's board: every task with its id, key (STO-12), type, status, priority, version, \
-                parent, links, tags, assignees (by name), estimate in hours (and estimateTotal with its sub-tasks', for a \
-                parent), description, checklist progress and comments. Archived tasks are left out unless `archived` is true, which lists only them.",
+            "description": "A project's board: every task with its id, key (STO-12), type, status, priority, size \
+                (XS to XL; and `points`, its size with its sub-tasks' as points, for a parent), version, parent, links, \
+                services, tags, assignees (by name), description, checklist progress and comments. Archived tasks are \
+                left out unless `archived` is true, which lists only them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -436,7 +448,9 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "create_task",
-            "description": "Adds a task to a project's board, or a sub-task under parent_id.",
+            "description": "Adds a task to a project's board, or a sub-task under parent_id. Give it everything the \
+                user plans and filters with, not only a title: type, priority, size, tags, assignees and services \
+                (when the project has some). The answer lists what is still missing; set it with update_task.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -450,7 +464,7 @@ fn tools() -> Vec<Value> {
                     "services": services,
                     "tags": tags,
                     "assignees": assignees,
-                    "estimate": estimate,
+                    "size": size,
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -459,9 +473,10 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "update_task",
             "description": "Changes a task: its status (to move it on the board), type, title, description, priority, \
-                pull request or issue link, assignees, parent. Fields left out stay as they are. `task_id` takes the id, \
-                the key (STO-12) or the number (12): use the key in branch names and commits. The description's \
-                `- [ ]` list is the task's checklist; tick items with `- [x]`.",
+                size, tags, services, pull request or issue link, assignees, parent. Fields left out stay as they are. \
+                `task_id` takes the id, the key (STO-12) or the number (12): use the key in branch names and commits. \
+                The description's `- [ ]` list is the task's checklist; tick items with `- [x]`. When you start a task \
+                (inProgress), make sure it has a size and an assignee: the answer says what is still missing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -478,7 +493,7 @@ fn tools() -> Vec<Value> {
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
                     "services": services,
                     "tags": tags,
-                    "estimate": estimate,
+                    "size": size,
                     "blocked_by": {
                         "type": "array",
                         "items": { "type": "string" },
@@ -602,14 +617,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         if let Some(task) = task.as_object_mut() {
                             task.remove("activity");
                             task.remove("githubPeople");
-                            task.remove("estimateMinutes");
-                            let hours = |minutes: u32| (f64::from(minutes) / 60.0 * 100.0).round() / 100.0;
-                            if let Some(minutes) = t.estimate {
-                                task.insert("estimate".into(), json!(hours(minutes)));
-                            }
-                            let total = tasks::total_estimate(p, &t.id);
-                            if total.is_some() && total != t.estimate {
-                                task.insert("estimateTotal".into(), json!(total.map(hours)));
+                            let total = tasks::total_points(p, &t.id);
+                            if total.is_some() && total != t.size.map(Size::points) {
+                                task.insert("points".into(), json!(total));
                             }
                             let names: Vec<String> =
                                 t.assignees.iter().map(|a| crate::assignees::name_of(d, p, a)).collect();
@@ -647,6 +657,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     priority: None,
                     version: None,
                     kind: text("type").map(|k| parse::<TaskType>(&k)).transpose()?,
+                    tags: tags_of(args.get("tags")).unwrap_or_default(),
                     starter: starter(p, caller),
                 };
                 tasks::create(p, task, crate::projects::now(), &actor)?;
@@ -655,15 +666,13 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let priority = priority(text("priority"))?;
                 let version = text("version");
                 let services = services_of(p, args.get("services"))?;
-                let tags = tags_of(args.get("tags"));
-                let estimate = estimate_of(args)?;
+                let size = size_of(args)?;
                 if description.is_some()
                     || priority.is_some()
                     || version.is_some()
                     || services.is_some()
-                    || tags.is_some()
                     || assignees.is_some()
-                    || estimate.is_some()
+                    || size.is_some()
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
@@ -674,18 +683,15 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     if services.is_some() {
                         fields.service_ids = services;
                     }
-                    if tags.is_some() {
-                        fields.tags = tags;
-                    }
                     if assignees.is_some() {
                         fields.assignees.clone_from(&assignees);
                     }
-                    if let Some(estimate) = estimate {
-                        fields.estimate = Some(estimate);
+                    if let Some(size) = size {
+                        fields.size = Some(size);
                     }
                     tasks::update(p, &created, fields, &actor)?;
                 }
-                let note = wip_note(p, &created);
+                let note = wip_note(p, &created) + &missing_note(p, &created, args.get("type").is_some(), false);
                 let given = members_given(p, &created, &[]);
                 Ok((p.clone(), created, given, note))
             })?;
@@ -751,8 +757,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(ids) = tags_of(args.get("blocked_by")) {
                     fields.blocked_by = Some(ids);
                 }
-                if let Some(estimate) = estimate_of(args)? {
-                    fields.estimate = Some(estimate);
+                if let Some(size) = size_of(args)? {
+                    fields.size = Some(size);
                 }
                 if let Some(kind) = text("type") {
                     fields.kind = Some(parse(&kind)?);
@@ -773,16 +779,29 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     });
                 }
                 let p = &mut d.projects[index];
+                let starting = fields.status == Status::InProgress && was != Some(Status::InProgress);
+                // A team member that starts a task takes it, unless it said who is on it.
+                if starting
+                    && args.get("assignees").is_none()
+                    && let Some(me) = starter(p, caller)
+                {
+                    let mut list = fields.assignees.take().unwrap_or_else(|| before.clone());
+                    if !list.contains(&me) {
+                        list.push(me);
+                    }
+                    fields.assignees = Some(list);
+                }
                 tasks::update(p, &id, fields, &actor)?;
                 let given = members_given(p, &id, &before);
                 if let Some(parent) = text("parent_id") {
                     tasks::reparent(p, &id, Some(parent), &actor)?;
                 }
-                let note = if was == p.tasks.iter().find(|t| t.id == id).map(|t| t.status) {
+                let mut note = if was == p.tasks.iter().find(|t| t.id == id).map(|t| t.status) {
                     String::new()
                 } else {
                     wip_note(p, &id)
                 };
+                note += &missing_note(p, &id, true, !starting);
                 Ok((p.clone(), given, id, note))
             })?;
             let (project, given, id, note) = project;
@@ -873,8 +892,8 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
             let said = crate::sync::claim(&project, &id, &kind, &session)?;
             // The claimer here: the team member the agent runs as, else the user whose agent it is.
             let claimer = starter(&project, caller).unwrap_or_else(|| tasks::YOU.to_owned());
-            start_claimed(&store, &project.id, &id, &claimer, &actor).map(changed)?;
-            Ok(said)
+            let project = start_claimed(&store, &project.id, &id, &claimer, &actor).map(changed)?;
+            Ok(said + &missing_note(&project, &id, true, false))
         }
         _ => crate::workforce::call(name, args, app, caller)
             .unwrap_or_else(|| Err(format!("{name} is not a tool of AVA Code's boards."))),
@@ -896,12 +915,24 @@ fn wip_note(project: &Project, id: &str) -> String {
     }
 }
 
-/// An `estimate` argument, in hours (a number, or "1h30"), as minutes: `None` when left out, `Some(None)` for 0
-/// (removes it).
-fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
+/// A `size` argument (XS to XL, `none` removes it): `None` when left out. Agents that still send an `estimate` in
+/// hours (2, 1.5, "1h30", "45m") get the size it stands for.
+fn size_of(args: &Value) -> Result<Option<Option<Size>>, String> {
+    if let Some(value) = args.get("size").filter(|v| !v.is_null()) {
+        let text = value.as_str().unwrap_or_default().trim();
+        if text.is_empty() || text.eq_ignore_ascii_case("none") {
+            return Ok(Some(None));
+        }
+        return Size::parse(text)
+            .map(|s| Some(Some(s)))
+            .ok_or_else(|| "The size is XS, S, M, L or XL (or none).".into());
+    }
     let Some(value) = args.get("estimate").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
+    if let Some(size) = value.as_str().and_then(Size::parse) {
+        return Ok(Some(Some(size)));
+    }
     let minutes = match value {
         Value::Number(n) => n
             .as_f64()
@@ -910,8 +941,47 @@ fn estimate_of(args: &Value) -> Result<Option<Option<u32>>, String> {
         Value::String(text) => tasks::duration(text),
         _ => None,
     }
-    .ok_or("The estimate is in hours: 2, 1.5, \"1h30\" or \"45m\".")?;
-    Ok(Some(Some(minutes).filter(|m| *m > 0)))
+    .ok_or("The size is XS, S, M, L or XL.")?;
+    Ok(Some(Some(minutes).filter(|m| *m > 0).map(Size::of_minutes)))
+}
+
+/// What an agent left out of a task the user plans with, as a note for its answer: empty when nothing is, or when the
+/// task is done or archived. `type_given`: whether it said the type (it defaults to feature). `light`: only the size
+/// and the assignees, for an ordinary update.
+pub(crate) fn missing_note(project: &Project, id: &str, type_given: bool, light: bool) -> String {
+    let Some(task) = project.tasks.iter().find(|t| t.id == id) else {
+        return String::new();
+    };
+    if task.status == Status::Done || task.archived {
+        return String::new();
+    }
+    let mut missing = Vec::new();
+    if !light && !type_given {
+        missing.push("type");
+    }
+    if !light && task.priority.is_none() {
+        missing.push("priority");
+    }
+    if task.size.is_none() {
+        missing.push("size");
+    }
+    if !light && task.tags.is_empty() {
+        missing.push("tags");
+    }
+    if task.assignees.is_empty() {
+        missing.push("assignees");
+    }
+    if !light && task.service_ids.is_empty() && !project.services.is_empty() {
+        missing.push("services");
+    }
+    if missing.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Missing: {} — set {} with update_task.",
+        missing.join(", "),
+        if missing.len() == 1 { "it" } else { "them" }
+    )
 }
 
 /// A claimed task has its claimer among its assignees, and one waiting (backlog, draft, to do) is now in progress.
@@ -1258,6 +1328,52 @@ mod tests {
             tasks::update(&mut p, &id, fields, "agent").unwrap();
             assert_eq!(p.tasks.last().unwrap().assignees, [expected]);
         }
+    }
+
+    #[test]
+    fn reads_sizes_and_the_old_estimates_in_hours() {
+        assert_eq!(size_of(&json!({})), Ok(None));
+        assert_eq!(size_of(&json!({ "size": "xl" })), Ok(Some(Some(Size::Xl))));
+        assert_eq!(size_of(&json!({ "size": "none" })), Ok(Some(None)));
+        assert!(size_of(&json!({ "size": "huge-ish" })).is_err());
+        // Agents that still send hours get the size they stand for.
+        assert_eq!(size_of(&json!({ "estimate": 1.5 })), Ok(Some(Some(Size::S))));
+        assert_eq!(size_of(&json!({ "estimate": "3h" })), Ok(Some(Some(Size::M))));
+        assert_eq!(size_of(&json!({ "estimate": "L" })), Ok(Some(Some(Size::L))));
+        assert_eq!(size_of(&json!({ "estimate": 0 })), Ok(Some(None)));
+    }
+
+    #[test]
+    fn tells_agents_what_a_task_is_missing() {
+        let mut p: Project = serde_json::from_str(r#"{"id":"p","name":"P","createdAt":1}"#).unwrap();
+        tasks::create(
+            &mut p,
+            NewTask {
+                title: "Cart".into(),
+                ..Default::default()
+            },
+            1,
+            "agent",
+        )
+        .unwrap();
+        let id = p.tasks[0].id.clone();
+        assert_eq!(
+            missing_note(&p, &id, false, false),
+            " Missing: type, priority, size, tags, assignees — set them with update_task."
+        );
+        assert_eq!(
+            missing_note(&p, &id, true, true),
+            " Missing: size, assignees — set them with update_task."
+        );
+        let task = &mut p.tasks[0];
+        task.size = Some(Size::M);
+        task.priority = Some(Priority::High);
+        task.tags = vec!["payments".into()];
+        task.assignees = vec![tasks::YOU.into()];
+        assert_eq!(missing_note(&p, &id, true, false), "");
+        p.tasks[0].size = None;
+        p.tasks[0].status = Status::Done;
+        assert_eq!(missing_note(&p, &id, true, false), "", "nothing to say of a done task");
     }
 
     #[test]

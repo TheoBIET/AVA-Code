@@ -11,12 +11,20 @@ import {
   useState,
 } from 'react';
 
-import { type AgentProcess, type CardField, type Project, type Task, type TaskFields, api } from '@/lib/api';
+import {
+  type AgentProcess,
+  type CardField,
+  type Project,
+  type Task,
+  type TaskFields,
+  type TaskSize,
+  api,
+} from '@/lib/api';
 import { foregroundInterval } from '@/lib/interval';
 import { native } from '@/lib/native';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
-import { PRIORITIES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf } from '@/lib/tasks';
+import { PRIORITIES, SIZES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots, useMemberStates } from '@/lib/workforce';
 
@@ -34,10 +42,10 @@ export const CARD_FIELDS: { id: CardField; label: string; on: boolean }[] = [
   { id: 'agents', label: 'Running agents', on: true },
   { id: 'subTasks', label: 'Sub-task progress', on: true },
   { id: 'due', label: 'Due date', on: true },
-  { id: 'estimate', label: 'Estimate', on: true },
+  { id: 'estimate', label: 'Size', on: true },
   { id: 'tags', label: 'Tags', on: true },
   { id: 'links', label: 'Pull request and issue', on: true },
-  { id: 'checklist', label: 'Checklist', on: false },
+  { id: 'checklist', label: 'Checklist progress', on: false },
   { id: 'services', label: 'Services', on: false },
   { id: 'version', label: 'Version', on: false },
   { id: 'comments', label: 'Comments', on: false },
@@ -405,6 +413,7 @@ export function useTaskMenu({
               })),
             ],
           },
+          { label: 'Size', submenu: sizeItems((size) => save({ size }), task.size) },
         ];
     return [
       { label: 'Open', onSelect: () => onOpen(task.id) },
@@ -423,4 +432,57 @@ export function useTaskMenu({
           ]),
     ];
   };
+}
+
+/** The sizes a task can be given, as menu items: XS to XL with what each stands for, then none. */
+export function sizeItems(onPick: (size: TaskSize | null) => void, current?: TaskSize | null): MenuItem[] {
+  return [
+    ...SIZES.map((size) => ({
+      label: size.label,
+      hint: size.hint,
+      checked: current === undefined ? undefined : current === size.id,
+      onSelect: () => onPick(size.id),
+    })),
+    'separator',
+    { label: 'No size', checked: current === undefined ? undefined : !current, onSelect: () => onPick(null) },
+  ];
+}
+
+/**
+ * How far along a task is, as a thin bar along the bottom edge of its card or row: a hairline track that fills in mint
+ * from the left. Its parent must be positioned; the bar follows its rounded corners. The exact numbers are in its
+ * accessible value and in a tooltip over the bottom edge.
+ */
+export function ProgressEdge({
+  progress,
+  className = '',
+}: {
+  progress: { done: number; total: number; label: string } | null;
+  /** To move the bar onto a border its parent draws: `-bottom-px` for a row's hairline. */
+  className?: string;
+}) {
+  if (!progress) return null;
+  const { done, total, label } = progress;
+  return (
+    <>
+      <span
+        role="progressbar"
+        aria-label="Progress"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+        aria-valuetext={label}
+        className={`pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] ${className}`}
+      >
+        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-border">
+          <span
+            className={`block h-full transition-[width] duration-300 ease-out ${done === total ? 'bg-success' : 'bg-success/70'}`}
+            style={{ width: `${(done / total) * 100}%` }}
+          />
+        </span>
+      </span>
+      {/* The numbers on hover, over the bottom edge only: the rest of the card keeps its own tooltips. */}
+      <span aria-hidden title={label} className={`absolute inset-x-0 bottom-0 h-2 ${className}`} />
+    </>
+  );
 }
