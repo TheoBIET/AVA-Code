@@ -5,8 +5,10 @@
 import type {
   AutomationRecord,
   Banner,
+  CiCheck,
   InboxItem,
   Project,
+  PullCi,
   RailwayUsage,
   Repo,
   Run,
@@ -1466,6 +1468,19 @@ export function sampleInbox(): InboxItem[] {
       },
     ),
     item(
+      'ci:https://github.com/halden/payments-api/pull/91:9c41e07d2a6f',
+      'ciFailed',
+      'sample-checkout',
+      't3',
+      18 * minute,
+      'CI failed on #91: test',
+      {
+        who: agent('codex'),
+        folder: `${SESSIONS}/halden-store/partial-refunds`,
+        url: 'https://github.com/halden/payments-api/pull/91',
+      },
+    ),
+    item(
       'message:apple-pay-domain',
       'mention',
       'sample-checkout',
@@ -1518,6 +1533,130 @@ export function sampleInbox(): InboxItem[] {
       who: agent('codex'),
       url: 'https://github.com/halden/relay/pull/214',
       snoozedUntil: tomorrow.getTime(),
+    }),
+  ];
+}
+
+/** The failing step's end, as `gh run view --log-failed` gives it once trimmed: a refund capped at the wrong amount. */
+export const SAMPLE_CI_LOG = ` RUN  v4.0.8 /home/runner/work/payments-api/payments-api
+
+ ✓ src/intents/idempotency.test.ts (14 tests) 212ms
+ ✓ src/webhooks/stripe.test.ts (22 tests) 388ms
+ ❯ src/refunds/refund.test.ts (9 tests | 1 failed) 145ms
+   ✓ partial refunds > refunds part of a captured payment
+   × partial refunds > caps the amount at what is left to refund
+   ✓ partial refunds > sends the idempotency key to Stripe
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/refunds/refund.test.ts > partial refunds > caps the amount at what is left to refund
+AssertionError: expected 4200 to be 3500 // Object.is equality
+
+- Expected
++ Received
+
+- 3500
++ 4200
+
+ ❯ src/refunds/refund.test.ts:48:31
+     46|     await refund(order, { amount: 1500 });
+     47|     const second = await refund(order, { amount: 5000 });
+     48|     expect(second.amount).toBe(3500);
+       |                           ^
+     49|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+ Test Files  1 failed | 23 passed (24)
+      Tests  1 failed | 186 passed (187)
+   Duration  4.12s
+ ELIFECYCLE  Test failed. See above for more details.
+Error: Process completed with exit code 1.`;
+
+/**
+ * The pull requests the CI loop watches in the demo: Stripe Elements' checks still running, idempotency keys' passing
+ * in review (ready to merge), partial refunds' failing on a test.
+ */
+export function samplePulls(): PullCi[] {
+  const minute = 60_000;
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const job = (repo: string, run: number, id: number) =>
+    `https://github.com/halden/${repo}/actions/runs/${run}/job/${id}`;
+  const check = (
+    name: string,
+    state: CiCheck['state'],
+    url: string | null,
+    workflow: string | null = 'CI',
+    ago = 20 * minute,
+  ): CiCheck => ({
+    name,
+    workflow,
+    state,
+    conclusion: { passing: 'success', failing: 'failure', skipped: 'skipped', pending: null, none: null }[state],
+    url,
+    startedAt: at(ago),
+    completedAt: state === 'pending' ? null : at(ago - 4 * minute),
+  });
+  const pull = (fields: Partial<PullCi> & Pick<PullCi, 'url' | 'number' | 'taskId' | 'title' | 'branch'>): PullCi => ({
+    projectId: 'sample-checkout',
+    headSha: '',
+    pullState: 'open',
+    state: 'none',
+    checks: [],
+    changedAt: Date.now() - 20 * minute,
+    failedAt: null,
+    fixes: [],
+    ...fields,
+  });
+  return [
+    pull({
+      url: 'https://github.com/halden/store-web/pull/231',
+      number: 231,
+      taskId: 't1',
+      title: 'Stripe Elements in the checkout form',
+      branch: 'stripe-elements',
+      headSha: '2be81f4c90d1',
+      state: 'pending',
+      checks: [
+        check('typecheck', 'passing', job('store-web', 8812, 3301), 'CI', 6 * minute),
+        check('lint', 'passing', job('store-web', 8812, 3302), 'CI', 6 * minute),
+        check('test', 'pending', job('store-web', 8812, 3303), 'CI', 5 * minute),
+        check('e2e (webkit)', 'pending', job('store-web', 8812, 3304), 'CI', 5 * minute),
+        check('Vercel', 'pending', 'https://vercel.com/halden/store-web', null, 5 * minute),
+      ],
+      changedAt: Date.now() - 5 * minute,
+    }),
+    pull({
+      url: 'https://github.com/halden/payments-api/pull/88',
+      number: 88,
+      taskId: 't2',
+      title: 'Idempotency keys on payment intents',
+      branch: 'idempotency-keys',
+      headSha: 'a71d03e5bb20',
+      state: 'passing',
+      checks: [
+        check('typecheck', 'passing', job('payments-api', 5120, 1401), 'CI', 3 * 60 * minute),
+        check('lint', 'passing', job('payments-api', 5120, 1402), 'CI', 3 * 60 * minute),
+        check('test', 'passing', job('payments-api', 5120, 1403), 'CI', 3 * 60 * minute),
+        check('migrations', 'skipped', job('payments-api', 5120, 1404), 'CI', 3 * 60 * minute),
+      ],
+      changedAt: Date.now() - 170 * minute,
+    }),
+    pull({
+      url: 'https://github.com/halden/payments-api/pull/91',
+      number: 91,
+      taskId: 't3',
+      title: 'Partial refunds from the back office',
+      branch: 'partial-refunds',
+      headSha: '9c41e07d2a6f',
+      state: 'failing',
+      checks: [
+        check('typecheck', 'passing', job('payments-api', 5188, 1520), 'CI', 22 * minute),
+        check('lint', 'passing', job('payments-api', 5188, 1521), 'CI', 22 * minute),
+        check('test', 'failing', job('payments-api', 5188, 1522), 'CI', 22 * minute),
+      ],
+      changedAt: Date.now() - 18 * minute,
+      failedAt: Date.now() - 18 * minute,
     }),
   ];
 }

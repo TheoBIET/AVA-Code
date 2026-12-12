@@ -17,6 +17,7 @@ import {
   describeTrigger,
   isScheduled,
   nextAfter,
+  CI_FIX_PROMPT,
   PLACEHOLDERS,
   whenLabel,
 } from '@/lib/automations';
@@ -57,7 +58,7 @@ function pick<T extends string>(options: readonly T[], value: string, fallback: 
 /** The agents that run headless. */
 const HEADLESS_AGENTS: AgentKind[] = ['claude', 'codex'];
 const EVERIES = ['daily', 'weekly', 'every'] as const;
-const EVENTS = ['taskEnters', 'pullRequest', 'taskCreated'] as const;
+const EVENTS = ['taskEnters', 'pullRequest', 'taskCreated', 'ciFailed'] as const;
 
 /** The trigger the dialog's fields say: the schedule's, the board event's, or by hand. */
 function triggerOf(when: When, fields: { every: AutomationTrigger; board: AutomationTrigger }): AutomationTrigger {
@@ -98,7 +99,9 @@ export function AutomationDialog({
   const [days, setDays] = useState<number[]>(initial.kind === 'weekly' ? initial.days : [0, 1, 2, 3, 4]);
   const [hours, setHours] = useState(initial.kind === 'every' ? initial.hours : 6);
   const [event, setEvent] = useState<BoardEvent>(
-    initial.kind === 'pullRequest' || initial.kind === 'taskCreated' ? initial.kind : 'taskEnters',
+    initial.kind === 'pullRequest' || initial.kind === 'taskCreated' || initial.kind === 'ciFailed'
+      ? initial.kind
+      : 'taskEnters',
   );
   const [status, setStatus] = useState<TaskStatus>(initial.kind === 'taskEnters' ? initial.status : 'inReview');
   const [tag, setTag] = useState(initial.kind === 'taskCreated' ? (initial.tag ?? '') : '');
@@ -125,6 +128,7 @@ export function AutomationDialog({
     taskEnters: { kind: 'taskEnters', status },
     pullRequest: { kind: 'pullRequest' },
     taskCreated: { kind: 'taskCreated', tag: tag.trim() || null },
+    ciFailed: { kind: 'ciFailed' },
   };
   const trigger = triggerOf(when, { every: schedules[every], board: events[event] });
   const next = isScheduled(trigger) ? nextAfter(trigger, new Date()) : null;
@@ -140,7 +144,8 @@ export function AutomationDialog({
           projectId,
           enabled: automation?.enabled ?? true,
           trigger,
-          action: spec,
+          // A fix works on the pull request's branch, whatever was picked before.
+          action: trigger.kind === 'ciFailed' ? { ...spec, place: 'session' } : spec,
         }),
       error: 'Couldn’t save the automation',
     });
@@ -245,11 +250,17 @@ export function AutomationDialog({
                   aria-label="Event"
                   className={FIELD}
                   value={event}
-                  onChange={(e) => setEvent(pick(EVENTS, e.target.value, 'taskEnters'))}
+                  onChange={(e) => {
+                    const next = pick(EVENTS, e.target.value, 'taskEnters');
+                    setEvent(next);
+                    // A fix needs to run the tests and push: it starts from the standard request.
+                    if (next === 'ciFailed' && !spec.prompt.trim()) set({ prompt: CI_FIX_PROMPT, access: 'full' });
+                  }}
                 >
                   <option value="taskEnters">A task enters a column</option>
                   <option value="pullRequest">A task gets a pull request</option>
                   <option value="taskCreated">A task is created</option>
+                  <option value="ciFailed">CI fails on a task’s pull request</option>
                 </select>
                 {event === 'taskEnters' && (
                   <select
@@ -288,7 +299,11 @@ export function AutomationDialog({
               {describeTrigger(trigger)}
               {next && ` · next ${whenLabel(next.getTime())}`}
               {when === 'schedule' && '. Local time; a run the Mac slept through starts once when it wakes.'}
-              {when === 'board' && '. Not again on a task while its last run there is unfinished.'}
+              {when === 'board' &&
+                trigger.kind !== 'ciFailed' &&
+                '. Not again on a task while its last run there is unfinished.'}
+              {trigger.kind === 'ciFailed' &&
+                '. On the pull request’s branch; at most 3 runs per commit, and 5 until the checks pass.'}
             </p>
           </fieldset>
 
@@ -354,7 +369,9 @@ export function AutomationDialog({
               <span className="text-xs text-muted">Works in</span>
               <select
                 className={FIELD}
-                value={spec.place}
+                disabled={trigger.kind === 'ciFailed'}
+                title={trigger.kind === 'ciFailed' ? 'A fix works on the pull request’s branch' : undefined}
+                value={trigger.kind === 'ciFailed' ? 'session' : spec.place}
                 onChange={(e) =>
                   set({
                     place: pick(
@@ -367,7 +384,7 @@ export function AutomationDialog({
               >
                 {PLACES.filter((p) => p.home === home || (p.id === 'vault' && !home)).map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.label}
+                    {trigger.kind === 'ciFailed' && p.id === 'session' ? 'The pull request’s branch' : p.label}
                   </option>
                 ))}
               </select>
@@ -408,6 +425,7 @@ export function AutomationDialog({
             </div>
             <p className="text-xs text-faint">
               {PLACEHOLDERS.filter((p) => !p.task || when === 'board' || when === 'manual')
+                .filter((p) => !p.ci || trigger.kind === 'ciFailed')
                 .filter((p) => !home || !p.name.startsWith('project'))
                 .map((p) => (
                   <span key={p.name} title={p.detail} className="mr-2 font-mono">

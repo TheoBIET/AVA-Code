@@ -1,6 +1,7 @@
 //! Automations: a trigger and an action, the action a headless run (runs.rs) whose prompt is a template. Triggers are
 //! a schedule (daily at a time, weekly on some days, every few hours; local time, caught up once when the Mac slept
-//! through it) or something on a board (a task enters a column, gets a pull request, is created, with a tag or not).
+//! through it) or something on a board (a task enters a column, gets a pull request, is created, with a tag or not),
+//! or the checks of a pull request failing (ci.rs tells; the run works on the pull request's branch).
 //!
 //! One thread carries them: it sleeps until the next schedule is due or the data change (`Store::wait_change`), then
 //! compares each board with what it saw last to find the events, and starts what is due. No polling.
@@ -51,6 +52,9 @@ pub enum Trigger {
         #[serde(default)]
         tag: Option<String>,
     },
+    /// The checks of a pull request fail: a task's, or a session's branch's (ci.rs). At most
+    /// `ci::MAX_FIXES_PER_HEAD` runs per commit, and `ci::MAX_FIXES_IN_A_ROW` until the checks pass.
+    CiFailed,
     /// Only when started by hand.
     Manual,
 }
@@ -172,6 +176,8 @@ pub(crate) enum BoardEvent {
     Created,
     Entered(Status),
     PullRequest,
+    /// From ci.rs, not from a look at the boards.
+    CiFailed,
 }
 
 /// What happened to a task between two looks; `before` is `None` for a task not there last time.
@@ -201,7 +207,7 @@ pub(crate) fn events_of(before: Option<&Seen>, now: &Seen) -> Vec<BoardEvent> {
 pub(crate) fn matches(trigger: &Trigger, event: BoardEvent, tags: &[String]) -> bool {
     match (trigger, event) {
         (Trigger::TaskEnters { status }, BoardEvent::Entered(entered)) => *status == entered,
-        (Trigger::PullRequest, BoardEvent::PullRequest) => true,
+        (Trigger::PullRequest, BoardEvent::PullRequest) | (Trigger::CiFailed, BoardEvent::CiFailed) => true,
         (Trigger::TaskCreated { tag }, BoardEvent::Created) => match tag.as_deref().map(str::trim) {
             None | Some("") => true,
             Some(tag) => tags.iter().any(|t| t.eq_ignore_ascii_case(tag)),
@@ -297,17 +303,24 @@ fn values(
 // ---------------------------------------------------------------------------------------------------------------
 // Firing
 
+/// Where a run started by a failing pull request works, and what its prompt may say of the failure.
+#[derive(Default)]
+pub(crate) struct Extra {
+    pub values: Vec<(&'static str, String)>,
+    pub folder: Option<std::path::PathBuf>,
+    pub branch: Option<String>,
+}
+
 /// Starts the automation's run (`task_id` for a board event). The prompt is filled in now.
-fn fire(app: &AppHandle, automation: &Automation, task_id: Option<&str>) -> Result<runs::Run> {
+pub(crate) fn fire(app: &AppHandle, automation: &Automation, task_id: Option<&str>, extra: Extra) -> Result<runs::Run> {
     let store = app.state::<Store>();
     let vault = app
         .try_state::<crate::user_settings::SettingsPath>()
         .and_then(|s| crate::memory::vault(&s.0));
     let (prompt, title) = store.read(|d| {
-        let prompt = render(
-            &automation.action.prompt,
-            &values(automation, d, task_id, vault.as_deref()),
-        );
+        let mut values = values(automation, d, task_id, vault.as_deref());
+        values.extend(extra.values);
+        let prompt = render(&automation.action.prompt, &values);
         let key = automation
             .project_id
             .as_deref()
@@ -333,8 +346,37 @@ fn fire(app: &AppHandle, automation: &Automation, task_id: Option<&str>) -> Resu
                 prompt,
                 ..automation.action.clone()
             },
+            folder: extra.folder,
+            branch: extra.branch,
         },
     )
+}
+
+/// The project's automations a failing pull request starts (its task's tags for a tagged trigger), unless a run of
+/// one is still unfinished on that task or that branch.
+pub(crate) fn for_ci_failure(data: &Data, project_id: &str, task_id: Option<&str>, branch: &str) -> Vec<Automation> {
+    let tags = task_id
+        .and_then(|id| {
+            data.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .and_then(|p| p.tasks.iter().find(|t| t.id == id))
+        })
+        .map(|t| t.tags.clone())
+        .unwrap_or_default();
+    data.automations
+        .iter()
+        .filter(|a| a.enabled && a.project_id.as_deref() == Some(project_id))
+        .filter(|a| matches(&a.trigger, BoardEvent::CiFailed, &tags))
+        .filter(|a| {
+            !data.runs.iter().any(|r| {
+                r.automation_id.as_deref() == Some(a.id.as_str())
+                    && !r.status.finished()
+                    && (task_id.is_some_and(|t| r.task_id.as_deref() == Some(t)) || r.branch.as_deref() == Some(branch))
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// The scheduled automations due now, each claimed in the file first (`last_fired`) so a second AVA on the same data
@@ -361,7 +403,8 @@ fn fire_due(app: &AppHandle, store: &Store) {
         let _ = app.emit(EVENT, ());
     }
     for automation in claimed {
-        fire(app, &automation, None).log_err(format!("could not start the automation {}", automation.name));
+        fire(app, &automation, None, Extra::default())
+            .log_err(format!("could not start the automation {}", automation.name));
     }
 }
 
@@ -399,7 +442,8 @@ fn fire_events(app: &AppHandle, store: &Store, events: &[(String, String, BoardE
         starts
     });
     for (automation, task_id) in starts {
-        fire(app, &automation, Some(&task_id)).log_err(format!("could not start the automation {}", automation.name));
+        fire(app, &automation, Some(&task_id), Extra::default())
+            .log_err(format!("could not start the automation {}", automation.name));
     }
 }
 
@@ -576,7 +620,7 @@ fn check(input: &AutomationInput) -> Result<()> {
         Trigger::Every { hours } if *hours == 0 || *hours > 24 * 7 => {
             return Err("Every 1 to 168 hours.".into());
         }
-        Trigger::TaskEnters { .. } | Trigger::PullRequest | Trigger::TaskCreated { .. }
+        Trigger::TaskEnters { .. } | Trigger::PullRequest | Trigger::TaskCreated { .. } | Trigger::CiFailed
             if input.project_id.is_none() =>
         {
             return Err("Board events belong to a project's automations.".into());
@@ -678,7 +722,7 @@ pub fn run_automation_now(
     let automation = store
         .read(|d| d.automations.iter().find(|a| a.id == id).cloned())
         .ok_or("This automation is gone.")?;
-    fire(&app, &automation, task_id.as_deref())
+    fire(&app, &automation, task_id.as_deref(), Extra::default())
 }
 
 #[cfg(test)]
@@ -798,6 +842,53 @@ mod tests {
         assert!(!matches(&tagged, BoardEvent::Created, &["ui".into()]));
         assert!(matches(&Trigger::TaskCreated { tag: None }, BoardEvent::Created, &[]));
         assert!(!matches(&daily("03:00"), BoardEvent::Created, &[]));
+        // CI failing is its own event: no board move answers it, and it answers no other trigger.
+        assert!(matches(&Trigger::CiFailed, BoardEvent::CiFailed, &[]));
+        assert!(!matches(&Trigger::CiFailed, BoardEvent::PullRequest, &[]));
+        assert!(!matches(&Trigger::PullRequest, BoardEvent::CiFailed, &[]));
+        assert!(!matches(&enters, BoardEvent::CiFailed, &[]));
+    }
+
+    #[test]
+    fn ci_failures_start_the_projects_automations_once_at_a_time() {
+        let mut data: Data = serde_json::from_value(serde_json::json!({
+            "projects": [{ "id": "p", "name": "Store", "createdAt": 0,
+                           "tasks": [{ "id": "t1", "title": "One", "createdAt": 0, "tags": ["payments"] }] }]
+        }))
+        .expect("data");
+        let make = |id: &str, project: Option<&str>, trigger: Trigger| Automation {
+            id: id.into(),
+            project_id: project.map(str::to_owned),
+            trigger,
+            ..automation(daily("03:00"), at(2026, 12, 7, 12, 0), None)
+        };
+        data.automations = vec![
+            make("fix", Some("p"), Trigger::CiFailed),
+            make("review", Some("p"), Trigger::PullRequest),
+            make("elsewhere", Some("q"), Trigger::CiFailed),
+            Automation {
+                enabled: false,
+                ..make("off", Some("p"), Trigger::CiFailed)
+            },
+        ];
+        let ids = |d: &Data, task: Option<&str>| -> Vec<String> {
+            for_ci_failure(d, "p", task, "refunds")
+                .into_iter()
+                .map(|a| a.id)
+                .collect()
+        };
+        assert_eq!(ids(&data, Some("t1")), ["fix"]);
+        // Not again while its run on that branch is unfinished.
+        data.runs.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "r", "automationId": "fix", "title": "Fix", "agent": "claude", "createdAt": 0,
+                "status": "running", "branch": "refunds"
+            }))
+            .expect("a run"),
+        );
+        assert!(ids(&data, None).is_empty());
+        let json = serde_json::to_value(Trigger::CiFailed).expect("json");
+        assert_eq!(json, serde_json::json!({"kind": "ciFailed"}));
     }
 
     #[test]

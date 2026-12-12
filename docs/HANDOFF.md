@@ -40,6 +40,22 @@
   writer of `shared/` and the indexes (vault templates and `REWRITTEN` passages in memory.rs, `ava-memory` skill);
   UI: Automations in each project's views and on Home, `AutomationDialog`, `RunDialog` (transcript).
 
+- CI loop (AVA-455, `ci.rs`, `lib/ci.ts`, `components/CiStatus.tsx`). Watched: the GitHub pull request of a task in
+  progress, testing, review or waiting for merge, and the open pull request of a live session's branch (an agent
+  event from its folder in the last day, or its task at work). One `gh pr view --json …statusCheckRollup` per pull
+  request (Actions jobs and commit statuses; re-runs keep the latest; `gh` signs in, no token kept). A Rust thread
+  polls: pending every 30 s, settled 2 min doubling to 15 while unchanged, no PR on a branch 10 min; while the window
+  is not in front only projects with a "When CI fails" automation, at 5 min at least; `ci_refresh` (the task modal)
+  looks now. Kept in `Data::ci` (this Mac's), saved only on change, `ci-changed`. Shown: a dot in the card's PR chip
+  (coral "CI failing", mint "Ready to merge" in review/waiting for merge; never merges), the list view, the sidebar's
+  sessions (dot + `#n` in the list row, "CI failing" when no agent runs), and Checks in the task modal. Red on a new
+  head → an inbox item (`ciFailed`, source `ci_failures`) whose Decide is **Fix it**: `ci_fix_plan` reads the failing
+  jobs' `gh run view --job … --log-failed`, keeps the last step's last 150 lines (`ci::excerpt`), and the prompt goes
+  to the agent's terminal on that branch (`sendToAgentIn`) or, without one, `ci_fix_run`: a headless run (full
+  access, to test and push) in the branch's folder (`sessions::folder_on_branch`: its session, the folder, a worktree,
+  else a new session fetched from origin; `NewRun::folder`). Automations: trigger `ciFailed`, `{{ci.prompt}}`,
+  `{{ci.log}}`, `{{ci.checks}}`…, guard 3 runs per head commit and 5 until the checks pass (`Data::ci` `fixes`).
+  Not yet: GitLab pipelines, review comments sent back, re-running a flaky job.
 - "Needs you" inbox (AVA-456): Home › Inbox (⇧⌘I, palette "Open the inbox"), `InboxView.tsx`. `inbox.rs` derives
   the items, never stores them: sources (`SOURCES`, one function each) read the agents' events (a folder whose last
   event is `waiting`: a question; `ended` on a task still in progress: stopped or failed), the tasks (in review; a pull

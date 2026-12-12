@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   CircleStop,
+  CircleX,
   Clock,
   CornerUpRight,
   GitPullRequest,
@@ -39,6 +40,7 @@ import { useBots } from '@/lib/workforce';
 
 import { AgentMark, type AgentState } from './AgentMark';
 import { AvaRig } from './ava/AvaRig';
+import { fixCi } from './CiStatus';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PLATE_ROWS } from './Plates';
@@ -54,6 +56,7 @@ const KIND_ICONS: Record<InboxKind, LucideIcon> = {
   stopped: CircleStop,
   review: GitPullRequest,
   mention: AtSign,
+  ciFailed: CircleX,
 };
 
 /** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
@@ -63,6 +66,7 @@ const KIND_TONE: Record<InboxKind, string> = {
   stopped: 'text-warning',
   review: 'text-muted',
   mention: 'text-muted',
+  ciFailed: 'text-danger',
 };
 
 /** The state a mark shows for each kind. */
@@ -72,6 +76,7 @@ const MARK_STATE: Record<InboxKind, AgentState> = {
   stopped: 'stopped',
   review: 'done',
   mention: 'idle',
+  ciFailed: 'stopped',
 };
 
 type Props = {
@@ -159,7 +164,7 @@ export function InboxView({ projects, actions, onOpen }: Props) {
 
   /** Enter: what the item is about. A pull request opens in the browser, an agent's session in the Code tab. */
   function open(item: InboxItem) {
-    if (item.url && item.kind === 'review') openExternal(item.url);
+    if (item.url && (item.kind === 'review' || item.kind === 'ciFailed')) openExternal(item.url);
     else if (item.folder) void openSession(item);
     else onOpen(item.projectId, 'tasks');
   }
@@ -204,6 +209,10 @@ export function InboxView({ projects, actions, onOpen }: Props) {
       }
       case 'mention':
         await dismiss(item);
+        return;
+      case 'ciFailed':
+        // A new failure, on the agent's next commit, is a new item.
+        if (item.url && (await fixCi(item.url))) await dismiss(item);
     }
   }
 
@@ -290,7 +299,7 @@ export function InboxView({ projects, actions, onOpen }: Props) {
               Needs you {items.length > 0 && <span className="num font-normal text-faint">{items.length}</span>}
             </h1>
             <p className="text-muted">
-              Agents asking, work to review, blockers and mentions, across your projects. Newest first.
+              Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.
             </p>
           </div>
           <Tabs

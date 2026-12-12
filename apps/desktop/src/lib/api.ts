@@ -738,7 +738,7 @@ export type AgentEvent = {
 };
 
 /** What an inbox item asks of the user (`inbox.rs`). */
-export type InboxKind = 'question' | 'stopped' | 'review' | 'blocker' | 'mention';
+export type InboxKind = 'question' | 'stopped' | 'review' | 'blocker' | 'mention' | 'ciFailed';
 
 /** Who an inbox item comes from: a member (its bot's face), a plain agent, the lead or a person. */
 export type InboxWho = {
@@ -772,6 +772,45 @@ export type InboxItem = {
 
 /** What waits now, newest first, and what is snoozed, soonest back first. */
 export type Inbox = { items: InboxItem[]; snoozed: InboxItem[] };
+
+/** A check's state, or a pull request's (`none` without checks yet; never `skipped`). */
+export type CheckState = 'none' | 'pending' | 'passing' | 'failing' | 'skipped';
+
+/** One check of a pull request: a GitHub Actions job, or a commit status (Vercel, Netlify…). */
+export type CiCheck = {
+  name: string;
+  /** The workflow of a GitHub Actions job. */
+  workflow: string | null;
+  state: CheckState;
+  /** GitHub's word once it ended: `failure`, `timed_out`, `success`… */
+  conclusion: string | null;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
+/** A pull request the CI loop watches (`ci.rs`): a task's, or a live session's branch's. */
+export type PullCi = {
+  url: string;
+  projectId: string;
+  taskId: string | null;
+  number: number;
+  title: string;
+  /** Its head branch. */
+  branch: string;
+  headSha: string;
+  pullState: 'open' | 'merged' | 'closed';
+  state: CheckState;
+  checks: CiCheck[];
+  changedAt: number;
+  /** When its checks turned red on this head. */
+  failedAt: number | null;
+  /** The fixes asked since its checks last passed. */
+  fixes: { sha: string; at: number; auto: boolean }[];
+};
+
+/** What Fix it sends: the failing logs in a prompt, and the session on the branch when there is one. */
+export type CiFixPlan = { url: string; sha: string; prompt: string; folder: string | null };
 
 export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
 
@@ -1555,6 +1594,8 @@ export type AutomationTrigger =
   | { kind: 'taskEnters'; status: TaskStatus }
   | { kind: 'pullRequest' }
   | { kind: 'taskCreated'; tag: string | null }
+  /** The checks of a task's or a session's pull request fail; the run works on its branch. */
+  | { kind: 'ciFailed' }
   | { kind: 'manual' };
 
 export type AutomationRecord = {
@@ -1934,6 +1975,16 @@ export type Backend = CloudflareBackend & {
   inboxDismiss: (id: string) => Promise<Inbox>;
   /** The count on the Dock icon, and a macOS notification when a title is given. */
   inboxAlert: (count: number, title: string | null, body: string | null) => Promise<void>;
+  /** The pull requests the CI loop watches, with their checks. */
+  ciStatus: () => Promise<PullCi[]>;
+  /** Looks at a pull request's checks again now (every one without a link). */
+  ciRefresh: (url: string | null) => Promise<void>;
+  /** Fix it: the prompt with the failing step's log, and the session on the branch. */
+  ciFixPlan: (url: string) => Promise<CiFixPlan>;
+  /** Fix it went to the agent's terminal: counted. */
+  ciFixSent: (url: string, sha: string) => Promise<void>;
+  /** Fix it without a terminal: a headless run on the pull request's branch. */
+  ciFixRun: (url: string, prompt: string) => Promise<Run>;
   memberStates: () => Promise<Record<string, MemberState>>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
   /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
@@ -2310,6 +2361,11 @@ const tauriBackend: Backend = {
   inboxWake: (id) => invoke('inbox_wake', { id }),
   inboxDismiss: (id) => invoke('inbox_dismiss', { id }),
   inboxAlert: (count, title, body) => invoke('inbox_alert', { count, title, body }),
+  ciStatus: () => invoke('ci_status'),
+  ciRefresh: (url) => invoke('ci_refresh', { url }),
+  ciFixPlan: (url) => invoke('ci_fix_plan', { url }),
+  ciFixSent: (url, sha) => invoke('ci_fix_sent', { url, sha }),
+  ciFixRun: (url, prompt) => invoke('ci_fix_run', { url, prompt }),
   memberStates: () => invoke('member_states'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),

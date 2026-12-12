@@ -9,7 +9,7 @@ import type { SessionState } from './sessionActivity';
  */
 
 /** The kinds in the order the inbox groups them: what blocks an agent first. */
-export const KINDS: InboxKind[] = ['question', 'blocker', 'stopped', 'review', 'mention'];
+export const KINDS: InboxKind[] = ['question', 'blocker', 'ciFailed', 'stopped', 'review', 'mention'];
 
 export const KIND_LABELS: Record<InboxKind, string> = {
   question: 'Questions',
@@ -17,6 +17,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   stopped: 'Stopped',
   review: 'Ready for review',
   mention: 'Mentions',
+  ciFailed: 'CI failed',
 };
 
 export type Grouping = 'project' | 'kind';
@@ -130,6 +131,8 @@ export function headline(item: InboxItem): string {
       return item.taskKey ? `${item.taskKey} is ready for review` : 'Ready for review';
     case 'mention':
       return item.messageId ? `${who} wrote to you` : `${who} mentioned you`;
+    case 'ciFailed':
+      return item.taskKey ? `CI failed on ${item.taskKey}` : 'CI failed on a pull request';
   }
 }
 
@@ -150,7 +153,7 @@ export function notificationOf(
 
 /**
  * Decide, per kind: the natural thing. A question or a stop opens the agent's session; a review moves the task on
- * (`nextStatus`); a blocker is resolved (its bot is told); a mention is done.
+ * (`nextStatus`); a blocker is resolved (its bot is told); a mention is done; failing checks go back to the agent.
  */
 export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   question: { label: 'Answer', detail: 'Open the session to answer' },
@@ -158,6 +161,7 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   review: { label: 'Accept', detail: 'Move the task forward' },
   blocker: { label: 'Resolved', detail: 'Tell the bot it can go on' },
   mention: { label: 'Done', detail: 'Mark it handled' },
+  ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
 };
 
 /** Where a task goes once its review is accepted: in review → waiting for merge (with a pull request) or done; work

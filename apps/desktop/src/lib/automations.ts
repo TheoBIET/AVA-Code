@@ -52,6 +52,8 @@ export function describeTrigger(trigger: AutomationTrigger): string {
       return 'When a task gets a pull request';
     case 'taskCreated':
       return trigger.tag ? `When a task tagged “${trigger.tag}” is created` : 'When a task is created';
+    case 'ciFailed':
+      return 'When CI fails on a task’s pull request';
     case 'manual':
       return 'When started by hand';
   }
@@ -127,7 +129,7 @@ export function agentLabel(spec: Pick<RunSpec, 'agent' | 'model'>): string {
 }
 
 /** The placeholders a prompt can use, for the dialog's hints. */
-export const PLACEHOLDERS: { name: string; detail: string; task?: boolean }[] = [
+export const PLACEHOLDERS: { name: string; detail: string; task?: boolean; ci?: boolean }[] = [
   { name: 'project.name', detail: 'The project' },
   { name: 'date', detail: 'Today, YYYY-MM-DD' },
   { name: 'vault', detail: 'The memory vault' },
@@ -135,7 +137,15 @@ export const PLACEHOLDERS: { name: string; detail: string; task?: boolean }[] = 
   { name: 'task.title', detail: 'Its title', task: true },
   { name: 'task.description', detail: 'Its description', task: true },
   { name: 'task.pullRequest', detail: 'Its pull request', task: true },
+  { name: 'ci.prompt', detail: 'The whole request: the failing checks, their logs, fix it and push', ci: true },
+  { name: 'ci.pullRequest', detail: 'The failing pull request', ci: true },
+  { name: 'ci.branch', detail: 'Its branch, where the run works', ci: true },
+  { name: 'ci.checks', detail: 'The failing checks’ names', ci: true },
+  { name: 'ci.log', detail: 'The failing steps’ last 150 lines', ci: true },
 ];
+
+/** A "When CI fails" automation's prompt, to start from. */
+export const CI_FIX_PROMPT = '{{ci.prompt}}';
 
 /** A new automation's action: Claude Code in the project's folder (the vault on Home), editing files. */
 export function defaultSpec(home: boolean): RunSpec {

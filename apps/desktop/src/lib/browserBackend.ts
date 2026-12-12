@@ -60,9 +60,10 @@ import {
   type WatchdogWaiting,
   type Automation,
   type AutomationRecord,
+  type PullCi,
   type Run,
 } from './api';
-import { isScheduled, nextAfter } from './automations';
+import { defaultSpec, isScheduled, nextAfter } from './automations';
 import { sampleHomeChats } from './demoHomeChat';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
@@ -78,6 +79,8 @@ import {
   sampleRuns,
   sampleTranscript,
   sampleInbox,
+  samplePulls,
+  SAMPLE_CI_LOG,
   sampleRailwayUsage,
   sampleFiles,
   sampleAvaProject,
@@ -260,6 +263,33 @@ let projects: Project[] = withTeams([
 let bots: Bot[] = sampleBots();
 let messages: TeamMessage[] = sampleMessages();
 const events = sampleEvents();
+
+// The CI loop's pull requests: one running, one passing in review, one failing.
+const pulls: PullCi[] = samplePulls();
+
+/** The request Fix it sends, as ci.rs writes it. */
+function sampleFixPrompt(pull: PullCi): string {
+  const project = projects.find((p) => p.id === pull.projectId);
+  const task = project?.tasks.find((t) => t.id === pull.taskId);
+  const key = task?.number && project?.key ? `${project.key}-${task.number}` : null;
+  const failing = pull.checks.filter((c) => c.state === 'failing');
+  return [
+    `CI failed on ${pull.url} (#${pull.number} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
+    '',
+    'Failing checks:',
+    ...failing.map((c) => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.url ?? ''}`),
+    '',
+    'The log of `CI / test`, its failing step’s last lines:',
+    '',
+    '```text',
+    SAMPLE_CI_LOG,
+    '```',
+    '',
+    key
+      ? `Fix it, push, and report on the task ${key} (a comment through the boards' MCP server).`
+      : 'Fix it, push, and say what was wrong.',
+  ].join('\n');
+}
 
 // The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
 const inboxItems: InboxItem[] = sampleInbox();
@@ -2113,6 +2143,28 @@ const sampleBackend: Backend = {
     return sampleInboxNow();
   },
   inboxAlert: async () => {},
+  ciStatus: async () => structuredClone(pulls),
+  ciRefresh: async () => {},
+  ciFixPlan: async (url) => {
+    await delay(700);
+    const pull = pulls.find((p) => p.url === url);
+    if (!pull) throw new Error('AVA has not read this pull request’s checks yet.');
+    const folder = `${SESSIONS}/halden-store/${pull.branch}`;
+    return { url, sha: pull.headSha, prompt: sampleFixPrompt(pull), folder };
+  },
+  ciFixSent: async (url, sha) => {
+    pulls.find((p) => p.url === url)?.fixes.push({ sha, at: Date.now(), auto: false });
+  },
+  ciFixRun: async (url, prompt) => {
+    const pull = pulls.find((p) => p.url === url);
+    if (!pull) throw new Error('This pull request is not watched.');
+    pull.fixes.push({ sha: pull.headSha, at: Date.now(), auto: false });
+    const run = demoRun(
+      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on #${pull.number}` },
+      { ...defaultSpec(false), agent: 'codex', place: 'session', access: 'full', prompt },
+    );
+    return { ...run, cwd: `${SESSIONS}/halden-store/${pull.branch}`, branch: pull.branch };
+  },
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);

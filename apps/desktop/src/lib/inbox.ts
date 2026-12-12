@@ -52,7 +52,9 @@ function follow(): () => void {
   // A snooze comes back on time even if nothing else happens.
   const tick = window.setInterval(soon, native ? 30_000 : 4000);
   if (!native) return () => window.clearInterval(tick);
-  const offs = ['agent-event', 'project-changed', 'message-posted', 'inbox-changed'].map((name) => listen(name, soon));
+  const offs = ['agent-event', 'project-changed', 'message-posted', 'inbox-changed', 'ci-changed'].map((name) =>
+    listen(name, soon),
+  );
   return () => {
     window.clearInterval(tick);
     for (const off of offs) void off.then((f) => f());

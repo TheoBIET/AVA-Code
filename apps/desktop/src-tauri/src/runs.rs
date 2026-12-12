@@ -232,6 +232,10 @@ pub(crate) struct NewRun {
     pub title: String,
     /// Its prompt already filled in.
     pub spec: RunSpec,
+    /// A folder chosen already, in place of the one `spec.place` names: the branch of a pull request to fix.
+    pub folder: Option<PathBuf>,
+    /// The branch checked out in `folder`.
+    pub branch: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -618,8 +622,8 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
         agent: new.spec.agent,
         model: new.spec.model.clone().filter(|m| !m.trim().is_empty()),
         place: new.spec.place,
-        cwd: None,
-        branch: None,
+        cwd: new.folder.as_ref().map(|f| f.to_string_lossy().into_owned()),
+        branch: new.branch.clone(),
         status: RunStatus::Queued,
         attempt: 1,
         created_at: now(),
@@ -673,7 +677,8 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
         let _ = std::fs::create_dir_all(dir);
     }
     let tries = 1 + spec.retries.min(MAX_RETRIES);
-    let mut cwd: Option<PathBuf> = None;
+    // A run given its folder (a pull request's branch) works there; the others find theirs on the first try.
+    let mut cwd: Option<PathBuf> = run.cwd.as_ref().map(PathBuf::from);
     let mut last = None;
     for attempt in 1..=tries {
         if attempt > 1 {
@@ -1105,6 +1110,8 @@ pub fn start_run(
             task_id,
             title,
             spec,
+            folder: None,
+            branch: None,
         },
     )
 }

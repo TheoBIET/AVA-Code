@@ -372,6 +372,97 @@ pub(crate) fn session_for_run(
     Ok(session)
 }
 
+/// The folder where `branch` is checked out, for an agent to fix it (the CI loop): its session, the project's folder
+/// when on it, a worktree git already has on it, else a new session on it (fetched from `origin` when only there).
+/// `repo` (`owner/name`) picks the clone whose `origin` it is, in a project of several. Blocking: git runs here.
+pub(crate) fn folder_on_branch(
+    store: &Store,
+    project_id: &str,
+    branch: &str,
+    repo: Option<&str>,
+    task_id: Option<&str>,
+    agent: AgentKind,
+) -> Result<PathBuf> {
+    let (roots, stored) = roots_of(store, project_id)?;
+    if let Some(session) = stored
+        .iter()
+        .find(|s| s.branch == branch && Path::new(&s.path).is_dir())
+    {
+        return Ok(PathBuf::from(&session.path));
+    }
+    let origin_of = |root: &RepoRoot| {
+        git(&root.path, &["remote", "get-url", "origin"])
+            .map(|url| {
+                url.trim()
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git")
+                    .to_ascii_lowercase()
+            })
+            .unwrap_or_default()
+    };
+    let root = repo
+        .map(str::to_ascii_lowercase)
+        .and_then(|repo| roots.iter().find(|r| origin_of(r).ends_with(&format!("/{repo}"))))
+        .or(roots.first())
+        .ok_or("Choose the project's folder first.")?;
+    if current_branch(&root.path).as_deref() == Some(branch) {
+        return Ok(root.path.clone());
+    }
+    if let Some(tree) = worktrees(&root.path)?
+        .into_iter()
+        .find(|t| t.branch.as_deref() == Some(branch) && !t.prunable && Path::new(&t.path).is_dir())
+    {
+        return Ok(PathBuf::from(tree.path));
+    }
+    // The branch may be only on GitHub: an agent pushed it from elsewhere.
+    let _ = git(&root.path, &["fetch", "--quiet", "origin", branch]);
+    let sessions_root = sessions_root(&root.path);
+    let stem = match slug(branch) {
+        s if s.is_empty() => "session".to_owned(),
+        s => s,
+    };
+    let path = (1..1000)
+        .map(|i| {
+            if i == 1 {
+                sessions_root.join(&stem)
+            } else {
+                sessions_root.join(format!("{stem}-{i}"))
+            }
+        })
+        .find(|p| !p.exists())
+        .ok_or("No free folder for this session.")?;
+    std::fs::create_dir_all(&sessions_root)
+        .map_err(|e| format!("Could not create {}: {e}", sessions_root.display()))?;
+    let target = path.to_string_lossy().into_owned();
+    if branch_exists(&root.path, branch) {
+        git(&root.path, &["worktree", "add", &target, branch])?;
+    } else {
+        let remote = format!("origin/{branch}");
+        git(
+            &root.path,
+            &["worktree", "add", "--track", "-b", branch, &target, &remote],
+        )?;
+    }
+    crate::integrations::servers::copy_untracked(&root.path, &path);
+    let session = Session {
+        id: Uuid::new_v4().to_string(),
+        name: branch.to_owned(),
+        path: target,
+        branch: branch.to_owned(),
+        base: current_branch(&root.path).unwrap_or_else(|| "HEAD".to_owned()),
+        created_at: now(),
+        task_id: task_id.map(str::to_owned),
+        agent: Some(agent),
+        member_id: None,
+        service_id: root.service_id.clone(),
+    };
+    store.write(|d| {
+        find(d, project_id)?.sessions.push(session);
+        Ok(())
+    })?;
+    Ok(path)
+}
+
 /// A new branch off `base` (the folder's branch by default) checked out in its own folder under `sessions_root`, named
 /// after `name`, with `-2`, `-3`… when taken. The branch, the folder and the base.
 fn add_worktree(

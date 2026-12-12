@@ -22,6 +22,7 @@ import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'r
 
 import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { pullOfTask, usePulls } from '@/lib/ci';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import {
   PRIORITIES,
@@ -54,6 +55,7 @@ import {
   useTaskAssignees,
 } from './Assignees';
 import { AvaRig } from './ava/AvaRig';
+import { CiDot } from './CiStatus';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -548,6 +550,7 @@ function Rows({
   const size = sizeOf(project.tasks, task);
   const due = dueLabel(task);
   const services = servicesOf(project, task);
+  const pull = pullOfTask(usePulls(), task);
   const service = services[0];
   const save = (changes: Partial<Task>) =>
     void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
@@ -642,6 +645,7 @@ function Rows({
       <span key="links" role="cell" className="flex items-center gap-1.5 text-muted">
         {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
         {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
+        {pull && <CiDot pull={pull} />}
         {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
       </span>
     ),

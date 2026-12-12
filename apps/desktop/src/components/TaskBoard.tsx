@@ -52,6 +52,7 @@ import {
   type TaskView,
   api,
 } from '@/lib/api';
+import { mergeReady, pullOfTask, pullTitle, usePulls } from '@/lib/ci';
 import { ActiveProject } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
@@ -86,6 +87,7 @@ import {
   useEveryone,
   useTaskAssignees,
 } from './Assignees';
+import { CiDot } from './CiStatus';
 import { LoginAvatar } from './LoginAvatar';
 import { type MenuItem, useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -1423,6 +1425,12 @@ function Card({
   const tags = show('tags') ? (task.tags ?? []) : [];
   const assignees = show('assignees') ? people : [];
   const blocker = waiting[0];
+  const pull = pullOfTask(usePulls(), task);
+  const ready = mergeReady(task, pull);
+  const failing = pull?.pullState === 'open' && pull.state === 'failing';
+  let prTone = '';
+  if (failing) prTone = 'bg-danger/10! text-danger!';
+  else if (ready) prTone = 'bg-success/10! text-success!';
 
   let ring =
     'shadow-[inset_0_0_0_1px_var(--color-border)] hover:shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_16px_-8px_var(--ava-glass-depth)]';
@@ -1455,9 +1463,12 @@ function Card({
       </span>
     ),
     show('links') && task.pullRequest && (
-      <span key="pr" className={CHIP} title="Linked pull request">
+      <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
         <GitPullRequest />
         {numberOf(task.pullRequest) ?? 'Pull request'}
+        {pull && <CiDot pull={pull} />}
+        {failing && <span>CI failing</span>}
+        {ready && <span>Ready to merge</span>}
       </span>
     ),
     show('links') && task.issue && (

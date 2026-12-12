@@ -29,6 +29,7 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
@@ -54,6 +55,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
 import { AssigneeAvatar, assigneeItems, useEveryone, useRepoPeople, useTaskAssignees } from './Assignees';
+import { CiChecks } from './CiStatus';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -98,6 +100,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
     );
   }, [project.id]);
   const versions = [...new Set([...versionsOf(project.tasks), ...published])];
+  const pull = pullOfTask(usePulls(), task);
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
@@ -394,6 +397,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 onSave={(pullRequest) => save({ pullRequest })}
               />
             </Property>
+            {pull && <CiChecks pull={pull} ready={mergeReady(task, pull)} />}
             <Property label="Issue">
               <CircleDot className="size-3.5 shrink-0 text-muted" />
               <LinkField label="Issue" value={task.issue} readOnly={readOnly} onSave={(issue) => save({ issue })} />

@@ -1,6 +1,6 @@
 //! The "needs you" inbox: everything across the projects that waits on the user, newest first. An agent asking a
 //! permission or a question, an agent that stopped before its task was done, work ready for review, a blocker a bot
-//! reported, a message or a comment that names the user.
+//! reported, a message or a comment that names the user, a pull request whose checks failed.
 //!
 //! Items are derived, never stored: each source reads what AVA already keeps (the agents' events, the tasks, the team's
 //! messages) and says what waits. Only what the user did about them persists, in `Data::inbox`: the items snoozed
@@ -48,6 +48,8 @@ pub enum Kind {
     Blocker,
     /// The user is named in a comment, or written to.
     Mention,
+    /// The checks of an agent's pull request failed (ci.rs).
+    CiFailed,
 }
 
 /// Who an item comes from: a member (its bot's face), a plain agent (its provider's logo), the lead or a person.
@@ -127,7 +129,7 @@ pub(crate) struct Context<'a> {
 type Source = fn(&Context) -> Vec<Item>;
 
 /// Every source, in no particular order: the items are sorted after.
-const SOURCES: &[Source] = &[questions, stopped, reviews, messages, mentions];
+const SOURCES: &[Source] = &[questions, stopped, reviews, messages, mentions, ci_failures];
 
 /// Every item the sources give, snoozed and dismissed ones included, newest first.
 pub(crate) fn derive(ctx: &Context) -> Vec<Item> {
@@ -574,6 +576,58 @@ fn mentions(ctx: &Context) -> Vec<Item> {
     out
 }
 
+/// Open pull requests whose checks failed on their head commit: one item per commit, until the checks change.
+fn ci_failures(ctx: &Context) -> Vec<Item> {
+    use crate::ci::{CheckState, PullState};
+    ctx.data
+        .ci
+        .pulls
+        .iter()
+        .filter(|p| p.state == CheckState::Failing && p.pull_state == PullState::Open)
+        .filter_map(|pull| {
+            let project = ctx.data.projects.iter().find(|p| p.id == pull.project_id)?;
+            let task = pull
+                .task_id
+                .as_deref()
+                .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
+            let session = project.sessions.iter().find(|s| s.branch == pull.branch);
+            let failing: Vec<&str> = pull
+                .checks
+                .iter()
+                .filter(|c| c.state == CheckState::Failing)
+                .map(|c| c.name.as_str())
+                .collect();
+            let names = match failing.as_slice() {
+                [] => String::new(),
+                [one] => format!(": {one}"),
+                [one, two] => format!(": {one} and {two}"),
+                [one, rest @ ..] => format!(": {one} and {} more", rest.len()),
+            };
+            let at = pull.failed_at.unwrap_or(pull.changed_at);
+            let mut out = item(
+                Kind::CiFailed,
+                format!("ci:{}:{}", pull.url, pull.head_sha),
+                project,
+                task,
+                at,
+                format!("CI failed on #{}{names}", pull.number),
+            );
+            out.who = who(
+                ctx.data,
+                project,
+                session.and_then(|s| s.member_id.as_deref()),
+                session.and_then(|s| s.agent),
+            );
+            out.folder = session.map(|s| s.path.clone());
+            out.url = Some(pull.url.clone());
+            if task.is_none() {
+                out.task_title = Some(pull.title.clone()).filter(|t| !t.is_empty());
+            }
+            Some(out)
+        })
+        .collect()
+}
+
 // ---- Commands ------------------------------------------------------------------------------------------------------
 
 fn read(store: &Store, events: &Events) -> Inbox {
@@ -840,6 +894,34 @@ mod tests {
         assert!(!names_user("@julesy", Some("jules")));
         assert!(!names_user("me@jules.dev", Some("jules")));
         assert!(!names_user("@you-know-who", None));
+    }
+
+    #[test]
+    fn failing_checks_wait_until_they_change() {
+        let mut data = data();
+        data.ci = serde_json::from_value(serde_json::json!({ "pulls": [
+            { "url": "https://github.com/halden/store/pull/43", "projectId": "p", "taskId": "t3", "number": 43,
+              "title": "Tax per country", "branch": "tax", "headSha": "a1b2", "state": "failing",
+              "failedAt": NOW - HOUR, "changedAt": NOW - HOUR,
+              "checks": [
+                { "name": "test", "workflow": "CI", "state": "failing" },
+                { "name": "lint", "workflow": "CI", "state": "passing" }
+              ] },
+            { "url": "https://github.com/halden/store/pull/42", "projectId": "p", "number": 42, "branch": "x",
+              "headSha": "c3", "state": "passing", "changedAt": NOW }
+        ] }))
+        .unwrap();
+        let items = derived(&data, &[]);
+        let red: Vec<&Item> = items.iter().filter(|i| i.kind == Kind::CiFailed).collect();
+        assert_eq!(red.len(), 1);
+        assert_eq!(red[0].id, "ci:https://github.com/halden/store/pull/43:a1b2");
+        assert_eq!(red[0].summary, "CI failed on #43: test");
+        assert_eq!(red[0].task_key.as_deref(), Some("STO-3"));
+        assert_eq!(red[0].folder.as_deref(), Some("/s/tax"), "the session on its branch");
+        assert_eq!(red[0].url.as_deref(), Some("https://github.com/halden/store/pull/43"));
+        // Green again, or merged: gone.
+        data.ci.pulls[0].state = crate::ci::CheckState::Passing;
+        assert!(derived(&data, &[]).iter().all(|i| i.kind != Kind::CiFailed));
     }
 
     #[test]

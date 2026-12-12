@@ -11,6 +11,7 @@ mod board;
 mod bots;
 mod browser;
 mod chat;
+mod ci;
 mod cloudflare;
 mod code;
 mod commit;
@@ -286,6 +287,8 @@ pub fn run() {
             // Runs left unfinished by the last launch end; the scheduler starts automations from now on.
             runs::recover(&app.state::<store::Store>());
             automations::start(app.handle().clone());
+            // The checks of the pull requests agents work on.
+            ci::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -330,6 +333,11 @@ pub fn run() {
             inbox::inbox_wake,
             inbox::inbox_dismiss,
             inbox::inbox_alert,
+            ci::ci_status,
+            ci::ci_refresh,
+            ci::ci_fix_plan,
+            ci::ci_fix_sent,
+            ci::ci_fix_run,
             lint::lint_file,
             file_ops::create_entry,
             file_ops::rename_entry,

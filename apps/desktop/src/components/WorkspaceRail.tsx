@@ -8,11 +8,13 @@ import {
   type Bot,
   type Project,
   type ProjectSessions,
+  type PullCi,
   type Service,
   type Session,
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { pullOfBranch, pullTitle, usePulls } from '@/lib/ci';
 import { foregroundInterval } from '@/lib/interval';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
@@ -23,6 +25,7 @@ import { useMemberBot } from '@/lib/workforce';
 
 import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
+import { CiDot } from './CiStatus';
 import { type MenuItem } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
 import { SessionGrid, SessionTile } from './SessionGrid';
@@ -118,6 +121,7 @@ export function WorkspaceRail({
   const states = useSessionStates();
   const activity = useActivity();
   const botOf = useMemberBot(project);
+  const pulls = usePulls();
   // The session whose name is being edited, by its path.
   const [renaming, setRenaming] = useState<string | null>(null);
 
@@ -302,6 +306,7 @@ export function WorkspaceRail({
           return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
         }
         const repo = repoOf(session);
+        const pull = pullOfBranch(pulls, project.id, session.branch);
         const counts = [
           session.changes > 0 ? `${session.changes} changed` : '',
           session.ahead > 0 ? `↑${session.ahead}` : '',
@@ -318,7 +323,15 @@ export function WorkspaceRail({
             branch={session.branch ?? 'detached'}
             branchState={state}
             repo={repo}
-            title={[session.name, repo?.name, session.branch ?? 'detached', state.title, ...counts]
+            pull={pull}
+            title={[
+              session.name,
+              repo?.name,
+              session.branch ?? 'detached',
+              state.title,
+              ...counts,
+              pull && pullTitle(pull),
+            ]
               .filter(Boolean)
               .join(' · ')}
             status={status(session.path)}
@@ -348,6 +361,7 @@ function Item({
   branch,
   branchState,
   repo = null,
+  pull = null,
   title,
   status,
   activity,
@@ -355,6 +369,8 @@ function Item({
 }: {
   /** The repository it is on, in a project of several. */
   repo?: Repo | null;
+  /** The pull request of its branch, with its checks. */
+  pull?: PullCi | null;
   status: Status;
   /** What its agents ask or need, on a corner of its mark. */
   activity: Activity | null;
@@ -413,6 +429,7 @@ function Item({
   if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
   else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
   else if (status !== 'stopped') said = STATUS_WORDS[status];
+  else if (pull?.pullState === 'open' && pull.state === 'failing') said = { word: 'CI failing', tone: 'text-danger' };
   else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
   else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
   return (
@@ -429,10 +446,20 @@ function Item({
               {repo.name} ·{' '}
             </>
           )}
+          {pull && pull.pullState === 'open' && pull.state !== 'none' && (
+            <>
+              <CiDot pull={pull} className="mr-1 align-[1px]" />#{pull.number} ·{' '}
+            </>
+          )}
           <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>
         </>
       }
-      tag={repo?.service ? <RepoIcon service={repo.service} /> : null}
+      tag={
+        <>
+          {repo?.service && <RepoIcon service={repo.service} />}
+          {pull && <CiDot pull={pull} className="mr-1 align-[1px]" />}
+        </>
+      }
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}

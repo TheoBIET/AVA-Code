@@ -56,6 +56,9 @@ pub struct Data {
     /// The "needs you" inbox: what the user snoozed or dismissed. Its items are derived (`inbox.rs`).
     #[serde(default)]
     pub inbox: crate::inbox::InboxState,
+    /// The pull requests the CI loop watches and their checks (`ci.rs`): this Mac's, not the shared boards'.
+    #[serde(default)]
+    pub ci: crate::ci::CiState,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
