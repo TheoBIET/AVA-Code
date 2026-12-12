@@ -8,7 +8,7 @@ import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { CompanionOverlay } from './components/companion/CompanionOverlay';
 import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { HomeView } from './components/HomeView';
+import { HOME_TAB_KEY, HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
@@ -29,6 +29,7 @@ import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { OPEN_COMPANION } from './lib/companion';
 import { toggleDictation } from './lib/dictation';
+import { useInboxAlerts } from './lib/inbox';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
 import { dismissLaunch, useRememberLaunch } from './lib/launch';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
@@ -38,6 +39,9 @@ import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from '.
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
+
+/** No projects yet: one empty list, so the inbox does not see a new one each render. */
+const NO_PROJECTS: Project[] = [];
 
 function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {
@@ -83,6 +87,8 @@ export function App() {
   const actions = useProjects();
   const { projects } = actions;
   const github = useGitHub();
+  // The inbox's count on the Dock icon, and a notification when something new needs the user while AVA is behind.
+  useInboxAlerts(projects ?? NO_PROJECTS);
   // The page open when AVA last closed, so a relaunch (or a rebuild) lands back on it.
   const [selectedId, setSelectedId] = useState<string | null>(() => lastPage().projectId);
   const [home, setHome] = useState(() => lastPage().home);
@@ -293,6 +299,7 @@ export function App() {
   useCommand(
     [
       'home',
+      'inbox',
       'settings',
       'openKeybindings',
       'profile',
@@ -308,7 +315,9 @@ export function App() {
     ],
     (id) => {
       const list = projects ?? [];
-      if (id === 'home') {
+      if (id === 'home' || id === 'inbox') {
+        // Home opens on the inbox; already there, it switches itself (HomeView listens to the command too).
+        if (id === 'inbox') localStorage.setItem(HOME_TAB_KEY, 'inbox');
         setHome(true);
         setProfile(false);
         setSettings(null);
@@ -453,6 +462,7 @@ export function App() {
                 currentProject={selected?.name}
                 user={github.account?.name ?? github.account?.login ?? null}
                 loadingIcons={actions.loadingIcons}
+                actions={actions}
                 onOpen={openProject}
                 onCreate={() => setCreating(true)}
               />

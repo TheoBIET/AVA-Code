@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+
+import type { InboxItem } from './api';
+import {
+  arrivals,
+  backLabel,
+  chatQuestions,
+  groupItems,
+  headline,
+  mergeItems,
+  nextStatus,
+  notificationOf,
+  projectOfFolder,
+  snoozeUntil,
+  stepTo,
+} from './inboxItems';
+
+function item(id: string, fields: Partial<InboxItem> = {}): InboxItem {
+  return {
+    id,
+    kind: 'question',
+    projectId: 'store',
+    at: 0,
+    taskId: null,
+    taskKey: null,
+    taskTitle: null,
+    who: null,
+    summary: '',
+    folder: null,
+    url: null,
+    messageId: null,
+    snoozedUntil: null,
+    ...fields,
+  };
+}
+
+const projects = [
+  { id: 'store', name: 'Halden Store', path: '/dev/halden-store' },
+  { id: 'tide', name: 'Tidewater', path: '/dev/tidewater' },
+];
+
+describe('groupItems', () => {
+  const items = [
+    item('a', { projectId: 'tide', kind: 'review', at: 30 }),
+    item('b', { projectId: 'store', kind: 'question', at: 20 }),
+    item('c', { projectId: 'tide', kind: 'question', at: 10 }),
+  ];
+
+  it('groups by project, the newest project first, items newest first', () => {
+    const groups = groupItems(items, 'project', projects);
+    expect(groups.map((g) => g.label)).toEqual(['Tidewater', 'Halden Store']);
+    expect(groups[0]?.items.map((i) => i.id)).toEqual(['a', 'c']);
+  });
+
+  it('groups by kind in the fixed order: questions before reviews', () => {
+    const groups = groupItems(items, 'kind', projects);
+    expect(groups.map((g) => g.key)).toEqual(['question', 'review']);
+    expect(groups[0]?.items.map((i) => i.id)).toEqual(['b', 'c']);
+  });
+});
+
+describe('snoozeUntil', () => {
+  // A Wednesday.
+  const wednesday = (hour: number) => new Date(2026, 11, 9, hour, 15);
+
+  it('puts "later today" three hours ahead', () => {
+    expect(new Date(snoozeUntil('laterToday', wednesday(10))).getHours()).toBe(13);
+  });
+
+  it('moves "later today" to tomorrow morning in the evening', () => {
+    const at = new Date(snoozeUntil('laterToday', wednesday(19)));
+    expect([at.getDate(), at.getHours(), at.getMinutes()]).toEqual([10, 9, 0]);
+  });
+
+  it('brings "tomorrow" back at nine', () => {
+    const at = new Date(snoozeUntil('tomorrow', wednesday(23)));
+    expect([at.getDate(), at.getHours()]).toEqual([10, 9]);
+  });
+
+  it('brings "next week" back on Monday, the Monday after on a Monday', () => {
+    expect(new Date(snoozeUntil('nextWeek', wednesday(10))).getDate()).toBe(14);
+    expect(new Date(snoozeUntil('nextWeek', new Date(2026, 11, 14, 8))).getDate()).toBe(21);
+  });
+});
+
+describe('backLabel', () => {
+  const now = new Date(2026, 11, 9, 10, 0);
+  it('says today, tomorrow, or the date', () => {
+    expect(backLabel(new Date(2026, 11, 9, 14, 30).getTime(), now)).toBe('today at 14:30');
+    expect(backLabel(new Date(2026, 11, 10, 9, 0).getTime(), now)).toBe('tomorrow at 09:00');
+    expect(backLabel(new Date(2026, 11, 14, 9, 0).getTime(), now)).toMatch(/^Mon,? 14 Dec at 09:00$/);
+  });
+});
+
+describe('notifications', () => {
+  it('announces only what was not there', () => {
+    const fresh = arrivals(new Set(['a']), [item('a'), item('b')]);
+    expect(fresh.map((i) => i.id)).toEqual(['b']);
+  });
+
+  it('says one item in full and counts several', () => {
+    const asking = item('q', {
+      who: { name: 'Codex', memberId: null, botId: null, runtime: 'codex' },
+      summary: 'Codex asks to run pnpm db:migrate',
+      taskKey: 'STO-7',
+    });
+    expect(notificationOf([asking], projects)).toEqual({
+      title: 'Codex needs you',
+      body: 'Codex asks to run pnpm db:migrate\nHalden Store · STO-7',
+    });
+    expect(notificationOf([asking, item('r', { kind: 'review', taskKey: 'TID-2' })], projects)?.title).toBe(
+      '2 things need you',
+    );
+    expect(notificationOf([], projects)).toBeNull();
+  });
+
+  it('writes a headline per kind', () => {
+    const who = { name: 'Payments Specialist', memberId: 'm', botId: 'b', runtime: null };
+    expect(headline(item('x', { kind: 'blocker', who }))).toBe('Payments Specialist is blocked');
+    expect(headline(item('x', { kind: 'mention', who, messageId: 'msg' }))).toBe('Payments Specialist wrote to you');
+    expect(headline(item('x', { kind: 'review', taskKey: 'STO-6' }))).toBe('STO-6 is ready for review');
+  });
+});
+
+describe('Decide on a review', () => {
+  it('moves the task forward', () => {
+    expect(nextStatus('inReview', true)).toBe('waitingForMerge');
+    expect(nextStatus('inReview', false)).toBe('done');
+    expect(nextStatus('inProgress', true)).toBe('inReview');
+    expect(nextStatus('done', true)).toBeNull();
+  });
+});
+
+describe('the list', () => {
+  it('steps within its ends', () => {
+    expect(stepTo(-1, 1, 3)).toBe(0);
+    expect(stepTo(-1, -1, 3)).toBe(2);
+    expect(stepTo(2, 1, 3)).toBe(2);
+    expect(stepTo(0, -1, 3)).toBe(0);
+    expect(stepTo(0, 1, 0)).toBe(-1);
+  });
+
+  it('merges sources newest first, each item once', () => {
+    const merged = mergeItems(
+      [item('a', { at: 1 }), item('b', { at: 3 })],
+      [item('a', { at: 1 }), item('c', { at: 2 })],
+    );
+    expect(merged.map((i) => i.id)).toEqual(['b', 'c', 'a']);
+  });
+});
+
+describe('chat questions', () => {
+  it('finds the project of a folder: a session, the folder itself, or the sessions folder', () => {
+    const sessions = (id: string) => (id === 'tide' ? ['/elsewhere/offline'] : []);
+    expect(projectOfFolder('/elsewhere/offline/app', projects, sessions)).toBe('tide');
+    expect(projectOfFolder('/dev/halden-store/web', projects, sessions)).toBe('store');
+    expect(projectOfFolder('/Users/j/ava/sessions/halden-store/refunds', projects, sessions)).toBe('store');
+    expect(projectOfFolder('/tmp/x', projects, sessions)).toBeNull();
+  });
+
+  it('makes an item of a chat that asks, keeping its first time', () => {
+    const states = new Map([
+      ['/dev/halden-store', { working: false, news: false, asking: 'claude' as const }],
+      ['/dev/tidewater', { working: true, news: false }],
+    ]);
+    const first = chatQuestions(states, projects, () => [], 1000);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ id: 'chat:/dev/halden-store', projectId: 'store', at: 1000 });
+    expect(chatQuestions(states, projects, () => [], 5000)[0]?.at).toBe(1000);
+  });
+});

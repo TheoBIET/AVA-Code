@@ -1,0 +1,231 @@
+import { AGENT_NAMES } from '@ava/ui/types.ts';
+
+import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
+import type { SessionState } from './sessionActivity';
+
+/*
+ * The inbox's pure logic, apart from its store (`inbox.ts`) so the tests run it without Tauri: grouping, snooze times,
+ * what a notification says, what Decide does to a task, and the chats' questions as items.
+ */
+
+/** The kinds in the order the inbox groups them: what blocks an agent first. */
+export const KINDS: InboxKind[] = ['question', 'blocker', 'stopped', 'review', 'mention'];
+
+export const KIND_LABELS: Record<InboxKind, string> = {
+  question: 'Questions',
+  blocker: 'Blockers',
+  stopped: 'Stopped',
+  review: 'Ready for review',
+  mention: 'Mentions',
+};
+
+export type Grouping = 'project' | 'kind';
+export const GROUPING_KEY = 'ava.inbox.group';
+
+/** settings.json: macOS notifications for new items while AVA is not in front, and the count on the Dock icon. */
+export const NOTIFY_KEY = 'inbox.notifications';
+export const BADGE_KEY = 'inbox.dockBadge';
+
+/** A group of items; `kind` set when grouped by kind. */
+export type Group = { key: string; label: string; kind: InboxKind | null; items: InboxItem[] };
+
+/**
+ * The items in groups: by project (the project with the newest item first) or by kind (`KINDS` order). Items keep
+ * their order inside a group: newest first.
+ */
+export function groupItems(items: InboxItem[], by: Grouping, projects: Pick<Project, 'id' | 'name'>[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const item of items) {
+    const key = by === 'project' ? item.projectId : item.kind;
+    let group = groups.get(key);
+    if (!group) {
+      const label =
+        by === 'project'
+          ? (projects.find((p) => p.id === item.projectId)?.name ?? 'A project')
+          : KIND_LABELS[item.kind];
+      group = { key, label, kind: by === 'kind' ? item.kind : null, items: [] };
+      groups.set(key, group);
+    }
+    group.items.push(item);
+  }
+  const list = [...groups.values()];
+  if (by === 'kind') list.sort((a, b) => KINDS.indexOf(a.kind ?? 'question') - KINDS.indexOf(b.kind ?? 'question'));
+  return list;
+}
+
+/** Newest first, the same item once (a chat's question may also come from its agent's events). */
+export function mergeItems(...lists: InboxItem[][]): InboxItem[] {
+  const seen = new Set<string>();
+  return lists
+    .flat()
+    .filter((i) => !seen.has(i.id) && Boolean(seen.add(i.id)))
+    .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+}
+
+export type SnoozeChoice = 'laterToday' | 'tomorrow' | 'nextWeek';
+
+/** The morning hour snoozes come back at. */
+const MORNING = 9;
+/** "Later today" is this far ahead, unless the evening is too close: then tomorrow morning. */
+const LATER = 3;
+const EVENING = 20;
+
+/**
+ * When a snooze ends, in milliseconds: three hours from now (tomorrow morning past 8 pm), tomorrow at 9, or Monday at
+ * 9 (the Monday after next on a Monday).
+ */
+export function snoozeUntil(choice: SnoozeChoice, now: Date = new Date()): number {
+  const at = new Date(now);
+  if (choice === 'laterToday') {
+    at.setHours(at.getHours() + LATER);
+    if (at.getDate() === now.getDate() && at.getHours() < EVENING) return at.getTime();
+    return snoozeUntil('tomorrow', now);
+  }
+  const days = choice === 'tomorrow' ? 1 : (8 - now.getDay()) % 7 || 7;
+  at.setDate(at.getDate() + days);
+  at.setHours(MORNING, 0, 0, 0);
+  return at.getTime();
+}
+
+/** "today at 14:30", "tomorrow at 09:00", "Mon 15 Dec at 09:00": when a snoozed item comes back. */
+export function backLabel(until: number, now: Date = new Date()): string {
+  const at = new Date(until);
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(at) - day(now)) / 86_400_000);
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `tomorrow at ${time}`;
+  const date = at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  return `${date} at ${time}`;
+}
+
+/** The items that were not there before: what a notification announces. */
+export function arrivals(known: ReadonlySet<string>, items: InboxItem[]): InboxItem[] {
+  return items.filter((i) => !known.has(i.id));
+}
+
+/** The next row for j/k or the arrows: clamped to the list. */
+export function stepTo(at: number, step: number, length: number): number {
+  if (length === 0) return -1;
+  if (at < 0) return step > 0 ? 0 : length - 1;
+  return Math.min(length - 1, Math.max(0, at + step));
+}
+
+/** Who an item comes from, in words. */
+export function whoName(item: InboxItem): string {
+  return item.who?.name ?? 'An agent';
+}
+
+/** The item as a line that stands alone: a notification's title. */
+export function headline(item: InboxItem): string {
+  const who = whoName(item);
+  switch (item.kind) {
+    case 'question':
+      return `${who} needs you`;
+    case 'blocker':
+      return `${who} is blocked`;
+    case 'stopped':
+      return `${who} stopped before finishing`;
+    case 'review':
+      return item.taskKey ? `${item.taskKey} is ready for review` : 'Ready for review';
+    case 'mention':
+      return item.messageId ? `${who} wrote to you` : `${who} mentioned you`;
+  }
+}
+
+/** A notification for what just arrived: one item says itself, several are counted. */
+export function notificationOf(
+  fresh: InboxItem[],
+  projects: Pick<Project, 'id' | 'name'>[],
+): { title: string; body: string } | null {
+  const [first] = fresh;
+  if (!first) return null;
+  if (fresh.length === 1) {
+    const project = projects.find((p) => p.id === first.projectId)?.name;
+    const task = first.taskKey ?? first.taskTitle;
+    return { title: headline(first), body: [first.summary, [project, task].filter(Boolean).join(' · ')].join('\n') };
+  }
+  return { title: `${fresh.length} things need you`, body: fresh.map(headline).join('\n') };
+}
+
+/**
+ * Decide, per kind: the natural thing. A question or a stop opens the agent's session; a review moves the task on
+ * (`nextStatus`); a blocker is resolved (its bot is told); a mention is done.
+ */
+export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
+  question: { label: 'Answer', detail: 'Open the session to answer' },
+  stopped: { label: 'Resume', detail: 'Open the session to start the agent again' },
+  review: { label: 'Accept', detail: 'Move the task forward' },
+  blocker: { label: 'Resolved', detail: 'Tell the bot it can go on' },
+  mention: { label: 'Done', detail: 'Mark it handled' },
+};
+
+/** Where a task goes once its review is accepted: in review → waiting for merge (with a pull request) or done; work
+ * in progress with a pull request opened → in review. */
+export function nextStatus(status: TaskStatus, pullRequest: boolean): TaskStatus | null {
+  if (status === 'inReview') return pullRequest ? 'waitingForMerge' : 'done';
+  if (status === 'inProgress' || status === 'inTesting') return 'inReview';
+  if (status === 'waitingForMerge') return 'done';
+  return null;
+}
+
+const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+const baseName = (path: string) => path.split('/').filter(Boolean).pop() ?? '';
+
+/** The project a workspace belongs to: its folder, a listed session's, or `~/ava/sessions/<its folder>/…`. */
+export function projectOfFolder(
+  folder: string,
+  projects: Pick<Project, 'id' | 'path'>[],
+  sessions: (projectId: string) => string[] = () => [],
+): string | null {
+  for (const project of projects) {
+    if (sessions(project.id).some((s) => inside(folder, s))) return project.id;
+  }
+  for (const project of projects) {
+    if (project.path && inside(folder, project.path)) return project.id;
+  }
+  for (const project of projects) {
+    if (project.path && folder.includes(`/ava/sessions/${baseName(project.path)}/`)) return project.id;
+  }
+  return null;
+}
+
+/** First seen, per chat: a question keeps its age while it waits. */
+const chatSince = new Map<string, number>();
+
+/** The chats whose agent asks something (a permission), as items: only the UI sees them. */
+export function chatQuestions(
+  states: ReadonlyMap<string, SessionState>,
+  projects: Pick<Project, 'id' | 'path'>[],
+  sessions: (projectId: string) => string[] = () => [],
+  now = Date.now(),
+): InboxItem[] {
+  const out: InboxItem[] = [];
+  for (const [folder, state] of states) {
+    if (!state.asking) {
+      chatSince.delete(folder);
+      continue;
+    }
+    const projectId = projectOfFolder(folder, projects, sessions);
+    if (!projectId) continue;
+    const at = chatSince.get(folder) ?? now;
+    chatSince.set(folder, at);
+    const name = AGENT_NAMES[state.asking];
+    out.push({
+      id: `chat:${folder}`,
+      kind: 'question',
+      projectId,
+      at,
+      taskId: null,
+      taskKey: null,
+      taskTitle: null,
+      who: { name, memberId: null, botId: null, runtime: state.asking },
+      summary: `${name} asks for your permission in its chat`,
+      folder,
+      url: null,
+      messageId: null,
+      snoozedUntil: null,
+    });
+  }
+  return out;
+}

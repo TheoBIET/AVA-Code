@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Gauge,
   GitPullRequest,
+  Inbox,
   LayoutGrid,
   type LucideIcon,
   MessagesSquare,
@@ -30,11 +31,13 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import { useInbox } from '@/lib/inbox';
 import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
 import { keyOf } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
+import type { ProjectActions } from '@/lib/useProjects';
 import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayout';
 import { botOf, useBots } from '@/lib/workforce';
 
@@ -51,6 +54,7 @@ import {
 import { HermesConfiguration } from './HermesView';
 import { HomeDashboard } from './home/HomeDashboard';
 import { HomeContext, type HomeData } from './home/homeData';
+import { InboxView } from './InboxView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { SidebarNav } from './Sidebar';
@@ -72,12 +76,15 @@ type HomeProps = {
   user?: string | null;
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
+  /** The projects' changes, for the inbox's actions (moving a task on, commenting, opening a session). */
+  actions: ProjectActions;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
 };
 
 type HomeTab =
   | 'overview'
+  | 'inbox'
   | 'team'
   | 'automations'
   | 'chat'
@@ -89,6 +96,7 @@ type HomeTab =
 type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
 const HOME_TABS: HomeTabOption[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'automations', label: 'Automations', icon: Workflow },
   { id: 'chat', label: 'Chat', icon: MessagesSquare },
@@ -100,7 +108,8 @@ const HOME_TABS: HomeTabOption[] = [
 ];
 /** Tabs saved before Hermes's tabs were split. */
 const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
-const HOME_TAB_KEY = 'ava.home.tab';
+/** Home's open view, on this Mac: the inbox command (⇧⌘I) sets it before Home shows. */
+export const HOME_TAB_KEY = 'ava.home.tab';
 /** The tabs that show a running Hermes: hidden without one, closed while it starts. */
 const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'hermesJobs', 'logs']);
 
@@ -145,6 +154,8 @@ export function HomeView(props: HomeProps) {
   const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
   const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
   const newProject = commandShortcut('newProject');
+  const inbox = useInbox(props.projects);
+  useCommand('inbox', () => choose('inbox'));
   // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's, and ⌃1…⌃9 to the nth one the sidebar lists.
   useCommand(['nextView', 'previousView', ...VIEW_SLOTS], (id) => {
     const slot = (VIEW_SLOTS as readonly string[]).indexOf(id);
@@ -173,6 +184,8 @@ export function HomeView(props: HomeProps) {
               icon: o.icon,
               current: o.id === shown,
               disabled: o.disabled,
+              count: o.id === 'inbox' && inbox.items.length > 0 ? String(inbox.items.length) : undefined,
+              dot: o.id === 'inbox' && inbox.items.length > 0,
               shortcut: key ? commandShortcut(key) : undefined,
               onClick: () => choose(o.id),
             };
@@ -194,6 +207,7 @@ export function HomeView(props: HomeProps) {
         </Button>
       </TitleBarSlot>
       {shown === 'overview' && <HomeOverview {...props} />}
+      {shown === 'inbox' && <InboxView projects={props.projects} actions={props.actions} onOpen={props.onOpen} />}
       {shown === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
       {waiting && <HermesStarting state={hermes.state} onStarted={hermes.reload} />}
       {!waiting && shown === 'chat' && <HermesChat />}

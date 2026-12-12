@@ -32,6 +32,7 @@ mod github;
 mod hermes;
 mod ide;
 mod imports;
+mod inbox;
 mod inline_edit;
 mod integrations;
 mod launch;
@@ -211,6 +212,8 @@ pub fn run() {
         .plugin(browser::external_links())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // The inbox's notifications, when AVA is not in front.
+        .plugin(tauri_plugin_notification::init())
         // The window opens at the size and place it was closed at.
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -322,6 +325,11 @@ pub fn run() {
             automations::delete_automation,
             automations::run_automation_now,
             events::member_states,
+            inbox::inbox,
+            inbox::inbox_snooze,
+            inbox::inbox_wake,
+            inbox::inbox_dismiss,
+            inbox::inbox_alert,
             lint::lint_file,
             file_ops::create_entry,
             file_ops::rename_entry,

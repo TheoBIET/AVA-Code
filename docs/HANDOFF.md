@@ -26,6 +26,17 @@
   Home (Hermes's cron moved to "Hermes jobs"), `AutomationDialog`, `RunDialog` (transcript). Next: the global chat
   and orchestrator as headless runs, then Hermes's removal.
 
+- "Needs you" inbox (AVA-456): Home › Inbox (⇧⌘I, palette "Open the inbox"), `InboxView.tsx`. `inbox.rs` derives
+  the items, never stores them: sources (`SOURCES`, one function each) read the agents' events (a folder whose last
+  event is `waiting`: a question; `ended` on a task still in progress: stopped or failed), the tasks (in review; a pull
+  request an agent attached), the team's messages (blockers to anyone, anything to `you`) and comments naming `@you`
+  or the GitHub login. Headless runs plug in as one more source. Only `Data::inbox` persists (snoozes, dismissed ids,
+  pruned when their item is gone). The chats' permission prompts join in the UI (`lib/inboxItems.ts`
+  `chatQuestions`). Actions: Decide (Answer/Resume open the session; Accept moves the task on; Resolved tells the bot;
+  Done dismisses), Defer (later today, tomorrow, next week, a time), Redirect (`sendToAgentIn` its terminal, a message
+  to its member, or a task comment); j/k, d/f/r, Enter. `useInboxAlerts` in `App.tsx`: the Dock count
+  (`set_badge_count`) and a macOS notification (`tauri-plugin-notification`, from Rust) for new items while AVA is
+  behind; settings.json `inbox.notifications`, `inbox.dockBadge`. Coral count on Home in the sidebar and rail.
 - Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
   and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
   and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already

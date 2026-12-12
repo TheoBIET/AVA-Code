@@ -59,6 +59,9 @@ pub struct Data {
     /// The built-in automations AVA made once (`consolidation`): a deleted one is not made again.
     #[serde(default)]
     pub builtins_made: Vec<String>,
+    /// The "needs you" inbox: what the user snoozed or dismissed. Its items are derived (`inbox.rs`).
+    #[serde(default)]
+    pub inbox: crate::inbox::InboxState,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
