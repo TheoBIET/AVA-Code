@@ -1224,12 +1224,77 @@ fn hermes_cli(container: &str, args: &[&str]) -> Result<String> {
 /// Whether Hermes has AVA's task boards among its MCP servers (`mcp_servers.ava-boards` in its config.yaml).
 #[tauri::command]
 pub async fn hermes_boards(install: String) -> Result<bool> {
-    crate::github::blocking(move || {
-        Ok(read(&install, "config.yaml").is_some_and(|config| {
-            config.lines().any(|l| l.trim_start().starts_with("ava-boards:")) && config.contains("host.docker.internal")
-        }))
-    })
-    .await
+    crate::github::blocking(move || Ok(read(&install, "config.yaml").is_some_and(|config| boards_connected(&config))))
+        .await
+}
+
+/// Whether a config.yaml has AVA's boards, with AVA's local token.
+fn boards_connected(config: &str) -> bool {
+    has_boards(config) && config.contains(crate::board::token())
+}
+
+fn has_boards(config: &str) -> bool {
+    config.lines().any(|l| l.trim_start().starts_with("ava-boards:")) && config.contains("host.docker.internal")
+}
+
+/// Sets the boards' address and headers in a container's Hermes: its member name, and AVA's local token.
+fn set_boards(container: &str) -> Result<()> {
+    let docker = crate::docker::docker;
+    let url = format!("http://host.docker.internal:{}/mcp", crate::board::PORT);
+    docker(&[
+        "exec",
+        container,
+        "hermes",
+        "config",
+        "set",
+        "mcp_servers.ava-boards.url",
+        &url,
+    ])?;
+    // Hermes says who it is: AVA lets it lead the teams (WF-8) and signs its changes with its name.
+    docker(&[
+        "exec",
+        container,
+        "hermes",
+        "config",
+        "set",
+        &format!("mcp_servers.ava-boards.headers.{}", crate::board::MEMBER_HEADER),
+        crate::bots::HERMES,
+    ])?;
+    // AVA refuses any request without its token.
+    docker(&[
+        "exec",
+        container,
+        "hermes",
+        "config",
+        "set",
+        &format!("mcp_servers.ava-boards.headers.{}", crate::board::TOKEN_HEADER),
+        crate::board::token(),
+    ])?;
+    Ok(())
+}
+
+/// Gives the running Hermes installs that have AVA's boards from before the local token (or with another) the current
+/// one, and restarts them so their gateway reconnects: run at launch. Nothing without Docker or without such a Hermes.
+pub fn migrate_boards_token() {
+    if crate::board::token().is_empty() {
+        return;
+    }
+    let Ok(rows) = crate::docker::docker(&["ps", "--format", "{{json .}}"]) else {
+        return;
+    };
+    for row in rows.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        if !text("Image").starts_with(IMAGE) {
+            continue;
+        }
+        let container = text("Names");
+        let Some(config) = read(&format!("docker:{container}"), "config.yaml") else {
+            continue;
+        };
+        if has_boards(&config) && !boards_connected(&config) && set_boards(&container).is_ok() {
+            let _ = crate::docker::docker(&["restart", &container]);
+        }
+    }
 }
 
 /// Gives Hermes AVA's task boards (or takes them away), then restarts it so its gateway connects: Hermes then sees
@@ -1243,26 +1308,7 @@ pub async fn hermes_connect_boards(install: String, on: bool) -> Result<()> {
     crate::github::blocking(move || {
         let docker = crate::docker::docker;
         if on {
-            let url = format!("http://host.docker.internal:{}/mcp", crate::board::PORT);
-            docker(&[
-                "exec",
-                &container,
-                "hermes",
-                "config",
-                "set",
-                "mcp_servers.ava-boards.url",
-                &url,
-            ])?;
-            // Hermes says who it is: AVA lets it lead the teams (WF-8) and signs its changes with its name.
-            docker(&[
-                "exec",
-                &container,
-                "hermes",
-                "config",
-                "set",
-                &format!("mcp_servers.ava-boards.headers.{}", crate::board::MEMBER_HEADER),
-                crate::bots::HERMES,
-            ])?;
+            set_boards(&container)?;
         } else {
             docker(&[
                 "exec",

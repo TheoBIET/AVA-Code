@@ -382,13 +382,17 @@ pub(crate) fn posted(app: &AppHandle, body: &Value, project: Option<&str>, membe
     );
 }
 
-/// The command a hook runs: it posts its payload to AVA, quietly, and never holds the agent up.
+/// The command a hook runs: it posts its payload to AVA, quietly, and never holds the agent up. The token comes from
+/// AVA's terminal (`AVA_LOCAL_TOKEN`), so it is in no settings file.
 fn hook_command() -> String {
     format!(
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
+         -H \"{header}: ${{{token}:-}}\" \
          --data-binary @- http://127.0.0.1:{port}/events || true",
         project = crate::board::PROJECT_VARIABLE,
+        header = crate::board::TOKEN_HEADER,
+        token = crate::board::TOKEN_VARIABLE,
         port = crate::board::PORT
     )
 }
@@ -415,8 +419,11 @@ pub(crate) fn codex_notify() -> String {
     let script = format!(
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
+         -H \"{header}: ${{{token}:-}}\" \
          --data-binary \"$1\" http://127.0.0.1:{port}/events || true",
         project = crate::board::PROJECT_VARIABLE,
+        header = crate::board::TOKEN_HEADER,
+        token = crate::board::TOKEN_VARIABLE,
         port = crate::board::PORT
     );
     let quoted = serde_json::to_string(&script).unwrap_or_default();
@@ -521,6 +528,9 @@ mod tests {
             .unwrap();
         assert!(command.contains("-m 2") && command.ends_with("|| true"));
         assert!(command.contains("${AVA_PROJECT_ID:-}") && command.contains("${AVA_MEMBER_ID:-}"));
+        // AVA refuses a post without its token.
+        assert!(command.contains("-H \"X-Ava-Token: ${AVA_LOCAL_TOKEN:-}\""));
         assert!(codex_notify().starts_with("notify=[\"sh\", \"-c\", \""));
+        assert!(codex_notify().contains("X-Ava-Token: ${AVA_LOCAL_TOKEN:-}"));
     }
 }

@@ -235,6 +235,7 @@ pub fn run() {
             app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
             app.manage(ide::Ide::start(app.handle().clone()));
+            board::open_token(&dir);
             board::start(app.handle().clone());
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
@@ -251,6 +252,8 @@ pub fn run() {
                 quota::enable_by_default(&store);
                 folders::detect_paths(&store);
                 integrations::forget_claude_servers(&store);
+                // Agents' configs from before AVA's local token get it.
+                board::migrate(&store);
             });
             Ok(())
         })
@@ -449,6 +452,7 @@ pub fn run() {
             ide::ide_diagnostics,
             ide::ide_at_mention,
             board::board_mcp_url,
+            board::board_mcp_header,
             updates::update_check,
             updates::update_install,
             updates::app_releases,

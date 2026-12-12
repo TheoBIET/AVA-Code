@@ -75,15 +75,21 @@ impl AgentCommand {
     }
 }
 
-/// The variables every AVA process gets: the boards know which project an agent works in, which agent it is, which
-/// team member, and Claude Code connects to AVA as its IDE.
+/// The variables every AVA process gets: AVA's local token, the boards know which project an agent works in, which
+/// agent it is, which team member, and Claude Code connects to AVA as its IDE.
 fn ambient_env(
     app: &AppHandle,
     project_id: &str,
     kind: Option<crate::agents::AgentKind>,
     member: Option<&str>,
 ) -> Vec<crate::agents::EnvChange> {
-    let mut env = vec![(crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned()))];
+    let mut env = vec![
+        (
+            crate::board::TOKEN_VARIABLE.to_owned(),
+            Some(crate::board::token().to_owned()),
+        ),
+        (crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned())),
+    ];
     if let Some(kind) = kind {
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
     }
