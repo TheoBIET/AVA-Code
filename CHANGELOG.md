@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.4 (2026-12-12)
+
+### New
+
+- **Code: your VS Code keys**: `keybindings.json` takes VS Code's format (`key`, `command`, `when`, `-command`), with 156 of its commands understood, and every key inside the editor can be changed. Settings › Keyboard: search, changed keys, conflicts, record a key, and Import from VS Code, Cursor or Windsurf (with what AVA has no equivalent for).
+- **Code: VS Code themes**: import one installed in VS Code, Cursor or Windsurf, or a theme's JSON; its colours and syntax highlighting carry over.
+- **Code: tests**: Vitest, Jest, pytest and cargo test are found and listed in the explorer's Tests section; run all, a file or one test (▶ in the gutter), re-run the failed ones, see a failure's message and jump to its line.
+
+### Improved
+
+- **Shared boards never drop your edits**: when the local sync state is missing or out of date (a restored backup, a project joined elsewhere), a field that differs keeps your value and asks: Keep mine or Take the server's; a task the server doesn't have is sent, never deleted. A reorder made offline survives the reconnection.
+
 ## 0.7.0-exp.3 (2026-12-12)
 
 ### New
