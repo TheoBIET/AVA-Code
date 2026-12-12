@@ -12,6 +12,7 @@
     "build:desktop": "tauri build",
     "check-types": "tsc --noEmit",
     "lint": "oxlint",
+    "test": "vitest run",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -75,6 +76,7 @@
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.0",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
   }
 }

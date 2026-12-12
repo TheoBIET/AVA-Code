@@ -27,6 +27,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm check-types
+      - run: pnpm test:ui
       - run: pnpm build
 
   # AVA Code is a Mac app: its backend calls macOS tools (osascript, trash, open).
