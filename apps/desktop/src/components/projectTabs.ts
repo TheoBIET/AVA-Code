@@ -1,4 +1,15 @@
-import { Brain, Building2, FileCode2, LayoutGrid, Plug, Rocket, Sparkles, SquareKanban, Users } from 'lucide-react';
+import {
+  Brain,
+  Building2,
+  FileCode2,
+  LayoutGrid,
+  Plug,
+  Rocket,
+  Sparkles,
+  SquareKanban,
+  Users,
+  Workflow,
+} from 'lucide-react';
 import { useState } from 'react';
 
 import type { Project } from '@/lib/api';
@@ -15,6 +26,7 @@ export type ProjectTab =
   | 'railway'
   | 'cloudflare'
   | 'team'
+  | 'automations'
   | 'code'
   | 'memory'
   | 'skills';
@@ -30,6 +42,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'team', label: 'Team', icon: Users },
+  { id: 'automations', label: 'Automations', icon: Workflow },
   { id: 'skills', label: 'Skills & MCP', icon: Sparkles },
   { id: 'railway', label: 'Railway', icon: RailwayIcon },
   { id: 'cloudflare', label: 'Cloudflare', icon: CloudflareIcon },

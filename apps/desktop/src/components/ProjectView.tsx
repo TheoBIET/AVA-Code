@@ -52,6 +52,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { stepIndex } from '@/lib/viewLayout';
 import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
+import { AutomationsView } from './AutomationsView';
 import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -790,6 +791,11 @@ export function ProjectView({
             {tab === 'skills' && skillsPart === 'mcp' && (
               <ErrorBoundary label="MCP">
                 <McpView project={project} actions={actions} />
+              </ErrorBoundary>
+            )}
+            {tab === 'automations' && (
+              <ErrorBoundary label="The automations">
+                <AutomationsView project={project} />
               </ErrorBoundary>
             )}
             {tab === 'memory' && (

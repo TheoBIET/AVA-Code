@@ -180,6 +180,10 @@ export function sentence({ action, from, to }: Activity, name: (id: string) => s
       return 'archived it';
     case 'restored':
       return 'brought it back';
+    case 'run':
+      return `started a headless run, “${to ?? ''}”`;
+    case 'runEnded':
+      return `finished the run “${from ?? ''}”: ${to ?? ''}`;
     default:
       return action;
   }

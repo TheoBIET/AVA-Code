@@ -60,7 +60,11 @@ import {
   type WatchdogLevel,
   type WatchdogStatus,
   type WatchdogWaiting,
+  type Automation,
+  type AutomationRecord,
+  type Run,
 } from './api';
+import { isScheduled, nextAfter } from './automations';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
@@ -70,6 +74,9 @@ import {
   ICONS,
   SESSIONS,
   sampleAgents,
+  sampleAutomations,
+  sampleRuns,
+  sampleTranscript,
   sampleRailwayUsage,
   sampleFiles,
   sampleAvaProject,
@@ -1076,6 +1083,67 @@ const sampleScm: Scm = {
   ],
   conflicts: [],
 };
+
+let demoAutomations: AutomationRecord[] = sampleAutomations();
+let demoRuns: Run[] = sampleRuns();
+
+/** An automation as listed: when it is due (as automations.rs says it) and its last run. */
+function automationView(automation: AutomationRecord): Automation {
+  const anchor = new Date(automation.lastFired ?? automation.createdAt);
+  const next = automation.enabled && isScheduled(automation.trigger) ? nextAfter(automation.trigger, anchor) : null;
+  return {
+    ...automation,
+    nextRun: next ? Math.max(next.getTime(), Date.now()) : null,
+    lastRun: [...demoRuns].reverse().find((r) => r.automationId === automation.id) ?? null,
+  };
+}
+
+/** A demo run: queued, running a few seconds later, then done with a believable answer. */
+function demoRun(
+  fields: Pick<Run, 'projectId' | 'automationId' | 'taskId' | 'title'>,
+  spec: Automation['action'],
+): Run {
+  const run: Run = {
+    ...fields,
+    id: `run-${Date.now()}`,
+    agent: spec.agent,
+    model: spec.model,
+    place: spec.place,
+    cwd: null,
+    branch: null,
+    status: 'queued',
+    attempt: 1,
+    createdAt: Date.now(),
+    startedAt: null,
+    endedAt: null,
+    prompt: spec.prompt,
+    result: null,
+    error: null,
+    costUsd: null,
+    inputTokens: null,
+    outputTokens: null,
+    turns: null,
+    conversation: null,
+  };
+  demoRuns.push(run);
+  const change = (patch: Partial<Run>) => {
+    demoRuns = demoRuns.map((r) => (r.id === run.id ? { ...r, ...patch } : r));
+  };
+  setTimeout(() => change({ status: 'running', startedAt: Date.now() }), 1200);
+  setTimeout(() => {
+    if (demoRuns.find((r) => r.id === run.id)?.status !== 'running') return;
+    change({
+      status: 'done',
+      endedAt: Date.now(),
+      result: 'Done: nothing needed changing.',
+      costUsd: spec.agent === 'claude' ? 0.21 : null,
+      inputTokens: 48_000,
+      outputTokens: 1_200,
+      turns: 4,
+    });
+  }, 9000);
+  return run;
+}
 
 const sampleBackend: Backend = {
   listProjects: async () => structuredClone(projects),
@@ -2562,6 +2630,55 @@ const sampleBackend: Backend = {
     return watchdogStatus();
   },
   stopAgentProcess: async () => {},
+  listRuns: async (projectId) => demoRuns.filter((r) => projectId === null || r.projectId === projectId).reverse(),
+  startRun: async (projectId, taskId, title, spec) =>
+    demoRun({ projectId, taskId, automationId: null, title: title || 'Run' }, spec),
+  cancelRun: async (id) => {
+    demoRuns = demoRuns.map((r) =>
+      r.id === id && (r.status === 'queued' || r.status === 'running')
+        ? { ...r, status: 'cancelled', endedAt: Date.now() }
+        : r,
+    );
+  },
+  runTranscript: async (id) => {
+    await delay(200);
+    const run = demoRuns.find((r) => r.id === id);
+    if (!run) throw new Error('This run is gone.');
+    return sampleTranscript(run);
+  },
+  listAutomations: async (projectId) =>
+    demoAutomations
+      .filter((a) => projectId === null || a.projectId === projectId)
+      .sort((a, b) => Number(a.projectId !== null) - Number(b.projectId !== null))
+      .map(automationView),
+  saveAutomation: async (input) => {
+    if (!input.name.trim()) throw new Error('Name the automation.');
+    if (!input.action.prompt.trim()) throw new Error('Say what the agent should do.');
+    const existing = input.id ? demoAutomations.find((a) => a.id === input.id) : undefined;
+    const saved: AutomationRecord = existing
+      ? { ...existing, ...input, id: existing.id, name: input.name.trim() }
+      : { ...input, id: `auto-${Date.now()}`, createdAt: Date.now(), lastFired: null, builtin: null };
+    demoAutomations = existing
+      ? demoAutomations.map((a) => (a.id === saved.id ? saved : a))
+      : [...demoAutomations, saved];
+    return saved;
+  },
+  setAutomationEnabled: async (id, enabled) => {
+    demoAutomations = demoAutomations.map((a) =>
+      a.id === id ? { ...a, enabled, lastFired: enabled && !a.enabled ? Date.now() : a.lastFired } : a,
+    );
+  },
+  deleteAutomation: async (id) => {
+    demoAutomations = demoAutomations.filter((a) => a.id !== id);
+  },
+  runAutomationNow: async (id, taskId) => {
+    const automation = demoAutomations.find((a) => a.id === id);
+    if (!automation) throw new Error('This automation is gone.');
+    return demoRun(
+      { projectId: automation.projectId, automationId: id, taskId, title: automation.name },
+      automation.action,
+    );
+  },
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
