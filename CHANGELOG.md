@@ -20,6 +20,10 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.9 (2026-12-12)
+
+- **The companion lets go**: it showed "Needs you" all the time, kept there by an agent's question from long ago, a blocked member, or a member no agent runs any more. It now asks for you only while a chat asks something or a running agent has just asked, and it naps after twenty quiet minutes.
+
 ## 0.6.0-exp.8 (2026-12-12)
 
 - **A cleaner AVA kit**: hoodies reshaped, headphone bands fitted to the head, the astronaut helmet clears the tail, the overalls' straps reach the body; new AirPods Pro and a sage button-down shirt, with their colour swatches in the builder.
