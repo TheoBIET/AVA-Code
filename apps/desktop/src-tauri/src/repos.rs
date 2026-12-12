@@ -119,6 +119,28 @@ pub(crate) fn focus(store: &Store, project_id: &str) -> Result<Focus> {
     })
 }
 
+/// The project's main copy, whatever session is open: the focused repository, else the project's folder.
+pub(crate) fn main_root(store: &Store, project_id: &str) -> Result<PathBuf> {
+    let (path, repo_focus, services) = store
+        .read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .map(|p| (p.path.clone(), p.repo_focus.clone(), p.services.clone()))
+        })
+        .ok_or_else(crate::projects::not_found)?;
+    let roots = roots(path.as_deref(), &services);
+    if let Some(focused) = focused(&roots, repo_focus.as_deref()) {
+        return Ok(focused.path.clone());
+    }
+    let root = PathBuf::from(path.ok_or("Choose the project's folder first.")?);
+    if root.is_dir() {
+        Ok(root)
+    } else {
+        Err(format!("{} does not exist anymore.", root.display()))
+    }
+}
+
 /// Finds the clones of the project's services: the project's folder itself, the folders right below it, and one level
 /// deeper inside those that are not repositories. A clone gone from disk is forgotten. `true` when anything changed.
 pub fn locate(project: &mut Project) -> bool {
