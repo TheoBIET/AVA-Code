@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../api';
 import { watchFolder } from '../folderWatch';
@@ -20,8 +20,13 @@ function message(e: unknown): string {
  * or the first design file when that one does not exist. `files` and `setFile` serve the file picker.
  */
 export function useDesign(projectId: string, requested: string | null = null) {
-  const [files, setFiles] = useState<DesignFile[]>([]);
-  const [picked, setFile] = useState<string | null>(null);
+  // Both are stored with the project they belong to and ignored once `projectId` moves on, so a late list or a choice
+  // from the previous project never leaks into this one.
+  const [listed, setListed] = useState<{ projectId: string; files: DesignFile[] } | null>(null);
+  const [choice, setChoice] = useState<{ projectId: string; file: string | null } | null>(null);
+  const files = useMemo(() => (listed?.projectId === projectId ? listed.files : []), [listed, projectId]);
+  const picked = choice?.projectId === projectId ? choice.file : null;
+  const setFile = useCallback((next: string | null) => setChoice({ projectId, file: next }), [projectId]);
   const file = picked ?? requested;
   const [state, setState] = useState<DesignState | null>(null);
   const [missing, setMissing] = useState(false);
@@ -32,17 +37,19 @@ export function useDesign(projectId: string, requested: string | null = null) {
   const relative = useRef<string | null>(null);
 
   const refreshFiles = useCallback(() => {
-    api.designFiles(projectId).then(setFiles, () => setFiles([]));
+    api.designFiles(projectId).then(
+      (found) => setListed({ projectId, files: found }),
+      () => setListed({ projectId, files: [] }),
+    );
   }, [projectId]);
   useEffect(() => {
-    setFile(null);
     refreshFiles();
   }, [refreshFiles]);
   // Without a choice, the default file; when it does not exist but others do, the first of them.
   useEffect(() => {
     if (file === null && files.length > 0 && !files.some((f) => f.relative === DEFAULT_FILE))
       setFile(files[0]?.relative ?? null);
-  }, [file, files]);
+  }, [file, files, setFile]);
 
   useEffect(() => {
     let live = true;
