@@ -294,7 +294,8 @@ fn move_node(
     let old_parent = node.parent.clone();
     let mut undo = vec![Change::Put { node: node.clone() }];
 
-    // Check the target before changing anything. The page only matters for a move to the top level.
+    // Check the target before changing anything. The page only matters for a move to the top level; without one,
+    // the node stays on the page it is on now.
     let page_at = match parent {
         Some(target) => {
             frame_mut(doc, target)?;
@@ -305,7 +306,10 @@ fn move_node(
             }
             0
         }
-        None => page_index(doc, page)?,
+        None => match current_page(doc, id) {
+            Some(at) if page.is_none() => at,
+            _ => page_index(doc, page)?,
+        },
     };
 
     undo.push(detach(doc, id, old_parent.as_deref())?);
@@ -375,6 +379,12 @@ fn page_index(doc: &Doc, page: Option<&str>) -> Result<usize, String> {
             .position(|p| p.id == page)
             .ok_or_else(|| format!("Page \"{page}\" does not exist.")),
     }
+}
+
+/// The position of the page that holds `id`, through the screen that contains it.
+fn current_page(doc: &Doc, id: &str) -> Option<usize> {
+    let screen = doc.screen_of(id)?;
+    doc.pages.iter().position(|p| p.children.iter().any(|c| c == screen))
 }
 
 /// Inserts at `index`, or appends when it is `None` or past the end.
@@ -563,6 +573,55 @@ mod tests {
         assert_eq!(next.pages[0].children, ["s", "f"]);
         assert_eq!(next.nodes["f"].parent, None);
         assert_eq!(next.nodes["s"].children, ["t"]);
+    }
+
+    /// Two pages: `p1` with screen `a`, `p2` with screens `b` (holding a rect `r`) and `c`.
+    fn two_pages() -> Doc {
+        let mut d = Doc::new();
+        d.pages[0].children = vec!["a".into()];
+        d.pages.push(Page {
+            id: "p2".into(),
+            name: "Two".into(),
+            children: vec!["b".into(), "c".into()],
+        });
+        d.nodes = serde_json::from_value(json!({
+            "a": { "id": "a", "type": "frame" },
+            "b": { "id": "b", "type": "frame", "children": ["r"] },
+            "r": { "id": "r", "type": "rect", "parent": "b" },
+            "c": { "id": "c", "type": "frame" }
+        }))
+        .unwrap();
+        d.validate().unwrap();
+        d
+    }
+
+    #[test]
+    fn reorder_a_screen_on_a_second_page() {
+        let next = apply_and_check_undo(&two_pages(), &[mv("c", None, Some(0))]);
+        assert_eq!(next.pages[0].children, ["a"]);
+        assert_eq!(next.pages[1].children, ["c", "b"]);
+    }
+
+    #[test]
+    fn unnest_on_a_second_page_stays_there() {
+        let next = apply_and_check_undo(&two_pages(), &[mv("r", None, None)]);
+        assert_eq!(next.pages[0].children, ["a"]);
+        assert_eq!(next.pages[1].children, ["b", "c", "r"]);
+        assert!(next.nodes["b"].children.is_empty());
+        assert_eq!(next.nodes["r"].parent, None);
+    }
+
+    #[test]
+    fn move_between_pages_with_a_page() {
+        let change = Change::Move {
+            id: "c".into(),
+            parent: None,
+            page: Some("page-1".into()),
+            index: Some(0),
+        };
+        let next = apply_and_check_undo(&two_pages(), &[change]);
+        assert_eq!(next.pages[0].children, ["c", "a"]);
+        assert_eq!(next.pages[1].children, ["b"]);
     }
 
     #[test]
