@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.3 (2026-12-12)
+
+### New
+
+- **CI on the board**: the checks of an agent's pull request show on its task card (a dot on the PR chip: running, passing, failing; "Ready to merge" once it passes in review), in the task (each check, with its link) and on the session in the sidebar. AVA asks GitHub through `gh`, more often while checks run, rarely once settled, and barely while AVA is behind.
+- **Failures go back to the agent**: a failing pull request lands in the inbox with **Fix it**, which sends the failing step's log to the agent's terminal, or starts it headless on the PR's branch. An automation "When CI fails on a task's pull request" does it on its own, at most 3 times per commit.
+- **Code: git in the gutter**: change bars where the file differs; click one for its diff with Stage and Revert, ⌥F5 to the next change. Source control's diff stages or reverts a change, or selected lines.
+- **Code: history**: the open file's Timeline, who changed the line at the end of the cursor's line (`git.blame.inline`), and a commit graph in Source control.
+- **Code: merge editor**: current, result and incoming side by side, an arrow per block, Mark resolved.
+- **Code: Outline** of the open file's symbols in the explorer.
+
 ## 0.7.0-exp.2 (2026-12-12)
 
 ### Breaking
