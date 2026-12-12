@@ -144,9 +144,16 @@ type NavItem = {
    * the ones that match and scrolls to the one picked.
    */
   settings: string[];
-  /** Galleries and tables get the whole width; forms keep a readable column. */
-  wide?: boolean;
+  /**
+   * Forms flow in two columns when the page is wide enough, sections side by side; galleries, tables and charts keep
+   * the one column of the whole width.
+   */
+  columns?: boolean;
 };
+
+/** Sections side by side once the page has the room (a container query on the scroll area); `Section wide` spans both. */
+const PAGE_COLUMNS =
+  'flex flex-col gap-8 @4xl:block @4xl:columns-2 @4xl:gap-x-10 @4xl:*:mb-8 @4xl:*:break-inside-avoid @4xl:[&>[data-span]]:[column-span:all] @4xl:[&>[data-span]:not(:first-child)]:pt-8';
 
 /** The pages, in the order people look for them, as Orca sorts its own. */
 const NAV: { group: string; items: NavItem[] }[] = [
@@ -155,6 +162,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       {
         id: 'general',
+        columns: true,
         label: 'General',
         detail: `Where your settings live, keeping this ${MACHINE} awake, and the access AVA needs.`,
         icon: Settings2,
@@ -176,7 +184,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
         ),
         icon: Palette,
         keywords: 'look',
-        wide: true,
         settings: [
           'Theme|dark light mode colours colors system',
           `When ${SYSTEM} is light|preferred theme`,
@@ -201,7 +208,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
         detail: 'The pet in the corner, and the ones your agents bring.',
         icon: PawPrint,
         keywords: 'pet petdex buddy mascot',
-        wide: true,
         settings: [
           'Show the companion|pet corner',
           'Size',
@@ -215,7 +221,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
         detail: 'Every command and its keys. Saved in keybindings.json.',
         icon: Keyboard,
         keywords: 'keybindings hotkeys keys keyboard',
-        wide: true,
         settings: ['Keyboard shortcuts|keybindings.json'],
       },
     ],
@@ -239,6 +244,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'sessions',
+        columns: true,
         label: 'Sessions',
         detail: 'What agents may do without asking, when they wait for resources, and what happens after a crash.',
         icon: SquareTerminal,
@@ -263,7 +269,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
         detail: 'What the agents spent, from their own logs, at API prices.',
         icon: ChartColumn,
         keywords: 'tokens spend cost limits quota money',
-        wide: true,
         settings: [],
       },
       {
@@ -281,6 +286,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       {
         id: 'editor',
+        columns: true,
         label: 'Editor',
         detail: 'The Code tab: saving, indentation, what the editor shows.',
         icon: Code2,
@@ -314,6 +320,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'ai',
+        columns: true,
         label: 'AI completion',
         detail: 'Suggestions as you type and inline edits, and where they come from.',
         icon: Sparkles,
@@ -333,6 +340,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'terminal',
+        columns: true,
         label: 'Terminal',
         detail: "Font, cursor, shell and keys of AVA's terminals.",
         icon: SquareTerminal,
@@ -355,6 +363,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'git',
+        columns: true,
         label: 'Git',
         detail: 'Fetching, and commit messages written by an agent.',
         icon: GitCommitHorizontal,
@@ -373,11 +382,11 @@ const NAV: { group: string; items: NavItem[] }[] = [
         detail: 'The emoji each kind of commit starts with.',
         icon: Smile,
         keywords: 'emoji commit convention reference',
-        wide: true,
         settings: [],
       },
       {
         id: 'browser',
+        columns: true,
         label: 'Browser',
         detail: "The built-in browser's home page, search and links.",
         icon: Globe,
@@ -386,6 +395,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'simulator',
+        columns: true,
         label: 'Simulator',
         detail: 'iOS and Android simulators beside the code.',
         icon: Smartphone,
@@ -401,6 +411,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'dictation',
+        columns: true,
         label: 'Dictation',
         detail: `Speech to text on this ${MACHINE}, with whisper.cpp.`,
         icon: Mic,
@@ -419,11 +430,11 @@ const NAV: { group: string; items: NavItem[] }[] = [
         icon: Plug,
         keywords:
           'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens hermes',
-        wide: true,
         settings: [],
       },
       {
         id: 'accounts',
+        columns: true,
         label: 'GitHub',
         detail: 'The GitHub account AVA uses, through the GitHub CLI.',
         icon: GitHubIcon,
@@ -432,6 +443,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'railway',
+        columns: true,
         label: 'Railway',
         detail: 'Railway projects linked to yours, for deploys.',
         icon: RailwayIcon,
@@ -440,6 +452,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       },
       {
         id: 'discord',
+        columns: true,
         label: 'Discord',
         detail: 'What Discord shows while you work.',
         icon: DiscordIcon,
@@ -459,6 +472,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       {
         id: 'updates',
+        columns: true,
         label: 'Updates',
         detail: 'How AVA updates itself, and from which channel.',
         icon: Download,
@@ -600,6 +614,7 @@ export function SettingsModal({
           items: [
             {
               id: 'project' as const,
+              columns: true,
               label: chosen.name,
               detail: 'Defaults for this project: its agent, accounts, permissions and commit messages.',
               icon: FolderCog,
@@ -620,7 +635,6 @@ export function SettingsModal({
               detail: 'The services this project connects to, and their keys.',
               icon: Plug,
               keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens hermes`,
-              wide: true,
               settings: [],
             },
             {
@@ -756,9 +770,12 @@ export function SettingsModal({
               <X className="size-4" />
             </IconButton>
           </header>
-          <div key={`${section}:${inProject ? chosenId : ''}`} className="min-h-0 flex-1 animate-enter overflow-y-auto">
+          <div
+            key={`${section}:${inProject ? chosenId : ''}`}
+            className="@container min-h-0 flex-1 animate-enter overflow-y-auto"
+          >
             {/* A hair of room at the top, so a selected card's ring is never cut. */}
-            <div className={`flex flex-col gap-8 px-8 pt-1 pb-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
+            <div className={`px-8 pt-1 pb-8 ${current?.columns ? PAGE_COLUMNS : 'flex flex-col gap-8'}`}>
               {section === 'project' && chosen && (
                 <ProjectSettingsPage
                   project={chosen}

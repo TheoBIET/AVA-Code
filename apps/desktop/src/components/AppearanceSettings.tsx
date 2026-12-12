@@ -58,7 +58,7 @@ export function AppearanceSettings() {
         title="Theme"
         detail="Light, dark, or whichever macOS is in. An editor theme replaces AVA's own colours."
       >
-        <div role="radiogroup" aria-label="Theme" className="grid max-w-3xl grid-cols-3 gap-3">
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-3">
           {MODES.map((mode) => (
             <ModeCard
               key={mode.id}
@@ -69,7 +69,7 @@ export function AppearanceSettings() {
           ))}
         </div>
         {appearance.theme === 'system' && (
-          <Card narrow>
+          <Card>
             <Row label={`When ${SYSTEM} is light`} detail="The theme System shows in the day.">
               <PreferredTheme
                 label={`When ${SYSTEM} is light`}
@@ -110,7 +110,7 @@ export function AppearanceSettings() {
         </div>
       </Section>
 
-      <div className="flex max-w-3xl flex-col gap-8">
+      <div className="flex flex-col gap-8">
         <Section title="Interface" detail="Accent, the project's light, glass and how tightly rows are packed.">
           <Card>
             <Row label="Accent" detail="Primary actions, focus and selection. The first is the theme's own.">
@@ -369,8 +369,11 @@ function ModeCard({ mode, selected, onSelect }: { mode: Mode; selected: boolean;
 export function SettingsFileBanner({ path, error }: { path: string | null; error: string | null }) {
   return (
     <div
-      className={`flex items-center gap-3 rounded-lg border px-3.5 py-3 ${
-        error ? 'border-danger/50 bg-danger/5' : 'border-border bg-window'
+      data-span=""
+      className={`flex items-center gap-3 rounded-plate px-3.5 py-3 ${
+        error
+          ? 'bg-danger/5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-danger)_50%,transparent)]'
+          : 'bg-plate-2 shadow-[inset_0_0_0_1px_var(--color-border)]'
       }`}
     >
       <FileJson className={`size-5 shrink-0 ${error ? 'text-danger' : 'text-muted'}`} />
@@ -492,7 +495,7 @@ function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
   const presets = all ? kit.presets : kit.presets.slice(0, SHOWN);
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex max-w-3xl items-center gap-5 rounded-plate bg-panel p-4 shadow-[inset_0_0_0_1px_var(--color-border)]">
+      <div className="flex items-center gap-5 rounded-plate bg-panel p-4 shadow-[inset_0_0_0_1px_var(--color-border)]">
         <AvaIconImage recipe={avaRecipeOf(selected)} className="-m-2 size-28" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-xs text-muted">In the Dock</span>
@@ -628,7 +631,7 @@ function GeneratedIcons({
         </div>
       )}
       <form
-        className="flex max-w-3xl items-center gap-2"
+        className="flex items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void generate();

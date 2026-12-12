@@ -237,6 +237,7 @@ export function SessionSettings() {
     <>
       <Section
         title="Permissions"
+        wide
         detail="What an agent may do in a session without asking you first. A project can override these in its own settings."
       >
         <PermissionHeading kind="claude" />
