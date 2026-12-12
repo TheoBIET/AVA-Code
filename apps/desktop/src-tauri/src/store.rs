@@ -269,6 +269,9 @@ pub struct Store {
     generation: AtomicU64,
     /// The day (`YYYY-MM-DD`) of the newest backup.
     backed_up: Mutex<String>,
+    /// The file could not be read at launch and came back from a backup (or started empty): older than what other
+    /// files say of it, such as the shared boards' mirrors.
+    restored: bool,
     /// Woken after every save and reload, for a loop that waits on changes (the automations' scheduler).
     changed: Condvar,
     changed_lock: Mutex<()>,
@@ -313,10 +316,14 @@ impl Store {
     /// kept aside and the newest backup that reads is loaded instead; a file a newer AVA wrote in a shape this one
     /// cannot read stops it, rather than losing what it holds.
     pub fn open(path: PathBuf) -> io::Result<Self> {
+        let mut restored = false;
         let mut data = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(data) => data,
-                Err(err) if err.is_syntax() || err.is_eof() => recover(&path, &err)?,
+                Err(err) if err.is_syntax() || err.is_eof() => {
+                    restored = true;
+                    recover(&path, &err)?
+                }
                 Err(err) => return Err(io::Error::other(err)),
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => Data::default(),
@@ -329,6 +336,7 @@ impl Store {
             data: Mutex::new(data),
             generation: AtomicU64::new(0),
             backed_up: Mutex::new(String::new()),
+            restored,
             changed: Condvar::new(),
             changed_lock: Mutex::new(()),
         };
@@ -339,6 +347,11 @@ impl Store {
     /// The app data folder the file is in.
     pub fn dir(&self) -> PathBuf {
         self.path.parent().map(PathBuf::from).unwrap_or_default()
+    }
+
+    /// The file came back from a backup at launch.
+    pub fn restored(&self) -> bool {
+        self.restored
     }
 
     /// Changes with every save and reload.

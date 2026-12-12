@@ -669,14 +669,16 @@ export type SharedState = {
   collectsUsage: boolean;
 };
 
-/** A task's change the sync server refused for good. */
+/** A task's change the sync server refused for good, or fields changed here and on the server alike (a conflict). */
 export type RefusedChange = {
   taskId: string;
   title: string;
-  /** The fields that were sent. */
+  /** The fields that were sent, or that conflict. */
   fields: string[];
-  /** The server's message. */
+  /** The server's message, or what the server has for a conflict. */
   why: string;
+  /** Kept here and not sent until the user picks a side (`resolveSharedConflict`). */
+  conflict: boolean;
 };
 
 export type PendingJoin = { server: string; id: string; at: number };
@@ -1725,6 +1727,8 @@ export type Backend = CloudflareBackend & {
   setSharedAutoAccept: (projectId: string, on: boolean) => Promise<void>;
   forceRelease: (projectId: string, taskId: string) => Promise<void>;
   leaveShared: (projectId: string) => Promise<void>;
+  /** Settles a conflict (or all with no task): the local values go to the server, or the server's replace them. */
+  resolveSharedConflict: (projectId: string, taskId: string | null, keepMine: boolean) => Promise<void>;
   boardAccess: () => Promise<BoardAccess>;
   setBoardAccess: (access: BoardAccess) => Promise<BoardAccess>;
   /** AVA's own skills (`/draft`, the board, the memory), and whether Claude Code and Codex have them. */
@@ -2171,6 +2175,8 @@ const tauriBackend: Backend = {
   setSharedAutoAccept: (projectId, on) => invoke('set_shared_auto_accept', { projectId, on }),
   forceRelease: (projectId, taskId) => invoke('force_release', { projectId, taskId }),
   leaveShared: (projectId) => invoke('leave_shared', { projectId }),
+  resolveSharedConflict: (projectId, taskId, keepMine) =>
+    invoke('resolve_shared_conflict', { projectId, taskId, keepMine }),
   boardAccess: () => invoke('board_access'),
   setBoardAccess: (access) => invoke('set_board_access', { access }),
   avaSkills: () => invoke('ava_skills'),

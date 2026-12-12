@@ -50,7 +50,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     }
     // Online, but something to know: changes the server refused, or a join that came without a folder.
     const notice = shared?.online ? (shared.error ?? shared.warning) : null;
-    if (notice) return <Notice text={notice} refused={shared?.refused ?? []} />;
+    if (notice) return <Notice projectId={project.id} text={notice} refused={shared?.refused ?? []} />;
     if (shared?.online && shared.role === 'viewer')
       return (
         <Line icon={<Eye className="size-4 shrink-0 text-muted" />}>
@@ -97,9 +97,23 @@ function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-/** Something to know about an online board; the changes the server refused, each with why, under "Details". */
-function Notice({ text, refused }: { text: string; refused: RefusedChange[] }) {
+/**
+ * Something to know about an online board; the changes the server refused, each with why, under "Details". A conflict
+ * (changed here and on the server while AVA had lost track of what it sent) waits for the user to pick a side.
+ */
+function Notice({ projectId, text, refused }: { projectId: string; text: string; refused: RefusedChange[] }) {
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const conflicts = refused.filter((change) => change.conflict).length;
+  async function resolve(taskId: string | null, keepMine: boolean) {
+    setError(null);
+    try {
+      await api.resolveSharedConflict(projectId, taskId, keepMine);
+      refreshShared(projectId);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
   return (
     <div role="status" className="border-b border-border bg-panel px-4 py-2 text-[13px]">
       <div className="flex items-center gap-2">
@@ -113,15 +127,39 @@ function Notice({ text, refused }: { text: string; refused: RefusedChange[] }) {
       </div>
       {open && refused.length > 0 && (
         <ul className="mt-1.5 flex flex-col gap-1.5 pb-1 pl-6">
+          {conflicts > 1 && (
+            <li className="flex items-center gap-1">
+              <span className="text-muted">All {conflicts} conflicts:</span>
+              <Button variant="ghost" onClick={() => void resolve(null, true)}>
+                Keep mine
+              </Button>
+              <Button variant="ghost" onClick={() => void resolve(null, false)}>
+                Take the server’s
+              </Button>
+            </li>
+          )}
           {refused.map((change) => (
-            <li key={change.taskId} className="min-w-0">
-              <div className="truncate">
-                <span className="font-medium">{change.title || 'Untitled task'}</span>
-                <span className="text-muted"> · {change.fields.join(', ')}</span>
+            <li key={`${change.conflict ? 'conflict' : 'refused'} ${change.taskId}`} className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1">
+                <div className="min-w-0 truncate">
+                  <span className="font-medium">{change.title || 'Untitled task'}</span>
+                  <span className="text-muted"> · {change.fields.join(', ')}</span>
+                </div>
+                {change.conflict && (
+                  <div className="ml-auto flex shrink-0 items-center">
+                    <Button variant="ghost" onClick={() => void resolve(change.taskId, true)}>
+                      Keep mine
+                    </Button>
+                    <Button variant="ghost" onClick={() => void resolve(change.taskId, false)}>
+                      Take the server’s
+                    </Button>
+                  </div>
+                )}
               </div>
               <div className="text-muted">{change.why}</div>
             </li>
           ))}
+          {error && <li className="text-danger">{error}</li>}
         </ul>
       )}
     </div>
