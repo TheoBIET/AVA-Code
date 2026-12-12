@@ -82,6 +82,9 @@ const atLaunch = (() => {
       // A broken entry: forgotten.
     }
   }
+  // Read once: each open project writes its own again while it runs. Left in place, a project not opened this time
+  // would offer the same agents at every launch, long after they were dismissed.
+  for (const projectId of new Set(found.map((a) => a.projectId))) localStorage.removeItem(PREFIX + projectId);
   const updated = localStorage.getItem(UPDATED);
   const crashed = localStorage.getItem(CLEAN) !== '1' && !updated;
   const stopped = Number(localStorage.getItem(STOPPED) ?? 0);

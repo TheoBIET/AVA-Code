@@ -32,8 +32,8 @@
   on its task in its own session without switching the user's. A task given by Hermes or the orchestrator starts the
   member too, unless it already has a tab open. Each project with a folder has an **orchestrator** session: a
   terminal on main, `AVA_MEMBER_ID=orchestrator` (`Caller::orchestrator`, `bots::ORCHESTRATOR`), Claude in
-  `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it opens with the project
-  (`sessions.openOnProjectOpen`), comes back when closed, is not resumed after a restart (a fresh one starts), reads
+  `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it no longer opens by itself with the project (removed
+  2026-12-12: it left agents to resume in projects the user never opened) and is not resumed after a restart, reads
   the messages to it and to Hermes in its project, and writes to other boards as the links ("who writes where") allow.
   A card shows a member **stopped before finishing** when its session ended while its task is still in progress. A member cannot move a task to done
   unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says

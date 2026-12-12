@@ -87,10 +87,6 @@ type ViewProps = Props & {
 // The 3D room is heavy: its own chunk, loaded when Team first shows it.
 const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.RoomView })));
 
-const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
-/** The projects that got their default agent session since AVA started. */
-const startedProjects = new Set<string>();
-
 export function ProjectView({
   project,
   actions,
@@ -398,49 +394,6 @@ export function ProjectView({
     return onRuns(drain);
   }, [project.id]);
 
-  // The project's orchestrator: an agent on main that leads its board and team (start_member, assignments), with every
-  // permission. It runs as `orchestrator` (AVA_MEMBER_ID): the boards know it, and AVA gives it its role.
-  const orchestratorKind: AgentKind = agentSetting === 'codex' ? 'codex' : 'claude';
-  function startOrchestrator() {
-    if (!project.path) return;
-    const args = agentArgs(orchestratorKind, orchestratorKind === 'claude' ? 'bypassPermissions' : 'full-auto');
-    const launch = orchestratorKind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
-    // On main, whichever session is on screen.
-    editorState.openTerminal(
-      launch.args,
-      'Orchestrator',
-      project.path,
-      orchestratorKind,
-      project.path,
-      launch.conversation,
-      ORCHESTRATOR,
-    );
-  }
-
-  // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its orchestrator, on main,
-  // and it comes back when its tab is closed. In a background project too (a member an agent started there).
-  const openOnStart = own(OPEN_ON_START_KEY, useSettingValue(OPEN_ON_START_KEY)) !== false;
-  const orchestrated = useRef(false);
-  // Opened, its tab not there yet: not opened twice.
-  const opening = useRef(false);
-  const hasOrchestrator = editorState.tabs.some((t) => t.member === ORCHESTRATOR);
-  useEffect(() => {
-    if (!openOnStart || agentSetting === 'none' || !project.path) return;
-    if (hasOrchestrator) {
-      orchestrated.current = true;
-      opening.current = false;
-      return;
-    }
-    if (opening.current) return;
-    if (orchestrated.current || !startedProjects.has(project.id)) {
-      startedProjects.add(project.id);
-      orchestrated.current = true;
-      opening.current = true;
-      startOrchestrator();
-    }
-    // When it is missing; with the settings of that moment.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasOrchestrator, openOnStart, agentSetting, project.id, project.path]);
   // The agents at work, written down so a crash or a restart can resume them.
   useEffect(() => {
     recordLive(
