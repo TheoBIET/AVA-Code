@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod change;
+pub mod codegen;
 pub mod diff;
 pub mod docs;
 pub mod model;
@@ -158,6 +159,27 @@ pub async fn design_repo_tokens(
     with_designs(app, move |_, designs| {
         let theme_files = designs.open(&path).map(|s| s.doc.theme_files).unwrap_or_default();
         Ok(tokens::read_repo_tokens(&root, &theme_files))
+    })
+    .await
+}
+
+/// A node of the design as code: React + Tailwind or HTML. `node` is the node's id, a screen or anything inside one;
+/// the code uses the repository's own Tailwind colour classes where the design's tokens map to them.
+#[tauri::command]
+pub async fn design_code(
+    app: AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    file: Option<String>,
+    node: String,
+    format: codegen::Format,
+) -> Result<String> {
+    let root = ui_root(&store, &project_id)?;
+    let path = file_path(&root, file.as_deref())?;
+    with_designs(app, move |_, designs| {
+        let doc = designs.open(&path)?.doc;
+        let repo = tokens::read_repo_tokens(&root, &doc.theme_files);
+        codegen::generate(&doc, &node, &repo, format)
     })
     .await
 }
