@@ -668,7 +668,7 @@ export function SettingsModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-black/25 p-[max(24px,4vh)_max(24px,4vw)] backdrop-blur-[6px] dark:bg-black/45 ${leaving ? 'animate-fade-out' : 'animate-fade'}`}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-[max(24px,4vh)_max(24px,4vw)] backdrop-blur-[6px] dark:bg-black/45 ${leaving ? 'animate-fade-out' : 'animate-fade'}`}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
       {/* A glass sheet: the pages on the glass, the chosen one on an opaque plate inside it. */}
@@ -676,7 +676,7 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className={`glass relative mx-auto flex size-full max-w-[1040px] gap-2 rounded-sheet p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
+        className={`glass relative flex size-full max-h-[860px] max-w-[1280px] gap-2 rounded-sheet p-2 ${leaving ? 'animate-sheet-out' : 'animate-sheet'}`}
       >
         <nav aria-label="Settings sections" className="flex w-[232px] shrink-0 flex-col gap-1.5 px-0.5 pt-1.5">
           <div className="relative flex h-[30px] items-center rounded-control bg-well shadow-[inset_0_0_0_1px_var(--color-border)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">

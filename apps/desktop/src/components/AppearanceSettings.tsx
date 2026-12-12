@@ -11,7 +11,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { type IconBackground, api } from '@/lib/api';
 import {
@@ -27,7 +27,7 @@ import {
   zoom,
 } from '@/lib/appearance';
 import { type AppIconChoice, GALLERY_ICONS, rememberBackgrounds } from '@/lib/appIcon';
-import { DEFAULT_ICON, KIT, avaRecipeOf, choiceKey, pictureChoice } from '@/lib/avaIcon';
+import { type AvaPreset, DEFAULT_ICON, KIT, avaRecipeOf, choiceKey, pictureChoice } from '@/lib/avaIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { isMac, SYSTEM } from '@/lib/platform';
@@ -54,8 +54,11 @@ export function AppearanceSettings() {
 
   return (
     <>
-      <div className="flex flex-col gap-3.5">
-        <div role="radiogroup" aria-label="Theme" data-setting="Theme" className="grid grid-cols-3 gap-3">
+      <Section
+        title="Theme"
+        detail="Light, dark, or whichever macOS is in. An editor theme replaces AVA's own colours."
+      >
+        <div role="radiogroup" aria-label="Theme" className="grid max-w-3xl grid-cols-3 gap-3">
           {MODES.map((mode) => (
             <ModeCard
               key={mode.id}
@@ -65,154 +68,170 @@ export function AppearanceSettings() {
             />
           ))}
         </div>
-        <Card>
-          {appearance.theme === 'system' && (
-            <>
-              <Row label={`When ${SYSTEM} is light`} detail="The theme System shows in the day.">
-                <PreferredTheme
-                  label={`When ${SYSTEM} is light`}
-                  scheme="light"
-                  value={appearance.lightTheme}
-                  onChange={(lightTheme) => set({ lightTheme })}
-                />
-              </Row>
-              <Row label={`When ${SYSTEM} is dark`} detail="And the one it shows at night.">
-                <PreferredTheme
-                  label={`When ${SYSTEM} is dark`}
-                  scheme="dark"
-                  value={appearance.darkTheme}
-                  onChange={(darkTheme) => set({ darkTheme })}
-                />
-              </Row>
-            </>
-          )}
-          <Row label="Accent" detail="Primary actions, focus and selection. The first is the theme's own.">
-            <div role="radiogroup" aria-label="Accent" className="flex items-center gap-2">
-              {ACCENTS.map((accent) => {
-                const on = appearance.accent === accent.id;
-                return (
-                  <button
-                    key={accent.id || 'theme'}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    aria-label={accent.id ? accent.name : 'The theme’s own'}
-                    title={accent.id ? accent.name : 'The theme’s own'}
-                    onClick={() => set({ accent: accent.id })}
-                    style={{
-                      background: accent.id ? accent.color : themeAccent,
-                      color: accent.id ? accent.color : themeAccent,
-                    }}
-                    className={`size-5 rounded-full transition-transform duration-[160ms] ease-spring hover:scale-110 ${
-                      on
-                        ? 'shadow-[0_0_0_2px_var(--color-panel),0_0_0_3.5px_currentColor]'
-                        : 'shadow-[inset_0_0_0_1px_rgb(0_0_0/0.1)]'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </Row>
-          <Row label="Project light" detail="The window takes a soft wash of the current project's colour.">
-            <Toggle
-              label="Project light"
-              on={appearance.projectLight}
-              onChange={(projectLight) => set({ projectLight })}
-            />
-          </Row>
-          {isMac && (
-            <Row
-              label="Translucency"
-              detail="Glass behind the sidebar, menus and this sheet. Solid when macOS reduces transparency."
-            >
-              <Tabs
-                label="Translucency"
-                value={appearance.translucency}
-                options={TRANSLUCENCY}
-                onChange={(translucency) => set({ translucency })}
+        {appearance.theme === 'system' && (
+          <Card narrow>
+            <Row label={`When ${SYSTEM} is light`} detail="The theme System shows in the day.">
+              <PreferredTheme
+                label={`When ${SYSTEM} is light`}
+                scheme="light"
+                value={appearance.lightTheme}
+                onChange={(lightTheme) => set({ lightTheme })}
               />
             </Row>
-          )}
-          <Row label="Density" detail="Compact fits more rows in the explorer and in settings.">
-            <Tabs
-              label="Density"
-              value={appearance.density}
-              options={DENSITY}
-              onChange={(density) => set({ density })}
-            />
-          </Row>
-        </Card>
-        <Card>
-          <Row label="Interface font" detail="Hover a font in the list to preview it.">
-            <FontPicker kind="ui" value={appearance.uiFont} onChange={(uiFont) => set({ uiFont })} />
-          </Row>
-          <Row label="Code font" detail="The Code tab, terminals and wherever code shows.">
-            <FontPicker kind="code" value={appearance.codeFont} onChange={(codeFont) => set({ codeFont })} />
-          </Row>
-          <Row label="Text size" detail="Everything grows or shrinks with it. The default is 13 px.">
-            <Stepper
-              label="text size"
-              value={appearance.textSize}
-              min={11}
-              max={18}
-              step={1}
-              onChange={(textSize) => set({ textSize })}
-            />
-          </Row>
-          <Row label="Code size">
-            <Stepper
-              label="code size"
-              value={appearance.codeSize}
-              min={10}
-              max={20}
-              step={0.5}
-              onChange={(codeSize) => set({ codeSize })}
-            />
-          </Row>
-          <Row label="Ligatures" detail="Draws => and != as single symbols, in fonts that have them.">
-            <Toggle label="Ligatures" on={appearance.ligatures} onChange={(ligatures) => set({ ligatures })} />
-          </Row>
-          <Row
-            label="Zoom"
-            detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} resets to 100%.`}
+            <Row label={`When ${SYSTEM} is dark`} detail="And the one it shows at night.">
+              <PreferredTheme
+                label={`When ${SYSTEM} is dark`}
+                scheme="dark"
+                value={appearance.darkTheme}
+                onChange={(darkTheme) => set({ darkTheme })}
+              />
+            </Row>
+          </Card>
+        )}
+        <div className="@container flex flex-col gap-2.5 pt-1">
+          <h4 data-setting="Editor themes" className="text-xs font-medium text-muted">
+            Editor themes
+          </h4>
+          <div
+            role="radiogroup"
+            aria-label="Editor themes"
+            className="grid grid-cols-4 gap-2 @[800px]:grid-cols-9 @md:grid-cols-6"
           >
-            <span className="inline-flex items-center rounded-control shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
-              <IconButton label="Zoom out" className="[&_svg]:size-3.5!" onClick={() => zoom(-1)}>
-                <Minus />
-              </IconButton>
-              <span className="min-w-12 text-center tabular-nums">{Math.round(appearance.zoom * 100)}%</span>
-              <IconButton label="Zoom in" className="[&_svg]:size-3.5!" onClick={() => zoom(1)}>
-                <Plus />
-              </IconButton>
-            </span>
-          </Row>
-        </Card>
-        <div className="flex items-center gap-3">
-          <p className="min-w-0 flex-1 truncate rounded-control bg-plate-2 px-3.5 py-2.5 font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
-            {'const done = tasks.filter((t) => t.status !== "todo"); // => 0x1F'}
-          </p>
-          <Button onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}>
-            Reset fonts and sizes
-          </Button>
-        </div>
-      </div>
-
-      <Section
-        title="Editor themes"
-        detail="The colours of a popular editor theme, code included, in place of AVA's light or dark."
-      >
-        <div role="radiogroup" aria-label="Editor themes" className="grid grid-cols-3 gap-2.5 lg:grid-cols-4">
-          {THEMES.filter((theme) => !MODES.some((mode) => mode.id === theme.id)).map((theme) => (
-            <ThemeCard
-              key={theme.id}
-              name={theme.name}
-              swatch={theme.swatch}
-              selected={appearance.theme === theme.id}
-              onSelect={() => set({ theme: theme.id })}
-            />
-          ))}
+            {THEMES.filter((theme) => !MODES.some((mode) => mode.id === theme.id)).map((theme) => (
+              <ThemeCard
+                key={theme.id}
+                name={theme.name}
+                swatch={theme.swatch}
+                selected={appearance.theme === theme.id}
+                onSelect={() => set({ theme: theme.id })}
+              />
+            ))}
+          </div>
         </div>
       </Section>
+
+      <div className="flex max-w-3xl flex-col gap-8">
+        <Section title="Interface" detail="Accent, the project's light, glass and how tightly rows are packed.">
+          <Card>
+            <Row label="Accent" detail="Primary actions, focus and selection. The first is the theme's own.">
+              <div role="radiogroup" aria-label="Accent" className="flex items-center gap-2">
+                {ACCENTS.map((accent) => {
+                  const on = appearance.accent === accent.id;
+                  return (
+                    <button
+                      key={accent.id || 'theme'}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      aria-label={accent.id ? accent.name : 'The theme’s own'}
+                      title={accent.id ? accent.name : 'The theme’s own'}
+                      onClick={() => set({ accent: accent.id })}
+                      style={{
+                        background: accent.id ? accent.color : themeAccent,
+                        color: accent.id ? accent.color : themeAccent,
+                      }}
+                      className={`size-5 rounded-full transition-transform duration-[160ms] ease-spring hover:scale-110 ${
+                        on
+                          ? 'shadow-[0_0_0_2px_var(--color-panel),0_0_0_3.5px_currentColor]'
+                          : 'shadow-[inset_0_0_0_1px_rgb(0_0_0/0.1)]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </Row>
+            <Row label="Project light" detail="The window takes a soft wash of the current project's colour.">
+              <Toggle
+                label="Project light"
+                on={appearance.projectLight}
+                onChange={(projectLight) => set({ projectLight })}
+              />
+            </Row>
+            {isMac && (
+              <Row
+                label="Translucency"
+                detail="Glass behind the sidebar, menus and this sheet. Solid when macOS reduces transparency."
+              >
+                <Tabs
+                  label="Translucency"
+                  value={appearance.translucency}
+                  options={TRANSLUCENCY}
+                  onChange={(translucency) => set({ translucency })}
+                />
+              </Row>
+            )}
+            <Row label="Density" detail="Compact fits more rows in the explorer and in settings.">
+              <Tabs
+                label="Density"
+                value={appearance.density}
+                options={DENSITY}
+                onChange={(density) => set({ density })}
+              />
+            </Row>
+          </Card>
+        </Section>
+
+        <Section
+          title="Fonts and size"
+          detail="The interface and code fonts, how big text is and how far the window zooms."
+          action={
+            <Button
+              onClick={() => resetAppearance(['uiFont', 'codeFont', 'textSize', 'codeSize', 'ligatures', 'zoom'])}
+            >
+              Reset
+            </Button>
+          }
+        >
+          <Card>
+            <Row label="Interface font" detail="Hover a font in the list to preview it.">
+              <FontPicker kind="ui" value={appearance.uiFont} onChange={(uiFont) => set({ uiFont })} />
+            </Row>
+            <Row label="Code font" detail="The Code tab, terminals and wherever code shows.">
+              <FontPicker kind="code" value={appearance.codeFont} onChange={(codeFont) => set({ codeFont })} />
+            </Row>
+            <Row label="Text size" detail="Everything grows or shrinks with it. The default is 13 px.">
+              <Stepper
+                label="text size"
+                value={appearance.textSize}
+                min={11}
+                max={18}
+                step={1}
+                onChange={(textSize) => set({ textSize })}
+              />
+            </Row>
+            <Row label="Code size">
+              <Stepper
+                label="code size"
+                value={appearance.codeSize}
+                min={10}
+                max={20}
+                step={0.5}
+                onChange={(codeSize) => set({ codeSize })}
+              />
+            </Row>
+            <Row label="Ligatures" detail="Draws => and != as single symbols, in fonts that have them.">
+              <Toggle label="Ligatures" on={appearance.ligatures} onChange={(ligatures) => set({ ligatures })} />
+            </Row>
+            <Row
+              label="Zoom"
+              detail={`${shortcutLabel('mod+=')} zooms in, ${shortcutLabel('mod+-')} zooms out, ${shortcutLabel('mod+0')} resets to 100%.`}
+            >
+              <span className="inline-flex items-center rounded-control shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+                <IconButton label="Zoom out" className="[&_svg]:size-3.5!" onClick={() => zoom(-1)}>
+                  <Minus />
+                </IconButton>
+                <span className="min-w-12 text-center tabular-nums">{Math.round(appearance.zoom * 100)}%</span>
+                <IconButton label="Zoom in" className="[&_svg]:size-3.5!" onClick={() => zoom(1)}>
+                  <Plus />
+                </IconButton>
+              </span>
+            </Row>
+          </Card>
+          <p className="truncate rounded-control bg-plate-2 px-3.5 py-2.5 font-mono text-[length:var(--ava-code-size)] text-muted [font-variant-ligatures:var(--ava-code-ligatures)]">
+            {'const done = tasks.filter((t) => t.status !== "todo"); // => 0x1F'}
+          </p>
+        </Section>
+      </div>
 
       {isMac && (
         <Section
@@ -226,20 +245,15 @@ export function AppearanceSettings() {
   );
 }
 
-/** The app icon: AVA's presets and builder; the gallery's pictures and your own backgrounds get AVA on top. */
+/** The app icon: the one in use, AVA's presets, then the gallery's pictures and your own backgrounds with AVA on top. */
 function AppIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (choice: AppIconChoice) => void }) {
   const isSelected = (choice: AppIconChoice) => choiceKey(choice) === choiceKey(selected);
   return (
-    <>
+    <div className="@container flex flex-col gap-7">
       <AvaIcons selected={selected} onSelect={onSelect} />
       {/* The gallery's pictures, AVA standing on each. */}
-      <div className="flex flex-col gap-3">
-        <h3 className="text-[13px] font-medium">Gallery</h3>
-        <div
-          role="radiogroup"
-          aria-label="Gallery app icons"
-          className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
-        >
+      <SubSection title="Gallery" detail="Pictures with AVA standing on them.">
+        <div role="radiogroup" aria-label="Gallery app icons" className={ICON_GRID}>
           {GALLERY_ICONS.map((icon) => {
             const choice = pictureChoice(icon.id);
             return (
@@ -254,9 +268,25 @@ function AppIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
             );
           })}
         </div>
-      </div>
+      </SubSection>
       <GeneratedIcons selected={selected} onSelect={onSelect} />
-    </>
+    </div>
+  );
+}
+
+/** Icons 8 across: the 48 presets and 24 gallery pictures fill whole rows. */
+const ICON_GRID = 'grid grid-cols-4 gap-y-4 @md:grid-cols-8';
+
+/** A titled part of a section: a heading with its line, then what it holds. */
+function SubSection({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 border-t border-border pt-5">
+      <div className="flex flex-col gap-0.5" data-setting={title}>
+        <h4 className="text-[13px] font-medium">{title}</h4>
+        {detail && <p className="max-w-[65ch] text-xs text-muted">{detail}</p>}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -309,7 +339,7 @@ function ModeCard({ mode, selected, onSelect }: { mode: Mode; selected: boolean;
       <span
         aria-hidden="true"
         style={{ background: grounds[mode.ground] }}
-        className={`flex h-28 w-full gap-1.5 rounded-plate p-[7px] transition-shadow duration-[120ms] ${
+        className={`flex h-24 w-full gap-1.5 rounded-plate p-[7px] transition-shadow duration-[120ms] ${
           selected
             ? 'shadow-[0_0_0_2px_var(--color-panel),0_0_0_4px_var(--color-accent)]'
             : 'shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:shadow-[inset_0_0_0_1px_var(--color-faint)]'
@@ -381,28 +411,28 @@ function ThemeCard({
       role="radio"
       aria-checked={selected}
       onClick={onSelect}
-      className={`flex flex-col gap-2 rounded-plate border p-1.5 text-left transition-colors duration-[120ms] ${
+      className={`flex flex-col gap-1.5 rounded-control border p-1 text-left transition-colors duration-[120ms] ${
         selected ? 'border-accent ring-1 ring-accent' : 'border-border hover:border-border-strong'
       }`}
     >
       <span
         aria-hidden="true"
-        className="relative flex h-14 overflow-hidden rounded-[7px] border border-black/10"
+        className="relative flex h-9 overflow-hidden rounded-[5px] border border-black/10"
         style={{ background }}
       >
         <span
           className="w-1/4 border-r border-black/10"
           style={{ background: `color-mix(in srgb, ${text} 6%, ${background})` }}
         />
-        <span className="flex flex-1 flex-col justify-center gap-1.5 px-2">
-          <span className="h-1 w-3/4 rounded-full" style={{ background: text, opacity: 0.8 }} />
-          <span className="h-1 w-1/2 rounded-full" style={{ background: text, opacity: 0.4 }} />
-          <span className="h-1.5 w-6 rounded-full" style={{ background: accent }} />
+        <span className="flex flex-1 flex-col justify-center gap-1 px-1.5">
+          <span className="h-[3px] w-3/4 rounded-full" style={{ background: text, opacity: 0.8 }} />
+          <span className="h-[3px] w-1/2 rounded-full" style={{ background: text, opacity: 0.4 }} />
+          <span className="h-1 w-4 rounded-full" style={{ background: accent }} />
         </span>
       </span>
-      <span className="flex items-center justify-between gap-1 px-0.5 pb-0.5 text-xs">
+      <span className="flex items-center justify-between gap-1 px-0.5 pb-0.5 text-[11.5px]">
         <span className="truncate">{name}</span>
-        {selected && <Check className="size-3.5 shrink-0 text-accent" />}
+        {selected && <Check className="size-3 shrink-0 text-accent" />}
       </span>
     </button>
   );
@@ -451,49 +481,65 @@ function PreferredTheme({
 }
 
 /**
- * AVA the character as the app icon: the presets, and Customize to put one together a part at a time. A recipe that
- * matches no preset shows first, as Custom.
+ * AVA the character as the app icon: the one in use, big, with Customize to put one together a part at a time, then
+ * the presets (the first rows, the rest on demand). A recipe that matches no preset is called Custom.
  */
 function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (choice: AppIconChoice) => void }) {
   const [building, setBuilding] = useState(false);
   const kit = KIT;
+  const picked = kit.presets.findIndex((p) => p.id === selected);
+  const [all, setAll] = useState(picked >= SHOWN);
+  const presets = all ? kit.presets : kit.presets.slice(0, SHOWN);
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <h3 className="flex-1 text-[13px] font-medium">AVA</h3>
-        {!building && (
-          <Button onClick={() => setBuilding(true)}>
-            <Palette />
-            Customize
-          </Button>
-        )}
+    <div className="flex flex-col gap-5">
+      <div className="flex max-w-3xl items-center gap-5 rounded-plate bg-panel p-4 shadow-[inset_0_0_0_1px_var(--color-border)]">
+        <AvaIconImage recipe={avaRecipeOf(selected)} className="-m-2 size-28" />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-xs text-muted">In the Dock</span>
+          <span className="truncate text-[15px] font-semibold">{iconName(kit.presets, selected)}</span>
+          <span className="text-[13px] text-muted">Pick a preset below, or build your own.</span>
+        </div>
+        <Button onClick={() => setBuilding(true)}>
+          <Palette />
+          Customize
+        </Button>
       </div>
       {building && (
         <AppIconBuilder kit={kit} current={selected} onApply={onSelect} onClose={() => setBuilding(false)} />
       )}
-      <div
-        role="radiogroup"
-        aria-label="AVA app icons"
-        className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
-      >
-        {typeof selected !== 'string' && (
-          <IconChoice name="Custom" selected onSelect={() => setBuilding(true)}>
-            <AvaIconImage recipe={selected} className="size-20" />
-          </IconChoice>
+      <SubSection title="Presets" detail={`${kit.presets.length} ready-made AVAs.`}>
+        <div role="radiogroup" aria-label="AVA app icons" className={ICON_GRID}>
+          {presets.map((preset) => (
+            <IconChoice
+              key={preset.id}
+              name={preset.label}
+              selected={selected === preset.id}
+              onSelect={() => onSelect(preset.id)}
+            >
+              <ChoiceImage choice={preset.id} className="size-20" />
+            </IconChoice>
+          ))}
+        </div>
+        {kit.presets.length > SHOWN && (
+          <Button variant="ghost" className="-ml-2 self-start" onClick={() => setAll(!all)}>
+            {all ? 'Show fewer' : `Show all ${kit.presets.length}`}
+          </Button>
         )}
-        {kit.presets.map((preset) => (
-          <IconChoice
-            key={preset.id}
-            name={preset.label}
-            selected={selected === preset.id}
-            onSelect={() => onSelect(preset.id)}
-          >
-            <ChoiceImage choice={preset.id} className="size-20" />
-          </IconChoice>
-        ))}
-      </div>
+      </SubSection>
     </div>
   );
+}
+
+/** Presets shown before "Show all": two rows. */
+const SHOWN = 16;
+
+/** What to call the icon in use. */
+function iconName(presets: AvaPreset[], choice: AppIconChoice): string {
+  if (typeof choice !== 'string') return 'Custom AVA';
+  const preset = presets.find((p) => p.id === choice);
+  if (preset) return preset.label;
+  if (choice.startsWith('bg:')) return 'Your own background';
+  return `AVA on ${GALLERY_ICONS.find((i) => i.id === choice)?.name ?? 'a picture'}`;
 }
 
 /** Grounds Codex generates from a description, with AVA over them: only when asked, it takes a minute. */
@@ -550,22 +596,15 @@ function GeneratedIcons({
   }
 
   return (
-    <div className="flex w-full flex-col gap-3 border-t border-border pt-4">
-      <div className="flex flex-col gap-1">
-        <span className="text-[13px] font-medium">Your own background</span>
-        <span className="text-[13px] text-muted">
-          Describe a background and Codex draws it on your Codex account, with AVA on top. It takes about a minute.
-        </span>
-      </div>
+    <SubSection
+      title="Your own background"
+      detail="Describe a background and Codex draws it on your Codex account, with AVA on top. It takes about a minute."
+    >
       {(list.length > 0 || busy) && (
-        <div
-          role="radiogroup"
-          aria-label="Generated app icons"
-          className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
-        >
+        <div role="radiogroup" aria-label="Generated app icons" className={ICON_GRID}>
           {busy && (
             // Where the new icon will land, AVA thinking while Codex draws.
-            <div role="status" className="flex w-[72px] flex-col items-center gap-1.5 text-xs text-faint">
+            <div role="status" className="mx-auto flex w-[72px] flex-col items-center gap-1.5 text-xs text-faint">
               <span className="grid size-16 place-items-center rounded-[15px] bg-plate-2 shadow-[inset_0_0_0_1px_var(--color-border)]">
                 <AvaBot animation="thinking" size={44} />
               </span>
@@ -589,7 +628,7 @@ function GeneratedIcons({
         </div>
       )}
       <form
-        className="flex items-center gap-2"
+        className="flex max-w-3xl items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void generate();
@@ -608,6 +647,6 @@ function GeneratedIcons({
           {busy ? 'Generating…' : 'Generate'}
         </Button>
       </form>
-    </div>
+    </SubSection>
   );
 }
