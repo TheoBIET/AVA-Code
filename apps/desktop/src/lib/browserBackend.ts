@@ -52,6 +52,8 @@ import {
   type BotInput,
   type FoundBot,
   type TeamMessage,
+  type Inbox,
+  type InboxItem,
   type Companion,
   type PendingJoin,
   type SharedState,
@@ -70,6 +72,7 @@ import {
   ICONS,
   SESSIONS,
   sampleAgents,
+  sampleInbox,
   sampleRailwayUsage,
   sampleFiles,
   sampleAvaProject,
@@ -254,6 +257,44 @@ let projects: Project[] = withTeams([
 let bots: Bot[] = sampleBots();
 let messages: TeamMessage[] = sampleMessages();
 const events = sampleEvents();
+
+// The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
+const inboxItems: InboxItem[] = sampleInbox();
+const inboxDismissed = new Set<string>();
+const inboxSnoozed = new Map<string, number>(
+  inboxItems.flatMap((i) => (i.snoozedUntil ? [[i.id, i.snoozedUntil] as const] : [])),
+);
+
+/** The sample items as the backend arranges them: task keys and titles from the projects, snoozed ones aside. */
+function sampleInboxNow(): Inbox {
+  const now = Date.now();
+  const filled = inboxItems
+    .filter((i) => !inboxDismissed.has(i.id))
+    .map((i) => {
+      const project = projects.find((p) => p.id === i.projectId);
+      const task = project?.tasks.find((t) => t.id === i.taskId);
+      const until = inboxSnoozed.get(i.id) ?? null;
+      return {
+        ...i,
+        taskKey: task?.number && project?.key ? `${project.key}-${task.number}` : null,
+        taskTitle: task?.title ?? null,
+        snoozedUntil: until !== null && until > now ? until : null,
+      };
+    })
+    // A review the user accepted (the task moved on) leaves, as in the app.
+    .filter((i) => {
+      if (i.kind !== 'review' || !i.id.startsWith('review:')) return true;
+      const task = projects.find((p) => p.id === i.projectId)?.tasks.find((t) => t.id === i.taskId);
+      return task?.status === 'inReview';
+    })
+    .sort((a, b) => b.at - a.at);
+  return structuredClone({
+    items: filled.filter((i) => i.snoozedUntil === null),
+    snoozed: filled
+      .filter((i) => i.snoozedUntil !== null)
+      .sort((a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0)),
+  });
+}
 
 // The demo's Developer works through a loop (editing, testing, shipping, a rest), so the project's room shows it
 // walking from its desk to the lab, the launch pad and the dormitory.
@@ -2168,6 +2209,21 @@ const sampleBackend: Backend = {
       .filter((e) => (!projectId || e.projectId === projectId) && (!memberId || e.memberId === memberId))
       .slice(-limit),
   memberStates: async () => deriveStates(events),
+  inbox: async () => sampleInboxNow(),
+  inboxSnooze: async (id, until) => {
+    inboxSnoozed.set(id, until);
+    return sampleInboxNow();
+  },
+  inboxWake: async (id) => {
+    inboxSnoozed.delete(id);
+    return sampleInboxNow();
+  },
+  inboxDismiss: async (id) => {
+    inboxSnoozed.delete(id);
+    inboxDismissed.add(id);
+    return sampleInboxNow();
+  },
+  inboxAlert: async () => {},
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);

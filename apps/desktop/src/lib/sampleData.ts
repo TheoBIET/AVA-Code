@@ -2,7 +2,18 @@
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
-import type { Banner, Project, RailwayUsage, Repo, Service, Session, Task, TaskPriority, TaskStatus } from './api';
+import type {
+  Banner,
+  InboxItem,
+  Project,
+  RailwayUsage,
+  Repo,
+  Service,
+  Session,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from './api';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -1024,4 +1035,145 @@ export function sampleRailwayUsage(staging: boolean): RailwayUsage {
       { kind: 'disk', used: 3600, cost: 0.01, estimated: 13400, estimatedCost: 0.05 },
     ],
   };
+}
+
+/**
+ * What waits on Jules across Halden's projects, as the inbox derives it in the app: agents asking, a blocker, reviews,
+ * a run that failed, mentions. The same story as the sample events and messages; the task keys and titles are filled
+ * from the projects. The last one is snoozed until tomorrow morning.
+ */
+export function sampleInbox(): InboxItem[] {
+  const minute = 60_000;
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  const item = (
+    id: string,
+    kind: InboxItem['kind'],
+    projectId: string,
+    taskId: string | null,
+    ago: number,
+    summary: string,
+    extra: Partial<InboxItem> = {},
+  ): InboxItem => ({
+    id,
+    kind,
+    projectId,
+    at: Date.now() - ago,
+    taskId,
+    taskKey: null,
+    taskTitle: null,
+    who: null,
+    summary,
+    folder: null,
+    url: null,
+    messageId: null,
+    snoozedUntil: null,
+    ...extra,
+  });
+  const member = (name: string, memberId: string, botId: string) => ({
+    name,
+    memberId,
+    botId,
+    runtime: 'claude' as const,
+  });
+  const agent = (runtime: 'claude' | 'codex') => ({
+    name: runtime === 'claude' ? 'Claude Code' : 'Codex',
+    memberId: null,
+    botId: null,
+    runtime,
+  });
+  const person = (name: string) => ({ name, memberId: null, botId: null, runtime: null });
+  return [
+    item(
+      'question:qa-tax',
+      'question',
+      'sample-checkout',
+      't6',
+      minute,
+      'Claude needs your permission to use Bash: pnpm playwright test tax',
+      {
+        who: member('QA Engineer', 'm-qa', 'bot-qa'),
+        folder: `${SESSIONS}/halden-store/tax-per-country`,
+      },
+    ),
+    item(
+      'question:refunds-migrate',
+      'question',
+      'sample-checkout',
+      't3',
+      12 * minute,
+      'Codex asks to run pnpm db:migrate on the staging database',
+      {
+        who: agent('codex'),
+        folder: `${SESSIONS}/halden-store/partial-refunds`,
+      },
+    ),
+    item(
+      'message:msg4',
+      'blocker',
+      'sample-checkout',
+      't3',
+      25 * minute,
+      'Partial refunds need the back office role refunds:write, which only you can grant in Stripe',
+      {
+        who: member('Payments Specialist', 'm-pay', 'bot-payments'),
+        messageId: 'msg4',
+      },
+    ),
+    item(
+      'message:apple-pay-domain',
+      'mention',
+      'sample-checkout',
+      't1b',
+      38 * minute,
+      'The Apple Pay domain file is on staging: can you register it in Stripe for production?',
+      {
+        who: member('Developer', 'm-dev', 'bot-dev'),
+      },
+    ),
+    item(
+      'stopped:sync-endpoint',
+      'stopped',
+      'sample-tidewater',
+      'm-t1',
+      52 * minute,
+      'Failed before finishing (exit code 1)',
+      {
+        who: agent('codex'),
+        folder: `${SESSIONS}/bookings-api/sync-endpoint`,
+      },
+    ),
+    item('review:t2', 'review', 'sample-checkout', 't2', 2 * 60 * minute, 'Pull request #88 is ready for review', {
+      who: member('Payments Specialist', 'm-pay', 'bot-payments'),
+      url: 'https://github.com/halden/payments-api/pull/88',
+    }),
+    item(
+      'mention:paypal',
+      'mention',
+      'sample-checkout',
+      't9',
+      3 * 60 * minute,
+      '@jules the PayPal fallback needs your call before Friday: Germany only, or every country?',
+      {
+        who: person('mara-lindqvist'),
+      },
+    ),
+    item(
+      'review:m-t2',
+      'review',
+      'sample-tidewater',
+      'm-t2',
+      5 * 60 * minute,
+      'Ready for review: the chart reads the tide API once a day',
+      {
+        who: agent('claude'),
+      },
+    ),
+    item('pr:r-t1', 'review', 'sample-relay', 'r-t1', 7 * 60 * minute, 'Opened pull request #214', {
+      who: agent('codex'),
+      url: 'https://github.com/halden/relay/pull/214',
+      snoozedUntil: tomorrow.getTime(),
+    }),
+  ];
 }

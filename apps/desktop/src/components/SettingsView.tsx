@@ -256,6 +256,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Claude Code permissions',
           'Codex permissions|approvals sandbox',
           'Play a sound when an agent finishes|chime notification sound',
+          'Notify me when something needs me|inbox notifications macos alert',
+          'Count on the Dock icon|inbox badge dock',
           'Resource watchdog|cpu memory ram swap queue overload',
           'Hold agent starts when resources run short|watchdog queue',
           'Most agents at once|concurrent limit max',

@@ -55,6 +55,8 @@ fn defaults() -> Value {
         "browser.searchEngine": "duckduckgo",
         "browser.openTerminalLinks": "builtin",
         "watchdog.enabled": true,
+        "inbox.notifications": true,
+        "inbox.dockBadge": true,
         "zoom": 1
     })
 }

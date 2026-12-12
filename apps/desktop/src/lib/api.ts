@@ -833,6 +833,42 @@ export type AgentEvent = {
   to: string | null;
 };
 
+/** What an inbox item asks of the user (`inbox.rs`). */
+export type InboxKind = 'question' | 'stopped' | 'review' | 'blocker' | 'mention';
+
+/** Who an inbox item comes from: a member (its bot's face), a plain agent, Hermes or a person. */
+export type InboxWho = {
+  name: string;
+  memberId: string | null;
+  botId: string | null;
+  runtime: AgentKind | null;
+};
+
+/** Something across the projects that waits on the user: derived from the agents' events, tasks and messages. */
+export type InboxItem = {
+  id: string;
+  kind: InboxKind;
+  projectId: string;
+  /** When it arrived, in milliseconds. */
+  at: number;
+  taskId: string | null;
+  taskKey: string | null;
+  taskTitle: string | null;
+  who: InboxWho | null;
+  /** What it needs, in one line. */
+  summary: string;
+  /** Where the agent works: a session's worktree, or the project's folder. */
+  folder: string | null;
+  /** A pull request to review. */
+  url: string | null;
+  messageId: string | null;
+  /** On a snoozed item: when it comes back. */
+  snoozedUntil: number | null;
+};
+
+/** What waits now, newest first, and what is snoozed, soonest back first. */
+export type Inbox = { items: InboxItem[]; snoozed: InboxItem[] };
+
 export type MemberState = { state: Presence; last: AgentEvent | null; running: number };
 
 /** A member's memory folders in the vault. */
@@ -1934,6 +1970,16 @@ export type Backend = CloudflareBackend & {
   /** Where a member's memory is in the vault; null without a vault. */
   memberMemory: (projectId: string, memberId: string) => Promise<MemberMemory | null>;
   agentEvents: (projectId: string | null, memberId: string | null, limit?: number) => Promise<AgentEvent[]>;
+  /** The "needs you" inbox across the projects. */
+  inbox: () => Promise<Inbox>;
+  /** Puts an item aside until `until` (milliseconds). */
+  inboxSnooze: (id: string, until: number) => Promise<Inbox>;
+  /** Brings a snoozed item back now. */
+  inboxWake: (id: string) => Promise<Inbox>;
+  /** Done with an item: it leaves the inbox for good. */
+  inboxDismiss: (id: string) => Promise<Inbox>;
+  /** The count on the Dock icon, and a macOS notification when a title is given. */
+  inboxAlert: (count: number, title: string | null, body: string | null) => Promise<void>;
   memberStates: () => Promise<Record<string, MemberState>>;
   projectSessions: (projectId: string) => Promise<ProjectSessions>;
   /** Creates the branch and its worktree, then starts the agent in it if one is given; resolves to its id. */
@@ -2334,6 +2380,11 @@ const tauriBackend: Backend = {
   readMessages: (projectId) => invoke('read_messages', { projectId }),
   memberMemory: (projectId, memberId) => invoke('member_memory', { projectId, memberId }),
   agentEvents: (projectId, memberId, limit) => invoke('agent_events', { projectId, memberId, limit }),
+  inbox: () => invoke('inbox'),
+  inboxSnooze: (id, until) => invoke('inbox_snooze', { id, until }),
+  inboxWake: (id) => invoke('inbox_wake', { id }),
+  inboxDismiss: (id) => invoke('inbox_dismiss', { id }),
+  inboxAlert: (count, title, body) => invoke('inbox_alert', { count, title, body }),
   memberStates: () => invoke('member_states'),
   projectSessions: (projectId) => invoke('project_sessions', { projectId }),
   createSession: (projectId, session) => invoke('create_session', { projectId, ...session }),

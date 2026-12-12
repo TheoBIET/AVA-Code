@@ -76,6 +76,20 @@ export function sendToTerminal(tab: string, text: string): boolean {
   return send !== undefined;
 }
 
+/** The agent terminals open, by tab: the folder each agent works in. */
+const agentTabs = new Map<string, string>();
+
+/** Whether an agent has a terminal open in `workspace` (a session's folder, or the project's). */
+export function hasAgentIn(workspace: string): boolean {
+  return [...agentTabs.values()].includes(workspace);
+}
+
+/** Sends a message to the agent working in `workspace`, as `sendToTerminal` does: false when none has a terminal. */
+export function sendToAgentIn(workspace: string, text: string): boolean {
+  const tab = [...agentTabs.entries()].find(([, folder]) => folder === workspace)?.[0];
+  return tab !== undefined && sendToTerminal(tab, text);
+}
+
 /** The terminal last focused, for the palette's terminal commands. */
 let focusedTerminal: { clear: () => void; find: () => void } | null = null;
 
@@ -416,6 +430,7 @@ export function TerminalPane({
       if (event instanceof CustomEvent && typeof event.detail === 'string') terminal.paste(event.detail);
     };
     root.addEventListener(DICTATION_EVENT, dictated);
+    if (tab && agent && workspace) agentTabs.set(tab, workspace);
     if (tab)
       inputs.set(tab, (text) => {
         // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
@@ -458,6 +473,7 @@ export function TerminalPane({
       input.dispose();
       root.removeEventListener(DICTATION_EVENT, dictated);
       if (tab) inputs.delete(tab);
+      if (tab) agentTabs.delete(tab);
       void exits.then((stop) => stop());
       if (id.current !== null) void terminalClose(id.current);
       terminal.dispose();

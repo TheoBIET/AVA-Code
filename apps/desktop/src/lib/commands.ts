@@ -18,6 +18,7 @@ export type CommandId =
   | 'quickOpen'
   | 'commands'
   | 'home'
+  | 'inbox'
   | 'settings'
   | 'profile'
   | 'newProject'
@@ -159,6 +160,7 @@ export const COMMANDS: Command[] = [
   { id: 'quickOpen', label: 'Go to file…', group: 'Files', keys: ['mod+p'] },
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
   { id: 'home', label: 'Go to Home', group: 'General', keys: ['mod+shift+h'] },
+  { id: 'inbox', label: 'Open the inbox: what needs you', group: 'General', keys: ['mod+shift+i'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
   { id: 'sendToClaude', label: 'Mention the selection in Claude Code', group: 'Editor', keys: ['mod+alt+k'] },
   { id: 'openKeybindings', label: 'Edit keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },

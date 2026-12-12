@@ -49,6 +49,9 @@ pub struct Data {
     /// Claude Code's user-scope servers that older versions wrote for global integrations are taken out.
     #[serde(default)]
     pub claude_servers_migrated: bool,
+    /// The "needs you" inbox: what the user snoozed or dismissed. Its items are derived (`inbox.rs`).
+    #[serde(default)]
+    pub inbox: crate::inbox::InboxState,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]

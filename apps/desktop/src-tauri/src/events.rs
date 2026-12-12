@@ -123,7 +123,8 @@ impl Events {
         event
     }
 
-    fn list(&self) -> Vec<AgentEvent> {
+    /// Every event kept, oldest first.
+    pub(crate) fn list(&self) -> Vec<AgentEvent> {
         self.inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
