@@ -1,4 +1,3 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   ArrowDownUp,
   Cpu,
@@ -22,6 +21,7 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
+import { openExternal } from '@/lib/externalLinks';
 import { notify } from '@/lib/notify';
 import { duration, isFailure, statusOf } from '@/lib/railway';
 import { timeAgo } from '@/lib/time';
@@ -217,7 +217,7 @@ export function RailwayPanel({
             <button
               key={domain}
               type="button"
-              onClick={() => void openUrl(`https://${domain}`).catch(() => {})}
+              onClick={() => openExternal(`https://${domain}`)}
               className="flex min-w-0 items-center gap-1.5 text-left text-[13px] text-muted hover:text-foreground"
             >
               <span className="truncate">{domain}</span>

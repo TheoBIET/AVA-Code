@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
+use crate::logging::LogErr;
 use crate::user_settings::SettingsPath;
 
 type Result<T> = std::result::Result<T, String>;
@@ -694,11 +695,11 @@ fn recreate(container: &str, args: &[String]) -> Result<()> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     if let Err(error) = docker(&refs) {
         let _ = docker(&["rm", "-f", container]);
-        let _ = docker(&["rename", &previous, container]);
-        let _ = docker(&["start", container]);
+        docker(&["rename", &previous, container]).log_err(format!("could not put {container} back"));
+        docker(&["start", container]).log_err(format!("could not restart {container}"));
         return Err(format!("The new container did not start, the old one is back: {error}"));
     }
-    let _ = docker(&["rm", &previous]);
+    docker(&["rm", &previous]).log_err(format!("could not remove {previous}"));
     Ok(())
 }
 

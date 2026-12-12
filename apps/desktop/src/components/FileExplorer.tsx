@@ -48,7 +48,7 @@ import {
   useState,
 } from 'react';
 
-import { type FileEntry, type GitStatus, type Project, api, errorMessage } from '@/lib/api';
+import { type FileEntry, type GitStatus, type Project, api, errorMessage, logUiError } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { DockerIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
@@ -265,7 +265,10 @@ export function FileExplorer({
     api
       .gitStatus(project.id)
       .then(setStatus)
-      .catch(() => setStatus(null));
+      .catch((e: unknown) => {
+        logUiError(`Couldn’t read the git status: ${errorMessage(e)}`);
+        setStatus(null);
+      });
   }, [root, expanded, load, project.id]);
 
   // The first listing, and again when the folder changes.

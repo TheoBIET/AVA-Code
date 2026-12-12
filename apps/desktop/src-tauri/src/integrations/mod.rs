@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::logging::LogErr;
 use crate::store::{Data, Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
@@ -131,7 +132,7 @@ fn file_delete(path: &std::path::Path, account: &str) {
     let _lock = CONFIG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = read_config(path);
     if config.integrations.remove(account).is_some() {
-        let _ = write_config(path, &config);
+        write_config(path, &config).log_err("could not remove an integration's key");
     }
 }
 
@@ -146,7 +147,7 @@ fn keychain_get(account: &str) -> Option<String> {
         return Some(value);
     }
     let old = old_keychain_take(account)?;
-    let _ = file_set(&path, account, &old);
+    file_set(&path, account, &old).log_err("could not move an integration's key out of the keychain");
     Some(old)
 }
 
@@ -476,12 +477,14 @@ pub(crate) fn forget_claude_servers(store: &Store) {
                 None => command.env_remove(key),
             };
         }
+        // Best effort: the server may not be in Claude Code's list.
         let _ = command.output();
     }
-    let _ = store.write(|d| {
+    let saved = store.write(|d| {
         d.claude_servers_migrated = true;
         Ok::<_, String>(())
     });
+    saved.log_err("could not save the MCP servers' migration");
 }
 
 /// Asks macOS whether the Mac's owner is there: Touch ID, else the password. Blocks until they answer.

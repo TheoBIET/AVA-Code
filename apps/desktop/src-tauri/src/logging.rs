@@ -35,6 +35,7 @@ fn redirect(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join("ava.log");
     if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LEN) {
+        // Best effort: at worst the log keeps growing.
         let _ = fs::rename(&path, dir.join("ava.log.1"));
     }
     let file = OpenOptions::new().create(true).append(true).open(&path)?;
@@ -44,6 +45,20 @@ fn redirect(dir: &Path) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// A failure worth a line in the log but not the user's attention: `result.log_err("could not …")` writes
+/// `ava: could not …: <error>` and goes on.
+pub trait LogErr {
+    fn log_err(self, what: impl std::fmt::Display);
+}
+
+impl<T, E: std::fmt::Display> LogErr for Result<T, E> {
+    fn log_err(self, what: impl std::fmt::Display) {
+        if let Err(err) = self {
+            eprintln!("ava: {what}: {err}");
+        }
+    }
 }
 
 fn now() -> String {

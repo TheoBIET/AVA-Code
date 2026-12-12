@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::catalog::{self, Entry};
 use super::{Result, global_value};
+use crate::logging::LogErr;
 use crate::store::Store;
 
 /// Reads and writes Hermes's `.env` and `config.yaml` (ruamel, so the rest of the file keeps its form). `read` prints
@@ -262,12 +263,13 @@ pub(crate) async fn sync(app: &AppHandle, id: &str) {
                 .is_ok()
         };
         if !done {
-            let _ = app.state::<Store>().write(|d| {
+            let saved = app.state::<Store>().write(|d| {
                 if !d.hermes_pending.contains(&pending) {
                     d.hermes_pending.push(pending);
                 }
                 Ok(())
             });
+            saved.log_err("could not save a pending Hermes change");
         }
     }
 }
@@ -317,10 +319,11 @@ pub(crate) fn catch_up(store: &Store, install: &str) {
     });
     for item in pending {
         if apply(store, install, &item.id).is_ok() {
-            let _ = store.write(|d| {
+            let saved = store.write(|d| {
                 d.hermes_pending.retain(|p| p != &item);
                 Ok(())
             });
+            saved.log_err("could not save an applied Hermes change");
         }
     }
 }
@@ -332,10 +335,11 @@ fn refresh_vault(store: &Store, install: &str) {
     }
     let done = crate::hermes::docker_container(install).and_then(|c| crate::hermes::refresh_vault(&c));
     if done.is_ok() {
-        let _ = store.write(|d| {
+        let saved = store.write(|d| {
             d.hermes_vaults_refreshed.push(install.to_owned());
             Ok(())
         });
+        saved.log_err("could not save a refreshed Hermes vault");
     }
 }
 

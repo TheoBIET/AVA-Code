@@ -48,6 +48,7 @@ import {
   type Project,
   api,
   errorMessage,
+  logFailure,
 } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
@@ -228,7 +229,7 @@ export function CodeView({
   const copilotCompletes = ai.completion?.provider === 'github-copilot';
   // Copilot's server takes seconds to start: started with the Code tab, not at the first suggestion.
   useEffect(() => {
-    if (visible && copilotCompletes) void api.aiWarmUp().catch(() => {});
+    if (visible && copilotCompletes) void api.aiWarmUp().catch(logFailure('Couldn’t warm up the completions'));
   }, [visible, copilotCompletes]);
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
@@ -430,7 +431,7 @@ export function CodeView({
     }
     for (const tab of tabs) {
       if (tab.kind === 'browser' && tab.url && /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url)) {
-        void browserGo(tab.path, 'reload').catch(() => {});
+        void browserGo(tab.path, 'reload').catch(logFailure('Couldn’t reload the page'));
       }
     }
   }
@@ -484,7 +485,9 @@ export function CodeView({
     const kind = tab.agent as AgentKind;
     let conversation = tab.conversation ?? null;
     if (!conversation && kind === 'codex' && tab.started) {
-      conversation = await api.codexConversation(tab.workspace ?? root ?? '', tab.started).catch(() => null);
+      conversation = await api
+        .codexConversation(tab.workspace ?? root ?? '', tab.started)
+        .catch(logFailure('Couldn’t find the Codex conversation', null));
     }
     if (!conversation) return;
     await Promise.race([

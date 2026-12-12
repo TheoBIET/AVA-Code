@@ -91,6 +91,7 @@ export function RailwayLogs({
                 const fresh = add(more);
                 if (fresh.length) setLines((before) => [...(before ?? []), ...fresh]);
               })
+              // Offline for a moment: the next poll, three seconds later, tries again.
               .catch(() => {})
               .finally(() => !gone && follow());
           }, 3000);

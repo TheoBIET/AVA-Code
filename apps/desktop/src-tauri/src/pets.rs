@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+use crate::logging::LogErr;
 use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
@@ -263,7 +264,7 @@ async fn manifest(app: &tauri::AppHandle) -> Result<std::sync::Arc<Manifest>> {
                         if let Some(dir) = file.parent() {
                             let _ = std::fs::create_dir_all(dir);
                         }
-                        let _ = std::fs::write(file, &bytes);
+                        std::fs::write(file, &bytes).log_err(format!("could not cache {}", file.display()));
                     }
                     bytes
                 }
@@ -679,10 +680,11 @@ pub fn companion_moved(window: &tauri::Window, at: tauri::PhysicalPosition<i32>)
         std::thread::sleep(Duration::from_millis(500));
         if MOVES.load(Ordering::SeqCst) == generation {
             let store = app.state::<Store>();
-            let _ = store.write(|d| {
+            let saved = store.write(|d| {
                 d.companion.anchor = Some(anchor);
                 Ok(())
             });
+            saved.log_err("could not save the companion's place");
         }
     });
 }

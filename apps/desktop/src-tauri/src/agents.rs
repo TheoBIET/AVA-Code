@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
 
+use crate::logging::LogErr;
 use crate::projects::{not_found, now, required};
 use crate::quota::{self, Quota, TapStatus};
 use crate::store::Store;
@@ -386,6 +387,7 @@ pub fn agent_remove_account(
     })?;
     crate::user_settings::publish(&settings, &store)?;
     if account.kind == AgentKind::Claude && cfg!(target_os = "macos") {
+        // The account may never have signed in, so there may be no item to delete.
         let _ = run(
             Command::new("/usr/bin/security").args(["delete-generic-password", "-s", &keychain_service(&account.home)]),
             Duration::from_secs(5),
@@ -393,7 +395,7 @@ pub fn agent_remove_account(
     }
     // Only ever a folder Ava created for the account.
     if account.home.starts_with(store.dir()) {
-        let _ = fs::remove_dir_all(&account.home);
+        fs::remove_dir_all(&account.home).log_err(format!("could not remove {}", account.home.display()));
     }
     Ok(())
 }
@@ -681,7 +683,7 @@ fn share_with_default(kind: AgentKind, account_home: &Path) {
         let (source, target) = (default.join(name), account_home.join(name));
         if source.exists() && fs::symlink_metadata(&target).is_err() {
             #[cfg(unix)]
-            let _ = std::os::unix::fs::symlink(&source, &target);
+            std::os::unix::fs::symlink(&source, &target).log_err(format!("could not link {}", target.display()));
         }
     }
 }

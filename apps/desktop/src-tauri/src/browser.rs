@@ -12,6 +12,7 @@ use serde::Serialize;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl};
 
+use crate::logging::LogErr;
 use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
@@ -442,7 +443,7 @@ pub fn external_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if !ours || !leaves_app(url) {
                 return true;
             }
-            let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            tauri_plugin_opener::open_url(url.as_str(), None::<&str>).log_err(format!("could not open {url}"));
             false
         })
         .build()

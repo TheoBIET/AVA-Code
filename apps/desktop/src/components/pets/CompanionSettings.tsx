@@ -1,10 +1,10 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { Check, Download, ExternalLink, FolderSearch, PawPrint, Search, Star } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, type Bot, errorMessage, type Pet, type Project } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
+import { openExternal } from '@/lib/externalLinks';
 import { optimistic } from '@/lib/optimistic';
 import {
   COMPANION_ENABLED_KEY,
@@ -390,7 +390,7 @@ function Catalog({ query, installed, onInstalled }: { query: string; installed: 
         </span>
         <button
           type="button"
-          onClick={() => void openUrl('https://petdex.dev').catch(() => {})}
+          onClick={() => openExternal('https://petdex.dev')}
           className="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
         >
           petdex.dev <ExternalLink className="size-3" />

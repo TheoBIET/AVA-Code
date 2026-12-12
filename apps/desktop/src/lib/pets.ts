@@ -1,7 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-import { api, type Companion, type MemberState, type Pet } from './api';
+import { api, type Companion, type MemberState, type Pet, logFailure } from './api';
 import { useUserSettingValue } from './appearance';
 import { keep, peek } from './cache';
 import { native } from './native';
@@ -132,7 +132,7 @@ export function usePetFor(projectId: string, key: string): string | null {
       void api
         .petFor(projectId, key)
         .then(() => !native && refreshCompanion())
-        .catch(() => {});
+        .catch(logFailure('Couldn’t pick a pet'));
     }
   }, [loaded, own, projectId, key]);
   return own;

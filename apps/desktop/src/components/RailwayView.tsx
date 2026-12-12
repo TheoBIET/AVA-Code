@@ -1,4 +1,3 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { Activity, ArrowDownUp, ChevronRight, Cpu, DollarSign, Link2, MemoryStick } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -14,6 +13,7 @@ import {
 } from '@/lib/api';
 import { RailwayIcon } from '@/lib/brandIcons';
 import { keep, peek } from '@/lib/cache';
+import { openExternal } from '@/lib/externalLinks';
 import { foregroundInterval } from '@/lib/interval';
 import { notify } from '@/lib/notify';
 import { type LogsRequest, glanceOf, takeRailwayRequest } from '@/lib/railway';
@@ -552,7 +552,7 @@ export function RailwayLink({ project, variant }: { project: Project; variant: '
         Your Railway projects, from every workspace.{' '}
         <button
           type="button"
-          onClick={() => void openUrl('https://railway.com/new').catch(() => {})}
+          onClick={() => openExternal('https://railway.com/new')}
           className="text-muted hover:text-foreground hover:underline"
         >
           New project on Railway

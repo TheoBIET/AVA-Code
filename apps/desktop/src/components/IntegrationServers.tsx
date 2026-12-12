@@ -1,9 +1,17 @@
 import { Check, Plug, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { type IntegrationServer, type IntegrationServers, type Project, api, errorMessage } from '@/lib/api';
+import {
+  type IntegrationServer,
+  type IntegrationServers,
+  type Project,
+  api,
+  errorMessage,
+  logUiError,
+} from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { type CatalogIntegration, OPEN_PROJECT_INTEGRATIONS, useCatalog } from '@/lib/integrations';
+import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 
 import { Logo, SourceBadge, useLogos } from './IntegrationsSettings';
@@ -92,7 +100,8 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
     try {
       await api.integrationDismiss(project.id, id);
     } catch (e) {
-      console.warn(errorMessage(e));
+      logUiError(`Couldn’t dismiss ${id}: ${errorMessage(e)}`);
+      notify.error('Couldn’t dismiss the integration', e);
     }
     load();
     window.dispatchEvent(new Event(CHANGED));
