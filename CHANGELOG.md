@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.8 (2026-12-12)
+
+- **A cleaner AVA kit**: hoodies reshaped, headphone bands fitted to the head, the astronaut helmet clears the tail, the overalls' straps reach the body; new AirPods Pro and a sage button-down shirt, with their colour swatches in the builder.
+- **Agents keep your projects folder clean**: every agent AVA starts (Claude Code, Codex) is told to put its worktrees in `~/ava/sessions/<project>/` and its screenshots and scratch files in `~/ava/var/<project>/`, never next to the repository.
+- **Move a worktree into ~/ava**: a project's sessions offer to move worktrees left beside the repository into `~/ava/sessions/<project>/` (`git worktree move`); sessions and tabs follow. One locked or open in a terminal stays, and says why. Orca's and Claude Code's own worktrees are left alone.
+
 ## 0.6.0-exp.7 (2026-12-12)
 
 ### Breaking
