@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.6 (2026-12-13)
+
+### New
+
+- **Design**: a Design view per project (turn it on in Customize views) to prototype app screens as real HTML and CSS, in `design/*.design.json` in the repo. Draw frames, text, shapes, icons and images; move, resize and reorder by hand; layers, properties, tokens, code (React + Tailwind or HTML) and history panels; light and dark. An existing app's theme is read from its CSS.
+- **Design: agents draw live**: agents draw and change screens through the `design_*` tools of AVA's MCP server, with an outline and their name on what they touch, a dot on the session drawing, and screenshots to check their work. The `ava-design` skill teaches them how. The design follows the selected session.
+
 ## 0.7.0-exp.5 (2026-12-13)
 
 ### New
