@@ -20,6 +20,57 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.5.0 (2026-12-12)
+
+AVA Code is now the collaborative agentic OS: any agent, one board, one memory. Everything tried on the experimental
+channel since 0.4.0. New website: https://meetava.dev.
+
+### New
+
+- **Orchestrators**: each project with a folder gets an Orchestrator session on main that leads its board and team:
+  it creates and gives tasks, and starts, stops and restarts members, each in a session of its own on its task. Agents
+  start members themselves (`start_member`, `stop_member` on the boards' MCP server); a task the orchestrator or
+  Hermes gives starts its member at once.
+- **Annotate the page for your agent**: in the built-in browser, Select (⇧⌘C), click elements, type what should
+  change; the Notes panel shows each element and, on React, Vue or Svelte dev builds, its component and file:line.
+  Send pastes them all in one message into the session's agent.
+- **Resource watchdog**: when CPU or memory is critical, new agents wait in line ("Waiting for resources", Start
+  anyway, Cancel) and start one by one when there is room again. The status bar shows the state and the queue;
+  Settings › Sessions › Resource watchdog sets the limits.
+- **Railway as a canvas**: services, databases and volumes with their references, environments, deployments with
+  failures in red, Build and Deploy logs that follow live, "Copy for an agent", Redeploy, Restart and Roll back,
+  metrics; failing services on the Overview.
+- **Cloudflare tab**: the project's zone (overview, traffic, SSL/TLS, Always use HTTPS, Development mode, cache purge),
+  DNS records, R2 buckets and files, Workers & Pages deployments.
+- **AVA, the mascot**: it breathes, blinks and follows your pointer on Home, sleeps in an empty Code tab and thinks
+  while an icon is drawn. Settings › Appearance › App icon has 30 AVA icons and a builder (background, body, eyes,
+  accessories) for the Dock.
+- **Code tab, full height**: the tab strip is the top row, + follows the last tab, and an empty pane offers Go to file,
+  Search in files, a terminal, the browser, the simulator and every installed agent.
+- **Sync server console**: the sync server's page is a full console for its owner and admins (overview, projects,
+  people, costs, activity, settings). When a server collects it, AVA reports what your agents spend in its shared
+  projects (tokens and estimated cost per day, never what they write).
+
+### Changed
+
+- **Integrations' keys** live in `~/.ava/config.json`, readable by you only, instead of the macOS keychain: no more
+  password in every terminal. Keys saved before move there when first read. They now work on Linux too.
+- **Team**: a member the orchestrator starts works in its own session; started without a task, it reads its messages
+  and gets to work.
+- **Chat**: a conversation moved from the terminal to the chat shows everything said in the terminal; its side panel's
+  Terminal opens again, and files outside the project open read-only.
+- **Sessions**: opening a session clears its bell; in a project of several repositories, each session shows its
+  repository.
+- **Linux**: texts say "this computer" and "the system" where macOS says Mac.
+
+### Fixed
+
+- Resuming many agents after a restart: the list scrolls and its buttons stay in reach (Choose all / none, Esc).
+
+### Removed
+
+- The Open in Cursor button in the project's title bar.
+
 ## 0.5.0-exp.11 (2026-12-11)
 
 - **Resuming many agents**: when AVA restarts with a long list of agents at work, the list scrolls and Not now / Resume stay in reach; Choose all / none, and Esc for Not now.
