@@ -421,7 +421,7 @@ function Kbd({ children }: { children: string }) {
   );
 }
 
-/** The agent's mark (its bot's face, or its provider's logo); a person or Hermes gets the kind's icon. */
+/** The agent's mark (its bot's face, or its provider's logo); a person or the lead gets the kind's icon. */
 function Lead({ item, bot }: { item: InboxItem; bot: Bot | null }) {
   const runtime = item.who?.runtime ?? null;
   if (bot || runtime)

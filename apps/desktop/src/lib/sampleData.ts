@@ -682,7 +682,7 @@ export function sampleAvaProject(): Project {
       tags: ['sync'],
       pullRequest: 'https://github.com/TheoBIET/AVA-Code/pull/321',
     }),
-    task('ava-10', 'Hermes on Signal', 'todo', { size: 'L', ...s, ...p('medium'), tags: ['hermes'] }),
+    task('ava-10', 'Home chat: pin a conversation', 'todo', { size: 'S', ...s, ...p('medium'), tags: ['chat'] }),
     task('ava-11', 'Windows build', 'todo', { size: 'XL', ...s, ...p('low'), type: 'chore' }),
     task('ava-12', 'A public link to the profile page', 'backlog', { size: 'S', ...s, tags: ['profile'] }),
     task('ava-13', 'Linux: AppImage updates in place', 'backlog', {

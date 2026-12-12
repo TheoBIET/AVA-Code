@@ -92,7 +92,7 @@ export function ChatSidePanel({
   visible: boolean;
   onJump: (tool: string) => void;
   onOpenFile: (path: string) => void;
-  /** The tabs it has: Hermes's chat has its activity alone. */
+  /** The tabs it has: Home's chat has no changes. */
   tabs?: Tab[];
   /** What `cost` is the cost of: the last turn, or the whole conversation. */
   costLabel?: string;

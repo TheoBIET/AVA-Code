@@ -212,7 +212,7 @@ export function currentModel(models: ChatModel[], picked: string | null, running
 
 /**
  * The model and its reasoning effort, "Opus 5.5 · High": the agent's models, then the efforts the chosen one takes.
- * Without a list (the agent has not said, or Hermes), the model's name alone.
+ * Without a list (the agent has not said), the model's name alone.
  */
 export function ModelPicker({
   models,

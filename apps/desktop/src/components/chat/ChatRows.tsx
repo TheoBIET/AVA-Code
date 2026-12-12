@@ -341,7 +341,7 @@ export function Row({
 }: {
   row: Exclude<ChatRow, { kind: 'tool' }>;
   projectId: string;
-  /** Who the chat is with: Claude Code, Codex, Hermes. */
+  /** Who the chat is with: Claude Code, Codex, a bot. */
   agentName: string;
   onOpenFile: (path: string) => void;
   onAnswer: (request: string, allow: boolean, always: boolean) => void;

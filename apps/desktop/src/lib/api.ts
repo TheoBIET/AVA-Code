@@ -266,31 +266,6 @@ export type Service = {
 export type PickedIcon = { kind: 'tech' | 'emoji' | 'symbol' | 'image'; value: string; color: string | null };
 export type ServiceIcon = PickedIcon;
 
-export type LocalServer = { name: string; provider: string; baseUrl: string; models: string[] };
-
-export type HermesSession = {
-  id: string;
-  title: string;
-  /** cli, discord, telegram, api… */
-  source: string;
-  model: string;
-  /** Seconds since the Unix epoch. */
-  lastActivity: number;
-  messages: number;
-  cost: number;
-};
-
-export type HermesUsage = {
-  sessions: number;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cost: number;
-  days: [string, number][];
-  byModel: [string, number, number][];
-  bySource: [string, number][];
-};
-
 /** The vault as a git repository, synced with GitHub. */
 /** A changed file in source control: `M`odified, `A`dded, `D`eleted, `R`enamed (from `from`), `U`ntracked, `C`onflict. */
 export type ScmChange = { path: string; letter: string; from: string | null };
@@ -324,44 +299,6 @@ export type VaultHit = { path: string; title: string; snippet: string | null };
 /** A project's folder in the vault: absolute, and from the vault's root (`projects/<slug>`). */
 export type ProjectMemory = { folder: string; relative: string; notes: VaultNote[] };
 
-/** A messaging platform Hermes answers on. The bot token never leaves Hermes. */
-export type HermesConnector = {
-  id: 'telegram' | 'discord';
-  configured: boolean;
-  /** User ids, comma separated. */
-  allowed: string;
-  state: string | null;
-  error: string | null;
-};
-
-/** A Hermes Agent on this Mac: `docker:<container>` or `folder:<path>`. */
-export type HermesInstall = {
-  id: string;
-  name: string;
-  running: boolean;
-  version: string | null;
-  /** The gateway's Webapp (Hermes Desktop in a browser) on this Mac. */
-  webapp: string | null;
-  /** Still runs the deprecated dashboard: the set-up moves it to the Webapp. */
-  oldDashboard: boolean;
-};
-
-/** A scheduled job of Hermes (`cron/jobs.json`). */
-export type HermesCronJob = {
-  id: string;
-  name: string;
-  prompt: string;
-  schedule: string;
-  enabled: boolean;
-  state: string;
-  deliver: string;
-  skills: string[];
-  nextRun: string | null;
-  lastRun: string | null;
-  lastStatus: string | null;
-  lastError: string | null;
-};
-
 /** A connected integration (the catalog's id), for every project or for one; its keys' values are in ~/.ava/config.json. */
 export type ProjectIntegration = {
   id: string;
@@ -389,31 +326,6 @@ export type IntegrationServers = {
   servers: IntegrationServer[];
   /** `.mcp.json` is tracked by git: sessions get a change once it is committed. */
   tracked: boolean;
-};
-
-/** A global integration as a Docker install of Hermes has it. */
-export type HermesIntegration = {
-  id: string;
-  /** Hermes has its MCP server. */
-  server: boolean;
-  /** Its terminal has the keys, for the service's CLI. */
-  terminal: boolean;
-  /** Hermes has a variable of the same name of its own, which AVA leaves alone. */
-  own: boolean;
-};
-
-/** The Webapp's sign-in, read from the container's environment (AVA keeps no copy). */
-export type HermesSignIn = { username: string; password: string };
-
-/** The Hermes version AVA installs and suggests: a pinned image tag (keep in step with hermes.rs). */
-export const HERMES_DEFAULT_VERSION = 'v1.0.0';
-export type HermesOverview = {
-  soul: string | null;
-  memory: string[];
-  user: string[];
-  config: string | null;
-  model: string | null;
-  pendingSkills: { id: string; action: string; summary: string }[];
 };
 
 /** Seconds by language, by file (from the project's folder) and by branch. */
@@ -548,7 +460,7 @@ export type TaskFilter = {
 export type BoardAccess = {
   links: { from: string; to: string }[];
   outside: boolean;
-  /** Hermes may write to every board and change the teams. */
+  /** The lead (Home's chat, the user's agent across every project) may write to every board and change the teams. */
   orchestrator?: boolean;
 };
 
@@ -696,15 +608,6 @@ export type Bot = {
 /** A bot as it is sent: no id makes a new one. */
 export type BotInput = Omit<Bot, 'id' | 'slug' | 'createdAt'> & { id?: string | null };
 
-/** A bot found in a Hermes install or an old Hermes project: one of its profiles. */
-export type FoundBot = {
-  bot: BotInput;
-  /** Where it was found: `ava-hermes · profiles/backend`. */
-  source: string;
-  /** Why it is not ticked at first: already in AVA, or Hermes's own role. */
-  note: string | null;
-};
-
 /** How far a member goes without asking when AVA starts it on its own. */
 export type Autonomy = 'ask' | 'edits' | 'full';
 
@@ -805,14 +708,14 @@ export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
 
 export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
 
-/** A message between members, Hermes and the user, in a project. */
+/** A message between members, the lead and the user, in a project. */
 export type TeamMessage = {
   id: string;
   projectId: string;
   at: number;
-  /** A member id, `hermes` or `you`. */
+  /** A member id, `lead` or `you`. */
   from: string;
-  /** `member:<id>`, `bot:<id>`, `team`, `hermes` or `you`. */
+  /** `member:<id>`, `bot:<id>`, `team`, `lead` or `you`. */
   to: string;
   kind: MessageKind;
   taskId: string | null;
@@ -837,7 +740,7 @@ export type AgentEvent = {
 /** What an inbox item asks of the user (`inbox.rs`). */
 export type InboxKind = 'question' | 'stopped' | 'review' | 'blocker' | 'mention';
 
-/** Who an inbox item comes from: a member (its bot's face), a plain agent, Hermes or a person. */
+/** Who an inbox item comes from: a member (its bot's face), a plain agent, the lead or a person. */
 export type InboxWho = {
   name: string;
   memberId: string | null;
@@ -991,10 +894,10 @@ export type GitHubRepoCard = {
 
 /**
  * Home's dashboard: the page's blocks on a wider grid (`null` until arranged). `origin` says who arranged it: the
- * user, or Hermes when it lays out the morning's Home.
+ * user, or their agent (the lead) when it lays out the morning's Home.
  */
 export type HomeLayout = {
-  origin: 'user' | 'hermes';
+  origin: 'user' | 'agent';
   columns: number;
   blocks: ProfileBlock[] | null;
 };
@@ -1355,6 +1258,22 @@ export type SlashCommand = {
  * What happens in a chat with an agent (chat.rs). `tool` events of one call share an id; later ones leave name and
  * summary empty. `at` is when it happened (ms), from the transcript or stamped as it arrives.
  */
+/** A conversation of Home's chat with the lead: the user's agent across every project. */
+export type HomeChat = {
+  /** The chat's id (its transcript in AVA). */
+  id: string;
+  agent: AgentKind;
+  /** An account id of the agent; the active one when null. */
+  account: string | null;
+  /** The folder the agent works in; the home folder when null. */
+  folder: string | null;
+  /** The agent's own conversation id, to resume it. */
+  conversation: string | null;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type ChatEvent = { at?: number } & (
   | { type: 'ready'; conversation: string; model?: string | null }
   | { type: 'user'; text: string; attachments?: string[] }
@@ -1854,48 +1773,6 @@ export type Backend = CloudflareBackend & {
   ) => Promise<CopilotItem[]>;
   /** Tells Copilot a suggestion was shown, or accepted. */
   copilotFeedback: (item: unknown, accepted: boolean) => Promise<void>;
-  hermesInstalls: () => Promise<HermesInstall[]>;
-  /** Hermes's own sessions and API spend, apart from the coding agents'. */
-  hermesUsage: (days: number) => Promise<HermesUsage>;
-  /** A Hermes's latest conversations. */
-  hermesSessions: (install: string) => Promise<HermesSession[]>;
-  /** A Hermes conversation's messages, as a chat's events. */
-  hermesChatHistory: (install: string, session: string) => Promise<ChatEvent[]>;
-  /**
-   * One turn with Hermes: `text` and the files, in `session` (a new conversation when null). Its events arrive on
-   * `onEvent`; the answer is the run's id, to stop it.
-   */
-  hermesChatSend: (
-    install: string,
-    session: string | null,
-    text: string,
-    attachments: string[],
-    onEvent: (event: ChatEvent) => void,
-  ) => Promise<string>;
-  hermesChatStop: (install: string, run: string) => Promise<void>;
-  hermesWriteSoul: (install: string, text: string) => Promise<void>;
-  /** Sets a Docker Hermes up as AVA's orchestrator: Webapp, persona, first meeting, clutter off, GitHub CLI. */
-  hermesSetUp: (install: string) => Promise<void>;
-  hermesSignIn: (install: string) => Promise<HermesSignIn | null>;
-  /** `ready`, `starting` or `down`. */
-  hermesState: (install: string, url: string | null) => Promise<'ready' | 'starting' | 'down'>;
-  hermesDashboardSignIn: (install: string, label: string) => Promise<void>;
-  /** Ollama, LM Studio or LiteLLM running on this Mac, with their models. */
-  localModelServers: () => Promise<LocalServer[]>;
-  hermesModel: (install: string) => Promise<{ provider: string; model: string; baseUrl: string }>;
-  /** Sets Hermes's provider, endpoint and model, then restarts it. */
-  hermesUseModel: (install: string, provider: string, baseUrl: string, model: string) => Promise<void>;
-  /** The providers Hermes has credentials for, from `hermes auth list` (labels only, never secrets). */
-  hermesProviders: (install: string) => Promise<{ id: string; credentials: string[] }[]>;
-  /** Gives Hermes an API key for a provider, kept in Hermes's own credential store. */
-  hermesAddKey: (install: string, provider: string, key: string) => Promise<void>;
-  hermesCron: (install: string) => Promise<HermesCronJob[]>;
-  hermesCronAction: (install: string, id: string, action: 'pause' | 'resume' | 'run' | 'remove') => Promise<void>;
-  hermesCronCreate: (install: string, name: string, schedule: string, prompt: string, deliver: string) => Promise<void>;
-  /** Whether Hermes has AVA's task boards among its MCP servers. */
-  hermesBoards: (install: string) => Promise<boolean>;
-  /** Gives Hermes AVA's task boards, or takes them away; restarts it. */
-  hermesConnectBoards: (install: string, on: boolean) => Promise<void>;
   pickVault: () => Promise<string | null>;
   /** Lays the vault and the project's folder out when missing, and lists its notes. */
   projectMemory: (projectId: string, vault: string) => Promise<ProjectMemory>;
@@ -1908,26 +1785,7 @@ export type Backend = CloudflareBackend & {
   vaultGraph: (vault: string) => Promise<VaultGraph>;
   /** Notes whose name or contents contain the query, names first. */
   vaultSearch: (vault: string, query: string) => Promise<VaultHit[]>;
-  /** Refused for Hermes's core memory (agents/<role>/MEMORY.md, USER.md), which only its memory tool writes. */
   writeVaultNote: (vault: string, path: string, text: string) => Promise<void>;
-  /** The Mac folder Hermes sees as /vault, or null. */
-  hermesVault: (install: string) => Promise<string | null>;
-  /** Mounts the vault in Hermes (or takes it away, with null), recreating its container; sets the memory up. */
-  hermesLinkVault: (install: string, vault: string | null) => Promise<void>;
-  hermesConnectors: (install: string) => Promise<HermesConnector[]>;
-  /** Sets a connector up (a new token only when given) or removes it, then restarts Hermes. */
-  hermesSetConnector: (
-    install: string,
-    id: HermesConnector['id'],
-    token: string | null,
-    allowed: string,
-    remove: boolean,
-  ) => Promise<void>;
-  hermesOverview: (install: string) => Promise<HermesOverview>;
-  /** Released Hermes versions on Docker Hub, newest first. */
-  hermesVersions: () => Promise<string[]>;
-  hermesInstall: (version: string) => Promise<void>;
-  hermesSetVersion: (install: string, version: string) => Promise<void>;
   openInEditor: (projectId: string, path: string) => Promise<void>;
   openWithDefault: (projectId: string, path: string) => Promise<void>;
   openInTerminal: (projectId: string, path: string) => Promise<void>;
@@ -2038,11 +1896,12 @@ export type Backend = CloudflareBackend & {
   /** macOS's Reduce transparency (Accessibility › Display): the glass turns solid. */
   reduceTransparency: () => Promise<boolean>;
   /** The global bots. */
+  /** Home's chat: its conversations, the most recent first. */
+  homeChats: () => Promise<HomeChat[]>;
+  homeChatSave: (chat: HomeChat) => Promise<HomeChat[]>;
+  /** Forgets a conversation and its transcript in AVA. */
+  homeChatDelete: (id: string) => Promise<HomeChat[]>;
   listBots: () => Promise<Bot[]>;
-  /** Hermes's profiles as bots; with `pick`, those of a folder the user chooses (null when cancelled). */
-  findHermesBots: (pick: boolean) => Promise<FoundBot[] | null>;
-  /** Adds them as global bots: each joins every project. */
-  importBots: (bots: BotInput[]) => Promise<Bot[]>;
   /** Creates or changes a global bot; the global bots as they now are. A new one joins every project. */
   saveBot: (bot: BotInput) => Promise<Bot[]>;
   /** Deletes a global bot and its members in every project. */
@@ -2059,7 +1918,7 @@ export type Backend = CloudflareBackend & {
   deleteMember: (projectId: string, memberId: string) => Promise<Project>;
   /** A project's messages, oldest first. */
   projectMessages: (projectId: string) => Promise<TeamMessage[]>;
-  /** The user writes to a member, a bot (`bot:<id>`), the team or Hermes. */
+  /** The user writes to a member, a bot (`bot:<id>`), the team or the lead. */
   sendMessage: (projectId: string, to: string, body: string, taskId: string | null) => Promise<TeamMessage[]>;
   readMessages: (projectId: string) => Promise<void>;
   /** Where a member's memory is in the vault; null without a vault. */
@@ -2213,14 +2072,6 @@ export type Backend = CloudflareBackend & {
   integrationServerRemove: (projectId: string, id: string) => Promise<void>;
   /** Stops suggesting to connect a service the project's `.mcp.json` uses. */
   integrationDismiss: (projectId: string, id: string) => Promise<void>;
-  /** The global integrations, as a Docker install of Hermes has them. */
-  hermesIntegrations: (install: string) => Promise<HermesIntegration[]>;
-  hermesIntegrationSet: (
-    install: string,
-    id: string,
-    server: boolean,
-    terminal: boolean,
-  ) => Promise<HermesIntegration[]>;
   connectGitHub: () => Promise<GitHubAccount>;
   disconnectGitHub: () => Promise<null>;
   gitHubRepos: () => Promise<GitHubRepo[]>;
@@ -2353,33 +2204,6 @@ const tauriBackend: Backend = {
   copilotComplete: (projectId, path, text, line, character, options) =>
     invoke('copilot_complete', { projectId, path, text, line, character, ...options }),
   copilotFeedback: (item, accepted) => invoke('copilot_feedback', { item, accepted }),
-  hermesInstalls: () => invoke('hermes_installs'),
-  hermesUsage: (days) => invoke('hermes_usage', { days }),
-  hermesSessions: (install) => invoke('hermes_sessions', { install }),
-  hermesChatHistory: (install, session) => invoke('hermes_chat_history', { install, session }),
-  hermesChatSend: (install, session, text, attachments, onEvent) => {
-    const events = new Channel<ChatEvent>();
-    events.onmessage = onEvent;
-    return invoke('hermes_chat_send', { install, session, text, attachments, events });
-  },
-  hermesChatStop: (install, run) => invoke('hermes_chat_stop', { install, run }),
-  hermesWriteSoul: (install, text) => invoke('hermes_write_soul', { install, text }),
-  hermesSetUp: (install) => invoke('hermes_set_up', { install }),
-  hermesSignIn: (install) => invoke('hermes_sign_in', { install }),
-  hermesState: (install, url) => invoke('hermes_state', { install, url }),
-  hermesDashboardSignIn: (install, label) => invoke('hermes_dashboard_sign_in', { install, label }),
-  localModelServers: () => invoke('local_model_servers'),
-  hermesModel: (install) => invoke('hermes_model', { install }),
-  hermesProviders: (install) => invoke('hermes_providers', { install }),
-  hermesAddKey: (install, provider, key) => invoke('hermes_add_key', { install, provider, key }),
-  hermesCron: (install) => invoke('hermes_cron', { install }),
-  hermesCronAction: (install, id, action) => invoke('hermes_cron_action', { install, id, action }),
-  hermesCronCreate: (install, name, schedule, prompt, deliver) =>
-    invoke('hermes_cron_create', { install, name, schedule, prompt, deliver }),
-  hermesUseModel: (install, provider, baseUrl, model) =>
-    invoke('hermes_use_model', { install, provider, baseUrl, model }),
-  hermesBoards: (install) => invoke('hermes_boards', { install }),
-  hermesConnectBoards: (install, on) => invoke('hermes_connect_boards', { install, on }),
   pickVault: () => invoke('pick_vault'),
   projectMemory: (projectId, vault) => invoke('project_memory', { projectId, vault }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
@@ -2389,15 +2213,6 @@ const tauriBackend: Backend = {
   vaultGraph: (vault) => invoke('vault_graph', { vault }),
   vaultSearch: (vault, query) => invoke('vault_search', { vault, query }),
   writeVaultNote: (vault, path, text) => invoke('write_vault_note', { vault, path, text }),
-  hermesVault: (install) => invoke('hermes_vault', { install }),
-  hermesLinkVault: (install, vault) => invoke('hermes_link_vault', { install, vault }),
-  hermesConnectors: (install) => invoke('hermes_connectors', { install }),
-  hermesSetConnector: (install, id, token, allowed, remove) =>
-    invoke('hermes_set_connector', { install, id, token, allowed, remove }),
-  hermesOverview: (install) => invoke('hermes_overview', { install }),
-  hermesVersions: () => invoke('hermes_versions'),
-  hermesInstall: (version) => invoke('hermes_install', { version }),
-  hermesSetVersion: (install, version) => invoke('hermes_set_version', { install, version }),
   openInEditor: (projectId, path) => invoke('open_in_editor', { projectId, path }),
   openWithDefault: (projectId, path) => invoke('open_with_default', { projectId, path }),
   openInTerminal: (projectId, path) => invoke('open_in_terminal', { projectId, path }),
@@ -2472,9 +2287,10 @@ const tauriBackend: Backend = {
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   reduceTransparency: () => invoke('reduce_transparency'),
+  homeChats: () => invoke('home_chats'),
+  homeChatSave: (chat) => invoke('home_chat_save', { chat }),
+  homeChatDelete: (id) => invoke('home_chat_delete', { id }),
   listBots: () => invoke('list_bots'),
-  findHermesBots: (pick) => invoke('find_hermes_bots', { pick }),
-  importBots: (bots) => invoke('import_bots', { bots }),
   saveBot: (bot) => invoke('save_bot', { bot }),
   deleteBot: (botId) => invoke('delete_bot', { botId }),
   canDrawBotAvatar: () => invoke('can_draw_bot_avatar'),
@@ -2608,9 +2424,6 @@ const tauriBackend: Backend = {
   integrationServerAdd: (projectId, id, replace) => invoke('integration_server_add', { projectId, id, replace }),
   integrationServerRemove: (projectId, id) => invoke('integration_server_remove', { projectId, id }),
   integrationDismiss: (projectId, id) => invoke('integration_dismiss', { projectId, id }),
-  hermesIntegrations: (install) => invoke('hermes_integrations', { install }),
-  hermesIntegrationSet: (install, id, server, terminal) =>
-    invoke('hermes_integration_set', { install, id, server, terminal }),
   connectGitHub: () => invoke('github_connect'),
   disconnectGitHub: () => invoke('github_disconnect'),
   gitHubRepos: () => invoke('github_repos'),
