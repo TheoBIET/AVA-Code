@@ -20,7 +20,7 @@ docker run -p 9140:9140 -v ava-sync-data:/data ava-sync
 | `AVA_SYNC_DB`               | The SQLite file; `/data/ava-sync.db` in the image: mount a volume at `/data`.                                                                                                           |
 | `AVA_SYNC_DEV_TOKENS`       | `token=login,…`: accepts these fixed tokens instead of asking GitHub, to try two people on one Mac. **Never set it on a server others reach**: anyone with a token would be that login. |
 | `AVA_SYNC_GITHUB_CLIENT_ID` | Another GitHub OAuth App for admins and members to sign in with (device flow enabled), instead of AVA Code's.                                                                           |
-| `AVA_SYNC_ACCEPT_GH_TOKENS` | `0` refuses people's own GitHub tokens, which AVA 0.5 sends with every request. On by default for now, so 0.5 keeps working; turn it off once every member's AVA signs in.              |
+| `AVA_SYNC_ACCEPT_GH_TOKENS` | `1` takes people's own GitHub tokens again, which AVA 0.5 sent with every request. Off by default: members of a newer AVA sign in to the server instead.                                |
 
 ## Setting up
 
@@ -58,10 +58,9 @@ to join no longer say whether the person can push (and auto-accept does not let 
 listed by repository to people who are not in it yet; share links work as before. An organisation that restricts
 third-party OAuth apps must approve AVA Code's for its `org:` entry to count.
 
-**Moving from AVA 0.5.** Older AVAs send the person's whole `gh` token with every request; the server still takes it
-while `AVA_SYNC_ACCEPT_GH_TOKENS` is not `0`. Deploy this version as is (nothing changes for anyone), have everyone
-update AVA (each member signs in once per server; roles and memberships are by login, so nothing else changes), then
-set `AVA_SYNC_ACCEPT_GH_TOKENS=0` and redeploy. Development tokens (`AVA_SYNC_DEV_TOKENS`) work either way.
+**Moving from AVA 0.5.** Older AVAs send the person's whole `gh` token with every request; this server refuses it, so
+members update AVA and sign in once per server (roles and memberships are by login, so nothing else changes). To keep
+0.5 working for a while, set `AVA_SYNC_ACCEPT_GH_TOKENS=1`. Development tokens (`AVA_SYNC_DEV_TOKENS`) work either way.
 
 ## Console
 

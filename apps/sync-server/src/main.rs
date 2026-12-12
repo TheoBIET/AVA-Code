@@ -7,9 +7,8 @@
 //!   one Mac. Never set it on a server others reach.
 //! - `AVA_SYNC_GITHUB_CLIENT_ID`: another GitHub OAuth App for admins and members to sign in with (device flow
 //!   enabled), instead of AVA Code's.
-//! - `AVA_SYNC_ACCEPT_GH_TOKENS`: `0` refuses people's own GitHub tokens, which AVA 0.5 sends with every request;
-//!   newer AVAs sign in to the server instead. On by default for now, so 0.5 keeps working: turn it off once every
-//!   member updated.
+//! - `AVA_SYNC_ACCEPT_GH_TOKENS`: `1` takes people's own GitHub tokens again, which AVA 0.5 sent with every request;
+//!   newer AVAs sign in to the server instead. Off by default: a server should never see a person's GitHub access.
 //!
 //! A new server prints a setup code: open the server in a browser, enter it and sign in with GitHub to own it.
 
@@ -85,12 +84,12 @@ fn access(dev: bool) -> Access {
     if !console {
         eprintln!("ava-sync: built without the web console, serving the plain admin pages");
     }
-    let accept_github_tokens = !std::env::var("AVA_SYNC_ACCEPT_GH_TOKENS")
-        .is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no" | "off"));
+    let accept_github_tokens = std::env::var("AVA_SYNC_ACCEPT_GH_TOKENS")
+        .is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"));
     if !dev && accept_github_tokens {
         eprintln!(
-            "ava-sync: still taking people's own GitHub tokens (AVA 0.5): set AVA_SYNC_ACCEPT_GH_TOKENS=0 once every \
-             member's AVA signs in"
+            "ava-sync: taking people's own GitHub tokens (AVA 0.5) because AVA_SYNC_ACCEPT_GH_TOKENS is on: turn it \
+             off once every member's AVA signs in"
         );
     }
     Access {

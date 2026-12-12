@@ -7,7 +7,7 @@
 //!
 //! Older AVAs (0.5) sent the person's whole `gh` token with every request instead. The server still takes one (checked
 //! against GitHub, cached ten minutes by its hash, never stored) while `Access::accept_github_tokens` is on
-//! (`AVA_SYNC_ACCEPT_GH_TOKENS`, on unless set to `0`): turn it off once every member's AVA signs in. The server is the authority: it stamps every change with its own clock, so the latest write wins
+//! (`AVA_SYNC_ACCEPT_GH_TOKENS=1`, off by default). The server is the authority: it stamps every change with its own clock, so the latest write wins
 //! field by field, and it hands out claims one agent at a time.
 //!
 //! A new server has no owner: it prints a setup code in its logs, and whoever enters it on the server's page and signs
