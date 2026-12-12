@@ -1352,6 +1352,8 @@ export function sampleTranscript(run: Run): RunEntry[] {
     { kind: 'tool', title: 'Shell', text: 'pnpm outdated --format json' },
     { kind: 'tool', title: 'Shell', text: 'pnpm audit --json' },
     ...(run.result ? [{ kind: 'text' as const, text: run.result }] : []),
+  ];
+}
 
 /**
  * What waits on Jules across Halden's projects, as the inbox derives it in the app: agents asking, a blocker, reviews,
