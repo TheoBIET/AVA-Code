@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.3 (2026-12-12)
+
+- **Settings, wider**: the Settings dialog uses up to 1280 × 860 px.
+- **Appearance, laid out**: Theme (mode cards, then a compact grid of editor themes), Interface (accent, project light, translucency, density), Fonts and size, and App icon: your current icon with Customize, the presets (Show all 48), the Gallery and your own backgrounds, each in its own section.
+- **Customize AVA, redone**: a dialog of its own with a large live preview, Randomize and Reset; Background, Body, Eyes and Accessories with tiles that show the part itself (the face for eyes, the head for a hat…); accessories by category with counts, a search, what AVA wears as removable chips, colours as swatches; Cancel and Use this icon; arrows, Enter and Esc.
+
 ## 0.6.0-exp.2 (2026-12-12)
 
 - **AVA in 3D, everywhere**: the old flat AVA icons and the Flat / 3D switch are gone. The app icon (Dock, Finder), the Home button, the favicon and the sync console are the 3D AVA; a flat icon you had chosen loads as the 3D AVA.
