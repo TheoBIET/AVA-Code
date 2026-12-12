@@ -63,6 +63,8 @@ import {
   type AutomationRecord,
   type PullCi,
   type Run,
+  type Isolation,
+  type SessionGoal,
 } from './api';
 import { defaultSpec, isScheduled, nextAfter } from './automations';
 import { sampleHomeChats } from './demoHomeChat';
@@ -116,6 +118,7 @@ import {
   sampleRailwayMetrics,
 } from './sampleRailway';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
+import { markWorking } from './sessionActivity';
 import { staffed } from './tasks';
 import { deriveStates } from './workforce';
 
@@ -1140,6 +1143,69 @@ const sampleScm: Scm = {
 };
 
 let demoAutomations: AutomationRecord[] = sampleAutomations();
+
+// The nudge's demo, for its screenshots only (`localStorage['ava.demo.nudge']`): Partial refunds' Codex has run 31 minutes
+// without the user.
+if (typeof localStorage !== 'undefined' && localStorage.getItem('ava.demo.nudge'))
+  markWorking(`${SESSIONS}/halden-store/partial-refunds`, Date.now() - 31 * 60_000);
+
+/** The stdio MCP servers Halden Store shares between its sessions (the demo starts with context7 shared). */
+const sharedMcp = new Set<string>(['sample-checkout/context7']);
+/** Halden Store's stdio servers and what one copy weighs. */
+const DEMO_MCP: [string, number][] = [
+  ['playwright', 148e6],
+  ['github', 61e6],
+  ['context7', 54e6],
+];
+
+/** A session's ports and database, as isolation.rs works them out from the demo projects' env files. */
+function demoIsolation(path: string): Isolation {
+  const all = Object.values(sampleSessions).flat();
+  const at = all.findIndex((s) => s.path === path);
+  const session = all[at];
+  const slot = Math.max(0, at);
+  const base = 41_000 + slot * 20;
+  const store = path.includes('/halden-store/');
+  const names = store ? ['PORT', 'VITE_PORT', 'API_PORT', 'STORYBOOK_PORT'] : ['PORT', 'VITE_PORT'];
+  const ports = names.map((name, i) => ({ name, port: base + i }));
+  const suffix = (session?.name ?? 'session')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  let database: Isolation['database'] = null;
+  if (store) {
+    database = {
+      kind: 'postgres',
+      variable: 'DATABASE_URL',
+      url: `postgresql://halden:halden@localhost:5432/halden_store_${suffix}`,
+      name: `halden_store_${suffix}`,
+      original: 'halden_store',
+      source: '.env.example',
+    };
+  } else if (path.includes('/tidewater-app/') || path.includes('/bookings-api/')) {
+    database = {
+      kind: 'sqlite',
+      variable: 'DATABASE_URL',
+      url: `file:./data/bookings-${suffix}.db`,
+      name: `bookings-${suffix}.db`,
+      original: 'bookings.db',
+      source: '.env',
+    };
+  }
+  const env: [string, string][] = ports.map((p) => [p.name, String(p.port)]);
+  if (database) env.push([database.variable, database.url]);
+  return { slot, ports, database, file: `${path}/.env.ava`, env };
+}
+
+/** A side question's answer in the demo: about the session, in a few lines. */
+function asideAnswer(question: string, session: string): string {
+  const q = question.toLowerCase();
+  if (q.includes('left') || q.includes('remain') || q.includes('todo'))
+    return `Left in **${session}**: the 3-D Secure frame on Safari (2 specs), then removing the \`checkout.paymentElement\` flag. Nothing is uncommitted beyond \`CheckoutForm.tsx\` and \`pay.ts\`.`;
+  if (q.includes('why'))
+    return `From its last messages: it chose this to keep saved cards working while the new path ships behind a flag. The diff against \`main\` touches 6 files, all under \`apps/web/src/checkout/\`.`;
+  return `In **${session}**, the agent is on its third check of the goal. Its branch is 4 commits ahead of \`main\`; the last one is "Payment Element in place of the card input". Nothing it said contradicts the task's checklist.`;
+}
 let demoRuns: Run[] = sampleRuns();
 
 /** An automation as listed: when it is due (as automations.rs says it) and its last run. */
@@ -2336,6 +2402,105 @@ const sampleBackend: Backend = {
     const session = sessionsOf(find(projectId)).find((s) => s.path === path);
     if (session) session.name = name.trim();
   },
+  sessionIsolation: async (path) => {
+    await delay(250);
+    return demoIsolation(path);
+  },
+  setSessionGoal: async (projectId, path, text, agent, maxTurns) => {
+    await delay(200);
+    const session = sessionsOf(find(projectId)).find((s) => s.path === path);
+    if (!session) throw new Error('This session is not one AVA keeps.');
+    const native = (agent ?? session.agent) === 'claude';
+    const goal: SessionGoal = {
+      text: text.trim(),
+      native,
+      agent: agent ?? session.agent,
+      setAt: Date.now(),
+      turns: 0,
+      maxTurns: maxTurns ?? 8,
+      status: 'active',
+      last: null,
+      updatedAt: Date.now(),
+    };
+    session.goal = goal;
+    const prompt = native
+      ? `/goal ${goal.text}`
+      : `Goal for this session: ${goal.text}. Work toward it until it is fully met. When it is, end your reply with GOAL MET.`;
+    return { goal, prompt };
+  },
+  clearSessionGoal: async (projectId, path) => {
+    const session = sessionsOf(find(projectId)).find((s) => s.path === path);
+    const native = session?.goal?.native && session.goal.status === 'active';
+    if (session) session.goal = null;
+    return native ? '/goal clear' : null;
+  },
+  sessionGoalTurn: async () => null,
+  sessionAside: async (projectId, path, question, agent) => {
+    await delay(300);
+    const session = Object.values(sampleSessions)
+      .flat()
+      .find((s) => s.path === path);
+    const run: Run = {
+      ...demoRun(
+        { projectId, taskId: null, automationId: null, title: question.trim() },
+        {
+          ...defaultSpec(false),
+          agent: agent ?? (session?.agent === 'codex' ? 'codex' : 'claude'),
+          place: 'session',
+          access: 'readOnly',
+          prompt: question,
+        },
+      ),
+      cwd: path,
+      branch: session?.branch ?? null,
+      aside: path,
+    };
+    demoRuns = demoRuns.map((r) => (r.id === run.id ? run : r));
+    // A quicker, believable answer than a whole run's.
+    setTimeout(() => {
+      demoRuns = demoRuns.map((r) =>
+        r.id === run.id
+          ? {
+              ...r,
+              status: 'done',
+              endedAt: Date.now(),
+              result: asideAnswer(question, session?.name ?? 'this session'),
+              costUsd: r.agent === 'claude' ? 0.03 : null,
+              turns: 2,
+            }
+          : r,
+      );
+    }, 3500);
+    return run;
+  },
+  sessionAsides: async (path) => demoRuns.filter((r) => r.aside === path),
+  mcpSharing: async (projectId) => {
+    await delay(200);
+    const project = find(projectId);
+    if (!project.path) return { servers: [], sessions: 0 };
+    const sessions = 1 + sessionsOf(project).filter((s) => s.id !== null && !s.missing).length;
+    return {
+      sessions,
+      servers: sampleMcp
+        .filter((m) => m.transport === 'stdio')
+        .map((m) => {
+          const shared = sharedMcp.has(`${projectId}/${m.name}`);
+          return {
+            name: m.name,
+            shared,
+            running: shared,
+            pid: shared ? 71_204 + m.name.length : null,
+            clients: shared ? 4 : 0,
+            stateful: /playwright|browser|puppeteer|shell/.test(`${m.name} ${m.args.join(' ')}`),
+          };
+        }),
+    };
+  },
+  setMcpShared: async (projectId, name, shared) => {
+    await delay(200);
+    if (shared) sharedMcp.add(`${projectId}/${name}`);
+    else sharedMcp.delete(`${projectId}/${name}`);
+  },
   removeSession: async (projectId, path) => {
     const sessions = sessionsOf(find(projectId));
     const at = sessions.findIndex((s) => s.path === path);
@@ -2610,6 +2775,22 @@ const sampleBackend: Backend = {
         },
         processes: 6 + i * 5,
         elapsed: agent.elapsed,
+        // Each agent's own copy of the project's stdio MCP servers, unless the project shares them.
+        mcp: agent.cwd.includes('/halden-store/')
+          ? DEMO_MCP.filter(([name]) => !sharedMcp.has(`sample-checkout/${name}`)).map(([name, memory], j) => ({
+              pid: 66_800 + i * 311 + j,
+              name,
+              load: { cpu: 0.2 * wobble(i + j), memory: memory * wobble(i + j) },
+              processes: name === 'playwright' ? 3 : 2,
+            }))
+          : [],
+      })),
+      sharedMcp: DEMO_MCP.filter(([name]) => sharedMcp.has(`sample-checkout/${name}`)).map(([name, memory], j) => ({
+        projectId: 'sample-checkout',
+        name,
+        pid: 71_204 + name.length,
+        clients: 4,
+        load: { cpu: 0.3 * wobble(j), memory: memory * 1.2 * wobble(j) },
       })),
     };
   },
@@ -2637,7 +2818,8 @@ const sampleBackend: Backend = {
     return watchdogStatus();
   },
   stopAgentProcess: async () => {},
-  listRuns: async (projectId) => demoRuns.filter((r) => projectId === null || r.projectId === projectId).reverse(),
+  listRuns: async (projectId) =>
+    demoRuns.filter((r) => !r.aside && (projectId === null || r.projectId === projectId)).reverse(),
   startRun: async (projectId, taskId, title, spec) =>
     demoRun({ projectId, taskId, automationId: null, title: title || 'Run' }, spec),
   cancelRun: async (id) => {
@@ -3658,6 +3840,17 @@ pnpm dev</pre></div>
 }
 
 const sampleMcp: McpServer[] = [
+  {
+    name: 'context7',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@upstash/context7-mcp@1.0.14'],
+    url: null,
+    env: [],
+    headers: [],
+    findings: [],
+    config: { command: 'npx', args: ['-y', '@upstash/context7-mcp@1.0.14'] },
+  },
   {
     name: 'playwright',
     transport: 'stdio',

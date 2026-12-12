@@ -236,10 +236,21 @@ pub(crate) fn agent_command_as(
     {
         codex.extend(crate::integrations::servers::codex_args(&project));
     }
+    // The stdio servers the project shares between its sessions come by URL, from one process (mcp_share.rs).
+    let shared = if matches!(kind, crate::agents::AgentKind::Claude | crate::agents::AgentKind::Codex) {
+        crate::mcp_share::for_launch(store, project_id)
+    } else {
+        Vec::new()
+    };
+    let codex = crate::mcp_share::codex_args(codex, &shared);
+    if kind == crate::agents::AgentKind::Claude {
+        // Last: `--mcp-config` takes several values, like `--add-dir`.
+        memory.extend(crate::mcp_share::claude_args(&shared));
+    }
     let args = assemble_args(
         kind,
         codex,
-        crate::events::claude_settings(),
+        crate::mcp_share::claude_settings(&crate::events::claude_settings(), &shared),
         launch_args,
         command,
         memory,
@@ -364,10 +375,12 @@ pub fn terminal_open(
     if let Some(branch) = &branch {
         cmd.env(crate::board::BRANCH_VARIABLE, branch);
     }
-    for (variable, value) in agent_cmd
+    let mut env = agent_cmd
         .as_ref()
-        .map_or_else(|| ambient_env(&app, &project_id, None, None), |c| c.env.clone())
-    {
+        .map_or_else(|| ambient_env(&app, &project_id, None, None), |c| c.env.clone());
+    // In a session, its own ports and database (isolation.rs).
+    env.extend(crate::isolation::env_for(&store, &cwd));
+    for (variable, value) in env {
         match value {
             Some(value) => cmd.env(variable, value),
             None => cmd.env_remove(variable),

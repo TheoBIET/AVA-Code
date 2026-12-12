@@ -331,6 +331,8 @@ export function WorkspaceRail({
               state.title,
               ...counts,
               pull && pullTitle(pull),
+              session.goal &&
+                `Goal: ${session.goal.text} (${session.goal.status === 'met' ? 'met' : `turn ${session.goal.turns}`})`,
             ]
               .filter(Boolean)
               .join(' · ')}

@@ -1,7 +1,7 @@
-import { ArrowDown, Cpu, Hourglass, Layers, MemoryStick, RotateCw, Square, X } from 'lucide-react';
+import { ArrowDown, Cpu, Hourglass, Layers, MemoryStick, Plug, RotateCw, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { type AgentKind, api, type Resources, type WatchdogStatus } from '@/lib/api';
+import { type AgentKind, api, type McpProcess, type Resources, type WatchdogStatus } from '@/lib/api';
 import { baseName, formatBytes, formatDuration } from '@/lib/format';
 import { useInterval } from '@/lib/interval';
 import { notify } from '@/lib/notify';
@@ -86,6 +86,10 @@ type Row = {
   title: string;
   cpu: number;
   memory: number;
+  /** The MCP servers it started, shown under it. */
+  mcp?: McpProcess[];
+  /** A server AVA runs once for a project's sessions. */
+  shared?: boolean;
 };
 
 const push = (values: number[] | undefined, value: number) => [...(values ?? []), value].slice(-SAMPLES);
@@ -156,9 +160,26 @@ function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
           title: `${a.cwd ?? ''}\npid ${a.pid} · ${a.processes} processes`,
           cpu: a.load.cpu,
           memory: a.load.memory,
+          mcp: a.mcp,
+        })),
+        ...(resources.sharedMcp ?? []).map((m) => ({
+          key: `mcp-${m.pid}`,
+          pid: null,
+          kind: null,
+          name: m.name,
+          detail: `shared · ${m.clients} ${m.clients === 1 ? 'agent' : 'agents'}`,
+          title: `MCP server shared between sessions\npid ${m.pid}`,
+          cpu: m.load.cpu,
+          memory: m.load.memory,
+          shared: true,
         })),
       ]
     : [];
+  const mcpServers = [
+    ...(resources?.agents.flatMap((a) => a.mcp ?? []) ?? []),
+    ...(resources?.sharedMcp ?? []).map((m) => ({ pid: m.pid, name: m.name, load: m.load, processes: 1 })),
+  ];
+  const mcpMemory = mcpServers.reduce((sum, m) => sum + m.load.memory, 0);
   rows.sort((a, b) => b[sort] - a[sort]);
   const peak = Math.max(...rows.map((r) => r.memory), 1);
 
@@ -214,6 +235,13 @@ function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
                 <span className="size-2 rounded-[2px] bg-accent" />
                 Agents <span className="text-foreground tabular-nums">{formatBytes(agentsMemory)}</span>
               </span>
+              {mcpServers.length > 0 && (
+                <span className="flex items-center gap-1.5" title="MCP servers the agents started, in their memory">
+                  <Plug className="size-3 text-faint" />
+                  {mcpServers.length} MCP servers{' '}
+                  <span className="text-foreground tabular-nums">{formatBytes(mcpMemory)}</span>
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -269,36 +297,56 @@ function ProcessRow({ row, peak, series }: { row: Row; peak: number; series: Ser
     );
   }
   return (
-    <div
-      className="group/row grid grid-cols-[1fr_72px_60px_96px_24px] items-center gap-3 px-3 py-1.5 transition-colors duration-100 hover:bg-hover"
-      title={row.title}
-    >
-      <span className="flex min-w-0 items-center gap-2">
-        {row.kind ? <ProviderIcon kind={row.kind} /> : <Layers className="size-4 shrink-0 text-muted" />}
-        <span className="truncate">{row.name}</span>
-        <span className="shrink-0 text-xs text-faint tabular-nums">{row.detail}</span>
-      </span>
-      <Sparkline series={[series?.memory ?? []]} fit height={18} hover={null} onHover={noHover} />
-      <span className="text-right text-xs tabular-nums">{row.cpu.toFixed(1)}%</span>
-      <span className="flex flex-col items-end gap-1">
-        <span className="text-xs tabular-nums">{formatBytes(row.memory)}</span>
-        <span className="h-[3px] w-full overflow-hidden rounded-full bg-border" aria-hidden="true">
-          <span className="block h-full rounded-full bg-accent" style={{ width: `${(row.memory / peak) * 100}%` }} />
+    <>
+      <div
+        className="group/row grid grid-cols-[1fr_72px_60px_96px_24px] items-center gap-3 px-3 py-1.5 transition-colors duration-100 hover:bg-hover"
+        title={row.title}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {row.kind && <ProviderIcon kind={row.kind} />}
+          {!row.kind && row.shared && <Plug className="size-4 shrink-0 text-success" />}
+          {!row.kind && !row.shared && <Layers className="size-4 shrink-0 text-muted" />}
+          <span className="truncate">{row.name}</span>
+          <span className="shrink-0 text-xs text-faint tabular-nums">{row.detail}</span>
         </span>
-      </span>
-      {row.pid === null ? (
-        <span />
-      ) : (
-        <IconButton
-          size="sm"
-          label="Stop this agent"
-          className="opacity-0 group-hover/row:opacity-100 hover:text-danger focus-visible:opacity-100"
-          onClick={() => void stop(row.pid ?? 0)}
+        <Sparkline series={[series?.memory ?? []]} fit height={18} hover={null} onHover={noHover} />
+        <span className="text-right text-xs tabular-nums">{row.cpu.toFixed(1)}%</span>
+        <span className="flex flex-col items-end gap-1">
+          <span className="text-xs tabular-nums">{formatBytes(row.memory)}</span>
+          <span className="h-[3px] w-full overflow-hidden rounded-full bg-border" aria-hidden="true">
+            <span className="block h-full rounded-full bg-accent" style={{ width: `${(row.memory / peak) * 100}%` }} />
+          </span>
+        </span>
+        {row.pid === null ? (
+          <span />
+        ) : (
+          <IconButton
+            size="sm"
+            label="Stop this agent"
+            className="opacity-0 group-hover/row:opacity-100 hover:text-danger focus-visible:opacity-100"
+            onClick={() => void stop(row.pid ?? 0)}
+          >
+            <Square className="size-3! fill-current" />
+          </IconButton>
+        )}
+      </div>
+      {row.mcp?.map((m) => (
+        <div
+          key={m.pid}
+          title={`MCP server started by this agent\npid ${m.pid} · ${m.processes} processes`}
+          className="grid grid-cols-[1fr_72px_60px_96px_24px] items-center gap-3 py-1 pr-3 pl-9 text-xs text-muted"
         >
-          <Square className="size-3! fill-current" />
-        </IconButton>
-      )}
-    </div>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Plug className="size-3 shrink-0 text-faint" />
+            <span className="truncate">{m.name}</span>
+          </span>
+          <span />
+          <span className="text-right tabular-nums">{m.load.cpu.toFixed(1)}%</span>
+          <span className="text-right tabular-nums">{formatBytes(m.load.memory)}</span>
+          <span />
+        </div>
+      ))}
+    </>
   );
 }
 

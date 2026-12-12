@@ -22,7 +22,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   services and the MCP server each offers; `servers.rs`: adding them to a project's `.mcp.json` from its MCP tab, and
   Codex's `-c`), `mcp.rs`: the project's
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
-  branch of their own, where agents work),
+  branch of their own, where agents work), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
+  its terminals, chats and runs), `goals.rs`: a session's goal (Claude Code's `/goal`, else AVA re-prompts at each turn's
+  end), `aside.rs`: `/btw`, side questions about a session answered by a read-only run, `mcp_share.rs`: stdio MCP
+  servers run once and shared between sessions over Streamable HTTP (`127.0.0.1:<port>/mcp/<token>`),
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),

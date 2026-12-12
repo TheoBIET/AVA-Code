@@ -222,6 +222,9 @@ pub struct Run {
     /// The CLI's conversation id, to resume it in a terminal.
     #[serde(default)]
     pub conversation: Option<String>,
+    /// A side question (`/btw`) on the session at this path (aside.rs): its side panel shows it, run lists do not.
+    #[serde(default)]
+    pub aside: Option<String>,
 }
 
 /// A run to start.
@@ -637,6 +640,7 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
         output_tokens: None,
         turns: None,
         conversation: None,
+        aside: None,
     };
     let store = app.state::<Store>();
     let dropped = store.write(|d| {
@@ -830,6 +834,8 @@ fn attempt_once(
         Err(error) => return Outcome::ended(RunStatus::Failed, Some(error)),
     };
     billing_env(&mut command.env, use_api_key());
+    // In a session, its own ports and database.
+    command.env.extend(crate::isolation::env_for(store, &dir));
     update(app, &run.id, |r| {
         r.status = RunStatus::Running;
         r.started_at.get_or_insert_with(now);
@@ -1079,6 +1085,7 @@ pub fn list_runs(store: State<'_, Store>, project_id: Option<String>) -> Vec<Run
             .iter()
             .rev()
             .filter(|r| project_id.is_none() || r.project_id == project_id)
+            .filter(|r| r.aside.is_none())
             .cloned()
             .collect()
     })
@@ -1335,6 +1342,7 @@ mod tests {
             output_tokens: None,
             turns: None,
             conversation: None,
+            aside: None,
         }
     }
 

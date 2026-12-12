@@ -8,6 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { noteInput, registerAgentInput } from '@/lib/agentInput';
 import { useSettingValue } from '@/lib/appearance';
 import { terminalLinksInBrowser } from '@/lib/browserNav';
 import { type DemoTerminal, playDemoTerminal } from '@/lib/demoTerminal';
@@ -424,6 +425,8 @@ export function TerminalPane({
     const input = terminal.onData((data) => {
       if (id.current !== null) void terminalWrite(id.current, data);
       else demo?.input(data);
+      // What the user types to an agent: the "running without you" nudge counts from it.
+      if (agent && workspace) noteInput(workspace);
     });
     // Dictated text, typed as a paste at the prompt.
     const dictated = (event: Event) => {
@@ -431,19 +434,29 @@ export function TerminalPane({
     };
     root.addEventListener(DICTATION_EVENT, dictated);
     if (tab && agent && workspace) agentTabs.set(tab, workspace);
-    if (tab)
-      inputs.set(tab, (text) => {
-        // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
-        if (!native) {
-          terminal.write(`\r\n\x1b[1m>\x1b[0m ${text.trimEnd().replace(/\n/g, '\r\n  ')}\r\n`);
-          return;
-        }
-        terminal.paste(text);
-        // After the paste has landed, or the agent's prompt takes the Enter as a new line of it.
-        window.setTimeout(() => {
-          if (id.current !== null) void terminalWrite(id.current, '\r');
-        }, 150);
-      });
+    const sendText = (text: string) => {
+      // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
+      if (!native) {
+        terminal.write(`\r\n\x1b[1m>\x1b[0m ${text.trimEnd().replace(/\n/g, '\r\n  ')}\r\n`);
+        return;
+      }
+      terminal.paste(text);
+      // After the paste has landed, or the agent's prompt takes the Enter as a new line of it.
+      window.setTimeout(() => {
+        if (id.current !== null) void terminalWrite(id.current, '\r');
+      }, 150);
+    };
+    if (tab) inputs.set(tab, sendText);
+    // A goal's next prompt or a re-brief reaches the agent here (lib/agentInput.ts).
+    const unregister =
+      agent && workspace
+        ? registerAgentInput(workspace, {
+            send: sendText,
+            interrupt: () => {
+              if (id.current !== null) void terminalWrite(id.current, '\x1b');
+            },
+          })
+        : null;
     terminal.onResize(({ cols, rows }) => {
       if (id.current !== null) void terminalResize(id.current, cols, rows);
     });
@@ -474,6 +487,7 @@ export function TerminalPane({
       root.removeEventListener(DICTATION_EVENT, dictated);
       if (tab) inputs.delete(tab);
       if (tab) agentTabs.delete(tab);
+      unregister?.();
       void exits.then((stop) => stop());
       if (id.current !== null) void terminalClose(id.current);
       terminal.dispose();

@@ -31,6 +31,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { BoardsMcpCard } from './BoardsMcpCard';
 import { IntegrationServersBlock } from './IntegrationServers';
 import { McpLogo, logoDomain } from './McpLogo';
+import { McpSharingBlock } from './McpSharing';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
@@ -198,6 +199,7 @@ export function McpView({ project, actions }: Props) {
                   })}
                 </ul>
               )}
+              {canEdit && mcp && mcp.servers.length > 0 && <McpSharingBlock project={project} />}
             </>
           )}
         </div>

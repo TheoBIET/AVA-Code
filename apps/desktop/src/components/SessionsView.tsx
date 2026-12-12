@@ -1,5 +1,5 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { GitBranch } from 'lucide-react';
+import { GitBranch, Plug } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import {
@@ -18,8 +18,10 @@ import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { moveTabs } from '@/lib/useEditor';
 
+import { useMcpSharing, mcpLoad } from './McpSharing';
 import { type MenuItem, useOverlay } from './Overlay';
 import { ProviderIcon } from './ProviderIcon';
+import { openSessionPanel } from './SessionPanel';
 import { Button, Input } from './ui';
 
 const agentName = (kind: AgentKind) => AGENT_NAMES[kind];
@@ -377,6 +379,10 @@ function NewSessionDialog({
   }
 
   const branch = slug(name.trim() || task?.title || '') || 'session';
+  // MCP diet: each new session's agent starts its own copy of every unshared stdio server.
+  const [sharing] = useMcpSharing(project.id);
+  const mcp = mcpLoad(sharing);
+  const nth = mcp.sessions + 1;
   const field =
     'h-8 rounded-control border border-border-strong bg-panel px-2 text-[13px] hover:border-faint/60 focus:border-accent focus:outline-none';
 
@@ -459,6 +465,15 @@ function NewSessionDialog({
           ))}
         </div>
       </fieldset>
+      {agent && mcp.unshared > 0 && nth > 2 && (
+        <p className="flex items-start gap-2 text-xs text-warning">
+          <Plug className="mt-px size-3.5 shrink-0" />
+          <span>
+            Session {nth}: its agent starts {mcp.unshared} more MCP {mcp.unshared === 1 ? 'server' : 'servers'},{' '}
+            {mcp.unshared * nth + (mcp.stdio - mcp.unshared)} in all. Share them between sessions in Skills &amp; MCP.
+          </span>
+        </p>
+      )}
       <p className="flex items-start gap-2 text-xs text-muted">
         <GitBranch className="mt-px size-3.5 shrink-0" />
         <span>
@@ -522,6 +537,16 @@ export function useSessionMenu(
       onSelect: () => void run('Couldn’t start the agent', () => api.sessionAgent(project.id, session.path, kind)),
     })),
     'separator',
+    ...(session.id !== null && !session.missing
+      ? [
+          { label: 'Ask aside…', onSelect: () => openSessionPanel(project.id, session.path, 'aside') },
+          {
+            label: session.goal ? 'Goal, ports and database…' : 'Set a goal…',
+            onSelect: () => openSessionPanel(project.id, session.path, 'session'),
+          },
+          'separator' as const,
+        ]
+      : []),
     {
       label: 'Open in editor',
       disabled: session.missing,
