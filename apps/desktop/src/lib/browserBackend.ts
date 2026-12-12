@@ -68,6 +68,7 @@ import {
 } from './api';
 import { isScheduled, nextAfter } from './automations';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
+import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
@@ -1122,7 +1123,7 @@ const sampleScm: Scm = {
     { path: 'docs/old.md', letter: 'D', from: null },
     { path: 'apps/web/src/checkout/CouponField.tsx', letter: 'U', from: null },
   ],
-  conflicts: [],
+  conflicts: [{ path: 'apps/web/src/checkout/stripe.ts', letter: 'C', from: null }],
 };
 
 let demoAutomations: AutomationRecord[] = sampleAutomations();
@@ -1935,7 +1936,41 @@ const sampleBackend: Backend = {
     }
   },
   sttTranscribe: async () => 'Sample dictated text.',
-  lspStart: async () => ({ kind: 'none' }),
+  // YAML's server is missing until installed, as on a fresh Mac (the others stay quiet: the status line keeps its room).
+  lspStart: async (_projectId, path) => {
+    const ready = (name: string, language: string, languageId: string) => ({
+      kind: 'ready' as const,
+      id: `${name}:/Users/jules/dev/halden-store`,
+      name,
+      rootUri: 'file:///Users/jules/dev/halden-store',
+      fileUri: `file:///Users/jules/dev/halden-store/${path}`,
+      languageId,
+      language,
+      initializationOptions: null,
+      settings: null,
+    });
+    if (!/\.ya?ml$/.test(path)) return { kind: 'none' };
+    if (installedServers.has('yaml')) return ready('yaml-language-server', 'yaml', 'yaml');
+    return {
+      kind: 'missing',
+      name: 'yaml-language-server',
+      language: 'yaml',
+      label: 'YAML',
+      plan: { how: 'npm: yaml-language-server', blocked: null },
+    };
+  },
+  lspApplyEdit: async (_projectId, operations) => {
+    const root = '/Users/jules/dev/halden-store/';
+    for (const op of operations) {
+      if (op.kind !== 'edit' || !op.path.startsWith(root)) continue;
+      const path = op.path.slice(root.length);
+      sampleText.set(path, applyTextEdits(sampleText.get(path) ?? sampleSource(path), op.edits));
+    }
+  },
+  lspInstall: async (language) => {
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    installedServers.add(language);
+  },
   workspaceSettings: async () => ({}),
   editorConfig: async () => ({
     indentStyle: null,
@@ -1974,11 +2009,12 @@ const sampleBackend: Backend = {
     };
   },
   scmStage: async (_projectId, paths) => {
-    const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
+    const moved = [...sampleScm.changes, ...sampleScm.conflicts].filter((c) => paths.includes(c.path));
     sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+    sampleScm.conflicts = sampleScm.conflicts.filter((c) => !paths.includes(c.path));
     for (const change of moved) {
       sampleScm.staged = sampleScm.staged.filter((c) => c.path !== change.path);
-      sampleScm.staged.push({ ...change, letter: change.letter === 'U' ? 'A' : change.letter });
+      sampleScm.staged.push({ ...change, letter: { U: 'A', C: 'M' }[change.letter] ?? change.letter });
     }
   },
   scmUnstage: async (_projectId, paths) => {
@@ -2034,6 +2070,7 @@ const sampleBackend: Backend = {
       'apps/web/src/checkout/pay.ts': 'M',
       'packages/ui/src/button.tsx': 'A',
       'apps/web/src/checkout/CouponField.tsx': 'U',
+      'apps/web/src/checkout/stripe.ts': 'C',
       'docs/old.md': 'D',
     },
     ignored: ['node_modules/', '.env', 'apps/web/.next/'],
@@ -3457,6 +3494,8 @@ function sampleAudits(skill: string): Audit[] {
 }
 
 const sampleText = new Map<string, string>(Object.entries(sampleTexts));
+/** Language servers installed in the demo, by language. */
+const installedServers = new Set<string>();
 
 /** Plausible contents for a sample file, by its extension. */
 function sampleSource(path: string): string {
@@ -4152,4 +4191,66 @@ async function playHermesTurn(
   }
   if (!hermesStopped()) emit({ type: 'message', text: reply });
   emit({ type: 'turnEnd' });
+}
+
+/** A code action of the demo: the cursor's line rewritten, or nothing for the whole-file ones. */
+export type SampleCodeAction = {
+  title: string;
+  kind: string;
+  preferred: boolean;
+  disabled: string | null;
+  replacement: string | null;
+};
+
+/** What TypeScript's server would offer on a line of the demo, given the problems on it. */
+export function sampleCodeActions(line: string, problems: string[]): SampleCodeAction[] {
+  const actions: SampleCodeAction[] = [];
+  const indent = /^\s*/.exec(line)?.[0] ?? '';
+  const declared = /\b(?:const|let|var|function)\s+(\w+)/.exec(line)?.[1] ?? /import\s+\{\s*(\w+)/.exec(line)?.[1];
+  const fix = (title: string, replacement: string | null, preferred = false) =>
+    actions.push({ title, kind: 'quickfix', preferred, disabled: null, replacement });
+  if (problems.some((p) => /never used|unused/i.test(p)) && declared) {
+    fix(`Remove unused declaration for: '${declared}'`, '', true);
+    fix(`Prefix '${declared}' with an underscore`, line.replace(new RegExp(`\\b${declared}\\b`), `_${declared}`));
+  }
+  if (problems.some((p) => /not assignable to type 'number'/.test(p))) {
+    const value = /=\s*(.+?);?\s*$/.exec(line)?.[1];
+    if (value && value.length < 24)
+      fix(`Convert to number with Number(${value})`, line.replace(value, `Number(${value})`), true);
+    fix("Add 'string' to the type", line.replace(/:\s*number/, ': number | string'));
+    fix('Ignore this error message', `${indent}// @ts-expect-error\n${line}`);
+  }
+  if (/=/.test(line) && line.trim().length > 0) {
+    actions.push({
+      title: 'Extract to constant in enclosing scope',
+      kind: 'refactor.extract.constant',
+      preferred: false,
+      disabled: null,
+      replacement: null,
+    });
+  }
+  if (/^\s*export\s/.test(line)) {
+    actions.push({
+      title: 'Move to a new file',
+      kind: 'refactor.move',
+      preferred: false,
+      disabled: null,
+      replacement: null,
+    });
+  }
+  actions.push({
+    title: 'Convert to arrow function',
+    kind: 'refactor.rewrite.arrow',
+    preferred: false,
+    disabled: /\bfunction\b/.test(line) ? null : 'No function declaration on this line',
+    replacement: null,
+  });
+  actions.push({
+    title: 'Organize imports',
+    kind: 'source.organizeImports',
+    preferred: false,
+    disabled: null,
+    replacement: null,
+  });
+  return actions;
 }

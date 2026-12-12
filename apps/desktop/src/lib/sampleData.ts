@@ -861,6 +861,32 @@ export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: num
 
 /** Files whose contents the demo shows as they are; the others are made up from their extension. */
 export const sampleTexts: Record<string, string> = {
+  // Merged from main while the Stripe Elements session changed the same lines: one conflict to resolve, diff3 style.
+  'apps/web/src/checkout/stripe.ts': `import { loadStripe, type Stripe } from '@stripe/stripe-js';
+
+let stripe: Promise<Stripe | null> | null = null;
+
+/** Stripe.js, loaded once, in the shop's locale. */
+export function getStripe(locale: string): Promise<Stripe | null> {
+<<<<<<< stripe-elements
+  stripe ??= loadStripe(import.meta.env.VITE_STRIPE_KEY, {
+    locale: locale === 'fr' ? 'fr' : 'auto',
+    betas: ['elements_enable_deferred_intent_beta_1'],
+  });
+||||||| 8f3c2d1
+  stripe ??= loadStripe(import.meta.env.VITE_STRIPE_KEY, { locale: 'auto' });
+=======
+  stripe ??= loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY, {
+    locale: locale === 'fr' ? 'fr' : 'auto',
+    apiVersion: '2026-11-17',
+  });
+>>>>>>> main
+  return stripe;
+}
+
+/** Amounts as Stripe wants them: integer cents. */
+export const toCents = (amount: number) => Math.round(amount * 100);
+`,
   'apps/web/src/checkout/CheckoutForm.tsx': `import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
 import { useState } from 'react';
 

@@ -34,6 +34,8 @@ import {
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
+import { codeActions, hasCodeActions, openCodeActionsAt } from '@/lib/codeActions';
+import { mergeConflicts } from '@/lib/conflictView';
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
 import {
   DEFAULT_OPTIONS,
@@ -44,7 +46,7 @@ import {
 } from '@/lib/editorOptions';
 import { type GhostSource, ghostText } from '@/lib/ghostText';
 import { type BlameLine, gitGutter, inlineBlame } from '@/lib/gitGutter';
-import { type LspSession, languageServer, lspDiagnostics, onLspDiagnostics } from '@/lib/lsp';
+import { installState, type LspSession, languageServer, lspDiagnostics, onInstalls, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
 
 /** Colours from the theme's syntax tokens, so every AVA theme colours code its own way. */
@@ -285,7 +287,15 @@ export function CodeEditor({
   const serverUri = useRef<string | null>(null);
   const showDiagnostics = (target: EditorView) => {
     const live = serverUri.current ? lspDiagnostics(target, serverUri.current) : [];
-    target.dispatch(setDiagnostics(target.state, [...lintList.current, ...live]));
+    const all: CmDiagnostic[] = [...lintList.current, ...live];
+    // A problem's hover offers the fixes for it, as VS Code's "Quick Fix…".
+    const fixable = hasCodeActions(target);
+    target.dispatch(
+      setDiagnostics(
+        target.state,
+        fixable ? all.map((d) => ({ ...d, actions: [{ name: 'Quick fix…', apply: openCodeActionsAt }] })) : all,
+      ),
+    );
   };
   const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete });
   callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete };
@@ -313,6 +323,7 @@ export function CodeEditor({
         lintGutter(),
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
         ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
+        ...(readOnly || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
         keymap.of([
           {
             key: 'Ctrl-k',
@@ -361,21 +372,37 @@ export function CodeEditor({
       if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
     });
     let unsubscribe = () => {};
+    let stopWatching = () => {};
     if (lsp && !readOnly && original === undefined) {
-      void languageServer(lsp, path).then(({ session, extension, uri }) => {
-        if (cancelled) return;
-        onLsp?.(session);
-        if (!extension || !uri) return;
-        serverUri.current = uri;
-        created.dispatch({ effects: server.current.reconfigure(extension) });
-        unsubscribe = onLspDiagnostics(uri, () => showDiagnostics(created));
-      });
+      const attach = () =>
+        void languageServer(lsp, path).then(({ session, extension, uri }) => {
+          if (cancelled) return;
+          onLsp?.(session);
+          // A missing server: once AVA has installed it, the file joins it without reopening.
+          stopWatching();
+          if (session.kind === 'missing') {
+            const language = session.language;
+            stopWatching = onInstalls(() => {
+              if (installState(language)?.state === 'done') {
+                stopWatching();
+                attach();
+              }
+            });
+          }
+          if (!extension || !uri) return;
+          serverUri.current = uri;
+          created.dispatch({ effects: server.current.reconfigure(extension) });
+          unsubscribe = onLspDiagnostics(uri, () => showDiagnostics(created));
+          showDiagnostics(created);
+        });
+      attach();
     } else {
       onLsp?.({ kind: 'none' });
     }
     return () => {
       cancelled = true;
       unsubscribe();
+      stopWatching();
       serverUri.current = null;
       onReady?.(null);
       forgetView(created);

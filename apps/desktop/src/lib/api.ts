@@ -7,6 +7,7 @@ import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
+import type { FileOperation } from './lspProtocol';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
@@ -1951,6 +1952,10 @@ export type Backend = CloudflareBackend & {
   formatFile: (projectId: string, path: string, text: string) => Promise<{ text: string; formatter: string }>;
   /** The language server for a file, started if needed (`lsp.rs`). */
   lspStart: (projectId: string, path: string) => Promise<LspSession>;
+  /** Installs a language's server into AVA's `servers/` folder (`lsp_servers.rs`); `ava://lsp-install` follows it. */
+  lspInstall: (language: string) => Promise<void>;
+  /** A language server's edit of files no editor holds, applied on disk (`lsp_edits.rs`). */
+  lspApplyEdit: (projectId: string, operations: FileOperation[]) => Promise<void>;
   /** The open folder's `.vscode/settings.json`, under the project's own settings. */
   workspaceSettings: (projectId: string) => Promise<Record<string, unknown>>;
   /** What `.editorconfig` says for a file. */
@@ -2412,6 +2417,8 @@ const tauriBackend: Backend = {
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
+  lspInstall: (language) => invoke('lsp_install', { language }),
+  lspApplyEdit: (projectId, operations) => invoke('lsp_apply_edit', { projectId, operations }),
   workspaceSettings: (projectId) => invoke('workspace_settings', { projectId }),
   editorConfig: (projectId, path) => invoke('editor_config', { projectId, path }),
   scmStatus: (projectId) => invoke('scm_status', { projectId }),
