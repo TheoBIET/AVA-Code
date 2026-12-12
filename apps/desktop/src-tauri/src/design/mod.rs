@@ -9,8 +9,11 @@ pub mod diff;
 pub mod docs;
 pub mod model;
 
-use tauri::{AppHandle, State};
+use std::path::PathBuf;
 
+use tauri::{AppHandle, Manager, State};
+
+use crate::github::blocking;
 use crate::store::Store;
 use change::Change;
 use docs::{DesignFile, DesignState, Designs, HistoryItem, file_path, ui_root};
@@ -20,33 +23,46 @@ type Result<T> = std::result::Result<T, String>;
 /// The author of the batches made by hand in the Design view.
 const YOU: &str = "you";
 
+// The commands are async and do their file work on a blocking thread, so the main thread never waits on the disk or
+// on the `Designs` lock (an agent's batch may hold it).
+
 /// The design file the view means: `file` (`design/<name>.design.json`) in the view's copy of the project.
-fn view_file(store: &Store, project_id: &str, file: Option<&str>) -> Result<std::path::PathBuf> {
+fn view_file(store: &Store, project_id: &str, file: Option<&str>) -> Result<PathBuf> {
     file_path(&ui_root(store, project_id)?, file)
+}
+
+/// Runs `f` with the open designs on a blocking thread.
+async fn with_designs<T: Send + 'static>(
+    app: AppHandle,
+    f: impl FnOnce(&AppHandle, &Designs) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    blocking(move || f(&app, &app.state::<Designs>())).await
 }
 
 /// The project's design files in the view's copy, sorted, each with its screen count.
 #[tauri::command]
-pub fn design_files(store: State<'_, Store>, project_id: String) -> Result<Vec<DesignFile>> {
-    Ok(docs::list(&ui_root(&store, &project_id)?))
+pub async fn design_files(store: State<'_, Store>, project_id: String) -> Result<Vec<DesignFile>> {
+    let root = ui_root(&store, &project_id)?;
+    blocking(move || Ok(docs::list(&root))).await
 }
 
 /// Opens a design file (`design/app.design.json` when `file` is omitted); `Err("No design yet")` when it is missing.
 #[tauri::command]
-pub fn design_open(
+pub async fn design_open(
+    app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     file: Option<String>,
 ) -> Result<DesignState> {
-    designs.open(&view_file(&store, &project_id, file.as_deref())?)
+    let path = view_file(&store, &project_id, file.as_deref())?;
+    with_designs(app, move |_, designs| designs.open(&path)).await
 }
 
 /// Creates `design/<slug of name>.design.json`, blank, and opens it; refused when it exists.
 #[tauri::command]
-pub fn design_create(
+pub async fn design_create(
+    app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     name: String,
 ) -> Result<DesignState> {
@@ -54,74 +70,75 @@ pub fn design_create(
     if slug.is_empty() {
         return Err("Name the design.".into());
     }
-    designs.create(&view_file(
-        &store,
-        &project_id,
-        Some(&format!("design/{slug}.design.json")),
-    )?)
+    let path = view_file(&store, &project_id, Some(&format!("design/{slug}.design.json")))?;
+    with_designs(app, move |_, designs| designs.create(&path)).await
 }
 
 /// Applies a batch made by hand.
 #[tauri::command]
-pub fn design_apply(
+pub async fn design_apply(
     app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     file: Option<String>,
     label: String,
     changes: Vec<Change>,
 ) -> Result<DesignState> {
     let path = view_file(&store, &project_id, file.as_deref())?;
-    designs.apply(Some(&app), &path, YOU, &label, changes)
+    with_designs(app, move |app, designs| {
+        designs.apply(Some(app), &path, YOU, &label, changes)
+    })
+    .await
 }
 
 /// Undoes the file's last batch, whoever made it.
 #[tauri::command]
-pub fn design_undo(
+pub async fn design_undo(
     app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     file: Option<String>,
 ) -> Result<DesignState> {
-    designs.undo(Some(&app), &view_file(&store, &project_id, file.as_deref())?)
+    let path = view_file(&store, &project_id, file.as_deref())?;
+    with_designs(app, move |app, designs| designs.undo(Some(app), &path)).await
 }
 
 /// Redoes the file's first undone batch.
 #[tauri::command]
-pub fn design_redo(
+pub async fn design_redo(
     app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     file: Option<String>,
 ) -> Result<DesignState> {
-    designs.redo(Some(&app), &view_file(&store, &project_id, file.as_deref())?)
+    let path = view_file(&store, &project_id, file.as_deref())?;
+    with_designs(app, move |app, designs| designs.redo(Some(app), &path)).await
 }
 
 /// Reads the file again if it changed on disk.
 #[tauri::command]
-pub fn design_refresh(
+pub async fn design_refresh(
     app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     file: Option<String>,
 ) -> Result<DesignState> {
-    designs.refresh(Some(&app), &view_file(&store, &project_id, file.as_deref())?)
+    let path = view_file(&store, &project_id, file.as_deref())?;
+    with_designs(app, move |app, designs| designs.refresh(Some(app), &path)).await
 }
 
 /// The file's history, oldest first, after reading it again if it changed on disk.
 #[tauri::command]
-pub fn design_history(
+pub async fn design_history(
     app: AppHandle,
     store: State<'_, Store>,
-    designs: State<'_, Designs>,
     project_id: String,
     file: Option<String>,
 ) -> Result<Vec<HistoryItem>> {
     let path = view_file(&store, &project_id, file.as_deref())?;
-    designs.refresh(Some(&app), &path)?;
-    Ok(designs.history(&path))
+    with_designs(app, move |app, designs| {
+        designs.refresh(Some(app), &path)?;
+        Ok(designs.history(&path))
+    })
+    .await
 }
