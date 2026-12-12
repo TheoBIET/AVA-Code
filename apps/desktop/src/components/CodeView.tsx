@@ -1,4 +1,4 @@
-import { getOriginalDoc } from '@codemirror/merge';
+import { getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -8,6 +8,7 @@ import {
   Eye,
   FileSearch,
   GitCompare,
+  GitMerge,
   Globe,
   MessagesSquare,
   Smartphone,
@@ -48,12 +49,20 @@ import {
   type Bot,
   ENCODINGS,
   type FileContent,
+  type LineChange,
   type Project,
   api,
   errorMessage,
   logFailure,
 } from '@/lib/api';
-import { MARKDOWN_VIEW_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import {
+  INLINE_BLAME_KEY,
+  inlineBlameOn,
+  MARKDOWN_VIEW_KEY,
+  setSetting,
+  useInlineBlame,
+  useSettingValue,
+} from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
 import { openCodeActions, runSourceAction } from '@/lib/codeActions';
@@ -65,7 +74,9 @@ import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEdito
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import type { GhostSource } from '@/lib/ghostText';
+import { goToChange, gutterChanges, showBlameCard } from '@/lib/gitGutter';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { selectedChanges } from '@/lib/hunks';
 import { languageName } from '@/lib/languages';
 import {
   dismissInstall,
@@ -96,7 +107,7 @@ import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { agentName } from '@/lib/shared';
-import { focusedEditor } from '@/lib/symbols';
+import { focusedEditor, trackFileView } from '@/lib/symbols';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -119,6 +130,7 @@ import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
+import { ChangesBody, MergeBody } from './GitViews';
 import { MarkdownPreview } from './MarkdownPreview';
 import { type MenuItem, useOverlay } from './Overlay';
 import { proposalReview } from './ProposalReview';
@@ -338,7 +350,7 @@ export function CodeView({
     // Closing a diff rejects it: Claude Code stops waiting.
     if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
     // A working tree diff edits its file: the same question as closing the file.
-    const file = path.startsWith('changes:') ? path.slice(8) : path;
+    const file = path.startsWith('changes:') || path.startsWith('merge:') ? path.slice(path.indexOf(':') + 1) : path;
     // A file another group, or another tab, still shows loses nothing.
     const elsewhere =
       editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path)) ||
@@ -421,9 +433,70 @@ export function CodeView({
       'previousConflict',
       'acceptAllCurrent',
       'acceptAllIncoming',
+      'openMergeEditor',
+      'nextChange',
+      'previousChange',
+      'stageSelectedRanges',
+      'blameLine',
+      'toggleInlineBlame',
     ],
     (id) => {
       if (!visible) return;
+      if (id === 'nextChange' || id === 'previousChange') {
+        const view = focusedEditor();
+        const step = id === 'nextChange' ? 1 : -1;
+        // A file: its changes against the index; a diff tab: its chunks.
+        const moved =
+          view &&
+          (goToChange(view, step) ||
+            (getChunks(view.state) !== null && (step === 1 ? goToNextChunk : goToPreviousChunk)(view)));
+        if (view && !moved) notify.info('No changes', 'This file matches what is staged.');
+        return;
+      }
+      if (id === 'toggleInlineBlame') {
+        void setSetting(INLINE_BLAME_KEY, !inlineBlameOn());
+        return;
+      }
+      if (id === 'openMergeEditor' && active && fileActive) {
+        editor.openMerge(active);
+        return;
+      }
+      if (id === 'stageSelectedRanges' && active && fileActive) {
+        const view = focusedEditor();
+        const changes = view ? gutterChanges(view.state) : null;
+        if (!view || !changes) return;
+        const doc = view.state.doc;
+        const picked = selectedChanges(
+          changes,
+          view.state.selection.ranges.map((r) => ({
+            from: doc.lineAt(r.from).number - 1,
+            to: Math.max(doc.lineAt(r.from).number, doc.lineAt(r.to).number),
+          })),
+        );
+        if (picked.length === 0) {
+          notify.info('Nothing to stage here', 'The selected lines have no changes against what is staged.');
+          return;
+        }
+        void api
+          .scmStageChanges(project.id, active, picked, doc.toString(), false)
+          .catch((error: unknown) => notify.error('Couldn’t stage the lines', error));
+        return;
+      }
+      if (id === 'blameLine' && active && fileActive) {
+        const view = focusedEditor();
+        if (!view) return;
+        if (dirty(buffers.get(active))) {
+          notify.info('Save the file first', 'Blame reads the lines of the file as saved.');
+          return;
+        }
+        const file = active;
+        const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+        void api.scmBlame(project.id, file, line).then(
+          (blame) => showBlameCard(view, blame, (b) => editor.openCommit(file, { hash: b.commit, subject: b.summary })),
+          (error: unknown) => notify.error('Couldn’t read who changed the line', error),
+        );
+        return;
+      }
       if (id === 'nextConflict' || id === 'previousConflict') {
         const view = focusedEditor();
         if (view && fileActive && !goToConflict(view, id === 'nextConflict' ? 1 : -1)) {
@@ -471,6 +544,7 @@ export function CodeView({
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
       if (id === 'save' && active?.startsWith('changes:')) void saveAndReload(active.slice(8));
+      if (id === 'save' && active?.startsWith('merge:')) void saveAndReload(active.slice(6));
       if (id === 'closeEditor' && active) void close(active);
       if (id === 'nextEditor') editor.cycle(1);
       if (id === 'previousEditor') editor.cycle(-1);
@@ -1018,8 +1092,23 @@ export function CodeView({
                   key={shown.path}
                   projectId={project.id}
                   tab={shown}
-                  text={shown.staged ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
+                  text={shown.staged || shown.commit ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
                   onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
+                />
+              )}
+              {shown?.kind === 'merge' && (
+                <MergeBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  text={buffers.get(shown.file ?? '')?.text ?? null}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onSave={async () => {
+                    const target = shown.file ?? '';
+                    if (!dirty(buffers.get(target))) return true;
+                    return editor.save(target, false, await prepared(target));
+                  }}
                   onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
                 />
               )}
@@ -1650,7 +1739,7 @@ function FileBody({
   onInlineEdit: (view: EditorView) => void;
 }) {
   const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none';
-  const blameOn = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  const blameOn = useInlineBlame();
   // The staged text, read again when git's state moves (staging, a commit) or the window comes back.
   const [base, setBase] = useState<string | null>(null);
   const [baseRead, setBaseRead] = useState(0);
@@ -1678,6 +1767,14 @@ function FileBody({
       // Lines of the file as saved: no blame while it has unsaved changes.
       blame: blameOn && saved ? (line: number) => api.scmBlame(projectId, path, line) : null,
       onChanges: () => onOpenChanges(path),
+      // One change of the editor's text into the index; the gutter reads the staged text again after.
+      stage: (change: LineChange, text: string) =>
+        api.scmStageChanges(projectId, path, [change], text, false).then(
+          () => setBaseRead((n) => n + 1),
+          (error: unknown) => {
+            notify.error('Couldn’t stage the change', error);
+          },
+        ),
     }),
     [gitGutterOn, base, blameOn, saved, projectId, path, onOpenChanges],
   );
@@ -1705,6 +1802,8 @@ function FileBody({
   );
   // The proposal under review, answered as a whole from the path's row.
   const proposalView = useRef<EditorView | null>(null);
+  // This file's editor, for the explorer's Outline.
+  const fileViewRef = useRef<EditorView | null>(null);
   const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
   const answerAll = (how: 'accept' | 'reject') => {
     const view = proposalView.current;
@@ -1790,6 +1889,10 @@ function FileBody({
               options={options}
               editorConfig={editorConfig}
               git={git}
+              onReady={(view) => {
+                trackFileView(path, view, fileViewRef.current);
+                fileViewRef.current = view;
+              }}
             />
           </div>
           {mode !== 'code' && !reviewing && (
@@ -1936,7 +2039,9 @@ function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'simulator') return 'Simulator';
   if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
-  if (tab.kind === 'diff') return tab.title || baseName(tab.file ?? tab.path);
+  if (tab.kind === 'diff' || tab.kind === 'merge' || (tab.kind === 'changes' && tab.commit)) {
+    return tab.title || baseName(tab.file ?? tab.path);
+  }
   return baseName(tab.path);
 }
 
@@ -1959,6 +2064,7 @@ function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | nu
   if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
   if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'merge') return <GitMerge className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -2221,89 +2327,6 @@ function DiffBody({
             original={original}
             reveal={null}
             onChange={setText}
-            onCursor={() => {}}
-          />
-        </div>
-      )}
-    </>
-  );
-}
-
-/**
- * A file's git changes, as VS Code's diff: the staged text against HEAD (read only), or the working tree against the
- * index, edited in place (the file's own buffer, ⌘S saves it) with a button on each change to revert it.
- */
-function ChangesBody({
-  projectId,
-  tab,
-  text,
-  onEdit,
-  onOpenFile,
-}: {
-  projectId: string;
-  tab: EditorTab;
-  /** The working tree's text (the file's buffer); null for staged changes or while it loads. */
-  text: string | null;
-  onEdit: (text: string) => void;
-  onOpenFile: () => void;
-}) {
-  const file = tab.file ?? '';
-  const staged = Boolean(tab.staged);
-  const [sides, setSides] = useState<{ original: string; staged: string | null; read: number } | null>(null);
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    let live = true;
-    // HEAD against the index for staged changes; the index against the working tree otherwise.
-    void Promise.all([api.scmShow(projectId, file, !staged), staged ? api.scmShow(projectId, file, true) : null]).then(
-      ([original, index]) => {
-        if (!live) return;
-        setSides((s) =>
-          s?.original === original && s.staged === index ? s : { original, staged: index, read: Date.now() },
-        );
-      },
-      () => live && setSides({ original: '', staged: staged ? '' : null, read: Date.now() }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [projectId, file, staged, version]);
-  // Staging or a commit elsewhere moves the index: read it again.
-  useEffect(() => watchFolder(projectId, (change) => change.git && setVersion((v) => v + 1)), [projectId]);
-  useEffect(() => {
-    const onFocus = () => setVersion((v) => v + 1);
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, []);
-  const modified = staged ? (sides?.staged ?? null) : text;
-  return (
-    <>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
-        <GitCompare className="size-4 shrink-0 text-muted" />
-        <span className="min-w-0 truncate">
-          <span className="font-medium">{file}</span>
-          <span className="text-muted">
-            {staged ? ' · staged changes, against HEAD' : ' · changes, against what is staged'}
-          </span>
-        </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <Button variant="ghost" onClick={onOpenFile}>
-            Open the file
-          </Button>
-        </div>
-      </div>
-      {sides === null || modified === null ? (
-        <SkeletonCode label={`Opening the changes to ${baseName(file)}`} />
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <CodeEditor
-            key={sides.read}
-            path={file}
-            text={modified}
-            original={sides.original}
-            readOnly={staged}
-            controls={staged ? 'none' : 'revert'}
-            reveal={null}
-            onChange={staged ? () => {} : onEdit}
             onCursor={() => {}}
           />
         </div>

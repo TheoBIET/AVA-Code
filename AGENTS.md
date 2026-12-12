@@ -59,6 +59,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`), `lsp_servers.rs`: which server serves
   a language and installing a missing one into the app data's `servers/`, `lsp_edits.rs`: a server's edits to files no
   editor holds,
+  `scm_hunks.rs`: staging or unstaging a hunk or selected lines (a patch through `git apply --cached`),
+  `scm_history.rs`: a file's Timeline, blame, the commit graph and a commit's files (cached per HEAD),
   `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
   the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id

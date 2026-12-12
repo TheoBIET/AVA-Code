@@ -51,6 +51,26 @@
   to its member, or a task comment); j/k, d/f/r, Enter. `useInboxAlerts` in `App.tsx`: the Dock count
   (`set_badge_count`) and a macOS notification (`tauri-plugin-notification`, from Rust) for new items while AVA is
   behind; settings.json `inbox.notifications`, `inbox.dockBadge`. Coral count on Home in the sidebar and rail.
+- Code tab, "Switch from VS Code" tier 1, git (second share). **Gutter** (`lib/gitGutter.ts`, `lib/hunks.ts`): change
+  bars against the index; a click opens a peek under the change (old and new lines, Stage, Revert, previous/next,
+  Escape), ⌥F5 / ⇧⌥F5 move between changes (the peek too; a diff tab's chunks otherwise). Staging part of a file:
+  `scm_hunks.rs` builds a patch from line ranges (`LineChange`, found by @codemirror/merge's `Chunk.build` in the UI,
+  narrowed to a selection as VS Code does) and runs `git apply --cached`; CRLF files keep their `\r`, missing final
+  line breaks are marked, untracked files get `git add -N` first (tests apply real patches in a temp repository).
+  Source control's diff tab has Stage + Revert (or Unstage) on each change and "Stage/Unstage selected lines"
+  (palette: "Git: stage the selected lines"). **History** (`scm_history.rs`, cached per HEAD; the graph per HEAD and
+  refs): the explorer's Timeline section (the open file's commits, renames followed, a click opens that commit's diff
+  of the file: `commit:` tabs, `kind: 'changes'` with `commit`), blame of the whole file once per HEAD and saved
+  version (inline at the cursor's line, settings.json `git.blame.inline`, VS Code's key still read; "Git: who changed
+  this line" shows a card with "Show the commit's changes"; "Git: show or hide inline blame"), and Source control's
+  Graph section (lanes in `lib/graph.ts`, refs as chips, a commit unfolds its files). **Merge editor**
+  (`GitViews.tsx` `MergeBody`, `lib/mergeEditor.ts`, `scm_merge_sides`: index stages 1–3): current | result (the
+  file's buffer, with the inline conflict actions) | incoming, "Accept current →" / "← Accept incoming" on each side's
+  block, Accept all, Mark resolved (saves, stages; asks when markers are left). Opened from a conflict's "Open in merge
+  editor", Source control's conflicted rows, or the palette. Demo data in `lib/sampleGit.ts`. The explorer also has
+  an **Outline** section (`Outline.tsx`: the open file's symbols, from `documentSymbols`, refreshed as it changes).
+  Left: sticky scroll, minimap toggle, peek definition (⌥F12); blame for an unsaved buffer; a merge editor for rebases that
+  names the sides better than "HEAD"/the commit.
 - Code tab, "Switch from VS Code" tier 1 (first share). **Language servers**: `lsp_servers.rs` knows TypeScript/JS,
   Rust, Python, Go, HTML, CSS/SCSS/Less, JSON (SchemaStore's catalog as `json.schemas`, cached a week in `servers/`),
   YAML (its schema store), PHP (intelephense), C/C++ (clangd, the Command Line Tools' one first), Java (jdtls) and C#
@@ -68,9 +88,8 @@
   **Merge conflicts** (`lib/conflicts.ts`, `lib/conflictView.ts`): each side tinted, Accept current · incoming · both
   (· base for diff3) · Compare above each conflict, ⌥F7 / ⌥⇧F7 to move between them, "Accept all current/incoming"
   in the palette, a count in the status bar; Source control's "Mark resolved" warns when markers are still saved.
-  Left for a next pass: git hunks (stage or revert a hunk from the gutter), file history and line history, a 3-way merge
-  view, F2 rename through `applyWorkspaceEdit` (CodeMirror's still applies to open files only), an editor view for
-  server-pushed `window/showMessageRequest` choices.
+  Left for a next pass: F2 rename through `applyWorkspaceEdit` (CodeMirror's still applies to open files only), an
+  editor view for server-pushed `window/showMessageRequest` choices.
 - Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
   and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
   and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already

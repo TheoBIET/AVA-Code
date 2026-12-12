@@ -488,6 +488,8 @@ export function ProjectView({
       'gitSync',
       'gitSwitchBranch',
       'gitCommit',
+      'fileTimeline',
+      'gitGraph',
       'runTask',
       'nextView',
       'previousView',
@@ -554,7 +556,15 @@ export function ProjectView({
       else if (id === 'showFiles') showExplorer('files', false);
       else if (id === 'showChanges' || id === 'gitCommit') showExplorer('changes', false);
       else if (id === 'runTask') showExplorer('run', false);
-      else if (id === 'gitFetch') void gitSync('fetch');
+      else if (id === 'fileTimeline' || id === 'gitGraph') {
+        setExplorer(true);
+        if (tab === 'memory') onTab('code');
+        setExplorerRequest(
+          id === 'gitGraph'
+            ? { view: 'changes', focus: false, at: Date.now(), graph: true }
+            : { view: 'files', focus: false, at: Date.now(), timeline: true },
+        );
+      } else if (id === 'gitFetch') void gitSync('fetch');
       else if (id === 'gitPull') void gitSync('pull');
       else if (id === 'gitPush') void gitSync('push');
       else if (id === 'gitSync') void gitSync('sync');
@@ -853,6 +863,14 @@ export function ProjectView({
                   }}
                   onOpenChanges={(path, staged) => {
                     editorState.openChanges(path, staged);
+                    onTab('code');
+                  }}
+                  onOpenCommit={(path, commit) => {
+                    editorState.openCommit(path, commit);
+                    onTab('code');
+                  }}
+                  onOpenMerge={(path) => {
+                    editorState.openMerge(path);
                     onTab('code');
                   }}
                 />

@@ -86,6 +86,17 @@ import {
   sampleTexts,
 } from './sampleData';
 import {
+  sampleBase,
+  sampleBlame,
+  sampleCommitFiles,
+  sampleFileLog,
+  sampleGraph as sampleCommitGraph,
+  sampleMergeSides,
+  sampleShow,
+  sampleShowAt,
+  sampleStage,
+} from './sampleGit';
+import {
   sampleRailway,
   sampleRailwayCanvas,
   sampleRailwayDeployments,
@@ -1844,20 +1855,42 @@ const sampleBackend: Backend = {
   scmDiscard: async (_projectId, paths) => {
     sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
   },
-  scmShow: async (_projectId, path) => {
+  scmShow: async (_projectId, path, index) => {
     await delay();
-    return path.endsWith('.md') ? '# Notes\n\nFirst line.\n' : 'export const total = 1;\n';
+    return sampleShow(path, index);
   },
-  scmBase: async (_projectId, path) =>
-    path.endsWith('checkout/pay.ts')
-      ? "import { createPaymentIntent } from '@halden/checkout';\n\nexport const old = 1;\n"
-      : null,
-  scmBlame: async () => ({
-    hash: 'a1b2c3d4',
-    author: 'Ada',
-    time: Math.floor(Date.now() / 1000) - 3 * 86_400,
-    summary: '✨ pay',
-  }),
+  scmBase: async (_projectId, path) => sampleBase(path),
+  scmBlame: async (_projectId, path, line) => sampleBlame(path, line),
+  scmStageChanges: async (_projectId, path, changes, text, unstage) => {
+    await delay();
+    const staged = sampleStage(path, changes, text, unstage);
+    const saved = sampleText.get(path) ?? sampleSource(path);
+    // Every change staged: the file leaves the unstaged list; some: it is in both.
+    if (staged === saved) sampleScm.changes = sampleScm.changes.filter((c) => c.path !== path);
+    else if (!sampleScm.changes.some((c) => c.path === path)) sampleScm.changes.push({ path, letter: 'M', from: null });
+    if (staged === sampleShow(path, false)) sampleScm.staged = sampleScm.staged.filter((c) => c.path !== path);
+    else if (!sampleScm.staged.some((c) => c.path === path)) sampleScm.staged.push({ path, letter: 'M', from: null });
+  },
+  scmFileLog: async (_projectId, path) => {
+    await delay();
+    return sampleFileLog(path);
+  },
+  scmGraph: async () => {
+    await delay();
+    return sampleCommitGraph();
+  },
+  scmCommitFiles: async (_projectId, hash) => {
+    await delay();
+    return sampleCommitFiles(hash);
+  },
+  scmShowAt: async (_projectId, path, rev) => {
+    await delay();
+    return sampleShowAt(path, rev, sampleText.get(path) ?? sampleSource(path));
+  },
+  scmMergeSides: async (_projectId, path) => {
+    await delay();
+    return sampleMergeSides(sampleTexts[path] ?? sampleText.get(path) ?? '');
+  },
   scmCommit: async (_projectId, _message, _amend, all) => {
     await delay();
     if (all) sampleScm.changes = [];

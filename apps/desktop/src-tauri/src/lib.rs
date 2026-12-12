@@ -57,6 +57,8 @@ mod repo_overview;
 mod repos;
 mod runs;
 mod scm;
+mod scm_history;
+mod scm_hunks;
 mod scripts;
 mod sessions;
 mod simulator;
@@ -625,7 +627,13 @@ pub fn run() {
             imports::update_imports,
             user_settings::sync_settings,
             user_settings::open_keybindings_file,
-            scm::scm_blame,
+            scm_history::scm_blame,
+            scm_history::scm_file_log,
+            scm_history::scm_graph,
+            scm_history::scm_commit_files,
+            scm_history::scm_show_at,
+            scm_hunks::scm_stage_changes,
+            scm::scm_merge_sides,
             scm::scm_commit,
             scm::scm_sync,
             scm::scm_branches,

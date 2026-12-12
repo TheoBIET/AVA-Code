@@ -283,6 +283,32 @@ export type Scm = {
 };
 export type ScmAction = 'fetch' | 'pull' | 'push' | 'sync';
 export type ScmBranch = { name: string; current: boolean; remote: boolean };
+/** One change between two texts by lines from 0 (the end excluded): what staging a hunk or selected lines sends. */
+export type LineChange = { oldFrom: number; oldTo: number; newFrom: number; newTo: number };
+export type ScmRef = { name: string; kind: 'local' | 'remote' | 'tag' };
+/** A commit: in a file's Timeline (`path`: the file's path then) or the graph (`refs`, `head`). */
+export type ScmCommit = {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  email: string;
+  /** Unix seconds. */
+  time: number;
+  subject: string;
+  refs: ScmRef[];
+  head: boolean;
+  path: string | null;
+};
+export type ScmBlame = { hash: string; commit: string; author: string; email: string; time: number; summary: string };
+/** A conflicted file's three versions (the index's stages 1, 2, 3) and the names of its two sides. */
+export type MergeSides = {
+  base: string | null;
+  current: string | null;
+  incoming: string | null;
+  currentLabel: string;
+  incomingLabel: string;
+};
 
 export type { LspSession };
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
@@ -1829,11 +1855,28 @@ export type Backend = CloudflareBackend & {
   /** The staged text the gutter compares a file with; null for a file git does not track. */
   scmBase: (projectId: string, path: string) => Promise<string | null>;
   /** Who last changed a line (from 1) of the saved file; null for a line not committed yet. */
-  scmBlame: (
+  scmBlame: (projectId: string, path: string, line: number) => Promise<ScmBlame | null>;
+  /**
+   * Stages `changes` between a file's staged text and `text` (the editor's; the saved file without), or with `unstage`
+   * takes them out of the index (`changes` then go from HEAD to the staged text). A patch through `git apply --cached`.
+   */
+  scmStageChanges: (
     projectId: string,
     path: string,
-    line: number,
-  ) => Promise<{ hash: string; author: string; time: number; summary: string } | null>;
+    changes: LineChange[],
+    text: string | null,
+    unstage: boolean,
+  ) => Promise<void>;
+  /** The commits that touched a file, newest first, following renames (the Timeline). */
+  scmFileLog: (projectId: string, path: string) => Promise<ScmCommit[]>;
+  /** The recent commits of every branch, remote and tag, in topological order: the graph. */
+  scmGraph: (projectId: string) => Promise<ScmCommit[]>;
+  /** The files a commit changed, against its first parent. */
+  scmCommitFiles: (projectId: string, hash: string) => Promise<ScmChange[]>;
+  /** A file's text in a commit (`rev`: a hash, `hash^` its parent); empty when the file is not there. */
+  scmShowAt: (projectId: string, path: string, rev: string) => Promise<string>;
+  /** A conflicted file's base, current and incoming versions, for the merge editor. */
+  scmMergeSides: (projectId: string, path: string) => Promise<MergeSides>;
   /** Commits what is staged (`all`: everything); `amend` rewrites the last commit. The new short hash. */
   scmCommit: (projectId: string, message: string, amend: boolean, all: boolean) => Promise<string>;
   scmSync: (projectId: string, action: ScmAction) => Promise<void>;
@@ -2243,6 +2286,13 @@ const tauriBackend: Backend = {
   scmShow: (projectId, path, index) => invoke('scm_show', { projectId, path, index }),
   scmBase: (projectId, path) => invoke('scm_base', { projectId, path }),
   scmBlame: (projectId, path, line) => invoke('scm_blame', { projectId, path, line }),
+  scmStageChanges: (projectId, path, changes, text, unstage) =>
+    invoke('scm_stage_changes', { projectId, path, changes, text, unstage }),
+  scmFileLog: (projectId, path) => invoke('scm_file_log', { projectId, path }),
+  scmGraph: (projectId) => invoke('scm_graph', { projectId }),
+  scmCommitFiles: (projectId, hash) => invoke('scm_commit_files', { projectId, hash }),
+  scmShowAt: (projectId, path, rev) => invoke('scm_show_at', { projectId, path, rev }),
+  scmMergeSides: (projectId, path) => invoke('scm_merge_sides', { projectId, path }),
   scmCommit: (projectId, message, amend, all) => invoke('scm_commit', { projectId, message, amend, all }),
   scmSync: (projectId, action) => invoke('scm_sync', { projectId, action }),
   scmBranches: (projectId) => invoke('scm_branches', { projectId }),

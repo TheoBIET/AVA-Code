@@ -515,6 +515,21 @@ export function useUserSettingValue(key: string): unknown {
   return useSyncExternalStore(subscribe, () => state.file?.values[key]);
 }
 
+/** Who changed the cursor's line, faint at its end: on unless settings.json says `false`. */
+export const INLINE_BLAME_KEY = 'git.blame.inline';
+/** VS Code's name for it, still read when `git.blame.inline` is not set. */
+const VSCODE_INLINE_BLAME_KEY = 'git.blame.editorDecoration.enabled';
+
+export function useInlineBlame(): boolean {
+  const own = useSettingValue(INLINE_BLAME_KEY);
+  const vscode = useSettingValue(VSCODE_INLINE_BLAME_KEY);
+  return (own ?? vscode) !== false;
+}
+
+export function inlineBlameOn(): boolean {
+  return (getSetting(INLINE_BLAME_KEY) ?? getSetting(VSCODE_INLINE_BLAME_KEY)) !== false;
+}
+
 /** The Ollama model that completes code as you type; unset: no autocomplete. */
 export const AUTOCOMPLETE_KEY = 'editor.autocomplete';
 
