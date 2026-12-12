@@ -1,26 +1,15 @@
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 
-import { api, type AvaLook, type Companion, type MemberState } from './api';
+import { api, type AvaLook, type Companion } from './api';
 import { useAppearance, useUserSettingValue } from './appearance';
 import { avaRecipeOf, knownLook, lookOf } from './avaIcon';
 import type { AvaState } from './avaState';
 import { keep, peek } from './cache';
 import { native } from './native';
 import { optimistic } from './optimistic';
-import type { SessionState } from './sessionActivity';
 
-/** The companion's mood: waiting when an agent needs you, coding while one works, happy when one has news. */
-export function companionMood(
-  members: Record<string, MemberState>,
-  sessions: ReadonlyMap<string, SessionState>,
-): AvaState {
-  const states = Object.values(members);
-  if (states.some((s) => s.state === 'blocked' || s.state === 'waiting')) return 'waiting';
-  if (states.some((s) => s.state === 'working') || [...sessions.values()].some((s) => s.working)) return 'thinking';
-  if ([...sessions.values()].some((s) => s.news)) return 'happy';
-  return 'idle';
-}
+export { companionMood } from './companionMood';
 
 // The companion's state, shared by every view. -------------------------------------------------------------------
 
