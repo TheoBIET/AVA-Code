@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.2 (2026-12-12)
+
+### Breaking
+
+- **Hermes is gone.** Its pages are now your own Claude Code or Codex: Home › Chat talks to the agent you pick (account, folder, model), keeps its conversations and resumes them; that agent is the team's lead, with every project's board and the memory, and starts and stops team members. Dashboard joined Overview; Hermes jobs and Logs are Automations and their runs; Configuration is in Settings. The Telegram and Discord connectors went with it. The `ava-hermes` Docker container is no longer used: stop it with `docker stop ava-hermes`.
+- The memory's consolidation is AVA's nightly automation; the vault's writer is now `curator`, and the lead is `lead` (old notes and messages addressed to `hermes` still load).
+
 ## 0.7.0-exp.1 (2026-12-12)
 
 ### New
