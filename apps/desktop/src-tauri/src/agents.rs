@@ -771,6 +771,19 @@ pub fn launch_for(store: &Store, kind: AgentKind, project_id: Option<&str>) -> R
         .or_else(|| store.read(|d| d.settings.active_agents.get(kind).cloned()))
         .unwrap_or_else(|| kind.default_account_id().to_owned());
     let account = find_account(store, &id).or_else(|_| find_account(store, kind.default_account_id()))?;
+    account_launch(kind, &account)
+}
+
+/// How to start the agent with each of its accounts, the default one first: for what every account's config needs.
+pub fn every_launch(store: &Store, kind: AgentKind) -> Vec<(PathBuf, Vec<EnvChange>)> {
+    let added = store.read(|d| d.settings.agent_accounts.clone());
+    all_accounts(kind, &added)
+        .iter()
+        .filter_map(|account| account_launch(kind, account).ok())
+        .collect()
+}
+
+fn account_launch(kind: AgentKind, account: &Account) -> Result<(PathBuf, Vec<EnvChange>)> {
     let program = find_command(kind).ok_or_else(|| format!("{} is not installed.", kind.name()))?;
     let mut env = Vec::new();
     if let Some(variable) = kind.home_variable() {

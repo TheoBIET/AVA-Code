@@ -1647,6 +1647,8 @@ export type Backend = CloudflareBackend & {
   vaultPublish: (vault: string, name: string) => Promise<VaultSync>;
   /** The task boards' MCP server, for any agent. */
   boardMcpUrl: () => Promise<string>;
+  /** The header any MCP client sends with every request: AVA's local token. */
+  boardMcpHeader: () => Promise<string>;
   /** Adds the boards' MCP server to Claude Code or Codex, for every project. */
   boardMcpInstall: (agent: AgentKind) => Promise<void>;
   /** Whether the agent has the boards among its MCP servers; `outdated`: added before it said its project. */
@@ -2145,6 +2147,7 @@ const tauriBackend: Backend = {
   vaultSync: (vault) => invoke('vault_sync', { vault }),
   vaultPublish: (vault, name) => invoke('vault_publish', { vault, name }),
   boardMcpUrl: () => invoke('board_mcp_url'),
+  boardMcpHeader: () => invoke('board_mcp_header'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
   sharedState: (projectId) => invoke('shared_state', { projectId }),

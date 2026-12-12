@@ -24,15 +24,17 @@ function tone(state: State): string {
  */
 export function BoardsMcpCard() {
   const [url, setUrl] = useState<string | null>(null);
+  const [header, setHeader] = useState<string | null>(null);
   const [states, setStates] = useState<Record<Agent, State>>(() => ({
     claude: peek<string>('boards-mcp:claude') === 'added' ? 'added' : 'checking',
     codex: peek<string>('boards-mcp:codex') === 'added' ? 'added' : 'checking',
   }));
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'url' | 'header' | null>(null);
   const set = (agent: Agent, state: State) => setStates((s) => ({ ...s, [agent]: state }));
 
   useEffect(() => {
     void api.boardMcpUrl().then(setUrl, () => {});
+    void api.boardMcpHeader().then(setHeader, () => {});
     for (const agent of AGENTS) {
       void api.boardMcpStatus(agent).then(
         (state) => set(agent, keep(`boards-mcp:${agent}`, state)),
@@ -40,6 +42,13 @@ export function BoardsMcpCard() {
       );
     }
   }, []);
+
+  function copy(what: 'url' | 'header', text: string | null) {
+    if (!text) return;
+    void navigator.clipboard.writeText(text);
+    setCopied(what);
+    window.setTimeout(() => setCopied(null), 1400);
+  }
 
   async function add(agent: Agent) {
     const before = states[agent];
@@ -118,21 +127,27 @@ export function BoardsMcpCard() {
           })}
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-muted">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <span>Other agents:</span>
           <code className="rounded bg-hover px-1.5 py-0.5 font-mono select-all">{url ?? '…'}</code>
           <button
             type="button"
             aria-label="Copy the address"
-            onClick={() => {
-              if (!url) return;
-              void navigator.clipboard.writeText(url);
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1400);
-            }}
+            onClick={() => copy('url', url)}
             className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
           >
-            {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+            {copied === 'url' ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+          </button>
+          <span>with the header</span>
+          {/* The token stays off the screen: copied, not shown. */}
+          <code className="rounded bg-hover px-1.5 py-0.5 font-mono">X-Ava-Token: ••••••••</code>
+          <button
+            type="button"
+            aria-label="Copy the header"
+            onClick={() => copy('header', header)}
+            className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+          >
+            {copied === 'header' ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
           </button>
         </div>
       </div>

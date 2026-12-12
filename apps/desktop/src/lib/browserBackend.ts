@@ -1566,6 +1566,7 @@ const sampleBackend: Backend = {
   },
   copilotFeedback: async () => {},
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
+  boardMcpHeader: async () => 'X-Ava-Token: 3f9c2a7e5b1d4e8fa06c7d2b9e4f1a3c',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
   setBoardAccess: async (access) => {
