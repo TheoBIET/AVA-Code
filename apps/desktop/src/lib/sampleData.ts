@@ -33,7 +33,7 @@ export const ICONS = {
   ),
   relay: logo('#7c3aed', `<path d="M10 22V10h7a4 4 0 0 1 0 8h-7M16 18l6 4" ${stroke}/>`),
   // AVA Code's own project: its website's icon, AVA.
-  ava: '/icon.svg',
+  ava: '/icon.png',
 };
 
 function repo(url: string): Repo | null {

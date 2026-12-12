@@ -18,7 +18,6 @@ import {
   familyMembers,
   kitParts,
   randomAva,
-  styleOf,
   toggleAccessory,
 } from '@/lib/avaIcon';
 
@@ -36,7 +35,7 @@ const STEPS: TabOption<Step>[] = [
 ];
 
 /**
- * Settings › Appearance › App icon › Customize: AVA put together a part at a time from a kit (flat or 3D), background,
+ * Settings › Appearance › App icon › Customize: AVA put together a part at a time from the 3D kit, background,
  * body, eyes, then accessories by category (one per slot, colours as swatches). Each part shows on the current AVA;
  * Apply puts the result in the Dock.
  */
@@ -51,10 +50,8 @@ export function AppIconBuilder({
   onApply: (choice: AppIconChoice) => void;
   onClose: () => void;
 }) {
-  // Begins from the current icon when it is of this kit's style, else from the kit's original AVA.
-  const [draft, setDraft] = useState<AvaRecipe>(() =>
-    styleOf(current) === kit.style ? avaRecipeOf(current) : kit.original,
-  );
+  // Begins from the current icon.
+  const [draft, setDraft] = useState<AvaRecipe>(() => avaRecipeOf(current));
   const [step, setStep] = useState<Step>('background');
   useGeneratedGrounds(true);
   const applied = choiceKey(choiceOf(draft)) === choiceKey(current);

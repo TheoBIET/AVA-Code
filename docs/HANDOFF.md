@@ -141,12 +141,13 @@ Each project has two tabs. Overview holds the description and services. Tasks is
 levels deep at most (`tasks::MAX_DEPTH`, mirrored as `MAX_TASK_DEPTH`); it shows in its parent's side panel, not on the
 board. Removing a service unlinks its tasks; deleting a task deletes its sub-tasks.
 
-The app is named AVA Code; its icon is AVA, the character: `apps/desktop/brand/ava-icone-perle-entier.svg` (the
-designer's app icon; the icons are regenerated from a 1024 PNG of it on the macOS grid with `pnpm tauri icon`), and
-`brand/ava-personnage.svg` alone for small marks such as the Home button. There is no other logo. Settings › Appearance ›
-App icon has two styles of AVA: Flat (the SVG kit in `src/assets/ava-icon`) and 3D (aligned WebP layers in
-`src/assets/ava-icon-3d`, synced from the 3D kit's PNGs with `node apps/desktop/scripts/sync-ava-3d.mjs <kit>`); a
-recipe in `settings.json` says `"style": "3d"`, a 3D preset is `3d:<id>`, anything older loads as Flat. The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
+The app is named AVA Code; its icon is AVA, the character, in 3D: the kit in `src/assets/ava-icon-3d` (aligned WebP
+layers on one 1024 canvas: backgrounds, bodies, eyes, accessories by category with colour variants, presets), synced
+from the kit's PNGs with `node apps/desktop/scripts/sync-ava-3d.mjs <kit>`. The bundle icons come from the kit's
+`app-icon-1024.png` on the macOS grid (`pnpm tauri icon`); the Home button stacks the chosen AVA's layers without its
+ground; Discord shows the chosen preset's picture from `brand/presence/` (the original AVA for one of your own). The
+designer's 2D drawings stay in `brand/` as sources only. There is no other logo. A preset is saved as `3d:<id>`; the
+flat kit's old values load as the 3D AVA. The bundle identifier stays `dev.theobiet.ava` so the data folder does not move.
 
 A project's website is set on its overview; `website.rs` fetches the favicon (the largest touch icon or icon link,
 else `/favicon.ico`) once and stores it as a `data:` URL in `Project::icon`. The banner (`ProjectBanner`) is drawn from

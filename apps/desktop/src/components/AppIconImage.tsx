@@ -3,79 +3,37 @@ import type { ReactNode } from 'react';
 
 import { useAppearance } from '@/lib/appearance';
 import { type AppIconChoice, type AvaRecipe, BACKGROUND_PREFIX, groundImage, useGeneratedGrounds } from '@/lib/appIcon';
-import {
-  DEFAULT_ICON,
-  DEFAULT_ICON_URL,
-  MASK_3D,
-  ava3dLayers,
-  avaRecipeOf,
-  avaUrl,
-  isKitBackground,
-  outlineMask,
-  useAvaParts,
-} from '@/lib/avaIcon';
+import { MASK, avaLayers, avaRecipeOf, isKitBackground } from '@/lib/avaIcon';
 
 /** Where a kit's 1024 canvas goes in an icon: the macOS grid, an 824 square with a 100 margin. */
 const GRID = 'absolute inset-[9.765625%] size-[80.46875%] max-w-none';
 
-/** AVA put together from a kit's parts; a picture ground (gallery, generated) is an image under it, cut the same. */
+/** AVA put together from the kit's parts; a picture ground (gallery, generated) is an image under it, cut the same. */
 export function AvaIconImage({ recipe, className = '' }: { recipe: AvaRecipe; className?: string }) {
-  const parts = useAvaParts(recipe.style !== '3d');
   const { background } = recipe;
   useGeneratedGrounds(background.startsWith(BACKGROUND_PREFIX));
   const image = isKitBackground(recipe) ? undefined : groundImage(background);
-  if (recipe.style === '3d') {
-    return (
-      <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
-        {image && MASK_3D && (
-          <img
-            src={image}
-            alt=""
-            draggable={false}
-            style={{ maskImage: `url("${MASK_3D}")`, maskSize: '100% 100%' }}
-            className={`${GRID} object-cover`}
-          />
-        )}
-        {ava3dLayers(recipe).map((url) => (
-          <img key={url} src={url} alt="" draggable={false} className={GRID} />
-        ))}
-      </span>
-    );
-  }
   return (
     <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
-      {parts && image && (
+      {image && MASK && (
         <img
           src={image}
           alt=""
           draggable={false}
-          style={{ maskImage: outlineMask(parts), maskSize: '100% 100%' }}
+          style={{ maskImage: `url("${MASK}")`, maskSize: '100% 100%' }}
           className={`${GRID} object-cover`}
         />
       )}
-      {parts && (
-        <img src={avaUrl(recipe, parts, !!image)} alt="" draggable={false} className="relative size-full max-w-none" />
-      )}
+      {avaLayers(recipe).map((url) => (
+        <img key={url} src={url} alt="" draggable={false} className={GRID} />
+      ))}
     </span>
   );
 }
 
-/** The designer's AVA, the default icon: its drawing fills its canvas, so it gets the macOS margin here. */
-export function DefaultIconImage({ className = '' }: { className?: string }) {
-  return (
-    <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
-      <img src={DEFAULT_ICON_URL} alt="" draggable={false} className={GRID} />
-    </span>
-  );
-}
-
-/** The icon a choice names: the designer's AVA for the default, else AVA put together from the kit. */
+/** The icon a choice names, put together from the kit. */
 export function ChoiceImage({ choice, className = '' }: { choice: AppIconChoice; className?: string }) {
-  return choice === DEFAULT_ICON ? (
-    <DefaultIconImage className={className} />
-  ) : (
-    <AvaIconImage recipe={avaRecipeOf(choice)} className={className} />
-  );
+  return <AvaIconImage recipe={avaRecipeOf(choice)} className={className} />;
 }
 
 /** The selected Dock artwork in About and update notices, including custom backgrounds and AVA. */

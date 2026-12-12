@@ -128,7 +128,7 @@ function useTips(side: Tip['side']) {
 }
 
 /**
- * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New session (the one primary
+ * The sidebar, a floating pane of glass: Home on its own above the projects' squircles, New project on Home (the one primary
  * action), search, the views (all of a project's, or Home's own), the project's sessions, the agents' limits as
  * rings and you. Folded (⌥⌘B, one choice for every view) it is a 56 px rail of the same things as icons.
  * Every mark in it is one size (`mark-sm` in the sidebar, `mark-md` in the rail), so the column lines up.
@@ -177,7 +177,8 @@ export function Sidebar(props: Props) {
     <UserRound className="size-4" />
   );
   const toggleLabel = `${folded ? 'Unfold' : 'Fold'} the sidebar (${commandShortcut('toggleProjects') ?? ''})`;
-  const newSession = project ? 'New session' : 'New project';
+  // A session starts from the sessions' + in a project; the button is Home's, for a new project.
+  const newSession = 'New project';
   const hr = <hr aria-hidden className="my-2 h-px w-7 shrink-0 border-0 bg-border-strong" />;
   const views = project ? (
     <SidebarNav entries={nav} folded={folded} />
@@ -197,17 +198,19 @@ export function Sidebar(props: Props) {
           <RailSwitcher {...props} tip={tipProps} onTip={setTip} />
           {hr}
           <div className="flex shrink-0 flex-col items-center gap-1">
-            <button
-              type="button"
-              aria-label={newSession}
-              onClick={props.onNewSession}
-              className="group grid size-target-md press place-items-center rounded-[12px]"
-              {...tipProps(newSession)}
-            >
-              <span className="grid size-mark-md place-items-center bg-accent squircle text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] group-hover:bg-accent-hover">
-                <Plus className="size-4" />
-              </span>
-            </button>
+            {!project && (
+              <button
+                type="button"
+                aria-label={newSession}
+                onClick={props.onNewSession}
+                className="group grid size-target-md press place-items-center rounded-[12px]"
+                {...tipProps(newSession)}
+              >
+                <span className="grid size-mark-md place-items-center bg-accent squircle text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] group-hover:bg-accent-hover">
+                  <Plus className="size-4" />
+                </span>
+              </button>
+            )}
             <button
               type="button"
               aria-label={`Search or jump to (${commandShortcut('palette') ?? ''})`}
@@ -270,14 +273,16 @@ export function Sidebar(props: Props) {
 
       <Projects {...props} tip={tipProps} onTip={setTip} />
 
-      <button
-        type="button"
-        onClick={props.onNewSession}
-        className="mx-0.5 mb-2 flex h-target-sm shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
-      >
-        <Sparkles className="size-3.5" />
-        {newSession}
-      </button>
+      {!project && (
+        <button
+          type="button"
+          onClick={props.onNewSession}
+          className="mx-0.5 mb-2 flex h-target-sm shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
+        >
+          <Sparkles className="size-3.5" />
+          {newSession}
+        </button>
+      )}
       <button
         type="button"
         onClick={props.onSearch}
