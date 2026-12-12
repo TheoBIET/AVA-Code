@@ -1,16 +1,33 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { api } from '@/lib/api';
+import { isTextField } from '@/lib/commands';
+import {
+  NEW_SCREEN,
+  type Preset,
+  addedRoots,
+  flowsIn,
+  isLocked,
+  newScreen,
+  placeAt,
+  removeNodes,
+  reorderBy,
+  topMost,
+} from '@/lib/design/edits';
 import {
   type Camera,
+  type Handle,
   type Point,
   type Rect,
   fitCamera,
+  intersects,
   marqueeHits,
   rectFromPoints,
   rectToScreen,
   rectToWorld,
   unionRect,
   wheelZoomFactor,
+  worldToScreen,
   zoomAt,
 } from '@/lib/design/geometry';
 import {
@@ -22,9 +39,13 @@ import {
   toggled,
 } from '@/lib/design/selection';
 import type { TokenSet } from '@/lib/design/tokens';
-import type { Change, DesignState, Doc, Mode } from '@/lib/design/types';
+import type { Change, DesignState, Doc, Mode, Node } from '@/lib/design/types';
+import { notify } from '@/lib/notify';
 
 import { NodeView } from './NodeView';
+import { type Tool, Toolbar } from './Toolbar';
+import { type EditDrag, useCanvasDrag } from './useCanvasDrag';
+import { useTextEdit } from './useTextEdit';
 
 export type { Selection } from '@/lib/design/selection';
 
@@ -39,7 +60,7 @@ export type CanvasProps = {
   onSelect: (ids: Selection) => void;
   /** The file could not be read as a design: it is shown, selectable, but not edited. */
   readOnly: boolean;
-  /** Applies a batch made by hand (moves and resizes, in the next step). */
+  /** Applies a batch made by hand; false when the backend refused it (it has said why). */
   apply: (label: string, changes: Change[]) => Promise<boolean>;
 };
 
@@ -50,17 +71,28 @@ const cameras = new Map<string, Camera>();
 const DRAG_SLOP = 3;
 /** Handles' size, in pixels. */
 const HANDLE = 7;
-/** The eight handles, as fractions of the selection's box: corners and edge middles, clockwise from the top left. */
-const HANDLES = [
-  [0, 0],
-  [0.5, 0],
-  [1, 0],
-  [1, 0.5],
-  [1, 1],
-  [0.5, 1],
-  [0, 1],
-  [0, 0.5],
-] as const;
+/** The eight handles, clockwise from the top left corner, with their cursors. */
+const HANDLES: { at: Handle; cursor: string }[] = [
+  { at: { x: 0, y: 0 }, cursor: 'nwse-resize' },
+  { at: { x: 0.5, y: 0 }, cursor: 'ns-resize' },
+  { at: { x: 1, y: 0 }, cursor: 'nesw-resize' },
+  { at: { x: 1, y: 0.5 }, cursor: 'ew-resize' },
+  { at: { x: 1, y: 1 }, cursor: 'nwse-resize' },
+  { at: { x: 0.5, y: 1 }, cursor: 'ns-resize' },
+  { at: { x: 0, y: 1 }, cursor: 'nesw-resize' },
+  { at: { x: 0, y: 0.5 }, cursor: 'ew-resize' },
+];
+
+/** The tools' keys, by the character typed (so they follow the keyboard's layout). */
+const TOOL_KEYS: Record<string, Tool> = {
+  v: 'select',
+  f: 'frame',
+  r: 'rect',
+  o: 'ellipse',
+  t: 'text',
+  i: 'image',
+  k: 'icon',
+};
 
 /** What the pointer is doing between its press and its release. */
 type Drag =
@@ -75,7 +107,8 @@ type Drag =
       moved: boolean;
       last: string;
     }
-  | { kind: 'press'; from: Point; target: string; moved: boolean };
+  | { kind: 'press'; from: Point; target: string; moved: boolean }
+  | EditDrag;
 
 const sameRects = (a: Record<string, Rect>, b: Record<string, Rect>) => {
   const entries = Object.entries(b);
@@ -126,11 +159,22 @@ const World = memo(function World({
 });
 
 /**
- * The design's screens on an infinite surface to pan, zoom and select in. The world layer is the design as real HTML
- * and CSS under one `translate scale` transform; above it an overlay, in the canvas's own pixels, draws the screens'
- * names, the hover outline, the selection with its handles and the marquee, at the same width whatever the zoom.
+ * The design's screens on an infinite surface to pan, zoom, select and edit by hand in. The world layer is the design
+ * as real HTML and CSS under one `translate scale` transform; above it an overlay, in the canvas's own pixels, draws
+ * the screens' names, the hover outline, the selection with its handles, the marquee and the guides of a drag, at the
+ * same width whatever the zoom. A floating toolbar holds the insert tools. Every edit is one batch sent to `apply`.
  */
-export function Canvas({ state, tokens, mode, projectId, page = null, selection, onSelect }: CanvasProps) {
+export function Canvas({
+  state,
+  tokens,
+  mode,
+  projectId,
+  page = null,
+  selection,
+  onSelect,
+  readOnly,
+  apply,
+}: CanvasProps) {
   const doc = state.doc;
   const box = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
@@ -148,6 +192,10 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
   const drag = useRef<Drag | null>(null);
   // The running scale of a WebKit pinch, between its gesturestart and gestureend.
   const gesture = useRef<number | null>(null);
+  const [tool, setTool] = useState<Tool>('select');
+  // What the image and icon tools insert: the picked file's `src`, the picked icon.
+  const [toolProps, setToolProps] = useState<Partial<Node>>({});
+  const [iconOpen, setIconOpen] = useState(false);
 
   const screens = useMemo(() => {
     const shown = doc.pages.find((p) => p.id === page) ?? doc.pages[0];
@@ -289,6 +337,29 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
     };
   }, [local]);
 
+  const edit = useCanvasDrag({ doc, state, screens, selection, readOnly, world, camera: cameraRef, measure, apply });
+  const text = useTextEdit({ world, box, doc, readOnly, apply });
+  const startText = useRef(text.start);
+  startText.current = text.start;
+  // A text inserted by the text tool opens for typing once it is drawn.
+  const editSoon = useRef<string | null>(null);
+  // The revision whose new screen was brought into view.
+  const revealed = useRef(-1);
+
+  useLayoutEffect(() => {
+    const id = editSoon.current;
+    if (id && startText.current(id)) editSoon.current = null;
+    // A screen added by hand comes into view, at the current zoom or less.
+    const added = state.touched[0];
+    if (state.author === 'you' && state.label === NEW_SCREEN && added && revealed.current !== state.revision) {
+      revealed.current = state.revision;
+      const rect = measure(added);
+      const view = { x: 0, y: 0, width: viewport.width, height: viewport.height };
+      if (rect && viewport.width > 0 && !intersects(rectToScreen(rect, cameraRef.current), view))
+        setCamera(fitCamera(rect, viewport, 80, cameraRef.current.zoom));
+    }
+  }, [state, measure, viewport]);
+
   /** The node an event landed on, when it is part of the design. */
   const hitOf = (target: EventTarget | null): string | null => {
     const el = target instanceof Element ? target.closest('[data-node-id]') : null;
@@ -299,10 +370,82 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
     if (next.length !== selection.length || next.some((id, i) => id !== selection[i])) onSelect(next);
   };
 
+  const focusCanvas = () => box.current?.focus({ preventScroll: true });
+
+  /** Asks for an image file, copies it into the design's assets, and arms the image tool with it. */
+  const pickImage = async () => {
+    if (readOnly) return;
+    try {
+      const path = await api.designPickImage(projectId);
+      if (!path) return;
+      const src = await api.designAddAsset(projectId, state.relative, path);
+      setToolProps({ src, name: path.split(/[\\/]/).pop() ?? 'Image' });
+      setTool('image');
+      focusCanvas();
+    } catch (e) {
+      if ('__TAURI_INTERNALS__' in window) notify.error('Could not add the image', e);
+      else notify.info('Adding images works in the desktop app');
+    }
+  };
+
+  const chooseTool = (next: Tool) => {
+    setIconOpen(false);
+    if (next !== 'select' && readOnly) return;
+    if (next === 'image') void pickImage();
+    else if (next === 'icon') setIconOpen(true);
+    else {
+      setTool(next);
+      setToolProps({});
+    }
+  };
+
+  const addScreen = async (preset: Preset) => {
+    if (readOnly) return;
+    const changes = newScreen(doc, preset);
+    if (await apply(NEW_SCREEN, changes)) onSelect(addedRoots(changes));
+  };
+
+  /** ⌫: removes the selection, locked layers aside. */
+  const removeSelection = async () => {
+    const ids = selection.filter((id) => !isLocked(doc, id));
+    const changes = removeNodes(doc, ids);
+    if (changes.length > 0 && (await apply(ids.length > 1 ? 'Delete layers' : 'Delete', changes))) select([]);
+  };
+
+  /** Arrows: a nudge of the layers placed by x/y, or a step among its siblings for a single flex child. */
+  const arrow = (key: string, big: boolean) => {
+    const ids = topMost(doc, selection).filter((id) => !isLocked(doc, id));
+    const first = ids[0];
+    if (!first) return;
+    const earlier = key === 'ArrowUp' || key === 'ArrowLeft';
+    if (ids.length === 1 && flowsIn(doc, first)) {
+      const changes = reorderBy(doc, first, earlier ? -1 : 1);
+      if (changes.length > 0) void apply('Reorder', changes);
+      return;
+    }
+    const step = big ? 10 : 1;
+    const towards: Record<string, Point> = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    };
+    const { x: dx, y: dy } = towards[key] ?? { x: 0, y: 0 };
+    const changes = ids.flatMap((id) => {
+      const node = doc.nodes[id];
+      if (!node || (node.parent && !node.absolute)) return [];
+      return placeAt(doc, id, node.parent ?? null, (node.x ?? 0) + dx, (node.y ?? 0) + dy);
+    });
+    if (changes.length > 0) void apply('Nudge', changes);
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // A press in the text being edited places the caret.
+    if (text.owns(e.target)) return;
     const container = box.current;
     if (!container) return;
     container.focus({ preventScroll: true });
+    setIconOpen(false);
     const at = local(e);
     if (e.button === 1 || (e.button === 0 && space)) {
       e.preventDefault();
@@ -312,6 +455,15 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
       return;
     }
     if (e.button !== 0) return;
+    if (tool !== 'select') {
+      const d = edit.startDraw(tool, toolProps, at, { x: e.clientX, y: e.clientY });
+      if (d) {
+        drag.current = d;
+        setHover(null);
+        container.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
     const hit = hitOf(e.target);
     if (hit && !isFilledScreen(doc, hit)) {
       const target = e.metaKey ? hit : clickTarget(doc, hit, selection);
@@ -341,12 +493,21 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     const at = local(e);
+    const client = { x: e.clientX, y: e.clientY };
     if (!d) {
+      if (tool !== 'select') {
+        setHover(null);
+        return;
+      }
       // A screen's name outlines the screen; a node, what a click on it would select.
       const label = e.target instanceof Element ? e.target.closest('[data-screen-label]') : null;
       const hit = hitOf(e.target);
       if (label) setHover(label.getAttribute('data-screen-label'));
       else setHover(hit ? hoverTarget(doc, hit, selection, e.metaKey) : null);
+      return;
+    }
+    if (d.kind === 'move' || d.kind === 'resize' || d.kind === 'draw') {
+      edit.update(d, at, client, e.shiftKey);
       return;
     }
     if (d.kind === 'pan') {
@@ -355,17 +516,25 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
     }
     if (!d.moved && Math.hypot(at.x - d.from.x, at.y - d.from.y) < DRAG_SLOP) return;
     d.moved = true;
-    if (d.kind === 'marquee') {
-      const area = rectFromPoints(d.from, at);
-      setMarquee(area);
-      setHover(null);
-      const hits = marqueeHits(rectToWorld(area, camera), d.candidates);
-      const next = [...d.base, ...hits.filter((id) => !d.base.includes(id))];
-      const key = next.join('\n');
-      if (key !== d.last) {
-        d.last = key;
-        select(next);
+    if (d.kind === 'press') {
+      // Dragging a selected layer moves it.
+      const move = edit.startMove(d.target, d.from);
+      if (move) {
+        drag.current = move;
+        setHover(null);
+        edit.update(move, at, client, e.shiftKey);
       }
+      return;
+    }
+    const area = rectFromPoints(d.from, at);
+    setMarquee(area);
+    setHover(null);
+    const hits = marqueeHits(rectToWorld(area, camera), d.candidates);
+    const next = [...d.base, ...hits.filter((id) => !d.base.includes(id))];
+    const key = next.join('\n');
+    if (key !== d.last) {
+      d.last = key;
+      select(next);
     }
   };
 
@@ -374,7 +543,17 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
     drag.current = null;
     if (box.current?.hasPointerCapture(e.pointerId)) box.current.releasePointerCapture(e.pointerId);
     if (!d) return;
-    if (d.kind === 'pan') setPanning(false);
+    if (d.kind === 'move' || d.kind === 'resize') void edit.finish(d);
+    else if (d.kind === 'draw') {
+      setTool('select');
+      setToolProps({});
+      void edit.finish(d).then((id) => {
+        if (typeof id !== 'string') return;
+        onSelect([id]);
+        // A new text opens for typing; it may only be drawn on the next state.
+        if (d.insert === 'text' && !startText.current(id)) editSoon.current = id;
+      });
+    } else if (d.kind === 'pan') setPanning(false);
     else if (d.kind === 'marquee') {
       setMarquee(null);
       // A click without a drag on the empty canvas clears the selection.
@@ -386,34 +565,68 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
   };
 
   const onPointerCancel = () => {
+    const d = drag.current;
     drag.current = null;
+    if (d && (d.kind === 'move' || d.kind === 'resize' || d.kind === 'draw')) edit.cancel();
     setMarquee(null);
     setPanning(false);
   };
 
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (text.editing || tool !== 'select') return;
     // The press captured the pointer, so the event's target is the canvas: find the node under the pointer instead.
     const hit = hitOf(document.elementFromPoint(e.clientX, e.clientY));
     if (!hit || isFilledScreen(doc, hit)) return;
-    select([deeperTarget(doc, hit, selection)]);
+    const next = deeperTarget(doc, hit, selection);
+    select([next]);
+    // Landing on a text, or on the text already selected, edits it in place.
+    if (doc.nodes[next]?.type === 'text') text.start(next);
+  };
+
+  const startResize = (e: React.PointerEvent, handle: Handle) => {
+    const id = selection[0];
+    if (e.button !== 0 || !id) return;
+    e.stopPropagation();
+    e.preventDefault();
+    focusCanvas();
+    const d = edit.startResize(id, handle);
+    if (!d) return;
+    drag.current = d;
+    setHover(null);
+    box.current?.setPointerCapture(e.pointerId);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget && isTextField(e.target instanceof Element ? e.target : null)) return;
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
     if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) setSpace(true);
       return;
     }
-    if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (plain && e.shiftKey && ['Digit0', 'Digit1', 'Digit2'].includes(e.code)) {
+      e.preventDefault();
+      e.stopPropagation();
       if (e.code === 'Digit1') fitAll();
       else if (e.code === 'Digit2') {
         if (selection.length > 0) fitTo(selection);
-      } else if (e.code === 'Digit0') {
+      } else {
         const centre = { x: viewport.width / 2, y: viewport.height / 2 };
         setCamera((c) => zoomAt(c, centre, 1 / c.zoom));
-      } else return;
+      }
+      return;
+    }
+    const toolKey = plain && !e.shiftKey ? TOOL_KEYS[e.key.toLowerCase()] : undefined;
+    if (toolKey) {
       e.preventDefault();
       e.stopPropagation();
+      chooseTool(toolKey);
+      return;
+    }
+    if (e.key === 'Escape' && (tool !== 'select' || iconOpen)) {
+      e.preventDefault();
+      e.stopPropagation();
+      chooseTool('select');
       return;
     }
     if (e.key === 'Escape' && selection.length > 0) {
@@ -421,126 +634,245 @@ export function Canvas({ state, tokens, mode, projectId, page = null, selection,
       e.stopPropagation();
       setHover(null);
       select(parentSelection(doc, selection));
+      return;
+    }
+    if (readOnly || !plain) return;
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      void removeSelection();
+    } else if (e.key === 'Enter' && !e.shiftKey && selection.length === 1) {
+      // Enter on a selected text edits it.
+      const id = selection[0] ?? '';
+      if (doc.nodes[id]?.type === 'text' && text.start(id)) e.preventDefault();
+    } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      arrow(e.key, e.shiftKey);
     }
   };
 
   const selectScreen = (e: React.PointerEvent, id: string) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || space) return;
     e.stopPropagation();
-    box.current?.focus({ preventScroll: true });
+    focusCanvas();
     select(e.shiftKey ? toggled(selection, id) : [id]);
+    // Dragging a screen's name moves the screen.
+    if (!e.shiftKey && tool === 'select') {
+      drag.current = { kind: 'press', from: local(e), target: id, moved: false };
+      box.current?.setPointerCapture(e.pointerId);
+    }
   };
 
   const shown = (id: string) => {
     const r = rects[id];
     return r ? rectToScreen(r, camera) : null;
   };
-  const boxes = selection.flatMap((id) => shown(id) ?? []);
-  const bounds = unionRect(boxes);
+  const view = edit.view;
+  const toScreen = (r: Rect) => rectToScreen(r, camera);
+  const moved = (r: Rect) =>
+    view?.delta ? toScreen({ ...r, x: r.x + view.delta.x, y: r.y + view.delta.y }) : toScreen(r);
+  const boxes = selection.flatMap((id) => (rects[id] ? [moved(rects[id])] : []));
+  const bounds = view?.box ? toScreen(view.box) : unionRect(boxes);
   const hovered = hover && !selection.includes(hover) ? shown(hover) : null;
+  const only = selection.length === 1 ? selection[0] : undefined;
+  const resizable =
+    only !== undefined && !readOnly && tool === 'select' && !text.editing && !isLocked(doc, only) && !view;
+  const line = view?.line;
+  const lineStart = line ? worldToScreen({ x: line.x1, y: line.y1 }, camera) : null;
+  const lineEnd = line ? worldToScreen({ x: line.x2, y: line.y2 }, camera) : null;
   let cursor = '';
   if (panning) cursor = 'cursor-grabbing';
   else if (space) cursor = 'cursor-grab';
+  else if (tool !== 'select') cursor = 'cursor-crosshair';
 
   return (
-    <div
-      ref={box}
-      tabIndex={0}
-      aria-label="Design canvas"
-      className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-plate bg-window shadow-[inset_0_0_0_1px_var(--color-border)] outline-none select-none ${
-        cursor
-      }`}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onPointerLeave={() => setHover(null)}
-      onDoubleClick={onDoubleClick}
-      onKeyDown={onKeyDown}
-      onKeyUp={(e) => e.code === 'Space' && setSpace(false)}
-      onBlur={() => setSpace(false)}
-    >
-      {/* Neutral defaults, so a node without a font or a colour looks as it will in the exported code, not like AVA. */}
+    <>
       <div
-        ref={world}
-        className="absolute top-0 left-0 origin-top-left"
-        style={{
-          transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`,
-          color: '#000',
-          fontFamily: 'system-ui',
-          fontSize: 16,
-          lineHeight: 'normal',
-          fontWeight: 400,
-          letterSpacing: 'normal',
-          pointerEvents: space || panning ? 'none' : undefined,
-        }}
+        ref={box}
+        tabIndex={0}
+        aria-label="Design canvas"
+        className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-plate bg-window shadow-[inset_0_0_0_1px_var(--color-border)] outline-none select-none ${
+          cursor
+        }`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onPointerLeave={() => setHover(null)}
+        onDoubleClick={onDoubleClick}
+        onKeyDown={onKeyDown}
+        onKeyUp={(e) => e.code === 'Space' && setSpace(false)}
+        onBlur={() => setSpace(false)}
       >
-        <World doc={doc} screens={screens} tokens={tokens} mode={mode} projectId={projectId} file={state.relative} />
-      </div>
+        {/* Neutral defaults, so a node without a font or a colour looks as it will in the exported code, not like AVA. */}
+        <div
+          ref={world}
+          className="absolute top-0 left-0 origin-top-left"
+          style={{
+            transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`,
+            color: '#000',
+            fontFamily: 'system-ui',
+            fontSize: 16,
+            lineHeight: 'normal',
+            fontWeight: 400,
+            letterSpacing: 'normal',
+            pointerEvents: space || panning ? 'none' : undefined,
+          }}
+        >
+          <World doc={doc} screens={screens} tokens={tokens} mode={mode} projectId={projectId} file={state.relative} />
+        </div>
 
-      <div className="pointer-events-none absolute inset-0">
-        {screens.map((id) => {
-          const r = shown(id);
-          if (!r) return null;
-          const picked = selection.includes(id);
-          return (
+        <div className="pointer-events-none absolute inset-0">
+          {screens.map((id) => {
+            const r = shown(id);
+            if (!r) return null;
+            const picked = selection.includes(id);
+            const placed = rects[id];
+            const at = picked && placed ? moved(placed) : r;
+            return (
+              <div
+                key={id}
+                className={`pointer-events-auto absolute truncate text-[11px] leading-4 ${
+                  picked ? 'text-accent-text' : 'text-muted hover:text-foreground'
+                }`}
+                style={{ left: at.x, top: at.y - 20, maxWidth: Math.max(at.width, 24) }}
+                data-screen-label={id}
+                onPointerDown={(e) => selectScreen(e, id)}
+              >
+                {doc.nodes[id]?.name || 'Screen'}
+              </div>
+            );
+          })}
+          {view?.target && <Box rect={toScreen(view.target)} className="border border-dashed border-accent" />}
+          {hovered && !view && <Box rect={hovered} className="border border-accent" />}
+          {boxes.length > 1 && boxes.map((r, i) => <Box key={i} rect={r} className="border border-accent" />)}
+          {bounds && <Box rect={bounds} className="border-[1.5px] border-accent" />}
+          {bounds &&
+            !text.editing &&
+            HANDLES.map(({ at, cursor: handleCursor }) => (
+              <span
+                key={`${at.x}-${at.y}`}
+                className={`absolute border border-accent bg-white ${resizable ? 'pointer-events-auto' : ''}`}
+                style={{
+                  width: HANDLE,
+                  height: HANDLE,
+                  left: bounds.x + bounds.width * at.x - HANDLE / 2,
+                  top: bounds.y + bounds.height * at.y - HANDLE / 2,
+                  cursor: resizable ? handleCursor : undefined,
+                }}
+                onPointerDown={resizable ? (e) => startResize(e, at) : undefined}
+              />
+            ))}
+          {view?.box && bounds && (
+            <Chip x={bounds.x + bounds.width / 2} y={bounds.y + bounds.height + 6} accent>
+              {Math.round(view.box.width)} × {Math.round(view.box.height)}
+            </Chip>
+          )}
+          {lineStart && lineEnd && (
             <div
-              key={id}
-              className={`pointer-events-auto absolute truncate text-[11px] leading-4 ${
-                picked ? 'text-accent-text' : 'text-muted hover:text-foreground'
-              }`}
-              style={{ left: r.x, top: r.y - 20, maxWidth: Math.max(r.width, 24) }}
-              data-screen-label={id}
-              onPointerDown={(e) => selectScreen(e, id)}
-            >
-              {doc.nodes[id]?.name || 'Screen'}
-            </div>
-          );
-        })}
-        {hovered && (
-          <div
-            className="absolute border border-accent"
-            style={{ left: hovered.x, top: hovered.y, width: hovered.width, height: hovered.height }}
-          />
-        )}
-        {boxes.length > 1 &&
-          boxes.map((r, i) => (
-            <div
-              key={i}
-              className="absolute border border-accent"
-              style={{ left: r.x, top: r.y, width: r.width, height: r.height }}
-            />
-          ))}
-        {bounds && (
-          <div
-            className="absolute border-[1.5px] border-accent"
-            style={{ left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height }}
-          />
-        )}
-        {bounds &&
-          HANDLES.map(([fx, fy]) => (
-            <span
-              key={`${fx}-${fy}`}
-              className="absolute border border-accent bg-white"
+              className="absolute rounded-full bg-accent"
               style={{
-                width: HANDLE,
-                height: HANDLE,
-                left: bounds.x + bounds.width * fx - HANDLE / 2,
-                top: bounds.y + bounds.height * fy - HANDLE / 2,
+                left: Math.min(lineStart.x, lineEnd.x) - 1,
+                top: Math.min(lineStart.y, lineEnd.y) - 1,
+                width: Math.max(2, Math.abs(lineEnd.x - lineStart.x) + 2),
+                height: Math.max(2, Math.abs(lineEnd.y - lineStart.y) + 2),
               }}
             />
-          ))}
-        {marquee && (
-          <div
-            className="absolute border border-accent bg-accent/8"
-            style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
-          />
-        )}
-      </div>
+          )}
+          {view?.guides.map((g, i) => {
+            const a = worldToScreen(g.axis === 'x' ? { x: g.at, y: g.from } : { x: g.from, y: g.at }, camera);
+            const b = worldToScreen(g.axis === 'x' ? { x: g.at, y: g.to } : { x: g.to, y: g.at }, camera);
+            return (
+              <div
+                key={`g${i}`}
+                className="absolute bg-danger"
+                style={
+                  g.axis === 'x'
+                    ? { left: a.x - 0.5, top: a.y, width: 1, height: b.y - a.y }
+                    : { left: a.x, top: a.y - 0.5, width: b.x - a.x, height: 1 }
+                }
+              />
+            );
+          })}
+          {view?.distances.map((m, i) => {
+            const a = worldToScreen(m.axis === 'x' ? { x: m.from, y: m.at } : { x: m.at, y: m.from }, camera);
+            const b = worldToScreen(m.axis === 'x' ? { x: m.to, y: m.at } : { x: m.at, y: m.to }, camera);
+            const length = Math.round(m.to - m.from);
+            if (length <= 0) return null;
+            return (
+              <div key={`d${i}`}>
+                <div
+                  className="absolute bg-danger/70"
+                  style={
+                    m.axis === 'x'
+                      ? { left: a.x, top: a.y - 0.5, width: b.x - a.x, height: 1 }
+                      : { left: a.x - 0.5, top: a.y, width: 1, height: b.y - a.y }
+                  }
+                />
+                <Chip x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 8}>
+                  {length}
+                </Chip>
+              </div>
+            );
+          })}
+          {marquee && <Box rect={marquee} className="border border-accent bg-accent/8" />}
+        </div>
 
-      <div className="num pointer-events-none absolute right-2 bottom-2 rounded-chip bg-panel px-1.5 py-0.5 text-[11px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]">
-        {Math.round(camera.zoom * 100)}%
+        <div className="num pointer-events-none absolute right-2 bottom-2 rounded-chip bg-panel px-1.5 py-0.5 text-[11px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]">
+          {Math.round(camera.zoom * 100)}%
+        </div>
       </div>
+      <Toolbar
+        tool={tool}
+        disabled={readOnly}
+        iconOpen={iconOpen}
+        onTool={(next) => {
+          chooseTool(next);
+          focusCanvas();
+        }}
+        onImage={() => void pickImage()}
+        onIconOpen={setIconOpen}
+        onIcon={(name) => {
+          setIconOpen(false);
+          setToolProps({ icon: name, name });
+          setTool('icon');
+          focusCanvas();
+        }}
+        onNewScreen={(preset) => void addScreen(preset)}
+      />
+    </>
+  );
+}
+
+/** A box of the overlay, in canvas pixels. */
+function Box({ rect, className }: { rect: Rect; className: string }) {
+  return (
+    <div
+      className={`absolute ${className}`}
+      style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+    />
+  );
+}
+
+/** A small label of the overlay centred on `x`, its top at `y`: a size or a distance. */
+function Chip({
+  x,
+  y,
+  accent = false,
+  children,
+}: {
+  x: number;
+  y: number;
+  accent?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={`num absolute -translate-x-1/2 rounded-[4px] px-1 py-px text-[10px] leading-3.5 whitespace-nowrap text-white ${
+        accent ? 'bg-accent' : 'bg-danger'
+      }`}
+      style={{ left: x, top: y }}
+    >
+      {children}
     </div>
   );
 }

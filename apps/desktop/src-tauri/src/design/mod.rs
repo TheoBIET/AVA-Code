@@ -193,6 +193,14 @@ pub fn design_capture_done(request_id: String, png: Option<String>, error: Optio
     capture::done(&request_id, png, error)
 }
 
+/// The system's file picker for an image to put in a design, opened in the view's copy of the project; `None` when
+/// cancelled.
+#[tauri::command]
+pub async fn design_pick_image(store: State<'_, Store>, project_id: String) -> Result<Option<String>> {
+    let start = ui_root(&store, &project_id).unwrap_or_else(|_| crate::folders::default_root());
+    blocking(move || Ok(crate::folders::choose_image(&start))).await
+}
+
 /// Copies an image the user picked (`source_path`) into `design/assets/` of the view's copy and returns the `src` to
 /// give an image node. `file` is the design it is for.
 #[tauri::command]

@@ -99,3 +99,172 @@ export function wheelZoomFactor(deltaY: number, pinch: boolean): number {
   const delta = Math.max(-100, Math.min(100, deltaY));
   return Math.exp(-delta * (pinch ? 0.01 : 0.003));
 }
+
+/**
+ * Where a node dropped at `pointer` goes among `siblings` (their boxes, in order, the dragged ones left out) of a flex
+ * frame: the number of siblings whose middle along the main axis lies before the pointer.
+ */
+export function reorderIndex(siblings: Rect[], direction: 'row' | 'column', pointer: Point): number {
+  const at = direction === 'row' ? pointer.x : pointer.y;
+  let index = 0;
+  for (const r of siblings) {
+    const middle = direction === 'row' ? r.x + r.width / 2 : r.y + r.height / 2;
+    if (at > middle) index += 1;
+  }
+  return index;
+}
+
+/** An alignment line drawn while dragging: `axis: 'x'` is a vertical line at x = `at`, from y = `from` to `to`. */
+export type Guide = { axis: 'x' | 'y'; at: number; from: number; to: number };
+
+/** A rectangle's start, middle and end along one axis. */
+const linesOf = (r: Rect, axis: 'x' | 'y') =>
+  axis === 'x' ? [r.x, r.x + r.width / 2, r.x + r.width] : [r.y, r.y + r.height / 2, r.y + r.height];
+
+/** The smallest shift along `axis` that lines one of `moving`'s edges or its middle up with another's; null if none. */
+function nearestShift(moving: Rect, others: Rect[], axis: 'x' | 'y', threshold: number): number | null {
+  let best: number | null = null;
+  for (const other of others) {
+    for (const a of linesOf(moving, axis)) {
+      for (const b of linesOf(other, axis)) {
+        const delta = b - a;
+        if (Math.abs(delta) <= threshold && (best === null || Math.abs(delta) < Math.abs(best))) best = delta;
+      }
+    }
+  }
+  return best;
+}
+
+/** The guides of the lines `moving` shares with `others` along `axis`, one per line, spanning both rectangles. */
+function guidesAlong(moving: Rect, others: Rect[], axis: 'x' | 'y'): Guide[] {
+  const cross = axis === 'x' ? 'y' : 'x';
+  const span = (r: Rect): [number, number] => (cross === 'y' ? [r.y, r.y + r.height] : [r.x, r.x + r.width]);
+  const byLine = new Map<number, Guide>();
+  for (const other of others) {
+    for (const a of linesOf(moving, axis)) {
+      if (!linesOf(other, axis).some((b) => Math.abs(a - b) < 0.01)) continue;
+      const [m0, m1] = span(moving);
+      const [o0, o1] = span(other);
+      const seen = byLine.get(a);
+      byLine.set(a, {
+        axis,
+        at: a,
+        from: Math.min(m0, o0, seen?.from ?? Infinity),
+        to: Math.max(m1, o1, seen?.to ?? -Infinity),
+      });
+    }
+  }
+  return [...byLine.values()];
+}
+
+/**
+ * Smart guides: the shift that lines `moving` up with the nearest edge or middle of `others` within `threshold`
+ * (world units), on each axis, and the guides to draw once shifted.
+ */
+export function snap(moving: Rect, others: Rect[], threshold: number): { dx: number; dy: number; guides: Guide[] } {
+  const sx = nearestShift(moving, others, 'x', threshold);
+  const sy = nearestShift(moving, others, 'y', threshold);
+  const dx = sx ?? 0;
+  const dy = sy ?? 0;
+  const moved = { ...moving, x: moving.x + dx, y: moving.y + dy };
+  const guides = [
+    ...(sx === null ? [] : guidesAlong(moved, others, 'x')),
+    ...(sy === null ? [] : guidesAlong(moved, others, 'y')),
+  ];
+  return { dx, dy, guides };
+}
+
+/** A gap to label while dragging: along `axis` from `from` to `to`, drawn across at `at`. */
+export type Distance = { axis: 'x' | 'y'; from: number; to: number; at: number };
+
+/**
+ * The gaps from `moving` to the nearest rectangle on each side among `others` that faces it (overlaps it across),
+ * or to the inside edge of `container` when no rectangle does.
+ */
+export function distances(moving: Rect, others: Rect[], container: Rect | null): Distance[] {
+  const out: Distance[] = [];
+  const right = moving.x + moving.width;
+  const bottom = moving.y + moving.height;
+  const overlap = (a0: number, a1: number, b0: number, b1: number) => {
+    const lo = Math.max(a0, b0);
+    const hi = Math.min(a1, b1);
+    return hi > lo ? (lo + hi) / 2 : null;
+  };
+  const side = (axis: 'x' | 'y', before: boolean) => {
+    let best: Distance | null = null;
+    for (const o of others) {
+      const at =
+        axis === 'x' ? overlap(moving.y, bottom, o.y, o.y + o.height) : overlap(moving.x, right, o.x, o.x + o.width);
+      if (at === null) continue;
+      const oEnd = axis === 'x' ? o.x + o.width : o.y + o.height;
+      const oStart = axis === 'x' ? o.x : o.y;
+      const start = axis === 'x' ? moving.x : moving.y;
+      const end = axis === 'x' ? right : bottom;
+      const edge = before ? start : end;
+      const gap = before ? edge - oEnd : oStart - edge;
+      if (gap < 0) continue;
+      if (!best || gap < Math.abs(best.to - best.from))
+        best = before ? { axis, from: oEnd, to: edge, at } : { axis, from: edge, to: oStart, at };
+    }
+    if (!best && container) {
+      const at = axis === 'x' ? moving.y + moving.height / 2 : moving.x + moving.width / 2;
+      if (axis === 'x' && before && moving.x >= container.x) best = { axis, from: container.x, to: moving.x, at };
+      if (axis === 'x' && !before && right <= container.x + container.width)
+        best = { axis, from: right, to: container.x + container.width, at };
+      if (axis === 'y' && before && moving.y >= container.y) best = { axis, from: container.y, to: moving.y, at };
+      if (axis === 'y' && !before && bottom <= container.y + container.height)
+        best = { axis, from: bottom, to: container.y + container.height, at };
+    }
+    if (best) out.push(best);
+  };
+  side('x', true);
+  side('x', false);
+  side('y', true);
+  side('y', false);
+  return out;
+}
+
+/** A resize handle, as fractions of the box: `{ x: 1, y: 1 }` is the bottom right corner, `{ x: 0.5, y: 0 }` the top. */
+export type Handle = { x: 0 | 0.5 | 1; y: 0 | 0.5 | 1 };
+
+/**
+ * `rect` resized by dragging `handle` to `pointer`: the opposite edges stay put, dragging past them flips the box.
+ * `keepRatio` (Shift) keeps the width-to-height ratio, from whichever axis's scale moved further from 1; an edge
+ * handle scales the other axis around the middle.
+ */
+export function resizeRect(rect: Rect, handle: Handle, pointer: Point, keepRatio: boolean): Rect {
+  let x0 = rect.x;
+  let x1 = rect.x + rect.width;
+  let y0 = rect.y;
+  let y1 = rect.y + rect.height;
+  if (handle.x === 0) x0 = pointer.x;
+  else if (handle.x === 1) x1 = pointer.x;
+  if (handle.y === 0) y0 = pointer.y;
+  else if (handle.y === 1) y1 = pointer.y;
+  if (keepRatio && rect.width > 0 && rect.height > 0) {
+    const sx = (x1 - x0) / rect.width;
+    const sy = (y1 - y0) / rect.height;
+    const sign = (s: number) => (s < 0 ? -1 : 1);
+    let scale: number;
+    if (handle.x === 0.5) scale = Math.abs(sy);
+    else if (handle.y === 0.5) scale = Math.abs(sx);
+    else scale = Math.abs(Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy);
+    const width = rect.width * scale;
+    const height = rect.height * scale;
+    if (handle.x === 0) x0 = x1 - width * sign(sx);
+    else if (handle.x === 1) x1 = x0 + width * sign(sx);
+    else {
+      const middle = rect.x + rect.width / 2;
+      x0 = middle - width / 2;
+      x1 = middle + width / 2;
+    }
+    if (handle.y === 0) y0 = y1 - height * sign(sy);
+    else if (handle.y === 1) y1 = y0 + height * sign(sy);
+    else {
+      const middle = rect.y + rect.height / 2;
+      y0 = middle - height / 2;
+      y1 = middle + height / 2;
+    }
+  }
+  return { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+}

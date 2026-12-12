@@ -13,6 +13,7 @@ import { FolderField } from '../FolderField';
 import { Tabs } from '../Tabs';
 import { Button, IconButton, Select } from '../ui';
 import { Canvas, type Selection } from './Canvas';
+import { useDesignCommands } from './useDesignCommands';
 
 const MODES = [
   { id: 'light' as const, label: 'Light', icon: Sun },
@@ -33,8 +34,8 @@ function Notice({ title, children }: { title: string; children?: React.ReactNode
 }
 
 /**
- * A project's designs: app screens an agent draws, shown as real HTML and CSS on a canvas to look around and select
- * in, the screens and layers on the left, properties on the right (both filled in the next steps).
+ * A project's designs: app screens an agent draws, shown as real HTML and CSS on a canvas to look around, select and
+ * edit by hand in, the screens and layers on the left, properties on the right (both filled in the next steps).
  */
 export function DesignView({
   project,
@@ -77,6 +78,9 @@ export function DesignView({
     [state, selection],
   );
 
+  const select = (next: Selection) => state && setSelection({ file: state.file, ids: next });
+  useDesignCommands({ active: visible, state, selection: ids, apply, undo, redo, onSelect: select });
+
   let body: React.ReactNode;
   if (state) {
     body = (
@@ -93,14 +97,14 @@ export function DesignView({
             mode={mode}
             projectId={project.id}
             selection={ids}
-            onSelect={(next) => setSelection({ file: state.file, ids: next })}
+            onSelect={select}
             readOnly={state.broken !== null}
             apply={apply}
           />
           {state.broken !== null && (
             <div
               role="status"
-              className="absolute top-2 left-1/2 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-control px-3 py-1.5 text-[13px] glass-strong"
+              className="absolute top-13 left-1/2 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-control px-3 py-1.5 text-[13px] glass-strong"
             >
               <TriangleAlert className="size-4 shrink-0 text-warning" />
               <span className="min-w-0 truncate" title={state.broken}>
@@ -139,7 +143,10 @@ export function DesignView({
   }
 
   return (
-    <div className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}>
+    <div
+      data-command-scope="design"
+      className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}
+    >
       {state && (
         <div className="flex h-8 shrink-0 items-center gap-1">
           {files.length > 1 ? (

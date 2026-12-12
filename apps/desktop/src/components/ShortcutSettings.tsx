@@ -8,7 +8,16 @@ import { keyLabel } from '@/lib/platform';
 import { Keys, Section } from './SettingsParts';
 import { Button, Input } from './ui';
 
-const GROUPS: Command['group'][] = ['General', 'Navigation', 'Projects', 'Views', 'Files', 'Editor', 'Appearance'];
+const GROUPS: Command['group'][] = [
+  'General',
+  'Navigation',
+  'Projects',
+  'Views',
+  'Files',
+  'Editor',
+  'Appearance',
+  'Design',
+];
 
 /** Settings › Shortcuts: every command and its keys, as keybindings.json leaves them. */
 export function ShortcutSettings() {

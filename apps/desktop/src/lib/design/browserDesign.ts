@@ -268,6 +268,9 @@ export const browserDesign = {
   async assetUrl(): Promise<string> {
     return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   },
+  async pickImage(): Promise<string | null> {
+    throw 'Adding images works in the desktop app.';
+  },
   async addAsset(): Promise<string> {
     throw 'Adding images works in the desktop app.';
   },

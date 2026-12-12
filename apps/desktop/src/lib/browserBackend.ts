@@ -2583,6 +2583,7 @@ const sampleBackend: Backend = {
   designHistory: (projectId, file) => browserDesign.history(projectId, file),
   designRepoTokens: () => browserDesign.repoTokens(),
   designCode: () => browserDesign.code(),
+  designPickImage: () => browserDesign.pickImage(),
   designAddAsset: () => browserDesign.addAsset(),
   designAssetUrl: () => browserDesign.assetUrl(),
   designCaptureDone: async () => {},

@@ -103,14 +103,26 @@ export type CommandId =
   | 'zoomReset'
   | 'dictate'
   | 'splitRight'
-  | 'splitDown';
+  | 'splitDown'
+  | 'design.undo'
+  | 'design.redo'
+  | 'design.copy'
+  | 'design.paste'
+  | 'design.duplicate'
+  | 'design.wrap'
+  | 'design.newScreen';
 
 export type Command = {
   id: CommandId;
   label: string;
-  group: 'General' | 'Navigation' | 'Projects' | 'Views' | 'Files' | 'Editor' | 'Appearance';
+  group: 'General' | 'Navigation' | 'Projects' | 'Views' | 'Files' | 'Editor' | 'Appearance' | 'Design';
   /** In the `mod+shift+k` form: `mod` is ⌘ on a Mac, and Ctrl works too. */
   keys: string[];
+  /**
+   * Keys that only count inside an element with `data-command-scope` of this value, and never in a text field: the
+   * Design view's ⌘C, ⌘V and ⌘Z leave copy, paste and undo alone everywhere else.
+   */
+  scope?: 'design';
   /** Left out of the palette. */
   hidden?: boolean;
 };
@@ -238,6 +250,13 @@ export const COMMANDS: Command[] = [
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
   { id: 'dictate', label: 'Start or stop dictation', group: 'General', keys: ['mod+shift+d'] },
+  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], scope: 'design' },
+  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], scope: 'design' },
+  { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], scope: 'design' },
+  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], scope: 'design' },
+  { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], scope: 'design' },
+  { id: 'design.wrap', label: 'Design: wrap in a frame', group: 'Design', keys: ['mod+alt+g'], scope: 'design' },
+  { id: 'design.newScreen', label: 'Design: new screen', group: 'Design', keys: [], scope: 'design' },
 ];
 
 const EVENT = 'ava:command';
@@ -294,6 +313,15 @@ const KEYS: Record<string, string> = {
   _: '-',
   '|': '\\',
 };
+
+const SCOPES = new Map(COMMANDS.flatMap((c) => (c.scope ? [[c.id, c.scope] as const] : [])));
+
+/** Whether keys typed in `el` are text: a field, a text area or something editable. */
+export function isTextField(el: Element | null): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  return el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
 
 const byChord = new Map<string, CommandId>();
 for (const command of COMMANDS) for (const key of command.keys) byChord.set(key, command.id);
@@ -380,6 +408,8 @@ export function useShortcuts() {
       }
       const target = event.target instanceof Element ? event.target : null;
       if (id === 'toggleExplorer' && target?.closest('.ProseMirror')) return;
+      const scope = SCOPES.get(id);
+      if (scope && (!target?.closest(`[data-command-scope="${scope}"]`) || isTextField(target))) return;
       event.preventDefault();
       runCommand(id);
     };

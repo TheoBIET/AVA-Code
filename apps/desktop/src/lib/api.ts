@@ -2009,6 +2009,8 @@ export type Backend = CloudflareBackend & {
   /** The repository's own theme (CSS variables and Tailwind classes). */
   designRepoTokens: (projectId: string, file: string | null) => Promise<RepoTokens>;
   designCode: (projectId: string, file: string | null, node: string, format: CodeFormat) => Promise<string>;
+  /** The system's file picker for an image to put in a design; null when cancelled. */
+  designPickImage: (projectId: string) => Promise<string | null>;
   /** Copies an image into `design/assets/` and returns the `src` for an image node. */
   designAddAsset: (projectId: string, file: string | null, sourcePath: string) => Promise<string>;
   /** An image of a design as a `data:` URL; `src` is the image node's `src`. */
@@ -2404,6 +2406,7 @@ const tauriBackend: Backend = {
   designRefresh: (projectId, file) => invoke('design_refresh', { projectId, file }),
   designHistory: (projectId, file) => invoke('design_history', { projectId, file }),
   designRepoTokens: (projectId, file) => invoke('design_repo_tokens', { projectId, file }),
+  designPickImage: (projectId) => invoke('design_pick_image', { projectId }),
   designCode: (projectId, file, node, format) => invoke('design_code', { projectId, file, node, format }),
   designAddAsset: (projectId, file, sourcePath) => invoke('design_add_asset', { projectId, file, sourcePath }),
   designAssetUrl: (projectId, file, src) => invoke('design_asset_url', { projectId, file, src }),

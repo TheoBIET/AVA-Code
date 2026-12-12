@@ -2,6 +2,7 @@ import { icons, type LucideIcon } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
+import { iconComponent } from '@/lib/design/iconNames';
 import { nodeStyle } from '@/lib/design/style';
 import type { TokenSet } from '@/lib/design/tokens';
 import type { Doc, Mode, Node } from '@/lib/design/types';
@@ -34,14 +35,6 @@ function assetUrl(projectId: string, file: string, src: string): Promise<string>
   }
   return url;
 }
-
-/** `arrow-right` is Lucide's `ArrowRight`. */
-const pascal = (name: string) =>
-  name
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join('');
 
 /** Whether `id` and everything below it is the very same objects in both documents. */
 function sameSubtree(a: Doc, b: Doc, id: string, depth = 0): boolean {
@@ -108,7 +101,7 @@ export const NodeView = memo(
       case 'image':
         return <Image node={node} style={style} projectId={projectId} file={file} />;
       case 'icon': {
-        const Icon = (icons as Record<string, LucideIcon | undefined>)[pascal(node.icon ?? 'circle')];
+        const Icon = (icons as Record<string, LucideIcon | undefined>)[iconComponent(node.icon ?? 'circle')];
         if (!Icon) {
           return <div data-node-id={id} style={{ ...style, border: '1px dashed currentColor', opacity: 0.4 }} />;
         }

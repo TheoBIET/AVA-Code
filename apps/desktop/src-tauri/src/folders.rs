@@ -217,20 +217,68 @@ pub(crate) fn default_root() -> PathBuf {
     ROOTS.iter().map(|r| home.join(r)).find(|p| p.is_dir()).unwrap_or(home)
 }
 
-/// `choose folder` through AppleScript, which needs no plugin.
-#[cfg(target_os = "macos")]
-pub(crate) fn choose_folder(start: &Path) -> Option<String> {
-    let script = format!(
-        "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
-        start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
-    );
-    let output = Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?;
+/// A path as an AppleScript string's content: backslashes and quotes escaped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn applescript_text(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// The path a picker printed, without its trailing newline and slash; `None` when it was cancelled.
+fn picked(output: std::process::Output) -> Option<String> {
     if !output.status.success() {
         return None;
     }
     let path = String::from_utf8(output.stdout).ok()?;
     let path = path.trim().trim_end_matches('/');
     (!path.is_empty()).then(|| path.to_owned())
+}
+
+/// `choose folder` through AppleScript, which needs no plugin.
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
+    let script = format!(
+        "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
+        applescript_text(start)
+    );
+    picked(Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?)
+}
+
+/// `choose file` of an image type through AppleScript, for an image of a design.
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_image(start: &Path) -> Option<String> {
+    let script = format!(
+        "POSIX path of (choose file with prompt \"Choose an image\" of type {{\"public.image\"}} default location (POSIX file \"{}\"))",
+        applescript_text(start)
+    );
+    picked(Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?)
+}
+
+/// An image file through `zenity` (or KDE's `kdialog`), as `choose_folder` does.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn choose_image(start: &Path) -> Option<String> {
+    let start = format!("{}/", start.to_string_lossy());
+    let output = match agents::find_program("zenity") {
+        Some(zenity) => Command::new(zenity)
+            .args([
+                "--file-selection",
+                "--title=Choose an image",
+                "--file-filter=Images | *.png *.jpg *.jpeg *.gif *.webp *.svg",
+            ])
+            .arg(format!("--filename={start}"))
+            .output()
+            .ok()?,
+        None => Command::new(agents::find_program("kdialog")?)
+            .args([
+                "--getopenfilename",
+                &start,
+                "image/png image/jpeg image/gif image/webp image/svg+xml",
+                "--title",
+                "Choose an image",
+            ])
+            .output()
+            .ok()?,
+    };
+    picked(output)
 }
 
 /// GNOME's `zenity` on Linux (KDE's `kdialog` when it is missing), which needs no plugin either.
@@ -253,12 +301,7 @@ pub(crate) fn choose_folder(start: &Path) -> Option<String> {
             .output()
             .ok()?,
     };
-    if !output.status.success() {
-        return None;
-    }
-    let path = String::from_utf8(output.stdout).ok()?;
-    let path = path.trim().trim_end_matches('/');
-    (!path.is_empty()).then(|| path.to_owned())
+    picked(output)
 }
 
 struct Folder {
@@ -387,6 +430,14 @@ pub fn same_repo(remote: &str, repo: &Repo) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn applescript_text_escapes_quotes_and_backslashes() {
+        assert_eq!(
+            applescript_text(Path::new("/Users/a/My \"Pics\"\\x")),
+            "/Users/a/My \\\"Pics\\\"\\\\x"
+        );
+    }
 
     #[test]
     fn reads_the_origin_remote() {

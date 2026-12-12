@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  distances,
   fitCamera,
   intersects,
   marqueeHits,
   rectFromPoints,
+  reorderIndex,
+  resizeRect,
   screenToWorld,
+  snap,
   unionRect,
   wheelZoomFactor,
   worldToScreen,
@@ -120,5 +124,88 @@ describe('geometry', () => {
     expect(wheelZoomFactor(0, false)).toBe(1);
     // A mouse wheel's notch and a huge delta give the same, bounded step.
     expect(wheelZoomFactor(10_000, false)).toBe(wheelZoomFactor(100, false));
+  });
+
+  it('reorderIndex finds the slot between the 2nd and 3rd child of a column', () => {
+    const column = [
+      { x: 0, y: 0, width: 100, height: 40 },
+      { x: 0, y: 50, width: 100, height: 40 },
+      { x: 0, y: 100, width: 100, height: 40 },
+    ];
+    expect(reorderIndex(column, 'column', { x: 50, y: 95 })).toBe(2);
+    expect(reorderIndex(column, 'column', { x: 50, y: -10 })).toBe(0);
+    expect(reorderIndex(column, 'column', { x: 50, y: 15 })).toBe(0);
+    expect(reorderIndex(column, 'column', { x: 50, y: 25 })).toBe(1);
+    expect(reorderIndex(column, 'column', { x: 50, y: 500 })).toBe(3);
+    expect(reorderIndex([], 'column', { x: 0, y: 0 })).toBe(0);
+  });
+
+  it('reorderIndex reads a row along x', () => {
+    const row = [
+      { x: 0, y: 0, width: 40, height: 40 },
+      { x: 50, y: 0, width: 40, height: 40 },
+    ];
+    expect(reorderIndex(row, 'row', { x: 30, y: 999 })).toBe(1);
+    expect(reorderIndex(row, 'row', { x: 80, y: 0 })).toBe(2);
+  });
+
+  it('snap aligns left edges within the threshold and draws the guide', () => {
+    const moving = { x: 103, y: 200, width: 50, height: 20 };
+    const other = { x: 100, y: 0, width: 80, height: 40 };
+    const out = snap(moving, [other], 6);
+    expect(out.dx).toBe(-3);
+    expect(out.dy).toBe(0);
+    expect(out.guides).toContainEqual({ axis: 'x', at: 100, from: 0, to: 220 });
+    expect(out.guides.every((g) => g.axis === 'x')).toBe(true);
+  });
+
+  it('snap leaves a rect alone beyond the threshold', () => {
+    const out = snap({ x: 110, y: 300, width: 50, height: 20 }, [{ x: 100, y: 0, width: 200, height: 40 }], 6);
+    expect(out).toEqual({ dx: 0, dy: 0, guides: [] });
+  });
+
+  it('snap takes the nearest line, centres included', () => {
+    // The moving centre (x 127) is 2 from the other's centre (125); its right edge is 4 from the other's right.
+    const out = snap({ x: 108, y: 0, width: 38, height: 10 }, [{ x: 100, y: 100, width: 50, height: 10 }], 6);
+    expect(out.dx).toBe(-2);
+    expect(out.guides).toContainEqual({ axis: 'x', at: 125, from: 0, to: 110 });
+  });
+
+  it('resizeRect moves the dragged edges only', () => {
+    const r = { x: 0, y: 0, width: 100, height: 50 };
+    expect(resizeRect(r, { x: 1, y: 1 }, { x: 150, y: 80 }, false)).toEqual({ x: 0, y: 0, width: 150, height: 80 });
+    expect(resizeRect(r, { x: 0, y: 0.5 }, { x: 20, y: 999 }, false)).toEqual({ x: 20, y: 0, width: 80, height: 50 });
+    expect(resizeRect(r, { x: 0.5, y: 0 }, { x: 999, y: -10 }, false)).toEqual({
+      x: 0,
+      y: -10,
+      width: 100,
+      height: 60,
+    });
+  });
+
+  it('resizeRect flips past the opposite edge', () => {
+    const r = { x: 0, y: 0, width: 100, height: 50 };
+    expect(resizeRect(r, { x: 1, y: 1 }, { x: -50, y: -20 }, false)).toEqual({ x: -50, y: -20, width: 50, height: 20 });
+  });
+
+  it('resizeRect keeps the ratio from the larger change', () => {
+    const r = { x: 0, y: 0, width: 100, height: 50 };
+    expect(resizeRect(r, { x: 1, y: 1 }, { x: 200, y: 60 }, true)).toEqual({ x: 0, y: 0, width: 200, height: 100 });
+    // From the top left corner, the bottom right stays put.
+    expect(resizeRect(r, { x: 0, y: 0 }, { x: 50, y: 0 }, true)).toEqual({ x: 50, y: 25, width: 50, height: 25 });
+    // An edge handle scales the other axis around the centre.
+    expect(resizeRect(r, { x: 0.5, y: 1 }, { x: 0, y: 100 }, true)).toEqual({ x: -50, y: 0, width: 200, height: 100 });
+  });
+
+  it('distances measure to the nearest neighbour on each side, else to the container', () => {
+    const moving = { x: 100, y: 100, width: 50, height: 50 };
+    const left = { x: 20, y: 110, width: 30, height: 10 };
+    const container = { x: 0, y: 0, width: 400, height: 300 };
+    const out = distances(moving, [left], container);
+    expect(out).toContainEqual({ axis: 'x', from: 50, to: 100, at: 115 });
+    expect(out).toContainEqual({ axis: 'x', from: 150, to: 400, at: 125 });
+    expect(out).toContainEqual({ axis: 'y', from: 0, to: 100, at: 125 });
+    expect(out).toContainEqual({ axis: 'y', from: 150, to: 300, at: 125 });
+    expect(out).toHaveLength(4);
   });
 });
