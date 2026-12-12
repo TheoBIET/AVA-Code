@@ -583,6 +583,8 @@ pub fn run() {
             design::design_history,
             design::design_repo_tokens,
             design::design_code,
+            design::design_capture_done,
+            design::design_add_asset,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,

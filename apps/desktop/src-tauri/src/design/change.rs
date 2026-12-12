@@ -63,7 +63,7 @@ pub enum Change {
 }
 
 /// The attributes a `Set` can change, by their name in the file.
-const ATTRS: &[&str] = &[
+pub(crate) const ATTRS: &[&str] = &[
     "name",
     "x",
     "y",

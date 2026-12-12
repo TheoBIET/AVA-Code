@@ -4,10 +4,12 @@
 // Later tasks use these types; remove this once every one of them is wired up.
 #![allow(dead_code)]
 
+pub mod capture;
 pub mod change;
 pub mod codegen;
 pub mod diff;
 pub mod docs;
+pub mod mcp;
 pub mod model;
 pub mod tokens;
 
@@ -182,4 +184,25 @@ pub async fn design_code(
         codegen::generate(&doc, &node, &repo, format)
     })
     .await
+}
+
+/// The UI's answer to a screenshot an agent asked for (`ava://design-capture`): the PNG as base64, or why it could not
+/// take it.
+#[tauri::command]
+pub fn design_capture_done(request_id: String, png: Option<String>, error: Option<String>) -> Result<()> {
+    capture::done(&request_id, png, error)
+}
+
+/// Copies an image the user picked (`source_path`) into `design/assets/` of the view's copy and returns the `src` to
+/// give an image node. `file` is the design it is for.
+#[tauri::command]
+pub async fn design_add_asset(
+    store: State<'_, Store>,
+    project_id: String,
+    file: Option<String>,
+    source_path: String,
+) -> Result<String> {
+    let root = ui_root(&store, &project_id)?;
+    file_path(&root, file.as_deref())?;
+    blocking(move || mcp::add_asset(&root, std::path::Path::new(&source_path), None, None)).await
 }
