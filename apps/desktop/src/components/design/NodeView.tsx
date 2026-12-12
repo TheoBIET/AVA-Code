@@ -3,6 +3,7 @@ import { memo, useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
 import { iconComponent } from '@/lib/design/iconNames';
+import { own } from '@/lib/design/own';
 import { nodeStyle } from '@/lib/design/style';
 import type { TokenSet } from '@/lib/design/tokens';
 import type { Doc, Mode, Node } from '@/lib/design/types';
@@ -101,7 +102,7 @@ export const NodeView = memo(
       case 'image':
         return <Image node={node} style={style} projectId={projectId} file={file} />;
       case 'icon': {
-        const Icon = (icons as Record<string, LucideIcon | undefined>)[iconComponent(node.icon ?? 'circle')];
+        const Icon = own(icons as Record<string, LucideIcon>, iconComponent(node.icon ?? 'circle'));
         if (!Icon) {
           return <div data-node-id={id} style={{ ...style, border: '1px dashed currentColor', opacity: 0.4 }} />;
         }

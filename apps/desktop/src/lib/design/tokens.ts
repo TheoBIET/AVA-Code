@@ -3,6 +3,7 @@
  * literal, the way `src-tauri/src/design/tokens.rs` does. The canvas never relies on CSS variables, so AVA's own
  * `--primary` and friends cannot leak into a design.
  */
+import { own } from './own';
 import type { Mode, RepoTokens, TokenMap, Tokens } from './types';
 
 export type TokenSet = { light: TokenMap; dark: TokenMap };
@@ -21,7 +22,7 @@ export function mergeTokens(file: Tokens, repo: RepoTokens | null): TokenSet {
 /** The variable `name` in `mode`; the dark theme falls back to the light one, as the cascade does. */
 function lookup(name: string, tokens: TokenSet, mode: Mode): string | undefined {
   const bare = name.trim().replace(/^--/, '');
-  return (mode === 'dark' ? tokens.dark[bare] : undefined) ?? tokens.light[bare];
+  return (mode === 'dark' ? own(tokens.dark, bare) : undefined) ?? own(tokens.light, bare);
 }
 
 /** Splits `a, b, c` at its first comma outside parentheses. */

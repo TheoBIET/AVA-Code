@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { sampleDesign } from '../sampleData';
-import { shareNodes } from './share';
-import type { Doc, Node } from './types';
+import { isStale, ownMaps, shareNodes } from './share';
+import type { Doc, DesignState, Node } from './types';
 
 const copy = (doc: Doc): Doc => structuredClone(doc);
 
@@ -75,5 +75,49 @@ describe('shareNodes', () => {
     if (!parent) return;
     parent.children = [...(parent.children ?? [])].reverse();
     expect(shareNodes(prev, next).nodes[parent.id]).toBe(next.nodes[parent.id]);
+  });
+});
+
+const stateOf = (file: string, revision: number): DesignState => ({
+  file,
+  relative: 'design/app.design.json',
+  revision,
+  doc: sampleDesign(),
+  broken: null,
+  canUndo: false,
+  canRedo: false,
+  author: null,
+  label: null,
+  touched: [],
+});
+
+describe('isStale', () => {
+  it('drops an older state of the file shown', () => {
+    expect(isStale(stateOf('/a', 5), stateOf('/a', 4))).toBe(true);
+  });
+
+  it('keeps a newer or equal one, and any state of another file', () => {
+    expect(isStale(stateOf('/a', 5), stateOf('/a', 6))).toBe(false);
+    expect(isStale(stateOf('/a', 5), stateOf('/a', 5))).toBe(false);
+    expect(isStale(stateOf('/a', 5), stateOf('/b', 0))).toBe(false);
+    expect(isStale(null, stateOf('/a', 0))).toBe(false);
+  });
+});
+
+describe('ownMaps', () => {
+  it('makes the nodes and tokens blind to Object.prototype keys', () => {
+    const doc = ownMaps(sampleDesign());
+    expect(doc.nodes.constructor).toBeUndefined();
+    expect(doc.tokens.light.toString).toBeUndefined();
+    expect(doc.tokens.dark.constructor).toBeUndefined();
+    expect(Object.keys(doc.nodes)).toEqual(Object.keys(sampleDesign().nodes));
+  });
+
+  it('keeps shareNodes’ new maps blind too', () => {
+    const prev = ownMaps(sampleDesign());
+    const next = copy(prev);
+    const [a] = twoIds(next);
+    nodeOf(next, a).name = 'Renamed';
+    expect(shareNodes(prev, ownMaps(next)).nodes.constructor).toBeUndefined();
   });
 });

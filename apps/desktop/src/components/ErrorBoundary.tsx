@@ -5,6 +5,10 @@ type Props = {
   label: string;
   /** A smaller fallback, for a widget in a grid. */
   compact?: boolean;
+  /** Shown instead of the standard fallback (`null` shows nothing). */
+  fallback?: ReactNode;
+  /** Told of the error, once it is caught. */
+  onError?: (error: Error) => void;
   children: ReactNode;
 };
 
@@ -23,11 +27,13 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error(`${this.props.label} failed to render`, error, info.componentStack);
+    this.props.onError?.(error);
   }
 
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
     const retry = () => this.setState({ error: null });
     if (this.props.compact)
       return (

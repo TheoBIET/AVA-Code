@@ -5,10 +5,12 @@ import { api } from '@/lib/api';
 import { onDesignCapture } from '@/lib/design/events';
 import { fontFamiliesOf } from '@/lib/design/fonts';
 import { chainOf } from '@/lib/design/selection';
+import { ownMaps } from '@/lib/design/share';
 import { mergeTokens } from '@/lib/design/tokens';
 import type { CaptureRequest, CaptureSource, Doc } from '@/lib/design/types';
 import { useDesignFonts } from '@/lib/design/useDesignFonts';
 
+import { ErrorBoundary } from '../ErrorBoundary';
 import { NodeView } from './NodeView';
 
 /** The longest a screenshot may take, fonts and images included: the backend gives up at 15 s. */
@@ -85,7 +87,7 @@ async function capture(root: HTMLElement, doc: Doc, node: string): Promise<Outco
 /** The node rendered off-screen in the light theme, and the screenshot taken of it once it has settled. */
 function Shot({ job }: { job: Job }) {
   const { state, repoTokens } = job.source;
-  const doc = state.doc;
+  const doc = useMemo(() => ownMaps(state.doc), [state.doc]);
   const tokens = useMemo(() => mergeTokens(doc.tokens, repoTokens), [doc, repoTokens]);
   useDesignFonts(useMemo(() => fontFamiliesOf(doc, tokens, 'light'), [doc, tokens]));
   const box = useRef<HTMLDivElement>(null);
@@ -157,5 +159,15 @@ export function CaptureHost() {
     };
   }, []);
 
-  return job ? <Shot key={job.request.requestId} job={job} /> : null;
+  // A design that cannot render still gets its answer: the error goes back to the agent.
+  return job ? (
+    <ErrorBoundary
+      key={job.request.requestId}
+      label="The screenshot"
+      fallback={null}
+      onError={(e) => job.done({ error: `The design could not be drawn: ${e.message}` })}
+    >
+      <Shot job={job} />
+    </ErrorBoundary>
+  ) : null;
 }

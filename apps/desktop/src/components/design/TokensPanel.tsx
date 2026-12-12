@@ -1,6 +1,7 @@
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 
+import { own } from '@/lib/design/own';
 import type { Change, Mode, RepoTokens, Tokens } from '@/lib/design/types';
 
 import { IconButton, Input } from '../ui';
@@ -136,8 +137,12 @@ export function TokensPanel({
                   const to = next.trim().replace(/^--/, '');
                   if (!to || to === name) return;
                   void apply('Rename a token', [
-                    ...(tokens.light[name] !== undefined ? [setToken('light', to, tokens.light[name] ?? null)] : []),
-                    ...(tokens.dark[name] !== undefined ? [setToken('dark', to, tokens.dark[name] ?? null)] : []),
+                    ...(own(tokens.light, name) !== undefined
+                      ? [setToken('light', to, own(tokens.light, name) ?? null)]
+                      : []),
+                    ...(own(tokens.dark, name) !== undefined
+                      ? [setToken('dark', to, own(tokens.dark, name) ?? null)]
+                      : []),
                     setToken('light', name, null),
                     setToken('dark', name, null),
                   ]);
@@ -157,10 +162,10 @@ export function TokensPanel({
             <div className="grid grid-cols-2 gap-1">
               {(['light', 'dark'] as const).map((mode) => (
                 <div key={mode} className="flex min-w-0 items-center gap-1">
-                  <Swatch value={tokens[mode][name] ?? tokens.light[name]} />
+                  <Swatch value={own(tokens[mode], name) ?? own(tokens.light, name)} />
                   <TextField
                     label={`${name} ${mode}`}
-                    value={tokens[mode][name] ?? ''}
+                    value={own(tokens[mode], name) ?? ''}
                     placeholder={mode === 'dark' ? 'as light' : 'light'}
                     disabled={readOnly}
                     mono
@@ -196,9 +201,9 @@ export function TokensPanel({
                 <div className="grid grid-cols-2 gap-1">
                   {(['light', 'dark'] as const).map((mode) => (
                     <span key={mode} className="flex min-w-0 items-center gap-1 text-muted">
-                      <Swatch value={repo?.[mode][name] ?? repo?.light[name]} />
-                      <span className="truncate font-mono" title={repo?.[mode][name]}>
-                        {repo?.[mode][name] ?? ''}
+                      <Swatch value={own(repo?.[mode], name) ?? own(repo?.light, name)} />
+                      <span className="truncate font-mono" title={own(repo?.[mode], name)}>
+                        {own(repo?.[mode], name) ?? ''}
                       </span>
                     </span>
                   ))}
