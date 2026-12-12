@@ -564,6 +564,7 @@ export function Canvas({
     }
   };
 
+  /** A drag that ends without its release (cancelled, or the capture lost): its preview goes, nothing is sent. */
   const onPointerCancel = () => {
     const d = drag.current;
     drag.current = null;
@@ -697,6 +698,7 @@ export function Canvas({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onLostPointerCapture={() => drag.current && onPointerCancel()}
         onPointerLeave={() => setHover(null)}
         onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}

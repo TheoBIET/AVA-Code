@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
 import { isLocked } from '@/lib/design/edits';
 import type { Change, Doc } from '@/lib/design/types';
+import { notify } from '@/lib/notify';
 
 /** The inline styles editing changes on the text's element, put back when it ends. */
 const STYLES = ['userSelect', 'webkitUserSelect', 'whiteSpace', 'outline', 'cursor', 'minWidth'] as const;
@@ -41,6 +42,8 @@ export function useTextEdit({
   const current = useRef<Editing | null>(null);
   const applyRef = useRef(apply);
   applyRef.current = apply;
+  const docRef = useRef(doc);
+  docRef.current = doc;
 
   const finish = useCallback(
     (commit: boolean, refocus: boolean) => {
@@ -59,6 +62,11 @@ export function useTextEdit({
       });
       setEditing(null);
       if (refocus) box.current?.focus({ preventScroll: true });
+      // Removed by someone else meanwhile (its element going may be what blurred it): nothing to save.
+      if (!docRef.current.nodes[e.id]) {
+        notify.info('The text was removed while you were editing it', 'Someone else changed the design meanwhile.');
+        return;
+      }
       if (commit && value !== e.original) {
         void applyRef.current('Edit text', [{ op: 'set', id: e.id, attr: 'text', value }]);
       }
@@ -130,6 +138,13 @@ export function useTextEdit({
     const e = current.current;
     return !!e && target instanceof Node && e.el.contains(target);
   }, []);
+
+  // A text removed by someone else while it is edited: the edit ends without a batch (blur may never come).
+  useEffect(() => {
+    const e = current.current;
+    if (!e || doc.nodes[e.id]) return;
+    finish(false, false);
+  }, [doc, finish]);
 
   // Leaving the canvas (another file, another view) keeps what was typed.
   useEffect(() => () => finish(true, false), [finish]);

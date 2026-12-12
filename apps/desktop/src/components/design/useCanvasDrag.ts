@@ -7,6 +7,7 @@ import {
   insertNode,
   isFlex,
   isLocked,
+  missing,
   moveInto,
   placeAt,
   topMost,
@@ -27,6 +28,7 @@ import {
 } from '@/lib/design/geometry';
 import { chainOf } from '@/lib/design/selection';
 import type { Change, DesignState, Doc, Layout, Node } from '@/lib/design/types';
+import { notify } from '@/lib/notify';
 
 /** How close an edge snaps to another, in canvas pixels (6 world units at 100 %). */
 const SNAP = 6;
@@ -505,17 +507,30 @@ export function useCanvasDrag(ctx: Context) {
     return ok && first?.op === 'add' ? first.node.id : null;
   };
 
-  /** Ends a drag with its batch. A draw resolves to the new node's id (null when refused). */
-  const finish = (d: EditDrag): Promise<boolean | string | null> => {
-    if (d.kind === 'move') return finishMove(d);
-    if (d.kind === 'resize') return finishResize(d);
-    return finishDraw(d);
-  };
-
   /** Drops a drag without a batch. */
   const cancel = () => {
     restore(takePreviews());
     setView(null);
+  };
+
+  /** Ends a drag with its batch. A draw resolves to the new node's id (null when refused). */
+  const finish = (d: EditDrag): Promise<boolean | string | null> => {
+    // An agent may have removed what the drag holds (or where it drops) while it lasted: say so, change nothing.
+    const { doc } = latest.current;
+    let held: (string | null | undefined)[];
+    if (d.kind === 'move') {
+      const plan = d.plan;
+      held = [...d.ids, plan && plan.kind !== 'blocked' ? plan.parent : null];
+    } else if (d.kind === 'resize') held = [d.id];
+    else held = [d.parent];
+    if (missing(doc, held)) {
+      cancel();
+      notify.info('The layer was removed while you were dragging', 'Someone else changed the design meanwhile.');
+      return Promise.resolve(null);
+    }
+    if (d.kind === 'move') return finishMove(d);
+    if (d.kind === 'resize') return finishResize(d);
+    return finishDraw(d);
   };
 
   return { view, startMove, startResize, startDraw, update, finish, cancel, flowsIn };

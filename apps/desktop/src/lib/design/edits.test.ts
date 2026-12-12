@@ -7,6 +7,7 @@ import {
   insertNode,
   isLocked,
   moveInto,
+  missing,
   newId,
   newScreen,
   pasteNodes,
@@ -266,5 +267,12 @@ describe('edits', () => {
     expect(isLocked(d, 'd')).toBe(true);
     expect(isLocked(d, 'dt')).toBe(true);
     expect(isLocked(d, 'a')).toBe(false);
+  });
+
+  it('missing says when a layer a drag holds is gone from the document', () => {
+    const d = doc();
+    expect(missing(d, ['a', 'b', null])).toBe(false);
+    expect(missing(d, ['a', 'gone'])).toBe(true);
+    expect(missing(d, [undefined])).toBe(false);
   });
 });

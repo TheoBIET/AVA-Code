@@ -56,6 +56,14 @@ export function flowsIn(doc: Doc, id: string): boolean {
   return !!node?.parent && !node.absolute && isFlex(doc.nodes[node.parent]);
 }
 
+/**
+ * Whether any of the named layers (null and undefined name none) is gone from the document: an agent removed what a
+ * drag holds while it lasted.
+ */
+export function missing(doc: Doc, ids: (string | null | undefined)[]): boolean {
+  return ids.some((id) => !!id && !doc.nodes[id]);
+}
+
 /** Whether the node or one of its ancestors is locked: it can be selected, not changed. */
 export function isLocked(doc: Doc, id: string): boolean {
   return chainOf(doc, id).some((a) => doc.nodes[a]?.locked);
