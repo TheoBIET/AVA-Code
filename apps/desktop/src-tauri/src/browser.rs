@@ -438,7 +438,7 @@ fn leaves_app(url: &Url) -> bool {
 pub fn external_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("external-links")
         .on_navigation(|webview, url| {
-            let ours = webview.label() == "main" || webview.label() == crate::pets::WINDOW;
+            let ours = webview.label() == "main" || webview.label() == crate::companion::WINDOW;
             if !ours || !leaves_app(url) {
                 return true;
             }

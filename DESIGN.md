@@ -17,7 +17,7 @@ premium. Precision and restraint are the ambition on every working screen.
 - **One accent.** Iris is for the one primary action of a view, focus, selection and what is live. States use mint,
   amber and coral, always with a word or an icon.
 - **Agents show who they are.** Wherever an agent appears, it is its `AgentMark`: its provider's logo, or the face of
-  the bot it runs as. Faces are for bots only; pets stay where pets are shown.
+  the AVA of the bot it runs as (still when small, alive when there is room). AVAs are for bots and the companion only.
 - **Quiet at rest.** Only the caret, an agent waiting for you and AVA itself move on their own. What arrives may settle in once
   (see Motion), then stays still.
 

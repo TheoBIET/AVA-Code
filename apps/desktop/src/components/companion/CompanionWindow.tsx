@@ -12,7 +12,7 @@ import {
   COMPANION_VIEW,
   type CompanionAction,
   type CompanionView,
-} from '@/lib/pets';
+} from '@/lib/companion';
 
 import type { Box } from '../ava/carry';
 import { Roamer } from '../ava/Roamer';
@@ -68,16 +68,15 @@ export function CompanionWindow() {
   if (!view) return null;
   return (
     <Roamer
-      key={view.slug}
-      character={{ slug: view.slug, name: view.name }}
-      mood={view.anim}
+      look={view.look}
+      state={view.state}
       size={view.size}
       stageClassName="fixed inset-0"
       ground={(stage) => stage.clientHeight - 4}
       start={(_, room) => room - 24}
       storeKey="ava.companion.desktop"
       wander
-      label={`${view.name}, your companion`}
+      label="AVA, your companion"
       onPlace={place}
       onContextMenu={(e) => {
         e.preventDefault();

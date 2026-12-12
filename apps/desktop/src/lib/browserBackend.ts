@@ -76,7 +76,6 @@ import {
   sampleSessions,
   sampleTexts,
 } from './sampleData';
-import { CATALOG_PETS, INSTALLED_PETS, spriteUrl, toPet } from './samplePets';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -345,12 +344,14 @@ export const demoAgents = {
 function botFrom(input: BotInput, existing: Bot | undefined): Bot {
   const name = required(input.name, 'bot name');
   const id = existing?.id ?? crypto.randomUUID();
-  // As `bots::save`: a new bot without an avatar gets a face, an edit without one keeps its own.
-  const avatar = input.avatar || existing?.avatar || `bot:${id.slice(0, 6)}`;
+  // As `bots::save`: a new bot without an avatar is its AVA, an edit without one keeps its own.
+  const avatar = input.avatar || existing?.avatar || 'ava';
   return {
     ...input,
     id,
     avatar,
+    // Sent without an AVA, the one it had stays.
+    ava: input.ava ?? existing?.ava ?? null,
     slug: existing?.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     createdAt: existing?.createdAt ?? Date.now(),
     name,
@@ -388,7 +389,7 @@ function hermesProfile(name: string, role: string, description: string, color: s
       name,
       role,
       emoji: '',
-      avatar: `face:${name.toLowerCase()}`,
+      avatar: 'ava',
       color,
       description,
       instructions: `## Identity\n\nYou are ${name}, ${role.toLowerCase()} at Halden.`,
@@ -1657,63 +1658,12 @@ const sampleBackend: Backend = {
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
   },
   trackTime: async () => {},
-  petsInstalled: async () => samplePetState().installed.map((r) => toPet(r, 'codex')),
-  petSprite: async (slug) => {
-    const row = [...INSTALLED_PETS, ...CATALOG_PETS].find((r) => r.slug === slug);
-    if (!row) throw new Error('That pet is not installed.');
-    const res = await fetch(spriteUrl(row));
-    if (!res.ok) throw new Error(`petdex.dev answered ${res.status}.`);
-    return res.arrayBuffer();
-  },
-  petReveal: async () => {},
-  petdexCatalog: async (query, offset) => {
-    await delay();
-    const q = query.trim().toLowerCase();
-    const hits = [...INSTALLED_PETS, ...CATALOG_PETS].filter(
-      (r) => !q || r.slug.includes(q) || r.name.toLowerCase().includes(q),
-    );
-    return { total: hits.length, pets: hits.slice(offset, offset + 60).map((r) => toPet(r, 'petdex')) };
-  },
-  petdexInstall: async (slug) => {
-    await delay();
-    const row = CATALOG_PETS.find((r) => r.slug === slug) ?? INSTALLED_PETS.find((r) => r.slug === slug);
-    if (!row) throw new Error('petdex.dev has no such pet.');
-    const state = samplePetState();
-    if (!state.installed.some((r) => r.slug === slug)) state.installed.push(row);
-    return saveCompanion(state, (c) => ({
+  companionState: async () => sampleCompanion(),
+  setCompanionAva: async (ava) => saveCompanion((c) => ({ ...c, ava })),
+  trackCompanionTime: async (day, seconds) => {
+    saveCompanion((c) => ({
       ...c,
-      favourites: [...c.favourites.filter((f) => f !== slug), slug],
-      pet: c.pet ?? slug,
-    }));
-  },
-  companionState: async () => samplePetState().companion,
-  setCompanionPet: async (slug) => saveCompanion(samplePetState(), (c) => ({ ...c, pet: slug })),
-  setFavourite: async (slug, on) =>
-    saveCompanion(samplePetState(), (c) => ({
-      ...c,
-      favourites: on ? [...c.favourites.filter((f) => f !== slug), slug] : c.favourites.filter((f) => f !== slug),
-    })),
-  petFor: async (projectId, key) => {
-    const state = samplePetState();
-    const { favourites, assigned } = state.companion;
-    const id = `${projectId}|${key}`;
-    const own = assigned[id];
-    if (own && favourites.includes(own)) return own;
-    if (favourites.length === 0) return null;
-    // Deterministic, so the demo looks the same each time: a favourite not used in the project yet, in order.
-    const used = Object.entries(assigned)
-      .filter(([k]) => k.startsWith(`${projectId}|`))
-      .map(([, v]) => v);
-    const free = favourites.filter((f) => !used.includes(f));
-    const pool = free.length > 0 ? free : favourites;
-    const slug = pool[0] ?? favourites[0] ?? null;
-    if (slug) saveCompanion(state, (c) => ({ ...c, assigned: { ...c.assigned, [id]: slug } }));
-    return slug;
-  },
-  trackCompanionTime: async (day, slug, seconds) => {
-    saveCompanion(samplePetState(), (c) => ({
-      ...c,
-      time: { ...c.time, [day]: { ...c.time[day], [slug]: (c.time[day]?.[slug] ?? 0) + Math.min(seconds, 900) } },
+      time: { ...c.time, [day]: { ...c.time[day], ava: (c.time[day]?.ava ?? 0) + Math.min(seconds, 900) } },
     }));
   },
   sharedState: async (projectId) => {
@@ -3718,17 +3668,14 @@ function folderSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
-type PetRow = (typeof INSTALLED_PETS)[number];
-type SamplePets = { installed: PetRow[]; companion: Companion };
-
-/** The demo companion: AVA, and cache-capy before it, have a month of time behind them. Kept in localStorage. */
-function samplePetState(): SamplePets {
+/** The demo companion: a month of time behind it. Kept in localStorage. */
+function sampleCompanion(): Companion {
   try {
     const text = localStorage.getItem('ava.sample.companion');
     if (text) {
       // Written by saveCompanion below.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return JSON.parse(text) as SamplePets;
+      return JSON.parse(text) as Companion;
     }
   } catch {
     // Starts again from the demo.
@@ -3740,26 +3687,16 @@ function samplePetState(): SamplePets {
     const weekend = date.getDay() === 0 || date.getDay() === 6;
     const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     const ava = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
-    const capy = weekend ? 0 : 1200 + ((ago * 53) % 5) * 600;
-    time[day] = { ...(ava > 0 ? { ava } : {}), ...(capy > 0 && ago > 6 ? { 'cache-capy': capy } : {}) };
+    time[day] = ava > 0 ? { ava } : {};
   }
-  return {
-    installed: [...INSTALLED_PETS],
-    companion: {
-      favourites: INSTALLED_PETS.map((r) => r.slug),
-      // AVA itself, the default companion.
-      pet: null,
-      assigned: {},
-      time,
-      seeded: true,
-    },
-  };
+  // Its own AVA: the app icon's by default.
+  return { ava: null, time };
 }
 
-function saveCompanion(state: SamplePets, change: (c: Companion) => Companion): Companion {
-  const next = { ...state, companion: change(state.companion) };
+function saveCompanion(change: (c: Companion) => Companion): Companion {
+  const next = change(sampleCompanion());
   localStorage.setItem('ava.sample.companion', JSON.stringify(next));
-  return next.companion;
+  return next;
 }
 
 function sampleSettings(): SettingsFile {

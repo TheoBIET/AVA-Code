@@ -13,6 +13,7 @@ mod chat;
 mod cloudflare;
 mod code;
 mod commit;
+mod companion;
 mod complete;
 mod copilot;
 mod cover;
@@ -40,7 +41,6 @@ mod manifest;
 mod mcp;
 mod memory;
 mod memory_graph;
-mod pets;
 mod pricing;
 mod profile;
 mod projects;
@@ -215,19 +215,19 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
                 // The desktop companion covers a screen's work area, set each time it shows.
-                .with_denylist(&[pets::WINDOW])
+                .with_denylist(&[companion::WINDOW])
                 .build(),
         )
         // Saved as soon as the window moves or resizes: `tauri dev` kills the app on each rebuild, and a killed app
         // never gets to save on close.
         .on_window_event(|window, event| {
-            if window.label() == pets::WINDOW {
+            if window.label() == companion::WINDOW {
                 return;
             }
             // The pet does not outlive the app's window.
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::Destroyed)
-                && let Some(pet) = window.app_handle().get_webview_window(pets::WINDOW)
+                && let Some(pet) = window.app_handle().get_webview_window(companion::WINDOW)
             {
                 let _ = pet.destroy();
             }
@@ -309,18 +309,11 @@ pub fn run() {
             scripts::project_scripts,
             user_settings::settings_file,
             user_settings::set_setting,
-            pets::pets_installed,
-            pets::pet_sprite,
-            pets::pet_reveal,
-            pets::petdex_catalog,
-            pets::petdex_install,
-            pets::companion_state,
-            pets::set_companion_pet,
-            pets::set_favourite,
-            pets::pet_for,
-            pets::track_companion_time,
-            pets::companion_window,
-            pets::companion_hit,
+            companion::companion_state,
+            companion::set_companion_ava,
+            companion::track_companion_time,
+            companion::companion_window,
+            companion::companion_hit,
             app_icon::set_app_icon,
             app_icon::icon_backgrounds,
             app_icon::delete_icon_background,

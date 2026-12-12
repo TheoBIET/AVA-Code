@@ -526,6 +526,7 @@ fn save_bot(app: &AppHandle, store: &Store, caller: &Caller, args: &Value, creat
                 role: bot.role.clone(),
                 emoji: bot.emoji.clone(),
                 avatar: bot.avatar.clone(),
+                ava: bot.ava.clone(),
                 color: bot.color.clone(),
                 description: bot.description.clone(),
                 instructions: bot.instructions.clone(),

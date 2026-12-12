@@ -26,6 +26,7 @@ import {
 } from '@/lib/avaIcon';
 
 import { AvaIconImage, type Crop, CropImage } from './AppIconImage';
+import { AvaPet } from './ava/AvaPet';
 import { type TabOption, Tabs } from './Tabs';
 import { Button, Input } from './ui';
 
@@ -67,15 +68,22 @@ export function AppIconBuilder({
   current,
   onApply,
   onClose,
+  character,
 }: {
   kit: AvaKit;
   current: AppIconChoice;
   onApply: (choice: AppIconChoice) => void;
   onClose: () => void;
+  /**
+   * A character's AVA (a bot's, the companion's) in place of the Dock icon: no background, and the preview is the AVA
+   * itself, alive.
+   */
+  character?: { title: string; detail: string; apply: string };
 }) {
   // Begins from the current icon.
   const [draft, setDraft] = useState<AvaRecipe>(() => avaRecipeOf(current));
-  const [step, setStep] = useState<Step>('background');
+  const steps = character ? STEPS.filter((s) => s.id !== 'background') : STEPS;
+  const [step, setStep] = useState<Step>(character ? 'body' : 'background');
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
   const panel = useRef<HTMLDivElement>(null);
@@ -103,7 +111,8 @@ export function AppIconBuilder({
     };
   }, []);
 
-  const unchanged = choiceKey(choiceOf(draft)) === choiceKey(current);
+  const unchanged =
+    choiceKey(character ? draft : choiceOf(draft)) === choiceKey(character ? avaRecipeOf(current) : current);
   const preset = kit.presets.find((p) => choiceKey(p.recipe) === choiceKey(draft));
   const name = preset?.label ?? 'Custom AVA';
 
@@ -242,17 +251,21 @@ export function AppIconBuilder({
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label="Customize AVA"
+        aria-label={character?.title ?? 'Customize AVA'}
         tabIndex={-1}
         className="flex h-[min(720px,92vh)] w-[min(1080px,94vw)] animate-sheet overflow-hidden rounded-sheet bg-panel shadow-[0_24px_64px_-16px_rgb(0_0_0/0.45),inset_0_0_0_1px_var(--color-border-strong)] outline-none"
       >
         <aside className="flex w-[300px] shrink-0 flex-col gap-4 border-r border-border bg-plate-2 p-5">
           <div className="flex flex-col gap-0.5">
-            <h2 className="text-title font-semibold">Customize AVA</h2>
-            <p className="text-[13px] text-muted">The icon in your Dock, a part at a time.</p>
+            <h2 className="text-title font-semibold">{character?.title ?? 'Customize AVA'}</h2>
+            <p className="text-[13px] text-muted">{character?.detail ?? 'The icon in your Dock, a part at a time.'}</p>
           </div>
           <div className="grid flex-1 place-items-center">
-            <AvaIconImage recipe={draft} className="-my-3 size-[260px]" />
+            {character ? (
+              <AvaPet look={draft} size={220} interactive label="Your AVA" />
+            ) : (
+              <AvaIconImage recipe={draft} className="-my-3 size-[260px]" />
+            )}
           </div>
           <div className="flex items-center gap-3">
             <span className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
@@ -286,7 +299,7 @@ export function AppIconBuilder({
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 pt-5 pb-3">
-            <Tabs label="Part" value={step} options={STEPS} onChange={setStep} />
+            <Tabs label="Part" value={step} options={steps} onChange={setStep} />
             {step === 'accessories' && (
               <label className="relative ml-auto block w-56">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" />
@@ -324,11 +337,11 @@ export function AppIconBuilder({
               variant="primary"
               disabled={unchanged}
               onClick={() => {
-                onApply(choiceOf(draft));
+                onApply(character ? draft : choiceOf(draft));
                 onClose();
               }}
             >
-              Use this icon
+              {character?.apply ?? 'Use this icon'}
             </Button>
           </footer>
         </div>

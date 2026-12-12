@@ -27,9 +27,9 @@ pub struct Data {
     /// The global bots and every project's messages.
     #[serde(default)]
     pub workforce: crate::bots::Workforce,
-    /// The companion: its pet, the favourites agents draw theirs from, and the time spent together.
+    /// The companion: its AVA and the time spent together.
     #[serde(default)]
-    pub companion: crate::pets::Companion,
+    pub companion: crate::companion::Companion,
     /// The integrations connected for every project; each project has its own as well.
     #[serde(default)]
     pub integrations: Vec<crate::integrations::Integration>,

@@ -83,13 +83,13 @@ import { BoardAccessGraph } from './BoardAccessGraph';
 import { BoardsMcpCard } from './BoardsMcpCard';
 import { BrowserSettings } from './BrowserSettings';
 import { CommitSettings, CommitWriting } from './CommitSettings';
+import { CompanionSettings } from './companion/CompanionSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { EditorSettings } from './EditorSettings';
 import { GitHubMark } from './GitHubMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { LoginAvatar } from './LoginAvatar';
 import { useOverlay } from './Overlay';
-import { CompanionSettings } from './pets/CompanionSettings';
 import { ProjectHistory } from './ProjectHistory';
 import { ProjectLogo } from './ProjectLogo';
 import { RailwayLink } from './RailwayView';
@@ -205,14 +205,14 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'companion',
         label: 'Companion',
-        detail: 'The pet in the corner, and the ones your agents bring.',
+        detail: 'AVA in the corner, and what it does.',
         icon: PawPrint,
-        keywords: 'pet petdex buddy mascot',
+        keywords: 'pet buddy mascot ava animation',
         settings: [
-          'Show the companion|pet corner',
+          'Show the companion|corner',
           'Size',
-          'Pets|petdex install favourites star gallery',
-          "Agents' pets|team members",
+          'What AVA does|states animations coding reading sleeping',
+          "Agents' AVAs|team members",
         ],
       },
       {

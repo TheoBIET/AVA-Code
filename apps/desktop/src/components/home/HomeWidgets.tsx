@@ -1,18 +1,10 @@
-import { ArrowDownRight, ArrowUpRight, Award, Check, Flame, PawPrint, Rocket } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Award, Check, Flame, Rocket } from 'lucide-react';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { AGENT_NAMES } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
+import { companionMood, openCompanionSettings, useCompanion, useCompanionLook } from '@/lib/companion';
 import { formatCost } from '@/lib/format';
-import {
-  AVA_COMPANION,
-  companionMood,
-  companionName,
-  companionSlug,
-  openCompanionSettings,
-  useCompanion,
-  useInstalledPets,
-} from '@/lib/pets';
 import { useSessionStates } from '@/lib/sessionActivity';
 import {
   type Achievement,
@@ -28,10 +20,9 @@ import { localDay } from '@/lib/timeTracking';
 import { useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from '../AgentMark';
-import { AvaRig } from '../ava/AvaRig';
-import { avaMood, Roamer } from '../ava/Roamer';
+import { AvaPet } from '../ava/AvaPet';
+import { Roamer } from '../ava/Roamer';
 import { AgentTile, STATE_NAMES, greeting, summary } from '../HomeView';
-import { PetSprite } from '../pets/PetSprite';
 import { ROW } from '../Plates';
 import type { BlockProps } from '../profile/ProfileBlocks';
 import { Title } from '../profile/ProfileKit';
@@ -138,10 +129,8 @@ function Greeting({ block, projects }: BlockProps) {
       {/* AVA's place by the greeting: it can be picked up anywhere in the block and falls back onto this line. */}
       <span ref={slot} className="size-[76px] shrink-0" />
       <Roamer
-        character={{ slug: AVA_COMPANION, name: 'AVA' }}
-        mood="idle"
+        state="idle"
         size={76}
-        avaScale={1}
         stageClassName="absolute inset-0 z-10"
         ground={(stage) => groundOf(slot.current, stage)}
         start={(stage) => leftOf(slot.current, stage)}
@@ -941,50 +930,28 @@ function CodeLanguages({ block, projects }: BlockProps) {
 
 function Companion() {
   const companion = useCompanion();
-  const { pets } = useInstalledPets();
+  const look = useCompanionLook();
   const members = useMemberStates();
   const sessions = useSessionStates();
-  const slug = companion ? companionSlug(companion) : null;
   const stats = useMemo(() => {
     const time = companion?.time ?? {};
-    const of = (day: string) => (slug ? (time[day]?.[slug] ?? 0) : 0);
+    const of = (day: string) => time[day]?.ava ?? 0;
     const days = Array.from({ length: 7 }, (_, i) => dayBefore(6 - i));
     const sum = (from: number) =>
       Array.from({ length: 7 }, (_, i) => of(dayBefore(from + i))).reduce((a, b) => a + b, 0);
     return { days, values: days.map(of), today: of(localDay()), week: sum(0), previous: sum(7) };
-  }, [companion, slug]);
+  }, [companion]);
 
-  if (!slug)
-    return (
-      <button
-        type="button"
-        onClick={openCompanionSettings}
-        className="flex h-full w-full flex-col items-start justify-between text-left"
-      >
-        <span className="grid size-10 place-items-center bg-hover squircle text-muted">
-          <PawPrint className="size-5" />
-        </span>
-        <span className="flex flex-col gap-0.5">
-          <span className="font-medium">A companion</span>
-          <span className="text-xs text-muted">Pick a pet in Settings › Companion: it keeps you company here.</span>
-        </span>
-      </button>
-    );
-  const name = companionName(pets, slug);
   const mood = companionMood(members, sessions);
   return (
     <div className="flex h-full items-center gap-4">
-      {slug === AVA_COMPANION ? (
-        <span data-no-drag className="grid size-[92px] shrink-0 place-items-center">
-          <AvaRig size={80} mood={avaMood(mood)} label="AVA, your companion" />
-        </span>
-      ) : (
-        <PetSprite slug={slug} name={name} size={92} anim={mood} />
-      )}
+      <span data-no-drag className="grid size-[92px] shrink-0 place-items-center">
+        <AvaPet look={look} size={80} state={mood} interactive label="AVA, your companion" />
+      </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <Title>
           <button type="button" data-no-drag onClick={openCompanionSettings} className="hover:text-foreground">
-            {name}
+            AVA
           </button>
         </Title>
         <span className="flex items-baseline gap-1.5">

@@ -1,37 +1,24 @@
-import { Billboard, Html } from '@react-three/drei';
+import { Html } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { memo, type RefObject, useEffect, useRef, useState } from 'react';
-import { type Group, type MeshBasicMaterial, SRGBColorSpace, type Texture, TextureLoader, Vector3 } from 'three';
+import { memo, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type Group, Vector3 } from 'three';
 
-import { ANIMS, FRAME_H, FRAME_W, type PetAnim, petFrame, usePetFor, usePetSheet } from '@/lib/pets';
+import type { AvaState } from '@/lib/avaState';
+import { lookOfBot } from '@/lib/avaState';
 import { animFor, sleeps } from '@/lib/room';
 import { PRESENCE_DOT, describeEvent, PRESENCE_LABEL } from '@/lib/workforce';
 
+import { AvaPet } from '../ava/AvaPet';
 import { type Point, pathTo } from './nav';
 import type { RoomAgent } from './useRoomAgents';
 
 const HEIGHT = 1.6;
 const SPEED = 2.4;
-/** The bases of the textures by sprite URL: each actor clones its own to step the frame independently. */
-const bases = new Map<string, Promise<Texture>>();
+/** Its AVA's size on screen, as the rig draws it: the DOM element is scaled to the room's zoom. */
+const RIG = 100;
 
-function baseTexture(url: string): Promise<Texture> {
-  let found = bases.get(url);
-  if (!found) {
-    found = new TextureLoader()
-      .setCrossOrigin('anonymous')
-      .loadAsync(url)
-      .then((texture) => {
-        texture.colorSpace = SRGBColorSpace;
-        return texture;
-      });
-    bases.set(url, found);
-  }
-  return found;
-}
-
-/** A pet in the room: a billboard of its sheet that walks the corridors to the place its agent works in. */
-export const PetActor = memo(function PetActor({
+/** An agent's AVA in the room: it walks the corridors to the place its agent works in and does what is done there. */
+export const AvaActor = memo(function AvaActor({
   projectId,
   agent,
   slot,
@@ -46,7 +33,7 @@ export const PetActor = memo(function PetActor({
   projectId: string;
   agent: RoomAgent;
   slot: Point;
-  /** Its place in the list: pets set off 150 ms apart. */
+  /** Its place in the list: AVAs set off 150 ms apart. */
   index: number;
   dark: boolean;
   reduced: boolean;
@@ -59,42 +46,23 @@ export const PetActor = memo(function PetActor({
    */
   labels: RefObject<HTMLElement>;
 }) {
-  const slug = usePetFor(projectId, agent.petKey);
-  // The sheet comes from the same loader as the overlay's: a blob URL WebGL may read, and its frame size.
-  const { sheet } = usePetSheet(slug);
-  const [texture, setTexture] = useState<Texture | null>(null);
+  const look = useMemo(
+    () => lookOfBot(agent.bot, `${projectId}|${agent.avaKey}`),
+    [agent.bot, agent.avaKey, projectId],
+  );
   const [hover, setHover] = useState(false);
+  const [state, setState] = useState<AvaState>('idle');
   const group = useRef<Group>(null);
-  const material = useRef<MeshBasicMaterial>(null);
+  const body = useRef<HTMLDivElement>(null);
   const position = useRef(new Vector3(slot[0], 0, slot[1]));
   const path = useRef<Point[]>([]);
   const speed = useRef(0);
-  const animRef = useRef<PetAnim>('idle');
+  const animRef = useRef<AvaState>('idle');
   const fade = useRef(1);
   const fading = useRef<Point | null>(null);
   const placed = useRef(false);
   const view = useRef({ room: agent.room, presence: agent.presence });
   view.current = { room: agent.room, presence: agent.presence };
-
-  useEffect(() => {
-    if (!sheet) return undefined;
-    let live = true;
-    let clone: Texture | null = null;
-    void baseTexture(sheet.url).then(
-      (base) => {
-        if (!live) return;
-        clone = base.clone();
-        clone.needsUpdate = true;
-        clone.repeat.set(sheet.frameW / sheet.width, sheet.frameH / sheet.height);
-        setTexture(clone);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      clone?.dispose();
-    };
-  }, [sheet]);
 
   // A new place: set off after its turn, along the doors; with reduced motion it fades out and back in instead.
   const [sx, sz] = slot;
@@ -114,7 +82,7 @@ export const PetActor = memo(function PetActor({
     return () => window.clearTimeout(timer);
   }, [sx, sz, reduced, index]);
 
-  useFrame(({ clock, camera }, delta) => {
+  useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.1);
     const here = position.current;
     let dx = 0;
@@ -157,29 +125,19 @@ export const PetActor = memo(function PetActor({
     const wanted = animFor(room, presence, moving, dx);
     if (wanted !== animRef.current) {
       animRef.current = wanted;
+      setState(wanted);
     }
 
     const g = group.current;
-    if (g) {
-      const bob = moving ? Math.abs(Math.sin(clock.elapsedTime * 10)) * 0.07 : 0;
-      g.position.set(here.x, (sleeps(room) && !moving ? 0.35 : 0) + bob, here.z);
-    }
-    const mat = material.current;
-    if (mat) {
-      mat.opacity = fade.current * (sleeps(room) && !moving ? 0.6 : 1);
-      // The shared sheet is lit by nothing: dim it by hand at dusk.
-      const tone = dark ? 0.82 : 1;
-      mat.color.setScalar(sleeps(room) && !moving ? tone * 0.75 : tone);
-    }
-    if (texture && sheet) {
-      const { frames, ms } = ANIMS[animRef.current];
-      const index = reduced ? 0 : Math.floor(((clock.elapsedTime * 1000) / ms) * frames) % frames;
-      const { x, y, h } = petFrame(sheet, animRef.current, index);
-      texture.offset.set(x / sheet.width, 1 - (y + h) / sheet.height);
+    if (g) g.position.set(here.x, sleeps(room) && !moving ? 0.35 : 0, here.z);
+    const el = body.current;
+    if (el) {
+      const dim = sleeps(room) && !moving;
+      el.style.opacity = String(fade.current * (dim ? 0.7 : 1));
+      el.style.filter = dim || dark ? `brightness(${dim ? 0.8 : 0.92})` : '';
     }
   });
 
-  const width = (HEIGHT * FRAME_W) / FRAME_H;
   const asleep = sleeps(agent.room);
   return (
     <group ref={group} position={[slot[0], 0, slot[1]]}>
@@ -193,33 +151,28 @@ export const PetActor = memo(function PetActor({
           <meshBasicMaterial color={accent} toneMapped={false} />
         </mesh>
       )}
-      <Billboard position={[0, HEIGHT / 2 + 0.02, 0]}>
-        <mesh
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(agent.key);
-          }}
-          onPointerOver={() => {
-            setHover(true);
-            document.body.style.cursor = 'pointer';
-          }}
-          onPointerOut={() => {
-            setHover(false);
-            document.body.style.cursor = '';
-          }}
+      {/* Its AVA is a page element riding the room: scaled with the camera's zoom (orthographic), above the floor. */}
+      <Html
+        portal={labels}
+        position={[0, HEIGHT / 2, 0]}
+        center
+        distanceFactor={HEIGHT / RIG}
+        zIndexRange={[10, 0]}
+        style={{ pointerEvents: 'none' }}
+      >
+        <div
+          ref={body}
+          role="button"
+          tabIndex={-1}
+          aria-label={`${agent.name}, ${PRESENCE_LABEL[agent.presence]}`}
+          onClick={() => onSelect(agent.key)}
+          onPointerEnter={() => setHover(true)}
+          onPointerLeave={() => setHover(false)}
+          className="pointer-events-auto cursor-pointer"
         >
-          <planeGeometry args={[width, HEIGHT]} />
-          <meshBasicMaterial
-            ref={material}
-            map={texture}
-            transparent
-            alphaTest={0.05}
-            toneMapped={false}
-            depthWrite={false}
-            visible={texture !== null}
-          />
-        </mesh>
-      </Billboard>
+          <AvaPet look={look} state={state} size={RIG} animate />
+        </div>
+      </Html>
       <Html
         portal={labels}
         position={[0, HEIGHT + 0.35, 0]}
@@ -233,7 +186,7 @@ export const PetActor = memo(function PetActor({
               z
             </span>
           )}
-          {/* The tag answers like the pet: hovering says who it is and what it does, a click opens its card. */}
+          {/* The tag answers like its AVA: hovering says who it is and what it does, a click opens its card. */}
           <button
             type="button"
             onClick={() => onSelect(agent.key)}

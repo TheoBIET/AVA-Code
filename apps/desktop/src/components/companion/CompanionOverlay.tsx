@@ -4,8 +4,6 @@ import { useEffect, useRef } from 'react';
 
 import { api } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
-import { useCompanionTime } from '@/lib/companionTime';
-import { native } from '@/lib/native';
 import {
   COMPANION_ACTION,
   COMPANION_ENABLED_KEY,
@@ -15,12 +13,11 @@ import {
   type CompanionAction,
   type CompanionView,
   companionMood,
-  companionName,
-  companionSlug,
-  useCompanion,
+  useCompanionLook,
   useCompanionSettings,
-  useInstalledPets,
-} from '@/lib/pets';
+} from '@/lib/companion';
+import { useCompanionTime } from '@/lib/companionTime';
+import { native } from '@/lib/native';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { useMemberStates } from '@/lib/workforce';
 
@@ -31,42 +28,37 @@ import { useOverlay } from '../Overlay';
 const ABOVE_STATUS_BAR = 34;
 
 /**
- * The companion: AVA (by default) or a pet. It mirrors what the agents do (thinking while one works, hopping when one
- * needs you, happy when one is done), plays when clicked, and can be picked up and dropped: it falls back onto the
+ * The companion: AVA, the app icon's or one of its own. It mirrors what the agents do (thinking while one works, hopping
+ * when one needs you, happy when one is done), plays when clicked, and can be picked up and dropped: it falls back onto the
  * status bar where it is let go, and walks a few steps now and then. By default it lives in AVA's window; with
  * `companion.roam` on, the app puts it on the desktop instead, in a window of its own (`CompanionWindow`) this sends
  * what to show. Its time with you is counted while it shows.
  */
 export function CompanionOverlay({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const companion = useCompanion();
   const { enabled, size, roam } = useCompanionSettings();
-  const { pets } = useInstalledPets();
+  const look = useCompanionLook();
   const members = useMemberStates();
   const sessions = useSessionStates();
   const { openMenu } = useOverlay();
-  const slug = companion ? companionSlug(companion) : null;
-  const visible = enabled && slug !== null;
   // Only the app has a desktop to roam; a browser keeps the companion in the page.
   const desktop = native && roam;
-  useCompanionTime(slug, visible);
+  useCompanionTime(enabled);
 
-  const name = slug ? companionName(pets, slug) : '';
-  const mood = companionMood(members, sessions);
-  useDesktopPet(visible && desktop && slug ? { slug, name, anim: mood, size } : null, onOpenSettings);
-  if (desktop || !visible || !slug) return null;
+  const state = companionMood(members, sessions);
+  useDesktopPet(enabled && desktop ? { look, state, size } : null, onOpenSettings);
+  if (desktop || !enabled) return null;
 
   return (
     <Roamer
-      key={slug}
-      character={{ slug, name }}
-      mood={mood}
+      look={look}
+      state={state}
       size={size}
       stageClassName="fixed inset-0 z-40"
       ground={(stage) => stage.clientHeight - ABOVE_STATUS_BAR}
       start={(_, room) => room - 16}
       storeKey="ava.companion.spot"
       wander
-      label={`${name}, your companion`}
+      label="AVA, your companion"
       onContextMenu={(e) =>
         openMenu(e, [
           { label: 'Hide', onSelect: () => void setSetting(COMPANION_ENABLED_KEY, false) },

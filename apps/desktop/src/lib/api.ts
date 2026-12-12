@@ -1,4 +1,4 @@
-import type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
+import type { AgentKind, AvaLook, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
@@ -54,27 +54,15 @@ export type CopilotItem = {
   command?: unknown;
 };
 
-/** A Codex-format pet (`pet.json` and a spritesheet), from the Codex pets folder or petdex.dev. */
-export type Pet = {
-  slug: string;
-  displayName: string;
-  description: string;
-  source: 'codex' | 'petdex';
-  thumbUrl: string;
-};
+/** An AVA as the 3D kit's parts (without the background): a bot's, the companion's. */
+export type { AvaLook };
 
-/** The companion: its pet, the favourites agents draw theirs from, and the time spent together. */
+/** The companion: the AVA of its own (the app icon's when unset), and the time spent with it. */
 export type Companion = {
-  favourites: string[];
-  pet: string | null;
-  /** `<project id>|<agent key>` → pet. */
-  assigned: Record<string, string>;
-  /** Day → pet → seconds. */
+  ava: AvaLook | null;
+  /** Day → who → seconds. */
   time: Record<string, Record<string, number>>;
-  seeded: boolean;
 };
-
-export type PetCatalog = { total: number; pets: Pet[] };
 
 export type Repo = {
   provider: 'github' | 'gitlab';
@@ -679,10 +667,12 @@ export type Bot = {
   name: string;
   /** One line: "Fullstack developer". */
   role: string;
-  /** Shown when its avatar is `emoji`. */
+  /** Kept from older files, where an avatar could be this emoji. */
   emoji: string;
-  /** Its face: `<style>:<seed>` for a drawn face (`team/botFaces.tsx`), a `data:image/…` URL, or `emoji`. */
+  /** An uploaded picture as a `data:image/…` URL; anything else shows the bot's AVA. */
   avatar: string;
+  /** Its AVA; unset, one made from its id that stays the same (`seededAva`). */
+  ava?: AvaLook | null;
   /** One of the cover colours. */
   color: string;
   /** Markdown: who it is. */
@@ -1604,22 +1594,11 @@ export type Backend = CloudflareBackend & {
     detail?: TimeSpent[],
     hours?: Record<string, number>,
   ) => Promise<void>;
-  /** The pets in the Codex pets folder. */
-  petsInstalled: () => Promise<Pet[]>;
-  /** A pet's spritesheet, its file's bytes (WebP or PNG). `lib/pets.ts` turns it into frames. */
-  petSprite: (slug: string) => Promise<ArrayBuffer>;
-  petReveal: (slug: string) => Promise<void>;
-  /** petdex.dev's catalogue, 60 a page. */
-  petdexCatalog: (query: string, offset: number) => Promise<PetCatalog>;
-  /** Downloads a pet into the Codex pets folder, as `npx petdex install` does, and stars it. */
-  petdexInstall: (slug: string) => Promise<Companion>;
   companionState: () => Promise<Companion>;
-  setCompanionPet: (slug: string) => Promise<Companion>;
-  setFavourite: (slug: string, on: boolean) => Promise<Companion>;
-  /** The pet of an agent (`member:<id>`) or a session (`session:<path>`) in a project; null with no favourite. */
-  petFor: (projectId: string, key: string) => Promise<string | null>;
-  /** Adds time spent with a pet on a day (YYYY-MM-DD). */
-  trackCompanionTime: (day: string, slug: string, seconds: number) => Promise<void>;
+  /** Gives the companion an AVA of its own; null follows the app icon again. */
+  setCompanionAva: (ava: AvaLook | null) => Promise<Companion>;
+  /** Adds time spent with the companion on a day (YYYY-MM-DD). */
+  trackCompanionTime: (day: string, seconds: number) => Promise<void>;
   /** Shows the companion on the desktop, `size` points high, where it was left; or hides it. */
   companionWindow: (show: boolean) => Promise<void>;
   /** Where the desktop companion is in its window, in points, and whether it is held: clicks go through elsewhere. */
@@ -2112,16 +2091,9 @@ const tauriBackend: Backend = {
     invoke('generate_commit_message', { projectId, agent, model, instructions, skill }),
   trackTime: (projectId, day, seconds, detail, hours) =>
     invoke('track_time', { projectId, day, seconds, detail, hours }),
-  petsInstalled: () => invoke('pets_installed'),
-  petSprite: (slug) => invoke('pet_sprite', { slug }),
-  petReveal: (slug) => invoke('pet_reveal', { slug }),
-  petdexCatalog: (query, offset) => invoke('petdex_catalog', { query, offset }),
-  petdexInstall: (slug) => invoke('petdex_install', { slug }),
   companionState: () => invoke('companion_state'),
-  setCompanionPet: (slug) => invoke('set_companion_pet', { slug }),
-  setFavourite: (slug, on) => invoke('set_favourite', { slug, on }),
-  petFor: (projectId, key) => invoke('pet_for', { projectId, key }),
-  trackCompanionTime: (day, slug, seconds) => invoke('track_companion_time', { day, slug, seconds }),
+  setCompanionAva: (ava) => invoke('set_companion_ava', { ava }),
+  trackCompanionTime: (day, seconds) => invoke('track_companion_time', { day, seconds }),
   companionWindow: (show) => invoke('companion_window', { show }),
   companionHit: (x, y, width, height, held) => invoke('companion_hit', { x, y, width, height, held }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),

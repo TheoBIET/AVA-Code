@@ -2,8 +2,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
+import { BotAvaProvider } from './components/ava/BotAva';
+import { CompanionWindow } from './components/companion/CompanionWindow';
 import { OverlayProvider } from './components/Overlay';
-import { CompanionWindow } from './components/pets/CompanionWindow';
 import { applyAppearance, watchSettings } from './lib/appearance';
 import { guardExternalLinks } from './lib/externalLinks';
 import { dismissLaunch } from './lib/launch';
@@ -30,9 +31,11 @@ createRoot(root).render(
     {companion ? (
       <CompanionWindow />
     ) : (
-      <OverlayProvider>
-        <App />
-      </OverlayProvider>
+      <BotAvaProvider>
+        <OverlayProvider>
+          <App />
+        </OverlayProvider>
+      </BotAvaProvider>
     )}
   </StrictMode>,
 );

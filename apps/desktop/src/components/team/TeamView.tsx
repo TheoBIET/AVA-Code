@@ -37,7 +37,6 @@ import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { type MenuItem, useOverlay } from '../Overlay';
-import { PetAvatar } from '../pets/PetAvatar';
 import { StatusIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
 import { BotEditor, blankBot } from './BotEditor';
@@ -218,7 +217,6 @@ export function TeamView({
                       <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
                       <span className="truncate text-xs text-muted">{memberLine(m, bot, state, open.length)}</span>
                     </span>
-                    <PetAvatar projectId={project.id} petKey={`member:${m.id}`} owner={bot?.name ?? 'this agent'} />
                   </button>
                   <Toggle
                     label={`${bot?.name ?? 'This bot'} in ${project.name}`}
@@ -347,7 +345,6 @@ function MemberDetail({
           state={presenceState(presence)}
           title={`${bot?.name ?? 'Missing bot'}, on ${AGENT_NAMES[runtime]} · ${PRESENCE_LABEL[presence]}`}
         />
-        <PetAvatar projectId={project.id} petKey={`member:${member.id}`} owner={bot?.name ?? 'this agent'} size={48} />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-[-0.015em]">{bot?.name ?? 'Missing bot'}</h1>
           <p className="text-muted">

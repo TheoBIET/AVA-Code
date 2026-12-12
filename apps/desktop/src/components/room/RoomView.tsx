@@ -6,8 +6,7 @@ import { type ComponentRef, type MouseEvent, type RefObject, useEffect, useMemo,
 import type { AgentEvent, Member, Project } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
-import { petName, useInstalledPets, usePetFor } from '@/lib/pets';
-import { ROOMS } from '@/lib/room';
+import { ROOMS, ROOM_DOES } from '@/lib/room';
 import { taskFields } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { describeEvent, PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
@@ -16,10 +15,10 @@ import { AgentMark, presenceState } from '../AgentMark';
 import { useOverlay } from '../Overlay';
 import { BotAvatar } from '../team/BotAvatar';
 import { Button, IconButton } from '../ui';
+import { AvaActor } from './AvaActor';
 import { assignBeds, assignSlots, SLOTS } from './nav';
 import { Office } from './Office';
 import { PaletteContext, useRoomPalette } from './palette';
-import { PetActor } from './PetActor';
 import { type RoomAgent, useRoomAgents } from './useRoomAgents';
 
 type Controls = ComponentRef<typeof OrbitControls>;
@@ -75,9 +74,9 @@ function Rig({ reset, controls }: { reset: number; controls: RefObject<Controls 
 const GUIDE_SEEN = 'ava.room.guideSeen';
 
 /**
- * The project's room: its agents' pets in an isometric office, in the room that matches what the agent does (desks,
+ * The project's room: its agents' AVAs in an isometric office, in the room that matches what the agent does (desks,
  * library, lab, launch pad, dormitory), walking there when it changes. A guide says so the first time, and how to put
- * a bot to work; a pet's card says who it is and what it does, and starts it or opens its session.
+ * a bot to work; an AVA's card says who it is and what it does, and starts it or opens its session.
  */
 export function RoomView({
   project,
@@ -105,7 +104,7 @@ export function RoomView({
   const [selected, setSelected] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
   const controls = useRef<Controls | null>(null);
-  // The pets' name tags' layer, as the ref drei's `Html` takes; the pets wait for it.
+  // The AVAs' and their name tags' layer, as the ref drei's `Html` takes; the AVAs wait for it.
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   const labels = useMemo(() => (layer ? { current: layer } : null), [layer]);
 
@@ -146,7 +145,7 @@ export function RoomView({
         </PaletteContext>
         {labels &&
           agents.map((agent, index) => (
-            <PetActor
+            <AvaActor
               key={agent.key}
               projectId={project.id}
               agent={agent}
@@ -284,7 +283,7 @@ function RoomGuide({
           {[
             ['1', 'Give it a task: assign the bot to a task on the board.'],
             ['2', 'Start it: “Start” on its card opens a session where it works on the task. It walks to its desk.'],
-            ['3', 'Click a pet or its name to see what it is doing and open its session.'],
+            ['3', 'Click an AVA or its name to see what it is doing and open its session.'],
           ].map(([n, text]) => (
             <li key={n} className="flex gap-2">
               <span className="num grid size-[18px] shrink-0 place-items-center rounded-full bg-hover text-[11px] font-medium">
@@ -333,8 +332,6 @@ function AgentCard({
   onOpenSession: () => void;
   onStart: (member: Member, taskId: string | null) => void;
 }) {
-  const slug = usePetFor(project.id, agent.petKey);
-  const { pets } = useInstalledPets();
   const overlay = useOverlay();
   const open = project.tasks.filter((t) => t.status !== 'done' && !t.archived);
   const mine = member ? open.filter((t) => t.assignees?.includes(member.id)) : [];
@@ -385,9 +382,7 @@ function AgentCard({
           <span className="text-muted">· {room?.label}</span>
         </p>
         <p className="text-muted">{agent.last ? describeEvent(agent.last) : idle}</p>
-        <p className="text-xs text-faint">
-          {slug ? `${petName(pets, slug)} stands for it here.` : 'Its pet comes with the first one you install.'}
-        </p>
+        <p className="text-xs text-faint">Its AVA does what it does here: {ROOM_DOES[agent.room]}.</p>
       </div>
 
       {member && (

@@ -1,9 +1,10 @@
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
+import type { AvaLook } from '@/lib/api';
 import { useAppearance } from '@/lib/appearance';
-import type { AvaRecipe } from '@/lib/appIcon';
 import { type AvaExpression, KIT, avaRecipeOf, expressionEyes, partUrl } from '@/lib/avaIcon';
 import { AVA_POINTER, eyeCenter } from '@/lib/avaRig';
+import type { AvaState } from '@/lib/avaState';
 
 import { useReducedMotion } from '../Motion';
 
@@ -15,14 +16,50 @@ import { useReducedMotion } from '../Motion';
  *
  * - A click is a happy jump with a little reaction (a spin, a wiggle, hearts, stars); a double click jumps higher.
  *   Moving the pointer over it pets it.
- * - `mood` follows the agents for the companion: `thinking` while one works, `waiting` when one needs you (it hops
- *   to say so), `happy` when one is done, `sleep` for what is empty.
+ * - `state` is what it is doing (`lib/avaState.ts`): each has a face, often a prop from the kit in its hand, a pose
+ *   (droop, sob, typing…), and sometimes a sign or a drop above it; see `STATES`. Idle it breathes, blinks, looks
+ *   around and dozes off after a while.
  * - A stage that carries it (`Roamer`) drives it through its handle: lifted, carried, dropped, landed, walking.
  * - Under reduced motion it stands still and only its face changes.
  *
  * Springs run in one animation frame loop that stops as soon as AVA is at rest; breathing is a CSS animation.
  */
-export type AvaMood = 'idle' | 'thinking' | 'waiting' | 'happy' | 'sleep';
+
+type Pose = 'droop' | 'sob' | 'typing' | 'sway' | 'shake';
+
+/** What a state looks like: the rest (hops, wiggles, particles) is played by the loops in `AvaRig`. */
+type Look = {
+  /** Its eyes, if the kit has them; its own else. */
+  face?: AvaExpression;
+  /** A prop from the kit, held in its hand, and how it moves. */
+  prop?: { id: string; motion: 'typing' | 'page' | 'up' };
+  pose?: Pose;
+  /** A sign above its head. */
+  sign?: string;
+  /** Where the eyes rest, -1 to 1 on each axis, and how far they may go (1 is its usual glance). */
+  gaze?: [number, number, number?];
+  /** Drops it gives off: tears from the eyes, a sweat drop from the head. */
+  drops?: 'tears' | 'sweat';
+};
+
+const STATES: Record<AvaState, Look> = {
+  idle: {},
+  walkLeft: { face: 'lookLeft' },
+  walkRight: {},
+  jump: { face: 'happy' },
+  wave: { face: 'happy' },
+  happy: { face: 'happy' },
+  sad: { face: 'sleepyHalf', pose: 'droop', gaze: [0, 1, 1.4] },
+  crying: { face: 'crying', pose: 'sob', drops: 'tears' },
+  coding: { face: 'focused', prop: { id: 'acc-laptop', motion: 'typing' }, pose: 'typing', gaze: [0, 0.6] },
+  reading: { face: 'sleepyHalf', prop: { id: 'acc-book', motion: 'page' }, gaze: [0, 1, 1.8] },
+  thinking: { face: 'lookUp', sign: '…', gaze: [0.6, -1] },
+  waiting: { sign: '?', pose: 'sway' },
+  review: { face: 'star', prop: { id: 'acc-laptop', motion: 'up' } },
+  failed: { face: 'dizzy', pose: 'shake', drops: 'sweat' },
+  sleeping: { face: 'sleepy' },
+  celebrating: { face: 'starry' },
+};
 
 export type AvaRigHandle = {
   /** Picked up: it stretches and its eyes go wide. */
@@ -35,6 +72,8 @@ export type AvaRigHandle = {
   land: (impact: number) => void;
   /** Walking toward `dir` (-1 left, 1 right) in little hops; 0 stops. */
   walk: (dir: number) => void;
+  /** Sits down (a little lower, its eyes relaxed) or gets up. */
+  sit: (on: boolean) => void;
   /** As a click: the keyboard's way to play with it. */
   poke: () => void;
 };
@@ -60,7 +99,7 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 export function AvaRig({
   size,
   recipe: given,
-  mood = 'idle',
+  state: stateName = 'idle',
   interactive = true,
   sleepAfter = SLEEP_AFTER,
   ignoreClick,
@@ -70,9 +109,9 @@ export function AvaRig({
 }: {
   /** Its box, square, in pixels: AVA fills it, its feet near the bottom. */
   size: number;
-  /** The AVA to draw; the user's own by default. */
-  recipe?: AvaRecipe;
-  mood?: AvaMood;
+  /** The AVA to draw (a recipe's ground is not drawn); the user's own by default. */
+  recipe?: AvaLook;
+  state?: AvaState;
   /** Reacts to clicks, petting and the pointer coming near. */
   interactive?: boolean;
   /** Milliseconds without activity before it sleeps; 0 never. */
@@ -87,10 +126,11 @@ export function AvaRig({
   const [appearance] = useAppearance();
   const recipe = given ?? avaRecipeOf(appearance.appIcon);
   const kit = KIT;
+  const look = STATES[stateName];
   const reduced = useReducedMotion();
 
   const [expression, setExpression] = useState<AvaExpression | null>(null);
-  const [asleep, setAsleep] = useState(mood === 'sleep');
+  const [asleep, setAsleep] = useState(stateName === 'sleeping');
   const [particles, setParticles] = useState<Particle[]>([]);
   const [origin, setOrigin] = useState<[number, number]>([0.5, 0.6]);
 
@@ -99,12 +139,15 @@ export function AvaRig({
   const eyes = useRef<HTMLDivElement>(null);
   const shadow = useRef<HTMLDivElement>(null);
 
-  const face = asleep ? 'sleepy' : expression;
+  const face = asleep ? 'sleepy' : (expression ?? look.face ?? null);
   const eyesId = (face && expressionEyes(kit, face)) || recipe.eyes;
   const bodyUrl = partUrl(recipe.body);
   const eyesUrl = partUrl(eyesId);
   const ownEyesUrl = partUrl(recipe.eyes);
+  // A prop in its hand takes the place of what it held.
+  const propUrl = look.prop && !asleep ? partUrl(look.prop.id) : undefined;
   const accessoryUrls = recipe.accessories.flatMap((id) => {
+    if (propUrl && kit.byId.get(id)?.slot === kit.byId.get(look.prop?.id ?? '')?.slot) return [];
     const url = partUrl(id);
     return url ? [url] : [];
   });
@@ -123,12 +166,17 @@ export function AvaRig({
 
   // The faces it may pull, decoded ahead so a change of face never flickers.
   useEffect(() => {
-    for (const expressionName of ['happy', 'sleepy', 'surprised', 'heart', 'star'] as const) {
+    const own = look.face ? [look.face] : [];
+    for (const expressionName of [...own, 'happy', 'sleepy', 'surprised', 'heart', 'star'] as const) {
       const id = expressionEyes(kit, expressionName);
       const url = id ? partUrl(id) : undefined;
       if (url) new Image().src = url;
     }
-  }, [kit]);
+    if (look.prop) {
+      const url = partUrl(look.prop.id);
+      if (url) new Image().src = url;
+    }
+  }, [kit, look]);
 
   // Everything that moves lives here, outside React: one loop writes the transforms while something is moving.
   const state = useRef({
@@ -158,6 +206,7 @@ export function AvaRig({
     wiggleAt: -1,
     held: false,
     walking: 0,
+    walkingByHand: false,
     hopAt: -1,
     hopHeight: 0,
     // Pointer following: until when, and not again before.
@@ -168,8 +217,9 @@ export function AvaRig({
     pettedAt: 0,
     visible: true,
   });
-  const latest = useRef({ size, reduced, asleep, mood, interactive, closedBySleep, sleepAfter });
-  latest.current = { size, reduced, asleep, mood, interactive, closedBySleep, sleepAfter };
+  const fixedGaze = look.gaze !== undefined;
+  const latest = useRef({ size, reduced, asleep, name: stateName, interactive, closedBySleep, sleepAfter, fixedGaze });
+  latest.current = { size, reduced, asleep, name: stateName, interactive, closedBySleep, sleepAfter, fixedGaze };
   const timers = useRef(new Set<number>());
   const nextParticle = useRef(0);
   useEffect(() => {
@@ -333,8 +383,8 @@ export function AvaRig({
     kick();
   }
 
-  function lookAt(x: number, y: number) {
-    const reach = latest.current.size * 0.035;
+  function lookAt(x: number, y: number, more = 1) {
+    const reach = latest.current.size * 0.035 * more;
     state.current.tx = clamp(x, -1, 1) * reach;
     state.current.ty = clamp(y, -1, 1) * reach * 0.8;
     kick();
@@ -346,7 +396,8 @@ export function AvaRig({
 
   function wake() {
     touch();
-    if (!latest.current.asleep) return;
+    // Put to bed on purpose (the Room's dormitory), it stays there.
+    if (!latest.current.asleep || latest.current.name === 'sleeping') return;
     setAsleep(false);
     const s = state.current;
     s.qv -= 4;
@@ -420,14 +471,22 @@ export function AvaRig({
     walk(dir) {
       const s = state.current;
       s.walking = dir;
+      s.walkingByHand = dir !== 0;
       s.rRest = dir * 6;
       if (dir) hop(0.1, 40);
       else kick();
     },
+    sit(on) {
+      const s = state.current;
+      s.qRest = on ? 0.13 : 0;
+      s.qv += on ? 2 : -2;
+      lookAt(0, on ? 0.3 : 0);
+      kick();
+    },
     poke: () => react(1),
   }));
 
-  // Living on its own: blinks, glances, a hop now and then, the agents' mood, sleep. ---------------------------------
+  // Living on its own: blinks, glances, a hop now and then. ----------------------------------------------------------
 
   useEffect(() => {
     if (reduced) return undefined;
@@ -452,10 +511,8 @@ export function AvaRig({
       lookTimer = window.setTimeout(
         () => {
           const now = performance.now();
-          if (s.visible && !latest.current.asleep && now > s.followUntil) {
-            const { mood: current } = latest.current;
-            if (current === 'thinking') lookAt(Math.random() < 0.5 ? -0.8 : 0.8, -1);
-            else if (Math.random() < 0.55) lookAt(random(-1, 1), random(-0.6, 0.8));
+          if (s.visible && !latest.current.asleep && !latest.current.fixedGaze && now > s.followUntil) {
+            if (Math.random() < 0.55) lookAt(random(-1, 1), random(-0.6, 0.8));
             else lookAt(0, 0);
           }
           scheduleLook();
@@ -464,18 +521,15 @@ export function AvaRig({
       );
     }
     function scheduleHop() {
-      const waiting = latest.current.mood === 'waiting';
       hopTimer = window.setTimeout(
         () => {
-          if (s.visible && !latest.current.asleep && !s.held && !s.walking) {
-            if (latest.current.mood === 'waiting') {
-              hop(0.3);
-              later(420, wiggle);
-            } else if (latest.current.mood !== 'thinking') hop(Math.random() < 0.3 ? 0.22 : 0.12);
+          // A hop now and then, only when it has nothing else to do.
+          if (s.visible && !latest.current.asleep && !s.held && !s.walking && latest.current.name === 'idle') {
+            hop(Math.random() < 0.3 ? 0.22 : 0.12);
           }
           scheduleHop();
         },
-        waiting ? random(2200, 3200) : random(9000, 20000),
+        random(9000, 20000),
       );
     }
     scheduleBlink();
@@ -492,42 +546,98 @@ export function AvaRig({
     };
   }, [reduced]);
 
-  // The mood shows on its face; a change of mood is a little event of its own.
-  useEffect(() => {
-    if (mood === 'sleep') {
-      setAsleep(true);
-      return;
-    }
-    touch();
-    setAsleep(false);
-    if (mood === 'happy') {
-      show('happy', 2200);
-      hop(0.3);
-    } else if (mood === 'thinking') {
-      // Its own eyes, looking up as it thinks: the kits' focused eyes read as closed at this size.
-      show(null);
-      lookAt(0.6, -1);
-    } else if (mood === 'waiting') {
-      show(null);
-      hop(0.3);
-    } else show(null);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a change of mood only, not of the functions it calls
-  }, [mood]);
-
-  // Sleep after a while without activity; the z's while it sleeps.
+  // A state shows on its face and in what it does: a change of state is a little event of its own, and some states
+  // go on doing something now and then (a jump, a wiggle, a star).
   useEffect(() => {
     const s = state.current;
-    const doze = mood === 'sleep' ? 8000 : sleepAfter;
-    if (!doze || mood === 'thinking' || mood === 'waiting') return undefined;
+    touch();
+    if (stateName === 'sleeping') {
+      setAsleep(true);
+      lookAt(0, 0.4);
+    } else setAsleep(false);
+    show(null);
+    const gaze = STATES[stateName].gaze;
+    if (gaze) lookAt(gaze[0], gaze[1], gaze[2] ?? 1);
+    else if (stateName !== 'sleeping') lookAt(0, 0);
+    let walkDir = 0;
+    if (stateName === 'walkLeft') walkDir = -1;
+    else if (stateName === 'walkRight') walkDir = 1;
+    if (walkDir) {
+      s.walking = walkDir;
+      s.rRest = walkDir * 6;
+      lookAt(walkDir, 0, 1.2);
+      hop(0.1, 40);
+    } else if (s.walking && !s.walkingByHand) {
+      s.walking = 0;
+      s.rRest = 0;
+      kick();
+    }
+    if (reduced) return undefined;
+    const every: number[] = [];
+    const repeat = (ms: number, run: () => void) => every.push(window.setInterval(() => s.visible && run(), ms));
+    switch (stateName) {
+      case 'jump':
+        hop(0.5, 80);
+        repeat(1100, () => hop(0.5, 80));
+        break;
+      case 'wave':
+        later(100, wiggle);
+        repeat(1500, wiggle);
+        repeat(3000, () => show('wink', 500));
+        break;
+      case 'happy':
+        hop(0.3);
+        repeat(2200, () => hop(0.18));
+        repeat(3600, () => emit('heart'));
+        break;
+      case 'celebrating':
+        hop(0.45);
+        emit('star', 3);
+        repeat(950, () => hop(0.4, 70));
+        repeat(1900, () => emit('star', 2));
+        break;
+      case 'waiting':
+        hop(0.3);
+        repeat(2600, () => {
+          hop(0.3);
+          later(420, wiggle);
+        });
+        break;
+      case 'review':
+        hop(0.2);
+        repeat(3200, () => hop(0.12));
+        repeat(2600, () => emit('star'));
+        break;
+      case 'failed':
+        wiggle();
+        break;
+      case 'crying':
+        repeat(2400, wiggle);
+        break;
+      case 'coding':
+        repeat(7000, () => later(0, blink));
+        break;
+      default:
+    }
+    return () => {
+      for (const id of every) window.clearInterval(id);
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a change of state only, not of the functions it calls
+  }, [stateName, reduced]);
+
+  // Idle, it dozes off after a while without activity.
+  useEffect(() => {
+    const s = state.current;
+    if (!sleepAfter || stateName !== 'idle') return undefined;
     const timer = window.setInterval(() => {
-      if (!latest.current.asleep && !s.held && performance.now() - s.lastActive > doze) {
+      if (!latest.current.asleep && !s.held && performance.now() - s.lastActive > sleepAfter) {
         setAsleep(true);
         lookAt(0, 0.4);
       }
     }, 2000);
     return () => window.clearInterval(timer);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- lookAt reads refs only
-  }, [mood, sleepAfter]);
+  }, [stateName, sleepAfter]);
 
   useEffect(() => {
     if (!asleep || reduced) return undefined;
@@ -560,6 +670,7 @@ export function AvaRig({
         if (near && latest.current.interactive) wake();
         return;
       }
+      if (latest.current.fixedGaze) return;
       if (now > s.followUntil && now > s.calmUntil && (near || Math.random() < 0.02)) {
         s.followUntil = now + random(2500, 6000);
         s.calmUntil = s.followUntil + random(3000, 8000);
@@ -596,6 +707,10 @@ export function AvaRig({
   if (!bodyUrl) return <div aria-hidden="true" className={className} style={{ width: size, height: size }} />;
 
   const img = 'pointer-events-none absolute inset-0 size-full max-w-none select-none';
+  const pose = asleep || reduced ? null : look.pose;
+  const tears = look.drops === 'tears' && !reduced;
+  const sweat = look.drops === 'sweat' && !reduced;
+  const unit = size / 100;
   return (
     <div
       ref={root}
@@ -635,29 +750,83 @@ export function AvaRig({
       <div
         ref={motion}
         data-ava-part="body"
+        data-ava-state={stateName}
         className="absolute inset-0 will-change-transform"
         style={{ transformOrigin: '50% 89%' }}
       >
         <div className={`absolute inset-0 ${reduced ? '' : 'ava-breathe'}`} data-asleep={asleep || undefined}>
-          <img src={bodyUrl} alt="" draggable={false} className={img} />
-          {eyesUrl && (
-            <div
-              ref={eyes}
-              data-ava-part="eyes"
-              className="absolute inset-0"
-              style={{
-                transformOrigin: `${origin[0] * 100}% ${origin[1] * 100}%`,
-                transform: closedBySleep ? 'scale(1, 0.12)' : undefined,
-              }}
-            >
-              <img src={eyesUrl} alt="" draggable={false} className={img} />
-            </div>
-          )}
-          {accessoryUrls.map((url) => (
-            <img key={url} src={url} alt="" draggable={false} className={img} />
-          ))}
+          <div className={`ava-pose ${pose ? `ava-pose-${pose}` : ''}`}>
+            <img src={bodyUrl} alt="" draggable={false} className={img} />
+            {eyesUrl && (
+              <div
+                ref={eyes}
+                data-ava-part="eyes"
+                className="absolute inset-0"
+                style={{
+                  transformOrigin: `${origin[0] * 100}% ${origin[1] * 100}%`,
+                  transform: closedBySleep ? 'scale(1, 0.12)' : undefined,
+                }}
+              >
+                <img src={eyesUrl} alt="" draggable={false} className={img} />
+              </div>
+            )}
+            {accessoryUrls.map((url) => (
+              <img key={url} src={url} alt="" draggable={false} className={img} />
+            ))}
+            {propUrl && look.prop && (
+              <div className={`ava-prop ${reduced ? '' : `ava-prop-${look.prop.motion}`}`}>
+                <img src={propUrl} alt="" draggable={false} className={img} />
+              </div>
+            )}
+          </div>
         </div>
       </div>
+      {tears &&
+        [-1, 1].map((side) => (
+          <i
+            key={side}
+            aria-hidden="true"
+            className="ava-drop"
+            style={{
+              left: `${origin[0] * 100 + side * 13}%`,
+              top: `${origin[1] * 100 + 4}%`,
+              width: Math.max(3, 5 * unit),
+              height: Math.max(4, 7 * unit),
+              animationDelay: side < 0 ? '0s' : '0.55s',
+              '--ava-fall': `${22 * unit}px`,
+            }}
+          />
+        ))}
+      {sweat && (
+        <i
+          aria-hidden="true"
+          className="ava-drop"
+          style={{
+            left: '70%',
+            top: '16%',
+            width: Math.max(3, 5 * unit),
+            height: Math.max(4, 7 * unit),
+            animationDuration: '2.2s',
+            '--ava-fall': `${16 * unit}px`,
+          }}
+        />
+      )}
+      {look.sign && !asleep && (
+        <span
+          aria-hidden="true"
+          key={stateName}
+          className="ava-sign pointer-events-none grid place-items-center rounded-full border border-border bg-panel leading-none font-semibold text-muted shadow-sm"
+          style={{
+            left: '64%',
+            top: '2%',
+            width: Math.max(14, size * 0.24),
+            height: Math.max(14, size * 0.24),
+            fontSize: Math.max(9, size * 0.15),
+          }}
+        >
+          <span className={look.sign === '?' ? 'text-warning' : ''}>{look.sign}</span>
+        </span>
+      )}
       {particles.map((p) => (
         <span
           key={p.id}

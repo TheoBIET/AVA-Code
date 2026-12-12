@@ -7,9 +7,9 @@ import { localDay, saveEveryFiveMinutes, TICK, trackActivity } from './timeTrack
  * Counts the time spent with the companion: the seconds AVA counts as active (window focused, not idle) while the
  * companion is on screen. Saved every five minutes and when it goes away; the day is the one it was counted on.
  */
-export function useCompanionTime(slug: string | null, visible: boolean) {
+export function useCompanionTime(visible: boolean) {
   useEffect(() => {
-    if (!slug || !visible) return undefined;
+    if (!visible) return undefined;
     let pending = 0;
     let day = localDay();
     const stopTicking = trackActivity(() => {
@@ -19,8 +19,8 @@ export function useCompanionTime(slug: string | null, visible: boolean) {
       pending += TICK;
     });
     function save() {
-      if (pending === 0 || !slug) return;
-      void api.trackCompanionTime(day, slug, pending).catch(() => {});
+      if (pending === 0) return;
+      void api.trackCompanionTime(day, pending).catch(() => {});
       pending = 0;
     }
     const stopSaving = saveEveryFiveMinutes(save);
@@ -28,5 +28,5 @@ export function useCompanionTime(slug: string | null, visible: boolean) {
       stopSaving();
       stopTicking();
     };
-  }, [slug, visible]);
+  }, [visible]);
 }
