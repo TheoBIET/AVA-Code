@@ -55,6 +55,7 @@ fn defaults() -> Value {
         "browser.searchEngine": "duckduckgo",
         "browser.openTerminalLinks": "builtin",
         "watchdog.enabled": true,
+        "runs.useApiKey": false,
         "zoom": 1
     })
 }

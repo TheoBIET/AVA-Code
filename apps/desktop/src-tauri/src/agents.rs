@@ -776,6 +776,24 @@ pub fn launch_for(store: &Store, kind: AgentKind, project_id: Option<&str>) -> R
     account_launch(kind, &account)
 }
 
+/// As `launch_for`, with `account` (an account id of this agent) when one is given and still there: a headless run
+/// set to an account of its own.
+pub fn launch_with(
+    store: &Store,
+    kind: AgentKind,
+    account: Option<&str>,
+    project_id: Option<&str>,
+) -> Result<(PathBuf, Vec<EnvChange>)> {
+    match account
+        .filter(|id| !id.is_empty())
+        .and_then(|id| find_account(store, id).ok())
+        .filter(|a| a.kind == kind)
+    {
+        Some(account) => account_launch(kind, &account),
+        None => launch_for(store, kind, project_id),
+    }
+}
+
 /// How to start the agent with each of its accounts, the default one first: for what every account's config needs.
 pub fn every_launch(store: &Store, kind: AgentKind) -> Vec<(PathBuf, Vec<EnvChange>)> {
     let added = store.read(|d| d.settings.agent_accounts.clone());

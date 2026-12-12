@@ -3,8 +3,8 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,16 @@ pub struct Data {
     /// Claude Code's user-scope servers that older versions wrote for global integrations are taken out.
     #[serde(default)]
     pub claude_servers_migrated: bool,
+    /// Automations: a trigger and a headless run. Kept here rather than in their project, which a shared board sends
+    /// to the team: they run on this Mac only. Global ones (Home's) have no project.
+    #[serde(default)]
+    pub automations: Vec<crate::automations::Automation>,
+    /// Headless runs of an agent, oldest first: the latest few of each project and of Home are kept.
+    #[serde(default)]
+    pub runs: Vec<crate::runs::Run>,
+    /// The built-in automations AVA made once (`consolidation`): a deleted one is not made again.
+    #[serde(default)]
+    pub builtins_made: Vec<String>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -262,6 +272,9 @@ pub struct Store {
     generation: AtomicU64,
     /// The day (`YYYY-MM-DD`) of the newest backup.
     backed_up: Mutex<String>,
+    /// Woken after every save and reload, for a loop that waits on changes (the automations' scheduler).
+    changed: Condvar,
+    changed_lock: Mutex<()>,
 }
 
 /// What tells two versions of the file apart without reading it: a save renames a new file over it.
@@ -319,6 +332,8 @@ impl Store {
             data: Mutex::new(data),
             generation: AtomicU64::new(0),
             backed_up: Mutex::new(String::new()),
+            changed: Condvar::new(),
+            changed_lock: Mutex::new(()),
         };
         store.back_up();
         Ok(store)
@@ -332,6 +347,22 @@ impl Store {
     /// Changes with every save and reload.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Waits until the data change from generation `seen`, or `timeout` passes: what a loop sleeps on instead of
+    /// polling. Returns the generation now.
+    pub fn wait_change(&self, seen: u64, timeout: std::time::Duration) -> u64 {
+        let guard = self.changed_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self
+            .changed
+            .wait_timeout_while(guard, timeout, |_| self.generation() == seen);
+        self.generation()
+    }
+
+    fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        let _guard = self.changed_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.changed.notify_all();
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Data) -> T) -> T {
@@ -348,7 +379,7 @@ impl Store {
         self.save(&data)
             .map_err(|e| format!("could not save {}: {e}", self.path.display()))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = stamp(&self.path);
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.bump();
         Ok(out)
     }
 
@@ -367,7 +398,7 @@ impl Store {
             Ok(mut fresh) => {
                 prepare(&mut fresh);
                 *data = fresh;
-                self.generation.fetch_add(1, Ordering::Relaxed);
+                self.bump();
                 eprintln!("ava: {} changed on disk, read again", self.path.display());
             }
             // Kept in memory: the next save writes it back whole.

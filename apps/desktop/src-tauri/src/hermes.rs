@@ -294,16 +294,15 @@ fn with_vault(config: &mut Value, vault: Option<&std::path::Path>) {
 }
 
 /// Run as Hermes in its container once the vault is mounted: its core memory becomes `agents/hermes/` (what it held is
-/// moved there), it loads the vault's skills, and a cron job consolidates the memory every night at 03:00.
+/// moved there) and it loads the vault's skills. The nightly consolidation is AVA's own automation now
+/// (automations.rs): the cron job an older AVA made here goes.
 const LINK_SCRIPT: &str = r#"set -e
 t=/vault/agents/hermes; m=/opt/data/memories; mkdir -p "$t"
 if [ -L "$m" ]; then [ "$(readlink "$m")" = "$t" ] || { rm "$m"; ln -s "$t" "$m"; }
 elif [ -d "$m" ]; then find "$m" -mindepth 1 -maxdepth 1 -exec mv -n {} "$t"/ \; ; rmdir "$m" && ln -s "$t" "$m"
 else ln -s "$t" "$m"; fi
 hermes config set skills.external_dirs '["/vault/skills"]' >/dev/null
-hermes cron list 2>/dev/null | grep -q "Memory consolidation" || hermes cron create "0 3 * * *" \
-  --name "Memory consolidation" --workdir /vault --skill vault-memory --skill obsidian --deliver local \
-  "Run the nightly memory consolidation described in section 6 of the vault-memory skill: read the indexes, process /vault/inbox and the last two days of journals, promote or supersede facts, keep the indexes under 200 lines, log the run in /vault/_meta/DREAMS.md and in today's team journal. Every file you write must be in English." >/dev/null
+for id in $(hermes cron list 2>/dev/null | grep -B1 "Name: *Memory consolidation" | grep -oE '^ *[0-9a-f]{8,}'); do hermes cron remove "$id" >/dev/null || true; done
 "#;
 
 /// Run as Hermes before the vault is taken away: its core memory comes back into the container, the vault's skills

@@ -10,5 +10,5 @@ tags: [meta, consolidation]
 
 # Consolidation log
 
-One entry per run of the nightly consolidation (Hermes cron "Memory consolidation"). Format: date, proposals read,
+One entry per run of the nightly consolidation (AVA's automation "Consolidate the memory"). Format: date, proposals read,
 facts added / merged / superseded / rejected, with paths.

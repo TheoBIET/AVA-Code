@@ -15,12 +15,13 @@ Paths below start at the vault's root. Hermes sees it at `/vault`; on the Mac, A
 
 ## While working
 
-- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is `hermes`,
-  `claude-code` or `codex`.
+- Log what you do in `journal/YYYY-MM-DD.md`: one line `- HH:MM [your role] …`, append only. Your role is
+  `claude-code`, `codex`, `curator` (the nightly consolidation AVA runs) or `hermes`.
 - Project notes go into `projects/<slug>/notes/`, with the frontmatter of `_meta/templates/fact.md`; what happened on
   one project into `projects/<slug>/log/YYYY-MM-DD.md`.
-- A durable, cross-project fact: write a proposal in `inbox/` (template `_meta/templates/proposal.md`). Only `hermes`
-  writes into `shared/` and into the project `MEMORY.md` files.
+- A durable, cross-project fact: write a proposal in `inbox/` (template `_meta/templates/proposal.md`). Only the
+  nightly consolidation (`curator`, run by AVA with your agent; `hermes` on older installs) writes into `shared/` and
+  into the project `MEMORY.md` files.
 
 ## Forbidden
 

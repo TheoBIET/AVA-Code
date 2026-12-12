@@ -5,6 +5,7 @@ mod ai;
 mod annotate;
 mod app_icon;
 mod assignees;
+mod automations;
 mod ava_skills;
 mod board;
 mod bots;
@@ -51,6 +52,7 @@ mod railway;
 mod repo;
 mod repo_overview;
 mod repos;
+mod runs;
 mod scm;
 mod scripts;
 mod sessions;
@@ -274,7 +276,11 @@ pub fn run() {
             app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
             let settings_file = app.state::<user_settings::SettingsPath>().0.clone();
+            runs::init(settings_file.clone());
             app.manage(watchdog::Watchdog::start(app.handle().clone(), settings_file));
+            // Runs left unfinished by the last launch end; the scheduler starts automations from now on.
+            runs::recover(&app.state::<store::Store>());
+            automations::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -306,6 +312,15 @@ pub fn run() {
             bots::find_hermes_bots,
             bots::import_bots,
             events::agent_events,
+            runs::list_runs,
+            runs::start_run,
+            runs::cancel_run,
+            runs::run_transcript,
+            automations::list_automations,
+            automations::save_automation,
+            automations::set_automation_enabled,
+            automations::delete_automation,
+            automations::run_automation_now,
             events::member_states,
             lint::lint_file,
             file_ops::create_entry,
