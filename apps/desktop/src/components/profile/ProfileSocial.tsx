@@ -4,9 +4,9 @@ import { siSpotify, siYoutube } from 'simple-icons';
 
 import type { ProfileBlock } from '@/lib/api';
 import { THEMES, shownTheme, useAppearance } from '@/lib/appearance';
+import { useInterval } from '@/lib/interval';
 import { coordsOf, isBare, shortUrl, spotifyKind, youtubeId } from '@/lib/profile';
 
-import { useInterval } from '../statusbar/Segment';
 import { type BlockProps, BlockBody, BrandMark } from './ProfileBlocks';
 import { useOpen } from './ProfileKit';
 

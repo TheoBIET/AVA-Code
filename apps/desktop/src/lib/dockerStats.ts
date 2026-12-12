@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { foregroundInterval } from './interval';
 import { type DockerStats, dockerStats } from './native';
 
 /** One reading of a container, with network rates worked out from the previous one. */
@@ -22,7 +23,7 @@ let history = new Map<string, Sample[]>();
 let last = new Map<string, DockerStats & { at: number }>();
 const listeners = new Set<() => void>();
 let users = 0;
-let timer: number | null = null;
+let stop: (() => void) | null = null;
 let reading = false;
 
 async function poll() {
@@ -66,13 +67,13 @@ export function useDockerStats(): Map<string, Sample[]> {
     users += 1;
     if (users === 1) {
       void poll();
-      timer = window.setInterval(() => void poll(), EVERY);
+      stop = foregroundInterval(() => void poll(), EVERY);
     }
     return () => {
       users -= 1;
-      if (users === 0 && timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
+      if (users === 0 && stop !== null) {
+        stop();
+        stop = null;
       }
     };
   }, []);

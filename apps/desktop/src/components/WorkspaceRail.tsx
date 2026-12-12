@@ -13,6 +13,7 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { foregroundInterval } from '@/lib/interval';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
@@ -99,14 +100,14 @@ export function WorkspaceRail({
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
-    const timer = window.setInterval(() => document.hasFocus() && void load(), 15_000);
+    const stop = foregroundInterval(() => void load(), 15_000, { onReturn: false });
     // A session made, imported or removed from the palette or a dialog.
     const onChanged = (e: Event) => e instanceof CustomEvent && e.detail === project.id && void load();
     window.addEventListener(SESSIONS_CHANGED, onChanged);
     return () => {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener(SESSIONS_CHANGED, onChanged);
-      window.clearInterval(timer);
+      stop();
     };
   }, [load, project.id]);
 

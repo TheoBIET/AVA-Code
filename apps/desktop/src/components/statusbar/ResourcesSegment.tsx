@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, api, type Resources, type WatchdogStatus } from '@/lib/api';
 import { baseName, formatBytes, formatDuration } from '@/lib/format';
+import { useInterval } from '@/lib/interval';
 import { notify } from '@/lib/notify';
 import { MACHINE } from '@/lib/platform';
 import { cancelLaunch, LEVEL_LABELS, startAnyway, useWatchdog } from '@/lib/watchdog';
@@ -12,7 +13,7 @@ import { useOverlay } from '../Overlay';
 import { ProviderIcon } from '../ProviderIcon';
 import { SkeletonList } from '../Skeleton';
 import { Button, IconButton } from '../ui';
-import { PanelHeader, Segment, useInterval } from './Segment';
+import { PanelHeader, Segment } from './Segment';
 
 const TONES = { ok: '', busy: 'text-warning', critical: 'text-danger' } as const;
 const DOTS = { ok: 'bg-success', busy: 'bg-warning', critical: 'bg-danger' } as const;
