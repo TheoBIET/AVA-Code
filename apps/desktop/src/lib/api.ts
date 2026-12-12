@@ -2006,11 +2006,22 @@ export type Backend = CloudflareBackend & {
   designFiles: (projectId: string) => Promise<DesignFile[]>;
   /** Opens a design; `file` is project-relative (`design/app.design.json` by default). Fails with "No design yet". */
   designOpen: (projectId: string, file: string | null) => Promise<DesignState>;
+  /** The absolute path the design file has, or would have, in the view's copy: what events are matched against. */
+  designPath: (projectId: string, file: string | null) => Promise<string>;
   designCreate: (projectId: string, name: string) => Promise<DesignState>;
-  /** Applies a batch made by hand, all or nothing. The whole new state also arrives as `ava://design`. */
-  designApply: (projectId: string, file: string | null, label: string, changes: Change[]) => Promise<DesignState>;
-  designUndo: (projectId: string, file: string | null) => Promise<DesignState>;
-  designRedo: (projectId: string, file: string | null) => Promise<DesignState>;
+  /**
+   * Applies a batch made by hand, all or nothing. The whole new state also arrives as `ava://design`. `expected` is
+   * the absolute path of the file the view shows: refused (`DESIGN_MOVED`) when the view's copy is another one now.
+   */
+  designApply: (
+    projectId: string,
+    file: string | null,
+    expected: string,
+    label: string,
+    changes: Change[],
+  ) => Promise<DesignState>;
+  designUndo: (projectId: string, file: string | null, expected: string) => Promise<DesignState>;
+  designRedo: (projectId: string, file: string | null, expected: string) => Promise<DesignState>;
   /** Reads the file again if it changed on disk. */
   designRefresh: (projectId: string, file: string | null) => Promise<DesignState>;
   designHistory: (projectId: string, file: string | null) => Promise<HistoryItem[]>;
@@ -2415,10 +2426,12 @@ const tauriBackend: Backend = {
   listeningPorts: () => invoke('listening_ports'),
   designFiles: (projectId) => invoke('design_files', { projectId }),
   designOpen: (projectId, file) => invoke('design_open', { projectId, file }),
+  designPath: (projectId, file) => invoke('design_path', { projectId, file }),
   designCreate: (projectId, name) => invoke('design_create', { projectId, name }),
-  designApply: (projectId, file, label, changes) => invoke('design_apply', { projectId, file, label, changes }),
-  designUndo: (projectId, file) => invoke('design_undo', { projectId, file }),
-  designRedo: (projectId, file) => invoke('design_redo', { projectId, file }),
+  designApply: (projectId, file, expected, label, changes) =>
+    invoke('design_apply', { projectId, file, expected, label, changes }),
+  designUndo: (projectId, file, expected) => invoke('design_undo', { projectId, file, expected }),
+  designRedo: (projectId, file, expected) => invoke('design_redo', { projectId, file, expected }),
   designRefresh: (projectId, file) => invoke('design_refresh', { projectId, file }),
   designHistory: (projectId, file) => invoke('design_history', { projectId, file }),
   designRepoTokens: (projectId, file) => invoke('design_repo_tokens', { projectId, file }),

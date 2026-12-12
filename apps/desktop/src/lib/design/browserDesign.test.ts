@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { SAMPLE_DESIGN_FILE, SAMPLE_DESIGN_PROJECT, sampleDesign } from '../sampleData';
 import { applyBrowser, browserDesign, resetBrowserDesign } from './browserDesign';
-import type { Node } from './types';
+import { DESIGN_MOVED, type Node } from './types';
 
 const P = SAMPLE_DESIGN_PROJECT;
 const label: Node = { id: 'extra', type: 'text', text: 'Hi', name: 'Extra' };
@@ -12,17 +12,26 @@ beforeEach(() => resetBrowserDesign());
 describe('browserDesign', () => {
   it('add then undo gives back the sample', async () => {
     const before = await browserDesign.open(P, null);
-    const after = await browserDesign.apply(P, null, 'Add', [{ op: 'add', node: label, parent: 'cart' }]);
+    const after = await browserDesign.apply(P, null, before.file, 'Add', [{ op: 'add', node: label, parent: 'cart' }]);
     expect(after.doc.nodes.extra?.parent).toBe('cart');
     expect(after.doc.nodes.cart?.children).toContain('extra');
     expect(after.canUndo).toBe(true);
-    const undone = await browserDesign.undo(P, null);
+    const undone = await browserDesign.undo(P, null, before.file);
     expect(undone.doc).toEqual(before.doc);
     expect(undone.canRedo).toBe(true);
-    const redone = await browserDesign.redo(P, null);
+    const redone = await browserDesign.redo(P, null, before.file);
     expect(redone.doc.nodes.extra).toBeDefined();
     const history = await browserDesign.history(P, null);
     expect(history).toEqual([expect.objectContaining({ author: 'you', label: 'Add', undone: false })]);
+  });
+
+  it('refuses a hand edit meant for another copy', async () => {
+    const shown = await browserDesign.path(null);
+    await expect(browserDesign.apply(P, null, '/elsewhere/design/app.design.json', 'Add', [])).rejects.toBe(
+      DESIGN_MOVED,
+    );
+    await expect(browserDesign.undo(P, null, '')).rejects.toBe(DESIGN_MOVED);
+    expect((await browserDesign.open(P, null)).file).toBe(shown);
   });
 
   it('set changes one attribute', () => {

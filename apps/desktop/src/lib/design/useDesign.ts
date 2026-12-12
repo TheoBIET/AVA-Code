@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { watchFolder } from '../folderWatch';
 import { notify } from '../notify';
+import { rootOfFile } from './activity';
 import { onDesignState } from './events';
-import { shareNodes } from './share';
-import { NO_DESIGN_YET, type Change, type DesignFile, type DesignState } from './types';
+import { isStale, ownMaps, shareNodes } from './share';
+import { DESIGN_MOVED, NO_DESIGN_YET, type Change, type DesignFile, type DesignState } from './types';
 
 const DEFAULT_FILE = 'design/app.design.json';
 
@@ -32,10 +33,15 @@ export function useDesign(projectId: string, requested: string | null = null) {
   const [state, setState] = useState<DesignState | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The absolute path of the open file, to match events against; revisions restart when a file is recreated, so any
-  // revision of another file or of a new life of this one is accepted.
+  // Bumped to open the file again: a hand edit found the view's copy of the project had moved.
+  const [reload, setReload] = useState(0);
+  // The absolute path of the file the view means, from the backend even before the file exists: events and the folder
+  // watcher's changes are matched against it, so an agent's first drawing shows as it lands.
   const path = useRef<string | null>(null);
-  const relative = useRef<string | null>(null);
+  const known = useRef<DesignFile[]>([]);
+  useEffect(() => {
+    known.current = files;
+  }, [files]);
 
   const refreshFiles = useCallback(() => {
     api.designFiles(projectId).then(
@@ -58,57 +64,77 @@ export function useDesign(projectId: string, requested: string | null = null) {
     setMissing(false);
     setError(null);
     path.current = null;
-    relative.current = file;
     const show = (next: DesignState) => {
-      if (!live) return;
+      if (!live || (path.current !== null && path.current !== next.file)) return;
       path.current = next.file;
-      relative.current = next.relative;
       setMissing(false);
       setError(null);
-      // Nodes a batch left alone keep their objects, so the canvas redraws only what changed.
-      setState((prev) => ({ ...next, doc: shareNodes(prev?.doc ?? null, next.doc) }));
+      // A late answer older than what is shown is dropped. Nodes a batch left alone keep their objects, so the canvas
+      // redraws only what changed.
+      setState((prev) =>
+        isStale(prev, next) ? prev : { ...next, doc: shareNodes(prev?.doc ?? null, ownMaps(next.doc)) },
+      );
     };
-    api.designOpen(projectId, file).then(show, (e) => {
+    const failed = (e: unknown) => {
       if (!live) return;
-      if (message(e) === NO_DESIGN_YET) setMissing(true);
-      else setError(message(e));
-    });
+      if (message(e) === NO_DESIGN_YET) {
+        setState(null);
+        setMissing(true);
+      } else setError(message(e));
+    };
+    // A design file of this copy the picker does not list yet (an agent made it) has the list read again.
+    const unlisted = (absolute: string) => {
+      const root = path.current ? rootOfFile(path.current) : null;
+      if (root === null || rootOfFile(absolute) !== root) return false;
+      return !known.current.some((f) => `${root}/${f.relative}` === absolute);
+    };
+    api.designPath(projectId, file).then(
+      (absolute) => {
+        if (live && path.current === null) path.current = absolute;
+      },
+      () => {},
+    );
+    api.designOpen(projectId, file).then(show, failed);
     const off = onDesignState((next) => {
-      if (path.current === next.file) show(next);
+      if (next.file === path.current) show(next);
+      if (unlisted(next.file)) refreshFiles();
     });
     const unwatch = watchFolder(projectId, (change) => {
-      const rel = relative.current ?? file ?? DEFAULT_FILE;
-      if (change.paths.includes(rel)) {
-        api.designRefresh(projectId, file).then(show, (e) => {
-          if (!live) return;
-          if (message(e) === NO_DESIGN_YET) {
-            setState(null);
-            setMissing(true);
-          } else setError(message(e));
-        });
-      }
+      const hits = change.paths.map((p) => `${change.root}/${p}`);
+      if (path.current !== null && hits.includes(path.current)) api.designRefresh(projectId, file).then(show, failed);
+      if (hits.some(unlisted)) refreshFiles();
     });
     return () => {
       live = false;
       off();
       unwatch();
     };
-  }, [projectId, file]);
+  }, [projectId, file, reload, refreshFiles]);
 
+  /** Runs a hand edit with the file the view shows; a refusal is told, and a moved copy opens the design again. */
+  const edit = useCallback(async (title: string, run: (expected: string) => Promise<DesignState>) => {
+    try {
+      await run(path.current ?? '');
+      return true;
+    } catch (e) {
+      if (message(e) === DESIGN_MOVED) setReload((n) => n + 1);
+      notify.error(title, message(e));
+      return false;
+    }
+  }, []);
   const apply = useCallback(
-    async (label: string, changes: Change[]) => {
-      try {
-        await api.designApply(projectId, file, label, changes);
-        return true;
-      } catch (e) {
-        notify.error('The change was refused', message(e));
-        return false;
-      }
-    },
-    [projectId, file],
+    (label: string, changes: Change[]) =>
+      edit('The change was refused', (expected) => api.designApply(projectId, file, expected, label, changes)),
+    [edit, projectId, file],
   );
-  const undo = useCallback(() => void api.designUndo(projectId, file).catch(() => {}), [projectId, file]);
-  const redo = useCallback(() => void api.designRedo(projectId, file).catch(() => {}), [projectId, file]);
+  const undo = useCallback(
+    () => void edit('Couldn’t undo', (expected) => api.designUndo(projectId, file, expected)),
+    [edit, projectId, file],
+  );
+  const redo = useCallback(
+    () => void edit('Couldn’t redo', (expected) => api.designRedo(projectId, file, expected)),
+    [edit, projectId, file],
+  );
   const create = useCallback(
     async (name: string) => {
       try {

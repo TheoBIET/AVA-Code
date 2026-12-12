@@ -85,6 +85,12 @@ describe('recordActivity', () => {
     recordActivity(FILE, 'Claude', ['a']);
     expect(getActivity('/work/other')).toBeNull();
   });
+
+  it('sees any of several roots: a project folder and its repositories', () => {
+    recordActivity('/work/app/web/design/app.design.json', 'Claude', ['a']);
+    expect(getActivity(['/work/app', '/work/app/web'])?.author).toBe('Claude');
+    expect(getActivity(['/work/app', '/work/app/api'])).toBeNull();
+  });
 });
 
 describe('ingestState', () => {

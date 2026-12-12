@@ -43,7 +43,8 @@ pub struct Open {
     history: Vec<Entry>,
     /// How many batches of the history are in effect; the ones after it are undone and can be redone.
     cursor: usize,
-    /// Counts the changes to this file's state since it was opened (batches, undos, redos, reads from disk).
+    /// Counts the changes to this file's state since it was first opened (batches, undos, redos, reads from disk); it
+    /// only grows, a file deleted and made again included.
     revision: u64,
 }
 
@@ -186,9 +187,13 @@ impl Designs {
             return Err(format!("{} already exists.", relative(path)));
         }
         write(path, &Doc::new())?;
-        map.remove(path);
+        // A file deleted and made again keeps counting where it was, so the view never takes the new life's states
+        // for late ones.
+        let revision = map.remove(path).map_or(0, |old| old.revision + 1);
         sync(&mut map, path)?;
-        Ok(map[path].state(path, None))
+        let open = map.get_mut(path).ok_or("No design yet")?;
+        open.revision = revision;
+        Ok(open.state(path, None))
     }
 
     /// Applies a batch all-or-nothing, writes the file and adds the batch to the history (dropping what was undone).
@@ -671,6 +676,19 @@ mod tests {
         let root = scratch("missing");
         let path = file_path(&root, Some("design/home.design.json")).unwrap();
         assert_eq!(Designs::default().open(&path).unwrap_err(), "No design yet");
+    }
+
+    #[test]
+    fn a_recreated_file_keeps_counting_revisions() {
+        let (designs, path) = created("recreate");
+        let state = designs
+            .apply(None, &path, "you", "Add a screen", vec![add_screen("s1")])
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let deleted = designs.refresh(None, &path).unwrap();
+        assert!(deleted.broken.is_some());
+        let again = designs.create(&path).unwrap();
+        assert!(again.revision > deleted.revision && deleted.revision > state.revision);
     }
 
     #[test]

@@ -64,10 +64,10 @@ export function useDesignCommands({
       if (state.broken !== null) return;
       switch (id) {
         case 'design.undo':
-          undo();
+          if (state.canUndo) undo();
           break;
         case 'design.redo':
-          redo();
+          if (state.canRedo) redo();
           break;
         case 'design.paste': {
           const clip = designClipboard.get();

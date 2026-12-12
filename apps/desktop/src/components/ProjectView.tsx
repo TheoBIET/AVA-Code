@@ -46,6 +46,7 @@ import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
 import { DesignView } from './design/DesignView';
+import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
@@ -756,7 +757,12 @@ export function ProjectView({
             )}
             {tab === 'skills' && skillsPart === 'skills' && <SkillsView project={project} actions={actions} />}
             {tab === 'skills' && skillsPart === 'mcp' && <McpView project={project} actions={actions} />}
-            {tab === 'design' && <DesignView project={project} actions={actions} visible={active} />}
+            {tab === 'design' && (
+              // Keyed by the copy it shows: picking another session or repository opens the design there afresh.
+              <ErrorBoundary key={`${project.workspace ?? ''}|${project.repoFocus ?? ''}`} label="The design">
+                <DesignView project={project} actions={actions} visible={active} />
+              </ErrorBoundary>
+            )}
             {tab === 'memory' && <MemoryView project={project} showNotes={explorer} />}
 
             <ProjectOverview

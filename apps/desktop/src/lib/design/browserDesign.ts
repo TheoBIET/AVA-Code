@@ -5,6 +5,7 @@
  */
 import { SAMPLE_DESIGN_FILE, SAMPLE_DESIGN_PROJECT, sampleDesign } from '../sampleData';
 import {
+  DESIGN_MOVED,
   NO_DESIGN_YET,
   type CaptureRequest,
   type CaptureSource,
@@ -86,6 +87,11 @@ function stateOf(
 function emit(state: DesignState): DesignState {
   for (const listener of listeners) listener(state);
   return state;
+}
+
+/** Refuses a hand edit meant for another file than `k`'s, as the backend does when the view's copy moved. */
+function expectFile(k: string, expected: string) {
+  if (expected !== `${BROWSER_ROOT}/${fileOf(k)}`) throw DESIGN_MOVED;
 }
 
 const entryOf = (projectId: string, file: string | null): [string, Entry] => {
@@ -220,6 +226,9 @@ export const browserDesign = {
     const [k, entry] = entryOf(projectId, file);
     return stateOf(k, entry);
   },
+  async path(file: string | null): Promise<string> {
+    return `${BROWSER_ROOT}/${file ?? DEFAULT_FILE}`;
+  },
   async create(projectId: string, name: string): Promise<DesignState> {
     const s = slug(name);
     if (!s) throw 'Name the design.';
@@ -235,8 +244,15 @@ export const browserDesign = {
     entries.set(k, entry);
     return emit(stateOf(k, entry));
   },
-  async apply(projectId: string, file: string | null, label: string, changes: Change[]): Promise<DesignState> {
+  async apply(
+    projectId: string,
+    file: string | null,
+    expected: string,
+    label: string,
+    changes: Change[],
+  ): Promise<DesignState> {
     const [k, entry] = entryOf(projectId, file);
+    expectFile(k, expected);
     const doc = applyBrowser(entry.doc, changes);
     entry.undo.push({ doc: entry.doc, item: { author: 'you', label, at: Date.now(), undone: false } });
     entry.redo = [];
@@ -244,8 +260,9 @@ export const browserDesign = {
     entry.revision += 1;
     return emit(stateOf(k, entry, { author: 'you', label, touched: touchedBy(changes) }));
   },
-  async undo(projectId: string, file: string | null): Promise<DesignState> {
+  async undo(projectId: string, file: string | null, expected: string): Promise<DesignState> {
     const [k, entry] = entryOf(projectId, file);
+    expectFile(k, expected);
     const step = entry.undo.pop();
     if (!step) throw 'Nothing to undo.';
     entry.redo.push({ doc: entry.doc, item: step.item });
@@ -253,8 +270,9 @@ export const browserDesign = {
     entry.revision += 1;
     return emit(stateOf(k, entry));
   },
-  async redo(projectId: string, file: string | null): Promise<DesignState> {
+  async redo(projectId: string, file: string | null, expected: string): Promise<DesignState> {
     const [k, entry] = entryOf(projectId, file);
+    expectFile(k, expected);
     const step = entry.redo.pop();
     if (!step) throw 'Nothing to redo.';
     entry.undo.push({ doc: entry.doc, item: step.item });

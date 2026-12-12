@@ -32,6 +32,20 @@ fn view_file(store: &Store, project_id: &str, file: Option<&str>) -> Result<Path
     file_path(&ui_root(store, project_id)?, file)
 }
 
+/// What a hand edit gets when the view's copy of the project moved (a session or a repository was picked) since the
+/// view opened its design.
+const MOVED: &str = "The design changed under you — reopen it.";
+
+/// `path`, the file the view's copy holds now, when it is the one the view shows (`expected`, an absolute path);
+/// refused otherwise, so an edit never lands in a copy the user cannot see.
+fn expected_file(path: PathBuf, expected: &str) -> Result<PathBuf> {
+    if path.as_path() == std::path::Path::new(expected) {
+        Ok(path)
+    } else {
+        Err(MOVED.into())
+    }
+}
+
 /// Runs `f` with the open designs on a blocking thread.
 async fn with_designs<T: Send + 'static>(
     app: AppHandle,
@@ -45,6 +59,15 @@ async fn with_designs<T: Send + 'static>(
 pub async fn design_files(store: State<'_, Store>, project_id: String) -> Result<Vec<DesignFile>> {
     let root = ui_root(&store, &project_id)?;
     blocking(move || Ok(docs::list(&root))).await
+}
+
+/// The absolute path the design file `file` has, or would have, in the view's copy: what the view matches the
+/// `ava://design` events and the folder watcher's changes against, before the file exists too.
+#[tauri::command]
+pub fn design_path(store: State<'_, Store>, project_id: String, file: Option<String>) -> Result<String> {
+    Ok(view_file(&store, &project_id, file.as_deref())?
+        .to_string_lossy()
+        .into_owned())
 }
 
 /// Opens a design file (`design/app.design.json` when `file` is omitted); `Err("No design yet")` when it is missing.
@@ -75,44 +98,48 @@ pub async fn design_create(
     with_designs(app, move |_, designs| designs.create(&path)).await
 }
 
-/// Applies a batch made by hand.
+/// Applies a batch made by hand. `expected` is the absolute path of the file the view shows: the batch is refused when
+/// the view's copy is another one now.
 #[tauri::command]
 pub async fn design_apply(
     app: AppHandle,
     store: State<'_, Store>,
     project_id: String,
     file: Option<String>,
+    expected: String,
     label: String,
     changes: Vec<Change>,
 ) -> Result<DesignState> {
-    let path = view_file(&store, &project_id, file.as_deref())?;
+    let path = expected_file(view_file(&store, &project_id, file.as_deref())?, &expected)?;
     with_designs(app, move |app, designs| {
         designs.apply(Some(app), &path, YOU, &label, changes)
     })
     .await
 }
 
-/// Undoes the file's last batch, whoever made it.
+/// Undoes the file's last batch, whoever made it; `expected` as for `design_apply`.
 #[tauri::command]
 pub async fn design_undo(
     app: AppHandle,
     store: State<'_, Store>,
     project_id: String,
     file: Option<String>,
+    expected: String,
 ) -> Result<DesignState> {
-    let path = view_file(&store, &project_id, file.as_deref())?;
+    let path = expected_file(view_file(&store, &project_id, file.as_deref())?, &expected)?;
     with_designs(app, move |app, designs| designs.undo(Some(app), &path)).await
 }
 
-/// Redoes the file's first undone batch.
+/// Redoes the file's first undone batch; `expected` as for `design_apply`.
 #[tauri::command]
 pub async fn design_redo(
     app: AppHandle,
     store: State<'_, Store>,
     project_id: String,
     file: Option<String>,
+    expected: String,
 ) -> Result<DesignState> {
-    let path = view_file(&store, &project_id, file.as_deref())?;
+    let path = expected_file(view_file(&store, &project_id, file.as_deref())?, &expected)?;
     with_designs(app, move |app, designs| designs.redo(Some(app), &path)).await
 }
 
@@ -345,6 +372,25 @@ mod asset_tests {
         );
         assert!(asset_data_url(&dir, "design/assets/a.txt").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod expected_tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_edit_refuses_another_copy_of_the_design() {
+        let a = PathBuf::from("/a/design/app.design.json");
+        assert_eq!(expected_file(a.clone(), "/a/design/app.design.json").unwrap(), a);
+        assert_eq!(
+            expected_file(a.clone(), "/b/design/app.design.json").unwrap_err(),
+            "The design changed under you — reopen it."
+        );
+        assert_eq!(
+            expected_file(a, "").unwrap_err(),
+            "The design changed under you — reopen it."
+        );
     }
 }
 

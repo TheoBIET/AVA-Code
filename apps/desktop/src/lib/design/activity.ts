@@ -96,12 +96,14 @@ export function getTouched(file: string): Map<string, Presence> {
   return out;
 }
 
-/** The latest agent batch in the last five seconds on any design file of the repository at `root`. */
-export function getActivity(root: string): Presence | null {
+/** The latest agent batch in the last five seconds on any design file of the repository at `root` (or of any of them). */
+export function getActivity(root: string | readonly string[]): Presence | null {
+  const roots: readonly string[] = typeof root === 'string' ? [root] : root;
   const now = Date.now();
   let latest: Presence | null = null;
   for (const [file, entry] of files) {
-    if (rootOfFile(file) !== root || now - entry.at > ACTIVITY_MS) continue;
+    const at = rootOfFile(file);
+    if (at === null || !roots.includes(at) || now - entry.at > ACTIVITY_MS) continue;
     if (!latest || entry.at >= latest.at) latest = { author: entry.author, at: entry.at };
   }
   return latest;
@@ -117,11 +119,15 @@ function useVersion() {
   return useSyncExternalStore(subscribe, () => version);
 }
 
-/** The agent drawing in the repository at `root` (a session's worktree or the project's folder), or null. */
-export function useDesignActivity(root: string): Presence | null {
+/**
+ * The agent drawing in the repositories at `roots` (a session's worktree, or the project's folder and its
+ * repositories), or null.
+ */
+export function useDesignActivity(roots: readonly string[]): Presence | null {
   const v = useVersion();
+  const key = roots.join('\n');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `v` is the cache key: the activity lives outside React.
-  return useMemo(() => getActivity(root), [root, v]);
+  return useMemo(() => getActivity(key ? key.split('\n') : []), [key, v]);
 }
 
 /** The nodes of `file` an agent touched in the last five seconds, by id. */

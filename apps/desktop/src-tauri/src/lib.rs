@@ -574,6 +574,7 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             design::design_files,
+            design::design_path,
             design::design_open,
             design::design_create,
             design::design_apply,

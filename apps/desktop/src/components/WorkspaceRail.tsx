@@ -17,6 +17,7 @@ import { authorColor, useDesignActivity } from '@/lib/design/activity';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
+import { clonedServices } from '@/lib/repos';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
 import { useMemberBot } from '@/lib/workforce';
@@ -205,6 +206,10 @@ export function WorkspaceRail({
   const missing = (data?.sessions ?? []).filter((s) => s.missing && s.id !== null).length;
 
   const folderName = project.path?.split('/').pop() ?? project.name;
+  // Where an agent draws in the project's main copy: its folder or the repository in focus, one of its clones.
+  const folderRoots = [project.path, ...clonedServices(project).map((s) => s.folder)].filter(
+    (p): p is string => typeof p === 'string',
+  );
   // In a project of several repositories, each session says which one it is a worktree of.
   const repos = data?.repos ?? [];
   const repoOf = (session: Session): Repo | null => {
@@ -267,7 +272,7 @@ export function WorkspaceRail({
         onSelect={() => onChoose(null)}
         kind={agents.get(project.path ?? '') ?? null}
         folder
-        root={project.path}
+        roots={folderRoots}
         name={folderName}
         branch={data?.branch ?? null}
         title={[folderName, data?.branch ?? 'Project folder'].join(' · ')}
@@ -292,7 +297,7 @@ export function WorkspaceRail({
         return (
           <Item
             key={session.path}
-            root={session.path}
+            roots={[session.path]}
             selected={current === session.path}
             onSelect={() => onChoose(session.path)}
             kind={session.agent ?? agents.get(session.path) ?? null}
@@ -322,7 +327,7 @@ export function WorkspaceRail({
 type Repo = { name: string; service: Service | null };
 
 function Item({
-  root,
+  roots,
   selected,
   onSelect,
   kind,
@@ -337,8 +342,11 @@ function Item({
   activity,
   menu,
 }: {
-  /** The folder it is, where an agent's designs are drawn: a dot while one draws there. */
-  root: string | null;
+  /**
+   * The folders it stands for, where an agent's designs are drawn: a dot while one draws there. The project's folder
+   * counts its repositories too, since an agent draws in the focused one.
+   */
+  roots: string[];
   /** The repository it is on, in a project of several. */
   repo?: Repo | null;
   status: Status;
@@ -360,7 +368,7 @@ function Item({
   branchState?: ReturnType<typeof sessionState>;
   title: string;
 }) {
-  const drawing = useDesignActivity(root ?? '');
+  const drawing = useDesignActivity(roots);
   const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
   // A question or a call for attention takes the mark's corner: its badge says it, not the state's dot.
   const call = activity?.kind === 'asking' || activity?.kind === 'attention' ? activity.label : null;

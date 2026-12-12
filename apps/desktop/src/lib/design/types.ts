@@ -134,3 +134,6 @@ export type CodeFormat = 'react' | 'html';
 
 /** The error `designOpen` fails with when the file does not exist. */
 export const NO_DESIGN_YET = 'No design yet';
+
+/** The error a hand edit fails with when the view's copy of the project moved since the design was opened. */
+export const DESIGN_MOVED = 'The design changed under you — reopen it.';
