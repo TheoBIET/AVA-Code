@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.6 (2026-12-12)
+
+- **AVA pets**: every agent has its own AVA, dressed from the 3D kit in its Team page (an AVA tab with Customize and Another, or an uploaded image). One not dressed yet gets a look of its own that stays. The Codex pets, Petdex and the Face and Emoji avatars are gone.
+- **16 states**: idle, walking, jumping, waving, happy, sad, crying, coding (laptop), reading (book), thinking, needs you, review, failed, sleeping, celebrating; each AVA follows what its agent does, in Team, on the board, in chat, on Home and in the Room (coding at the desks, reading in the library, sleeping in the dormitory).
+- **The companion is AVA**: your app icon's AVA (or one of its own in Settings › Companion) walks along the bottom, sits, naps, can be picked up and dropped, and follows your agents' mood. Settings › Companion shows every state and each agent's AVA.
+- **Launch screen**: AVA alive, without the white background.
+
 ## 0.6.0-exp.5 (2026-12-12)
 
 - **Settings use their width**: every page fills the wider dialog, its sections side by side when there is room (General, Sessions, Editor, AI completion, Terminal, Git, Browser, Simulator, Dictation, Discord…), one column when the window is small.
