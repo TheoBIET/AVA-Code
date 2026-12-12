@@ -18,6 +18,7 @@ mod copilot;
 mod cover;
 mod cursor;
 mod cursor_usage;
+mod design;
 mod discord;
 mod docker;
 mod editorconfig;
