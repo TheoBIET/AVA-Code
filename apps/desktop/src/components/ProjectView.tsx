@@ -45,6 +45,7 @@ import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
 import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
+import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
@@ -715,125 +716,163 @@ export function ProjectView({
           {/* The project's sessions live in the sidebar, as agent marks: only the project on screen puts them there. */}
           {active && rail && project.path && (
             <SidebarSlot>
-              <WorkspaceRail
-                agents={
-                  new Map(
-                    editorState.tabs.flatMap((t) =>
-                      t.agent
-                        ? [[t.workspace ?? project.path ?? '', isAgentKind(t.agent) ? t.agent : null] as const]
-                        : [],
-                    ),
-                  )
-                }
-                project={project}
-                onChoose={(path) => void chooseWorkspace(path)}
-                onNewSession={sessionTools.newSession}
-                onImport={sessionTools.bringIn}
-                onRemoveMerged={sessionTools.removeMerged}
-                onForgetMissing={sessionTools.forgetMissing}
-              />
+              <ErrorBoundary label="The sessions" compact>
+                <WorkspaceRail
+                  agents={
+                    new Map(
+                      editorState.tabs.flatMap((t) =>
+                        t.agent
+                          ? [[t.workspace ?? project.path ?? '', isAgentKind(t.agent) ? t.agent : null] as const]
+                          : [],
+                      ),
+                    )
+                  }
+                  project={project}
+                  onChoose={(path) => void chooseWorkspace(path)}
+                  onNewSession={sessionTools.newSession}
+                  onImport={sessionTools.bringIn}
+                  onRemoveMerged={sessionTools.removeMerged}
+                  onForgetMissing={sessionTools.forgetMissing}
+                />
+              </ErrorBoundary>
             </SidebarSlot>
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <SharedBanner project={project} onJoin={onJoinShared} />
             {tab === 'tasks' && (
-              <TaskBoard
-                project={project}
-                actions={actions}
-                onOpenSession={(path) => {
-                  void chooseWorkspace(path);
-                  onTab('code');
-                }}
-              />
-            )}
-            {tab === 'releases' && <ReleasesView project={project} actions={actions} />}
-            {tab === 'railway' && <RailwayView project={project} />}
-            {tab === 'cloudflare' && <CloudflareView project={project} />}
-            {tab === 'team' && !room && (
-              <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
-            )}
-            {room && (
-              <Suspense fallback={<div className="flex-1" />}>
-                <RoomView
+              <ErrorBoundary label="The tasks">
+                <TaskBoard
                   project={project}
-                  visible={active}
                   actions={actions}
-                  onOpenTeam={(memberId) => {
-                    setTeamFocus(memberId);
-                    setTeamPart('members');
-                  }}
-                  onOpenTasks={() => onTab('tasks')}
                   onOpenSession={(path) => {
                     void chooseWorkspace(path);
                     onTab('code');
                   }}
-                  onStart={startMember}
                 />
-              </Suspense>
+              </ErrorBoundary>
+            )}
+            {tab === 'releases' && (
+              <ErrorBoundary label="The releases">
+                <ReleasesView project={project} actions={actions} />
+              </ErrorBoundary>
+            )}
+            {tab === 'railway' && (
+              <ErrorBoundary label="Railway">
+                <RailwayView project={project} />
+              </ErrorBoundary>
+            )}
+            {tab === 'cloudflare' && (
+              <ErrorBoundary label="Cloudflare">
+                <CloudflareView project={project} />
+              </ErrorBoundary>
+            )}
+            {tab === 'team' && !room && (
+              <ErrorBoundary label="The team">
+                <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
+              </ErrorBoundary>
+            )}
+            {room && (
+              <ErrorBoundary label="The room">
+                <Suspense fallback={<div className="flex-1" />}>
+                  <RoomView
+                    project={project}
+                    visible={active}
+                    actions={actions}
+                    onOpenTeam={(memberId) => {
+                      setTeamFocus(memberId);
+                      setTeamPart('members');
+                    }}
+                    onOpenTasks={() => onTab('tasks')}
+                    onOpenSession={(path) => {
+                      void chooseWorkspace(path);
+                      onTab('code');
+                    }}
+                    onStart={startMember}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             )}
             {(tab === 'code' || editorState.tabs.length > 0 || panel.terminals.length > 0) && (
-              <CodeView
-                project={project}
-                editor={editorState}
-                visible={active && tab === 'code'}
-                panel={panel}
-                onPanel={setPanel}
-                tools={viewTools}
-              />
+              <ErrorBoundary label="The code" shown={tab === 'code'}>
+                <CodeView
+                  project={project}
+                  editor={editorState}
+                  visible={active && tab === 'code'}
+                  panel={panel}
+                  onPanel={setPanel}
+                  tools={viewTools}
+                />
+              </ErrorBoundary>
             )}
-            {tab === 'skills' && skillsPart === 'skills' && <SkillsView project={project} actions={actions} />}
-            {tab === 'skills' && skillsPart === 'mcp' && <McpView project={project} actions={actions} />}
-            {tab === 'memory' && <MemoryView project={project} showNotes={explorer} />}
+            {tab === 'skills' && skillsPart === 'skills' && (
+              <ErrorBoundary label="The skills">
+                <SkillsView project={project} actions={actions} />
+              </ErrorBoundary>
+            )}
+            {tab === 'skills' && skillsPart === 'mcp' && (
+              <ErrorBoundary label="MCP">
+                <McpView project={project} actions={actions} />
+              </ErrorBoundary>
+            )}
+            {tab === 'memory' && (
+              <ErrorBoundary label="The memory">
+                <MemoryView project={project} showNotes={explorer} />
+              </ErrorBoundary>
+            )}
 
-            <ProjectOverview
-              project={project}
-              actions={actions}
-              github={github}
-              onOpenSettings={onOpenSettings}
-              titleBar={active && tab === 'overview'}
-              shown={tab === 'overview'}
-              editing={editing}
-              onEdit={() => setEditing(true)}
-              onEditingDone={() => setEditing(false)}
-              onTab={onTab}
-              onBrowse={(url, title) => {
-                editorState.openBrowser(url, title);
-                onTab('code');
-              }}
-            />
+            <ErrorBoundary label="The overview" shown={tab === 'overview'}>
+              <ProjectOverview
+                project={project}
+                actions={actions}
+                github={github}
+                onOpenSettings={onOpenSettings}
+                titleBar={active && tab === 'overview'}
+                shown={tab === 'overview'}
+                editing={editing}
+                onEdit={() => setEditing(true)}
+                onEditingDone={() => setEditing(false)}
+                onTab={onTab}
+                onBrowse={(url, title) => {
+                  editorState.openBrowser(url, title);
+                  onTab('code');
+                }}
+              />
+            </ErrorBoundary>
           </div>
           {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. The
               files stand on the side chosen in Settings, the same on every tab. */}
           {explorer && !room && (
             <div className={explorerPlace(tab, explorerSide)}>
-              <FileExplorer
-                key={project.workspace ?? 'project'}
-                side={explorerSide}
-                project={project}
-                actions={actions}
-                request={explorerRequest}
-                openFiles={openFiles}
-                activeFile={
-                  tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
-                }
-                onOpenFile={openFile}
-                onTerminal={(command, title, dir) => {
-                  editorState.openTerminal(command, title, dir ?? null);
-                  onTab('code');
-                }}
-                onBrowser={(url, title) => {
-                  editorState.openBrowser(url, title);
-                  onTab('code');
-                }}
-                onDocker={() => {
-                  editorState.openDocker();
-                  onTab('code');
-                }}
-                onOpenChanges={(path, staged) => {
-                  editorState.openChanges(path, staged);
-                  onTab('code');
-                }}
-              />
+              <ErrorBoundary label="The files" compact size="w-60 shrink-0">
+                <FileExplorer
+                  key={project.workspace ?? 'project'}
+                  side={explorerSide}
+                  project={project}
+                  actions={actions}
+                  request={explorerRequest}
+                  openFiles={openFiles}
+                  activeFile={
+                    tab === 'code' && editorState.active && isFilePath(editorState.active) ? editorState.active : null
+                  }
+                  onOpenFile={openFile}
+                  onTerminal={(command, title, dir) => {
+                    editorState.openTerminal(command, title, dir ?? null);
+                    onTab('code');
+                  }}
+                  onBrowser={(url, title) => {
+                    editorState.openBrowser(url, title);
+                    onTab('code');
+                  }}
+                  onDocker={() => {
+                    editorState.openDocker();
+                    onTab('code');
+                  }}
+                  onOpenChanges={(path, staged) => {
+                    editorState.openChanges(path, staged);
+                    onTab('code');
+                  }}
+                />
+              </ErrorBoundary>
             </div>
           )}
         </div>

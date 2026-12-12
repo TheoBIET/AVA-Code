@@ -2864,6 +2864,9 @@ const sampleBackend: Backend = {
     const found = Object.entries(PLACES).find(([k]) => place.toLowerCase().includes(k))?.[1];
     return found ? { ...found } : { lat: 48.8566, lon: 2.3522, label: `${place.trim()}, France` };
   },
+  logUiError: async (message) => {
+    console.error('[ui error]', message);
+  },
 };
 
 /** The demo's saves: what `?fail` makes fail. */

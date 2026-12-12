@@ -85,6 +85,7 @@ import { BrowserSettings } from './BrowserSettings';
 import { CommitSettings, CommitWriting } from './CommitSettings';
 import { DiscordSettings } from './DiscordSettings';
 import { EditorSettings } from './EditorSettings';
+import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubMark } from './GitHubMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { LoginAvatar } from './LoginAvatar';
@@ -759,42 +760,44 @@ export function SettingsModal({
           <div key={`${section}:${inProject ? chosenId : ''}`} className="min-h-0 flex-1 animate-enter overflow-y-auto">
             {/* A hair of room at the top, so a selected card's ring is never cut. */}
             <div className={`flex flex-col gap-8 px-8 pt-1 pb-8 ${current?.wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
-              {section === 'project' && chosen && (
-                <ProjectSettingsPage
-                  project={chosen}
-                  agents={agents}
-                  onLeft={onClose}
-                  onRepos={(id, request) => {
-                    onClose();
-                    onRepos(id, request);
-                  }}
-                />
-              )}
-              {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
-              {section === 'history' && chosen && <ProjectHistory project={chosen} />}
-              {section === 'allIntegrations' && <IntegrationsSettings project={null} />}
-              {section === 'general' && <GeneralSettings />}
-              {section === 'appearance' && <AppearanceSettings />}
-              {section === 'companion' && <CompanionSettings projects={projects} />}
-              {section === 'shortcuts' && <ShortcutSettings />}
-              {section === 'agents' && <AgentSettings agents={agents} />}
-              {section === 'sessions' && <SessionSettings />}
-              {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
-              {section === 'integrations' && <BoardsMcp projects={projects} />}
-              {section === 'editor' && <EditorSettings />}
-              {section === 'ai' && <AiSettings />}
-              {section === 'terminal' && <TerminalSettings />}
-              {section === 'git' && <GitSettings />}
-              {section === 'gitmoji' && <CommitSettings />}
-              {section === 'browser' && <BrowserSettings />}
-              {section === 'simulator' && <SimulatorSettings />}
-              {section === 'dictation' && <DictationSettings />}
-              {section === 'accounts' && <GitHubSettings github={github} />}
-              {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
-              {section === 'discord' && <DiscordSettings />}
-              {section === 'updates' && <UpdateSettings />}
-              {section === 'patchNotes' && <PatchNotes />}
-              {section === 'about' && <About />}
+              <ErrorBoundary label={current?.label ?? 'This page'}>
+                {section === 'project' && chosen && (
+                  <ProjectSettingsPage
+                    project={chosen}
+                    agents={agents}
+                    onLeft={onClose}
+                    onRepos={(id, request) => {
+                      onClose();
+                      onRepos(id, request);
+                    }}
+                  />
+                )}
+                {section === 'projectIntegrations' && chosen && <IntegrationsSettings project={chosen} />}
+                {section === 'history' && chosen && <ProjectHistory project={chosen} />}
+                {section === 'allIntegrations' && <IntegrationsSettings project={null} />}
+                {section === 'general' && <GeneralSettings />}
+                {section === 'appearance' && <AppearanceSettings />}
+                {section === 'companion' && <CompanionSettings projects={projects} />}
+                {section === 'shortcuts' && <ShortcutSettings />}
+                {section === 'agents' && <AgentSettings agents={agents} />}
+                {section === 'sessions' && <SessionSettings />}
+                {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
+                {section === 'integrations' && <BoardsMcp projects={projects} />}
+                {section === 'editor' && <EditorSettings />}
+                {section === 'ai' && <AiSettings />}
+                {section === 'terminal' && <TerminalSettings />}
+                {section === 'git' && <GitSettings />}
+                {section === 'gitmoji' && <CommitSettings />}
+                {section === 'browser' && <BrowserSettings />}
+                {section === 'simulator' && <SimulatorSettings />}
+                {section === 'dictation' && <DictationSettings />}
+                {section === 'accounts' && <GitHubSettings github={github} />}
+                {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
+                {section === 'discord' && <DiscordSettings />}
+                {section === 'updates' && <UpdateSettings />}
+                {section === 'patchNotes' && <PatchNotes />}
+                {section === 'about' && <About />}
+              </ErrorBoundary>
             </div>
           </div>
         </div>
