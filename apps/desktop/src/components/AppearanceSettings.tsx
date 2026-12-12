@@ -27,7 +27,7 @@ import {
   zoom,
 } from '@/lib/appearance';
 import { type AppIconChoice, GALLERY_ICONS, rememberBackgrounds } from '@/lib/appIcon';
-import { AVA_PRESETS, DEFAULT_ICON, avaRecipeOf } from '@/lib/avaIcon';
+import { type AvaStyle, DEFAULT_ICON, KITS, avaRecipeOf, choiceKey, pictureChoice, styleOf } from '@/lib/avaIcon';
 import { shortcutLabel } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { isMac, SYSTEM } from '@/lib/platform';
@@ -219,30 +219,53 @@ export function AppearanceSettings() {
           title="App icon"
           detail="The icon in the Dock while AVA is open. Finder and Launchpad keep the usual one."
         >
-          <AvaIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
-          {/* The gallery's pictures, AVA standing on each. */}
-          <div className="flex flex-col gap-3">
-            <h3 className="text-[13px] font-medium">Gallery</h3>
-            <div
-              role="radiogroup"
-              aria-label="Gallery app icons"
-              className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
-            >
-              {GALLERY_ICONS.map((icon) => (
-                <IconChoice
-                  key={icon.id}
-                  name={icon.name}
-                  selected={appearance.appIcon === icon.id}
-                  onSelect={() => set({ appIcon: icon.id })}
-                >
-                  <AvaIconImage recipe={avaRecipeOf(icon.id)} className="size-20" />
-                </IconChoice>
-              ))}
-            </div>
-          </div>
-          <GeneratedIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
+          <AppIcons selected={appearance.appIcon} onSelect={(appIcon) => set({ appIcon })} />
         </Section>
       )}
+    </>
+  );
+}
+
+const STYLES: TabOption<AvaStyle>[] = [
+  { id: 'flat', label: 'Flat' },
+  { id: '3d', label: '3D' },
+];
+
+/**
+ * The app icon, AVA in either style: Flat (the designer's drawing and its kit) or 3D. The style shows its presets and
+ * its builder; the gallery's pictures and your own backgrounds get that style's AVA on top.
+ */
+function AppIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (choice: AppIconChoice) => void }) {
+  const [style, setStyle] = useState<AvaStyle>(() => styleOf(selected));
+  const isSelected = (choice: AppIconChoice) => choiceKey(choice) === choiceKey(selected);
+  return (
+    <>
+      <Tabs label="Style" value={style} options={STYLES} onChange={setStyle} className="self-start" />
+      <AvaIcons key={style} style={style} selected={selected} onSelect={onSelect} />
+      {/* The gallery's pictures, AVA standing on each. */}
+      <div className="flex flex-col gap-3">
+        <h3 className="text-[13px] font-medium">Gallery</h3>
+        <div
+          role="radiogroup"
+          aria-label="Gallery app icons"
+          className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
+        >
+          {GALLERY_ICONS.map((icon) => {
+            const choice = pictureChoice(style, icon.id);
+            return (
+              <IconChoice
+                key={icon.id}
+                name={icon.name}
+                selected={isSelected(choice)}
+                onSelect={() => onSelect(choice)}
+              >
+                <AvaIconImage recipe={avaRecipeOf(choice)} className="size-20" />
+              </IconChoice>
+            );
+          })}
+        </div>
+      </div>
+      <GeneratedIcons style={style} selected={selected} onSelect={onSelect} />
     </>
   );
 }
@@ -438,11 +461,20 @@ function PreferredTheme({
 }
 
 /**
- * AVA the character as the app icon: the kit's presets, and Customize to put one together a part at a time. A recipe
- * that matches no preset shows first, as Custom.
+ * AVA the character as the app icon: a style's presets, and Customize to put one together a part at a time. A recipe
+ * of this style that matches no preset shows first, as Custom.
  */
-function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (choice: AppIconChoice) => void }) {
+function AvaIcons({
+  style,
+  selected,
+  onSelect,
+}: {
+  style: AvaStyle;
+  selected: AppIconChoice;
+  onSelect: (choice: AppIconChoice) => void;
+}) {
   const [building, setBuilding] = useState(false);
+  const kit = KITS[style];
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -454,18 +486,20 @@ function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
           </Button>
         )}
       </div>
-      {building && <AppIconBuilder current={selected} onApply={onSelect} onClose={() => setBuilding(false)} />}
+      {building && (
+        <AppIconBuilder kit={kit} current={selected} onApply={onSelect} onClose={() => setBuilding(false)} />
+      )}
       <div
         role="radiogroup"
         aria-label="AVA app icons"
         className="grid grid-cols-[repeat(auto-fill,72px)] gap-x-6 gap-y-4"
       >
-        {typeof selected !== 'string' && (
+        {typeof selected !== 'string' && styleOf(selected) === style && (
           <IconChoice name="Custom" selected onSelect={() => setBuilding(true)}>
             <AvaIconImage recipe={selected} className="size-20" />
           </IconChoice>
         )}
-        {AVA_PRESETS.map((preset) => (
+        {kit.presets.map((preset) => (
           <IconChoice
             key={preset.id}
             name={preset.label}
@@ -481,7 +515,15 @@ function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
 }
 
 /** Grounds Codex generates from a description, with AVA over them: only when asked, it takes a minute. */
-function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (id: AppIconChoice) => void }) {
+function GeneratedIcons({
+  style,
+  selected,
+  onSelect,
+}: {
+  style: AvaStyle;
+  selected: AppIconChoice;
+  onSelect: (choice: AppIconChoice) => void;
+}) {
   const [list, setList] = useState<IconBackground[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -502,7 +544,7 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
       commit: (made) => {
         keep([made, ...list]);
         setPrompt('');
-        onSelect(`bg:${made.id}`);
+        onSelect(pictureChoice(style, `bg:${made.id}`));
       },
       error: 'Couldn’t make the icon',
     });
@@ -511,7 +553,8 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
 
   function remove(id: string) {
     const before = list;
-    const wasSelected = selected === `bg:${id}`;
+    // On a deleted ground, the icon goes back to the default.
+    const wasSelected = avaRecipeOf(selected).background === `bg:${id}`;
     void optimistic({
       apply: () => {
         keep(list.filter((b) => b.id !== id));
@@ -520,7 +563,7 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
       call: () => api.deleteIconBackground(id),
       rollback: () => {
         keep(before);
-        if (wasSelected) onSelect(`bg:${id}`);
+        if (wasSelected) onSelect(selected);
       },
       error: 'Couldn’t delete the icon',
     });
@@ -550,16 +593,16 @@ function GeneratedIcons({ selected, onSelect }: { selected: AppIconChoice; onSel
             </div>
           )}
           {list.map((b) => {
-            const id = `bg:${b.id}`;
+            const choice = pictureChoice(style, `bg:${b.id}`);
             return (
               <IconChoice
                 key={b.id}
                 name={b.prompt || 'Generated'}
-                selected={selected === id}
-                onSelect={() => onSelect(id)}
+                selected={choiceKey(choice) === choiceKey(selected)}
+                onSelect={() => onSelect(choice)}
                 onRemove={() => void remove(b.id)}
               >
-                <AvaIconImage recipe={avaRecipeOf(id)} className="size-20" />
+                <AvaIconImage recipe={avaRecipeOf(choice)} className="size-20" />
               </IconChoice>
             );
           })}

@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "canvas": {
+    "width": 1024,
+    "height": 1024,
+    "viewBox": "0 0 1024 1024"
+  },
+  "layerOrder": ["background", "body", "eyes", "accessory"],
+  "accessorySlots": ["torso", "neck", "face", "head", "hand"],
+  "parts": [
+    {
+      "id": "bg-lilac-grid",
+      "label": "Original lilac grid",
+      "file": "backgrounds/lilac-grid.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-white",
+      "label": "White",
+      "file": "backgrounds/white.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-midnight",
+      "label": "Midnight",
+      "file": "backgrounds/midnight.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-space",
+      "label": "Deep space",
+      "file": "backgrounds/space.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-aurora",
+      "label": "Aurora",
+      "file": "backgrounds/aurora.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-sunset",
+      "label": "Sunset",
+      "file": "backgrounds/sunset.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-mint",
+      "label": "Mint",
+      "file": "backgrounds/mint.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-peach",
+      "label": "Peach",
+      "file": "backgrounds/peach.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-graphite",
+      "label": "Graphite",
+      "file": "backgrounds/graphite.webp",
+      "layer": "background"
+    },
+    {
+      "id": "bg-frosted",
+      "label": "Frosted glass",
+      "file": "backgrounds/frosted.webp",
+      "layer": "background"
+    },
+    {
+      "id": "body-original",
+      "label": "AVA gradient",
+      "file": "bodies/original.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-violet",
+      "label": "Violet",
+      "file": "bodies/violet.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-blue",
+      "label": "Blue",
+      "file": "bodies/blue.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-pink",
+      "label": "Pink",
+      "file": "bodies/pink.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-mint",
+      "label": "Mint",
+      "file": "bodies/mint.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-orange",
+      "label": "Orange",
+      "file": "bodies/orange.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-graphite",
+      "label": "Graphite",
+      "file": "bodies/graphite.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-pearl",
+      "label": "Pearl white",
+      "file": "bodies/pearl.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-glass",
+      "label": "Glass",
+      "file": "bodies/glass.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-chrome",
+      "label": "Chrome",
+      "file": "bodies/chrome.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-holographic",
+      "label": "Holographic",
+      "file": "bodies/holographic.webp",
+      "layer": "body"
+    },
+    {
+      "id": "body-gold",
+      "label": "Gold",
+      "file": "bodies/gold.webp",
+      "layer": "body"
+    },
+    {
+      "id": "eyes-original",
+      "label": "Signature eyes",
+      "file": "eyes/original.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-happy",
+      "label": "Happy",
+      "file": "eyes/happy.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-sleepy",
+      "label": "Sleepy",
+      "file": "eyes/sleepy.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-wink",
+      "label": "Wink",
+      "file": "eyes/wink.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-sparkle",
+      "label": "Sparkle",
+      "file": "eyes/sparkle.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-heart",
+      "label": "Heart highlights",
+      "file": "eyes/heart.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-surprised",
+      "label": "Surprised",
+      "file": "eyes/surprised.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "eyes-focused",
+      "label": "Focused",
+      "file": "eyes/focused.webp",
+      "layer": "eyes"
+    },
+    {
+      "id": "acc-beanie",
+      "label": "Beanie",
+      "file": "accessories/beanie.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40
+    },
+    {
+      "id": "acc-cap",
+      "label": "Cap",
+      "file": "accessories/cap.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40
+    },
+    {
+      "id": "acc-headphones",
+      "label": "Headphones",
+      "file": "accessories/headphones.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40
+    },
+    {
+      "id": "acc-glasses",
+      "label": "Round glasses",
+      "file": "accessories/glasses.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30
+    },
+    {
+      "id": "acc-sunglasses",
+      "label": "Sunglasses",
+      "file": "accessories/sunglasses.webp",
+      "layer": "accessory",
+      "slot": "face",
+      "order": 30
+    },
+    {
+      "id": "acc-scarf",
+      "label": "Scarf",
+      "file": "accessories/scarf.webp",
+      "layer": "accessory",
+      "slot": "neck",
+      "order": 20
+    },
+    {
+      "id": "acc-hoodie",
+      "label": "Hoodie",
+      "file": "accessories/hoodie.webp",
+      "layer": "accessory",
+      "slot": "torso",
+      "order": 10
+    },
+    {
+      "id": "acc-crown",
+      "label": "Crown",
+      "file": "accessories/crown.webp",
+      "layer": "accessory",
+      "slot": "head",
+      "order": 40
+    },
+    {
+      "id": "acc-laptop",
+      "label": "Little laptop",
+      "file": "accessories/laptop.webp",
+      "layer": "accessory",
+      "slot": "hand",
+      "order": 50
+    }
+  ],
+  "presets": [
+    {
+      "id": "01-ava",
+      "label": "AVA",
+      "parts": ["bg-lilac-grid", "body-original", "eyes-original"]
+    },
+    {
+      "id": "02-listening-room",
+      "label": "Listening Room",
+      "parts": ["bg-peach", "body-violet", "eyes-sleepy", "acc-headphones"]
+    },
+    {
+      "id": "03-alpine-club",
+      "label": "Alpine Club",
+      "parts": ["bg-frosted", "body-blue", "eyes-happy", "acc-scarf", "acc-beanie"]
+    },
+    {
+      "id": "04-first-light",
+      "label": "First Light",
+      "parts": ["bg-white", "body-pearl", "eyes-sparkle"]
+    },
+    {
+      "id": "05-studio-hours",
+      "label": "Studio Hours",
+      "parts": ["bg-mint", "body-orange", "eyes-focused", "acc-glasses", "acc-laptop"]
+    },
+    {
+      "id": "06-blue-hour",
+      "label": "Blue Hour",
+      "parts": ["bg-midnight", "body-holographic", "eyes-original"]
+    },
+    {
+      "id": "07-soft-serve",
+      "label": "Soft Serve",
+      "parts": ["bg-peach", "body-pink", "eyes-wink", "acc-cap"]
+    },
+    {
+      "id": "08-afterglow",
+      "label": "Afterglow",
+      "parts": ["bg-sunset", "body-chrome", "eyes-original", "acc-sunglasses"]
+    },
+    {
+      "id": "09-mint-condition",
+      "label": "Mint Condition",
+      "parts": ["bg-mint", "body-mint", "eyes-happy"]
+    },
+    {
+      "id": "10-night-shift",
+      "label": "Night Shift",
+      "parts": ["bg-space", "body-blue", "eyes-focused", "acc-laptop"]
+    },
+    {
+      "id": "11-sugar-glass",
+      "label": "Sugar Glass",
+      "parts": ["bg-midnight", "body-glass", "eyes-sparkle"]
+    },
+    {
+      "id": "12-sovereign",
+      "label": "Sovereign",
+      "parts": ["bg-graphite", "body-gold", "eyes-original", "acc-crown"]
+    },
+    {
+      "id": "13-day-off",
+      "label": "Day Off",
+      "parts": ["bg-white", "body-violet", "eyes-wink", "acc-hoodie"]
+    },
+    {
+      "id": "14-in-orbit",
+      "label": "In Orbit",
+      "parts": ["bg-space", "body-pearl", "eyes-surprised", "acc-headphones"]
+    },
+    {
+      "id": "15-love-letter",
+      "label": "Love Letter",
+      "parts": ["bg-peach", "body-original", "eyes-heart"]
+    },
+    {
+      "id": "16-polar-night",
+      "label": "Polar Night",
+      "parts": ["bg-aurora", "body-blue", "eyes-sleepy", "acc-scarf"]
+    },
+    {
+      "id": "17-headliner",
+      "label": "Headliner",
+      "parts": ["bg-graphite", "body-holographic", "eyes-wink", "acc-sunglasses"]
+    },
+    {
+      "id": "18-sunbeam",
+      "label": "Sunbeam",
+      "parts": ["bg-sunset", "body-orange", "eyes-happy", "acc-cap"]
+    },
+    {
+      "id": "19-library-card",
+      "label": "Library Card",
+      "parts": ["bg-frosted", "body-mint", "eyes-original", "acc-glasses"]
+    },
+    {
+      "id": "20-snow-globe",
+      "label": "Snow Globe",
+      "parts": ["bg-midnight", "body-pearl", "eyes-heart", "acc-beanie"]
+    },
+    {
+      "id": "21-on-air",
+      "label": "On Air",
+      "parts": ["bg-lilac-grid", "body-graphite", "eyes-original", "acc-hoodie", "acc-headphones"]
+    },
+    {
+      "id": "22-silver-lining",
+      "label": "Silver Lining",
+      "parts": ["bg-aurora", "body-chrome", "eyes-surprised"]
+    },
+    {
+      "id": "23-golden-hour",
+      "label": "Golden Hour",
+      "parts": ["bg-peach", "body-gold", "eyes-sleepy"]
+    },
+    {
+      "id": "24-little-wonder",
+      "label": "Little Wonder",
+      "parts": ["bg-space", "body-pink", "eyes-sparkle", "acc-crown"]
+    }
+  ]
+}

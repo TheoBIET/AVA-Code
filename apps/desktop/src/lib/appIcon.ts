@@ -32,12 +32,16 @@ const GALLERY = [
 /** Pictures to put AVA on, in Settings › Appearance: made once with an image model (docs/APP_ICON_GALLERY.md). */
 export const GALLERY_ICONS = GALLERY.map(([id, name]) => ({ id, name, image: `/app-icons/${id}.webp` }));
 
-/** AVA the character, put together in Settings › Appearance from the parts in `assets/ava-icon` (see `avaIcon.ts`). */
-export type AvaRecipe = { background: string; body: string; eyes: string; accessories: string[] };
+/**
+ * AVA the character, put together in Settings › Appearance from a kit's parts (see `avaIcon.ts`): the flat kit in
+ * `assets/ava-icon`, or the 3D one in `assets/ava-icon-3d` when `style` says so.
+ */
+export type AvaRecipe = { style?: '3d'; background: string; body: string; eyes: string; accessories: string[] };
 
 /**
- * What `appIcon` holds in settings.json: `default` (the designer's icon, the app's own), a preset of AVA's kit (its
- * id), a gallery picture or a generated ground with the original AVA on it (its id), or an AVA recipe.
+ * What `appIcon` holds in settings.json: `default` (the designer's icon, the app's own), a preset of AVA's flat kit
+ * (its id) or of the 3D one (`3d:<id>`), a gallery picture or a generated ground with the flat AVA on it (its id), or
+ * an AVA recipe.
  */
 export type AppIconChoice = string | AvaRecipe;
 
