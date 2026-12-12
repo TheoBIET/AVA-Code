@@ -50,7 +50,7 @@ import {
   errorMessage,
   logFailure,
 } from '@/lib/api';
-import { setSetting, useSettingValue } from '@/lib/appearance';
+import { MARKDOWN_VIEW_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
@@ -321,13 +321,10 @@ export function CodeView({
     editor.close(path, at);
   }
 
-  const [mdMode, setMdMode] = useState<MarkdownMode>(() => {
-    const saved = localStorage.getItem('ava.markdown.mode');
-    return saved === 'code' || saved === 'preview' ? saved : 'split';
-  });
+  const savedMdMode = useSettingValue(MARKDOWN_VIEW_KEY);
+  const mdMode: MarkdownMode = savedMdMode === 'code' || savedMdMode === 'preview' ? savedMdMode : 'split';
   function showMarkdown(mode: MarkdownMode) {
-    setMdMode(mode);
-    localStorage.setItem('ava.markdown.mode', mode);
+    void setSetting(MARKDOWN_VIEW_KEY, mode);
   }
   const fileActive = active !== null && isFilePath(active);
   useEffect(() => {

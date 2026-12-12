@@ -40,6 +40,7 @@ fn defaults() -> Value {
         "files.insertFinalNewline": false,
         "explorer.autoReveal": true,
         "explorer.sortOrder": "default",
+        "markdown.view": "split",
         "js/ts.updateImportsOnFileMove.enabled": "prompt",
         "files.exclude": {},
         "terminal.lineHeight": 1.25,
@@ -210,27 +211,80 @@ pub fn open_settings_file(path: State<'_, SettingsPath>) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Settings kept in ava.json before, now in settings.json too: the file is the reference.
+// Settings kept in ava.json before. Keep awake and quota tracking live in settings.json only; the agent accounts are
+// still copied into ava.json, which sharing reads them from, but the file is the reference.
 
 const KEEP_AWAKE: &str = "system.keepAwake";
 const QUOTA: &str = "agents.claudeQuotaTracking";
 const ACCOUNTS: &str = "agents.accounts";
 const ACTIVE: &str = "agents.active";
 
-/// ava.json's copy of them, as settings.json writes them.
-fn from_store(store: &crate::store::Store) -> [(&'static str, Value); 4] {
+/// ava.json's old fields for keep awake and quota tracking, now unknown ones there: read for the move only.
+const OLD_KEEP_AWAKE: &str = "keep_awake";
+const OLD_QUOTA_OFF: &str = "claude_quota_off";
+
+/// Quota tracking as last applied, so a change to the file is told from the file being saved again.
+static QUOTA_APPLIED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+/// Writes one setting to the file, keeping the others.
+fn put(path: &SettingsPath, key: &str, value: Value) -> Result<()> {
+    let mut values = read(&path.0)?.unwrap_or_else(default_map);
+    if values.get(key) == Some(&value) {
+        return Ok(());
+    }
+    values.insert(key.to_owned(), value);
+    write(&path.0, &values)
+}
+
+/// Keeping the Mac awake, as settings.json says; off when unset.
+pub(crate) fn keep_awake(path: &SettingsPath) -> crate::status::KeepAwake {
+    value(&path.0, KEEP_AWAKE)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn save_keep_awake(path: &SettingsPath, mode: crate::status::KeepAwake) -> Result<()> {
+    put(path, KEEP_AWAKE, serde_json::to_value(mode).map_err(|e| e.to_string())?)
+}
+
+/// Whether Claude's quota is tracked: on unless settings.json turns it off.
+pub(crate) fn quota_tracking(path: &SettingsPath) -> bool {
+    value(&path.0, QUOTA).and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+pub(crate) fn save_quota_tracking(path: &SettingsPath, on: bool) -> Result<()> {
+    put(path, QUOTA, Value::Bool(on))?;
+    *QUOTA_APPLIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(on);
+    Ok(())
+}
+
+/// ava.json's copy of the agent accounts, as settings.json writes them.
+fn from_store(store: &crate::store::Store) -> [(&'static str, Value); 2] {
     store.read(|d| {
         let s = &d.settings;
         [
-            (KEEP_AWAKE, serde_json::to_value(s.keep_awake).unwrap_or(Value::Null)),
-            (QUOTA, Value::Bool(!s.claude_quota_off)),
             (ACCOUNTS, serde_json::to_value(&s.agent_accounts).unwrap_or(Value::Null)),
             (ACTIVE, serde_json::to_value(&s.active_agents).unwrap_or(Value::Null)),
         ]
     })
 }
 
-/// Writes keep awake, quota tracking and the agent accounts to settings.json after AVA changed them.
+/// ava.json's old keep awake and quota tracking, as settings.json writes them; none once they moved.
+fn legacy(store: &crate::store::Store) -> Vec<(&'static str, Value)> {
+    store.read(|d| {
+        let extra = &d.settings.extra;
+        let mut out = vec![];
+        if let Some(mode) = extra.get(OLD_KEEP_AWAKE) {
+            out.push((KEEP_AWAKE, mode.clone()));
+        }
+        if let Some(off) = extra.get(OLD_QUOTA_OFF).and_then(Value::as_bool) {
+            out.push((QUOTA, Value::Bool(!off)));
+        }
+        out
+    })
+}
+
+/// Writes the agent accounts to settings.json after AVA changed them.
 pub(crate) fn publish(path: &SettingsPath, store: &crate::store::Store) -> Result<()> {
     let mut values = read(&path.0)?.unwrap_or_else(default_map);
     let mut changed = false;
@@ -243,52 +297,63 @@ pub(crate) fn publish(path: &SettingsPath, store: &crate::store::Store) -> Resul
     if changed { write(&path.0, &values) } else { Ok(()) }
 }
 
-/// At launch: settings.json gets the keys it lacks from ava.json (once, the move), then its values are applied.
-pub(crate) fn migrate(path: &SettingsPath, store: &crate::store::Store) -> Option<crate::status::KeepAwake> {
-    let values = read(&path.0).ok()?.unwrap_or_default();
-    let missing: Vec<(&str, Value)> = from_store(store)
-        .into_iter()
-        .filter(|(k, _)| !values.contains_key(*k))
-        .collect();
-    if !missing.is_empty() {
-        let mut values = if values.is_empty() { default_map() } else { values };
-        for (key, value) in missing {
-            values.insert(key.to_owned(), value);
+/// At launch: settings.json gets the keys it lacks from ava.json (once, the move; ava.json's old keep awake and quota
+/// fields then go), then its accounts are applied. Returns the keep awake mode to start with.
+pub(crate) fn migrate(path: &SettingsPath, store: &crate::store::Store) -> crate::status::KeepAwake {
+    let old = legacy(store);
+    if let Ok(values) = read(&path.0) {
+        let values = values.unwrap_or_default();
+        let missing: Vec<(&str, Value)> = from_store(store)
+            .into_iter()
+            .chain(old.iter().cloned())
+            .filter(|(k, _)| !values.contains_key(*k))
+            .collect();
+        let moved = if missing.is_empty() {
+            true
+        } else {
+            let mut values = if values.is_empty() { default_map() } else { values };
+            for (key, value) in missing {
+                values.insert(key.to_owned(), value);
+            }
+            write(&path.0, &values).is_ok()
+        };
+        if moved && !old.is_empty() {
+            let _ = store.write(|d| {
+                d.settings.extra.remove(OLD_KEEP_AWAKE);
+                d.settings.extra.remove(OLD_QUOTA_OFF);
+                Ok(())
+            });
         }
-        let _ = write(&path.0, &values);
+        let _ = apply(path, store);
+        *QUOTA_APPLIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(quota_tracking(path));
+        return keep_awake(path);
     }
-    apply(path, store).ok()?;
-    Some(store.read(|d| d.settings.keep_awake))
+    // settings.json does not parse: ava.json's old mode, if it still has it.
+    old.into_iter()
+        .find(|(k, _)| *k == KEEP_AWAKE)
+        .and_then(|(_, v)| serde_json::from_value(v).ok())
+        .unwrap_or_default()
 }
 
-/// settings.json's keep awake, quota tracking and accounts, put into ava.json; returns whether quota tracking
-/// changed (it then needs its status line installed or removed).
-fn apply(path: &SettingsPath, store: &crate::store::Store) -> Result<Option<bool>> {
-    let Some(values) = read(&path.0)? else { return Ok(None) };
-    let keep = values
-        .get(KEEP_AWAKE)
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let quota = values.get(QUOTA).and_then(Value::as_bool);
+/// settings.json's agent accounts, put into ava.json.
+fn apply(path: &SettingsPath, store: &crate::store::Store) -> Result<()> {
+    let Some(values) = read(&path.0)? else { return Ok(()) };
     let accounts = values
         .get(ACCOUNTS)
         .and_then(|v| serde_json::from_value(v.clone()).ok());
     let active = values.get(ACTIVE).and_then(|v| serde_json::from_value(v.clone()).ok());
+    if accounts.is_none() && active.is_none() {
+        return Ok(());
+    }
     store.write(|d| {
         let s = &mut d.settings;
-        let quota_changed = quota.filter(|on| *on == s.claude_quota_off);
-        if let Some(keep) = keep {
-            s.keep_awake = keep;
-        }
-        if let Some(on) = quota {
-            s.claude_quota_off = !on;
-        }
         if let Some(accounts) = accounts {
             s.agent_accounts = accounts;
         }
         if let Some(active) = active {
             s.active_agents = active;
         }
-        Ok(quota_changed)
+        Ok(())
     })
 }
 
@@ -299,13 +364,23 @@ pub fn sync_settings(
     store: State<'_, crate::store::Store>,
     awake: State<'_, crate::status::Awake>,
 ) -> Result<()> {
-    let quota = apply(&path, &store)?;
-    awake.set(store.read(|d| d.settings.keep_awake));
-    match quota {
-        Some(true) => crate::quota::claude_quota_enable(store, path),
-        Some(false) => crate::quota::claude_quota_disable(store, path),
-        None => Ok(()),
+    apply(&path, &store)?;
+    awake.set(keep_awake(&path));
+    let on = quota_tracking(&path);
+    let before = QUOTA_APPLIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .replace(on);
+    let done = match before {
+        Some(was) if was != on && on => crate::quota::claude_quota_enable(store, path),
+        Some(was) if was != on => crate::quota::claude_quota_disable(store, path),
+        _ => Ok(()),
+    };
+    // Failed: tried again at the next change of the file.
+    if done.is_err() {
+        *QUOTA_APPLIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = before;
     }
+    done
 }
 
 /// `keybindings.json`, beside settings.json: the user's shortcuts, as VS Code's file
@@ -478,28 +553,34 @@ mod tests {
     #[test]
     fn moves_ava_json_settings_into_settings_json_then_follows_the_file() {
         let dir = std::env::temp_dir().join(format!("ava-settings-{}", uuid::Uuid::new_v4()));
+        // An ava.json from before: keep awake and quota tracking as its own fields.
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("ava.json"),
+            r#"{"settings":{"keep_awake":"on","claude_quota_off":true}}"#,
+        )
+        .unwrap();
         let store = crate::store::Store::open(dir.join("ava.json")).unwrap();
-        store
-            .write(|d| {
-                d.settings.keep_awake = crate::status::KeepAwake::On;
-                d.settings.claude_quota_off = true;
-                Ok(())
-            })
-            .unwrap();
         let path = SettingsPath(dir.join("settings.json"));
-        assert_eq!(migrate(&path, &store), Some(crate::status::KeepAwake::On));
+        assert_eq!(migrate(&path, &store), crate::status::KeepAwake::On);
         let values = read(&path.0).unwrap().unwrap();
         assert_eq!(values[KEEP_AWAKE], json!("on"));
         assert_eq!(values[QUOTA], json!(false));
         assert_eq!(values[ACCOUNTS], json!([]));
+        // Moved: ava.json no longer has them, and the file is the only copy.
+        assert!(store.read(|d| d.settings.extra.is_empty()));
         // Edited by hand: the file wins.
         let mut values = values;
         values.insert(KEEP_AWAKE.into(), json!("agent"));
         values.insert(QUOTA.into(), json!(true));
         write(&path.0, &values).unwrap();
-        assert_eq!(apply(&path, &store).unwrap(), Some(true));
-        assert_eq!(store.read(|d| d.settings.keep_awake), crate::status::KeepAwake::Agent);
-        assert!(!store.read(|d| d.settings.claude_quota_off));
+        assert_eq!(keep_awake(&path), crate::status::KeepAwake::Agent);
+        assert!(quota_tracking(&path));
+        // A second launch moves nothing back.
+        values.remove(KEEP_AWAKE);
+        write(&path.0, &values).unwrap();
+        assert_eq!(migrate(&path, &store), crate::status::KeepAwake::Off);
+        assert!(!read(&path.0).unwrap().unwrap().contains_key(KEEP_AWAKE));
         fs::remove_dir_all(&dir).unwrap();
     }
 

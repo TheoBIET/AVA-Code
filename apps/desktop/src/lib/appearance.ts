@@ -309,12 +309,60 @@ async function setScale(scale: number) {
   document.documentElement.style.setProperty('zoom', String(scale));
 }
 
+/** How Markdown files open in the Code tab: `split` (source and preview), `code` or `preview`. */
+export const MARKDOWN_VIEW_KEY = 'markdown.view';
+
+/** The columns the board's list shows, in their order: ids of `TaskList`'s columns. */
+export const TASK_LIST_COLUMNS_KEY = 'tasks.listColumns';
+
+/**
+ * Preferences this Mac's localStorage held before settings.json had them: moved once, at the first read of the file
+ * (unless the file has its own value already), then taken out of localStorage.
+ */
+const FROM_LOCAL_STORAGE: { from: string; to: string; value: (text: string) => unknown }[] = [
+  {
+    from: 'ava.markdown.mode',
+    to: MARKDOWN_VIEW_KEY,
+    value: (text) => (text === 'code' || text === 'preview' || text === 'split' ? text : undefined),
+  },
+  {
+    from: 'taskList.columns',
+    to: TASK_LIST_COLUMNS_KEY,
+    value: (text) => {
+      const list: unknown = JSON.parse(text);
+      return Array.isArray(list) ? list.filter((id) => typeof id === 'string') : undefined;
+    },
+  },
+  { from: 'ava.simulator.device', to: 'simulator.device', value: (text) => text || undefined },
+];
+
+async function moveFromLocalStorage(file: SettingsFile): Promise<SettingsFile> {
+  let current = file;
+  // Without a file, its values are the defaults: a value moved is the user's own.
+  const fresh = file.modified === 0;
+  for (const { from, to, value } of FROM_LOCAL_STORAGE) {
+    const text = localStorage.getItem(from);
+    if (text === null) continue;
+    let next: unknown;
+    try {
+      next = value(text);
+    } catch {
+      // A broken value is not moved.
+    }
+    if (next !== undefined && (fresh || !(to in current.values))) current = await api.setSetting(to, next);
+    localStorage.removeItem(from);
+  }
+  return current;
+}
+
 /** Reads settings.json again, if it changed since the last read. */
 export async function loadSettings() {
   try {
-    const file = await api.settingsFile();
+    let file = await api.settingsFile();
     const before = state.file;
     if (before && file.modified === before.modified && file.error === before.error) return;
+    // Never written over while it does not parse.
+    if (!before && !file.error) file = await moveFromLocalStorage(file);
     publish({ file, appearance: file.error ? state.appearance : parse(file.values) });
     // Keep awake, quota tracking and agent accounts follow the file too.
     if (before && !file.error) void api.syncSettings().catch(() => {});
