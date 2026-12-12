@@ -16,6 +16,7 @@ import {
 import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } from 'react';
 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
+import { parseConflicts } from '@/lib/conflicts';
 import { baseName } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { MACHINE } from '@/lib/platform';
@@ -158,6 +159,27 @@ export function SourceControl({
       () => api.scmUnstage(project.id, paths),
       (s) => unstaging(s, paths),
     );
+
+  /** `git add` on conflicted files, after a word when conflict markers are still in them (on disk). */
+  async function markResolved(paths: string[]) {
+    const counts = await Promise.all(
+      paths.map(async (path) => {
+        const file = await api.readFile(project.id, path).catch(() => null);
+        return file?.text ? parseConflicts(file.text).length : 0;
+      }),
+    );
+    const left = counts.reduce((sum, n) => sum + n, 0);
+    if (left > 0) {
+      const one = paths.length === 1 ? paths[0] : null;
+      const choice = await choose({
+        title: `${one ? baseName(one) : `${paths.length} files`} still ${left === 1 ? 'has a conflict' : `have ${left} conflicts`}`,
+        body: 'The conflict markers are still in the saved file: git would commit them as they are.',
+        choices: [{ id: 'stage', label: 'Mark resolved anyway' }],
+      });
+      if (choice !== 'stage') return;
+    }
+    await stage(paths);
+  }
 
   async function discard(changes: ScmChange[]) {
     if (changes.length === 0) return;
@@ -315,7 +337,17 @@ export function SourceControl({
               items={scm.conflicts}
               folded={folded.has('conflicts')}
               onFold={() => fold('conflicts')}
-              actions={null}
+              actions={
+                scm.conflicts.length > 1 ? (
+                  <IconButton
+                    label="Mark all resolved (stage)"
+                    size="sm"
+                    onClick={() => void markResolved(scm.conflicts.map((c) => c.path))}
+                  >
+                    <Check className="size-3.5" />
+                  </IconButton>
+                ) : null
+              }
               row={(change) => (
                 <Row
                   key={change.path}
@@ -323,7 +355,11 @@ export function SourceControl({
                   onOpen={() => onOpenFile(change.path)}
                   onMenu={(e) => onMenu(e, change.path)}
                   actions={
-                    <IconButton label="Mark as resolved (stage)" size="sm" onClick={() => void stage([change.path])}>
+                    <IconButton
+                      label="Mark resolved (stage)"
+                      size="sm"
+                      onClick={() => void markResolved([change.path])}
+                    >
                       <Check className="size-3.5" />
                     </IconButton>
                   }

@@ -20,6 +20,8 @@ import {
   X,
   Pin,
   PinOff,
+  Loader2,
+  Puzzle,
 } from 'lucide-react';
 import {
   type CSSProperties,
@@ -34,6 +36,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
@@ -53,7 +56,10 @@ import {
 import { MARKDOWN_VIEW_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
+import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
+import { parseConflicts, resolveAll } from '@/lib/conflicts';
+import { goToConflict } from '@/lib/conflictView';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
@@ -61,7 +67,16 @@ import { baseName, formatBytes } from '@/lib/format';
 import type { GhostSource } from '@/lib/ghostText';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { languageName } from '@/lib/languages';
-import { type LspSession, setLspOpener } from '@/lib/lsp';
+import {
+  dismissInstall,
+  installServer,
+  installState,
+  installsChanged,
+  isDismissed,
+  type LspSession,
+  onInstalls,
+  setLspOpener,
+} from '@/lib/lsp';
 import {
   browserGo,
   ideAtMention,
@@ -74,12 +89,14 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
+import { notify } from '@/lib/notify';
 import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { agentName } from '@/lib/shared';
+import { focusedEditor } from '@/lib/symbols';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -93,6 +110,7 @@ import {
   type SplitDirection,
 } from '@/lib/useEditor';
 import { useMemberBot } from '@/lib/workforce';
+import { setEditTarget } from '@/lib/workspaceEdit';
 
 import { AgentMark } from './AgentMark';
 import { AvaPet } from './ava/AvaPet';
@@ -207,6 +225,26 @@ export function CodeView({
     });
     return () => setLspOpener(null);
   }, [visible, root, editor]);
+  // A server's edit of other files (a quick fix, organize imports): open tabs change in place, unsaved work kept;
+  // the rest on disk.
+  const buffersNow = useRef(buffers);
+  buffersNow.current = buffers;
+  useEffect(() => {
+    if (!visible || !root) return undefined;
+    const relative = (path: string) => (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null);
+    setEditTarget({
+      text: (path) => {
+        const rel = relative(path);
+        return rel === null ? null : (buffersNow.current.get(rel)?.text ?? null);
+      },
+      setText: (path, text) => {
+        const rel = relative(path);
+        if (rel !== null) editor.edit(rel, text);
+      },
+      apply: (operations) => api.lspApplyEdit(project.id, operations),
+    });
+    return () => setEditTarget(null);
+  }, [visible, root, editor, project.id]);
   useEffect(() => {
     if (!visible || !root) return undefined;
     return onIdeOpenFile((path) => {
@@ -376,9 +414,45 @@ export function CodeView({
       'splitRight',
       'splitDown',
       'sendToClaude',
+      'quickFix',
+      'organizeImports',
+      'fixAll',
+      'nextConflict',
+      'previousConflict',
+      'acceptAllCurrent',
+      'acceptAllIncoming',
     ],
     (id) => {
       if (!visible) return;
+      if (id === 'nextConflict' || id === 'previousConflict') {
+        const view = focusedEditor();
+        if (view && fileActive && !goToConflict(view, id === 'nextConflict' ? 1 : -1)) {
+          notify.info('No merge conflicts', 'This file has no conflict markers left.');
+        }
+        return;
+      }
+      if ((id === 'acceptAllCurrent' || id === 'acceptAllIncoming') && active && fileActive) {
+        const text = buffers.get(active)?.text;
+        if (text != null) editor.edit(active, resolveAll(text, id === 'acceptAllCurrent' ? 'current' : 'incoming'));
+        return;
+      }
+      if (id === 'quickFix' || id === 'organizeImports' || id === 'fixAll') {
+        const view = focusedEditor();
+        if (!view || !fileActive) return;
+        if (id === 'quickFix') {
+          openCodeActions(view);
+          return;
+        }
+        const [kind, label] =
+          id === 'organizeImports'
+            ? ['source.organizeImports', 'imports to organize']
+            : ['source.fixAll', 'problems to fix'];
+        void runSourceAction(view, kind).then(
+          (ran) => !ran && notify.info(`No ${label}`, 'The language server has nothing to do in this file.'),
+          (error: unknown) => notify.error('Couldn’t run the action', error),
+        );
+        return;
+      }
       if (id === 'sendToClaude' && active && fileActive) {
         const filePath = `${root}/${active}`;
         const lines = lastSelection.current?.filePath === filePath ? lastSelection.current.lines : null;
@@ -655,6 +729,9 @@ export function CodeView({
   }
 
   const buffer = active ? buffers.get(active) : undefined;
+  // The open file's merge conflicts, counted in the status bar.
+  const bufferText = buffer?.text ?? null;
+  const conflictCount = useMemo(() => (bufferText ? parseConflicts(bufferText).length : 0), [bufferText]);
   const saved = buffer?.saved;
   const [lint, setLint] = useState<{ path: string; result: LintResult; running: boolean } | null>(null);
 
@@ -1099,7 +1176,7 @@ export function CodeView({
       {/* The file's state joins the window's quiet status line, as in the editors people know. */}
       {visible && active && buffer?.text !== null && buffer && (
         <StatusBarSlot>
-          <span className="flex min-w-0 items-center gap-3 px-1.5 whitespace-nowrap tabular-nums">
+          <span className="flex min-w-0 items-center gap-3 overflow-hidden px-1.5 whitespace-nowrap tabular-nums">
             {/* Saved is the quiet default; only unsaved changes say so. */}
             {dirty(buffer) && <span>Unsaved changes</span>}
             {editor.error && <span className="text-danger">{editor.error}</span>}
@@ -1113,6 +1190,16 @@ export function CodeView({
                 {formatError}
               </button>
             )}
+            {conflictCount > 0 && (
+              <button
+                type="button"
+                title="Go to the next merge conflict (⌥F7)"
+                onClick={() => runCommand('nextConflict')}
+                className="text-warning hover:underline"
+              >
+                {conflictCount === 1 ? '1 merge conflict' : `${conflictCount} merge conflicts`}
+              </button>
+            )}
             {many && <span>Group {focus + 1}</span>}
             {cursor && <span>{`Ln ${cursor.line}, Col ${cursor.column}`}</span>}
             {indents.get(active) && (
@@ -1120,10 +1207,7 @@ export function CodeView({
             )}
             {/* The finer details wait for a wide window: the line stays one line. */}
             <span className="hidden items-center gap-3 min-[1280px]:flex">
-              <ServerStatus
-                session={servers.get(active)}
-                onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
-              />
+              <ServerStatus session={servers.get(active)} />
               {buffer.encoding && (
                 <StatusSelect
                   label="Encoding, applied at the next save"
@@ -1610,6 +1694,15 @@ function FileBody({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
   const parts = path.split('/');
+  // The file's language server, for the notice offering to install a missing one.
+  const [server, setServer] = useState<LspSession | null>(null);
+  const onServer = useCallback(
+    (session: LspSession) => {
+      setServer(session);
+      onLsp(session);
+    },
+    [onLsp],
+  );
   // The proposal under review, answered as a whole from the path's row.
   const proposalView = useRef<EditorView | null>(null);
   const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
@@ -1652,6 +1745,7 @@ function FileBody({
           </span>
         )}
       </nav>
+      {server?.kind === 'missing' && buffer?.text != null && <ServerNotice session={server} />}
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
       {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
       {buffer && (buffer.binary || buffer.tooLarge) && isImage(path) && (
@@ -1692,7 +1786,7 @@ function FileBody({
               complete={complete}
               onInlineEdit={onInlineEdit}
               lsp={projectId}
-              onLsp={onLsp}
+              onLsp={onServer}
               options={options}
               editorConfig={editorConfig}
               git={git}
@@ -2307,30 +2401,102 @@ function ImagePreview({ projectId, path }: { projectId: string; path: string }) 
   );
 }
 
-/** The file's language server in the status bar: its name, or a button that installs the missing one. */
-function ServerStatus({
-  session,
-  onInstall,
-}: {
-  session: LspSession | undefined;
-  onInstall: (name: string, install: string) => void;
-}) {
+/** Where the install of a language's server is, and whether its notice was put away: follows every step. */
+function useInstall(language: string | null) {
+  useSyncExternalStore(onInstalls, installsChanged);
+  const install = language ? installState(language) : undefined;
+  return {
+    state: install?.state ?? null,
+    message: install?.message ?? '',
+    dismissed: language ? isDismissed(language) : false,
+  };
+}
+
+/**
+ * A file whose language server is missing: a quiet line over the code offering to install it into AVA's own folder,
+ * never a modal. Its progress and failures show in place; "Not now" puts it away until AVA restarts.
+ */
+function ServerNotice({ session }: { session: Extract<LspSession, { kind: 'missing' }> }) {
+  const install = useInstall(session.language);
+  if (install.state === 'done' || (install.dismissed && install.state !== 'running')) return null;
+  const blocked = session.plan.blocked;
+  return (
+    <div
+      role="status"
+      className="flex h-8 shrink-0 items-center gap-2 border-y border-border bg-plate-2 px-4 text-xs text-muted"
+    >
+      {install.state === 'running' ? (
+        <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-text motion-reduce:animate-none" />
+      ) : (
+        <Puzzle className={`size-3.5 shrink-0 ${install.state === 'failed' ? 'text-danger' : 'text-faint'}`} />
+      )}
+      <span className={`min-w-0 flex-1 truncate ${install.state === 'failed' ? 'text-danger' : ''}`}>
+        {noticeText(session, install)}
+      </span>
+      {install.state !== 'running' && !blocked && (
+        <Button
+          className="h-6 px-2 text-xs"
+          title={`Installs into AVA’s own folder, not globally (${session.plan.how})`}
+          onClick={() => void installServer(session.language, session.name)}
+        >
+          {install.state === 'failed' ? 'Retry' : 'Install'}
+        </Button>
+      )}
+      {install.state !== 'running' && (
+        <Button
+          variant="ghost"
+          className="h-6 px-2 text-xs"
+          title={`Turn it off for good in settings.json: "languageServers.${session.language}": false`}
+          onClick={() => dismissInstall(session.language)}
+        >
+          Not now
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function noticeText(
+  session: Extract<LspSession, { kind: 'missing' }>,
+  install: { state: string | null; message: string },
+) {
+  if (install.state === 'running') return install.message;
+  if (install.state === 'failed') return `Couldn’t install ${session.name}: ${install.message}`;
+  if (session.plan.blocked) return `No ${session.label} language server. ${session.plan.blocked}`;
+  return `No ${session.label} language server: install ${session.name} for completions, problems and quick fixes.`;
+}
+
+/** The file's language server in the status bar: its name, its install as it runs, or a button that installs it. */
+function ServerStatus({ session }: { session: LspSession | undefined }) {
+  const install = useInstall(session?.kind === 'missing' ? session.language : null);
   if (session?.kind === 'ready') {
     return (
-      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename">
+      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename, ⌘. for quick fixes">
         {session.name}
       </span>
     );
   }
+  if (session?.kind === 'off') {
+    return <span title={`Turned off in settings.json (languageServers)`}>{session.label}: no server</span>;
+  }
   if (session?.kind !== 'missing') return null;
+  if (install.state === 'running') {
+    return (
+      <span className="flex items-center gap-1.5" title={install.message}>
+        <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
+        Installing {session.name}
+      </span>
+    );
+  }
+  if (session.plan.blocked) return <span title={session.plan.blocked}>No {session.name}</span>;
   return (
     <button
       type="button"
-      title={`No ${session.name} on this ${MACHINE}: runs “${session.install}” in a terminal; reopen the file after`}
-      onClick={() => onInstall(session.name, session.install)}
-      className="text-accent-text hover:underline"
+      title={`No ${session.name} on this ${MACHINE}: installs it into AVA’s own folder (${session.plan.how})`}
+      onClick={() => void installServer(session.language, session.name)}
+      className={`hover:underline ${install.state === 'failed' ? 'text-danger' : 'text-accent-text'}`}
     >
-      Install {session.name}
+      {install.state === 'failed' ? `Retry installing ${session.name}` : `Install ${session.name}`}
     </button>
   );
 }

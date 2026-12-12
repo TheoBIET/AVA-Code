@@ -37,6 +37,8 @@ mod launch;
 mod lint;
 mod logging;
 mod lsp;
+mod lsp_edits;
+mod lsp_servers;
 mod macos_permissions;
 mod manifest;
 mod mcp;
@@ -617,6 +619,8 @@ pub fn run() {
             lsp::lsp_start,
             lsp::lsp_send,
             lsp::lsp_stop,
+            lsp::lsp_install,
+            lsp_edits::lsp_apply_edit,
             scm::scm_status,
             scm::scm_stage,
             scm::scm_unstage,

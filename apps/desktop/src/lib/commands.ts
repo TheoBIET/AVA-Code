@@ -73,6 +73,13 @@ export type CommandId =
   | 'save'
   | 'saveAll'
   | 'formatDocument'
+  | 'quickFix'
+  | 'organizeImports'
+  | 'fixAll'
+  | 'nextConflict'
+  | 'previousConflict'
+  | 'acceptAllCurrent'
+  | 'acceptAllIncoming'
   | 'toggleWordWrap'
   | 'reopenClosedEditor'
   | 'navigateBack'
@@ -215,6 +222,13 @@ export const COMMANDS: Command[] = [
   { id: 'save', label: 'Save', group: 'Editor', keys: ['mod+s'] },
   { id: 'saveAll', label: 'Save all', group: 'Editor', keys: ['mod+alt+s'] },
   { id: 'formatDocument', label: 'Format document', group: 'Editor', keys: ['alt+shift+f'] },
+  { id: 'quickFix', label: 'Quick fix and refactor…', group: 'Editor', keys: ['mod+.'] },
+  { id: 'organizeImports', label: 'Organize imports', group: 'Editor', keys: ['alt+shift+o'] },
+  { id: 'fixAll', label: 'Fix all auto-fixable problems', group: 'Editor', keys: [] },
+  { id: 'nextConflict', label: 'Go to the next merge conflict', group: 'Editor', keys: ['alt+f7'] },
+  { id: 'previousConflict', label: 'Go to the previous merge conflict', group: 'Editor', keys: ['alt+shift+f7'] },
+  { id: 'acceptAllCurrent', label: 'Merge conflicts: accept all current', group: 'Editor', keys: [] },
+  { id: 'acceptAllIncoming', label: 'Merge conflicts: accept all incoming', group: 'Editor', keys: [] },
   { id: 'toggleWordWrap', label: 'Turn word wrap on or off', group: 'Editor', keys: ['alt+z'] },
   { id: 'reopenClosedEditor', label: 'Reopen closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },

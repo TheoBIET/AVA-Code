@@ -53,7 +53,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   set-up: the Webapp in place of the old dashboard, `src-tauri/hermes/SOUL.md` and the first meeting
   `src-tauri/hermes/BOOTSTRAP.md`, clutter off, the GitHub CLI), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
-  discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
+  discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`), `lsp_servers.rs`: which server serves
+  a language and installing a missing one into the app data's `servers/`, `lsp_edits.rs`: a server's edits to files no
+  editor holds,
   `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
   the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id

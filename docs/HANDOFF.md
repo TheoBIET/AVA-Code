@@ -4,6 +4,26 @@
 
 ### Latest (December 2026)
 
+- Code tab, "Switch from VS Code" tier 1 (first share). **Language servers**: `lsp_servers.rs` knows TypeScript/JS,
+  Rust, Python, Go, HTML, CSS/SCSS/Less, JSON (SchemaStore's catalog as `json.schemas`, cached a week in `servers/`),
+  YAML (its schema store), PHP (intelephense), C/C++ (clangd, the Command Line Tools' one first), Java (jdtls) and C#
+  (csharp-ls). Order: the project's `node_modules/.bin`, the PATH, then AVA's `servers/` in the app data. A missing one
+  shows a quiet line over the file and in the status bar; Install puts it in `servers/` (npm packages with the Mac's
+  npm, rust-analyzer and clangd from their GitHub releases checked against GitHub's sha256 `digest`, jdtls's tarball
+  against Eclipse's `.sha256`, `go install` / `dotnet tool install` when those exist), `ava://lsp-install` follows it and
+  the open files join the server without reopening. `"languageServers.<language>": false` in settings.json turns one
+  off. `lib/lsp.ts` answers the server requests CodeMirror's client refuses (`workspace/configuration`, `applyEdit`,
+  folders, registrations). **Code actions** (`lib/codeActions.ts`): a lightbulb on the cursor's line, ⌘. for the menu
+  (arrows, Enter, Escape), "Quick fix…" in a problem's hover, Organize imports (⌥⇧O) and Fix all in the palette;
+  resolve and `executeCommand` round trips. `lib/workspaceEdit.ts` applies an edit: files in a view change there, open
+  tabs in their buffer, the rest on disk (`lsp_apply_edit`, inside the project only, deletes to the Trash).
+  Completions make the server's `additionalTextEdits` (auto-imports), resolved on accept (`lib/completion.ts`).
+  **Merge conflicts** (`lib/conflicts.ts`, `lib/conflictView.ts`): each side tinted, Accept current · incoming · both
+  (· base for diff3) · Compare above each conflict, ⌥F7 / ⌥⇧F7 to move between them, "Accept all current/incoming"
+  in the palette, a count in the status bar; Source control's "Mark resolved" warns when markers are still saved.
+  Left for a next pass: git hunks (stage or revert a hunk from the gutter), file history and line history, a 3-way merge
+  view, F2 rename through `applyWorkspaceEdit` (CodeMirror's still applies to open files only), an editor view for
+  server-pushed `window/showMessageRequest` choices.
 - Agents keep the projects folder clean: `agent_command` (terminal.rs, so terminals and chats) tells every Claude Code
   and Codex AVA starts, through `sessions::placement_rule`, to make worktrees only in `~/ava/sessions/<folder>/<name>`
   and put screenshots and scratch files in `~/ava/var/<folder>/` (the ava-board skill says it too). Worktrees already
