@@ -163,6 +163,39 @@ fn save_window_soon(app: tauri::AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// AVA's own window grounds (`--ava-window` in `packages/theme/themes.css`), light and dark.
+const CANVAS_LIGHT: (u8, u8, u8) = (0xf1, 0xf2, 0xf4);
+const CANVAS_DARK: (u8, u8, u8) = (0x0f, 0x10, 0x13);
+
+/// Whether the theme settings.json shows is a dark one: `theme`, or with `system`, `theme.dark` or `theme.light`
+/// as macOS is. The light themes say so in their id.
+fn dark_canvas(theme: Option<&str>, light: Option<&str>, dark: Option<&str>, system_dark: bool) -> bool {
+    let id = match theme.unwrap_or("system") {
+        "system" if system_dark => dark.unwrap_or("dark"),
+        "system" => light.unwrap_or("light"),
+        id => id,
+    };
+    !(id.contains("light") || id.contains("latte"))
+}
+
+/// The window opens on the theme's ground rather than the webview's white, before the page (and its launch screen,
+/// AVA alone) paints.
+fn launch_canvas(app: &tauri::App, settings: &std::path::PathBuf) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let text = |key: &str| user_settings::value(settings, key).and_then(|v| v.as_str().map(str::to_owned));
+    let system_dark = main.theme().is_ok_and(|t| t == tauri::Theme::Dark);
+    let dark = dark_canvas(
+        text("theme").as_deref(),
+        text("theme.light").as_deref(),
+        text("theme.dark").as_deref(),
+        system_dark,
+    );
+    let (r, g, b) = if dark { CANVAS_DARK } else { CANVAS_LIGHT };
+    let _ = main.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -181,7 +214,7 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED
                         | tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
-                // The desktop pet keeps its own place, by its corner, in ava.json.
+                // The desktop companion covers a screen's work area, set each time it shows.
                 .with_denylist(&[pets::WINDOW])
                 .build(),
         )
@@ -189,9 +222,6 @@ pub fn run() {
         // never gets to save on close.
         .on_window_event(|window, event| {
             if window.label() == pets::WINDOW {
-                if let tauri::WindowEvent::Moved(at) = event {
-                    pets::companion_moved(window, *at);
-                }
                 return;
             }
             // The pet does not outlive the app's window.
@@ -214,6 +244,7 @@ pub fn run() {
         .setup(|app| {
             std::thread::spawn(ava_skills::refresh);
             let dir = app.path().app_data_dir()?;
+            launch_canvas(app, &dir.join("settings.json"));
             let store = store::Store::open(dir.join("ava.json"))?;
             let settings = user_settings::SettingsPath(dir.join("settings.json"));
             // Keep awake, quota tracking and agent accounts live in settings.json: moved there once, then read.
@@ -289,6 +320,7 @@ pub fn run() {
             pets::pet_for,
             pets::track_companion_time,
             pets::companion_window,
+            pets::companion_hit,
             app_icon::set_app_icon,
             app_icon::icon_backgrounds,
             app_icon::delete_icon_background,
@@ -614,4 +646,29 @@ pub fn run() {
                 ide.stop();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dark_canvas;
+
+    #[test]
+    fn the_window_opens_on_the_shown_theme_ground() {
+        assert!(dark_canvas(None, None, None, true));
+        assert!(!dark_canvas(None, None, None, false));
+        assert!(!dark_canvas(Some("github-light"), None, None, true));
+        assert!(dark_canvas(Some("dracula"), None, None, false));
+        assert!(!dark_canvas(
+            Some("system"),
+            Some("catppuccin-latte"),
+            Some("nord"),
+            false
+        ));
+        assert!(dark_canvas(
+            Some("system"),
+            Some("catppuccin-latte"),
+            Some("nord"),
+            true
+        ));
+    }
 }

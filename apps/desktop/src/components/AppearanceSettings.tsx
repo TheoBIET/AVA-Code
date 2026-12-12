@@ -34,7 +34,7 @@ import { isMac, SYSTEM } from '@/lib/platform';
 
 import { AppIconBuilder } from './AppIconBuilder';
 import { AvaIconImage, ChoiceImage, IconChoice } from './AppIconImage';
-import { AvaBot } from './AvaBot';
+import { AvaRig } from './ava/AvaRig';
 import { FontPicker } from './FontPicker';
 import { Card, Row, Section, Stepper, Toggle } from './SettingsParts';
 import { type TabOption, Tabs } from './Tabs';
@@ -609,7 +609,7 @@ function GeneratedIcons({
             // Where the new icon will land, AVA thinking while Codex draws.
             <div role="status" className="mx-auto flex w-[72px] flex-col items-center gap-1.5 text-xs text-faint">
               <span className="grid size-16 place-items-center rounded-[15px] bg-plate-2 shadow-[inset_0_0_0_1px_var(--color-border)]">
-                <AvaBot animation="thinking" size={44} />
+                <AvaRig size={44} mood="thinking" interactive={false} />
               </span>
               Drawing…
             </div>

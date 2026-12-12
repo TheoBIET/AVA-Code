@@ -7,10 +7,13 @@ import { api, type Bot, errorMessage, type Pet, type Project } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import {
+  AVA_COMPANION,
   COMPANION_ENABLED_KEY,
   COMPANION_ROAM_KEY,
   COMPANION_SIZE_KEY,
   COMPANION_SIZES,
+  companionName,
+  companionSlug,
   installPet,
   petName,
   setCompanionPet,
@@ -23,6 +26,7 @@ import {
 import { FILE_MANAGER } from '@/lib/platform';
 import { botOf, useBots } from '@/lib/workforce';
 
+import { AvaRig } from '../ava/AvaRig';
 import { Card, Row, Section, Stepper, Toggle } from '../SettingsParts';
 import { Skeleton } from '../Skeleton';
 import { Tabs } from '../Tabs';
@@ -33,7 +37,7 @@ import { PetSprite } from './PetSprite';
 type Shelf = 'installed' | 'favourites' | 'browse';
 
 /**
- * Settings › Companion: the pet in the corner, a gallery of the pets installed for Codex (`~/.codex/pets`) and of
+ * Settings › Companion: the companion in the corner (AVA, or a pet), a gallery of the pets installed for Codex (`~/.codex/pets`) and of
  * petdex.dev's catalogue, and the pets each agent got. Starred pets are the ones agents and sessions draw theirs from.
  */
 export function CompanionSettings({ projects }: { projects: Project[] }) {
@@ -50,7 +54,7 @@ export function CompanionSettings({ projects }: { projects: Project[] }) {
 
   return (
     <>
-      <Hero pets={pets} chosen={companion?.pet ?? null} />
+      <Hero pets={pets} chosen={companion ? companionSlug(companion) : null} />
 
       <Section
         title="Pets"
@@ -102,28 +106,35 @@ function emptyLine(shelf: Shelf, query: string, installed: number): string {
   return shelf === 'favourites' ? 'No favourite yet. Star a pet to add it.' : 'No pet yet.';
 }
 
-/** The companion in the corner: big and moving, with its switch and its size. */
+/** The companion in the corner: big and moving, AVA or the pet, with its switch and its size. */
 function Hero({ pets, chosen }: { pets: Pet[] | null; chosen: string | null }) {
   const { enabled, size, roam } = useCompanionSettings();
   const pet = pets?.find((p) => p.slug === chosen);
+  const ava = chosen === AVA_COMPANION;
+  let detail = pet?.description || 'It sits in the corner and reacts to what your agents do. Pick one below.';
+  if (ava) {
+    detail =
+      'AVA as you dressed it in Appearance. Click it, pet it, pick it up and drop it; it naps when you are away.';
+  }
   return (
     <div className="flex flex-wrap items-stretch gap-4">
       <div className="flex min-w-72 flex-1 items-center gap-5 rounded-lg border border-border bg-window/60 px-5 py-4">
         <span className="grid size-32 shrink-0 place-items-center">
-          {chosen ? (
-            <PetSprite slug={chosen} name={pet?.displayName} size={120} />
-          ) : (
-            <PawPrint className="size-10 text-faint" />
-          )}
+          {ava && <AvaRig size={104} label="AVA, your companion" />}
+          {!ava && chosen && <PetSprite slug={chosen} name={pet?.displayName} size={120} />}
+          {!chosen && <PawPrint className="size-10 text-faint" />}
         </span>
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col items-start gap-1">
           <span className="text-xs text-muted">Your companion</span>
           <span className="truncate text-xl font-semibold tracking-tight">
-            {chosen ? petName(pets, chosen) : 'None yet'}
+            {chosen ? companionName(pets, chosen) : 'None yet'}
           </span>
-          <span className="line-clamp-2 text-[13px] text-muted">
-            {pet?.description || 'It sits in the corner and reacts to what your agents do. Pick one below.'}
-          </span>
+          <span className="line-clamp-2 text-[13px] text-muted">{detail}</span>
+          {chosen && !ava && (
+            <Button className="mt-1.5 h-7 px-2 text-xs" onClick={() => void setCompanionPet(AVA_COMPANION)}>
+              Make AVA your companion
+            </Button>
+          )}
         </div>
       </div>
       <div className="min-w-72 flex-1">
@@ -135,7 +146,10 @@ function Hero({ pets, chosen }: { pets: Pet[] | null; chosen: string | null }) {
               onChange={(on) => void setSetting(COMPANION_ENABLED_KEY, on)}
             />
           </Row>
-          <Row label="Roam the desktop" detail="Out of AVA’s window, above every app. Drag it anywhere.">
+          <Row
+            label="Roam the desktop"
+            detail="Out of AVA’s window, above every app, on the Dock’s line. Drop it anywhere."
+          >
             <Toggle label="Roam the desktop" on={roam} onChange={(on) => void setSetting(COMPANION_ROAM_KEY, on)} />
           </Row>
           <Row label="Size" detail="Its height on screen.">

@@ -53,7 +53,7 @@ import {
   useEveryone,
   useTaskAssignees,
 } from './Assignees';
-import { AvaBot } from './AvaBot';
+import { AvaRig } from './ava/AvaRig';
 import { GitHubMark } from './GitHubMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
@@ -372,7 +372,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
       })}
       {groups.length === 0 && (
         <div className="flex flex-col items-center gap-3 py-14 text-muted">
-          <AvaBot animation="look" size={56} />
+          <AvaRig size={56} />
           No task matches these filters.
         </div>
       )}

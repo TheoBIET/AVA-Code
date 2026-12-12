@@ -253,22 +253,34 @@ export function useInstalledPets(): { pets: Pet[] | null; reload: () => void } {
   return { pets, reload: reloadInstalledPets };
 }
 
-// The desktop pet ------------------------------------------------------------------------------------------------
+// The desktop companion -----------------------------------------------------------------------------------------
+
+/** The companion that is AVA itself, in place of a pet: the default, when no pet is chosen. */
+export const AVA_COMPANION = 'ava';
+
+/** The companion shown: the chosen pet, or AVA. */
+export function companionSlug(companion: Companion | null): string {
+  return companion?.pet ?? AVA_COMPANION;
+}
+
+/** A companion's name: AVA, or the pet's. */
+export function companionName(pets: Pet[] | null, slug: string): string {
+  return slug === AVA_COMPANION ? 'AVA' : petName(pets, slug);
+}
 
 /**
- * The desktop pet is a window of its own (`CompanionWindow`) that only draws: the app's window works out what it shows
- * and sends it there, and the pet sends back what the user asks of it.
+ * The desktop companion is a window of its own (`CompanionWindow`) over a screen's whole work area, that only draws:
+ * the app's window works out what it shows and sends it there, and the companion sends back what the user asks of it.
  */
 export type CompanionView = { slug: string; name: string; anim: PetAnim; size: number };
 export type CompanionAction = 'open' | 'hide';
 export const COMPANION_VIEW = 'companion-view';
 export const COMPANION_READY = 'companion-ready';
 export const COMPANION_ACTION = 'companion-action';
-/** From the backend: the cursor is on the pet, or left it. */
-export const COMPANION_HOVER = 'companion-hover';
-/** Its window's label, and the room around the pet in it, in points: the backend lays it out the same (`pets.rs`). */
+/** From the backend: the cursor, anywhere on the companion's screen, in points from its window's top left. */
+export const COMPANION_CURSOR = 'companion-cursor';
+/** Its window's label (`pets.rs`). */
 export const COMPANION_WINDOW = 'companion';
-export const COMPANION_PAD = 8;
 
 /** Asks Settings › Companion to open, from anywhere. */
 export const OPEN_COMPANION = 'ava-open-companion';

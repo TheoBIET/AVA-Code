@@ -1,10 +1,18 @@
 import { ArrowDownRight, ArrowUpRight, Award, Check, Flame, PawPrint, Rocket } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { AGENT_NAMES } from '@/lib/api';
 import { setSetting } from '@/lib/appearance';
 import { formatCost } from '@/lib/format';
-import { companionMood, openCompanionSettings, petName, useCompanion, useInstalledPets } from '@/lib/pets';
+import {
+  AVA_COMPANION,
+  companionMood,
+  companionName,
+  companionSlug,
+  openCompanionSettings,
+  useCompanion,
+  useInstalledPets,
+} from '@/lib/pets';
 import { useSessionStates } from '@/lib/sessionActivity';
 import {
   type Achievement,
@@ -20,7 +28,8 @@ import { localDay } from '@/lib/timeTracking';
 import { useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from '../AgentMark';
-import { AvaBot } from '../AvaBot';
+import { AvaRig } from '../ava/AvaRig';
+import { avaMood, Roamer } from '../ava/Roamer';
 import { AgentTile, STATE_NAMES, greeting, summary } from '../HomeView';
 import { PetSprite } from '../pets/PetSprite';
 import { ROW } from '../Plates';
@@ -123,9 +132,22 @@ function Greeting({ block, projects }: BlockProps) {
     0,
   );
   const next = home?.needs[0];
+  const slot = useRef<HTMLSpanElement>(null);
   return (
-    <div className="flex h-full items-center gap-5 pr-4 pl-1">
-      <AvaBot animation="idle" size={76} follow />
+    <div className="relative flex h-full items-center gap-5 pr-4 pl-1">
+      {/* AVA's place by the greeting: it can be picked up anywhere in the block and falls back onto this line. */}
+      <span ref={slot} className="size-[76px] shrink-0" />
+      <Roamer
+        character={{ slug: AVA_COMPANION, name: 'AVA' }}
+        mood="idle"
+        size={76}
+        avaScale={1}
+        stageClassName="absolute inset-0 z-10"
+        ground={(stage) => groundOf(slot.current, stage)}
+        start={(stage) => leftOf(slot.current, stage)}
+        storeKey="ava.home.spot"
+        label="AVA"
+      />
       <div className="flex min-w-0 flex-col justify-center gap-2.5">
         <h1 className="text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] text-balance">
           {block.title ?? greeting()}
@@ -157,6 +179,18 @@ function Greeting({ block, projects }: BlockProps) {
       </div>
     </div>
   );
+}
+
+/** The bottom of AVA's place by the greeting, in its stage. */
+function groundOf(slot: HTMLElement | null, stage: HTMLElement): number {
+  if (!slot) return stage.clientHeight;
+  return slot.getBoundingClientRect().bottom - stage.getBoundingClientRect().top;
+}
+
+/** The left of AVA's place by the greeting, in its stage. */
+function leftOf(slot: HTMLElement | null, stage: HTMLElement): number {
+  if (!slot) return 0;
+  return slot.getBoundingClientRect().left - stage.getBoundingClientRect().left;
 }
 
 // Today against the goal.
@@ -910,7 +944,7 @@ function Companion() {
   const { pets } = useInstalledPets();
   const members = useMemberStates();
   const sessions = useSessionStates();
-  const slug = companion?.pet ?? null;
+  const slug = companion ? companionSlug(companion) : null;
   const stats = useMemo(() => {
     const time = companion?.time ?? {};
     const of = (day: string) => (slug ? (time[day]?.[slug] ?? 0) : 0);
@@ -936,10 +970,17 @@ function Companion() {
         </span>
       </button>
     );
-  const name = petName(pets, slug);
+  const name = companionName(pets, slug);
+  const mood = companionMood(members, sessions);
   return (
     <div className="flex h-full items-center gap-4">
-      <PetSprite slug={slug} name={name} size={92} anim={companionMood(members, sessions)} />
+      {slug === AVA_COMPANION ? (
+        <span data-no-drag className="grid size-[92px] shrink-0 place-items-center">
+          <AvaRig size={80} mood={avaMood(mood)} label="AVA, your companion" />
+        </span>
+      ) : (
+        <PetSprite slug={slug} name={name} size={92} anim={mood} />
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <Title>
           <button type="button" data-no-drag onClick={openCompanionSettings} className="hover:text-foreground">

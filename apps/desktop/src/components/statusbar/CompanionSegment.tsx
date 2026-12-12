@@ -2,7 +2,10 @@ import { PawPrint } from 'lucide-react';
 
 import { setSetting } from '@/lib/appearance';
 import {
+  AVA_COMPANION,
   COMPANION_ENABLED_KEY,
+  companionName,
+  companionSlug,
   openCompanionSettings,
   petName,
   setCompanionPet,
@@ -14,6 +17,7 @@ import { hoursLabel } from '@/lib/stats';
 import { localDay } from '@/lib/timeTracking';
 
 import { Toggle } from '../AppearanceSettings';
+import { Logo } from '../Logo';
 import { PetSprite } from '../pets/PetSprite';
 import { PanelHeader, Segment } from './Segment';
 
@@ -22,8 +26,8 @@ export function CompanionSegment() {
   const companion = useCompanion();
   const { enabled } = useCompanionSettings();
   const { pets } = useInstalledPets();
-  if (!companion?.pet) return null;
-  const slug = companion.pet;
+  if (!companion) return null;
+  const slug = companionSlug(companion);
   const today = companion.time[localDay()]?.[slug] ?? 0;
 
   return (
@@ -31,10 +35,20 @@ export function CompanionSegment() {
       label="Companion"
       align="right"
       width={300}
-      title={`${petName(pets, slug)}: ${hoursLabel(today)} together today`}
+      title={`${companionName(pets, slug)}: ${hoursLabel(today)} together today`}
       button={
         <>
-          <PetSprite slug={slug} name={petName(pets, slug)} size={18} paused className={enabled ? '' : 'opacity-50'} />
+          {slug === AVA_COMPANION ? (
+            <Logo className={`size-[18px] ${enabled ? '' : 'opacity-50'}`} />
+          ) : (
+            <PetSprite
+              slug={slug}
+              name={petName(pets, slug)}
+              size={18}
+              paused
+              className={enabled ? '' : 'opacity-50'}
+            />
+          )}
           <span className="tabular-nums">{hoursLabel(today)}</span>
         </>
       }
@@ -49,8 +63,17 @@ export function CompanionSegment() {
             />
           </PanelHeader>
           <div className="flex flex-col gap-2 p-3">
-            <span className="text-xs text-muted">Your favourites</span>
+            <span className="text-xs text-muted">AVA and your favourites</span>
             <div className="grid grid-cols-5 gap-1">
+              <button
+                type="button"
+                title="AVA"
+                aria-pressed={slug === AVA_COMPANION}
+                onClick={() => void setCompanionPet(AVA_COMPANION)}
+                className="grid h-12 place-items-center rounded-md hover:bg-hover aria-pressed:bg-active aria-pressed:ring-1 aria-pressed:ring-accent"
+              >
+                <Logo className="size-8" />
+              </button>
               {companion.favourites.map((favourite) => (
                 <button
                   key={favourite}

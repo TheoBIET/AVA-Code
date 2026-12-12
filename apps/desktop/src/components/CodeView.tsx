@@ -94,7 +94,7 @@ import {
 import { useMemberBot } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
-import { AvaBot } from './AvaBot';
+import { AvaRig } from './ava/AvaRig';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
@@ -1784,7 +1784,7 @@ function Empty({ canOpen, items }: { canOpen: boolean; items: MenuItem[] }) {
   return (
     <div className="grid flex-1 place-items-center overflow-y-auto p-6">
       <div className="flex w-full max-w-[340px] flex-col gap-4">
-        <AvaBot animation="sleep" size={56} className="mx-1.5" />
+        <AvaRig size={56} mood="sleep" className="mx-1.5" />
         <p className="px-2.5 text-muted">
           {canOpen
             ? 'Open a file from the explorer, or start something here.'

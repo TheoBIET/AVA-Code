@@ -1808,6 +1808,7 @@ const sampleBackend: Backend = {
   },
   // In a browser there is no desktop: the companion stays in the page.
   companionWindow: async () => {},
+  companionHit: async () => {},
   projectVersions: async () => ['v0.5.0', 'v0.4.0', 'v0.3.2'],
   projectReleases: async (projectId) => {
     await delay();
@@ -3720,7 +3721,7 @@ function folderSlug(name: string): string {
 type PetRow = (typeof INSTALLED_PETS)[number];
 type SamplePets = { installed: PetRow[]; companion: Companion };
 
-/** The demo companion: boba and cache-capy have a month of time behind them. Kept in localStorage. */
+/** The demo companion: AVA, and cache-capy before it, have a month of time behind them. Kept in localStorage. */
 function samplePetState(): SamplePets {
   try {
     const text = localStorage.getItem('ava.sample.companion');
@@ -3738,15 +3739,16 @@ function samplePetState(): SamplePets {
     const date = new Date(Date.now() - ago * 86_400_000);
     const weekend = date.getDay() === 0 || date.getDay() === 6;
     const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    const boba = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
+    const ava = weekend ? (ago % 3) * 900 : 5400 + ((ago * 37) % 7) * 1500;
     const capy = weekend ? 0 : 1200 + ((ago * 53) % 5) * 600;
-    time[day] = { ...(boba > 0 ? { boba } : {}), ...(capy > 0 && ago > 6 ? { 'cache-capy': capy } : {}) };
+    time[day] = { ...(ava > 0 ? { ava } : {}), ...(capy > 0 && ago > 6 ? { 'cache-capy': capy } : {}) };
   }
   return {
     installed: [...INSTALLED_PETS],
     companion: {
       favourites: INSTALLED_PETS.map((r) => r.slug),
-      pet: 'boba',
+      // AVA itself, the default companion.
+      pet: null,
       assigned: {},
       time,
       seeded: true,

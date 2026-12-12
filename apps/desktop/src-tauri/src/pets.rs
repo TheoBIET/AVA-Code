@@ -27,7 +27,7 @@ pub struct Companion {
     /// Starred pets: the ones agents and sessions get theirs from.
     #[serde(default)]
     pub favourites: Vec<String>,
-    /// The main companion.
+    /// The main companion: a pet, or AVA itself (`ava`, and when unset).
     #[serde(default)]
     pub pet: Option<String>,
     /// `<project id>|<agent key>` → pet. The key is `member:<id>` or `session:<path>`.
@@ -39,9 +39,6 @@ pub struct Companion {
     /// Set once the favourites were filled from the Codex pets.
     #[serde(default)]
     pub seeded: bool,
-    /// Where the desktop pet was left: its window's bottom right corner, in logical screen points.
-    #[serde(default)]
-    pub anchor: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -368,10 +365,8 @@ fn seed(c: &mut Companion, installed: &[String]) {
     if c.seeded || installed.is_empty() {
         return;
     }
+    // The companion stays AVA until a pet is chosen.
     c.favourites = installed.to_vec();
-    if c.pet.is_none() {
-        c.pet = installed.first().cloned();
-    }
     c.seeded = true;
 }
 
@@ -512,38 +507,36 @@ pub fn track_companion_time(
     Ok(())
 }
 
-// The desktop pet -----------------------------------------------------------------------------------------------
+// The desktop companion ------------------------------------------------------------------------------------------
 
 /// The companion's own window when it roams the desktop (`companion.roam`): transparent, borderless and above
-/// everything, on every Space. The pet sits in its bottom right corner; the rest lets clicks through.
+/// everything, on every Space, over the whole work area of a screen (the menu bar and the Dock left out), so the
+/// companion can be carried anywhere on it, fall to the Dock's line and walk along it. Clicks go through it except on
+/// the companion, whose box the page reports (`companion_hit`).
 pub const WINDOW: &str = "companion";
-/// The window's width and the room above the pet, in points. `CompanionWindow.tsx` lays the pet out the same way.
-const WINDOW_W: f64 = 280.0;
-const ABOVE: f64 = 84.0;
-const PAD: f64 = 8.0;
-/// The space kept between the pet and the screen's corner the first time.
-const MARGIN: f64 = 16.0;
 
-/// The pet's height in points, read by the cursor watch.
-static PET_SIZE: Mutex<f64> = Mutex::new(96.0);
-/// The anchor as it is now, before it is saved: a size change right after a drag must not jump back.
-static ANCHOR: Mutex<Option<[f64; 2]>> = Mutex::new(None);
+/// Where the companion is in its window, in points, and whether it is held (then the whole window takes the mouse,
+/// so a fast drag never slips off it).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Hit {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    held: bool,
+}
+
+static HIT: Mutex<Option<Hit>> = Mutex::new(None);
 static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn window_size(size: f64) -> (f64, f64) {
-    (WINDOW_W, size + ABOVE + PAD)
+impl Hit {
+    fn takes(&self, x: f64, y: f64) -> bool {
+        self.held || (x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height)
+    }
 }
 
-/// The pet's box in the window, in points: x, y, width, height.
-fn pet_box(size: f64) -> (f64, f64, f64, f64) {
-    let (w, h) = window_size(size);
-    let width = (size * 192.0 / 208.0).round();
-    (w - PAD - width, h - PAD - size, width, size)
-}
-
-/// Bottom right of the screen the main window is on, inside the Dock and the menu bar.
-fn default_anchor(app: &tauri::AppHandle) -> Option<[f64; 2]> {
+/// The work area of the screen AVA's window is on, in logical points: x, y, width, height.
+fn work_area(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)> {
     let main = app.get_webview_window("main");
     let monitor = main
         .as_ref()
@@ -551,26 +544,17 @@ fn default_anchor(app: &tauri::AppHandle) -> Option<[f64; 2]> {
         .or_else(|| app.primary_monitor().ok().flatten())?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    Some([
-        (f64::from(area.position.x) + f64::from(area.size.width)) / scale - MARGIN,
-        (f64::from(area.position.y) + f64::from(area.size.height)) / scale - MARGIN,
-    ])
+    Some((
+        f64::from(area.position.x) / scale,
+        f64::from(area.position.y) / scale,
+        f64::from(area.size.width) / scale,
+        f64::from(area.size.height) / scale,
+    ))
 }
 
-/// Whether a saved anchor is still on a screen (one may have been unplugged since).
-fn on_a_screen(app: &tauri::AppHandle, [x, y]: [f64; 2]) -> bool {
-    app.available_monitors().unwrap_or_default().iter().any(|m| {
-        let scale = m.scale_factor();
-        let (left, top) = (f64::from(m.position().x) / scale, f64::from(m.position().y) / scale);
-        let (width, height) = (f64::from(m.size().width) / scale, f64::from(m.size().height) / scale);
-        x > left + 40.0 && x <= left + width && y > top + 40.0 && y <= top + height
-    })
-}
-
-/// Shows the pet on the desktop at `size` points high, where it was left (bottom right of the screen the first
-/// time), or hides it.
+/// Shows the companion on the desktop, over the work area of the screen AVA's window is on, or hides it.
 #[tauri::command]
-pub fn companion_window(app: tauri::AppHandle, store: State<'_, Store>, show: bool, size: f64) -> Result<()> {
+pub fn companion_window(app: tauri::AppHandle, show: bool) -> Result<()> {
     let existing = app.get_webview_window(WINDOW);
     if !show {
         if let Some(window) = existing {
@@ -578,25 +562,13 @@ pub fn companion_window(app: tauri::AppHandle, store: State<'_, Store>, show: bo
         }
         return Ok(());
     }
-    let size = if size.is_finite() {
-        size.clamp(64.0, 160.0)
-    } else {
-        96.0
-    };
-    *PET_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = size;
-    let (w, h) = window_size(size);
-    let saved = *ANCHOR.lock().unwrap_or_else(|e| e.into_inner());
-    let anchor = saved
-        .or_else(|| store.read(|d| d.companion.anchor))
-        .filter(|a| on_a_screen(&app, *a))
-        .or_else(|| default_anchor(&app))
-        .unwrap_or([w + MARGIN, h + MARGIN]);
+    let (x, y, w, h) = work_area(&app).ok_or("No screen to show the companion on.")?;
     let window = match existing {
         Some(window) => window,
         None => WebviewWindowBuilder::new(&app, WINDOW, WebviewUrl::App("index.html?window=companion".into()))
             .title("Companion")
             .inner_size(w, h)
-            .position(anchor[0] - w, anchor[1] - h)
+            .position(x, y)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -604,7 +576,7 @@ pub fn companion_window(app: tauri::AppHandle, store: State<'_, Store>, show: bo
             .always_on_top(true)
             .visible_on_all_workspaces(true)
             .skip_taskbar(true)
-            // Never the key window: showing the pet must not take the keyboard from what the user types in.
+            // Never the key window: showing the companion must not take the keyboard from what the user types in.
             .focusable(false)
             .focused(false)
             .accept_first_mouse(true)
@@ -614,10 +586,10 @@ pub fn companion_window(app: tauri::AppHandle, store: State<'_, Store>, show: bo
     };
     window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
     window
-        .set_position(LogicalPosition::new(anchor[0] - w, anchor[1] - h))
+        .set_position(LogicalPosition::new(x, y))
         .map_err(|e| e.to_string())?;
     if !window.is_visible().unwrap_or(false) {
-        // Clicks go through until the cursor is on the pet.
+        // Clicks go through until the cursor is on the companion.
         let _ = window.set_ignore_cursor_events(true);
         window.show().map_err(|e| e.to_string())?;
     }
@@ -625,8 +597,22 @@ pub fn companion_window(app: tauri::AppHandle, store: State<'_, Store>, show: bo
     Ok(())
 }
 
-/// Lets clicks through the window except on the pet, and tells the pet when the cursor is on it: a window that
-/// ignores the mouse gets no events, so the cursor is read from the system a few times a second.
+/// Where the companion is in its window, in points, and whether it is held, each time it moves.
+#[tauri::command]
+pub fn companion_hit(x: f64, y: f64, width: f64, height: f64, held: bool) {
+    let hit = [x, y, width, height].iter().all(|v| v.is_finite()).then_some(Hit {
+        x,
+        y,
+        width,
+        height,
+        held,
+    });
+    *HIT.lock().unwrap_or_else(|e| e.into_inner()) = hit;
+}
+
+/// Lets clicks through the window except on the companion, and tells the page where the cursor is (for its eyes and
+/// to know you are there): a window that ignores the mouse gets no events, so the cursor is read from the system a
+/// few times a second.
 fn watch_cursor(app: tauri::AppHandle) {
     use std::sync::atomic::Ordering;
     if WATCHING.swap(true, Ordering::SeqCst) {
@@ -634,56 +620,35 @@ fn watch_cursor(app: tauri::AppHandle) {
     }
     std::thread::spawn(move || {
         let mut over: Option<bool> = None;
+        let mut last: Option<(f64, f64)> = None;
         while let Some(window) = app.get_webview_window(WINDOW) {
             if !window.is_visible().unwrap_or(false) {
                 over = None;
                 std::thread::sleep(Duration::from_millis(400));
                 continue;
             }
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(50));
             let (Ok(cursor), Ok(at), Ok(scale)) =
                 (app.cursor_position(), window.outer_position(), window.scale_factor())
             else {
                 continue;
             };
-            let (x, y, width, height) = pet_box(*PET_SIZE.lock().unwrap_or_else(|e| e.into_inner()));
             let (cx, cy) = (
                 (cursor.x - f64::from(at.x)) / scale,
                 (cursor.y - f64::from(at.y)) / scale,
             );
-            let now = cx >= x && cx < x + width && cy >= y && cy < y + height;
+            let hit = *HIT.lock().unwrap_or_else(|e| e.into_inner());
+            let now = hit.is_some_and(|h| h.takes(cx, cy));
             if over != Some(now) {
                 over = Some(now);
                 let _ = window.set_ignore_cursor_events(!now);
-                let _ = window.emit_to(WINDOW, "companion-hover", now);
+            }
+            if last != Some((cx, cy)) {
+                last = Some((cx, cy));
+                let _ = window.emit_to(WINDOW, "companion-cursor", [cx, cy]);
             }
         }
         WATCHING.store(false, Ordering::SeqCst);
-    });
-}
-
-/// The pet was dragged: its place is kept at once and saved once it stops moving.
-pub fn companion_moved(window: &tauri::Window, at: tauri::PhysicalPosition<i32>) {
-    use std::sync::atomic::Ordering;
-    let (Ok(scale), Ok(size)) = (window.scale_factor(), window.outer_size()) else {
-        return;
-    };
-    let anchor = [
-        (f64::from(at.x) + f64::from(size.width)) / scale,
-        (f64::from(at.y) + f64::from(size.height)) / scale,
-    ];
-    *ANCHOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(anchor);
-    let generation = MOVES.fetch_add(1, Ordering::SeqCst) + 1;
-    let app = window.app_handle().clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(500));
-        if MOVES.load(Ordering::SeqCst) == generation {
-            let store = app.state::<Store>();
-            let _ = store.write(|d| {
-                d.companion.anchor = Some(anchor);
-                Ok(())
-            });
-        }
     });
 }
 
@@ -705,7 +670,7 @@ mod tests {
         assert!(!c.seeded);
         seed(&mut c, &["boba".into(), "boxcat".into()]);
         assert_eq!(c.favourites, ["boba", "boxcat"]);
-        assert_eq!(c.pet.as_deref(), Some("boba"));
+        assert_eq!(c.pet, None);
         c.favourites.clear();
         seed(&mut c, &["boxcat".into()]);
         assert!(c.favourites.is_empty());
@@ -748,11 +713,19 @@ mod tests {
     }
 
     #[test]
-    fn the_pet_sits_in_the_window_bottom_right() {
-        let (w, h) = window_size(96.0);
-        let (x, y, width, height) = pet_box(96.0);
-        assert_eq!((width, height), (89.0, 96.0));
-        assert_eq!((x + width + PAD, y + height + PAD), (w, h));
+    fn the_window_takes_the_mouse_on_the_companion_only() {
+        let hit = Hit {
+            x: 100.0,
+            y: 500.0,
+            width: 80.0,
+            height: 80.0,
+            held: false,
+        };
+        assert!(hit.takes(100.0, 500.0));
+        assert!(hit.takes(179.0, 579.0));
+        assert!(!hit.takes(180.0, 540.0));
+        assert!(!hit.takes(20.0, 20.0));
+        assert!(Hit { held: true, ..hit }.takes(20.0, 20.0));
     }
 
     #[test]

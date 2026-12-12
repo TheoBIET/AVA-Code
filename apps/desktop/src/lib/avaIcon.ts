@@ -336,3 +336,41 @@ export function applyIcon(choice: AppIconChoice) {
   const recipe = avaRecipeOf(choice);
   return showInDock(choiceKey(choice), () => avaPng(recipe));
 }
+
+/** The faces AVA pulls, each as the eyes that draw it in the kit, first found wins. */
+export type AvaExpression =
+  | 'happy'
+  | 'sleepy'
+  | 'sleepyHalf'
+  | 'surprised'
+  | 'heart'
+  | 'star'
+  | 'starry'
+  | 'focused'
+  | 'determined'
+  | 'wink'
+  | 'crying'
+  | 'dizzy'
+  | 'lookLeft'
+  | 'lookUp';
+const EXPRESSION_EYES: Record<AvaExpression, string[]> = {
+  happy: ['eyes-happy'],
+  sleepy: ['eyes-sleepy'],
+  sleepyHalf: ['eyes-sleepy-half'],
+  surprised: ['eyes-surprised'],
+  heart: ['eyes-heart'],
+  star: ['eyes-sparkle'],
+  starry: ['eyes-starry', 'eyes-sparkle'],
+  focused: ['eyes-focused'],
+  determined: ['eyes-determined'],
+  wink: ['eyes-wink'],
+  crying: ['eyes-crying'],
+  dizzy: ['eyes-dizzy'],
+  lookLeft: ['eyes-looking-left'],
+  lookUp: ['eyes-looking-up'],
+};
+
+/** The eyes of an expression in a kit; none when the kit has no such eyes (the face then stays as it is). */
+export function expressionEyes(kit: AvaKit, expression: AvaExpression): string | undefined {
+  return EXPRESSION_EYES[expression].find((id) => kit.byId.get(id)?.layer === 'eyes');
+}

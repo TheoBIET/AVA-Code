@@ -72,8 +72,6 @@ export type Companion = {
   /** Day → pet → seconds. */
   time: Record<string, Record<string, number>>;
   seeded: boolean;
-  /** Where the desktop pet was left: its window's bottom right corner, in screen points. */
-  anchor?: [number, number] | null;
 };
 
 export type PetCatalog = { total: number; pets: Pet[] };
@@ -1623,7 +1621,9 @@ export type Backend = CloudflareBackend & {
   /** Adds time spent with a pet on a day (YYYY-MM-DD). */
   trackCompanionTime: (day: string, slug: string, seconds: number) => Promise<void>;
   /** Shows the companion on the desktop, `size` points high, where it was left; or hides it. */
-  companionWindow: (show: boolean, size: number) => Promise<void>;
+  companionWindow: (show: boolean) => Promise<void>;
+  /** Where the desktop companion is in its window, in points, and whether it is held: clicks go through elsewhere. */
+  companionHit: (x: number, y: number, width: number, height: number, held: boolean) => Promise<void>;
   /** One of the project's own settings; `null` goes back to the user's. */
   setProjectSetting: (projectId: string, key: string, value: unknown) => Promise<void>;
   /** whisper.cpp and the speech models on this Mac. */
@@ -2122,7 +2122,8 @@ const tauriBackend: Backend = {
   setFavourite: (slug, on) => invoke('set_favourite', { slug, on }),
   petFor: (projectId, key) => invoke('pet_for', { projectId, key }),
   trackCompanionTime: (day, slug, seconds) => invoke('track_companion_time', { day, slug, seconds }),
-  companionWindow: (show, size) => invoke('companion_window', { show, size }),
+  companionWindow: (show) => invoke('companion_window', { show }),
+  companionHit: (x, y, width, height, held) => invoke('companion_hit', { x, y, width, height, held }),
   setProjectSetting: (projectId, key, value) => invoke('set_project_setting', { projectId, key, value }),
   appReleases: () => invoke('app_releases'),
   appBranchBuilds: () => invoke('app_branch_builds'),

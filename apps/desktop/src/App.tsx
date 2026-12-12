@@ -29,6 +29,7 @@ import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { toggleDictation } from './lib/dictation';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
+import { dismissLaunch, useRememberLaunch } from './lib/launch';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
 import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
@@ -95,6 +96,13 @@ export function App() {
   }, [selectedId, home, profile, projectTab]);
 
   const { confirm, choose } = useOverlay();
+
+  // AVA's launch screen fades once there is something to show, and remembers this AVA for the next launch.
+  const loaded = projects !== null;
+  useEffect(() => {
+    if (loaded) dismissLaunch();
+  }, [loaded]);
+  useRememberLaunch();
 
   // The companion's overlay and status bar open its settings from anywhere.
   useEffect(() => {

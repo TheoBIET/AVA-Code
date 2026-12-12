@@ -18,7 +18,7 @@ premium. Precision and restraint are the ambition on every working screen.
   amber and coral, always with a word or an icon.
 - **Agents show who they are.** Wherever an agent appears, it is its `AgentMark`: its provider's logo, or the face of
   the bot it runs as. Faces are for bots only; pets stay where pets are shown.
-- **Quiet at rest.** Only the caret and an agent waiting for you move on their own. What arrives may settle in once
+- **Quiet at rest.** Only the caret, an agent waiting for you and AVA itself move on their own. What arrives may settle in once
   (see Motion), then stays still.
 
 ## Tokens
@@ -121,6 +121,10 @@ Glass 16 (`rounded-glass`), the Settings sheet and dialogs 22 (`rounded-sheet`),
 ## Motion
 
 Short and small, never in the way; all of it off under reduced motion (only colour changes remain).
+
+- AVA is alive (`components/ava/AvaRig.tsx`), the one exception: it breathes, blinks, glances, hops now and then,
+  naps, and can be picked up and dropped (`Roamer`), on the launch screen, Home, the empty states and as the
+  companion. Transforms only, springs that settle, never jittery; under reduced motion it stands still.
 
 - Hover 120 ms colour; a press scales to .97 on a small spring (`press` utility, `--ease-spring`).
 - Menus and popovers lift in 260 ms (`animate-lift`: 4 px, scale .97, a little blur).
