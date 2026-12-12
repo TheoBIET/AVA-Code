@@ -581,6 +581,7 @@ pub fn run() {
             design::design_redo,
             design::design_refresh,
             design::design_history,
+            design::design_repo_tokens,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,

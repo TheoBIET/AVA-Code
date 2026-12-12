@@ -8,6 +8,7 @@ pub mod change;
 pub mod diff;
 pub mod docs;
 pub mod model;
+pub mod tokens;
 
 use std::path::PathBuf;
 
@@ -139,6 +140,24 @@ pub async fn design_history(
     with_designs(app, move |app, designs| {
         designs.refresh(Some(app), &path)?;
         Ok(designs.history(&path))
+    })
+    .await
+}
+
+/// The repository's own theme (CSS variables of its stylesheets) for the design `file`: the files the design names, or
+/// the ones found in the project when it names none (or does not exist yet).
+#[tauri::command]
+pub async fn design_repo_tokens(
+    app: AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    file: Option<String>,
+) -> Result<tokens::RepoTokens> {
+    let root = ui_root(&store, &project_id)?;
+    let path = file_path(&root, file.as_deref())?;
+    with_designs(app, move |_, designs| {
+        let theme_files = designs.open(&path).map(|s| s.doc.theme_files).unwrap_or_default();
+        Ok(tokens::read_repo_tokens(&root, &theme_files))
     })
     .await
 }
