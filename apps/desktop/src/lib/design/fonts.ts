@@ -39,3 +39,12 @@ export function fontFamiliesOf(doc: Doc, tokens: TokenSet, mode: Mode): string[]
   }
   return [...found].sort();
 }
+
+/** The weights asked of Google Fonts: what a design's text uses, from body to bold. */
+const WEIGHTS = '400;500;600;700';
+
+/** A Google Fonts `css2` stylesheet for `family`, with the usual weights or plain (the family's default weight). */
+export function googleFontsUrl(family: string, weights: boolean): string {
+  const name = encodeURIComponent(family).replace(/%20/g, '+');
+  return `https://fonts.googleapis.com/css2?family=${name}${weights ? `:wght@${WEIGHTS}` : ''}&display=swap`;
+}

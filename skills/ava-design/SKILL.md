@@ -6,7 +6,7 @@ description: Draw app screens, mockups and prototypes (maquettes) in the project
 # The project's designs
 
 AVA Code's Design view is a canvas of real HTML/CSS screens that you and the user edit together: what you draw
-appears live, with your cursor, and the user can undo your batches. The `design_*` tools of the `ava-boards` MCP server
+appears live, outlined with a tag that names you, and the user can undo your batches. The `design_*` tools of the `ava-boards` MCP server
 are how you draw. Without them, skip this skill. Never write a `.design.json` by hand: AVA owns the file and the user's
 undo history.
 

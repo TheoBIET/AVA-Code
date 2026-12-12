@@ -37,6 +37,7 @@ pub struct Doc {
     pub pages: Vec<Page>,
     #[serde(default)]
     pub nodes: BTreeMap<String, Node>,
+    #[serde(default)]
     pub tokens: Tokens,
     /// CSS files of the project that the design's theme is read from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -580,11 +581,12 @@ mod tests {
               "sizing": { "h": "fill", "v": "hug" }
             },
             "s2": { "id": "s2", "type": "frame", "parent": null }
-          },
-          "tokens": { "light": {}, "dark": {} }
+          }
         }"#;
         let d: Doc = serde_json::from_str(text).unwrap();
         assert!(d.validate().is_ok(), "{:?}", d.validate());
+        // The example has no tokens: none is an empty theme.
+        assert!(d.tokens.light.is_empty() && d.tokens.dark.is_empty());
         let t1 = &d.nodes["t1"];
         assert_eq!(t1.sizing.h, SizeMode::Fill);
         assert_eq!(t1.sizing.v, SizeMode::Hug);
