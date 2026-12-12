@@ -2011,6 +2011,8 @@ export type Backend = CloudflareBackend & {
   designCode: (projectId: string, file: string | null, node: string, format: CodeFormat) => Promise<string>;
   /** Copies an image into `design/assets/` and returns the `src` for an image node. */
   designAddAsset: (projectId: string, file: string | null, sourcePath: string) => Promise<string>;
+  /** An image of a design as a `data:` URL; `src` is the image node's `src`. */
+  designAssetUrl: (projectId: string, file: string | null, src: string) => Promise<string>;
   /** Answers a screenshot the backend asked for (`ava://design-capture`). */
   designCaptureDone: (requestId: string, png: string | null, error: string | null) => Promise<void>;
   gitHubAccount: () => Promise<GitHubAccount | null>;
@@ -2404,6 +2406,7 @@ const tauriBackend: Backend = {
   designRepoTokens: (projectId, file) => invoke('design_repo_tokens', { projectId, file }),
   designCode: (projectId, file, node, format) => invoke('design_code', { projectId, file, node, format }),
   designAddAsset: (projectId, file, sourcePath) => invoke('design_add_asset', { projectId, file, sourcePath }),
+  designAssetUrl: (projectId, file, src) => invoke('design_asset_url', { projectId, file, src }),
   designCaptureDone: (requestId, png, error) => invoke('design_capture_done', { requestId, png, error }),
   gitHubAccount: () => invoke('github_account'),
   gitHubCliStatus: () => invoke('github_cli_status'),

@@ -2584,6 +2584,7 @@ const sampleBackend: Backend = {
   designRepoTokens: () => browserDesign.repoTokens(),
   designCode: () => browserDesign.code(),
   designAddAsset: () => browserDesign.addAsset(),
+  designAssetUrl: () => browserDesign.assetUrl(),
   designCaptureDone: async () => {},
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),

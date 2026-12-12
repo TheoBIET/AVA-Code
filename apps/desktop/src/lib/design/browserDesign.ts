@@ -264,6 +264,10 @@ export const browserDesign = {
   async code(): Promise<string> {
     return '// Code export runs in the desktop app.';
   },
+  /** Every image is a 1x1 transparent PNG here; the sample design has none of its own. */
+  async assetUrl(): Promise<string> {
+    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  },
   async addAsset(): Promise<string> {
     throw 'Adding images works in the desktop app.';
   },

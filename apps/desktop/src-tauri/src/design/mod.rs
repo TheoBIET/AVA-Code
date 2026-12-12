@@ -206,3 +206,85 @@ pub async fn design_add_asset(
     file_path(&root, file.as_deref())?;
     blocking(move || mcp::add_asset(&root, std::path::Path::new(&source_path), None, None)).await
 }
+
+/// The largest image `design_asset_url` reads, as in `mcp::add_asset`.
+const MAX_ASSET_BYTES: u64 = 10 * 1024 * 1024;
+
+/// The MIME type of an image file by its extension.
+fn asset_mime(ext: &str) -> Option<&'static str> {
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    })
+}
+
+/// An image of the design (`src` under `design/assets/` of `root`) as a `data:` URL. Refuses anything outside that
+/// folder, a missing file, a file that is not an image and one over 10 MB.
+fn asset_data_url(root: &std::path::Path, src: &str) -> Result<String> {
+    use base64::Engine;
+    if !src.starts_with("design/assets/") || src.split(['/', '\\']).any(|part| part == "..") {
+        return Err("An image must live under design/assets/.".into());
+    }
+    let path = root.join(src);
+    let mime = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(asset_mime)
+        .ok_or_else(|| format!("{src} is not an image (png, jpg, gif, webp or svg)."))?;
+    let meta = std::fs::metadata(&path).map_err(|_| format!("{src} does not exist."))?;
+    if !meta.is_file() {
+        return Err(format!("{src} is not a file."));
+    }
+    if meta.len() > MAX_ASSET_BYTES {
+        return Err(format!("{src} is larger than 10 MB."));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// An image node's file as a `data:` URL the webview can show (the app has no asset protocol). `src` is the node's
+/// `src`, below the root of the view's copy; `file` is the design it belongs to.
+#[tauri::command]
+pub async fn design_asset_url(
+    store: State<'_, Store>,
+    project_id: String,
+    file: Option<String>,
+    src: String,
+) -> Result<String> {
+    let root = ui_root(&store, &project_id)?;
+    file_path(&root, file.as_deref())?;
+    blocking(move || asset_data_url(&root, &src)).await
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::*;
+
+    #[test]
+    fn asset_url_refuses_paths_outside_assets() {
+        let root = std::env::temp_dir();
+        assert!(asset_data_url(&root, "../x.png").is_err());
+        assert!(asset_data_url(&root, "design/assets/../../x.png").is_err());
+        assert!(asset_data_url(&root, "other/x.png").is_err());
+    }
+
+    #[test]
+    fn asset_url_encodes_an_image() {
+        let dir = std::env::temp_dir().join(format!("ava-asset-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("design/assets")).unwrap();
+        std::fs::write(dir.join("design/assets/a.png"), [1u8, 2, 3]).unwrap();
+        assert_eq!(
+            asset_data_url(&dir, "design/assets/a.png").unwrap(),
+            "data:image/png;base64,AQID"
+        );
+        assert!(asset_data_url(&dir, "design/assets/a.txt").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

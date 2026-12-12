@@ -585,6 +585,7 @@ pub fn run() {
             design::design_code,
             design::design_capture_done,
             design::design_add_asset,
+            design::design_asset_url,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,
