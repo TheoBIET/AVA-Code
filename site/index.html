@@ -83,7 +83,6 @@
         /* The project lights: iris on Home, Halden Store's teal, the chat's amber, the vault's violet, mint. */
         --iris: #6e73f0;
         --teal: #14a394;
-        --amber: #e39a2d;
         --violet: #8b5cf6;
         --blue: #3d8bfd;
         --mint: #2fb67c;
@@ -420,50 +419,101 @@
         padding-top: clamp(32px, 4vw, 52px);
         text-align: center;
       }
+      /* AVA, 3D: its body and eyes are two layers (the app's kit), so CSS alone breathes, blinks, hops and smiles. */
+      .ava3d {
+        position: relative;
+        display: block;
+        aspect-ratio: 1;
+        transform: translate(var(--lx, 0), var(--ly, 0));
+        transition: transform 600ms var(--ease-out);
+      }
+      span.ava3d > img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        aspect-ratio: auto;
+        object-fit: contain;
+        background: none;
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+      .ava3d .happy-eyes {
+        opacity: 0;
+      }
       .mascot {
         position: relative;
-        width: clamp(76px, 7vw, 96px);
-        margin: 0 auto 22px;
-        aspect-ratio: 989 / 930;
-        animation: float 6s ease-in-out infinite;
+        width: clamp(112px, 11vw, 144px);
+        margin: 0 auto 18px;
+        aspect-ratio: 1;
+        cursor: pointer;
       }
       .mascot::before {
         content: '';
         position: absolute;
-        inset: 18% 8% -10%;
+        inset: 18% 8% -4%;
         z-index: -1;
         border-radius: 50%;
         background: radial-gradient(closest-side, color-mix(in oklab, var(--violet) 45%, transparent), transparent);
         filter: blur(18px);
       }
-      .mascot img,
-      .mascot .ava-anim {
-        width: 100%;
-        height: 100%;
-        transform: translate(var(--lx, 0), var(--ly, 0));
-        transition: transform 600ms var(--ease-out);
-      }
-      /* The animation takes the picture's place once it has drawn; happy shows over idle while it plays. */
-      .mascot .ava-anim {
+      .mascot .hop {
         position: absolute;
-        inset: -8% -6% -4%;
-        width: auto;
-        height: auto;
+        inset: 0;
+        transform-origin: 50% 92%;
+      }
+      .mascot .hop .ava3d {
+        position: absolute;
+        inset: 0;
+      }
+      .mascot .body {
+        animation: breathe 4.2s ease-in-out infinite;
+        transform-origin: 50% 92%;
+      }
+      .mascot .eyes {
+        animation: blink 5.5s infinite;
+        transform-origin: 50% 54%;
+      }
+      .mascot.hopping .hop {
+        animation: hop 760ms var(--ease-out);
+      }
+      .mascot.happy .eyes {
         opacity: 0;
       }
-      .mascot.animated img {
-        opacity: 0;
-      }
-      .mascot.animated .ava-anim:first-of-type,
-      .mascot.happy .ava-anim:last-of-type {
+      .mascot.happy .happy-eyes {
         opacity: 1;
       }
-      .mascot.happy .ava-anim:first-of-type {
-        opacity: 0;
-      }
-      @keyframes float {
+      @keyframes breathe {
         50% {
-          transform: translateY(-6px) rotate(-1.5deg);
+          transform: scale(1.025, 0.975);
+        }
+      }
+      @keyframes blink {
+        0%,
+        93%,
+        100% {
+          transform: scaleY(1);
+        }
+        96% {
+          transform: scaleY(0.1);
+        }
+      }
+      @keyframes hop {
+        0% {
+          transform: scale(1.06, 0.92);
+        }
+        30% {
+          transform: translateY(-22%) scale(0.96, 1.06);
+        }
+        60% {
+          transform: translateY(0) scale(1.07, 0.92);
+        }
+        80% {
+          transform: scale(0.98, 1.02);
+        }
+        100% {
+          transform: none;
         }
       }
       .hero h1 {
@@ -1046,11 +1096,9 @@
         text-align: center;
         white-space: normal;
       }
-      .term .empty img {
+      .term .empty .ava3d {
         width: 64px;
-        height: 60px;
-        margin: 0 auto 12px;
-        opacity: 0.9;
+        margin: 0 auto 8px;
       }
       .ln {
         display: block;
@@ -1364,8 +1412,8 @@
         width: 16px;
         height: 16px;
       }
-      .slab img.face {
-        width: 44px;
+      .slab .ava3d.face {
+        width: 52px;
       }
 
       /* ---- For everyone: one app, three depths ---- */
@@ -1649,7 +1697,7 @@
         );
       }
       .download .mascot {
-        width: 96px;
+        width: 112px;
       }
       .download h2 {
         max-width: none;
@@ -1959,9 +2007,18 @@
 
     <main>
       <div class="hero wrap" data-light="iris">
-        <!-- AVA, the mascot. A Lottie animation can take this slot's place later. -->
-        <div class="mascot" data-ava>
-          <img src="ava.svg" alt="AVA, a soft violet creature with big starry eyes" width="128" height="120" />
+        <!-- AVA, the mascot: the app's 3D kit as stacked layers, moved by CSS (see .mascot). -->
+        <div class="mascot" data-ava role="img" aria-label="AVA, a soft violet creature with big starry eyes">
+          <div class="hop">
+            <span class="ava3d" aria-hidden="true"
+              ><img class="body" src="ava/body.webp" alt="" width="420" height="420" /><img
+                class="eyes"
+                src="ava/eyes.webp"
+                alt=""
+                width="420"
+                height="420" /><img class="happy-eyes" src="ava/happy.webp" alt="" width="420" height="420"
+            /></span>
+          </div>
         </div>
         <h1>The collaborative agentic&nbsp;OS.</h1>
         <p class="lede">
@@ -2003,7 +2060,9 @@
               <span class="mark m-codex" data-state="working"
                 ><svg aria-hidden="true"><use href="icons.svg#i-openai" /></svg
               ></span>
-              <img class="ava" src="ava.svg" alt="" />
+              <span class="ava3d ava" aria-hidden="true"
+                ><img src="ava/body.webp" alt="" /><img src="ava/eyes.webp" alt=""
+              /></span>
             </nav>
 
             <div class="board-pane">
@@ -2090,7 +2149,7 @@
               <pre
                 class="term"
                 aria-live="polite"
-              ><span class="empty"><span><img src="ava.svg" alt="" />No session yet. Drag a task to In progress, or press its Start button: the agent you picked opens one here.</span></span></pre>
+              ><span class="empty"><span><span class="ava3d" aria-hidden="true"><img src="ava/body.webp" alt="" /><img src="ava/eyes.webp" alt="" /></span>No session yet. Drag a task to In progress, or press its Start button: the agent you picked opens one here.</span></span></pre>
             </div>
           </div>
           <p class="hint">
@@ -2123,7 +2182,7 @@
         <div class="head center" data-reveal>
           <h2 id="features-title">Hand over the work. Keep the say.</h2>
           <p class="lede">
-            Five things AVA does that a terminal and a chat window cannot. Each clip is the app, start to finish, on the
+            Four things AVA does that a terminal and a chat window cannot. Each clip is the app, start to finish, on the
             demo projects of Halden, a made-up company.
           </p>
         </div>
@@ -2142,7 +2201,7 @@
               <span class="tag"><i style="--c: var(--teal)"></i>Orchestrators</span>
               <h3>An orchestrator per project, or one for all.</h3>
               <p>
-                Each project gets an Orchestrator session on main. It leads the board and the team:
+                Start an Orchestrator session on main for a project. It leads the board and the team:
                 <strong>creates and gives tasks</strong>, starts, stops and restarts the members who work them, and
                 writes to other boards only where you allow it.
               </p>
@@ -2165,7 +2224,7 @@
                 <strong>diffs you accept or reject</strong>.
               </p>
             </article>
-            <article class="step" data-light="violet" data-step="4">
+            <article class="step" data-light="violet" data-step="3">
               <span class="tag"><i style="--c: var(--violet)"></i>Memory and skills</span>
               <h3>One memory. One harness.</h3>
               <p>
@@ -2195,7 +2254,7 @@
             </div>
             <div class="pin-caption">
               <span data-caption>The board: a task becomes a pull request</span>
-              <span class="ticks"><i class="on"></i><i></i><i></i><i></i><i></i></span>
+              <span class="ticks"><i class="on"></i><i></i><i></i><i></i></span>
             </div>
           </div>
         </div>
@@ -2207,7 +2266,7 @@
           <div>
             <h2 id="stack-title">An operating system for your agents.</h2>
             <p class="lede">
-              Six layers in one window, so each agent knows the task, the rules and what the last one learned.
+              Five layers in one window, so each agent knows the task, the rules and what the last one learned.
             </p>
             <ol class="layers">
               <li data-layer="5">
@@ -2280,7 +2339,9 @@
               </div>
               <div class="slab" style="--i: 5; --c: var(--fg)">
                 <b>You</b>
-                <img class="face" src="ava.svg" alt="" />
+                <span class="ava3d face" aria-hidden="true"
+                  ><img src="ava/body.webp" alt="" /><img src="ava/eyes.webp" alt=""
+                /></span>
               </div>
             </div>
           </div>
@@ -2592,7 +2653,16 @@
       <!-- Download -->
       <section class="wrap" style="padding-top: 0" aria-labelledby="download-title">
         <div class="download" id="download" data-light="iris" data-reveal>
-          <div class="mascot"><img src="ava.svg" alt="" width="96" height="90" /></div>
+          <div class="mascot" aria-hidden="true">
+            <div class="hop">
+              <span class="ava3d"
+                ><img class="body" src="ava/body.webp" alt="" /><img class="eyes" src="ava/eyes.webp" alt="" /><img
+                  class="happy-eyes"
+                  src="ava/happy.webp"
+                  alt=""
+              /></span>
+            </div>
+          </div>
           <h2 id="download-title">Meet AVA.</h2>
           <p class="lede" style="margin-inline: auto">
             Free, and it updates itself. Switch to the experimental channel in Settings for the newest work first.
@@ -2653,6 +2723,14 @@
             <p>
               AVA keeps its data in one JSON file on your Mac or Linux machine. Your code goes where your agents send
               it, as it would without AVA. The memory vault syncs to a private GitHub repository only if you set one.
+            </p>
+          </details>
+          <details>
+            <summary>What are the AVAs?</summary>
+            <p>
+              AVA is the creature you see here, in 3D. Every agent of a team gets its own, dressed from a kit of bodies,
+              eyes and accessories, and it works, reads, waits or celebrates with the agent. Yours is the companion that
+              walks along the bottom of the window and follows the agents' mood.
             </p>
           </details>
           <details>
